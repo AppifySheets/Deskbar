@@ -1091,9 +1091,11 @@ public partial class TasksWindow
         {
             IssueSide.Filed => "Filed from this task",
             IssueSide.Asked => "Asked on from this task",
+            // A pull request a colleague handed to this task (Claude inbox): its comments are replies to the task's answers.
+            IssueSide.Picked when issue.Link.Kind == IssueKind.PullRequest => "Handed to this task",
             _ => "Picked up by this task",
         })
-        + (issue.Closed ? ", closed" : issue.Side == IssueSide.Asked ? ", watched for replies" : ", watched for the other side's comments");
+        + (issue.Closed ? ", closed" : issue.Side is IssueSide.Asked or IssueSide.Picked && issue.Link.Kind == IssueKind.PullRequest ? ", watched for replies" : ", watched for the other side's comments");
 
     FrameworkElement PageBody(TaskRowView row, InboxMark mark)
     {

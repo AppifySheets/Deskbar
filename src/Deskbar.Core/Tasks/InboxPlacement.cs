@@ -30,6 +30,18 @@ public static class InboxPlacement
     /// <param name="board">The task board, for its sessions' folders and their tasks' workspaces.</param>
     /// <param name="originOf">The GitHub "owner/repo" a folder's git origin names (GitOrigin.OfFolder), or None.</param>
     /// <param name="exists">Whether a folder exists on this PC (Directory.Exists).</param>
+    // A DEAD NETWORK DRIVE MUST NOT STALL THE UI THREAD (review of Task 4): the inbox places a thread on the UI thread, and
+    // Directory.Exists or a git config read on a mapped drive whose server is gone can block for tens of seconds. So a
+    // candidate folder is first checked cheaply: a UNC path (\\server\share) is skipped outright, as it is not a place a
+    // clone is expected, and a folder on a drive that is not ready (DriveInfo.IsReady, answered from the local drive
+    // table without touching the share's files) is skipped too. The app composes this into the `exists` it hands to Place
+    // (App.Inbox.cs), so Place itself stays pure for the tests. Anything unparseable counts as unreachable.
+    // A drive that is "ready" but is a disconnected network mapping can still be slow; that remaining risk is accepted.
+    public static bool Reachable(string folder, Func<string, bool>? driveReady = null) =>
+        !folder.StartsWith(@"\\", StringComparison.Ordinal)
+        && Result.Try(() => (driveReady ?? (root => new DriveInfo(root).IsReady))(Path.GetPathRoot(folder) ?? ""), _ => "unreachable")
+            .GetValueOrDefault(false);
+
     public static InboxPlace Place(string repo, IReadOnlyList<WorkspaceHome> homes, TaskBoard board,
         Func<string, Maybe<string>> originOf, Func<string, bool> exists) =>
         homes.FirstOrDefault(home => home.FolderRepo.Map(r => Same(r, repo)).GetValueOrDefault(false)) is { } home

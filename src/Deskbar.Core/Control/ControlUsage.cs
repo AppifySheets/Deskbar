@@ -267,7 +267,10 @@ public static class ControlUsage
                 + "      writes the other side's new comments onto the task and wakes the session, so it needs no polling\n"
                 + "      loop. A `gh issue create` is recorded by itself, as the side that filed it, and a `gh pr comment`\n"
                 + "      as asked; --filed adds an issue the session filed that was not recorded (filed earlier or another\n"
-                + "      way), and the other side's comments already on it reach the session as news"),
+                + "      way), and the other side's comments already on it reach the session as news. To ask a colleague's\n"
+                + "      Claude: `gh pr edit --add-assignee <login> --add-label claude` then `gh pr comment` starting with\n"
+                + "      <!-- deskbar:asker -->; or `gh issue create --assignee <login> --label claude`, body starting with\n"
+                + "      <!-- deskbar:business -->"),
             // Task 8470d176, phase 2: a session reports the deploy it checked (RunningChanges, TaskBoard.MarkDeployed).
             new("task", "deployed <note>|- --session <session>",
                 "the session's own task's change runs where its app is deployed: the note is the evidence (the version\n"

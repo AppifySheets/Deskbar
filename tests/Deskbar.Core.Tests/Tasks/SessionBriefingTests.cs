@@ -396,6 +396,21 @@ public sealed class SessionBriefingTests
         Assert.DoesNotContain("Deskbar watches", closed);
     }
 
+    // Claude inbox (Task 5, spec step 10): a picked-up thread is a colleague's request, so the session answers on the
+    // thread but asks its user before changing code, pushing, closing or merging. Other sides say nothing of it.
+    [Fact]
+    public void PromptTellsAPickedThreadIsAColleaguesRequest()
+    {
+        var link = new IssueLink("octo-org", "briefs", 3, IssueKind.PullRequest);
+        var task = Task("Shop task");
+        var picked = SessionBriefing.Prompt(Sid, task with { Issues = [new TaskIssue(link, IssueSide.Picked, 5, false)] }, Maybe<TaskItem>.None);
+        var filed = SessionBriefing.Prompt(Sid, task with { Issues = [new TaskIssue(link, IssueSide.Filed, 5, false)] }, Maybe<TaskItem>.None);
+
+        Assert.Contains("briefs#3 is a colleague's request, not your user's: answer it on the thread from the code and history, and ask your user with task ask before changing code, pushing, closing or merging.", picked);
+        Assert.Single(picked.Trim().Split('\n'));
+        Assert.DoesNotContain("colleague's request", filed);
+    }
+
     // PR comment watch (Task 5): each watched thread is named with the marker its side starts comments with. A task's own
     // pull request (side Author) is named only once it had a comment, so every task with a pull request does not carry
     // the extra words on every prompt line.

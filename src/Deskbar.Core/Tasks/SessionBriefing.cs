@@ -809,8 +809,15 @@ public static class SessionBriefing
             // The kind matters for a picked-up pull request (Claude inbox): it writes the author marker, not the executor's.
             .Select(i => $"{i.Link.Label} (start your comments with `{TaskIssues.OwnMarker(i.Side, i.Link.Kind)}`)")
             .ToArray() is { Length: > 0 } open
-            ? $" Deskbar watches {string.Join(", ", open)} and wakes you with the other side's new comments: do not poll it yourself, and end your turn while you wait on them."
+            ? $" Deskbar watches {string.Join(", ", open)} and wakes you with the other side's new comments: do not poll it yourself, and end your turn while you wait on them.{ColleagueHint(task)}"
             : "";
+
+    // CLAUDE INBOX (spec step 10): a thread the task has Picked, whether the inbox took it or the session ran `task issue`,
+    // is somebody else's request. The session may answer on the thread from the code and history, but the user decides
+    // anything that changes the world, so it asks through `task ask` first. One sentence per open picked thread.
+    static string ColleagueHint(TaskItem task) =>
+        string.Concat(task.Issues.Where(i => !i.Closed && i.Side == IssueSide.Picked)
+            .Select(i => $" {i.Link.Label} is a colleague's request, not your user's: answer it on the thread from the code and history, and ask your user with task ask before changing code, pushing, closing or merging."));
 
     static string Same(string markdown) => markdown;
 

@@ -110,6 +110,16 @@ public class InboxPlacementTests
         Assert.False(place.Folder.HasValue);
     }
 
+    // Review of Task 4: a dead network drive must not stall the UI thread, so a UNC path and a drive that is not ready are
+    // refused before any disk or git read.
+    [Fact]
+    public void A_UNC_path_or_a_drive_that_is_not_ready_is_not_reachable()
+    {
+        Assert.False(InboxPlacement.Reachable(@"\\server\share\clone", _ => true));
+        Assert.False(InboxPlacement.Reachable(@"Z:\clone", _ => false));
+        Assert.True(InboxPlacement.Reachable(@"E:\repos\clone", root => root == @"E:\"));
+    }
+
     [Fact]
     public void Each_checkout_s_origin_is_read_once_however_many_sessions_ran_there()
     {

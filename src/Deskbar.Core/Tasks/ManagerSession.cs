@@ -492,6 +492,8 @@ public static class ManagerSession
         "claude-max-sessions", "claude-model", "keep-warm status", "question-sound status",
         // The lists: workspaces, windows and desktops as JSON, the running build, the goals, the kept-clear screens and the help.
         "workspaces", "windows", "desktops", "version", "goal list:*", "bookmark list:*", "keep-clear", "help",
+        // The team intake list (Claude inbox): bare and `list` read it; `intake add` and `intake remove` change it, so they stay out.
+        "intake", "intake list",
     ];
 
     /// <summary>The manager's read rules: one Bash rule per ReadVerbs entry on the shim's full path, then Read, Grep and Glob anywhere.</summary>

@@ -13,23 +13,38 @@ namespace Deskbar.App;
 // save with a message naming it, and the box keeps what was typed so it can be fixed rather than retyped.
 //
 // The box follows the setting while Manage is open, so `intake add` through the pipe shows here; but not while it has the
-// keyboard, where the user may be typing.
+// keyboard, where the user may be typing, and not after a refused save while the text still differs from the stored list:
+// that text is what the user is fixing, and an unrelated redraw (any state change) must not silently replace it.
 public partial class ManageWindow
 {
+    // True from a refused save until the box next matches the stored list (a good save, or the text edited back).
+    bool teamIntakeSaveFailed;
+
     void StartTeamIntake()
     {
         ShowTeamIntake();
         var watch = manager.StateChanged.Subscribe(_ => Dispatcher.InvokeAsync(() =>
         {
-            if (!TeamIntakeBox.IsKeyboardFocusWithin) ShowTeamIntake();
+            var keepsInvalidText = teamIntakeSaveFailed && TeamIntakeBox.Text != StoredTeamIntake();
+            if (!TeamIntakeBox.IsKeyboardFocusWithin && !keepsInvalidText) ShowTeamIntake();
         }));
         Closed += (_, _) => watch.Dispose();
     }
 
-    void ShowTeamIntake() => TeamIntakeBox.Text = string.Join(Environment.NewLine, manager.State.TeamIntakeRepos);
+    string StoredTeamIntake() => string.Join(Environment.NewLine, manager.State.TeamIntakeRepos);
+
+    void ShowTeamIntake()
+    {
+        teamIntakeSaveFailed = false;
+        TeamIntakeBox.Text = StoredTeamIntake();
+    }
 
     void OnTeamIntakeLostFocus(object s, RoutedEventArgs e) =>
         manager.SetTeamIntakeRepos(TeamIntakeBox.Text.Split('\n'))
             .Tap(ShowTeamIntake)
-            .TapError(Complain);
+            .TapError(error =>
+            {
+                teamIntakeSaveFailed = true;
+                Complain(error);
+            });
 }
