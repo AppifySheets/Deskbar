@@ -40,8 +40,17 @@ public sealed class ReserveAskTests
         Assert.True(ReserveAsk.Question(At(0.60), Claudes, OwnWork.Start).HasNoValue);
 
     [Fact]
-    public void A_comment_on_a_task_with_a_session_asks_and_says_the_words_stay_in_the_box() =>
-        Assert.Contains("No keeps your comment in the box", ReserveAsk.Question(At(0.96), Claudes, OwnWork.Comment).Value);
+    // Deskbar task 3fa342e8: No posts the comment held, so the question says so.
+    public void A_comment_on_a_task_with_a_session_asks_and_says_no_holds_it_until_the_limits_are_back() =>
+        Assert.Contains("No posts it and holds it: Claude gets it once the limits are back", ReserveAsk.Question(At(0.96), Claudes, OwnWork.Comment).Value);
+
+    [Fact]
+    public void Send_now_on_a_held_comment_asks_and_says_no_keeps_it_held() =>
+        Assert.Contains("No keeps it held until the limits are back", ReserveAsk.Question(At(0.96), Claudes, OwnWork.SendHeld).Value);
+
+    [Fact]
+    public void Send_now_on_a_task_no_session_works_on_is_not_asked_about() =>
+        Assert.True(ReserveAsk.Question(At(0.96), Plain, OwnWork.SendHeld).HasNoValue);
 
     // A comment on a task no Claude works on (and with no repeat) wakes nothing, so it goes without a question.
     [Fact]

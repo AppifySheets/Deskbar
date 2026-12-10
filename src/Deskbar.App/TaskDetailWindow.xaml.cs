@@ -430,7 +430,7 @@ public partial class TaskDetailWindow : Window
             // A start in flight (task ef2b68c9): the side column swaps Start Claude on this for "Claude is starting". The
             // play button opens this window before the start goes, so only this changes when it does.
             r.Starting,
-            string.Join('\u001e', r.Comments.Select(c => $"{c.Id}|{c.Author}|{c.When}|{c.Settled}|{c.Editable}|{c.Markdown}")),
+            string.Join('\u001e', r.Comments.Select(c => $"{c.Id}|{c.Author}|{c.When}|{c.Settled}|{c.Editable}|{c.Mark?.Mark}|{c.Mark?.At}|{c.Markdown}")),
             // EndedByUser too (Deskbar-reports #32): End marks a session while the list may still show it, and the line's
             // "ended by you" and its End button must follow the mark.
             string.Join('\u001e', r.SessionList.Select(s => $"{s.Id}|{s.State}|{s.EndedByUser}|{s.Joined:O}")),
@@ -751,7 +751,10 @@ public partial class TaskDetailWindow : Window
                         tip: "Leave the task where it is. Deskbar will not offer this again."),
                 },
             });
-        var placed = isEvent ? ChatThread.Event(comment, parts, timeInBody, actions) : ChatThread.Message(comment, parts, actions);
+        var placed = isEvent ? ChatThread.Event(comment, parts, timeInBody, actions)
+            : ChatThread.Message(comment, parts, actions,
+                // Send now beside his held comment's mark (Deskbar task 3fa342e8).
+                sendNow: comment.Mark is { Mark: Deskbar.Core.Tasks.CommentMark.Held } && Actions?.SendHeldNow is { } send ? () => send(comment.Id) : null);
         placed.Tag = CommentTag;
         // A settled comment, when unfolded, is dim: it is history.
         placed.Opacity = comment.Settled ? 0.55 : 1;

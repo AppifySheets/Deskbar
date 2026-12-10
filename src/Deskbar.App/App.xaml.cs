@@ -2888,6 +2888,9 @@ public partial class App : Application
             // Deskbar-reports #32: while a session of the task waits on a question at its start (the project's MCP servers to
             // approve, say), a comment starts and resumes nothing there and the thread says so once (WakePlan.WaitsAtStart).
             Unbegun = claudeSessions.Unbegun,
+            // Deskbar task 3fa342e8: a comment he posted with No to the reserve question waits while usage is inside the
+            // reserve, and goes once it is not (the same reserve the question asked about, ReserveAsk).
+            InReserve = () => claudeSessions.InReserve().HasValue,
         };
         // The bar's "4 wait" counts the deliveries the waker holds for a slot (usage pacing step 3).
         claudeSessions.HeldDeliveries = () => commentWaker?.HeldCount ?? 0;

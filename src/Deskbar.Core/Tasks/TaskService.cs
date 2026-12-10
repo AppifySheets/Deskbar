@@ -1220,11 +1220,15 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // for what Esc and then typing do in a terminal. It is not stored on the comment, only announced with it: the app's
     // CommentWaker stops the busy session's turn and resumes it with the comment. A comment queued again after a restart
     // goes the usual road, since the turn it was meant to stop is long over by then. Only the user's own comment carries it.
-    public Result Comment(Guid id, Maybe<string> sessionId, string markdown, bool wakes = true, bool stopsTurn = false)
+    //
+    // `held` (Deskbar task 3fa342e8): he answered No to the reserve question, so the comment is posted with the Held mark
+    // and announced like any other; the app's CommentWaker keeps it until the limits are back (HELD UNTIL THE LIMITS ARE
+    // BACK there), and SendNow lets it go sooner. Only the user's own comment can be held.
+    public Result Comment(Guid id, Maybe<string> sessionId, string markdown, bool wakes = true, bool stopsTurn = false, bool held = false)
     {
         var commentId = makeId();
         // `wakes` false is the --from-claude form: a session wrote it, so it is not his reply (TaskBoard.RepliedDown).
-        return Apply(Board.Comment(id, sessionId, CompactImages(markdown), now(), commentId, reply: wakes))
+        return Apply(Board.Comment(id, sessionId, CompactImages(markdown), now(), commentId, reply: wakes, held: held && sessionId.HasNoValue))
             .Tap(() =>
             {
                 if ((sessionId.HasValue && sessionId.Value != TaskComment.ManagerAuthor) || !wakes) return;
@@ -1236,6 +1240,37 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// <summary>The user's own new comments and the manager's, each with its task's id, after they are saved (see Comment),
     /// and whether the user asked for the session's running turn to be stopped for it (StopsTurn, task 060f6502).</summary>
     public IObservable<(Guid TaskId, TaskComment Comment, bool StopsTurn)> Commented => commented;
+
+    // HELD, SENT, READ (Deskbar task 3fa342e8, Petre: "each message i send should have a clear indication for whether it's
+    // been sent and read by the session or not"). The app's CommentWaker reports each step of his comment's way here, and
+    // the board keeps it on the comment (TaskComment.Delivery), so the page can draw it and a restart keeps it.
+
+    /// <summary>
+    /// Moves the user's own comments to <paramref name="mark"/>, only forward (TaskBoard.MarkComments). Saves, and redraws,
+    /// only when one moved.
+    /// </summary>
+    public void MarkComments(IReadOnlyCollection<Guid> commentIds, CommentMark mark)
+    {
+        if (commentIds.Count > 0) CommitIfChanged(Board.MarkComments(commentIds, mark, now()));
+    }
+
+    /// <summary>
+    /// Send now on a held comment (Deskbar task 3fa342e8): its Held mark goes, and <see cref="SentNow"/> tells the app's
+    /// CommentWaker to let it go at once. Fails for a comment that is not held.
+    /// </summary>
+    public Result SendNow(Guid commentId) =>
+        Unhold(commentId).Tap(() => sentNow.OnNext(commentId));
+
+    /// <summary>
+    /// The Held mark taken off his comment and nothing announced: the app's CommentWaker, for a held comment on a task no
+    /// session can take any more, which nothing will send.
+    /// </summary>
+    public Result Unhold(Guid commentId) => Apply(Board.Unhold(commentId));
+
+    readonly Subject<Guid> sentNow = new();
+
+    /// <summary>Held comments he sent now (<see cref="SendNow"/>), by id, after the mark is gone.</summary>
+    public IObservable<Guid> SentNow => sentNow;
 
     // REEVALUATE (task 3dd07539; Petre asked for "a button on a task" that makes its Claude session look at the task again,
     // after a session kept its task waiting on him for a pull request already merged). The press is announced on

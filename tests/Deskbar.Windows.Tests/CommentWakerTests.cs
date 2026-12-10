@@ -10,7 +10,7 @@ namespace Deskbar.Windows.Tests;
 // docs/superpowers/plans/2026-11-24-comment-wakes-session.md, Task 5). The list of running sessions, the transcripts, the
 // resume and the stop are fakes here; ClaudeSessionsTests covers the real resume and stop, ClaudeWaitScriptTests the
 // waiter that reads the inbox.
-public sealed class CommentWakerTests : IDisposable
+public sealed partial class CommentWakerTests : IDisposable
 {
     static readonly DateTimeOffset At = new(2026, 11, 24, 12, 0, 0, TimeSpan.Zero);
 
@@ -110,7 +110,11 @@ public sealed class CommentWakerTests : IDisposable
             startedNewByUser.Add(byUser);
             return startNewAnswer;
         },
-        cardHeld: cardsHeld.Contains);
+        cardHeld: cardsHeld.Contains)
+    {
+        // Deskbar task 3fa342e8: whether usage is inside the reserve, for his held comments (CommentWakerTests.Marks.cs).
+        InReserve = () => inReserve,
+    };
 
     // Sessions whose dialog or permission card the desk still holds (Deskbar task 6dd2fd82, CommentWaker.AnswersDialog).
     readonly HashSet<string> cardsHeld = [];

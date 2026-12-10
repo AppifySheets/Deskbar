@@ -143,6 +143,27 @@ public sealed record DeployedPullRequest(string Key, DateTimeOffset At, string N
 public sealed record DeployUnknownReport(DateTimeOffset At, string Reason);
 
 /// <summary>
+/// Where one of the user's own comments stands on its way to the task's Claude session (Deskbar task 3fa342e8, Petre:
+/// "each message i send should have a clear indication for whether it's been sent and read by the session or not"). The
+/// order is the way: a comment only ever moves forward (TaskBoard.MarkComment), so a late "sent" never undoes "read".
+/// </summary>
+public enum CommentMark
+{
+    /// <summary>
+    /// Posted, not handed over: he answered No to the reserve question, so it waits until the limits are back
+    /// (CommentWaker's HELD UNTIL THE LIMITS ARE BACK). The page offers Send now.
+    /// </summary>
+    Held,
+    /// <summary>In the session's inbox or its mid-turn file: no reader has taken it yet.</summary>
+    Sent,
+    /// <summary>The session took it into its turn: its waiter or mail hook claimed it, or a resume or start carried it.</summary>
+    Read,
+}
+
+/// <summary>A comment's <see cref="CommentMark"/> and when it got it (the page's "read 15:10").</summary>
+public sealed record CommentDelivery(CommentMark Mark, DateTimeOffset At);
+
+/// <summary>
 /// One comment in a task's thread, as markdown. <see cref="SessionId"/> names the Claude session that wrote it;
 /// none means Petre wrote it, <see cref="DeskbarAuthor"/> means Deskbar itself did (a resume, a stop, a failure), and <see cref="ManagerAuthor"/> means the manager session did.
 /// </summary>
@@ -259,6 +280,17 @@ public sealed record TaskComment(Guid Id, Maybe<string> SessionId, DateTimeOffse
     /// comment saved before it existed offers nothing.
     /// </summary>
     public Maybe<Guid> OffersMove { get; init; }
+
+    /// <summary>
+    /// Where the user's own comment stands on its way to the session (Deskbar task 3fa342e8): held, sent or read, with when.
+    /// Only his comments get one, and only once Deskbar acted on it: a comment on a task no session works on, one written
+    /// before marks existed, and every comment of a session's, the manager's or Deskbar's has none, and the page draws no
+    /// mark for it. An init property like <see cref="Asks"/>.
+    /// </summary>
+    public Maybe<CommentDelivery> Delivery { get; init; }
+
+    /// <summary>Whether it waits until the limits are back (<see cref="CommentMark.Held"/>).</summary>
+    public bool Held => Delivery.HasValue && Delivery.Value.Mark == CommentMark.Held;
 }
 
 /// <summary>
