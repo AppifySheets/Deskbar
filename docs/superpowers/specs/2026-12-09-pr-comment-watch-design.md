@@ -88,13 +88,17 @@ Receiving (the assignee's Deskbar, say the colleague's):
 6. Once a minute the **inbox** asks GitHub for the open issues and pull requests assigned to this machine's gh login with
    the label `claude` (`gh api "issues?filter=assigned&state=open&labels=claude"`, across every repository the login can
    see), and, for each repository in its team intake setting, for open issues with the label and no assignee. It
-   assigns an intake issue to its own login before anything else. When two executors assign themselves in the same
-   minute, the earliest `assigned` event in the issue's events wins: the other Deskbar removes its own assignment and
-   leaves the issue (my call; GitHub allows several assignees, so "someone else is assigned" alone would make both drop
-   it).
-   The inbox runs only on a PC where Manage's "This PC takes Claude work assigned to me" is on (on by default). One
-   login can run Deskbar on more than one PC (the remote-agent work), and each PC remembers taken threads on its own
-   board, so a second PC turns it off or both would start a session (my call).
+   assigns an intake issue to its own login and claims it (below). When two executors take one in the same minute, the
+   earliest claim wins: the other Deskbar removes its own assignment and claim and leaves the issue (my call; GitHub
+   allows several assignees, so "someone else is assigned" alone would make both drop it).
+   **The PC that takes a thread says so on the thread** (Petre, 2026-12-10: "the one that starts work should say so so
+   that the other claude pc doesn't take it"). One GitHub login can run Deskbar on several PCs, signed in to one Claude
+   account or to different ones, and each PC keeps its own board. So before it makes the task, the inbox posts a claim
+   comment: a hidden `<!-- deskbar:claim <PC id> -->` line, then a visible "Taken by <login>'s Claude on <PC name>".
+   Every inbox skips a thread that carries a claim from another PC. When two PCs claim in the same minute, the earliest
+   claim comment wins: the other PC deletes its own claim and leaves the thread. The same claim settles a team intake
+   issue between executors, together with the assignment. A claim comment shows as a line on the asking task but does
+   not wake it.
 7. A thread already on one of this person's tasks on the receiving side (their own pull request, or one the inbox took
    before) wakes that task's session with the assignment, carrying the thread's newest text from the assigner. Watch
    nudges today are quiet deliveries that a session which cannot be reached "just misses" (`CommentWaker`), so for
