@@ -328,10 +328,15 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // everything else), and one quiet watch nudge wakes the task's session with all of it (CommentWaker, held for the pace
     // like the pull request nudges). The issue closing is told the same way, once. A task or issue no longer on the board
     // (deleted, or removed while the look was out) is skipped.
+    //
+    // Task a0b3ec76: the comments this task's own sessions posted on the thread (CommentsPosted) go into the step, so an
+    // unmarked one under the shared login is not told back to them; those the look has now passed are forgotten.
     public void IssueLooked(Guid taskId, IssueLink link, IssueFacts facts, string me)
     {
         if (Board.Tasks.FirstOrDefault(t => t.Id == taskId)?.Issues.FirstOrDefault(i => i.Link.Key == link.Key) is not { } issue) return;
-        var step = TaskIssues.Step(issue, facts, me);
+        var key = PostedKey(taskId, link);
+        var step = TaskIssues.Step(issue, facts, me, posted.TryGetValue(key, out var ids) ? ids : null, now());
+        ForgetPosted(key, step.Issue.LastComment ?? 0);
         ApplyIfChanged(Board.RememberIssue(taskId, step.Issue));
         // Claude inbox (spec "The flow" step 6): a claim comment, the line another PC (or this one's inbox) posts when it
         // takes the thread, is one line on the asking task and never a nudge: it answers nothing, so a step whose only
@@ -354,6 +359,41 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
             ReachesDone = true,
             StartsNew = step.Issue.Side != IssueSide.Author && step.NewComments.Count > 0,
         });
+    }
+
+    // COMMENTS A TASK'S OWN SESSIONS POSTED (task a0b3ec76, TaskIssues.FromOtherSide): per task and thread ("<task id:N>
+    // <thread key>"), the ids of the comments its sessions posted with `gh issue comment` or `gh pr comment`, which the
+    // PostToolUse hook read from the command's output (RemoteControl.PullRequestsOpened). An unmarked comment under this
+    // machine's own login wakes the task's session unless it is one of these. Kept only until a look has passed them
+    // (IssueLooked), so the set stays a handful of ids, and in memory only: the gap between the post and the next look
+    // is a minute, and a restart inside it costs one wake of the session with its own comment, which it will recognise.
+    // A comment one task's session posts is not posted by another task on the same thread: a business session and an
+    // executor session on one PC under one login each hear the other's unmarked comments, which is the point.
+    readonly Dictionary<string, HashSet<long>> posted = [];
+
+    static string PostedKey(Guid taskId, IssueLink link) => $"{taskId:N} {link.Key}";
+
+    /// <summary>
+    /// The comments a session of this task just posted (task a0b3ec76): its own, never told back to it. Only those on a
+    /// thread the task watches are kept (review finding 4), since no look would ever forget the others.
+    /// </summary>
+    public void CommentsPosted(Guid taskId, IReadOnlyList<PostedComment> comments) =>
+        comments
+            .Where(c => Board.Tasks.FirstOrDefault(t => t.Id == taskId)?.Issues.Any(i => i.Link.Key == c.Link.Key) == true)
+            .ToList()
+            .ForEach(c =>
+        {
+            var key = PostedKey(taskId, c.Link);
+            if (!posted.TryGetValue(key, out var ids)) posted[key] = ids = [];
+            ids.Add(c.Id);
+        });
+
+    // Drops the posted ids a look has passed (at or below its newest comment): Step only ever tells comments above that.
+    void ForgetPosted(string key, long newest)
+    {
+        if (!posted.TryGetValue(key, out var ids)) return;
+        ids.RemoveWhere(id => id <= newest);
+        if (ids.Count == 0) posted.Remove(key);
     }
 
     // A deploy pull request for the task (task 1565789d, `task pr <url> --deploy`); one it already lists saves nothing.

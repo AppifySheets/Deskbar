@@ -7,7 +7,7 @@ namespace Deskbar.App;
 
 // Deskbar's entries in Claude Code's ~/.claude/settings.json (see ClaudeSkill for why they exist): two that ask for the
 // user (Notification, Stop) while "Teach Claude Code about Deskbar" is on, and four more (SessionStart,
-// UserPromptSubmit, SessionEnd, PostToolUse for `gh pr create`, `gh issue create`, `gh pr comment` and `task ask` only, see CreatingCommands,
+// UserPromptSubmit, SessionEnd, PostToolUse for `gh pr create`, `gh issue create`, `gh pr comment`, `gh issue comment`, `gh api` on comments and `task ask` only, see CreatingCommands,
 // PostToolUse for the Skill tool, see SkillEntry, and PreToolUse plus PostToolUse
 // for the AskUserQuestion dialog, see DialogEntry) while Claude Code sessions also keep their tasks (AppState.ClaudeTasksInEffect; design
 // docs/superpowers/specs/2026-11-22-tasks-board-design.md, "Who gets it"). Each runs a script that hands the event's
@@ -241,7 +241,12 @@ static class ClaudeHooks
     // session that comments on a pull request asked something there, so the pull request goes on its task as asked and
     // the comment watch wakes it with the reply (TaskIssues.Commented checks the command again). A prefix like the two
     // creates; the settings sync below rewrites the entries, so an installed Deskbar picks it up at its next start.
-    static readonly string[] CreatingCommands = ["gh pr create*", "gh issue create*", "gh pr comment*", "*task ask*"];
+    // `gh issue comment*` (task a0b3ec76): the comment link it prints is remembered as the task's own (TaskIssues.Posted),
+    // because the issue watch now counts an unmarked comment under the shared login as the other side's unless the task's
+    // own sessions posted it. Without this entry a session's own unmarked issue comment would wake it a minute later.
+    // `gh api*comments*` for the same reason: some sessions post comments through the API (TaskIssues.Posted checks that
+    // the command really sends a body; a read of the comments is heard and changes nothing).
+    static readonly string[] CreatingCommands = ["gh pr create*", "gh issue create*", "gh pr comment*", "gh issue comment*", "gh api*comments*", "*task ask*"];
 
     static JsonObject ToolEntry(string tool, string created, string command) =>
         new()

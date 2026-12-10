@@ -424,7 +424,11 @@ public sealed partial class RemoteControl
         var links = TaskPullRequests.Created(hook.ToolCommand, hook.ToolOutput);
         var issues = TaskIssues.Created(hook.ToolCommand, hook.ToolOutput);
         var commented = TaskIssues.Commented(hook.ToolCommand, hook.ToolOutput);
-        if (links.Count == 0 && issues.Count == 0 && commented.Count == 0) return Maybe<string>.None;
+        // Task a0b3ec76: every comment the command posted (`gh issue comment` or `gh pr comment`) is remembered as this
+        // task's own, so the issue watch, which now counts an unmarked comment under the shared login as the other side's,
+        // does not wake the session with what it wrote itself. Says nothing on its own.
+        var posted = TaskIssues.Posted(hook.ToolCommand, hook.ToolOutput);
+        if (links.Count == 0 && issues.Count == 0 && commented.Count == 0 && posted.Count == 0) return Maybe<string>.None;
         var own = service.Board.TaskOf(hook.SessionId);
         var target = own.Or(() => service.Board.LastTaskOf(hook.SessionId));
         // Decided against the task as it was BEFORE this command's own links went on, and before any of them: a comment's
@@ -438,6 +442,9 @@ public sealed partial class RemoteControl
                 links.ToList().ForEach(link => service.AddPullRequest(task.Id, link));
                 issues.ToList().ForEach(issue => service.AddIssue(task.Id, issue, IssueSide.Filed));
                 asked.ToList().ForEach(link => service.AddIssue(task.Id, link, IssueSide.Asked));
+                // After the threads went on, so a comment that just made its pull request an asked thread is kept too
+                // (CommentsPosted keeps only comments on threads the task watches).
+                service.CommentsPosted(task.Id, posted);
             });
         // Nothing to say when the only thing seen was a comment on a pull request already on the task (its own, or one
         // asked before): the prompt line names it already.

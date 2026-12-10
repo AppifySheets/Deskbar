@@ -89,6 +89,26 @@ public sealed class TaskIssueStoreTests : IDisposable
         Assert.Equal(5, service.Board.Tasks.Single().Issues.Single().LastComment);
     }
 
+    // Task a0b3ec76: an unmarked comment under the shared login wakes the session unless one of the task's own sessions
+    // posted it (the PostToolUse hook tells CommentsPosted); the posted id is forgotten once a look has passed it.
+    [Fact]
+    public void An_unmarked_same_login_comment_wakes_unless_the_task_posted_it()
+    {
+        var (board, task) = Made();
+        var (service, id, nudges) = Service(board.AddIssue(task.Id, Issue3, IssueSide.Filed, clock).Value
+            .RememberIssue(task.Id, new TaskIssue(Issue3, IssueSide.Filed, 10, false)).Value, task.Id);
+        IssueComment Unmarked(long n, string text) =>
+            new(n, "jane", text, $"https://github.com/octo-org/briefs/issues/3#issuecomment-{n}", null, "MEMBER");
+
+        service.CommentsPosted(id, [new PostedComment(Issue3, 11)]);
+        service.IssueLooked(id, Issue3, new IssueFacts(false, "", [Unmarked(11, "my own reply")]), "jane");
+        Assert.Empty(nudges);
+
+        service.IssueLooked(id, Issue3, new IssueFacts(false, "", [Unmarked(11, "my own reply"), Unmarked(12, "the other PC's answer")]), "jane");
+        Assert.Contains("the other PC's answer", Assert.Single(nudges).Text);
+        Assert.Equal(12, service.Board.Tasks.Single().Issues.Single().LastComment);
+    }
+
     [Fact]
     public void The_issues_survive_a_save_and_a_load()
     {

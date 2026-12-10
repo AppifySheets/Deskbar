@@ -166,10 +166,93 @@ public sealed class TaskIssuesTests
     }
 
     [Fact]
-    public void Without_a_marker_another_login_counts_and_ones_own_does_not()
+    public void Without_a_marker_another_login_counts_and_ones_own_counts_unless_this_task_posted_it()
     {
         Assert.True(TaskIssues.FromOtherSide(Comment(1, "bob", "Looks good"), IssueSide.Filed, "jane"));
-        Assert.False(TaskIssues.FromOtherSide(Comment(2, "Jane", "a note to self"), IssueSide.Filed, "jane"));
+        // Task a0b3ec76: Deskbar #1071 was answered at 13:27 by a Claude on another PC under the filer's own login, with
+        // no marker, and the filing session never heard it. One's own login is the other side unless this task posted it.
+        Assert.True(TaskIssues.FromOtherSide(Comment(2, "Jane", "answered from the other PC"), IssueSide.Filed, "jane"));
+        Assert.True(TaskIssues.FromOtherSide(Comment(2, "Jane", "answered from the other PC"), IssueSide.Picked, "jane", posted: new HashSet<long> { 9 }));
+        Assert.True(TaskIssues.FromOtherSide(Comment(2, "Jane", "answered from the other PC"), IssueSide.Asked, "jane"));
+        Assert.False(TaskIssues.FromOtherSide(Comment(2, "Jane", "what this task's session wrote"), IssueSide.Filed, "jane", posted: new HashSet<long> { 2 }));
+        Assert.False(TaskIssues.FromOtherSide(Comment(2, "Jane", "what this task's session wrote"), IssueSide.Asked, "jane", posted: new HashSet<long> { 2 }));
+        // A task's own pull request keeps the login rule: the person's own comments there are not the other side's.
+        Assert.False(TaskIssues.FromOtherSide(Comment(3, "jane", "a note on my own pull request"), IssueSide.Author, "jane"));
+        Assert.True(TaskIssues.FromOtherSide(Comment(4, "bob", "a review remark"), IssueSide.Author, "jane"));
+        // A marker still decides first: the own side's marker never counts, whatever was posted.
+        Assert.False(TaskIssues.FromOtherSide(Comment(5, "jane", TaskIssues.BusinessMarker + "\nmine"), IssueSide.Filed, "jane"));
+    }
+
+    [Fact]
+    public void A_look_tells_an_unmarked_same_login_comment_unless_this_task_posted_it()
+    {
+        var issue = new TaskIssue(Issue3, IssueSide.Filed, 10, false);
+        var facts = new IssueFacts(false, "", [Comment(11, "jane", "the session's own reply"), Comment(12, "jane", "the other PC's answer")]);
+        var step = TaskIssues.Step(issue, facts, "jane", new HashSet<long> { 11 });
+        Assert.Equal([12L], step.NewComments.Select(c => c.Id));
+        Assert.Equal(12, step.Issue.LastComment);
+    }
+
+    [Fact]
+    public void Posted_reads_the_comment_links_gh_issue_comment_and_gh_pr_comment_print()
+    {
+        Assert.Equal([new PostedComment(Issue3, 77)],
+            TaskIssues.Posted("gh issue comment 3 --repo octo-org/briefs --body-file f", "https://github.com/octo-org/briefs/issues/3#issuecomment-77\n"));
+        var pr = TaskIssues.Posted("cd x && gh pr comment 7 -b hi", "https://github.com/o/r/pull/7#issuecomment-99");
+        Assert.Equal(["o/r#7 99"], pr.Select(c => $"{c.Link.Key} {c.Id}"));
+        // Another command, or no comment link, posts nothing.
+        Assert.Empty(TaskIssues.Posted("gh issue view 3 --comments", "https://github.com/octo-org/briefs/issues/3#issuecomment-77"));
+        Assert.Empty(TaskIssues.Posted("echo gh issue comment 3", "https://github.com/octo-org/briefs/issues/3#issuecomment-77"));
+        Assert.Empty(TaskIssues.Posted("gh issue comment 3 -b hi", "https://github.com/octo-org/briefs/issues/3"));
+        Assert.Empty(TaskIssues.Posted(Maybe<string>.None, "https://github.com/octo-org/briefs/issues/3#issuecomment-77"));
+    }
+
+    // Review finding 2: a comment posted through the API is the session's own too; a read of the comments is not.
+    [Fact]
+    public void Posted_reads_the_html_url_of_a_comment_made_through_gh_api()
+    {
+        const string made = "{\"id\":88,\"html_url\":\"https://github.com/octo-org/briefs/issues/3#issuecomment-88\",\"user\":{\"html_url\":\"https://github.com/jane\"}}";
+        Assert.Equal([new PostedComment(Issue3, 88)], TaskIssues.Posted("gh api repos/octo-org/briefs/issues/3/comments -f body=hi", made));
+        Assert.Equal([new PostedComment(Issue3, 88)], TaskIssues.Posted("gh api -X POST repos/octo-org/briefs/issues/3/comments -F 'body=@reply.md'", made));
+        Assert.Empty(TaskIssues.Posted("gh api repos/octo-org/briefs/issues/3/comments", "[" + made + "]"));
+    }
+
+    // Review finding 3: another command's output in the same line cannot pass the other side's comment off as one's own.
+    [Fact]
+    public void Posted_takes_only_bare_links_and_one_per_posting_command()
+    {
+        Assert.Empty(TaskIssues.Posted("gh issue comment 3 -b hi; gh issue view 3 --json comments",
+            "{\"comments\":[{\"url\":\"https://github.com/octo-org/briefs/issues/3#issuecomment-70\"}]}"));
+        Assert.Equal([new PostedComment(Issue3, 77)], TaskIssues.Posted("gh issue comment 3 -b hi && gh issue view 3 --json comments --jq '.comments[].url'",
+            "https://github.com/octo-org/briefs/issues/3#issuecomment-77\r\nhttps://github.com/octo-org/briefs/issues/3#issuecomment-70\r\n"));
+    }
+
+    // Review finding 1: a look that lands before the post's hook holds an unmarked own-login comment back for PostHold,
+    // telling what came before it and counting nothing from it on as seen; a later look tells it if it is still unclaimed.
+    [Fact]
+    public void A_young_unclaimed_own_login_comment_is_held_for_the_next_look()
+    {
+        var now = new DateTimeOffset(2026, 12, 10, 13, 27, 30, TimeSpan.Zero);
+        IssueComment At(long id, string login, string body, DateTimeOffset at) =>
+            new(id, login, body, $"https://github.com/octo-org/briefs/issues/3#issuecomment-{id}", at, "MEMBER");
+        var issue = new TaskIssue(Issue3, IssueSide.Filed, 10, false);
+        var facts = new IssueFacts(false, "", [
+            At(11, "bob", "before it", now.AddMinutes(-1)),
+            At(12, "jane", "maybe the session's own", now.AddSeconds(-2)),
+            At(13, "bob", "after it", now.AddSeconds(-1)),
+        ]);
+
+        var held = TaskIssues.Step(issue, facts, "jane", null, now);
+        Assert.Equal([11L], held.NewComments.Select(c => c.Id));
+        Assert.Equal(11, held.Issue.LastComment);
+
+        // The hook landed meanwhile: the comment is the session's own, and the one after it is told.
+        var claimed = TaskIssues.Step(held.Issue, facts, "jane", new HashSet<long> { 12 }, now.AddMinutes(1));
+        Assert.Equal([13L], claimed.NewComments.Select(c => c.Id));
+        // No hook ever claimed it: once older than PostHold it is the other side's.
+        var unclaimed = TaskIssues.Step(held.Issue, facts, "jane", null, now.AddMinutes(1));
+        Assert.Equal([12L, 13L], unclaimed.NewComments.Select(c => c.Id));
+        Assert.Equal(13, unclaimed.Issue.LastComment);
     }
 
     [Fact]

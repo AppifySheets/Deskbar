@@ -22,6 +22,15 @@ namespace Deskbar.Core.Tasks;
 // the pick-up's instructions say so): a comment carrying the other side's marker is the other side's; one with no
 // marker counts when another login wrote it (a person commenting on GitHub). The task's own side never wakes it.
 //
+// AN UNMARKED COMMENT UNDER ONE'S OWN LOGIN (task a0b3ec76). It used to count as one's own, always. Then a Claude on
+// another PC, signed in to GitHub as the same person and never told about markers, answered Deskbar #1071 at
+// 2026-12-10 13:27 UTC, and the filing session was never woken. So now the login alone no longer settles it: an unmarked
+// comment by one's own login is the other side's unless THIS TASK's sessions posted it. The PostToolUse hook reads the
+// comment link `gh issue comment` and `gh pr comment` print (Posted) and TaskService remembers those ids per task and
+// thread until a look has passed them. A task's own pull request (side Author) keeps the old rule: the PR comment watch
+// spec (2026-12-09, "Not in this design") left the person's own comments on their sessions' pull requests unheard, since
+// they talk to those sessions on the task.
+//
 // Nothing here runs a process: GitHubCli asks gh, IssueWatchPoll decides when, TaskService keeps the memory. These are
 // the pure rules, tested without GitHub.
 public static class TaskIssues
@@ -140,15 +149,66 @@ public static class TaskIssues
 
     /// <summary>
     /// Whether a comment is the other side's: it carries a Deskbar marker that is not this side's, or it carries none and
-    /// a login other than this machine's own GitHub login wrote it. A claim comment (<see cref="InboxRules.ClaimOf"/>) is
-    /// never the other side: it says which PC took the thread, it answers nothing (<see cref="IssueStep.Claims"/>).
+    /// either a login other than this machine's own GitHub login wrote it, or this login wrote it and it is not one of
+    /// <paramref name="posted"/>, the comments this task's own sessions posted (never for a task's own pull request). A
+    /// claim comment (<see cref="InboxRules.ClaimOf"/>) is never the other side: it says which PC took the thread, it
+    /// answers nothing (<see cref="IssueStep.Claims"/>).
     /// </summary>
-    public static bool FromOtherSide(IssueComment comment, IssueSide side, string me, IssueKind kind = IssueKind.Issue) =>
+    public static bool FromOtherSide(IssueComment comment, IssueSide side, string me, IssueKind kind = IssueKind.Issue, IReadOnlySet<long>? posted = null) =>
         // An untrusted comment (a stranger's or a bot's) is checked before anything else: no marker vouches for it.
         Trusted(comment) && InboxRules.ClaimOf(comment.Body).HasNoValue &&
         (comment.Body.TrimStart().StartsWith(MarkerStart, StringComparison.Ordinal)
             ? !comment.Body.TrimStart().StartsWith(OwnMarker(side, kind), StringComparison.Ordinal)
-            : !string.Equals(comment.Login, me, StringComparison.OrdinalIgnoreCase));
+            : !string.Equals(comment.Login, me, StringComparison.OrdinalIgnoreCase)
+                // Task a0b3ec76: one's own login on another PC (another Claude, or the person on GitHub) is the other
+                // side too, unless this task's sessions posted it. Side Author keeps the login rule (see the top).
+                || (side != IssueSide.Author && !(posted?.Contains(comment.Id) ?? false)));
+
+    // The commands that post a comment, each as a command of its own anywhere in the line (the same rule as CommentCommand):
+    // `gh issue comment`, `gh pr comment`, and `gh api` sending a body to a thread's comments, which is how some sessions
+    // post. Review finding 2: a post the hook never sees now wakes its own session a minute later, so the `gh api` form
+    // is heard too. Two posts it still cannot learn: `gh issue close --comment` (gh prints no comment link) and a child
+    // `claude -p` with no task of its own. Both are rare, and the session's marker line still keeps them its own.
+    static readonly Regex PostingCommand = new(
+        @"(^|[;&|(){}\n]\s*)gh\s+((issue|pr)\s+comment\b|api\b[^;&|\n]*/(issues|pulls)/\d+/comments\b[^;&|\n]*(\s-[fF]\s*['""]?body=|--(raw-)?field\s+['""]?body=|--input\b))",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    // The link a post leaves in the output: an issue or pull request link, then #issuecomment-<id>. Review finding 3: only
+    // a link standing alone on its line (what `gh issue comment` and `gh pr comment` print) or as a JSON "html_url" value
+    // (what `gh api` prints for the comment it made) counts, so a compound line's `gh issue view --json comments` cannot
+    // pass another PC's comment off as this session's own.
+    static readonly Regex PostedLink = new(
+        @"(^[ \t]*|""html_url""\s*:\s*"")https?://github\.com/(?<owner>[A-Za-z0-9_.-]+)/(?<repo>[A-Za-z0-9_.-]+)/(?<kind>issues|pull)/(?<number>\d+)#issuecomment-(?<id>\d+)(?=[ \t]*\r?$|"")",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline);
+
+    /// <summary>
+    /// The comments a session's command posted (task a0b3ec76): when the command posts comments (`gh issue comment`,
+    /// `gh pr comment`, or `gh api` with a body to a thread's comments), the comment links in the tool's output as thread
+    /// and GitHub comment id, at most one per posting command in the line and the first ones; none otherwise. The thread's
+    /// key is what matters, so its kind is read from the link only to keep it right.
+    /// </summary>
+    public static IReadOnlyList<PostedComment> Posted(Maybe<string> command, string output) =>
+        command.HasValue && PostingCommand.Matches(command.Value).Count is var posts and > 0
+            ? PostedLink.Matches(output)
+                .Select(m => int.TryParse(m.Groups["number"].Value, out var n) && n > 0 && long.TryParse(m.Groups["id"].Value, out var id)
+                    ? new PostedComment(new IssueLink(m.Groups["owner"].Value, m.Groups["repo"].Value, n,
+                        m.Groups["kind"].Value.Equals("pull", StringComparison.OrdinalIgnoreCase) ? IssueKind.PullRequest : IssueKind.Issue), id)
+                    : null)
+                .Where(c => c is not null)
+                .Select(c => c!)
+                .DistinctBy(c => (c.Link.Key, c.Id))
+                .Take(posts)
+                .ToArray()
+            : [];
+
+    /// <summary>
+    /// How long a look holds back an unmarked comment under this machine's own login that this task has not been told it
+    /// posted (review finding 1). The session's command returns, then Claude Code starts the PostToolUse hook, and the
+    /// hook's pipe call reaches Deskbar about a second later; a look landing in between would wake the session with its
+    /// own words. Held, such a comment is decided by the next look, by when the hook has long landed. Generous, for a
+    /// local clock a little behind GitHub's.
+    /// </summary>
+    public static readonly TimeSpan PostHold = TimeSpan.FromSeconds(30);
 
     /// <summary>
     /// Whether a comment may wake a session at all. Anyone can comment on a public repository, and what a comment says
@@ -187,15 +247,28 @@ public static class TaskIssues
     // receiving task (Picked or Author) hears no claims: the claim on its thread is its own PC's, or a losing PC's that is
     // about to be deleted, and neither is news to it. Claims count in the same window as comments (after LastComment, or
     // after Since on a first look) and only from trusted commenters, as everything the watch tells.
-    public static IssueStep Step(TaskIssue issue, IssueFacts facts, string me)
+    //
+    // Task a0b3ec76: `posted` is what this task's own sessions posted on the thread (FromOtherSide), so an unmarked comment
+    // of theirs under the shared login does not wake them. Review finding 1: given `now`, an unmarked own-login comment
+    // younger than PostHold that is not among them may be the session's own whose hook has not landed yet, so the look
+    // stops just below the first such comment: nothing from it on is told or counted as seen, and the next look decides.
+    public static IssueStep Step(TaskIssue issue, IssueFacts facts, string me, IReadOnlySet<long>? posted = null, DateTimeOffset? now = null)
     {
-        var newest = facts.Comments.Count == 0 ? issue.LastComment ?? 0 : Math.Max(facts.Comments.Max(c => c.Id), issue.LastComment ?? 0);
+        var tells = issue.LastComment is not null || issue.Since is not null;
+        var heldFrom = tells && now is { } at
+            ? facts.Comments
+                .Where(c => c.Id > (issue.LastComment ?? 0) && c.Created > at - PostHold && MaybeOwnPost(c, issue.Side, me, posted))
+                .Select(c => (long?)c.Id)
+                .Min()
+            : null;
+        var visible = heldFrom is { } held ? facts.Comments.Where(c => c.Id < held).ToArray() : facts.Comments;
+        var newest = visible.Count == 0 ? issue.LastComment ?? 0 : Math.Max(visible.Max(c => c.Id), issue.LastComment ?? 0);
         var window = issue.LastComment is { } last
-            ? facts.Comments.Where(c => c.Id > last).OrderBy(c => c.Id).ToArray()
+            ? visible.Where(c => c.Id > last).OrderBy(c => c.Id).ToArray()
             : issue.Since is { } since
-                ? facts.Comments.Where(c => c.Created > since).OrderBy(c => c.Id).ToArray()
+                ? visible.Where(c => c.Created > since).OrderBy(c => c.Id).ToArray()
                 : [];
-        var fresh = window.Where(c => FromOtherSide(c, issue.Side, me, issue.Link.Kind)).ToArray();
+        var fresh = window.Where(c => FromOtherSide(c, issue.Side, me, issue.Link.Kind, posted)).ToArray();
         var claims = issue.Side is IssueSide.Filed or IssueSide.Asked
             ? window.Where(c => Trusted(c) && InboxRules.ClaimOf(c.Body).HasValue).ToArray()
             : [];
@@ -209,6 +282,15 @@ public static class TaskIssues
             Claims = claims,
         };
     }
+
+    // A comment the other side's rule counts only because this task was not told it posted it: trusted, unmarked, under
+    // this machine's own login, on a side other than Author, and not among `posted` (review finding 1, Step's hold).
+    static bool MaybeOwnPost(IssueComment comment, IssueSide side, string me, IReadOnlySet<long>? posted) =>
+        side != IssueSide.Author
+        && Trusted(comment)
+        && !comment.Body.TrimStart().StartsWith(MarkerStart, StringComparison.Ordinal)
+        && string.Equals(comment.Login, me, StringComparison.OrdinalIgnoreCase)
+        && !(posted?.Contains(comment.Id) ?? false);
 
     /// <summary>A comment's text as Deskbar shows and sends it: the marker line, if any, taken off.</summary>
     public static string Text(IssueComment comment) =>
@@ -371,6 +453,9 @@ public enum IssueSide { Filed, Picked, Author, Asked }
 /// the PR comment watch existed has neither, so its first look only seeds (TaskBoard.SeedOwnPullThreads).
 /// </summary>
 public sealed record TaskIssue(IssueLink Link, IssueSide Side, long? LastComment, bool Closed, DateTimeOffset? Since = null);
+
+/// <summary>A comment a task's own session posted on a thread, as its command's output named it (task a0b3ec76).</summary>
+public sealed record PostedComment(IssueLink Link, long Id);
 
 /// <summary>One comment on an issue: GitHub's id, who wrote it, its text, its link and when it was written.</summary>
 public sealed record IssueComment(long Id, string Login, string Body, string Url, DateTimeOffset? Created = null, string Association = "", bool Bot = false);
