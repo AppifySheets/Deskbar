@@ -146,21 +146,24 @@ public sealed class InboxRulesTests
 
     // Review Focus 3: only a person's assignment hands work to a Claude.
     [Fact]
-    public void Bot_assignment_is_not_a_person()
+    public void Assigner_is_the_person_who_assigned_and_never_a_bot()
     {
-        Assert.False(InboxRules.AssignedByPerson("""{"assignee":"p","actor":"some-app","type":"Bot"}""", "p"));
-        Assert.False(InboxRules.AssignedByPerson("""{"assignee":"p","actor":"x[bot]","type":"User"}""", "p"));
-        Assert.True(InboxRules.AssignedByPerson("""{"assignee":"p","actor":"ann","type":"User"}""", "p"));
-        Assert.False(InboxRules.AssignedByPerson("""{"assignee":"someone-else","actor":"ann","type":"User"}""", "p"));
-        Assert.False(InboxRules.AssignedByPerson("", "p"));
+        Assert.False(InboxRules.AssignerOf("""{"assignee":"p","actor":"some-app","type":"Bot"}""", "p").HasValue);
+        Assert.False(InboxRules.AssignerOf("""{"assignee":"p","actor":"x[bot]","type":"User"}""", "p").HasValue);
+        Assert.False(InboxRules.AssignerOf("""{"assignee":"p","actor":"","type":"User"}""", "p").HasValue);
+        Assert.Equal(Maybe.From("ann"), InboxRules.AssignerOf("""{"assignee":"p","actor":"ann","type":"User"}""", "p"));
+        Assert.False(InboxRules.AssignerOf("""{"assignee":"someone-else","actor":"ann","type":"User"}""", "p").HasValue);
+        Assert.False(InboxRules.AssignerOf("", "p").HasValue);
         // The newest assignment of the login decides: a bot re-assigning after a person does not count.
-        Assert.False(InboxRules.AssignedByPerson("""
+        Assert.False(InboxRules.AssignerOf("""
             {"assignee":"p","actor":"ann","type":"User"}
             {"assignee":"P","actor":"x[bot]","type":"Bot"}
-            """, "p"));
-        Assert.True(InboxRules.AssignedByPerson("""
+            """, "p").HasValue);
+        // And a person re-assigning after another person is the one named.
+        Assert.Equal(Maybe.From("bob"), InboxRules.AssignerOf("""
             {"assignee":"p","actor":"x[bot]","type":"Bot"}
             {"assignee":"p","actor":"ann","type":"User"}
+            {"assignee":"p","actor":"bob","type":"User"}
             """, "p"));
     }
 }

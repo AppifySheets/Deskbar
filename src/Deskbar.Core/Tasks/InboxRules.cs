@@ -29,7 +29,7 @@ public static class InboxRules
 
     /// <summary>
     /// The --jq that turns a thread's events (<c>repos/o/r/issues/n/events</c>) into one JSON line per assignment, as
-    /// <see cref="AssignedByPerson"/> reads them: who was assigned, who assigned them, and whether that was a bot.
+    /// <see cref="AssignerOf"/> reads them: who was assigned, who assigned them, and whether that was a bot.
     /// </summary>
     public const string AssignJq = ".[] | select(.event == \"assigned\") | {assignee: .assignee.login, actor: .actor.login, type: .actor.type}";
 
@@ -131,24 +131,27 @@ public static class InboxRules
         task.StatusLog.Where(c => c.To == TaskStatus.Closed).Select(c => c.At).DefaultIfEmpty(task.UpdatedAt).Max();
 
     /// <summary>
-    /// Whether a person, not a bot, assigned the thread to <paramref name="login"/>: the newest <c>assigned</c> event for
-    /// that login (gh's answer through <see cref="AssignJq"/>, oldest first as GitHub lists events) has an actor whose
-    /// type is not Bot and whose login does not end in "[bot]". No such event, or one that does not read, is false.
+    /// Who assigned the thread to <paramref name="login"/>: the actor of the newest <c>assigned</c> event for that login
+    /// (gh's answer through <see cref="AssignJq"/>, oldest first as GitHub lists events), when that actor is a person: its
+    /// type is not Bot, its login does not end in "[bot]" and is not empty. None when there is no such event, it does not
+    /// read, or a bot made it.
     /// </summary>
     //
     // Ruling (spec "Rules", "Who can hand work to a Claude", checked once per new thread): GitHub lets only triage access
     // or more add an assignee or a label, so a person's assignment already proves the access; no permission call is made.
-    // A bot is refused even with access: CI and apps would otherwise hand sessions work on every run.
-    public static bool AssignedByPerson(string eventsJqLines, string login) =>
+    // A bot is refused even with access: CI and apps would otherwise hand sessions work on every run. The actor is also
+    // the name the task's first line and description give ("{actor} assigned ... to your Claude."), so the same event
+    // that admits the thread names who handed it over.
+    public static Maybe<string> AssignerOf(string eventsJqLines, string login) =>
         eventsJqLines.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(ReadAssignment)
             .Where(a => a.HasValue && string.Equals(a.Value.Assignee, login, StringComparison.OrdinalIgnoreCase))
             .Select(a => a.Value)
             .TryLast()
-            .Map(a => !string.Equals(a.Type, "Bot", StringComparison.OrdinalIgnoreCase)
+            .Where(a => !string.Equals(a.Type, "Bot", StringComparison.OrdinalIgnoreCase)
                 && !a.Actor.EndsWith("[bot]", StringComparison.OrdinalIgnoreCase)
                 && a.Actor.Length > 0)
-            .GetValueOrDefault(false);
+            .Map(a => a.Actor);
 
     /// <summary>
     /// The first line on the thread of a task the inbox made (spec "The flow" step 8, plan Global Constraints):
