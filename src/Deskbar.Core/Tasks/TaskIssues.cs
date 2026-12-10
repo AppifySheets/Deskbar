@@ -41,6 +41,29 @@ public static class TaskIssues
     // `gh issue create` as a command of its own anywhere in the line, the same rule as TaskPullRequests' CreateCommand.
     static readonly Regex CreateCommand = new(@"(^|[;&|(){}\n]\s*)gh\s+issue\s+create\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    // A GitHub issue OR pull request link anywhere in a text (PR comment watch). GitHub numbers issues and pull requests from
+    // one sequence, so the number alone names the thread; the kind only decides which URL form is written back.
+    static readonly Regex ThreadLink = new(@"https?://github\.com/(?<owner>[A-Za-z0-9_.-]+)/(?<repo>[A-Za-z0-9_.-]+)/(?<kind>issues|pull)/(?<number>\d+)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Every GitHub issue or pull request link in a text, in order, each once, with its kind. A link into a thread's
+    /// comment (`.../pull/7#issuecomment-1`) is its thread. Unlike <see cref="In"/>, which stays issues-only because the
+    /// `gh issue create` hook relies on it, this is what the watch reads a stored entry or a task's own link through.
+    /// </summary>
+    public static IReadOnlyList<IssueLink> Thread(string? text) =>
+        string.IsNullOrEmpty(text)
+            ? []
+            : ThreadLink.Matches(text)
+                .Select(m => int.TryParse(m.Groups["number"].Value, out var n) && n > 0
+                    ? new IssueLink(m.Groups["owner"].Value, m.Groups["repo"].Value, n,
+                        m.Groups["kind"].Value.Equals("pull", StringComparison.OrdinalIgnoreCase) ? IssueKind.PullRequest : IssueKind.Issue)
+                    : null)
+                .Where(link => link is not null)
+                .Select(link => link!)
+                .DistinctBy(link => link.Key)
+                .ToArray();
+
     /// <summary>Every GitHub issue link in a text, in order, each once.</summary>
     public static IReadOnlyList<IssueLink> In(string? text) =>
         string.IsNullOrEmpty(text)
@@ -170,18 +193,28 @@ public static class TaskIssues
     public const string CommentsJq = ".[] | {id, login: .user.login, body, url: .html_url, created: .created_at}";
 }
 
-/// <summary>A GitHub issue, as a task records it. <see cref="Key"/> is the lower-cased "owner/repo#n".</summary>
-public sealed record IssueLink(string Owner, string Repo, int Number)
+/// <summary>Whether a watched thread is an issue or a pull request (PR comment watch).</summary>
+public enum IssueKind { Issue, PullRequest }
+
+/// <summary>
+/// A GitHub issue or pull request, as a task records it. <see cref="Key"/> is the lower-cased "owner/repo#n", with no
+/// kind: GitHub numbers issues and pull requests from one sequence, so the number is unique in a repository either way.
+/// </summary>
+public sealed record IssueLink(string Owner, string Repo, int Number, IssueKind Kind = IssueKind.Issue)
 {
     public string Key => $"{Owner}/{Repo}#{Number}".ToLowerInvariant();
 
-    public string Url => $"https://github.com/{Owner}/{Repo}/issues/{Number}";
+    public string Url => $"https://github.com/{Owner}/{Repo}/{(Kind == IssueKind.PullRequest ? "pull" : "issues")}/{Number}";
 
     public string Label => $"{Repo}#{Number}";
 }
 
-/// <summary>How an issue came onto a task: its session filed it (the business side) or it was added to be worked on.</summary>
-public enum IssueSide { Filed, Picked }
+/// <summary>
+/// How a thread came onto a task. For an issue: its session filed it (the business side) or it was added to be worked
+/// on. For a pull request: it is the task's own or one handed over (<see cref="Author"/>), or one the session asked a
+/// question on (<see cref="Asked"/>).
+/// </summary>
+public enum IssueSide { Filed, Picked, Author, Asked }
 
 /// <summary>
 /// An issue on a task and what the watch remembers about it: the newest comment id seen (null until the first look),

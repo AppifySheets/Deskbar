@@ -451,7 +451,7 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             t.AnsweredInReply.HasValue ? t.AnsweredInReply.Value.ToUniversalTime() : null,
             t.FirstWords.Length > 0 ? t.FirstWords : null,
             t.Issues.Count > 0
-                ? t.Issues.Select(i => new IssueDto(i.Link.Url, i.Side == IssueSide.Picked ? "picked" : "filed", i.LastComment, i.Closed ? true : null, i.Since)).ToArray()
+                ? t.Issues.Select(i => new IssueDto(i.Link.Url, i.Side switch { IssueSide.Picked => "picked", IssueSide.Author => "author", IssueSide.Asked => "asked", _ => "filed" }, i.LastComment, i.Closed ? true : null, i.Since)).ToArray()
                 : null,
             t.WaitsForSubtasks ? true : null,
             t.HandedOver.Count > 0
@@ -573,11 +573,13 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             DeployRecipe = RecipeOf(d.DeployRecipe),
             AnsweredInReply = d.AnsweredInReply is { } answered ? answered.ToUniversalTime() : Maybe<DateTimeOffset>.None,
             FirstWords = d.FirstWords ?? "",
-            // Each stored issue read back with its side and memory; one whose url is no issue link is dropped, and two
-            // spellings of one issue are one (TaskIssues.In).
+            // Each stored thread (an issue, or since the PR comment watch a pull request) read back with its side and memory;
+            // one whose url is neither is dropped, and two spellings of one thread are one (TaskIssues.Thread). A side that
+            // is not one of the four strings reads as "filed", as it always did.
             Issues = (d.Issues ?? [])
-                .SelectMany(i => TaskIssues.In(i.Url).Take(1).Select(link => new TaskIssue(link,
-                    i.Side == "picked" ? IssueSide.Picked : IssueSide.Filed, i.LastComment, i.Closed == true, i.Since)))
+                .SelectMany(i => TaskIssues.Thread(i.Url).Take(1).Select(link => new TaskIssue(link,
+                    i.Side switch { "picked" => IssueSide.Picked, "author" => IssueSide.Author, "asked" => IssueSide.Asked, _ => IssueSide.Filed },
+                    i.LastComment, i.Closed == true, i.Since)))
                 .DistinctBy(i => i.Link.Key)
                 .ToArray(),
             // Deskbar task a23a93e4: absent, or anything but true, reads as not waiting.
