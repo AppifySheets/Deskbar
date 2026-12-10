@@ -1,3 +1,5 @@
+using Deskbar.Core.Domain;
+
 namespace Deskbar.Core.Remote;
 
 // Where the link stands, for the one line Manage shows.
@@ -9,7 +11,11 @@ public sealed record LinkStatus(
     string? PeerMachine = null,
     string? PeerVersion = null,
     DateTimeOffset? LastSeen = null,
-    string? Problem = null);
+    string? Problem = null)
+{
+    // The LinkFeatures the connected peer listed in its Hello or Welcome. Empty when not connected.
+    public ValueList<string> PeerFeatures { get; init; } = [];
+}
 
 // The link's clocks in one place so tests can run them fast. Order: heartbeat every, silence before the
 // peer is dropped (three missed heartbeats), first redial wait, redial ceiling, how long a pairing code lives.

@@ -3,10 +3,13 @@ using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Net.WebSockets;
+using System.Reactive.Linq;
+using System.Reactive.Subjects;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using CSharpFunctionalExtensions;
+using Deskbar.Core.Domain;
 
 namespace Deskbar.Core.Remote;
 
@@ -67,7 +70,22 @@ public sealed class LinkServer : IAsyncDisposable
     // The client on the other end of an authenticated connection. Id tells two connections from
     // the same machine apart (a stale socket and its replacement). KeyHash names its stored record,
     // which is where its last-seen time is written.
-    sealed record Peer(long Id, WebSocket Socket, string Machine, string Version, DateTimeOffset LastSeen, string KeyHash);
+    sealed record Peer(long Id, WebSocket Socket, string Machine, string Version, DateTimeOffset LastSeen, string KeyHash)
+    {
+        // What the client listed in its Hello (LinkFeatures).
+        public ValueList<string> Features { get; init; } = [];
+    }
+
+    // The current client's channel, once its Welcome has gone out (guarded by gate). Set only after
+    // Welcome, so an app send can never race the Welcome on the socket or reach the client before
+    // it, which would read as an unexpected first answer and make it redial. Null while no client
+    // is past Welcome; Send then fails with "not connected".
+    LinkChannel? talking;
+
+    // App messages from the client (everything but Ping). Synchronized: during a replacement the old
+    // and the new connection's receive loops may both deliver for a moment, and Rx subscribers must
+    // not be called concurrently.
+    readonly ISubject<LinkMessage> received = Subject.Synchronize(new Subject<LinkMessage>());
 
     LinkServer(TcpListener listener, X509Certificate2 certificate, LinkIdentity me, ISecretStore secrets, LinkTimings timings, string endpoint,
         PairedClient? paired)
@@ -147,6 +165,22 @@ public sealed class LinkServer : IAsyncDisposable
 
     public IObservable<LinkStatus> Status => status.Observable;
 
+    // App messages from the connected client, raised on its receive loop and never under a lock of
+    // ours. Handlers must hand off at once (see LinkWire.Converse); the App observes on its dispatcher.
+    public IObservable<LinkMessage> Received => received.AsObservable();
+
+    // Sends an app message to the connected client. Fails with "not connected" when no client is
+    // past Welcome, and with the socket's error when the connection breaks under it. Safe from any
+    // thread: the channel takes turns with the heartbeat.
+    public Task<Result> Send(LinkMessage m)
+    {
+        LinkChannel? channel;
+        lock (gate) channel = talking;
+        return channel is null
+            ? Task.FromResult(Result.Failure("not connected"))
+            : channel.Send(m, stopping.Token);
+    }
+
     // SHA-256 of the certificate, what a paired client pins and what the pairing proof signs.
     public byte[] Fingerprint { get; }
 
@@ -190,7 +224,7 @@ public sealed class LinkServer : IAsyncDisposable
     {
         lock (gate)
             return current is { } c
-                ? new LinkStatus(LinkState.Connected, endpoint, c.Machine, c.Version, c.LastSeen)
+                ? new LinkStatus(LinkState.Connected, endpoint, c.Machine, c.Version, c.LastSeen) { PeerFeatures = c.Features }
                 : new LinkStatus(LinkState.Listening, endpoint, pairedMachine, null, pairedMachine is null ? null : lastSeen);
     }
 
@@ -328,7 +362,8 @@ public sealed class LinkServer : IAsyncDisposable
         using (var limit = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token))
         {
             limit.CancelAfter(LinkWire.OpeningLimit);
-            first = await LinkWire.ReceiveText(ws, limit.Token).ConfigureAwait(false);
+            // The opening limit, not the conversation's: nobody has proved anything yet.
+            first = await LinkWire.ReceiveText(ws, LinkWire.OpeningFrame, limit.Token).ConfigureAwait(false);
         }
         firstMessageIn();
         if (first.IsFailure) return;
@@ -432,7 +467,10 @@ public sealed class LinkServer : IAsyncDisposable
             var keys = ClientKeys.From(secrets);
             if (key.HasValue && keys.Find(key.Value).TryGetValue(out var known))
             {
-                peer = new Peer(Interlocked.Increment(ref nextConnection), ws, hello.Machine, hello.AppVersion, DateTimeOffset.UtcNow, known.KeyHash);
+                peer = new Peer(Interlocked.Increment(ref nextConnection), ws, hello.Machine, hello.AppVersion, DateTimeOffset.UtcNow, known.KeyHash)
+                {
+                    Features = hello.Features,
+                };
                 replaced = current;
                 current = peer;
                 lastSeen = peer.LastSeen;
@@ -447,26 +485,50 @@ public sealed class LinkServer : IAsyncDisposable
         }
 
         replaced?.Socket.Abort();
+        var channel = new LinkChannel(ws);
         try
         {
-            // Inside the try: if a subscriber throws here, the finally below still clears current,
-            // so Status cannot be left showing a Connected client that is gone.
-            status.Publish();
-            if ((await LinkWire.Send(ws, new Welcome(me.MachineId, me.Machine, me.AppVersion), stopping.Token).ConfigureAwait(false)).IsSuccess)
-                await LinkWire.Converse(ws, timings, () => Heard(peer.Id), stopping.Token).ConfigureAwait(false);
+            // Welcome first, through the channel, and only then is the channel the one app sends
+            // use (see talking): nothing may reach the client before its Welcome. Connected is
+            // published after that, so whoever reacts to Connected by sending finds the channel.
+            var welcome = new Welcome(me.MachineId, me.Machine, me.AppVersion) { Features = me.Features };
+            if ((await channel.Send(welcome, stopping.Token).ConfigureAwait(false)).IsSuccess)
+            {
+                lock (gate)
+                    if (current?.Id == peer.Id) talking = channel;
+                // Inside the try: if a subscriber throws here, the finally below still clears
+                // current, so Status cannot be left showing a Connected client that is gone.
+                status.Publish();
+                await LinkWire.Converse(channel, timings, () => Heard(peer.Id), m => Deliver(peer.Id, m), stopping.Token).ConfigureAwait(false);
+            }
         }
         finally
         {
             // Over, by silence, by the client leaving, by replacement or by Forget. Only the peer
-            // that is still current changes state; a replaced one has nothing left to say.
+            // that is still current changes state; a replaced one has nothing left to say. The
+            // channel is closed either way, so a send that picked it up a moment ago fails at once.
+            channel.Close();
             lock (gate)
+            {
+                if (talking == channel) talking = null;
                 if (current?.Id == peer.Id)
                 {
                     lastSeen = current.LastSeen;
                     current = null;
                 }
+            }
             status.Publish();
         }
+    }
+
+    // An app message from a connection: passed on only while that connection is the current client,
+    // so a replaced socket's last words do not reach the app as if the new one had said them.
+    // Raised outside the lock.
+    void Deliver(long id, LinkMessage m)
+    {
+        bool live;
+        lock (gate) live = current?.Id == id;
+        if (live) received.OnNext(m);
     }
 
     void Heard(long id)
@@ -527,6 +589,7 @@ public sealed class LinkServer : IAsyncDisposable
         // The PFX import wrote the private key to a temporary key file; Dispose deletes it.
         certificate.Dispose();
         status.Complete();
+        received.OnCompleted();
         // stopping is deliberately not disposed: a connection that outlived the wait above may
         // still read stopping.Token, which throws on a disposed source. Cancelled and timer-free,
         // it holds nothing that needs releasing.

@@ -1,4 +1,6 @@
 using System.Net.WebSockets;
+using System.Reactive.Linq;
+using System.Reactive.Subjects;
 using System.Security.Cryptography;
 using CSharpFunctionalExtensions;
 
@@ -36,7 +38,19 @@ public sealed class LinkClient : IAsyncDisposable
 
     // How one dial ended: Stop means do not dial again (only the person can fix it), otherwise
     // redial after the backoff. Welcomed resets the backoff: the server was fine a moment ago.
-    sealed record Outcome(bool Stop, string? Problem, bool Welcomed);
+    // Slow: redial at RetryMax straight away (a refusal that only an update on the other PC lifts).
+    sealed record Outcome(bool Stop, string? Problem, bool Welcomed)
+    {
+        public bool Slow { get; init; }
+    }
+
+    // The channel of this generation's connection once Welcome is in (guarded by gate). Null while
+    // not connected; Send then fails with "not connected".
+    LinkChannel? talking;
+
+    // App messages from the server. Synchronized, as on the server: a loop winding down and its
+    // replacement may overlap for a moment, and Rx subscribers must not be called concurrently.
+    readonly ISubject<LinkMessage> received = Subject.Synchronize(new Subject<LinkMessage>());
 
     public LinkClient(LinkIdentity me, ISecretStore secrets, LinkTimings timings)
     {
@@ -49,6 +63,21 @@ public sealed class LinkClient : IAsyncDisposable
     }
 
     public IObservable<LinkStatus> Status => status.Observable;
+
+    // App messages from the server, raised on the receive loop and never under a lock of ours.
+    // Handlers must hand off at once (see LinkWire.Converse); the App observes on its dispatcher.
+    public IObservable<LinkMessage> Received => received.AsObservable();
+
+    // Sends an app message to the server. Fails with "not connected" unless a connection is past
+    // Welcome, and with the socket's error when it breaks under it. Safe from any thread.
+    public Task<Result> Send(LinkMessage m)
+    {
+        LinkChannel? channel;
+        lock (gate) channel = talking;
+        return channel is null
+            ? Task.FromResult(Result.Failure("not connected"))
+            : channel.Send(m, disposing.Token);
+    }
 
     // Pairs with a server from its address and the code it shows. On success the pairing is stored
     // and normal dialing starts with it, replacing any earlier pairing. On failure nothing changes:
@@ -209,6 +238,7 @@ public sealed class LinkClient : IAsyncDisposable
                 return;
             }
             if (outcome.Welcomed) wait = timings.RetryFirst;
+            if (outcome.Slow) wait = timings.RetryMax;
             Set(gen, _ => new LinkStatus(LinkState.Connecting, p.Endpoint, Problem: outcome.Problem));
 
             try
@@ -255,28 +285,58 @@ public sealed class LinkClient : IAsyncDisposable
         if (connected.IsFailure)
             return changed ? new Outcome(true, CertificateChanged, false) : new Outcome(false, NoAnswer(p.Endpoint), false);
 
-        if ((await LinkWire.Send(ws, new Hello(LinkProtocol.Version, p.ClientKey, me.Machine, me.AppVersion), ct).ConfigureAwait(false)).IsFailure)
+        var hello = new Hello(LinkProtocol.Version, p.ClientKey, me.Machine, me.AppVersion) { Features = me.Features };
+        if ((await LinkWire.Send(ws, hello, ct).ConfigureAwait(false)).IsFailure)
             return new Outcome(false, null, false);
 
         var answer = await ReceiveFirst(ws, ct).ConfigureAwait(false);
         switch (answer.IsSuccess ? answer.Value : null)
         {
             case Welcome w:
-                Set(gen, _ => new LinkStatus(LinkState.Connected, p.Endpoint, w.Machine, w.AppVersion, DateTimeOffset.UtcNow));
-                await LinkWire.Converse(ws, timings,
-                    () => Set(gen, s => s.State == LinkState.Connected ? s with { LastSeen = DateTimeOffset.UtcNow } : s),
-                    ct).ConfigureAwait(false);
+                // The channel exists before anyone is told Connected, so an app send that reacts to
+                // Connected finds it. It is published only for this generation's connection.
+                var channel = new LinkChannel(ws);
+                lock (gate)
+                    if (gen == generation) talking = channel;
+                try
+                {
+                    Set(gen, _ => new LinkStatus(LinkState.Connected, p.Endpoint, w.Machine, w.AppVersion, DateTimeOffset.UtcNow)
+                    {
+                        PeerFeatures = w.Features,
+                    });
+                    await LinkWire.Converse(channel, timings,
+                        () => Set(gen, s => s.State == LinkState.Connected ? s with { LastSeen = DateTimeOffset.UtcNow } : s),
+                        m => Deliver(gen, m),
+                        ct).ConfigureAwait(false);
+                }
+                finally
+                {
+                    channel.Close();
+                    lock (gate)
+                        if (talking == channel) talking = null;
+                }
                 return new Outcome(false, null, true);
 
-            // "key" and "protocol" are for the person to fix (pair again, update); redialing would
-            // only be refused again. Anything else may pass, so it is retried with the reason shown.
+            // "key" is for the person to fix (pair again); redialing would only be refused again.
+            // "protocol" is fixed by updating the older Deskbar, which then answers without anyone
+            // touching this PC: keep dialing, at the slow interval. Anything else may pass, so it is
+            // retried with the reason shown.
             case Refused r:
                 await LinkWire.Close(ws, ct).ConfigureAwait(false);
-                return new Outcome(r.Reason is "key" or "protocol", Explain(r), false);
+                return new Outcome(r.Reason is "key", Explain(r), false) { Slow = r.Reason is "protocol" };
 
             default:
                 return new Outcome(false, null, false);
         }
+    }
+
+    // An app message from this generation's connection; one from a loop that is winding down after
+    // Pair or Unpair replaced it is dropped. Raised outside the lock.
+    void Deliver(long gen, LinkMessage m)
+    {
+        bool live;
+        lock (gate) live = gen == generation;
+        if (live) received.OnNext(m);
     }
 
     // wss://endpoint/deskbar-link, or a failure when the endpoint is not something a URI can hold.
@@ -334,5 +394,6 @@ public sealed class LinkClient : IAsyncDisposable
             // must not throw either way.
         }
         status.Complete();
+        received.OnCompleted();
     }
 }

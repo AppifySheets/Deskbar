@@ -67,6 +67,11 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
     readonly ISubject<Unit> changed = Subject.Synchronize(new Subject<Unit>());
     readonly IDisposable pipeline;
 
+    // App messages from either end, the host's own streams so a subscriber keeps hearing across a server rebuilt by a
+    // settings change or a client rebuilt after a failed start. Synchronized: an old and a new end may overlap.
+    readonly ISubject<LinkMessage> fromClient = Subject.Synchronize(new Subject<LinkMessage>());
+    readonly ISubject<LinkMessage> fromServer = Subject.Synchronize(new Subject<LinkMessage>());
+
     // The client, built by StartClient (guarded by clientGate); null while its stored pairing cannot be read.
     readonly object clientGate = new();
     LinkClient? client;
@@ -159,7 +164,9 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
         if (made is not null)
             // Replays the current status at once, so clientState is set from here on. A SerialDisposable, so a dispose
             // that came in meanwhile also ends this subscription.
-            clientWatch.Disposable = made.Status.Subscribe(SetClient);
+            clientWatch.Disposable = new CompositeDisposable(
+                made.Status.Subscribe(SetClient),
+                made.Received.Subscribe(m => Forward(fromServer, m)));
         else if (failed is not null)
         {
             trace($"remote link: the client could not start: {failed.Message}");
@@ -333,7 +340,34 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
     Result<Running> Start(Settings s) =>
         ChooseAddress(s.Address).Bind(address =>
             LinkServer.Start(bindAs(address), s.Port ?? LinkEndpoint.DefaultPort, identity, secrets, LinkTimings.Default)
-                .Map(server => new Running(server, address, server.Status.Subscribe(SetServer))));
+                .Map(server => new Running(server, address, new CompositeDisposable(
+                    server.Status.Subscribe(SetServer),
+                    server.Received.Subscribe(m => Forward(fromClient, m))))));
+
+    public IObservable<LinkMessage> FromClient => fromClient.AsObservable();
+    public IObservable<LinkMessage> FromServer => fromServer.AsObservable();
+
+    public Task<Result> ToClient(LinkMessage message) =>
+        running is { } r
+            ? r.Server.Send(message)
+            : Task.FromResult(Result.Failure("This PC does not run sessions for another PC now."));
+
+    public Task<Result> ToServer(LinkMessage message) =>
+        ClientOrReason().Match(c => c.Send(message), reason => Task.FromResult(Result.Failure(reason)));
+
+    // One message on to the host's stream. A subscriber that throws must not unwind into the link's receive loop; it is
+    // traced and the link carries on (the loop would swallow it anyway, but without saying so).
+    void Forward(ISubject<LinkMessage> to, LinkMessage m)
+    {
+        try
+        {
+            to.OnNext(m);
+        }
+        catch (Exception e)
+        {
+            trace($"remote link: a subscriber to {m.GetType().Name} threw: {e.Message}");
+        }
+    }
 
     // The chosen address when it is on this machine now; with none chosen, the default one (Tailscale, else the first
     // private one). The words are for a person to act on.
@@ -396,5 +430,7 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
         clientWatch.Dispose();
         if (toClose is not null) await toClose.DisposeAsync().ConfigureAwait(false);
         changed.OnCompleted();
+        fromClient.OnCompleted();
+        fromServer.OnCompleted();
     }
 }

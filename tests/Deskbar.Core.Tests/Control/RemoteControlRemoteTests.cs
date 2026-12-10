@@ -41,6 +41,12 @@ public sealed class RemoteControlRemoteTests
             Forgets++;
             return Result.Success();
         }
+
+        // The remote commands do not send app messages (yet); these only satisfy the interface.
+        public IObservable<LinkMessage> FromClient => Observable.Never<LinkMessage>();
+        public Task<Result> ToClient(LinkMessage message) => Task.FromResult(Result.Failure("not connected"));
+        public IObservable<LinkMessage> FromServer => Observable.Never<LinkMessage>();
+        public Task<Result> ToServer(LinkMessage message) => Task.FromResult(Result.Failure("not connected"));
     }
 
     static WorkspaceManager Manager() => new(new FakeDesktops(), new FakeMonitor(), new FakeTitles(), new FakeStore());
