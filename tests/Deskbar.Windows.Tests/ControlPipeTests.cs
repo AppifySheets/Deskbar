@@ -214,6 +214,45 @@ public class ControlPipeTests
         Assert.All(attempts, args => Assert.DoesNotContain("--wait", args));
     }
 
+    // A HOSTED SESSION'S CALL (remote sessions step 4): the server answers Pending with a ticket and a budget, and the
+    // client asks `proxy-wait <ticket>` until the answer is in. Pending never reaches the caller, and a busy pipe mid-way
+    // (here: the poll the server does not know yet answers Pending) is asked again.
+    [Fact]
+    public async Task A_pending_call_is_polled_until_its_answer()
+    {
+        var pipe = UniquePipe();
+        var asked = new List<IReadOnlyList<string>>();
+        using var server = TestPipes.Serving(pipe, args =>
+        {
+            asked.Add(args);
+            return Task.FromResult(args[0] == ControlArguments.ProxyWaitVerb
+                ? asked.Count < 4 ? new ControlReply(ControlReply.Pending, "t1 3000") : new ControlReply(ControlReply.Ok, "answered")
+                : new ControlReply(ControlReply.Pending, "t1 3000"));
+        });
+
+        var reply = await ControlClient.RunAsync(pipe, ["task", "show"]);
+
+        Assert.Equal(new ControlReply(ControlReply.Ok, "answered"), reply);
+        Assert.Equal([ControlArguments.ProxyWaitVerb, "t1"], asked[1]);
+        Assert.Equal(4, asked.Count);
+    }
+
+    // A server that never answers past the budget: the caller gives up with words, never with exit 4, and a hook gets the
+    // empty answer (whatever a hook prints may reach the session).
+    [Fact]
+    public async Task A_pending_call_that_never_resolves_ends_without_exit_4()
+    {
+        var pipe = UniquePipe();
+        using var server = TestPipes.Serving(pipe, _ => Task.FromResult(new ControlReply(ControlReply.Pending, "t1 100")));
+
+        var command = await ControlClient.RunAsync(pipe, ["task", "show"]);
+        var hook = await ControlClient.RunAsync(pipe, ["claude-hook", "--json", "{}"]);
+
+        Assert.Equal(ControlReply.Failed, command.ExitCode);
+        Assert.Contains("task show", command.Output);
+        Assert.Equal(new ControlReply(ControlReply.Ok, ""), hook);
+    }
+
     [Fact]
     public async Task Without_wait_nothing_matched_is_answered_at_once()
     {

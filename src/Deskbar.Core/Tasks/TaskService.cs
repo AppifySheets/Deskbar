@@ -231,7 +231,27 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// A live session joining now, for the control pipe, which has no clock of its own: the Claude hooks and the
     /// session-facing `task` forms (RemoteControl.ClaudeHook.cs) make every session they hand to Join and Create here.
     /// </summary>
-    public TaskSession NewSession(string id, string folder) => new(id, folder, now(), Maybe<DateTimeOffset>.None);
+    public TaskSession NewSession(string id, string folder) => new(id, folder, now(), Maybe<DateTimeOffset>.None) { Host = HostOf(id) };
+
+    // SESSIONS THAT RUN ON THE PAIRED SERVER (remote sessions step 4, plan docs/superpowers/plans/2026-12-10-remote-sessions-step4.md,
+    // review V1). A hosted session's calls run here through the same handlers as a local one's, and several of them make a
+    // fresh entry with NewSession: `task new`, `task join <other>`, the rejoin onto a closed task, the join copy. Each must
+    // carry the server's id (TaskSession.Host), or the entry looks like this PC's own and the local sweeps end it for not
+    // being listed here, or try to resume it here. So NewSession asks HostOf: a session the runner said runs on a server
+    // (RunsOn, before it runs the session's first call), or one already on the board as hosted (after a restart, when the
+    // runner's word is gone but the board kept the entry).
+    ImmutableDictionary<string, Guid> remoteHosts = ImmutableDictionary<string, Guid>.Empty.WithComparers(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Says that the session with this id runs on the server with this id (HostedCallRunner, before each call).</summary>
+    public void RunsOn(string sessionId, Guid server) => ImmutableInterlocked.Update(ref remoteHosts, map => map.SetItem(sessionId, server));
+
+    /// <summary>The server a session runs on, when it is a hosted one; None for this PC's own sessions.</summary>
+    public Maybe<Guid> HostOf(string sessionId) =>
+        remoteHosts.TryGetValue(sessionId, out var server)
+            ? server
+            : Board.Tasks.SelectMany(t => t.Sessions).FirstOrDefault(s => s.Id == sessionId && s.Hosted) is { } hosted
+                ? hosted.Host
+                : Maybe<Guid>.None;
 
     // The same line again changes nothing, so it saves and pulses nothing (TaskBoard.SetStatusLine, review of PR B, M-3).
     // It is still heard (statusLinesHeard): a session answering Deskbar's ask with the line it already had ("still waiting

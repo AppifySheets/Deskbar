@@ -4,6 +4,8 @@ using Deskbar.Core.Tasks;
 // System.Threading.Tasks (an implicit using) has a TaskStatus too; the alias says which one this file means.
 using TaskStatus = Deskbar.Core.Tasks.TaskStatus;
 
+using Deskbar.Core.Remote;
+
 namespace Deskbar.Core.Control;
 
 // THE `task` COMMANDS: the pipe twins of what Petre does to tasks in the bar and the window, for a script or a
@@ -127,10 +129,8 @@ public sealed partial class RemoteControl
         // The reserved author ids (TaskComment.IsReservedAuthor) are refused before anything is looked up or stored: no real
         // session has one, and a session form under one would join a task as "manager" or "deskbar" and then comment, ask
         // or settle under that name, so its lines would show as the manager's or Deskbar's own (task 942ed8f3).
-        // A session this PC runs for a task on the paired PC (remote sessions step 3) has no task here, and must not get
-        // one by `task new` or `task join`: every session form is refused, naming where its task is.
-        if (session is not null && HostedFor(session, Folder(from)) is { HasValue: true } client)
-            return ControlReply.Fail($"This session belongs to a task on {client.Value}; Deskbar does not connect its task commands yet (remote sessions step 4).");
+        // A session this PC runs for a task on the paired PC never gets here: Execute carries its commands there first
+        // (HostedCommand, remote sessions step 4).
         if (session is not null)
             return string.IsNullOrWhiteSpace(session)
                 ? ControlReply.Fail("--session needs the session's id")
@@ -1207,14 +1207,21 @@ public sealed record TaskSessionCommands(
     public Func<string?, bool> Throwaway { get; init; } = _ => false;
 
     /// <summary>
-    /// The paired PC's name when this PC runs the session with this id for a task there (remote sessions step 3,
-    /// RemoteHosting in the app, HostedBook.IsHosted): its hooks are answered quietly and its task commands refused.
-    /// By session id or short id, since the person may run sessions of their own in the same clones; the second argument,
-    /// the folder the hook or command came from (normalised, or null), counts only while a hosted start is launching in
-    /// exactly that folder, before its id is known (RemoteHosting.HostedFor). Called on the UI thread for every hook, so it
-    /// must answer at once. An init property for the same reason as Transcript; the default hosts nothing.
+    /// A call of a session this PC runs for a task on the paired PC (remote sessions step 4, RemoteHosting.Hosted in the
+    /// app, plan docs/superpowers/plans/2026-12-10-remote-sessions-step4.md): None for every session this PC does not host,
+    /// so the call runs here as always. For a hosted one, the answer the session gets now: Pending with a ticket while the
+    /// call goes to the paired PC, or the answer it gets when the call cannot go. Hosted is decided by session id or short
+    /// id, never by folder alone; the folder (normalised, or null) only holds a hook that came while a start was launching
+    /// in it, until the launch names its session. Called on the UI thread for every hook, so it must answer at once and
+    /// never wait for the link. An init property for the same reason as Transcript; the default hosts nothing.
     /// </summary>
-    public Func<string, string?, Maybe<string>> HostedFor { get; init; } = (_, _) => Maybe<string>.None;
+    public Func<HostedCaller, Maybe<ControlReply>> Hosted { get; init; } = _ => Maybe<ControlReply>.None;
+
+    /// <summary>
+    /// `proxy-wait <ticket>`: the answer to a hosted call once the paired PC gave it, Pending while it is still due
+    /// (HostedCalls.Poll). The default knows no ticket.
+    /// </summary>
+    public Func<string, ControlReply> ProxyWait { get; init; } = _ => HostedCalls.Unknown;
 
     /// <summary>
     /// `task manager`, the bar's Manager button's twin (ManagerActions.Open in the app): opens today's manager session,

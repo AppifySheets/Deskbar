@@ -178,9 +178,39 @@ public sealed class HostedStarts : IDisposable
         if (sent.IsFailure) trace($"hosted starts: {start.TaskId} not sent: {sent.Error}");
     }
 
+    // ---- for the hosted calls (remote sessions step 4, HostedCallRunner) ----
+
+    // The last rows the paired server sent (UI thread). A client restart loses `entries`, which live in memory only, so a
+    // session the server runs for a task can only be told from the rows then (review V11).
+    HostedRows latest = new([]);
+
+    /// <summary>Whether a start of this task is still waiting for the server here (it has an entry).</summary>
+    public bool Waits(Guid taskId) => entries.ContainsKey(taskId);
+
+    /// <summary>Whether the server's latest rows say it runs this session for this task.</summary>
+    public bool Runs(Guid taskId, string sessionId) =>
+        latest.Rows.Any(r => r.TaskId == taskId && r.SessionId == sessionId && r.State is HostedState.Running or HostedState.Starting);
+
+    /// <summary>
+    /// The session joined to its task now, on its first call, before the rows name it (they do only after the server's
+    /// next poll, up to 15 s later, and the session's SessionStart comes first). With the waiting start's folder when there
+    /// is one, otherwise (a restart lost it) the folder of the task's last session. A session already on the task is left.
+    /// </summary>
+    public void JoinEarly(Guid taskId, string sessionId)
+    {
+        if (tasks.Board.Tasks.Any(t => t.Id == taskId && t.Sessions.Any(s => s.Id == sessionId))) return;
+        var machine = link.Client.PeerMachine ?? "the other PC";
+        var folder = tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId)?.Sessions.MaxBy(s => s.Joined)?.Folder ?? "";
+        var entry = entries.TryGetValue(taskId, out var waiting)
+            ? waiting
+            : new Entry(new StartHosted(taskId, "", new HostedFolder(null, "", null), [], "", ""), folder, ui.Now, Phase.Starting, null, "");
+        Join(entry, sessionId, machine, running: true);
+    }
+
     // The server's records: joins, refusals, ends.
     void Rows(HostedRows rows)
     {
+        latest = rows;
         var machine = link.Client.PeerMachine ?? "the other PC";
         foreach (var row in rows.Rows)
         {
@@ -220,7 +250,12 @@ public sealed class HostedStarts : IDisposable
         // record was dropped a day after it ended, or the server lost its file, or this PC paired another server (review
         // finding 2). Without this the task would hold a live session nothing could ever end.
         var named = rows.Rows.Where(r => r.SessionId is not null).Select(r => r.SessionId!).ToHashSet();
+        // A session its first call joined early (JoinEarly) is named by no row until the server's next poll learns its id;
+        // a starting or running row of its task without a session id stands for it meanwhile (step 4, plan PR A item 5).
+        var unnamed = rows.Rows.Where(r => r.SessionId is null && r.State is HostedState.Starting or HostedState.Running)
+            .Select(r => r.TaskId).ToHashSet();
         tasks.Board.Tasks
+            .Where(t => !unnamed.Contains(t.Id))
             .SelectMany(t => t.Sessions.Where(s => s is { Hosted: true, IsLive: true } && !named.Contains(s.Id)).Select(s => (Task: t.Id, s.Id)))
             .ToList()
             .ForEach(gone =>

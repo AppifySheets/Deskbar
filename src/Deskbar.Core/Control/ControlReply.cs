@@ -10,12 +10,17 @@ namespace Deskbar.Core.Control;
 //   2  no running Deskbar answered (decided by the client, which is the only side that can know)
 //   3  a selector matched no window. Nothing was changed. The client's --wait retries on exactly this,
 //      because the usual cause is a window that has been asked for and has not opened yet.
+//   4  pending (remote sessions step 4): the call is a hosted session's and went to the PC that owns its task.
+//      Output is "<ticket> <budget ms>". Only ControlClient ever sees it: it asks `proxy-wait <ticket>` until a
+//      final answer comes and never hands 4 to a shell (plan: docs/superpowers/plans/2026-12-10-remote-sessions-step4.md,
+//      "The central choice").
 public sealed record ControlReply(int ExitCode, string Output)
 {
     public const int Ok = 0;
     public const int Failed = 1;
     public const int NotRunning = 2;
     public const int NothingMatched = 3;
+    public const int Pending = 4;
 
     public static ControlReply Fail(string message) => new(Failed, message);
 }

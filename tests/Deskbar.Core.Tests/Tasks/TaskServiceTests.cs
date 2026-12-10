@@ -20,6 +20,34 @@ public sealed class TaskServiceTests
 
     static TaskSession Session(string id, DateTimeOffset at) => new(id, @"C:\repos\TaskSpaces", at, Maybe<DateTimeOffset>.None);
 
+    // A session on the paired server keeps the server's id on every entry a handler makes for it (remote sessions step 4,
+    // review V1): `task new`, a join of another task, a rejoin. Otherwise the entry looks like this PC's own and the local
+    // sweeps end it for not being listed here.
+    [Fact]
+    public void A_session_said_to_run_on_a_server_gets_its_host_on_every_new_entry()
+    {
+        var s = NewService();
+        var server = Guid.NewGuid();
+        Assert.False(s.NewSession("h1", "x").Hosted);
+
+        s.RunsOn("h1", server);
+
+        Assert.Equal(server, s.NewSession("h1", "x").Host.Value);
+        Assert.False(s.NewSession("other", "x").Hosted);
+    }
+
+    // After a restart the runner's word is gone, but the board still has the hosted entry, which names the server.
+    [Fact]
+    public void A_hosted_entry_on_the_board_names_its_server()
+    {
+        var s = NewService();
+        var server = Guid.NewGuid();
+        s.Create("Remote", ws, Session("h2", clock) with { Host = server });
+
+        Assert.Equal(server, s.HostOf("h2").Value);
+        Assert.Equal(server, s.NewSession("h2", "x").Host.Value);
+    }
+
     // Every change the service offers, each run once against a board that has a note and a Claude task, counting a
     // save and a pulse for each.
     [Fact]
