@@ -30,10 +30,13 @@ Add new detail there, and keep a rule here to a line or two.
   newest. Never re-publish a release whose tag's commit does not carry this workflow: its own
   workflow rebuilds the exe unsigned. Signing, the guard and retries: README's Releasing section
   and [decisions](docs/claude/decisions.md#releases-and-tests).
-- **Tests**: run the suite, never trust a count. On Petre's machine the routine command is
-  `pwsh scripts/test-hidden.ps1`, which runs `Category!=Integration&Category!=Screen` on a hidden
-  desktop. Never run `Deskbar.Windows.Tests` on his own desktop: his Deskbar tiles every test
-  window. `Category=Screen` runs in CI only; `Deskbar.Core.Tests` runs anywhere.
+- **Tests run on CI, not on Petre's machine** (2026-12-10: "if any tests are running locally,
+  they should move to ci"). Before a push, build Release with `-warnaserror` and nothing more;
+  every push to a pull request runs the whole suite on CI, and the pull request is ready once that
+  run is green. Run tests here only for one you are writing or one CI failed, with a `--filter`
+  naming it, never a whole project. Such a run goes through `pwsh scripts/test-hidden.ps1`, which
+  uses a hidden desktop: never run `Deskbar.Windows.Tests` on his own desktop, his Deskbar tiles
+  every test window. `Category=Screen` runs in CI only; `Deskbar.Core.Tests` runs anywhere.
 - **Integration tests mutate the real machine** (real virtual desktops, `winver`). Run them
   deliberately, never as a routine check while Petre is working.
 - **All work happens in a git worktree**, one per topic, never in the main checkout: several

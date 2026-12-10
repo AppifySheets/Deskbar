@@ -24,8 +24,10 @@ This file holds the full text moved out of [CLAUDE.md](../../CLAUDE.md) on 2026-
   not cover it, and that commit's own workflow rebuilds the exe and replaces it unsigned.
 - **Tests: about 980 green**, the great majority in `Deskbar.Core.Tests` and over a hundred
   in `Deskbar.Windows.Tests` (which constructs real WPF windows on an STA thread per
-  test). Do not trust this number to the digit; run the suite. On Petre's machine the routine
-  command, and the default, is `pwsh scripts/test-hidden.ps1`: it runs
+  test). Do not trust this number to the digit. The suite runs on CI, on every push to a pull
+  request, and not on Petre's machine (2026-12-10: "if any tests are running locally, they should
+  move to ci"). Locally only one test runs, one being written or one CI failed, with a filter
+  naming it, through `pwsh scripts/test-hidden.ps1`: the script runs
   `dotnet test Deskbar.sln --filter "Category!=Integration&Category!=Screen"` on a hidden Win32
   desktop, so the test windows never reach his screen. It builds on the visible desktop first and
   gives each run its own desktop with an 8 MB heap inside a job object; an uncapped one took
