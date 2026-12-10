@@ -79,6 +79,8 @@ public partial class TasksWindow
         if (text is not null) chipRow.Children.Add(text);
         middle.Children.Add(chipRow);
         if (row.Problem is { Length: > 0 } problem) middle.Children.Add(ProblemOf(problem));
+        // A parent lists its subtasks under its own text, every one in its state (task acd0897e, SubtaskShelfOnLine).
+        if (SubtaskShelfOnLine(row) is { } shelf) middle.Children.Add(shelf);
         Grid.SetColumn(middle, 1);
         grid.Children.Add(middle);
 
@@ -191,6 +193,13 @@ public partial class TasksWindow
     // closeable from its tile as that one is. A queued RESUME has a session and stays a plain mark, as its idle line was.
     static bool QueuedUnstarted(TaskRowView row, InboxLine line) => line.Mark == InboxMark.WaitsForSlot && !row.Claudes;
 
+    // A line whose tile would be its close (a note, a finished task, a queued start...) while open subtasks hold that close
+    // back (TaskRowView.CloseHeldBy, task a718f630). Its tile is the plain mark (MarkTile), and since task acd0897e its text
+    // starts with why (InboxText): the reason was only the tile's tooltip, so a finished parent read as closeable and
+    // simply did not close.
+    static bool HeldFromClose(TaskRowView row, InboxLine line) =>
+        row.CloseHeldBy > 0 && (line.Mark is InboxMark.Note or InboxMark.NotStarted or InboxMark.Finished or InboxMark.FinishedNotRunning or InboxMark.DeployUnchecked || QueuedUnstarted(row, line));
+
     Border MarkTile(TaskRowView row, InboxLine line)
     {
         var tile = new Border
@@ -209,7 +218,7 @@ public partial class TasksWindow
         // tile is the plain mark, not a tick to click, and says why on hover. Not the recheck branch below either, which
         // would turn a finished task's mark into a "recheck" it never had.
         // Only the subtasks its close would not take along count (TaskRowView.CloseHeldBy, task a718f630).
-        else if (row.CloseHeldBy > 0 && (line.Mark is InboxMark.Note or InboxMark.NotStarted or InboxMark.Finished or InboxMark.FinishedNotRunning or InboxMark.DeployUnchecked || QueuedUnstarted(row, line)))
+        else if (HeldFromClose(row, line))
         {
             tile.Child = Centred(icon);
             tile.ToolTip = $"{InboxMarks.WordsOf(line.Mark)}. {TaskViews.CloseSubtasksFirst(row.CloseHeldBy)}";
@@ -314,17 +323,30 @@ public partial class TasksWindow
         // still shows. Petre asked that the task state what the session lacks, and this is where a line states things.
         if (line.Mark == InboxMark.DeployUnchecked && row.Delivery.Unchecked)
             words = FloatingBar.FirstLine(row.Delivery.Note);
-        if (words.Length == 0) return null;
+        // WHY IT WILL NOT CLOSE, ON THE LINE (task acd0897e; Petre, on a finished parent: "i can't close this and there's no
+        // reason why"). A line held from its close (HeldFromClose) starts with the refusal's words, in the problem line's
+        // orange, ahead of its status line, which still follows after a dot: the reason was only the tile's tooltip.
+        var held = HeldFromClose(row, line) ? TaskViews.CloseSubtasksFirst(row.CloseHeldBy) : "";
+        if (words.Length == 0 && held.Length == 0) return null;
         var text = new TextBlock
         {
             Tag = InboxTextTag,
-            Text = words,
             FontSize = 12.5,
             Foreground = InboxLook.Ink2,
             TextTrimming = TextTrimming.CharacterEllipsis,
             TextWrapping = TextWrapping.NoWrap,
             VerticalAlignment = VerticalAlignment.Center,
         };
+        // Plain Text unless there is a refusal to colour: a TextBlock built from runs read back an empty Text in the tests
+        // (measured, on a line not yet laid out), and the tests read Text. The refused line's whole words are its
+        // automation name, which a screen reader and the tests read instead.
+        if (held.Length == 0) text.Text = words;
+        else
+        {
+            text.Inlines.Add(new Run(held) { Foreground = ProblemInk, FontWeight = FontWeights.SemiBold });
+            if (words.Length > 0) text.Inlines.Add(new Run(" · " + words));
+            AutomationProperties.SetName(text, words.Length > 0 ? $"{held} · {words}" : held);
+        }
         if (line.Mark != InboxMark.Working) return new Border { Child = text, Margin = new Thickness(0, 1, 0, 0) };
         // Three dots in front while Claude is working (the mockup's .dots), still: a moving thing in a list read all day
         // pulls the eye away from what needs it.
@@ -338,6 +360,57 @@ public partial class TasksWindow
         dock.Children.Add(dots);
         dock.Children.Add(text);
         return dock;
+    }
+
+    internal const string LineSubtasksTag = "inbox-line-subtasks";
+    internal const string LineSubtaskLinkTag = "inbox-line-subtask";
+    internal const string LineSubtasksMoreTag = "inbox-line-subtasks-more";
+
+    // How many subtasks a line lists before "+N more": the list is part of a line read among dozens, so it stays short.
+    // The page's header lists every one (SubtaskShelfOnPage), one click away.
+    internal const int LineShelfCap = 5;
+
+    // A PARENT'S SUBTASKS UNDER ITS LINE (task acd0897e, Petre's pick B; he had a finished parent under Finished that would
+    // not close: "parents should show me all children, in different statuses. i can't close this and there's no reason
+    // why"). A subtask that is working, idle or asking keeps its own line in its own block (TaskViews.NestsUnder), so
+    // nothing under a parent in another block showed what held it. Now the parent's line lists them all, as its page's
+    // header does (SubtaskShelfOnPage, whose links this reuses):
+    //   * a caption, "N SUBTASKS · M OPEN" ("M OPEN" only when some are closed);
+    //   * each subtask a "[mark] title" link, open ones first in board order, closed ones after them, struck through
+    //     (TaskBoard.ChildrenOf's order, through TaskRowView.PageSubtasks); a click opens the subtask's page;
+    //   * past LineShelfCap of them, "+N more", which opens the parent's page, where all are listed.
+    // The subtasks keep their own lines where they are: this is a list on the parent, not a move. A nested line (a
+    // subtask) has no subtasks of its own, subtasks being one level deep. Null for a line without subtasks.
+    FrameworkElement? SubtaskShelfOnLine(TaskRowView row)
+    {
+        var subtasks = row.PageSubtasks;
+        // Not on a closed parent's line either: its row carries the list only while its thread is open (PageSubtasks), and a
+        // closed task has nothing left to wait for.
+        if (subtasks.Count == 0 || row.Nested || row.Status == TaskStatus.Closed) return null;
+        var block = new StackPanel { Tag = LineSubtasksTag, Margin = new Thickness(0, 4, 0, 0) };
+        AutomationProperties.SetName(block, "Subtasks");
+        var open = row.OpenSubtasks.Count;
+        var caption = subtasks.Count == 1 ? "SUBTASK" : $"{subtasks.Count} SUBTASKS";
+        block.Children.Add(Text(open == subtasks.Count ? caption : $"{caption} · {open} OPEN", 10.5, InboxLook.Ink3,
+            FontWeights.SemiBold, new Thickness(4, 0, 0, 1)));
+        subtasks.Take(LineShelfCap).ToList().ForEach(sub =>
+        {
+            var link = OpenSubtaskLink(sub, () => OpenInboxPage(sub.Id));
+            link.Tag = LineSubtaskLinkTag;
+            block.Children.Add(link);
+        });
+        if (subtasks.Count > LineShelfCap)
+        {
+            var more = InboxButton(Text($"+{subtasks.Count - LineShelfCap} more", 12, InboxLook.Ink3), $"All {subtasks.Count} subtasks",
+                () => OpenInboxPage(row.Id), new Thickness(4, 1, 6, 1), Brushes.Transparent, 6, ignoredWhen: ClickIgnored);
+            more.Template = (ControlTemplate)FindResource("LinkButton");
+            more.Tag = LineSubtasksMoreTag;
+            more.HorizontalAlignment = HorizontalAlignment.Stretch;
+            more.HorizontalContentAlignment = HorizontalAlignment.Left;
+            more.ToolTip = "Open the task: its page lists every subtask";
+            block.Children.Add(more);
+        }
+        return block;
     }
 
     // The small marks under the time: important, urgent, a pull request, subtasks, a link, comments.

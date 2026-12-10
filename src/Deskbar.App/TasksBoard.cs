@@ -2570,9 +2570,15 @@ public sealed partial class TasksBoard : IDisposable
         // EVERY SUBTASK, FOR THE PAGE'S HEADER (task f44b6ce4; before it, task 2106492b's open ones only): a task's page
         // lists them all at its top, open ones first in board order, then closed ones latest first (TaskBoard.ChildrenOf,
         // through Family). Nothing is taken out for having a line elsewhere, unlike Subtasks below: the page hides the
-        // list. Only while open, as Subtasks, so a closed line costs nothing.
+        // list. On a page, and on the line of an open parent (below), so a line with no subtasks costs one scan.
         // Each carries the mark its own Inbox line would wear (task 35bdee23, InboxMarkOf), for the shelf's tiles.
-        PageSubtasks = open
+        // AND FOR THE PARENT'S INBOX LINE (task acd0897e; Petre, on a finished parent under Finished whose open subtasks
+        // were in other blocks: "parents should show me all children, in different statuses. i can't close this and
+        // there's no reason why"). The line lists them too (TasksWindow.SubtaskShelfOnLine), so while the Inbox is on show
+        // every row of an open task that has subtasks carries them, not only an open thread's. Not for the List or the
+        // Matrix, which draw no such list: Family sorts the whole pile and works out each subtask's mark, so it is paid
+        // only where it is drawn. The cheap Any comes before it, since most lines have no subtasks at all.
+        PageSubtasks = open || (InboxShown && task.Status != TaskStatus.Closed && tasks.Board.Tasks.Any(t => t.ParentId == task.Id))
             ? tasks.Board.Family(task.Id).Map(f => f.Subtasks.Select(c => new SubtaskView(c.Id, FloatingBar.FirstLine(c.Title), c.Status, c.StatusLine)
                     {
                         Mark = InboxMarkOf(c),
@@ -3127,9 +3133,10 @@ internal sealed record TaskRowView(Guid Id, string Title, string Detail, TaskSta
     public IReadOnlyList<SubtaskView> Subtasks { get; init; } = [];
 
     /// <summary>
-    /// Every subtask of the task while its thread is open, open ones first (task f44b6ce4), empty while closed. Unlike
-    /// <see cref="Subtasks"/> nothing is taken out for being drawn elsewhere in the list: a task's page lists them all in
-    /// its docked header, which is the one place the page shows them.
+    /// Every subtask of the task, open ones first (task f44b6ce4): while its thread is open, and in the Inbox for any open
+    /// task that has subtasks (task acd0897e); empty otherwise. Unlike <see cref="Subtasks"/> nothing is taken out for
+    /// being drawn elsewhere in the list: a task's page lists them all in its docked header, and its Inbox line lists them
+    /// under its text (TasksWindow.SubtaskShelfOnLine).
     /// </summary>
     public IReadOnlyList<SubtaskView> PageSubtasks { get; init; } = [];
 
