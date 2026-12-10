@@ -1186,8 +1186,8 @@ public partial class TasksWindow : Window
         // column so it sits at the same x on every line. Only on a full line: none in a Matrix line (no room there; its
         // Done tick still shows) and none on a slim one (the tick still shows, and the status is named in its tooltip,
         // SlimTip), and none on a line in its undo window (it is closed).
-        Control(At(Part.Status), full && !row.Closing ? TaskStatusMarks.Chip(row.Status, row.Delivery.Stage,
-            DeployWait.Waits(row.Status, row.Delivery.Shipping, row.QuestionOptions.Count, row.AwaitsDeploy)) : null);
+        Control(At(Part.Status), full && !row.Closing ? Tipped(TaskStatusMarks.Chip(row.Status, row.Delivery.Stage,
+            DeployWait.Waits(row.Status, row.Delivery.Shipping, row.QuestionOptions.Count, row.AwaitsDeploy)), row.StatusTip) : null);
         // A slim line has the sessions as squares alone, and no assignee or Reopen (Task 8): those are in its tooltip
         // and its "⋯" menu (SlimTip, OpenMenuFor).
         Control(At(Part.Sessions), compactLines ? null : slimLines ? SquaresOf(row) : SessionsOf(row));
@@ -1554,6 +1554,13 @@ public partial class TasksWindow : Window
 
     const double HaloWidth = 2;
     static readonly Brush Halo = Frozen(0x66, 0x3B, 0x82, 0xF6);
+
+    // The status chip with who last moved the status, and why, on hover (Deskbar task 7cbffc3d, TaskRowView.StatusTip).
+    internal static FrameworkElement? Tipped(FrameworkElement? chip, string? tip)
+    {
+        if (chip is not null && tip is not null) chip.ToolTip = tip;
+        return chip;
+    }
 
     // What a line's tooltip says: its status and title, or that it was just closed.
     // A Done task's change not running here yet, or running, adds a line saying so (task 8470d176, TaskDelivery.Note).
@@ -2502,8 +2509,13 @@ public partial class TasksWindow : Window
     {
         if (OnItsPage(row.Id)) return (row.Comments, 0);
         var candidates = row.Comments.Where(c => !c.Settled || settledOpen.Contains(row.Id)).ToList();
-        var earlier = Math.Max(0, candidates.Count - LatestShown);
-        return (earlier > 0 && !earlierOpen.Contains(row.Id) ? candidates.Skip(earlier).ToList() : candidates, earlier);
+        // The status lines (Deskbar task 7cbffc3d, TaskCommentView.IsStatus) are not counted: the fold keeps the latest
+        // few COMMENTS, and the status lines among or after them show with them.
+        var comments = candidates.Where(c => !c.IsStatus).ToList();
+        var earlier = Math.Max(0, comments.Count - LatestShown);
+        if (earlier == 0 || earlierOpen.Contains(row.Id)) return (candidates, earlier);
+        var from = comments[earlier];
+        return (candidates.Skip(candidates.IndexOf(from)).ToList(), earlier);
     }
 
     // What an open thread's layout depends on, as text: its session lines (Task 9: a session joining adds a line above the

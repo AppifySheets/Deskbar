@@ -124,7 +124,52 @@ public sealed record TaskSession(string Id, string Folder, DateTimeOffset Joined
 /// logging began) has to say whether its first entry left an open status or a finished one: Done to Closed means the
 /// task was already finished before the log saw it (TaskStats.FinishedAt).
 /// </summary>
-public sealed record StatusChange(DateTimeOffset At, TaskStatus From, TaskStatus To);
+public sealed record StatusChange(DateTimeOffset At, TaskStatus From, TaskStatus To)
+{
+    // WHO AND WHY (Deskbar task 7cbffc3d; Petre: "why did this task close? did I? ... it should be recorded and shown on the
+    // task"). Init properties, like the task's own flags, so an entry logged before they existed reads with none of them:
+    // the chat line and `task show` then say what changed and when, and leave who out rather than guess.
+
+    /// <summary>Who moved the status (TaskService's cause in effect at the change), or none when nothing named one.</summary>
+    public Maybe<StatusActor> By { get; init; }
+
+    /// <summary>The Claude session that did it, for <see cref="StatusActor.Claude"/>; none for anyone else.</summary>
+    public Maybe<string> Session { get; init; }
+
+    /// <summary>
+    /// Why, as markdown that reads after the change's words ("as a duplicate of [title](link)", "when its session was
+    /// resumed"), or none. Worked out from the change itself where it shows one (TaskService.ReasonOf), else the cause's.
+    /// </summary>
+    public Maybe<string> Why { get; init; }
+}
+
+/// <summary>Who moved a task's status (<see cref="StatusChange.By"/>).</summary>
+public enum StatusActor
+{
+    /// <summary>The user, by a click or a key in Deskbar's own windows.</summary>
+    You,
+    /// <summary>A Claude session, by its own `task ... --session` form or its hooks.</summary>
+    Claude,
+    /// <summary>The manager session.</summary>
+    Manager,
+    /// <summary>
+    /// A `deskbar task ...` command by id, without --session: the user at a terminal, a script, or a session acting on a
+    /// task that is not its own. The pipe cannot tell these apart, so the line says "a command" rather than guess.
+    /// </summary>
+    Command,
+    /// <summary>Deskbar's own rules: a session that ended, a snooze that ran out, a deploy check that matched.</summary>
+    Deskbar,
+}
+
+/// <summary>
+/// What TaskService stamps on every status change made while it is in effect (TaskService.Because): who, the session when
+/// it is a Claude session's, and a reason when the caller knows one.
+/// </summary>
+public sealed record StatusCause(StatusActor By)
+{
+    public Maybe<string> Session { get; init; }
+    public Maybe<string> Why { get; init; }
+}
 
 /// <summary>
 /// One entry of a task's <see cref="TaskItem.Deployed"/> (task 8470d176, phase 2): the pull request whose

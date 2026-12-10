@@ -478,6 +478,8 @@ public partial class TaskDetailWindow : Window
         // A Done task whose change is not in this Deskbar yet says "Merged" (or "PR open"), as the panel's chip does, and
         // its tooltip says where the change stands (task 8470d176, TaskDelivery).
         var status = Chip(row.Closing ? "Closed" : DeliveryWord(row), StatusFill, StatusInk);
+        // Who last moved the status, and why, on hover (Deskbar task 7cbffc3d, TaskRowView.StatusTip).
+        if (!row.Closing && row.StatusTip is { } statusTip) status.ToolTip = statusTip;
         if (!row.Closing && row.Delivery.Note.Length > 0) status.ToolTip = row.Delivery.Note;
         Meta.Children.Add(status);
         if (row.Closing && Actions is { } undoing)

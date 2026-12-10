@@ -30,6 +30,58 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
 
     public TaskBoard Board { get; private set; } = TaskBoard.Empty;
 
+    // WHO MOVED A STATUS, AND WHY (Deskbar task 7cbffc3d; Petre: "why did this task close? did I? ... it should be recorded
+    // and shown on the task"). Commit stamps every status change it logs (TaskStatusLog.Logged) with the cause in effect:
+    // the innermost one an entry point set with Because (the control pipe: a session's form, the manager or a command by
+    // id; a session's hooks), else the user's when a click or key in Deskbar's own windows is being handled (UserActing,
+    // which the app wires to WPF's input), else Deskbar's when one of its own rules is running (Automatically), else none,
+    // which the line shows as no one rather than a guess. The UI never has to remember to say "it was him", which is what
+    // would rot: there are dozens of buttons and menu items that move a status, and the next one added would forget.
+    // Everything here runs on the UI thread (the pipe's requests are dispatched onto it), so a plain list is enough.
+    readonly List<StatusCause> causes = [];
+
+    /// <summary>
+    /// Whether the user's own input (a click, a key) is being handled right now. The app sets it once at start to a check
+    /// of WPF's input (TaskInputCause); tests and a copy with no windows leave it false.
+    /// </summary>
+    public Func<bool> UserActing { private get; set; } = () => false;
+
+    /// <summary>
+    /// Makes <paramref name="cause"/> the cause of every status change committed until the returned handle is disposed,
+    /// over any cause already in effect. The control pipe and the hooks set one per request.
+    /// </summary>
+    public IDisposable Because(StatusCause cause)
+    {
+        causes.Add(cause);
+        return System.Reactive.Disposables.Disposable.Create(() => causes.Remove(cause));
+    }
+
+    // Deskbar's own rules (a session that ended, a snooze that ran out, a deploy check that matched) run under this: Deskbar
+    // is named only when nothing else is in effect, so the same rule run by a click or a command keeps that cause.
+    internal T Automatically<T>(string? why, Func<T> act)
+    {
+        using var cause = CauseInEffect.HasValue ? System.Reactive.Disposables.Disposable.Empty
+            : Because(new StatusCause(StatusActor.Deskbar) { Why = why is null ? Maybe<string>.None : why });
+        return act();
+    }
+
+    internal void Automatically(string? why, Action act) => Automatically<Unit>(why, () => { act(); return Unit.Default; });
+
+    /// <summary>The cause Commit stamps a status change with now (see the comment on <c>causes</c>).</summary>
+    public Maybe<StatusCause> CauseInEffect =>
+        causes.Count > 0 ? causes[^1] : UserActing() ? new StatusCause(StatusActor.You) : Maybe<StatusCause>.None;
+
+    // A reason read off a task's change itself, which says more than any caller could: a close that marked the task a
+    // duplicate or fixed by another names that task. Linked, so the chat line opens it.
+    Maybe<string> ReasonOf(TaskItem was, TaskItem now) =>
+        now.Status != TaskStatus.Closed ? Maybe<string>.None
+        : now.DuplicateOf.HasValue && now.DuplicateOf != was.DuplicateOf ? LinkedReason("as a duplicate of", now.DuplicateOf.Value)
+        : now.FixedBy.HasValue && now.FixedBy != was.FixedBy ? LinkedReason("as fixed by", now.FixedBy.Value)
+        : Maybe<string>.None;
+
+    Maybe<string> LinkedReason(string words, Guid other) =>
+        Board.Tasks.FirstOrDefault(t => t.Id == other) is { } task ? $"{words} {LinkTo(task)}" : $"{words} {other.ToString()[..8]}";
+
     /// <summary>Pulses after every change to the board, loaded or edited, so views refresh.</summary>
     public IObservable<Unit> Changed => changed;
 
@@ -529,7 +581,10 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// still unreported after that (DeployRecipes.Unreported); otherwise the deploys and the thread line are all that
     /// change. No session is woken. A recipe that is no longer that live one changes nothing.
     /// </summary>
-    public void RecipeMatched(Guid id, DateTimeOffset setAt, string evidence, IReadOnlyList<string> confirmed)
+    public void RecipeMatched(Guid id, DateTimeOffset setAt, string evidence, IReadOnlyList<string> confirmed) =>
+        Automatically("when the deploy check found it running", () => RecipeMatchedNow(id, setAt, evidence, confirmed));
+
+    void RecipeMatchedNow(Guid id, DateTimeOffset setAt, string evidence, IReadOnlyList<string> confirmed)
     {
         if (Board.Tasks.FirstOrDefault(t => t.Id == id) is not { IsOpen: true, HasLiveRecipe: true } task || task.DeployRecipe.Value.SetAt != setAt) return;
         var before = Board;
@@ -718,7 +773,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// Ends every snooze whose time has come (TaskBoard.WakeDue). The app calls it on a timer; nearly always nothing is
     /// due, and then it saves and pulses nothing.
     /// </summary>
-    public void WakeDue() => CommitIfChanged(Board.WakeDue(now()));
+    public void WakeDue() => Automatically("when its snooze ran out", () => CommitIfChanged(Board.WakeDue(now())));
 
     /// <summary>
     /// What the recurring-task sweep should do now (RecurringRuns.Plan; task 0b78269e). Read only: the caller supplies the
@@ -1300,7 +1355,8 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// </summary>
     public void Answered(string sessionId) => CommitIfChanged(Board.Answered(sessionId, now()));
 
-    public void SessionEnded(string sessionId) => CommitIfChanged(Board.SessionEnded(sessionId, now()));
+    public void SessionEnded(string sessionId) =>
+        Automatically("when its session ended", () => CommitIfChanged(Board.SessionEnded(sessionId, now())));
 
     /// <summary>A removed worktree's sessions move to the repo (TaskBoard.Refolder); saves only when a session was there.</summary>
     public void Refolder(string fromFolder, string toFolder) => CommitIfChanged(Board.Refolder(fromFolder, toFolder, now()));
@@ -1400,7 +1456,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// The board follows Claude Code's list of live sessions (TaskBoard.Reconcile). Called on every poll, nearly always
     /// with nothing to change, so it saves and pulses only when a session really changed.
     /// </summary>
-    public void Reconcile(IReadOnlyCollection<ClaudeAgent> live) => CommitIfChanged(Board.Reconcile(live, now()));
+    public void Reconcile(IReadOnlyCollection<ClaudeAgent> live) => Automatically(null, () => CommitIfChanged(Board.Reconcile(live, now())));
 
     // When each session last had a prompt submitted (its UserPromptSubmit hook), for RepliedTasks (task 8bd18246): a prompt
     // after a task began waiting is Petre replying in the terminal. In memory only, like the attended set above; a session
@@ -1928,7 +1984,8 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         var before = Board;
         // Every status this change moved goes into its task's status log here, the one place every change passes
         // through (TaskStatusLog.cs has why it is not done in TaskBoard's own paths).
-        Board = TaskStatusLog.Logged(Board, board, now());
+        // With who did it and why (Deskbar task 7cbffc3d, CauseInEffect and ReasonOf above).
+        Board = TaskStatusLog.Logged(Board, board, now(), CauseInEffect, ReasonOf);
         // Board, not `board`: the status log entry this change just wrote is part of what is saved. Saving `board` left
         // it out until the next change, so a crash in between lost it (found in Deskbar task 3575eca8).
         var saved = store.Save(Board);

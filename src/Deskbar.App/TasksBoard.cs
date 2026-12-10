@@ -2614,8 +2614,10 @@ public sealed partial class TasksBoard : IDisposable
         task.Comments.Count,
         open,
         pendingCloses.ContainsKey(task.Id),
-        open ? task.Comments.Select(c => CommentView(c, liveQuestion)).ToArray() : [])
+        open ? ThreadOf(task, liveQuestion) : [])
     {
+        // The latest status change with who and why, the status chip's tooltip (Deskbar task 7cbffc3d); null for none.
+        StatusTip = TaskStatusLog.Tip(task, at => WhenOf(at)).GetValueOrDefault(),
         // The line's detail while its open thread shows the question (task 968c2216): the same detail with the question
         // left out, since the chat under it carries it. TasksWindow picks it only when that comment is on show.
         DetailInThread = liveQuestion.HasValue ? LineDetail(task, withQuestion: false) : null,
@@ -2798,6 +2800,40 @@ public sealed partial class TasksBoard : IDisposable
         && asked.Markdown == task.Question.Value
             ? asked.Id
             : Maybe<Guid>.None;
+
+    // THE STATUS LINES IN THE CHAT (Deskbar task 7cbffc3d; Petre: "it should be recorded and shown on the task, what I did
+    // and when, or what closed or opened it"). The task's comments, with a centred Deskbar line for each status change
+    // that matters to a reader (TaskStatusLog.Shown, option A of the mockup: closed, reopened, Done, Backlog) put in among
+    // them by time: before the first comment written after it. Drawn from the status log rather than written into the
+    // thread as comments, so they wake no session, count toward no comment total and need no settling; and every change
+    // logged since task 521d2b07 shows, attributed or not.
+    IReadOnlyList<TaskCommentView> ThreadOf(TaskItem task, Maybe<Guid> liveQuestion)
+    {
+        var comments = task.Comments.Select(c => CommentView(c, liveQuestion)).ToArray();
+        var slots = task.StatusLog.Where(TaskStatusLog.Shown).Select(StatusView)
+            .ToLookup(line => Array.FindIndex(comments, c => c.At > line.At) is var i and >= 0 ? i : comments.Length);
+        return comments.SelectMany((comment, i) => slots[i].Append(comment)).Concat(slots[comments.Length]).ToArray();
+    }
+
+    // One status change as the chat's centred Deskbar line ("Closed by you · 14:02"). Guid.Empty, like the page's other
+    // drawn-only bubbles, so it has no Settle or Edit button; IsStatus keeps it out of the List thread's fold count.
+    TaskCommentView StatusView(StatusChange change)
+    {
+        var at = change.At.ToLocalTime();
+        return new TaskCommentView(Guid.Empty, "Deskbar", false, WhenOf(change.At), TaskStatusLog.Line(change))
+        {
+            Who = CommentAuthor.Deskbar,
+            Time = at.ToString("HH:mm"),
+            Day = DayOf(at.Date, now().ToLocalTime().Date),
+            FullWhen = at.ToString("d MMM yyyy HH:mm"),
+            At = change.At,
+            IsStatus = true,
+        };
+    }
+
+    // A moment as a comment's time reads: the clock alone today, with the day before it otherwise.
+    string WhenOf(DateTimeOffset moment) =>
+        moment.ToLocalTime() is var at && now().ToLocalTime().Date == at.Date ? at.ToString("HH:mm") : at.ToString("d MMM HH:mm");
 
     TaskCommentView CommentView(TaskComment comment, Maybe<Guid> liveQuestion)
     {
@@ -2990,6 +3026,12 @@ internal sealed record TaskCommentView(Guid Id, string Author, bool ByClaude, st
     /// "read 15:10".
     /// </summary>
     public CommentDelivery? Mark { get; init; }
+
+    /// <summary>
+    /// A status change drawn as a Deskbar line (Deskbar task 7cbffc3d, TasksBoard.ThreadOf), not a comment: the List's
+    /// thread folds its earlier comments by count, and these must not push a comment out of the few it shows.
+    /// </summary>
+    public bool IsStatus { get; init; }
 }
 
 /// <summary>What the small line under a chat bubble says (ChatThread.Grouped decides it, task da1e1188).</summary>
@@ -3031,6 +3073,12 @@ internal sealed record TaskRowView(Guid Id, string Title, string Detail, TaskSta
     /// comment in its thread to stand in for it, and then the line keeps <see cref="Detail"/> open or not.
     /// </summary>
     public string? DetailInThread { get; init; }
+
+    /// <summary>
+    /// The latest status change, who made it and why ("Closed by Claude at 11:06 as a duplicate of ..."), the status chip's
+    /// tooltip (Deskbar task 7cbffc3d, TaskStatusLog.Tip); null when the task has no logged change.
+    /// </summary>
+    public string? StatusTip { get; init; }
 
     /// <summary>When the task appeared, for its age (TaskAge), which the window rewrites in place once a minute.</summary>
     public DateTimeOffset Created { get; init; }

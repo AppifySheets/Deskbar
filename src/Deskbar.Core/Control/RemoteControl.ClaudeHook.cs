@@ -315,7 +315,24 @@ public sealed partial class RemoteControl
     // ManagerPrompted). SessionEnd stays as for any session (it marks nothing for a session with no task).
     // A prompt there is also read for one thing (task 61e4d143, ManagerQuestion.AfterPrompt): the user's reply to the
     // manager clears the manager's open question, so its line leaves "Waiting on you".
-    ControlReply TaskEvent(TaskService service, ClaudeHookEvent hook, string? folder) => hook.Event switch
+    // A status a hook moves is by its session (Deskbar task 7cbffc3d, TaskService.Because): a resumed session reopening its
+    // closed task, a prompt taking a task out of Waiting on you. A session's end is Deskbar's own rule rather than the
+    // session's doing, so it is named Deskbar, with why.
+    ControlReply TaskEvent(TaskService service, ClaudeHookEvent hook, string? folder)
+    {
+        using var cause = service.Because(HookCause(hook));
+        return TaskEventNow(service, hook, folder);
+    }
+
+    static StatusCause HookCause(ClaudeHookEvent hook) => hook.Event switch
+    {
+        "SessionEnd" => new StatusCause(StatusActor.Deskbar) { Why = "when its session ended" },
+        "SessionStart" when hook.Source.GetValueOrDefault("") == "resume" =>
+            new StatusCause(StatusActor.Claude) { Session = hook.SessionId, Why = "when its session was resumed" },
+        _ => new StatusCause(StatusActor.Claude) { Session = hook.SessionId },
+    };
+
+    ControlReply TaskEventNow(TaskService service, ClaudeHookEvent hook, string? folder) => hook.Event switch
     {
         "SessionStart" when IsManagerFolder(folder) => Said(SessionBriefing.Manager(hook.SessionId)),
         // The usage investigator (usage watch step 2) is started on its task by Deskbar and joined to it once found, so it
