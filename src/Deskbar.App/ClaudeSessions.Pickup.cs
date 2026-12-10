@@ -66,13 +66,17 @@ public sealed partial class ClaudeSessions
     // Every poll, after ReleaseStarts (see the header).
     void PickUp()
     {
-        if (!PickUpTasks || ReserveBlipHoldsPickup() || Waiting() > 0 || inFlight.HasValue || draining
-            || scheduler.Now - watchingSince < SessionKeeper.Settle
-            || FreeSlots() <= 0 || ReserveHoldsStarts() || LoginHoldsStarts()) return;
+        if (!PickUpTasks || Waiting() > 0 || inFlight.HasValue || draining
+            || scheduler.Now - watchingSince < SessionKeeper.Settle) return;
+        // The usage and the cap hold pickup, except for a PRIORITY task (Deskbar task 861bbb5a, PriorityRuns), which is
+        // picked up past them and ahead of the rest. Asked in this order so the reserve blip is still noted every poll.
+        var held = ReserveBlipHoldsPickup() | FreeSlots() <= 0 | ReserveHoldsStarts() | LoginHoldsStarts();
         var investigated = (manager.State.UsageInvestigations ?? []).Concat(manager.State.MemoryInvestigations ?? [])
             .Select(investigation => investigation.TaskId)
             .ToHashSet();
         var next = TaskPickup.Candidates(tasks.Board)
+            .Where(task => !held || PriorityRuns(task))
+            .OrderByDescending(task => task.Priority)
             .Where(task => !launching.ContainsKey(task.Id) && !pickupFailed.Contains(task.Id) && !investigated.Contains(task.Id))
             .Select(task => (Task: task, Folder: PickupFolder(task)))
             .Where(pick => pick.Folder.HasValue || SayNoFolder(pick.Task))

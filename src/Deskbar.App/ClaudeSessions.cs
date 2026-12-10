@@ -698,7 +698,9 @@ public sealed partial class ClaudeSessions : IDisposable
             return went;
         }
         // Task f106a9d2: nor while the Claude login is dead (LoginHoldsStarts); his click (uncapped) still goes.
-        if (!capped || (pendingStarts.IsEmpty && FreeSlots() > 0 && !ReserveHoldsStarts() && !LoginHoldsStarts())) return Launch(task, folder, model, reason);
+        // A priority task (Deskbar task 861bbb5a) goes past the queue, the cap and the reserve up to its own 5% floor
+        // (PriorityRuns), as his click does.
+        if (!capped || PriorityRuns(task) || (pendingStarts.IsEmpty && FreeSlots() > 0 && !ReserveHoldsStarts() && !LoginHoldsStarts())) return Launch(task, folder, model, reason);
         var done = new TaskCompletionSource<Result<string>>();
         pendingStarts = pendingStarts.Enqueue(new PendingStart(task.Id, folder, model, done, reason, scheduler.Now));
         tasks.SetStatusLine(task.Id, StartQueuedLine + StartHeldBecause())
@@ -992,7 +994,10 @@ public sealed partial class ClaudeSessions : IDisposable
         });
         if (held.Count > 0) pendingStarts = ImmutableQueue.CreateRange(pendingStarts.Where(pending => held.All(pair => pair.Pending != pending)));
         pendingStarts = ImmutableQueue.CreateRange(StartOrder.Of(pendingStarts, pending => Current(pending.TaskId), pending => pending.Asked));
-        while (!pendingStarts.IsEmpty && FreeSlots() > 0 && !ReserveHoldsStarts() && !LoginHoldsStarts())
+        // A priority start (Deskbar task 861bbb5a) sorts to the head (StartOrder) and goes while PriorityRuns lets it, slot
+        // or not; the others go as before, one per free slot outside the reserve.
+        while (!pendingStarts.IsEmpty
+               && (PriorityRuns(pendingStarts.Peek().TaskId) || (FreeSlots() > 0 && !ReserveHoldsStarts() && !LoginHoldsStarts())))
         {
             pendingStarts = pendingStarts.Dequeue(out var next);
             var task = Current(next.TaskId);
@@ -1704,7 +1709,7 @@ public sealed partial class ClaudeSessions : IDisposable
 
         // The pipe's `task go` and `task open-session` go through the usage pace (ClaudeSessions.Pace.cs, ResumeHeld):
         // ClaudeTaskActions refused already when no slot was free, and this is the last word for one taken since.
-        if (ResumeHeld(reason) is { HasValue: true } held)
+        if (ResumeHeld(reason, taskId) is { HasValue: true } held)
         {
             trace?.Invoke($"claude sessions: {session.Id} not resumed for the pipe, no free slot under the pace");
             return Observable.Return(Result.Failure<ClaudeAgent>(held.Value));
@@ -2582,13 +2587,19 @@ public sealed partial class ClaudeSessions : IDisposable
         // canary, or once the canary was answered) is asked only of wakes that will be sent, and never names a canary that
         // the cap then holds back.
         var free = FreeSlots();
+        // A priority task's wake (Deskbar task 861bbb5a, PriorityRuns) takes no slot: such wakes sort first and the count
+        // taken grows by theirs, so the others share the free slots as before. Still lazy, so the canary rule is asked only
+        // of wakes that go (above); a priority wake the rule turns away lets one ordinary wake more go, at most.
+        var priorityTasks = due.Where(wake => PriorityRuns(wake.TaskId)).Select(wake => wake.TaskId).ToHashSet();
+        var priorityCount = due.Count(wake => priorityTasks.Contains(wake.TaskId));
         var sent = due
+            .OrderByDescending(wake => priorityTasks.Contains(wake.TaskId))
             .Where(wake => !wake.OnProof || SessionById(wake.SessionId).Map(session => MayWakeOnProof(session, wake.TaskId, sentNow: true)).GetValueOrDefault(false))
-            .Take(free)
+            .Take(free + priorityCount)
             .ToList();
         // The wakes the cap holds back are work held for their sessions, which keep-warm may keep warm (task c7626c04).
         wakesHeld = due.Select(wake => wake.SessionId).Except(sent.Select(wake => wake.SessionId)).ToImmutableHashSet();
-        if (sent.Count == free && due.Count > sent.Count)
+        if (sent.Count == free + priorityCount && due.Count > sent.Count)
             Hold("cap:notes", $"claude sessions: {due.Count - sent.Count} sessions stopped on the usage limit wait for a free slot to be told to carry on, {Running()} task sessions are running, the cap is {Cap}");
         sent
             .ForEach(wake =>
@@ -3037,7 +3048,11 @@ public sealed partial class ClaudeSessions : IDisposable
         // AppState.ClaudeMaxSessions allows. Otherwise it stays queued, in order, and the next poll's Drain tries again, so
         // with a hundred stopped sessions on the board the first poll after a start resumes at most the cap, then one
         // more each time a running session finishes its turn. Traced once per change (Hold).
-        if (FreeSlots() == 0)
+        // A PRIORITY TASK'S RESUME GOES PAST THE CAP (Deskbar task 861bbb5a, ClaudeSessions.Priority.cs): with no slot free,
+        // the first queued resume whose task PriorityRuns lets go moves to the head and goes; the rest keep waiting in order.
+        if (FreeSlots() == 0 && queue.TryFirst(resume => PriorityRuns(resume.TaskId)) is { HasValue: true } priority)
+            queue = ImmutableQueue.CreateRange(queue.Where(resume => resume != priority.Value).Prepend(priority.Value));
+        else if (FreeSlots() == 0)
         {
             draining = false;
             Hold("cap:resumes", $"claude sessions: {queue.Count()} queued resumes wait, {Running()} task sessions are running, the cap is {Cap}");

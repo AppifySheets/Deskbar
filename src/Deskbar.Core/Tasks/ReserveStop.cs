@@ -122,7 +122,7 @@ namespace Deskbar.Core.Tasks;
 /// </param>
 public sealed record ReserveCandidate(Guid TaskId, string SessionId, bool Background, bool InTurn, string StatusLine,
     Maybe<DateTimeOffset> OwnWakeAt, bool CarryOnSent = false, bool CarryOnDelivered = false, bool SubagentsWorking = false,
-    bool Rests = false);
+    bool Rests = false, bool Priority = false);
 
 /// <summary>What the reserve stop does to one task this poll.</summary>
 public abstract record ReserveStep(Guid TaskId, string SessionId)
@@ -360,11 +360,20 @@ public static class ReserveStop
     /// </param>
     /// <param name="candidates">The latest session of every open Claude task.</param>
     /// <param name="busy">Sessions a stop or a carry-on is in flight for; nothing more is done to them this poll.</param>
+    /// <param name="inPriorityReserve">Whether either window is inside the 5% a priority task leaves (UsagePace.PriorityHeld);
+    /// read instead of <paramref name="inReserve"/> for a candidate whose task is a priority task (Deskbar task 861bbb5a).</param>
+    /// <param name="priorityMayResume">The carry-on margin for a priority candidate, over the priority pace (PriorityTarget).</param>
     public static IReadOnlyList<ReserveStep> Plan(bool inReserve, bool mayResume, DateTimeOffset ownSince,
-        IEnumerable<ReserveCandidate> candidates, IReadOnlySet<string> busy) =>
+        IEnumerable<ReserveCandidate> candidates, IReadOnlySet<string> busy, bool inPriorityReserve = false, bool priorityMayResume = false) =>
         candidates
             .Where(c => !busy.Contains(c.SessionId))
-            .Select(c => Step(inReserve, mayResume, ownSince, c))
+            // A PRIORITY TASK ANSWERS TO ITS OWN LINE (Deskbar task 861bbb5a, TaskItem.Priority): its session is stopped only
+            // inside the last 5% of a window, not at the 85% and week reserve that stops the others, and a session of it
+            // stopped at the reserve before it was marked is told to carry on as soon as the 5% line allows. Everything
+            // else in Step (his own wakes, the lines, NOTHING TO CARRY ON, his hold by hand) is the same for it.
+            .Select(c => c.Priority
+                ? Step(inPriorityReserve, priorityMayResume, ownSince, c)
+                : Step(inReserve, mayResume, ownSince, c))
             .Where(step => step.HasValue)
             .Select(step => step.Value)
             .ToList();

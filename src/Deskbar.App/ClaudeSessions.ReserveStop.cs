@@ -94,13 +94,22 @@ public sealed partial class ClaudeSessions
                 SubagentsWorking: item.Agent.Map(agent => agent.HasProcess && agent.Background && agent.TurnOver).GetValueOrDefault(false)
                     && SubagentsWroteWithin(item.Session, ReserveStop.SubagentsWithin, now),
                 // Waits on the user or is done (task ebe5e4c6): no carry-on once the reserve is over, only the line taken back.
-                Rests: ReserveStop.Rests(item.Task)))
+                Rests: ReserveStop.Rests(item.Task),
+                // A priority task (Deskbar task 861bbb5a) answers to the 5% line, not the reserve (ReserveStop.Plan).
+                Priority: item.Task.Priority))
             .ToList();
         // Only a running session can need a stop and only a marked task needs anything else, so most polls end here.
         reserveStopped = reserveStopped.Where(pair => now - pair.Value < StoppedGrace).ToImmutableDictionary();
-        ReserveStop.Plan(inReserve, ReserveStop.MayCarryOn(decision.Pace, decision.Left), ownSince, candidates, reserveStopping.Union(reserveStopped.Keys))
+        // The pace a priority task sees (Deskbar task 861bbb5a, UsagePace.PriorityTarget): its stop line is 5 points short of
+        // either window's end, and a priority stop's note quotes that line rather than the ordinary reserve's.
+        var priority = UsagePace.PriorityTarget(PaceInputNow());
+        var inPriorityReserve = priority.Mode is PaceMode.Reserve or PaceMode.WeekReserve;
+        var priorityTasks = candidates.Where(c => c.Priority).Select(c => c.TaskId).ToHashSet();
+        ReserveStop.Plan(inReserve, ReserveStop.MayCarryOn(decision.Pace, decision.Left), ownSince, candidates, reserveStopping.Union(reserveStopped.Keys),
+                inPriorityReserve, ReserveStop.MayCarryOn(priority.Pace, priority.Left))
             .ToList()
-            .ForEach(step => TakeReserveStep(step, listed, reserve.GetValueOrDefault(decision), usage, now));
+            .ForEach(step => TakeReserveStep(step, listed,
+                priorityTasks.Contains(step.TaskId) && inPriorityReserve ? priority : reserve.GetValueOrDefault(decision), usage, now));
         // A session whose task no longer carries the carry-on line is forgotten.
         carriedOn = carriedOn
             .Where(pair => tasks.Board.Tasks.Any(task => task.IsOpen && task.StatusLine.StartsWith(ReserveStop.CarryOnLine, StringComparison.Ordinal)

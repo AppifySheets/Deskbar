@@ -102,7 +102,9 @@ public sealed partial class ClaudeSessions
     {
         var next = NextWanted();
         if (next.HasNoValue) return next;
-        var held = SpreadHolds(next.Value);
+        // A priority task's resume (Deskbar task 861bbb5a) is not held by the spread either: the spread paces usage, and the
+        // mark says its session does not wait for usage short of the last 5% (PriorityRuns).
+        var held = PriorityRuns(next.Value.TaskId) ? Maybe<DateTimeOffset>.None : SpreadHolds(next.Value);
         if (held.HasNoValue) return next;
 
         var behind = queue.ToList();

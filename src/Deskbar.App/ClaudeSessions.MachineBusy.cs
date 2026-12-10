@@ -166,7 +166,9 @@ public sealed partial class ClaudeSessions
                     // the transcript holds its words, and in between the stop would read as untold (review of the branch).
                     ReapWaitingTripping(item.Task, item.Session, now).Where(at => !reapSent.TryGetValue(item.Session.Id, out var sent) || sent != at),
                     // Its work is merged (Deskbar task c200edf4, BusyPause's FINISHED TASKS): never paused, carried on at once.
-                    tasks.Merged(item.Task));
+                    tasks.Merged(item.Task),
+                    // A priority task (Deskbar task 861bbb5a): never paused for the busy machine (BusyPause.Plan).
+                    item.Task.Priority);
             })
             .ToList();
         // Carry-ons wait while Deskbar's own work may not go at all (the reserve, the usage hold), like the reserve's own,
@@ -176,7 +178,9 @@ public sealed partial class ClaudeSessions
         // A finished task's carry-on waits only for the usage (Deskbar task c200edf4): the pace with the machine's load set
         // aside (PaceBesideBusy), and no measuring window, since how busy the machine is does not matter to it.
         var steps = BusyPause.Plan(spell, CurrentPace().Pace > 0 && !load.Measuring(now, manager.State.BusySettings.Window), candidates,
-            reserveStopping.Union(reserveStopped.Keys), ReapRoomNow(now), finishedMayCarryOn: PaceBesideBusy() > 0);
+            reserveStopping.Union(reserveStopped.Keys), ReapRoomNow(now), finishedMayCarryOn: PaceBesideBusy() > 0,
+            // A priority task's carry-on waits only for the 5% usage line, his hold and the login (Deskbar task 861bbb5a).
+            priorityMayCarryOn: PriorityHeld().HasNoValue && !LoginHoldsStarts());
         var paused = steps.OfType<BusyStep.Pause>().Count();
         if (paused > 0) NotePauseForProbe(paused, now);
         steps.ToList().ForEach(step => TakeBusyStep(step, now));

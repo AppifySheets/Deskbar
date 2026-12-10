@@ -732,6 +732,14 @@ subtasks is drawn under it, working, waiting or not, and none folds away while t
 still count each of them only in its own tab, and the panel's filters still apply to it. A script does the same with
 `deskbar.cmd task pin <id>` and `task unpin <id>`.
 
+A task can be made a priority. Tick "Priority" at the top of its page (or "Priority" on its line's "⋯" menu, in the
+tasks panel or on the bar), and its session no longer waits its turn: it starts, resumes and is woken past the start
+queue, the machine-busy hold and the usage reserve. It still stops for your own hold, for Claude's own limit, for a
+lost login, and in the last 5% of either usage window, which stays yours. A small orange arrow marks its line. The tick
+lasts until you clear it or close the task, and a priority task still counts as running, so the others wait a little
+longer for a slot. A session sets it only when you tell it to, with `deskbar.cmd task priority <id> on` (`off` clears it);
+`task list` shows `priority`.
+
 A task can repeat. In the tasks panel, "Repeat" on a line's "⋯" menu (the task window's "⋯" menu has it too) offers
 "Every hour", "Every hour, 09:00-19:00", "Every day at 09:00", "Every weekday at 09:00", "Every Monday at 09:00",
 "Custom…" and "Off". Pick one and the task is given to Claude: at each time a background Claude session starts on it,

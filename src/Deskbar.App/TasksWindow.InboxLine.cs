@@ -260,6 +260,12 @@ public partial class TasksWindow
     static FrameworkElement Centred(UIElement part) =>
         new Grid { Children = { part }, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
 
+    // THE PRIORITY ARROW (Deskbar task 861bbb5a, the approved mockup): an upward arrow in the priority orange before the
+    // title of a priority task's line, on the panel's and the bar's Inbox lines alike, upright and not struck through
+    // whatever the title's own style. Its tooltip is the title's; the page's checkbox says the rest.
+    internal static Run PriorityArrow() =>
+        new("\u2191 ") { Foreground = PriorityInk, FontWeight = FontWeights.Bold, FontStyle = FontStyles.Normal };
+
     // The title: two rows at most, ending in "…" when it needs more (the task's page, a click away, shows it whole).
     TextBlock InboxTitle(TaskRowView row, bool needsYou)
     {
@@ -280,6 +286,8 @@ public partial class TasksWindow
             TextDecorations = row.Closing || row.Status == TaskStatus.Closed ? TextDecorations.Strikethrough : null,
             VerticalAlignment = VerticalAlignment.Top,
         };
+        // A priority task (Deskbar task 861bbb5a): a small orange arrow first (PriorityArrow).
+        if (row.Priority) title.Inlines.Add(PriorityArrow());
         if (row.Nested || row.ParentTitle is not null)
             title.Inlines.Add(new Run(row.Nested ? "↳ " : $"↳ {row.ParentTitle} › ") { Foreground = InboxLook.Ink3, FontWeight = FontWeights.Normal, FontStyle = FontStyles.Normal });
         title.Inlines.Add(new Run(row.Title.ReplaceLineEndings(" ")));

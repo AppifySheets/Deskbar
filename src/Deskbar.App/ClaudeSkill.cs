@@ -792,6 +792,11 @@ static class ClaudeSkill
           `deskbar.cmd task later - --session <id>`, its title on stdin and its brief below a blank line, a task for Claude (never a
           note: notes are the user's own) on your workspace, linked to your task as related, so it says where it came
           from. It starts nothing; the next session on that workspace is offered it.
+        - Priority, only on the user's word. When the user tells you to make a task a priority (yours or another),
+          run `deskbar.cmd task priority <task id> on`; `off` clears it. Its session then starts, resumes and is
+          woken past the start queue, the machine-busy hold and the usage reserve, up to 95% of either usage window;
+          the user's own hold, Claude's own limit and a lost login still stop it. It ticks the "Priority" checkbox at
+          the top of the task's page. Never set it on your own judgement: it makes every other task wait longer.
         - Link your task. Put its link near the top of everything you make for it that the user opens outside
           Deskbar: pull requests, issues, published pages and mockups (artifacts), documents and reports.
           `deskbar.cmd task link <task id>` prints it as markdown, [Deskbar task 1a2b3c4d](https://deskbar.app/task#...);

@@ -607,6 +607,8 @@ public static class ManagerSession
         // onto this line, since the tests cap the briefing under 40 lines and it is at the cap.
         $"The other task verbs are allowed too (start, flag, order, move, assign, add, rename, describe, and a subtask by add --parent); {shim} task prints them. "
             + "Only when the user says so: task start <id> --anyway starts a task now, past the usage pace and holds; task hold <id> stops a task's session and holds it until start --anyway or the user's own comment on it (your relay waits). "
+            // Deskbar task 861bbb5a: the lasting twin of --anyway, the page's "Priority" checkbox. Same rule: the user's word only.
+            + "Also only when the user says so: task priority <id> on makes it a priority task, whose session keeps starting and waking past the queue, the busy machine and the reserve up to 95% (off clears it). "
             // Task baf83d68, Petre's pick "a" on 2026-12-01: a hold records its reason, so one meant for the limits lifts
             // by itself ("make it better" sat held ten hours on 2026-11-30 with nothing saying why).
             + "When the user's reason is the usage limits, hold with task hold <id> --until-limits, which lifts by itself once they are back; "

@@ -308,6 +308,14 @@ public sealed partial class RemoteControl
             // and "Unpin". Pinning a closed task is refused; unpinning one is not, so a stale pin can still come off.
             ["pin", var id] => TaskChange(service, id, t => service.PinOnTop(t.Id, on: true)),
             ["unpin", var id] => TaskChange(service, id, t => service.PinOnTop(t.Id, on: false)),
+            // Priority tasks (Deskbar task 861bbb5a, TaskBoard.SetPriority): the twin of the page's "Priority" checkbox.
+            // "on" or "off", nothing else, so a typo never flips the mark the wrong way.
+            ["priority", var id, var onOff] => onOff.ToLowerInvariant() switch
+            {
+                "on" => TaskChange(service, id, t => service.SetPriority(t.Id, on: true)),
+                "off" => TaskChange(service, id, t => service.SetPriority(t.Id, on: false)),
+                _ => ControlReply.Fail("task priority takes on or off: task priority <id> on|off"),
+            },
             // Reevaluate (task 3dd07539): the twin of the line's Reevaluate button. The task's session is asked to check
             // where the task stands and fix its question, status and status line; a task no session worked on refuses.
             ["reevaluate", var id] => TaskChange(service, id, t => service.Reevaluate(t.Id)),
@@ -797,6 +805,8 @@ public sealed partial class RemoteControl
         snoozedUntil = task.SnoozedUntil.HasValue ? (DateTimeOffset?)task.SnoozedUntil.Value : null,
         // Pinned to the top of the Inbox (task be98c892, TaskItem.PinnedOnTop).
         pinnedOnTop = task.PinnedOnTop,
+        // A priority task (Deskbar task 861bbb5a, TaskItem.Priority): its session runs past the start queue's holds.
+        priority = task.Priority,
         // The pull requests its sessions opened (task e7aa49b1), as URLs, oldest first.
         pullRequests = task.PullRequests.Select(p => p.Url).ToArray(),
         // Its deploy pull requests (task 1565789d), as URLs, oldest first, and the keys of those whose end the session was told.

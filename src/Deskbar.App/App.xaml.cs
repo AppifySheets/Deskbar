@@ -2856,6 +2856,8 @@ public partial class App : Application
             freeSlots: claudeSessions.FreeSlotsForMessages,
             // Task ce120532: a rebase nudge skips a full pace but not a pace of 0 (CommentWaker.SkipsPace).
             paceStopped: claudeSessions.StopsAutomaticWork,
+            // Deskbar task 861bbb5a: a priority task's messages skip the pace and the reserve, up to the last 5%.
+            priorityRuns: claudeSessions.PriorityRuns,
             woke: claudeSessions.NoteWoken,
             // An @browser comment does not restart a session Deskbar last resumed with --chrome (task 3c321bab).
             runsWithChrome: claudeSessions.RunsWithChrome,

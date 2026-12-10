@@ -24,6 +24,10 @@ namespace Deskbar.Core.Tasks;
 //      sort is stable, so starts asked in the same moment keep the queue's order.
 // A start whose task is gone sorts last; ReleaseStarts drops it when its turn comes.
 //
+// Ahead of all three: a PRIORITY task's start (Deskbar task 861bbb5a, TaskItem.Priority). Petre marked it so it would not
+// wait, and ReleaseStarts lets the queue's head go past the cap and the reserve only while that head is a priority start
+// Deskbar may run (ClaudeSessions.PriorityRuns), so the priority starts have to be at the head to go at all.
+//
 // Status is left out on purpose: a start is asked for a task that has no running session, so "Waiting on you first" says
 // nothing about who is waiting on whom, and it was what put a start for a task with an open question ahead of a task
 // that never ran.
@@ -37,6 +41,7 @@ public static class StartOrder
     public static IEnumerable<T> Of<T>(IEnumerable<T> queued, Func<T, Maybe<TaskItem>> taskOf, Func<T, DateTimeOffset> askedAt) =>
         queued.Select(item => (Item: item, Task: taskOf(item)))
             .OrderBy(pair => pair.Task.HasValue ? 0 : 1)
+            .ThenByDescending(pair => pair.Task.Map(task => task.Priority).GetValueOrDefault(false))
             .ThenBy(pair => pair.Task.Map(task => task.Sessions.Count > 0).GetValueOrDefault(true))
             .ThenByDescending(pair => pair.Task.Map(task => task.Important).GetValueOrDefault(false))
             .ThenBy(pair => askedAt(pair.Item))

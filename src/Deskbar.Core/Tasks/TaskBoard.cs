@@ -972,7 +972,8 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
                   && Unfinished(unfinished, merged?.Invoke(unfinished) ?? false)
                     ? Result.Failure<TaskBoard>(TaskViews.UnfinishedRefusal)
                     // Its Done subtasks close with it, in the same change (task a718f630, CarriedSubtasks).
-                    : ChangeOpen(id, t => t with { Status = TaskStatus.Closed, Question = Maybe<string>.None, UpdatedAt = now })
+                    // Closing drops the priority mark (Deskbar task 861bbb5a, TaskItem.Priority); an Undo does not put it back.
+                    : ChangeOpen(id, t => t with { Status = TaskStatus.Closed, Question = Maybe<string>.None, UpdatedAt = now, Priority = false })
                         .Bind(board => board.WithCarriedClosed(CarriedSubtasks(id), now));
 
     /// <summary>
@@ -1357,6 +1358,22 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             task.PinnedOnTop == on ? Result.Success(this)
             : on && !task.IsOpen ? Result.Failure<TaskBoard>(TaskIsClosed)
             : Result.Success(Replaced(task with { PinnedOnTop = on, Adopted = false })));
+
+    // --- priority (Deskbar task 861bbb5a; TaskItem.Priority) -----------------------------------------------------------
+
+    /// <summary>
+    /// Petre makes a task a priority task, or an ordinary one again: its session then starts, resumes and wakes past
+    /// the queue's holds (TaskItem.Priority says which). Setting what is already set returns this same board, so nothing
+    /// is saved. Refused: marking a closed task, which has nothing left to start; clearing one is allowed, so a mark
+    /// left on a task closed since can still be taken off. An edit only Petre makes (a session runs it on his word), so
+    /// it clears the adopted mark (Ruling 11b), as a pin does. UpdatedAt is left alone for the pin's reason: the mark
+    /// changes when the work may run, not the work, and moving it would cancel a standing stall ask.
+    /// </summary>
+    public Result<TaskBoard> SetPriority(Guid id, bool on, DateTimeOffset now) =>
+        Lookup(id).Bind(task =>
+            task.Priority == on ? Result.Success(this)
+            : on && !task.IsOpen ? Result.Failure<TaskBoard>(TaskIsClosed)
+            : Result.Success(Replaced(task with { Priority = on, Adopted = false })));
 
     // --- recurring tasks (spec docs/superpowers/specs/2026-11-26-recurring-tasks-design.md, task 0b78269e, Task 3) ----------
     // A repeating task sleeps (snoozed) between runs and wakes by the same WakeDue timer as any snooze; NextRun is the
@@ -1899,7 +1916,7 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     // The close of each carried subtask, stamped with the parent's close (`now`).
     Result<TaskBoard> WithCarriedClosed(IReadOnlyList<TaskItem> carried, DateTimeOffset now) =>
         carried.Aggregate(Result.Success(this), (board, sub) => board.Bind(b =>
-            b.ChangeOpen(sub.Id, t => t with { Status = TaskStatus.Closed, Question = Maybe<string>.None, UpdatedAt = now })));
+            b.ChangeOpen(sub.Id, t => t with { Status = TaskStatus.Closed, Question = Maybe<string>.None, UpdatedAt = now, Priority = false })));
 
     // A task's subtasks: open ones in the pile's order, then closed ones latest closed first (closing stamps UpdatedAt),
     // the same orders `task list` and `task list --closed` print them in.

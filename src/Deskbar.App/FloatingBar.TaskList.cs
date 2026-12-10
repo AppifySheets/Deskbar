@@ -669,6 +669,7 @@ public partial class FloatingBar
             Created = t.Created,
             Assignee = t.Assignee,
             Important = t.Important,
+            Priority = t.Priority,
             Urgent = t.Urgent,
             // The goal it counts toward, for the tooltip only (see GoalTitle).
             GoalTitle = (goalTitle?.Invoke(t) ?? Maybe<string>.None).Match(title => (string?)title, () => null),
@@ -1530,7 +1531,7 @@ public partial class FloatingBar
     static string ShapeOf(TaskLine line) =>
         $"{line.Id}|{line.Status}|{line.Title}|{line.Detail}|{line.Claudes}|{line.OpensSession}|{line.WorkspaceName}|" +
         $"{(line.Colour as SolidColorBrush)?.Color}|{line.Window.Match(w => w.ToString(), () => "")}|{line.Closing}|" +
-        $"{line.Important}|{line.Urgent}|{line.StartsGroup}|{line.GoalTitle}|{line.Assignee.Id}|" +
+        $"{line.Important}|{line.Urgent}|{line.Priority}|{line.StartsGroup}|{line.GoalTitle}|{line.Assignee.Id}|" +
         // Subtasks: the parent's title (the arrow's tooltip), the count, and where the line is drawn. A count can change
         // with no line of the bar changing (a subtask assigned to Claude is not on the bar), so it must be in the shape.
         $"{line.ParentTitle}|{line.SubtaskCount}|{line.ShownIn}|" +
@@ -3085,6 +3086,12 @@ internal sealed record TaskLine(Guid Id, string Title, string Detail, TaskStatus
 
     /// <summary>The task's two flags (Task 12), drawn in the title: bold for important, italic for urgent (Ruling 59).</summary>
     public bool Important { get; init; }
+
+    /// <summary>
+    /// Whether the task is a priority task (Deskbar task 861bbb5a, TaskItem.Priority): the orange arrow before the title and
+    /// the line menu's checked "Priority".
+    /// </summary>
+    public bool Priority { get; init; }
 
     /// <summary>
     /// Whether the line menu's Open Claude can open anything (task 6a57f59b): a Claude task whose session to go to runs or
