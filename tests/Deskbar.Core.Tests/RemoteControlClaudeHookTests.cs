@@ -1890,6 +1890,204 @@ public class RemoteControlClaudeHookTests
         Assert.True(tasks.WasAttended("real"));
     }
 
+    // --- only the sessions Deskbar started get a task (task 00cf2ab1, AppState.ClaudeOwnSessionsOnly) ---
+
+    // A BACKGROUND session's hook: its CLAUDE_JOB_DIR names the session's own short id (ClaudeHookEvent.Background).
+    const string BackgroundId = "abcd1234-0000-0000-0000-000000000000";
+
+    // One hook for an attended session the user started by hand (`background` false: no job folder) or for a `claude --bg`
+    // job (background true), with the prompt a UserPromptSubmit carries.
+    string HookedAs(WorkspaceManager manager, string hookEvent, string session = "s1", bool background = false, string? source = null, string? prompt = null)
+    {
+        var reply = Ran(manager, ["claude-hook", "--entry", "cli", "--attended", background ? "0" : "1", "--job", background ? @"C:\jobs\abcd1234" : "",
+            "--from", Repo, "--json", HookOf(hookEvent, session, source,
+                prompt is null ? "" : $",\"prompt\":{System.Text.Json.JsonSerializer.Serialize(prompt)}")]);
+        Assert.Equal(ControlReply.Ok, reply.ExitCode);
+        return reply.Output;
+    }
+
+    WorkspaceManager OwnOnly()
+    {
+        var manager = Started();
+        Assert.True(manager.SetClaudeOwnSessionsOnly(true).IsSuccess);
+        return manager;
+    }
+
+    [Fact]
+    public void Own_sessions_only_is_off_by_default_and_a_hand_started_session_is_still_offered_tasks()
+    {
+        var manager = Started();
+        tasks.AddNote("Fix the strip", IdOf(manager, "Deskbar"));
+
+        Assert.False(manager.State.ClaudeOwnSessionsOnly);
+        Assert.Contains("task new", HookedAs(manager, "SessionStart"));
+        Assert.True(tasks.WasAttended("s1"));
+        Assert.Contains("no task yet", HookedAs(manager, "UserPromptSubmit"));
+    }
+
+    [Fact]
+    public void Own_sessions_only_leaves_a_hand_started_session_out_of_SessionStart_and_is_not_attended()
+    {
+        var manager = OwnOnly();
+        tasks.AddNote("Fix the strip", IdOf(manager, "Deskbar"));
+
+        Assert.Equal("", HookedAs(manager, "SessionStart"));
+        Assert.False(tasks.WasAttended("s1"));
+        Assert.True(tasks.Board.TaskOf("s1").HasNoValue);
+    }
+
+    [Fact]
+    public void Own_sessions_only_still_briefs_a_background_session()
+    {
+        var manager = OwnOnly();
+        tasks.AddNote("Fix the strip", IdOf(manager, "Deskbar"));
+
+        var briefing = HookedAs(manager, "SessionStart", session: BackgroundId, background: true);
+
+        Assert.Contains("task new", briefing);
+        Assert.True(tasks.WasAttended(BackgroundId));
+    }
+
+    [Fact]
+    public void Own_sessions_only_still_briefs_a_hand_started_session_that_is_on_a_task()
+    {
+        var manager = OwnOnly();
+        tasks.Create("Card work", Maybe<Guid>.None, tasks.NewSession("s1", Repo));
+
+        var briefing = HookedAs(manager, "SessionStart");
+
+        Assert.Contains("Your task is", briefing);
+        Assert.Contains("Card work", briefing);
+        Assert.True(tasks.WasAttended("s1"));
+    }
+
+    [Fact]
+    public void Own_sessions_only_gives_a_hand_started_prompt_no_reminder_and_no_attended_mark()
+    {
+        var manager = OwnOnly();
+
+        Assert.Equal("", HookedAs(manager, "UserPromptSubmit", prompt: "fix the failing build"));
+        Assert.False(tasks.WasAttended("s1"));
+    }
+
+    // The plan line is a setting of its own that does not touch tasks, so a typed writing-plans command still hears it.
+    [Fact]
+    public void Own_sessions_only_keeps_the_plan_line_for_a_typed_writing_plans_command()
+    {
+        var manager = OwnOnly();
+
+        Assert.Equal(PlanExecution.Text, HookedAs(manager, "UserPromptSubmit", prompt: "/superpowers:writing-plans the bar"));
+        Assert.False(tasks.WasAttended("s1"));
+    }
+
+    // A session Deskbar opens in a terminal is interactive: it missed the start briefing at its SessionStart (left out),
+    // and gets it with its first prompt, which is Deskbar's own, together with the reminder line.
+    [Fact]
+    public void Own_sessions_only_gives_a_terminal_start_the_briefing_it_missed_with_its_first_prompt()
+    {
+        var manager = OwnOnly();
+        var task = tasks.AddNote("Card work", IdOf(manager, "Deskbar")).Value;
+
+        Assert.Equal("", HookedAs(manager, "SessionStart", session: "term1"));
+        var reply = HookedAs(manager, "UserPromptSubmit", session: "term1", prompt: ClaudeStart.TerminalJoin(task.Id));
+
+        Assert.Contains("Deskbar keeps the user's task list", reply);
+        Assert.Contains("task join", reply);
+        Assert.Contains("no task yet", reply);
+        Assert.True(tasks.WasAttended("term1"));
+        Assert.True(reply.IndexOf("Deskbar keeps the user's task list", StringComparison.Ordinal) < reply.IndexOf("no task yet", StringComparison.Ordinal));
+    }
+
+    // Once the user closes the task a hand-started session took by itself, it is left out again: it is not told to make a
+    // new task for new work (IsThrowaway asks "no task ever", this asks "no task now").
+    [Fact]
+    public void Own_sessions_only_leaves_a_hand_started_session_out_again_once_its_task_is_closed()
+    {
+        var manager = OwnOnly();
+        Editor(manager, 0x10, "TaskSpaces", "Deskbar");
+        Said(manager, "s1", Repo, "new", "Tasks board");
+        Assert.Contains("Tasks board", HookedAs(manager, "UserPromptSubmit"));
+        Assert.True(tasks.Close(Titled("Tasks board").Id, stoppingClaude: true).IsSuccess);
+
+        Assert.Equal("", HookedAs(manager, "UserPromptSubmit", prompt: "carry on"));
+    }
+
+    // Closing a hand-started session's task is how the user takes it off the list: a VS Code window that comes back (a
+    // resume) does not reopen it. With the setting off it does (A_resumed_session_reopens_its_closed_task).
+    [Fact]
+    public void Own_sessions_only_does_not_reopen_a_closed_task_for_a_hand_started_resume()
+    {
+        var manager = OwnOnly();
+        Editor(manager, 0x10, "TaskSpaces", "Deskbar");
+        Said(manager, "s1", Repo, "new", "Tasks board");
+        Assert.True(tasks.Close(Titled("Tasks board").Id, stoppingClaude: true).IsSuccess);
+        HookedAs(manager, "SessionEnd");
+
+        Assert.Equal("", HookedAs(manager, "SessionStart", source: "resume"));
+
+        Assert.Equal(TaskStatus.Closed, Titled("Tasks board").Status);
+        Assert.True(tasks.Board.TaskOf("s1").HasNoValue);
+        Assert.False(tasks.WasAttended("s1"));
+    }
+
+    // ... but Deskbar's own resume is a background job, which reopens it as before.
+    [Fact]
+    public void Own_sessions_only_still_reopens_a_closed_task_for_a_background_resume()
+    {
+        var manager = OwnOnly();
+        Editor(manager, 0x10, "TaskSpaces", "Deskbar");
+        Said(manager, BackgroundId, Repo, "new", "Tasks board");
+        Assert.True(tasks.Close(Titled("Tasks board").Id, stoppingClaude: true).IsSuccess);
+        HookedAs(manager, "SessionEnd", session: BackgroundId, background: true);
+
+        Assert.Contains("resuming this session reopened it", HookedAs(manager, "SessionStart", session: BackgroundId, background: true, source: "resume"));
+
+        Assert.Equal(TaskStatus.InProgress, Titled("Tasks board").Status);
+    }
+
+    [Fact]
+    public void Own_sessions_only_is_in_effect_only_while_sessions_keep_tasks()
+    {
+        var manager = OwnOnly();
+        Assert.True(manager.State.ClaudeOwnSessionsOnlyInEffect);
+
+        Assert.True(manager.SetClaudeTasks(false).IsSuccess);
+        Assert.True(manager.State.ClaudeOwnSessionsOnly);
+        Assert.False(manager.State.ClaudeOwnSessionsOnlyInEffect);
+        Assert.True(manager.SetClaudeTasks(true).IsSuccess);
+        Assert.True(manager.State.ClaudeOwnSessionsOnlyInEffect);
+    }
+
+    [Fact]
+    public void Own_sessions_only_is_off_in_a_state_without_the_key_and_survives_a_save()
+    {
+        Assert.False(System.Text.Json.JsonSerializer.Deserialize<Deskbar.Core.Persistence.AppState>("{}")!.ClaudeOwnSessionsOnly);
+        Assert.True(System.Text.Json.JsonSerializer.Deserialize<Deskbar.Core.Persistence.AppState>(
+            System.Text.Json.JsonSerializer.Serialize(OwnOnly().State))!.ClaudeOwnSessionsOnly);
+    }
+
+    [Fact]
+    public void Claude_own_sessions_only_turns_the_setting_on_and_off()
+    {
+        var manager = Started();
+
+        var on = Run(manager, "claude-own-sessions-only", "on");
+        Assert.Equal(ControlReply.Ok, on.ExitCode);
+        Assert.True(manager.State.ClaudeOwnSessionsOnly);
+        Assert.Contains("\"claudeOwnSessionsOnly\": \"on\"", on.Output);
+        Assert.Contains("\"inEffect\": true", on.Output);
+
+        Assert.Equal(ControlReply.Failed, Run(manager, "claude-own-sessions-only", "maybe").ExitCode);
+        Assert.True(manager.State.ClaudeOwnSessionsOnly);
+
+        var off = Run(manager, "claude-own-sessions-only", "off");
+        Assert.Equal(ControlReply.Ok, off.ExitCode);
+        Assert.False(manager.State.ClaudeOwnSessionsOnly);
+        Assert.Contains("\"claudeOwnSessionsOnly\": \"off\"", off.Output);
+
+        Assert.Contains(ControlUsage.All, c => c.Verb == "claude-own-sessions-only");
+    }
+
     // The waiting Stop hook registers a waiter for the manager too (event wakes, docs/superpowers/specs/2026-11-25-manager-
     // event-wakes-design.md): Deskbar's wake of a running, idle manager goes into its inbox, as a comment goes to a task's.
     [Fact]

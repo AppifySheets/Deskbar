@@ -532,6 +532,10 @@ public static class ControlUsage
                 "Manage's \"Let sessions choose how to carry out a plan\" setting: a session that writes a plan picks\n"
                 + "      Subagent-driven or Native itself and says why, instead of asking you (on by default; off while\n"
                 + "      claude-tasks is off)"),
+            new("claude-own-sessions-only", "on|off",
+                "Manage's \"Only sessions started from Deskbar get a task\" setting: a session you start yourself, in VS Code\n"
+                + "      or a terminal, is offered no task and not adopted, unless it joins one itself; a task it already has stays\n"
+                + "      until you close it (off by default; off while claude-tasks is off)"),
             new("claude-model", "[<model>]",
                 "the model every Claude session started on a task runs on, an alias (opus, sonnet, fable) or a model's\n"
                 + "      full name; opus until set. Without a name it says what is set. A running session keeps its own"),

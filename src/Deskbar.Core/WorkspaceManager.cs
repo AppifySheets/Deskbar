@@ -4999,6 +4999,14 @@ public sealed partial class WorkspaceManager(
             ? Result.Success()
             : Result.Success().Tap(() => Persist(State with { NoClaudePlanChoice = !on }));
 
+    // Whether only the sessions Deskbar started get a task (AppState.ClaudeOwnSessionsOnly, task 00cf2ab1): Manage's box and
+    // `claude-own-sessions-only on|off`. A no-op when unchanged, like SetClaudeTasks. Nothing in settings.json changes: the
+    // hooks stay, and RemoteControl.ClaudeHook and ClaudeSessions read the setting each time they decide.
+    public Result SetClaudeOwnSessionsOnly(bool on) =>
+        State.ClaudeOwnSessionsOnly == on
+            ? Result.Success()
+            : Result.Success().Tap(() => Persist(State with { ClaudeOwnSessionsOnly = on }));
+
     // The model every task session is started on (AppState.ClaudeTaskModel): `claude-model <name>`. A name `claude`
     // could misread is refused (ClaudeStart.Model); an unchanged one writes nothing. ClaudeSessions reads the setting
     // at each start, so it holds from the next session on, and a running session keeps the model it started with.

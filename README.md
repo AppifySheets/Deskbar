@@ -1054,6 +1054,12 @@ Subagent-driven (a fresh helper and reviewer for each step) or Native (it builds
 one sentence, rather than asking you to choose. You still review the plan itself. Deskbar tells the session this when the
 skill loads, through a hook on Claude Code's Skill tool. **Let sessions choose how to carry out a plan**, under the tasks
 box and on by default, puts the question back (`deskbar.cmd claude-plan-choice off`).
+By default every Claude Code session you sit at gets a task, including one you open yourself in VS Code or a terminal.
+**Only sessions started from Deskbar get a task**, under the tasks box and off by default, leaves those out: a session you
+start by hand is offered no task, is not adopted, and does not get a task line with each prompt, unless you tell it to
+join one (a task it already has stays until you close it, and closing it does not bring it back when the window
+reopens). Sessions Deskbar starts or wakes are unaffected, and the orange blink works as before
+(`deskbar.cmd claude-own-sessions-only on`).
 A faint line at the foot of the bar's task list (Inbox look) shows your Claude usage, as in
 `5h 44% · 4h33m` and `week 7%` (how long until the five-hour window resets; the tooltip gives the reset and start times;
 each figure turns bold yellow from 70% and red from 85%, and a coloured week adds its own time to reset, `week 78% · 2d4h`), from Claude's own meter for the account, so claude.ai and other computers

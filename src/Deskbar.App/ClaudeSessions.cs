@@ -2252,12 +2252,13 @@ public sealed partial class ClaudeSessions : IDisposable
             // SessionKeeper.Adoptable allows: whose hooks have said, since Deskbar started, that a person is at it (Ruling
             // 17: `claude agents` lists a `claude -p` run as "interactive", so the list alone would adopt every scripted
             // call), or a background session a process runs, whoever started it and whether or not Deskbar heard its
-            // hooks (task a1ebbf15). Never a throwaway's.
+            // hooks (task a1ebbf15). Never a throwaway's. With only Deskbar's own sessions on the tasks (task 00cf2ab1) the
+            // hooks' word counts for a background session alone, so a session the user opened by hand is not adopted.
             // Not while a keep-warm round resumed a session in that folder (task c7626c04, KeepWarmDesk.HoldsAdoptionIn):
             // a session there may be the round's copy, which joins the round's task instead.
             case KeeperStep.Adopt adopt when ListedFor(adopt.Agent.SessionId) >= AdoptAfter
                 && !(keepWarm?.HoldsAdoptionIn(adopt.Agent.Folder, (a, b) => Deskbar.Core.Control.FolderPath.Same(a, b, longPath)) ?? false)
-                && SessionKeeper.Adoptable(adopt.Agent, tasks.WasAttended(adopt.Agent.SessionId), throwaway(adopt.Agent.Folder)):
+                && SessionKeeper.Adoptable(adopt.Agent, tasks.WasAttended(adopt.Agent.SessionId), throwaway(adopt.Agent.Folder), manager.State.ClaudeOwnSessionsOnlyInEffect):
                 tasks.Adopt(adopt.Agent, workspaceOfFolder(adopt.Agent.Folder))
                     .TapError(e => trace?.Invoke($"claude sessions: {adopt.Agent.SessionId} not adopted: {e}"));
                 break;

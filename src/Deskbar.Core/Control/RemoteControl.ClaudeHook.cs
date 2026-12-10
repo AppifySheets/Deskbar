@@ -61,6 +61,9 @@ namespace Deskbar.Core.Control;
 // A THROWAWAY session (a temp or job tmp folder, no task ever; task 98a6378a, IsThrowaway) gets nothing from SessionStart
 // and UserPromptSubmit and is never adopted, like the manager.
 //
+// A SESSION THE USER STARTED BY HAND (VS Code, a terminal) is left out the same way while AppState.ClaudeOwnSessionsOnly is
+// in effect (task 00cf2ab1, IsLeftOut), unless it is on a task. Off by default: nothing differs from a session that is not.
+//
 // The three task events do nothing at all, and print nothing, for a HEADLESS session (`claude -p`, SDK runs, scheduled
 // agents; ClaudeHookEvent's rule), when sessions do not keep tasks (AppState.ClaudeTasksInEffect: a hook entry left
 // behind by a crash must not act on a setting that is off), and in a copy with no task service.
@@ -310,12 +313,12 @@ public sealed partial class RemoteControl
         // A throwaway's SessionStart is decided inside SessionStarted, after a /clear or a resume has had the chance to
         // put it back on its task (review of task 98a6378a's branch); its prompts are decided here.
         "UserPromptSubmit" when IsThrowaway(service, hook, folder) => Quiet,
+        // A session the user started by hand, while only Deskbar's own sessions get a task (task 00cf2ab1, IsLeftOut): no
+        // reminder line, not marked attended, Prompted does not run. Only the plan line stays, since it is a setting of its
+        // own that does not touch tasks (PlanLine).
+        "UserPromptSubmit" when IsLeftOut(service, hook) => Said(PlanLine(hook)),
         "SessionStart" => Said(SessionStarted(service, hook, folder)),
-        // A prompt that types the writing-plans skill as a slash command loads it with no Skill tool call, so the plan line
-        // comes with the prompt's own text here (task 1d9b2ce5, PlanExecution.Typed).
-        "UserPromptSubmit" => Said(string.Join("\n\n", new[] { Prompted(Attended(service, hook), hook, folder),
-            manager.State.ClaudePlanChoiceInEffect && PlanExecution.Typed(hook.Prompt) ? PlanExecution.Text : "" }
-            .Where(text => text.Length > 0))),
+        "UserPromptSubmit" => Said(PromptReply(service, hook, folder)),
         "SessionEnd" => Ended(service, hook),
         "PreToolUse" => DialogAsked(service, hook, folder),
         // Auto mode refused a call: recorded so its retry asks the user (task 686bc5c6, RemoteControl.Refused.cs).
@@ -552,6 +555,37 @@ public sealed partial class RemoteControl
     bool IsThrowaway(TaskService service, ClaudeHookEvent hook, string? folder) =>
         (taskSessions?.Throwaway(folder) ?? false)
         && !service.Board.Tasks.Any(t => t.Sessions.Any(s => s.Id == hook.SessionId));
+
+    // ONLY THE SESSIONS DESKBAR STARTED GET A TASK (task 00cf2ab1; a user, 2026-12-08: "ignore session which are started in
+    // vs code, only show tasks which are started by deskbar"; AppState.ClaudeOwnSessionsOnly, off by default so the owner's
+    // rule of task a1ebbf15, "every background claude goes on the tasks, whoever started it", is what everyone gets unless
+    // they ask). A session is LEFT OUT, answered before Attended runs as a throwaway is (IsThrowaway), when all of these hold:
+    //   * the setting is in effect;
+    //   * the hook is not a background job's (ClaudeHookEvent.Background): Deskbar starts and resumes every task session as
+    //     `claude --bg`, whose hooks carry their own job folder, so a session it started is never left out. A session the
+    //     user opens in VS Code or types in a terminal is not a background job (measured 2026-12-08: entrypoint cli,
+    //     attended 0, job folder named after the session's own short id, in a session Deskbar started);
+    //   * the session is on no task NOW (TaskOf: an open task, a Done one included, with the session live on it). This is
+    //     not IsThrowaway's "no task EVER held it", on purpose: once the user closes a hand-started session's task, the
+    //     session is left out again and is not told to make a new task for new work. A task such a session already has, or
+    //     took by itself with `task join` / `task new` (which nothing refuses it), stays its own until the user closes it;
+    //   * the hook's prompt, if it has one, is not Deskbar's own: the one session of Deskbar's that is not a background job
+    //     is the one it opens in a terminal when a folder is not trusted yet or Windows Terminal is missing (ClaudeStart.
+    //     TrustWindow, TerminalJoin, the console fallback). It is told nothing at its SessionStart, so it is known by its
+    //     first prompt: Deskbar's start prompt (ClaudeStart.IsStartPrompt), or one that names a task (SessionBriefing.
+    //     TaskNamedIn). That prompt goes the usual way (PromptReply), and the start prompt also carries the start
+    //     briefing the session missed.
+    // What a left-out session gets: SessionStart nothing (SessionStarted), a prompt no reminder line, and it is never marked
+    // attended, so the keeper does not adopt it either (SessionKeeper.Adoptable's ownOnly). A resume does not reopen the
+    // task the user closed under it (Rejoined). Notification and Stop blink as for any session, and everything bound to a
+    // task (the Stop nudges, the dialogs, SessionEnd) finds none.
+    bool IsLeftOut(TaskService service, ClaudeHookEvent hook) =>
+        HandStarted(service, hook)
+        && !hook.Prompt.Map(p => ClaudeStart.IsStartPrompt(p) || SessionBriefing.TaskNamedIn(p).HasValue).GetValueOrDefault(false);
+
+    // The first three conditions of IsLeftOut: a session the user started, on no task now, while the setting is in effect.
+    bool HandStarted(TaskService service, ClaudeHookEvent hook) =>
+        manager.State.ClaudeOwnSessionsOnlyInEffect && !hook.Background && service.Board.TaskOf(hook.SessionId).HasNoValue;
 
     static TaskService Attended(TaskService service, ClaudeHookEvent hook)
     {
@@ -929,7 +963,8 @@ public sealed partial class RemoteControl
     // LAST is closed (TaskBoard.ClosedLastTaskOf), it joins it, which reopens it (TaskBoard.Join): In progress, Claude's,
     // back at the top of its quadrant, and the briefing says so. Only "resume": a compact or a /clear is the same session
     // carrying on, and a session started fresh has a new id. Deskbar's own resumes never land here by accident: the keeper
-    // resumes open tasks only, and a comment that resumes a closed task's session is Petre talking to it.
+    // resumes open tasks only, and a comment that resumes a closed task's session is Petre talking to it. Except for a
+    // session the user started while only Deskbar's own get a task (task 00cf2ab1): it stays off the list, see Rejoined.
     string SessionStarted(TaskService service, ClaudeHookEvent hook, string? folder)
     {
         var reopened = Rejoined(service, hook, folder);
@@ -941,7 +976,22 @@ public sealed partial class RemoteControl
         // task yet, and JoinAfterClear is what moves the cleared task over to it; checked earlier, the task was left
         // behind on the replaced id (review of the branch).
         if (own.HasNoValue && IsThrowaway(service, hook, folder)) return "";
+        // A SESSION THE USER STARTED, while only Deskbar's own get a task (task 00cf2ab1, IsLeftOut), is told nothing and
+        // marked attended never, so it is not adopted either. Checked here for the throwaway's reason: after a resume or a
+        // /clear has had the chance to put the session back on its task (Rejoined, JoinAfterClear), since only a session
+        // still on no task is left out.
+        if (own.HasNoValue && IsLeftOut(service, hook)) return "";
         Attended(service, hook);
+        return StartBriefing(service, hook, folder, reopened);
+    }
+
+    // What SessionStarted answers a session that is not left out: its own task, or the tasks it is offered and how to join
+    // one or create its own (SessionBriefing.Start). Also the briefing a session Deskbar opened in a terminal gets with its
+    // first prompt, having been left out at its SessionStart (PromptReply). Start reads only the hook's session id, so it
+    // does not matter that the event is then a UserPromptSubmit.
+    string StartBriefing(TaskService service, ClaudeHookEvent hook, string? folder, bool reopened)
+    {
+        var own = service.Board.TaskOf(hook.SessionId);
         // The workspace whose tasks are offered is found the way `task new` finds one (SessionWorkspace): the VS Code
         // window showing the folder, else the workspace of the latest task worked on in the session's repo. The window
         // alone left a session started in a terminal (no VS Code window on its folder) offered only the free Claude
@@ -968,7 +1018,10 @@ public sealed partial class RemoteControl
     {
         var current = service.Board.TaskOf(hook.SessionId);
         var resumed = hook.Source.Map(s => s == "resume").GetValueOrDefault(false);
-        var reopened = current.HasNoValue && resumed
+        // NOT FOR A SESSION THE USER STARTED while only Deskbar's own get a task (task 00cf2ab1, IsLeftOut): closing its task
+        // is how the user takes it off the list, and a VS Code window that comes back would put it right back. The other
+        // half below stays: such a session is back on its last OPEN task. Deskbar's own resumes are background jobs.
+        var reopened = current.HasNoValue && resumed && !HandStarted(service, hook)
             && service.Board.ClosedLastTaskOf(hook.SessionId)
                 .Map(t => service.Join(t.Id, service.NewSession(hook.SessionId, folder ?? "")).IsSuccess)
                 .GetValueOrDefault(false);
@@ -991,6 +1044,32 @@ public sealed partial class RemoteControl
         Rejoined(service, hook, folder);
         return MemoryInvestigator.SessionStartLine(hook.SessionId);
     }
+
+    // A prompt's whole answer for a session that is not left out: the reminder line (Prompted) and the plan line. A prompt
+    // that types the writing-plans skill as a slash command loads it with no Skill tool call, so the plan line comes with
+    // the prompt's own text here (task 1d9b2ce5, PlanExecution.Typed).
+    //
+    // THE START BRIEFING A TERMINAL SESSION OF DESKBAR'S MISSED (task 00cf2ab1). While only Deskbar's own sessions get a
+    // task, the one it opens in a terminal (a folder not trusted yet, no Windows Terminal) is a session the user could have
+    // started, so its SessionStart was answered with nothing (IsLeftOut). Its first prompt is Deskbar's own, so it is not
+    // left out, and it is where the session learns the `task` commands it needs to join its task. So that one answer carries
+    // the start briefing too, before the reminder line. Whether the session was on no task is read BEFORE Prompted runs
+    // (a prompt that names a task joins it, JoinCopy), and the briefing is built AFTER it, so it names that task; Prompted
+    // itself runs once, as for any prompt. With the setting off nothing here differs from the reminder line alone.
+    // ONLY THE START PROMPT (ClaudeStart.IsStartPrompt), not every prompt of Deskbar's that names a task (review of the
+    // branch): a comment on a task the user CLOSED under a hand-started session names that task too, and the briefing
+    // would offer that session the open tasks and `task new`, which a left-out session is never told. Such a prompt
+    // still gets the reminder line, as with the setting off.
+    string PromptReply(TaskService service, ClaudeHookEvent hook, string? folder)
+    {
+        var missedStart = HandStarted(service, hook) && hook.Prompt.Map(ClaudeStart.IsStartPrompt).GetValueOrDefault(false);
+        var reminder = Prompted(Attended(service, hook), hook, folder);
+        var briefing = missedStart ? StartBriefing(service, hook, folder, reopened: false) : "";
+        return string.Join("\n\n", new[] { briefing, reminder, PlanLine(hook) }.Where(text => text.Length > 0));
+    }
+
+    string PlanLine(ClaudeHookEvent hook) =>
+        manager.State.ClaudePlanChoiceInEffect && PlanExecution.Typed(hook.Prompt) ? PlanExecution.Text : "";
 
     // UserPromptSubmit (Ruling 49): a prompt NO LONGER settles a question. A task Waiting on the user stays waiting, and
     // its blink stays, until the session itself runs `task answered` (see SessionTask): the session knows best whether
@@ -1505,6 +1584,22 @@ public sealed partial class RemoteControl
     {
         claudePlanChoice = manager.State.ClaudePlanChoice ? "on" : "off",
         inEffect = manager.State.ClaudePlanChoiceInEffect,
+    };
+
+    // Whether only the sessions Deskbar started get a task (AppState.ClaudeOwnSessionsOnly, task 00cf2ab1), the remote twin of
+    // Manage's box. Like claude-tasks, the reply says whether it is in effect, since it is off while sessions do not keep tasks.
+    ControlReply ClaudeOwnSessionsOnly(string onOff) =>
+        onOff.ToLowerInvariant() switch
+        {
+            "on" or "true" or "yes" => Reply(manager.SetClaudeOwnSessionsOnly(true), DescribeClaudeOwnSessionsOnly),
+            "off" or "false" or "no" => Reply(manager.SetClaudeOwnSessionsOnly(false), DescribeClaudeOwnSessionsOnly),
+            _ => ControlReply.Fail(ControlUsage.LineFor("claude-own-sessions-only")),
+        };
+
+    object DescribeClaudeOwnSessionsOnly() => new
+    {
+        claudeOwnSessionsOnly = manager.State.ClaudeOwnSessionsOnly ? "on" : "off",
+        inEffect = manager.State.ClaudeOwnSessionsOnlyInEffect,
     };
 
     // The model task sessions start on (AppState.ClaudeTaskModel; design

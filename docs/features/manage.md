@@ -55,7 +55,7 @@ It has two halves, and one PC can be both.
 
 ## With Claude sessions
 
-**Teach Claude Code about Deskbar** installs the skill and hooks that make the bar flash when a session needs you and send a session's links and windows to its own workspace. **Claude Code sessions keep their tasks in the task list**, under it, adds the hooks that tie each session to a task, and **Resume the sessions of open tasks after a restart or a crash**, under that, wakes the session of an open task that is no longer running. See [Claude Code sessions](claude-sessions.md) and [Tasks](tasks.md#settings).
+**Teach Claude Code about Deskbar** installs the skill and hooks that make the bar flash when a session needs you and send a session's links and windows to its own workspace. **Claude Code sessions keep their tasks in the task list**, under it, adds the hooks that tie each session to a task, and **Resume the sessions of open tasks after a restart or a crash**, under that, wakes the session of an open task that is no longer running. **Only sessions started from Deskbar get a task**, also under the tasks box and off until you tick it, leaves out the sessions you start yourself in VS Code or a terminal. See [Claude Code sessions](claude-sessions.md) and [Tasks](tasks.md#settings).
 
 ## Related
 

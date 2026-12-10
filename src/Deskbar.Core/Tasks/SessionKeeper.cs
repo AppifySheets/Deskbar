@@ -120,8 +120,17 @@ public static class SessionKeeper
     // Deskbar runs it hears the copy's hooks and the copy joins its task; across a Deskbar restart (every merge releases)
     // those hooks went to nobody, and adopting the copy would raise a duplicate In progress task beside the real one.
     // Such a session was started by Deskbar, so leaving it out is no loss for the rule above.
-    public static bool Adoptable(ClaudeAgent agent, bool heardAttended, bool throwaway) =>
-        !throwaway && (heardAttended
+    //
+    // WITH ONLY DESKBAR'S OWN SESSIONS ON THE TASKS (ownOnly, AppState.ClaudeOwnSessionsOnlyInEffect; task 00cf2ab1; a user,
+    // 2026-12-08: "ignore session which are started in vs code, only show tasks which are started by deskbar"), the hooks'
+    // word counts for a BACKGROUND session only: `heardAttended` says a person is at the session, which a session opened in
+    // VS Code or a terminal (kind "interactive") always is, and the hooks leave such a session unmarked (RemoteControl.
+    // IsLeftOut) once the box is ticked. But one heard as attended just before the box was ticked is still in memory, and
+    // would be adopted two minutes later, so the word is ignored for it here too. The second clause (a background session a
+    // process runs, task a1ebbf15) is NOT touched: a background session is one Deskbar started or resumed, or one the user
+    // started with `claude --bg`, and the owner's rule above stays for it. Off, nothing differs.
+    public static bool Adoptable(ClaudeAgent agent, bool heardAttended, bool throwaway, bool ownOnly) =>
+        !throwaway && (heardAttended && (!ownOnly || agent.Background)
             || agent is { Background: true, HasProcess: true } && !SessionBriefing.IsDeskbarPrompt(agent.Name));
 
     /// <summary>
