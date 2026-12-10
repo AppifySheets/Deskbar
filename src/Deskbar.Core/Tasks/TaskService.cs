@@ -262,15 +262,16 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // A pull request the task's session opened (task e7aa49b1); one it already lists saves and pulses nothing.
     public Result AddPullRequest(Guid id, PullRequestLink link) => ApplyIfChanged(Board.AddPullRequest(id, link, now()));
 
-    // An issue on the task (Deskbar task 4c1efc97, TaskIssues): filed by its session or picked up; one it already lists
-    // saves and pulses nothing.
     /// <summary>
-    /// PR comment watch, called once at start right after <see cref="Load"/>: the own pull requests recorded before this
-    /// version become watched threads that only seed at their first look (TaskBoard.SeedOwnPullThreads). Nothing to seed
-    /// saves nothing.
+    /// PR comment watch: the own pull requests of open, not Done tasks that have no watched thread yet become threads that
+    /// only seed at their first look (TaskBoard.SeedOwnPullThreads). Called at start right after <see cref="Load"/> and
+    /// again on every IssueWatchPoll tick, so a Done task reopened gets its thread back without a restart. Nothing to
+    /// seed saves nothing, so the repeat calls cost no write.
     /// </summary>
     public void SeedOwnPullThreads() => CommitIfChanged(Board.SeedOwnPullThreads());
 
+    // An issue on the task (Deskbar task 4c1efc97, TaskIssues): filed by its session or picked up; one it already lists
+    // saves and pulses nothing.
     public Result AddIssue(Guid id, IssueLink link, IssueSide side) => ApplyIfChanged(Board.AddIssue(id, link, side, now()));
 
     // ONE LOOK AT AN ISSUE, APPLIED (IssueWatchPoll calls it with gh's answer; TaskIssues.Step holds the rules). The issue
@@ -293,10 +294,13 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         // after its session ended, and a quiet nudge to a session that is not running is just missed, so the nudge asks
         // for a capped start of the session instead (read where nudges are delivered). A task's own pull request (Author)
         // does not: its comments are review remarks the session hears when it next runs, not a conversation it waits on.
+        // Whole-branch review, Important 3: only a REPLY starts a session. A step that tells only a state change ("was
+        // merged", "was closed", "was reopened") is news the session can hear when it next runs; starting a session for
+        // it would spend a start on nothing to answer. A reply on a Done task still starts one (ReachesDone above).
         SendWatchNudge(new WatchNudge(taskId, TaskIssues.Nudge(link, step))
         {
             ReachesDone = true,
-            StartsNew = step.Issue.Side != IssueSide.Author,
+            StartsNew = step.Issue.Side != IssueSide.Author && step.NewComments.Count > 0,
         });
     }
 

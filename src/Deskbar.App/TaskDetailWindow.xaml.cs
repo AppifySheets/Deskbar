@@ -813,19 +813,28 @@ public partial class TaskDetailWindow : Window
         // so the task found by a pull request's number in the search shows the pull request itself too. Drawn as one
         // markdown line per pull request, through the same renderer the thread uses, so the link looks and opens as the
         // thread's links do.
-        if (row.PullRequests.Count > 0)
+        // PR COMMENT WATCH (whole-branch review, Important 1): a pull request the task's session asked a question on (side
+        // Asked) is listed here too, marked "(asked)", since it is a pull request and not the task's own work. Its own
+        // pull requests' watched threads (side Author) are not listed again: each is already a line above.
+        var pullLines = row.PullRequests.Select(p => $"[{p.Label}]({p.Url})")
+            .Concat(row.Issues.Where(i => i.Side == IssueSide.Asked)
+                .Select(i => $"[{i.Link.Label}]({i.Link.Url}) (asked)" + (i.Closed ? " (closed)" : "")))
+            .ToArray();
+        if (pullLines.Length > 0)
         {
             side.Children.Add(Section("Pull requests"));
-            row.PullRequests.ToList().ForEach(p => side.Children.Add(Rendered($"[{p.Label}]({p.Url})", 12.5)));
+            pullLines.ToList().ForEach(line => side.Children.Add(Rendered(line, 12.5)));
             side.Children.Add(new Border { Height = 12 });
         }
 
         // THE TASK'S GITHUB ISSUES (task 4c1efc97): the ones Deskbar watches for it, drawn as the pull requests are, a
-        // closed one marked so (no longer watched).
-        if (row.Issues.Count > 0)
+        // closed one marked so (no longer watched). Only the filed and picked-up ones: the pull request threads (Author,
+        // Asked) are in the section above.
+        var issues = row.Issues.Where(i => i.Side is IssueSide.Filed or IssueSide.Picked).ToArray();
+        if (issues.Length > 0)
         {
             side.Children.Add(Section("Issues"));
-            row.Issues.ToList().ForEach(i => side.Children.Add(Rendered($"[{i.Link.Label}]({i.Link.Url})" + (i.Closed ? " (closed)" : ""), 12.5)));
+            issues.ToList().ForEach(i => side.Children.Add(Rendered($"[{i.Link.Label}]({i.Link.Url})" + (i.Closed ? " (closed)" : ""), 12.5)));
             side.Children.Add(new Border { Height = 12 });
         }
 

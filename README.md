@@ -600,9 +600,10 @@ someone else filed; add `--filed` for one your side filed that never landed on i
 before your Deskbar recorded `gh issue create`, and the replies already on it reach the session. Deskbar then asks gh about each open issue once a minute, writes the other side's new comments
 onto the task and wakes its session, so neither end needs a polling loop; your own comments wake nothing. Each
 issue is a chip beside the pull requests on the task's page, and the task window lists them under "Issues". Pull
-requests are watched the same way: while a task's own pull request is open, a colleague's comment on it wakes the
-session, and a pull request a session commented on (`gh pr comment`) is watched for the reply, which wakes the
-session even if it had ended. Only comments from the repository's owner, members and collaborators count; people
+requests are watched the same way: until a task is done, a colleague's comment on its own pull request wakes the
+session, and a pull request a session commented on (`gh pr comment`) is watched for the reply and listed under
+"Pull requests" marked "(asked)". A reply there, or on a filed or picked-up issue, starts a new session when the
+old one can't be resumed. Only comments from the repository's owner, members and collaborators count; people
 outside it and bots never wake a session. Tasks with a live Claude session sit in their
 own "Claude working" group right under "Waiting on you": the ones whose session is working right now first, then
 the idle ones, dimmer, under a dashed "idle" line. The "Claude | working | idle" switch next to the status chips

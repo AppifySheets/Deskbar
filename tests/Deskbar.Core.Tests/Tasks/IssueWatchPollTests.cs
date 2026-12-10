@@ -199,15 +199,38 @@ public sealed class IssueWatchPollTests
         Assert.Contains("octo-org/shop#5", poll.Looks);
     }
 
+    // Whole-branch review, Minor 2: a task's own pull request that closed stays on the watch list while its task is open
+    // and not Done, so one closed and then reopened is heard again. With the per-repository question it costs a look only
+    // on a tick where GitHub names it as changed; a quiet closed pull request is never looked at.
     [Fact]
-    public void A_closed_own_pull_request_is_not_watched()
+    public void A_closed_own_pull_request_is_looked_at_when_it_changes()
+    {
+        var own = new IssueLink(OwnPull9.Owner, OwnPull9.Repo, OwnPull9.Number, IssueKind.PullRequest);
+        using var poll = new Poll(arrange: (board, id) => board.AddPullRequest(id, OwnPull9, Made).Value
+            .RememberIssue(id, new TaskIssue(own, IssueSide.Author, 0, true)).Value) { Answer = Said() };
+        poll.First();
+        poll.Looks.Clear();
+        // Nothing changed: no look.
+        poll.Next();
+        Assert.DoesNotContain("octo-org/shop#9", poll.Looks);
+        // GitHub names it (reopened, or a comment on it): looked at.
+        poll.Changes = Numbers(9);
+        poll.Next();
+        Assert.Contains("octo-org/shop#9", poll.Looks);
+    }
+
+    // Reopened and then commented on, the own pull request's reply reaches the session (no reopen line of its own: an
+    // own pull request tells neither its close nor a reopen, TaskIssues.Step).
+    [Fact]
+    public void A_reopened_own_pull_request_hears_its_comments()
     {
         var own = new IssueLink(OwnPull9.Owner, OwnPull9.Repo, OwnPull9.Number, IssueKind.PullRequest);
         using var poll = new Poll(arrange: (board, id) => board.AddPullRequest(id, OwnPull9, Made).Value
             .RememberIssue(id, new TaskIssue(own, IssueSide.Author, 0, true)).Value) { Answer = Said(), Changes = Numbers(9) };
         poll.First();
+        poll.Answer = Said(new IssueComment(11, "q", "Why the second lock?", "https://github.com/octo-org/shop/pull/9#issuecomment-11", Made, "MEMBER"));
         poll.Next();
-        Assert.DoesNotContain("octo-org/shop#9", poll.Looks);
+        Assert.Contains("Why the second lock?", Assert.Single(poll.Nudges).Text);
     }
 
     // A Done task's own pull requests are not seeded at start; reopened, the next tick seeds its thread (no restart
