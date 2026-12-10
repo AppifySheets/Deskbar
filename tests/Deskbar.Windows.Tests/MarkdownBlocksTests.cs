@@ -263,6 +263,112 @@ public class MarkdownBlocksTests
         Assert.Equal(@"C:\Projects\design\index.html", Assert.Single(InlinesOf(document).OfType<Hyperlink>()).NavigateUri.LocalPath);
     });
 
+    // Task 3cb8e4e6 (a user asked): a path written as code, and nothing else, is the file link the same path would be as a
+    // markdown link: the code look inside a link, underlined, a click that goes to the opener and copies nothing.
+    [Theory]
+    [InlineData(@"start it: `C:\Users\me\dev\start-x.cmd` now", @"C:\Users\me\dev\start-x.cmd")]
+    [InlineData("start it: `C:/Users/me/dev/start-x.cmd` now", @"C:\Users\me\dev\start-x.cmd")]
+    [InlineData(@"start it: `C:\Program Files\x\a.exe` now", @"C:\Program Files\x\a.exe")]
+    public void A_path_in_backticks_is_a_file_link(string markdown, string path) => StaThread.Run(() =>
+    {
+        var opened = new List<Uri>();
+        var copied = new List<string>();
+        var document = MarkdownBlocks.Render(markdown, opened.Add, copied.Add, _ => { });
+
+        var link = Assert.Single(InlinesOf(document).OfType<Hyperlink>());
+        Assert.Equal(path, link.NavigateUri.LocalPath);
+        Assert.Equal(path, link.ToolTip);
+        // The code look inside the link, and an underline, so the link is not told by colour alone.
+        var code = Assert.Single(link.Inlines.OfType<Run>());
+        Assert.Equal(MarkdownBlocks.CodeTag, code.Tag);
+        Assert.Equal(markdown.Split('`')[1], code.Text);
+        Assert.Same(TextDecorations.Underline, link.TextDecorations);
+        // A click goes to the opener (FileLink's plan, in the default one), and no longer copies.
+        link.RaiseEvent(new RoutedEventArgs(Hyperlink.ClickEvent));
+        Assert.Equal(path, Assert.Single(opened).LocalPath);
+        Assert.False(Press(code));
+        Assert.Empty(copied);
+    });
+
+    // A command with switches, a word, a variable, a share, a stream and a "! " span are not paths: code, as before, with
+    // its press that copies.
+    [Theory]
+    [InlineData(@"C:\tools\x.exe --help")]
+    [InlineData(@"C:\tools\npm.cmd install")]
+    [InlineData("dotnet build")]
+    [InlineData("start-x.cmd")]
+    [InlineData(@"%APPDATA%\Deskbar\x.cmd")]
+    [InlineData(@"\\server\share\a.cmd")]
+    [InlineData(@"C:\a.html:run.exe")]
+    [InlineData(@"! C:\x\a.cmd")]
+    public void Other_code_stays_code_that_copies(string code) => StaThread.Run(() =>
+    {
+        var copied = new List<string>();
+        var document = MarkdownBlocks.Render($"see `{code}` here", copy: copied.Add, note: _ => { });
+
+        Assert.Empty(InlinesOf(document).OfType<Hyperlink>());
+        var run = Assert.Single(InlinesOf(document).OfType<Run>(), r => Equals(r.Tag, MarkdownBlocks.CodeTag));
+        Assert.True(Press(run));
+        Assert.Equal([code], copied);
+    });
+
+    [Fact]
+    public void A_bang_span_holding_a_path_keeps_its_run_button() => StaThread.Run(() =>
+    {
+        var (runner, _) = Runner();
+        var document = MarkdownBlocks.Render(@"type `! C:\x\a.cmd`", note: _ => { }, run: runner);
+
+        Assert.Empty(InlinesOf(document).OfType<Hyperlink>());
+        Assert.Single(RunButtons(document));
+    });
+
+    // The right-click copies the path as written; where there is a runner it offers "Run in a terminal" under it, as a code
+    // span does.
+    [Fact]
+    public void A_right_click_on_a_path_link_copies_the_path_as_written() => StaThread.Run(() =>
+    {
+        var copies = new List<string>();
+        var link = Assert.Single(InlinesOf(MarkdownBlocks.Render("`C:/Users/me/start-x.cmd`", _ => { }, copies.Add, _ => { })).OfType<Hyperlink>());
+
+        Assert.Equal("C:/Users/me/start-x.cmd", CopyLinkFrom(link));
+        Assert.Equal(["C:/Users/me/start-x.cmd"], copies);
+    });
+
+    [Fact]
+    public void A_path_link_with_a_runner_offers_copy_link_alone() => StaThread.Run(() =>
+    {
+        var (runner, ran) = Runner();
+        var copies = new List<string>();
+        var link = Assert.Single(InlinesOf(MarkdownBlocks.Render(@"`C:\Users\me\start-x.cmd`", _ => { }, copies.Add, _ => { }, run: runner)).OfType<Hyperlink>());
+
+        var menu = Assert.IsType<System.Windows.Controls.ContextMenu>(MarkdownBlocks.LinkMenuOf(link));
+        Assert.Same(menu, MarkdownBlocks.LinkMenuOf(link));
+        var items = menu.Items.OfType<System.Windows.Controls.MenuItem>().ToList();
+        Assert.Equal(["Copy link"], items.Select(i => i.Header));
+        items.ForEach(i => i.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.MenuItem.ClickEvent, i)));
+        Assert.Equal([@"C:\Users\me\start-x.cmd"], copies);
+        Assert.Empty(ran);
+    });
+
+    // No link inside a link: code in a link's text stays code.
+    [Fact]
+    public void A_path_in_a_link_s_text_is_not_a_second_link() => StaThread.Run(() =>
+    {
+        var document = MarkdownBlocks.Render(@"[the file `C:\x\a.html`](https://example.com)");
+
+        var link = Assert.Single(InlinesOf(document).OfType<Hyperlink>());
+        Assert.Equal(new Uri("https://example.com"), link.NavigateUri);
+        Assert.Contains(link.Inlines.OfType<Run>(), run => Equals(run.Tag, MarkdownBlocks.CodeTag));
+    });
+
+    // A task line's question is a TextBlock's inlines: its links are links, so a path there is one too.
+    [Fact]
+    public void A_path_in_backticks_in_a_task_line_is_a_link_too() => StaThread.Run(() =>
+    {
+        var link = Assert.Single(MarkdownBlocks.InlinesOf(@"run `C:\x\start.cmd`").SelectMany(Deep).OfType<Hyperlink>());
+        Assert.Equal(@"C:\x\start.cmd", link.NavigateUri.LocalPath);
+    });
+
     [Fact]
     public void Dashes_make_a_bullet_list() => StaThread.Run(() =>
     {
