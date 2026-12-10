@@ -69,6 +69,27 @@ public sealed class SessionBriefingTests
         Assert.DoesNotContain(Dashes, text.Contains);
     }
 
+    // A task the Claude inbox made carries a colleague's text: while its picked thread is open the briefing calls the
+    // description "the request", not the user's. A plain task, or one whose picked thread closed, keeps the usual name.
+    [Fact]
+    public void An_inbox_tasks_description_is_called_the_request()
+    {
+        var thread = new IssueLink("octo-org", "briefs", 3);
+        var picked = Task("Which shop does the brief mean?") with
+        {
+            Description = "Is it the shop in the brief or the old one?",
+            Issues = [new TaskIssue(thread, IssueSide.Picked, null, false, At)],
+        };
+        var closedThread = picked with { Issues = [new TaskIssue(thread, IssueSide.Picked, null, true, At)] };
+        var plain = picked with { Issues = [] };
+
+        var text = SessionBriefing.Start(Start("resume"), picked, []);
+        Assert.Contains("the request: \"Is it the shop in the brief or the old one?\"", text);
+        Assert.DoesNotContain("the user's description: \"Is it the shop", text);
+        Assert.Contains("the user's description: \"Is it the shop", SessionBriefing.Start(Start("resume"), closedThread, []));
+        Assert.Contains("the user's description: \"Is it the shop", SessionBriefing.Start(Start("resume"), plain, []));
+    }
+
     // Task ba216ac9 (Petre: "stop mentioning the task inside the task's chat"): a session's replies, asks and comments show
     // in its task's own chat, so the briefing tells it never to name or link the task there, both in the start briefing of
     // a session on a task and on the `task link` line every session reads.

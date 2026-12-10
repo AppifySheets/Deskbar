@@ -44,13 +44,16 @@ public static class InboxRules
     /// <summary>
     /// gh's answer to an inbox or intake query through <see cref="ThreadsJq"/>: one thread per line, its kind from its
     /// url (<see cref="TaskIssues.Thread"/>). A line that does not read, or whose url is no issue or pull request, is left
-    /// out: a thread the inbox cannot read it cannot take, and the next minute's look asks again.
+    /// out: a thread the inbox cannot read it cannot take, and the next minute's look asks again. A team intake answer
+    /// (<paramref name="intake"/>) keeps its issues only: GitHub's issues endpoint lists pull requests too, and a pull
+    /// request with the label and no assignee is somebody's work in review, not a request filed for the team.
     /// </summary>
     public static IReadOnlyList<InboxThread> ParseThreads(string jqLines, bool intake) =>
         jqLines.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(line => ReadThread(line, intake))
             .Where(thread => thread.HasValue)
             .Select(thread => thread.Value)
+            .Where(thread => !intake || thread.Link.Kind != IssueKind.PullRequest)
             .ToArray();
 
     static Maybe<InboxThread> ReadThread(string line, bool intake)
@@ -92,19 +95,45 @@ public static class InboxRules
 
     /// <summary>
     /// The claim that wins a thread: of the comments that carry a claim and are trusted (<see cref="TaskIssues.Trusted"/>,
-    /// so a stranger cannot block a thread by writing the marker), the one with the lowest id. GitHub hands out comment ids
-    /// in order, so on every PC this is the same comment, whatever order the PCs looked in.
+    /// so a stranger cannot block a thread by writing the marker) or written under <paramref name="login"/>, the one with
+    /// the lowest id. GitHub hands out comment ids in order, so on every PC this is the same comment, whatever order the
+    /// PCs looked in.
     /// </summary>
-    public static Maybe<IssueComment> EarliestClaim(IReadOnlyList<IssueComment> comments) =>
-        comments.Where(c => TaskIssues.Trusted(c) && ClaimOf(c.Body).HasValue)
+    //
+    // A claim under this very login counts like a trusted one. A private org membership reads as CONTRIBUTOR or NONE, so
+    // two PCs on one such login would both ignore each other's claims (untrusted) and both take the thread. The login is
+    // the person's own, so no stranger can write under it; every PC of the login ranks the same set of claims and agrees
+    // on the winner.
+    public static Maybe<IssueComment> EarliestClaim(IReadOnlyList<IssueComment> comments, string login) =>
+        comments.Where(c => (TaskIssues.Trusted(c) || string.Equals(c.Login, login, StringComparison.OrdinalIgnoreCase)) && ClaimOf(c.Body).HasValue)
             .OrderBy(c => c.Id)
             .TryFirst();
 
     /// <summary>
+    /// Whether a comment asks this login's Claude something: trusted (<see cref="TaskIssues.Trusted"/>, so never a bot),
+    /// no claim, and from the other side, that is written under another login, or under this one with the asker marker
+    /// (<see cref="TaskIssues.AskerMarker"/>: one's own other session asking).
+    /// </summary>
+    public static bool Asks(IssueComment comment, string login) =>
+        TaskIssues.Trusted(comment) && ClaimOf(comment.Body).HasNoValue
+        && (comment.Body.TrimStart().StartsWith(TaskIssues.AskerMarker, StringComparison.Ordinal) || !string.Equals(comment.Login, login, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Whether the thread carries a new question since <paramref name="since"/> (a closed holder's close): a comment that
+    /// <see cref="Asks"/> and was written after it. A comment with no creation time does not count: it cannot be told new.
+    /// </summary>
+    //
+    // Why (final branch review, finding 1): updated_at moves on anything, a bot's comment, a label edited, other people
+    // talking review, a new commit. Taking a closed thread again on any of those started a session on nothing new. Only a
+    // person on the other side writing after the close is a new request.
+    public static bool AskedSince(IReadOnlyList<IssueComment> comments, string login, DateTimeOffset since) =>
+        comments.Any(c => Asks(c, login) && c.Created is { } created && created > since);
+
+    /// <summary>
     /// What the inbox does with one thread it sees, in this order: leave it when it is in <paramref name="leftAlone"/>
     /// (a claim this PC lost, or one the person dismissed); wake the open task that holds it on the receiving side
-    /// (Author or Picked); skip it when the holding task is closed and nothing moved on the thread since the close; take
-    /// it again, as a new task related to the closed one, when it moved after the close; take it otherwise.
+    /// (Author or Picked); skip it when the holding task is closed and nothing moved on the thread since the close; offer
+    /// to take it again (<see cref="InboxStep.TakeAgain"/>) when it moved after the close; take it otherwise.
     /// </summary>
     //
     // "Holding" is the receiving side only (spec "Rules", "What counts as already on a task"): the person's own pull
@@ -112,6 +141,9 @@ public static class InboxRules
     // a session that assigns its own login still gets a receiving session instead of waking the asker (Review Focus 2).
     // An open holder always wins over a closed one: once a thread was taken again, the new task is the one that hears it.
     // Of several closed holders the latest closed decides, since that is the close the thread's activity is measured from.
+    // TakeAgain is only the cheap first filter (no call): updated_at moves on anything (a bot's comment, a label, review
+    // talk between others, a commit), so the inbox's look before it claims decides whether the move was a new question
+    // (AskedSince); anything else is remembered as refused at that updated_at and costs no call until the thread moves.
     public static InboxStep Decide(InboxThread thread, TaskBoard board, IReadOnlySet<string> leftAlone)
     {
         if (leftAlone.Contains(thread.Link.Key)) return new InboxStep.Skip("left alone on this PC");
@@ -120,7 +152,7 @@ public static class InboxRules
             ? new InboxStep.Wake(open.Value.Id)
             : holders.Select(t => (Task: t, ClosedAt: ClosedAt(t))).OrderByDescending(x => x.ClosedAt).TryFirst() is { HasValue: true } closed
                 ? thread.UpdatedAt > closed.Value.ClosedAt
-                    ? new InboxStep.TakeAgain(closed.Value.Task.Id)
+                    ? new InboxStep.TakeAgain(closed.Value.Task.Id, closed.Value.ClosedAt)
                     : new InboxStep.Skip("its task is closed and nothing moved on it since")
                 : new InboxStep.Take();
     }
@@ -172,7 +204,8 @@ public static class InboxRules
     /// The nudge for an open task that already holds a thread on the receiving side when the thread comes (back) into the
     /// inbox (spec step 7, ruling 3 of the plan's ledger): it names the thread and who assigned it, and carries no comment
     /// text, so a wake costs no look; the comment watch delivers what is said on the thread. Nobody is named: who assigned
-    /// it is not asked (an events call per wake) and the thread's author is not necessarily the assigner.
+    /// it is asked once per arrival only as a gate (a bot's assignment wakes nothing), and the thread's author is not
+    /// necessarily the assigner.
     /// </summary>
     public static string WakeLine(InboxThread thread) =>
         $"[{thread.Link.Repo} #{thread.Link.Number}]({thread.Link.Url}) was assigned to your Claude again. Read the thread for what is asked and answer there.";
@@ -213,8 +246,10 @@ public abstract record InboxStep
     public sealed record Take : InboxStep;
 
     /// <summary>
-    /// The task that held the thread is closed and the thread moved after it closed: claim it and make a new task,
-    /// related to the closed one.
+    /// The task that held the thread is closed (at <see cref="ClosedAt"/>) and the thread moved after it closed: a
+    /// candidate only. The inbox takes it, as a new task related to the closed one, when its look shows a new question
+    /// since the close (<see cref="InboxRules.AskedSince"/>); the new task's comment watch starts from ClosedAt, so that
+    /// question reaches its session.
     /// </summary>
-    public sealed record TakeAgain(Guid ClosedTaskId) : InboxStep;
+    public sealed record TakeAgain(Guid ClosedTaskId, DateTimeOffset ClosedAt) : InboxStep;
 }

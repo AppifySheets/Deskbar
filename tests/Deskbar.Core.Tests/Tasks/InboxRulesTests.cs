@@ -31,7 +31,7 @@ public sealed class InboxRulesTests
         var threads = InboxRules.ParseThreads("""
             {"url":"https://github.com/o/r/issues/3","title":"Issue title","body":"Issue body","author":"ann","association":"MEMBER","updated":"2026-12-10T12:00:00Z"}
             {"url":"https://github.com/o/r/pull/7","title":"PR title","body":null,"author":"ben","association":"COLLABORATOR","updated":"2026-12-10T12:05:00Z"}
-            """, intake: true);
+            """, intake: false);
 
         Assert.Equal(2, threads.Count);
         Assert.Equal(new IssueLink("o", "r", 3, IssueKind.Issue), threads[0].Link);
@@ -40,13 +40,44 @@ public sealed class InboxRulesTests
         Assert.Equal("ann", threads[0].Author);
         Assert.Equal("MEMBER", threads[0].AuthorAssociation);
         Assert.Equal(T, threads[0].UpdatedAt);
-        Assert.True(threads[0].Intake);
+        Assert.False(threads[0].Intake);
         Assert.Equal(new IssueLink("o", "r", 7, IssueKind.PullRequest), threads[1].Link);
         Assert.Equal("PR title", threads[1].Title);
         Assert.Equal("", threads[1].Body);
         Assert.Equal("ben", threads[1].Author);
         Assert.Equal("COLLABORATOR", threads[1].AuthorAssociation);
         Assert.Equal(T.AddMinutes(5), threads[1].UpdatedAt);
+    }
+
+    // GitHub's issues endpoint lists pull requests too: a team intake answer keeps its issues only.
+    [Fact]
+    public void Intake_keeps_issues_only()
+    {
+        var threads = InboxRules.ParseThreads("""
+            {"url":"https://github.com/o/r/issues/3","title":"Issue title","body":"Issue body","author":"ann","association":"MEMBER","updated":"2026-12-10T12:00:00Z"}
+            {"url":"https://github.com/o/r/pull/7","title":"PR title","body":null,"author":"ben","association":"COLLABORATOR","updated":"2026-12-10T12:05:00Z"}
+            """, intake: true);
+
+        var thread = Assert.Single(threads);
+        Assert.Equal(new IssueLink("o", "r", 3, IssueKind.Issue), thread.Link);
+        Assert.True(thread.Intake);
+    }
+
+    // A new question after a close: trusted, no claim, from the other side (another login, or this login with the asker
+    // marker), written after the close. A bot, an own plain comment or one written before the close is none.
+    [Fact]
+    public void Asked_since_needs_a_person_on_the_other_side_after_the_close()
+    {
+        static IssueComment At(long id, string login, string body, DateTimeOffset created, string association = "MEMBER", bool bot = false) =>
+            Comment(id, login, body, association, bot) with { Created = created };
+
+        Assert.True(InboxRules.AskedSince([At(1, "colleague", "Again?", T.AddMinutes(1))], "p", T));
+        Assert.True(InboxRules.AskedSince([At(1, "p", TaskIssues.AskerMarker + "\nAgain?", T.AddMinutes(1))], "p", T));
+        Assert.False(InboxRules.AskedSince([At(1, "colleague", "Again?", T.AddMinutes(-1))], "p", T));
+        Assert.False(InboxRules.AskedSince([At(1, "ci[bot]", "Build passed", T.AddMinutes(1), bot: true)], "p", T));
+        Assert.False(InboxRules.AskedSince([At(1, "p", "Pushed a fix", T.AddMinutes(1))], "p", T));
+        Assert.False(InboxRules.AskedSince([At(1, "stranger", "Hi", T.AddMinutes(1), "NONE")], "p", T));
+        Assert.False(InboxRules.AskedSince([At(1, "rival", InboxRules.ClaimBody(Guid.NewGuid(), "rival", "PC"), T.AddMinutes(1))], "p", T));
     }
 
     [Fact]
@@ -76,11 +107,27 @@ public sealed class InboxRulesTests
             Comment(40, "p", InboxRules.ClaimBody(pcB, "p", "PC B")),
         };
 
-        var earliest = InboxRules.EarliestClaim(comments);
+        var earliest = InboxRules.EarliestClaim(comments, "p");
 
         Assert.Equal(40, earliest.Value.Id);
         Assert.Equal(pcB, InboxRules.ClaimOf(earliest.Value.Body).Value);
-        Assert.True(InboxRules.EarliestClaim([Comment(35, "p", "nothing")]).HasNoValue);
+        Assert.True(InboxRules.EarliestClaim([Comment(35, "p", "nothing")], "p").HasNoValue);
+    }
+
+    // Two PCs on one login whose private org membership reads as CONTRIBUTOR: their claims count, being under the login,
+    // so both PCs rank the same claims. A stranger's untrusted claim still does not.
+    [Fact]
+    public void A_claim_under_the_own_login_counts_whatever_its_association()
+    {
+        var comments = new[]
+        {
+            Comment(30, "mallory", InboxRules.ClaimBody(Guid.NewGuid(), "mallory", "PCX"), "NONE"),
+            Comment(40, "p", InboxRules.ClaimBody(Guid.NewGuid(), "p", "PC B"), "CONTRIBUTOR"),
+            Comment(50, "p", InboxRules.ClaimBody(Guid.NewGuid(), "p", "PC A"), "CONTRIBUTOR"),
+        };
+
+        Assert.Equal(40, InboxRules.EarliestClaim(comments, "p").Value.Id);
+        Assert.True(InboxRules.EarliestClaim(comments, "q").HasNoValue);
     }
 
     // Review Focus 2: only the receiving side holds a thread. Asking one's own other Claude (Filed or Asked on this
@@ -121,7 +168,7 @@ public sealed class InboxRulesTests
 
         Assert.IsType<InboxStep.Skip>(InboxRules.Decide(Thread(T.AddSeconds(-1)), board, new HashSet<string>()));
         Assert.IsType<InboxStep.Skip>(InboxRules.Decide(Thread(T), board, new HashSet<string>()));
-        Assert.Equal(new InboxStep.TakeAgain(closed.Id), InboxRules.Decide(Thread(T.AddSeconds(1)), board, new HashSet<string>()));
+        Assert.Equal(new InboxStep.TakeAgain(closed.Id, T), InboxRules.Decide(Thread(T.AddSeconds(1)), board, new HashSet<string>()));
     }
 
     // A closed task with no status log (closed before the log existed) falls back on UpdatedAt, which closing stamps.
@@ -132,7 +179,7 @@ public sealed class InboxRulesTests
         var board = new TaskBoard([closed]);
 
         Assert.IsType<InboxStep.Skip>(InboxRules.Decide(Thread(T), board, new HashSet<string>()));
-        Assert.Equal(new InboxStep.TakeAgain(closed.Id), InboxRules.Decide(Thread(T.AddSeconds(1)), board, new HashSet<string>()));
+        Assert.Equal(new InboxStep.TakeAgain(closed.Id, T), InboxRules.Decide(Thread(T.AddSeconds(1)), board, new HashSet<string>()));
     }
 
     // An open holder wins over a closed one: the thread was taken again already, and that task hears it.

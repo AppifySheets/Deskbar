@@ -1274,8 +1274,15 @@ public static class SessionBriefing
         (t.Status == TaskStatus.WaitingOnYou && t.Question.HasValue ? $", asked: \"{Cut(t.Question.Value)}\""
         : t.StatusLine.Length > 0 ? $", status line: \"{Cut(t.StatusLine)}\""
         : "")
-        + (TaskImages.Split(t.Description).Text is { Length: > 0 } text ? $", the user's description: \"{Cut(text, DescriptionLength)}\"" : "")
+        + (TaskImages.Split(t.Description).Text is { Length: > 0 } text ? $", {DescriptionName(t)}: \"{Cut(text, DescriptionLength)}\"" : "")
         + (expand is null ? "" : Images(t.Description, expand) + StandInTitle(t));
+
+    // What the description is called. A task the Claude inbox made for a colleague's thread (an open Picked thread on it,
+    // TaskService.TakeThread) carries the colleague's text, not the user's: calling it "the user's description" in every
+    // prompt line would tell the session the user asked for it (final branch review, finding 6). Once the thread is
+    // closed the task is the user's to carry on, and the usual name returns.
+    static string DescriptionName(TaskItem t) =>
+        t.Issues.Any(i => i.Side == IssueSide.Picked && !i.Closed) ? "the request" : "the user's description";
 
     // Task a662f8c3 (Petre: "when a task is just a picture, give it a title yourself"). A task made of a pasted picture
     // alone is titled "Picture" (TaskImages.TitleFor), which tells nobody what the work is. Only the session's OWN task

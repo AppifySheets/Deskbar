@@ -15,9 +15,18 @@ namespace Deskbar.Core.Tasks;
 // call), and for each repository in the team intake setting, for its labelled issues with no assignee (one call each).
 // A source that fails is skipped this tick. Every thread then goes through InboxRules.Decide:
 //   - Skip: left alone on this PC, or its task is closed and nothing moved since. No call.
-//   - Wake: an open task holds it on the receiving side. Its session is nudged, at most once per arrival (below). No call.
-//   - Take / TakeAgain: no task holds it (or the one that did is closed and the thread moved since). The take below.
-// So a quiet tick costs 1 call plus one per intake repository, and a thread costs calls only on the tick it is taken.
+//   - Wake: an open task holds it on the receiving side. Its session is nudged, at most once per arrival (below), after
+//     the same person gate as a take (one events call per arrival: a bot assigning the login wakes nothing).
+//   - Take: no task holds it. The take below.
+//   - TakeAgain: the task that held it is closed and the thread moved since. Only a candidate: updated_at moves on
+//     anything (a bot's comment, a label, others talking review, a new commit), so the take below goes ahead only when
+//     the look before posting shows a NEW QUESTION, a trusted comment from the other side written after the close
+//     (InboxRules.AskedSince: another login, or this login with the asker marker; never a bot, never a claim). Without
+//     one the thread is remembered as refused at its updated_at, nothing is posted, and it costs no call until it moves
+//     again. With one, the new task's comment watch starts from the close (TakeThread's `since`), so its first look tells
+//     the new session that question; Since = now would have put the question before the watch's start and lost it.
+// So a quiet tick costs 1 call plus one per intake repository, and a thread costs calls only on the tick it is taken
+// (or, refused, once per move).
 //
 // THE TAKE, one thread after another (Concat), all in one tick:
 //   1. The gate. An assigned thread needs a PERSON to have assigned it (assignedBy, one events call; a bot's or no
@@ -29,8 +38,12 @@ namespace Deskbar.Core.Tasks;
 //      alone with no post (spec step 6: "every inbox skips a thread that carries a claim from another PC"), and a claim of
 //      this PC's own (posted on an earlier tick whose look lagged, or before a restart) is found by its machine id and is
 //      never posted a second time.
-//   3. An intake issue is assigned to this login (assignSelf), then the claim is posted (InboxRules.ClaimBody), then the
-//      thread is looked at again and the earliest trusted claim (InboxRules.EarliestClaim, lowest comment id) decides:
+//      For a TakeAgain this look is also where the new question is looked for (above).
+//   3. An intake issue is assigned to this login (assignSelf; one this login cannot be assigned to is remembered as
+//      refused at its updated_at, so a 403 is not asked again every minute), then the claim is posted
+//      (InboxRules.ClaimBody), then the thread is looked at again and the earliest claim decides (InboxRules.EarliestClaim,
+//      lowest comment id, of the trusted claims and those under this very login: two PCs on one login whose private org
+//      membership reads as CONTRIBUTOR must still see each other's claims, or both would take):
 //      - this PC's: TakeThread makes the task, and start(task, folder) starts its capped session when the placement found
 //        a local clone (no clone: the task is the person's and nothing starts, spec step 9);
 //      - another PC's, lower than this PC's claim: this PC lost. It deletes its own claim, takes its intake assignment
@@ -99,8 +112,9 @@ public sealed class ClaudeInbox : IDisposable
     Maybe<string> me = Maybe<string>.None;
     // Per source, the thread keys of its last good answer: what "arrived" is measured against (the wake rule above).
     readonly Dictionary<string, IReadOnlySet<string>> seen = [];
-    // Threads the gate refused (no person assigned them, or an intake author who is not the repository's), with the
-    // updated_at they were refused at: asked again only once the thread moved.
+    // Threads refused, with the updated_at they were refused at: asked again only once the thread moved. The gate refuses
+    // (no person assigned them, or an intake author who is not the repository's), a TakeAgain whose look shows no new
+    // question, and an intake issue this login could not be assigned to.
     readonly Dictionary<string, DateTimeOffset> refused = [];
     // This PC's claim comment per thread, posted and not settled yet (its look lagged): never posted a second time.
     readonly Dictionary<string, long> claimed = [];
@@ -200,8 +214,8 @@ public sealed class ClaudeInbox : IDisposable
             .DistinctBy(s => s.Key)
             .ToArray();
 
-    // Every source asked in turn, then, on `scheduler`, every thread sorted (wakes sent there and then) and the takes run
-    // one after another. An intake repository taken out of the setting is forgotten with its keys.
+    // Every source asked in turn, then, on `scheduler`, every thread sorted and its wakes and takes run one after another
+    // (a wake waits for its person gate's events call). An intake repository taken out of the setting is forgotten with its keys.
     IObservable<Unit> Tick(string who)
     {
         var sources = Sources();
@@ -214,7 +228,7 @@ public sealed class ClaudeInbox : IDisposable
             .SelectMany(answers => Sorted(answers, who).ToObservable().Concat());
     }
 
-    // What to do with each thread of the good answers: wakes now, takes returned to run in sequence.
+    // What to do with each thread of the good answers: wakes first, then takes, returned to run in sequence.
     IReadOnlyList<IObservable<Unit>> Sorted(IList<(Source Source, Result<IReadOnlyList<InboxThread>> Answer)> answers, string who)
     {
         answers.Where(a => a.Answer.IsFailure).ToList().ForEach(a => Failed(a.Source.Key, $"cannot read {a.Source.What}: {a.Answer.Error}"));
@@ -234,16 +248,34 @@ public sealed class ClaudeInbox : IDisposable
         var steps = good.SelectMany(a => a.Threads).DistinctBy(t => t.Link.Key)
             .Select(t => (Thread: t, Step: InboxRules.Decide(t, tasks.Board, alone)))
             .ToArray();
-        steps.Where(s => s.Step is InboxStep.Wake && !before.Contains(s.Thread.Link.Key)).ToList()
-            .ForEach(s => Wake(((InboxStep.Wake)s.Step).TaskId, s.Thread));
-        return steps.SelectMany(s => s.Step switch
+        var wakes = steps.Where(s => s.Step is InboxStep.Wake && !before.Contains(s.Thread.Link.Key))
+            .Select(s => Waking(((InboxStep.Wake)s.Step).TaskId, s.Thread, who));
+        var takes = steps.SelectMany(s => s.Step switch
             {
-                InboxStep.Take => new[] { Taking(s.Thread, Maybe<Guid>.None, who) },
-                InboxStep.TakeAgain again => new[] { Taking(s.Thread, again.ClosedTaskId, who) },
+                InboxStep.Take => new[] { Taking(s.Thread, Maybe<InboxStep.TakeAgain>.None, who) },
+                InboxStep.TakeAgain again => new[] { Taking(s.Thread, again, who) },
                 _ => Array.Empty<IObservable<Unit>>(),
-            })
-            .ToArray();
+            });
+        return wakes.Concat(takes).ToArray();
     }
+
+    // A held thread that arrived passes the person gate before it wakes its task (final branch review, finding 4): without
+    // it a bot assigning the login on a held thread started a session. The gate's events call is made once per ARRIVAL,
+    // never on priming (Sorted only gets here for a thread that arrived), and a refusal is remembered at the thread's
+    // updated_at like a take's. The actor the gate found is not kept: the wake line names nobody.
+    IObservable<Unit> Waking(Guid taskId, InboxThread thread, string who) =>
+        Observable.Defer(() => Gate(thread, who))
+            .Select(ok =>
+            {
+                assigners.Remove(thread.Link.Key);
+                if (ok) Wake(taskId, thread);
+                return Unit.Default;
+            })
+            .Catch<Unit, Exception>(e =>
+            {
+                trace?.Invoke($"claude inbox: waking for {thread.Link.Key} threw: {e.Message}");
+                return Observable.Empty<Unit>();
+            });
 
     // The task that holds a thread hears that it was assigned (spec step 7). StartsNew: a session that is not running is
     // started again (capped) to answer; ReachesDone: a task its session marked Done still hears it.
@@ -253,10 +285,10 @@ public sealed class ClaudeInbox : IDisposable
         trace?.Invoke($"claude inbox: {thread.Link.Key} was assigned again; woke the task that holds it");
     }
 
-    // One thread's take (the header's steps 1 to 3). A fault the delegates did not turn into a Result is traced and ends
-    // this thread's take only, so the next thread in the tick is still taken.
-    IObservable<Unit> Taking(InboxThread thread, Maybe<Guid> relatedTo, string who) =>
-        Observable.Defer(() => Gate(thread, who).SelectMany(ok => ok ? Claim(thread, relatedTo, who) : Observable.Empty<Unit>()))
+    // One thread's take (the header's steps 1 to 3); `again` when it is a TakeAgain candidate. A fault the delegates did
+    // not turn into a Result is traced and ends this thread's take only, so the next thread in the tick is still taken.
+    IObservable<Unit> Taking(InboxThread thread, Maybe<InboxStep.TakeAgain> again, string who) =>
+        Observable.Defer(() => Gate(thread, who).SelectMany(ok => ok ? Claim(thread, again, who) : Observable.Empty<Unit>()))
             .Catch<Unit, Exception>(e =>
             {
                 trace?.Invoke($"claude inbox: taking {thread.Link.Key} threw: {e.Message}");
@@ -288,28 +320,41 @@ public sealed class ClaudeInbox : IDisposable
         return false;
     }
 
-    // Steps 2 and 3: the look before posting, and what it says.
-    IObservable<Unit> Claim(InboxThread thread, Maybe<Guid> relatedTo, string who) =>
+    // Steps 2 and 3: the look before posting, and what it says. A TakeAgain goes on only when this look shows a new
+    // question since its task closed (the header's TakeAgain); otherwise it is refused at the thread's updated_at, with no
+    // claim posted, so the same move costs no call on the next tick. The check is here, not in the gate, because the
+    // look is a call the claim path makes anyway.
+    IObservable<Unit> Claim(InboxThread thread, Maybe<InboxStep.TakeAgain> again, string who) =>
         Looked($"the comments on {thread.Link.Key}", () => look(thread.Link))
             .ObserveOn(scheduler)
             .SelectMany(before => before.IsFailure
                 ? Stop(thread.Link.Key, $"cannot read {thread.Link.Key}: {before.Error}")
-                : Settle(thread, before.Value, relatedTo, who,
-                    whenNobody: () => SelfAssigned(thread, who).SelectMany(ok => ok ? Posted(thread, relatedTo, who) : Observable.Empty<Unit>())));
+                : again.HasValue && !InboxRules.AskedSince(before.Value.Comments, who, again.Value.ClosedAt)
+                    ? Refuse(thread, "its task is closed and nothing new was asked on it since (the move was a bot, a label, a commit or others talking)")
+                    : Settle(thread, before.Value, again, who,
+                        whenNobody: () => SelfAssigned(thread, who).SelectMany(ok => ok ? Posted(thread, again, who) : Observable.Empty<Unit>())));
+
+    IObservable<Unit> Refuse(InboxThread thread, string why)
+    {
+        Admitted(thread, false, why);
+        return Observable.Empty<Unit>();
+    }
 
     // An intake issue is assigned to this login before it is claimed (spec step 6), so the assignment shows the team who
-    // took it; an assigned thread needs nothing here.
+    // took it; an assigned thread needs nothing here. A failed assignment (a 403 for a login without triage access, or any
+    // other failure) is remembered as refused at the thread's updated_at (final branch review, finding 5): otherwise every
+    // minute paid a look and a POST that fail the same way.
     IObservable<bool> SelfAssigned(InboxThread thread, string who) =>
         thread.Intake
             ? Called($"assigning {thread.Link.Key} to this login", () => assignSelf(thread.Link, who))
                 .ObserveOn(scheduler)
                 .Select(answer => answer.IsSuccess
                     ? selfAssigned.Add(thread.Link.Key) || true
-                    : Failed(thread.Link.Key, $"cannot assign {thread.Link.Key} to this login: {answer.Error}"))
+                    : Admitted(thread, false, $"this login cannot be assigned to it, asked again once it moves: {answer.Error}"))
             : Observable.Return(true);
 
     // The claim posted, then the look that tells whether it is the earliest.
-    IObservable<Unit> Posted(InboxThread thread, Maybe<Guid> relatedTo, string who) =>
+    IObservable<Unit> Posted(InboxThread thread, Maybe<InboxStep.TakeAgain> again, string who) =>
         Looked($"the claim on {thread.Link.Key}", () => post(thread.Link, InboxRules.ClaimBody(machineId, who, machine)))
             .ObserveOn(scheduler)
             .SelectMany(posted => posted.Tap(id => claimed[thread.Link.Key] = id).IsFailure
@@ -318,30 +363,34 @@ public sealed class ClaudeInbox : IDisposable
                     .ObserveOn(scheduler)
                     .SelectMany(after => after.IsFailure
                         ? Stop(thread.Link.Key, $"cannot read {thread.Link.Key} after claiming it; looking again next minute: {after.Error}")
-                        : Settle(thread, after.Value, relatedTo, who,
+                        : Settle(thread, after.Value, again, who,
                             whenNobody: () => Stop(thread.Link.Key, $"this PC's claim on {thread.Link.Key} does not show yet; looking again next minute"))));
 
     // What a look's claims mean for this PC. `whenNobody` is what happens on a thread nobody has claimed: post (the look
     // before posting) or wait (the look after, which should have shown this PC's claim).
-    IObservable<Unit> Settle(InboxThread thread, IssueFacts facts, Maybe<Guid> relatedTo, string who, Func<IObservable<Unit>> whenNobody) =>
-        StandingOf(thread, facts) switch
+    IObservable<Unit> Settle(InboxThread thread, IssueFacts facts, Maybe<InboxStep.TakeAgain> again, string who, Func<IObservable<Unit>> whenNobody) =>
+        StandingOf(thread, facts, who) switch
         {
-            Standing.Mine => Won(thread, facts, relatedTo, who),
+            Standing.Mine => Won(thread, facts, again, who),
             Standing.Another => Lost(thread, facts, who),
             Standing.Unseen => Stop(thread.Link.Key, $"this PC's claim on {thread.Link.Key} does not count yet; looking again next minute"),
             _ => whenNobody(),
         };
 
-    // The earliest TRUSTED claim decides (InboxRules.EarliestClaim): this PC's means mine. Another PC's earliest claim
-    // beats this PC only when it is lower than every claim of this PC's (seen, or posted and remembered); GitHub numbers
-    // comments in order, so a lower id is a claim made first, whatever this look happened to show.
-    Standing StandingOf(InboxThread thread, IssueFacts facts)
+    // The earliest claim that counts decides (InboxRules.EarliestClaim: trusted, or written under this login): this PC's
+    // means mine. Another PC's earliest claim beats this PC only when it is lower than every claim of this PC's (seen, or
+    // posted and remembered); GitHub numbers comments in order, so a lower id is a claim made first, whatever this look
+    // happened to show. A same-login claim counts even when its association reads CONTRIBUTOR or NONE (private org
+    // membership, final branch review finding 3): before, PC 1 ignored PC 2's such claim and PC 2 PC 1's, while each
+    // counted its own (below), so both took the thread. The look before posting runs through here too, so PC 2 seeing PC
+    // 1's same-login claim there leaves the thread without posting.
+    Standing StandingOf(InboxThread thread, IssueFacts facts, string who)
     {
         var mine = MyClaims(thread, facts);
-        var earliest = InboxRules.EarliestClaim(facts.Comments);
-        // This PC's own claims the look SHOWS count whatever their author association says (a private org membership
-        // reads as CONTRIBUTOR, which EarliestClaim ignores): they are found by machine id, so no stranger can fake one.
-        // Rivals still need to be trusted. Without this the standing stayed Unseen for good, two calls a minute.
+        var earliest = InboxRules.EarliestClaim(facts.Comments, who);
+        // This PC's own claims the look SHOWS count whatever their author and association (found by machine id): with the
+        // login rule above this matters only for a claim this PC posted under a login it no longer runs as. Rivals under
+        // another login still need to be trusted. Without this the standing stayed Unseen for good, two calls a minute.
         var shown = facts.Comments.Where(IsMine).Select(c => c.Id).ToArray();
         return earliest.HasNoValue ? (shown.Length > 0 ? Standing.Mine : mine.Count > 0 ? Standing.Unseen : Standing.Nobody)
             : IsMine(earliest.Value) || (shown.Length > 0 && shown.Min() < earliest.Value.Id) ? Standing.Mine
@@ -359,8 +408,10 @@ public sealed class ClaudeInbox : IDisposable
             .Distinct()
             .ToArray();
 
-    // This PC's claim is the earliest: the task is made, and its session started when there is a clone to start it in.
-    IObservable<Unit> Won(InboxThread thread, IssueFacts facts, Maybe<Guid> relatedTo, string who)
+    // This PC's claim is the earliest: the task is made, and its session started when there is a clone to start it in. A
+    // TakeAgain's task is related to the closed one and its thread's comment watch starts from the close (TakeThread's
+    // `since`), so the question that brought it back reaches the new session.
+    IObservable<Unit> Won(InboxThread thread, IssueFacts facts, Maybe<InboxStep.TakeAgain> again, string who)
     {
         var key = thread.Link.Key;
         var wasIntake = thread.Intake || selfAssigned.Contains(key);
@@ -373,7 +424,7 @@ public sealed class ClaudeInbox : IDisposable
         var assigner = !wasIntake && assigners.TryGetValue(key, out var actor) ? actor : asked.Assigner;
         assigners.Remove(key);
         var where = place($"{thread.Link.Owner}/{thread.Link.Repo}".ToLowerInvariant());
-        tasks.TakeThread(thread with { Body = asked.Question }, assigner, where, relatedTo)
+        tasks.TakeThread(thread with { Body = asked.Question }, assigner, where, again.Map(a => a.ClosedTaskId), again.Map(a => a.ClosedAt))
             .Tap(task => trace?.Invoke($"claude inbox: took {key} as task {task.Id:N}" + (where.Folder.HasValue ? "" : " (no local clone: it waits for its person)")))
             .Tap(task => where.Folder.Tap(folder => start(task, folder)))
             .TapError(error => trace?.Invoke($"claude inbox: claimed {key} but could not make its task: {error}"));
@@ -383,14 +434,13 @@ public sealed class ClaudeInbox : IDisposable
     // What the asker asks (the task's description, spec step 8), and the asker for an intake issue (its author, the
     // requester); an assigned thread's assigner is the event's actor instead (Won). An issue's question is its body. A pull
     // request was usually opened by someone else before the asker assigned it (spec step 1: the asker assigns, then
-    // comments the question), so its question is the asker's newest comment: the newest trusted one that is no claim and
-    // is written either by another login or with the asker marker (one's own other session asking). Without one, the pull
-    // request's own body stands in.
+    // comments the question), so its question is the asker's newest comment (InboxRules.Asks: the newest trusted one that
+    // is no claim and is written either by another login or with the asker marker, one's own other session asking).
+    // Without one, the pull request's own body stands in.
     static (string Assigner, string Question) Asked(InboxThread thread, IssueFacts facts, string who, bool intake) =>
         thread.Link.Kind == IssueKind.PullRequest && !intake
         && facts.Comments
-            .Where(c => TaskIssues.Trusted(c) && InboxRules.ClaimOf(c.Body).HasNoValue
-                && (c.Body.TrimStart().StartsWith(TaskIssues.AskerMarker, StringComparison.Ordinal) || !string.Equals(c.Login, who, StringComparison.OrdinalIgnoreCase)))
+            .Where(c => InboxRules.Asks(c, who))
             .OrderBy(c => c.Id)
             .TryLast() is { HasValue: true } asked
             ? (asked.Value.Login, WithoutMarker(asked.Value.Body))
@@ -413,7 +463,7 @@ public sealed class ClaudeInbox : IDisposable
         // Two PCs on ONE login share the assignee: when the winning claim is written under this very login, the
         // assignment is the winner's too, so the loser keeps its hands off it. Only a rival login's win takes it back.
         var unassign = selfAssigned.Remove(key)
-            && !InboxRules.EarliestClaim(facts.Comments).Where(c => string.Equals(c.Login, who, StringComparison.OrdinalIgnoreCase)).HasValue;
+            && !InboxRules.EarliestClaim(facts.Comments, who).Where(c => string.Equals(c.Login, who, StringComparison.OrdinalIgnoreCase)).HasValue;
         claimed.Remove(key);
         failing.Remove(key);
         leaveAlone(key);
