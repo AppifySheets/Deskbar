@@ -476,7 +476,7 @@ public partial class TasksWindow
 
     // What the follow keeps an eye on: a change in any of these is the user taking over.
     static string FollowFilters(TasksView view) =>
-        $"{view.FiltersOn}|{view.Where}|{view.Search}|{string.Join(",", view.Filters.Where(f => f.On).Select(f => f.Filter))}|{view.ClaudeFilter}";
+        $"{view.FiltersOn}|{view.Where}|{view.Search}|{string.Join(",", view.Filters.Where(f => f.On).Select(f => f.Filter))}|{view.ClaudeFilter}|{view.WaitingForMerge}";
 
     // DrawInbox, before it picks the tab's lines: the followed task's tab, once it is no longer the tab on show.
     void FollowAddedTask(TasksView view, InboxView inbox)

@@ -626,6 +626,52 @@ public class InboxTabsTests
         Assert.Equal(2, InboxTabs.FiltersOn(TaskFilter.Open, ClaudeSessionFilter.Any, TaskWorkspaceFilter.All, TaskAssigneeFilter.All, TaskGoalFilter.All, true, false));
     }
 
+    // Deskbar task 4d890f8c: the "Waiting for merge" chip hides tasks as the Claude switch does, so it is counted in
+    // "Filter · N" and named under the folded sheet, right after the switch, as it is drawn in the sheet.
+    [Fact]
+    public void The_waiting_for_merge_chip_hides_tasks_and_comes_right_after_the_Claude_switch()
+    {
+        Assert.Equal([InboxFilter.WaitingForMerge],
+            InboxTabs.Hiding(TaskFilter.Open, ClaudeSessionFilter.Off, TaskWorkspaceFilter.All, TaskAssigneeFilter.All, TaskGoalFilter.All, waitingForMerge: true));
+        Assert.Equal([InboxFilter.Status, InboxFilter.Claude, InboxFilter.WaitingForMerge, InboxFilter.Workspace, InboxFilter.Assignee, InboxFilter.Goal],
+            InboxTabs.Hiding(TaskFilter.Done, ClaudeSessionFilter.Idle, TaskWorkspaceFilter.On(Free), TaskAssigneeFilter.Me, TaskGoalFilter.NoGoal, waitingForMerge: true));
+        Assert.Equal(1, InboxTabs.FiltersOn(TaskFilter.Open, ClaudeSessionFilter.Off, TaskWorkspaceFilter.All, TaskAssigneeFilter.All, TaskGoalFilter.All, false, false, waitingForMerge: true));
+        Assert.Equal(7, InboxTabs.FiltersOn(TaskFilter.Done, ClaudeSessionFilter.Idle, TaskWorkspaceFilter.On(Free), TaskAssigneeFilter.Me,
+            TaskGoalFilter.NoGoal, true, true, waitingForMerge: true));
+    }
+
+    // The chip's test is the mark, the one the Claude tab's section is made from: on a board whose lines are neither pinned
+    // nor nested, the tasks the chip keeps are exactly the lines under "Waiting for merge".
+    [Fact]
+    public void The_waiting_for_merge_chip_keeps_exactly_the_tasks_of_the_Claude_tabs_section()
+    {
+        EveryKind();
+        var live = WithPullRequest("Live and idle", "s7", OpenPr);
+        var ended = WithPullRequest("Session ended", "s8", OpenPr, live: false);
+        WithPullRequest("Merged already", "s9", MergedPr);
+        WithPullRequest("Not asked yet", "s10", UnknownPr);
+        bool Waits(TaskItem t) => InboxTabs.MarkOf(t, Limited, Busy, waitsForMerge: WaitsForMerge) == InboxMark.WaitsForMerge;
+
+        var section = InboxWithMerges(Busy, WaitsForMerge).Lines.Where(l => l.Section == InboxSection.WaitingForMerge).Select(l => l.Id).Order().ToArray();
+        var kept = WaitingForMergeOnly.Narrow(board, on: true, Waits).Tasks.Select(t => t.Id).Order().ToArray();
+
+        Assert.Equal(new[] { live, ended }.Order().ToArray(), section);
+        Assert.Equal(section, kept);
+    }
+
+    // The other half, said out loud: the chip goes by the mark wherever the line is drawn. A pinned task waiting for a merge
+    // is drawn under Pinned, not under the section, and the chip still counts and shows it.
+    [Fact]
+    public void The_waiting_for_merge_chip_keeps_a_pinned_task_the_section_does_not_list()
+    {
+        var id = WithPullRequest("Pinned and waiting", "s1", OpenPr);
+        Change(b => b.PinOnTop(id, true, clock));
+        bool Waits(TaskItem t) => InboxTabs.MarkOf(t, Limited, _ => false, waitsForMerge: WaitsForMerge) == InboxMark.WaitsForMerge;
+
+        Assert.DoesNotContain(InboxWithMerges(_ => false, WaitsForMerge).Lines, l => l.Section == InboxSection.WaitingForMerge);
+        Assert.Equal([id], WaitingForMergeOnly.Narrow(board, on: true, Waits).Tasks.Select(t => t.Id));
+    }
+
     [Fact]
     public void A_task_the_inbox_lists_names_its_tab()
     {

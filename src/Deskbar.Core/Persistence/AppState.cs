@@ -1135,6 +1135,12 @@ public sealed record TasksPanelState(bool Open, double Width)
     // only idle. Kept across opens and restarts as the chip before it was. Off in a file written before it.
     public Tasks.ClaudeSessionFilter ClaudeFilter { get; init; }
 
+    // The Filter sheet's "Waiting for merge" chip (Deskbar task 4d890f8c): only the tasks whose mark is WaitsForMerge, the
+    // ones the Claude tab lists under "Waiting for merge". Kept across opens and restarts as the Claude switch is, since
+    // it is how the user likes to look at the list, and a chip under the folded sheet says it is on. An init property, so
+    // a file written before it loads as false (no filter), and an older build skips the unknown key.
+    public bool WaitingForMergeOnly { get; init; }
+
     /// <summary>The switch as a fresh open starts it: ClaudeFilter, or the old chip's "on" read as every live task.</summary>
     [JsonIgnore]
     public Tasks.ClaudeSessionFilter ClaudeSwitch =>

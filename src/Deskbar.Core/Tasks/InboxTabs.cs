@@ -58,7 +58,7 @@ namespace Deskbar.Core.Tasks;
 public enum InboxTab { NeedsYou, Claude, Notes, All }
 
 /// <summary>A filter that hides tasks, as a chip under the Inbox's header while the Filter sheet is folded (task e11a8854).</summary>
-public enum InboxFilter { Status, Claude, Workspace, Assignee, Goal }
+public enum InboxFilter { Status, Claude, Workspace, Assignee, Goal, WaitingForMerge }
 
 /// <summary>
 /// The captioned part of a tab a line sits in, in the order the parts are drawn. <see cref="Matches"/> is the one list
@@ -551,8 +551,8 @@ public static class InboxTabs
     // The group button (task 6f96cb6e) groups too, but only on a workspace in a group, which this cannot see: the caller
     // passes the box as unticked only where it would group (TasksBoard.WithInbox), and the choice lets it through here.
     public static int FiltersOn(TaskFilter status, ClaudeSessionFilter claude, TaskWorkspaceFilter where, TaskAssigneeFilter who,
-        TaskGoalFilter goal, bool subtasksFolded, bool workspacesUngrouped) =>
-        Hiding(status, claude, where, who, goal).Count
+        TaskGoalFilter goal, bool subtasksFolded, bool workspacesUngrouped, bool waitingForMerge = false) =>
+        Hiding(status, claude, where, who, goal, waitingForMerge).Count
         + new[] { subtasksFolded, workspacesUngrouped && (where.Any || where.FollowsCurrentGroup) }.Count(on => on);
 
     /// <summary>
@@ -566,12 +566,16 @@ public static class InboxTabs
     // (https://claude.ai/artifact/7stEVc5XRD1gTqjwaqngf3): a chip per hiding filter, each with its own ×, and "of N" on the
     // cards the filters shrink. "This workspace" and "Everywhere" are the header's own switch, on show already, so neither
     // is a chip; a workspace picked by name from the sheet is.
+    // The "Waiting for merge" chip (Deskbar task 4d890f8c) hides tasks as the Claude switch does, so it is counted and gets
+    // its own chip, right after the switch as in the sheet. A trailing optional parameter: the callers that predate it
+    // keep their meaning (no such filter).
     public static IReadOnlyList<InboxFilter> Hiding(TaskFilter status, ClaudeSessionFilter claude, TaskWorkspaceFilter where,
-        TaskAssigneeFilter who, TaskGoalFilter goal) =>
+        TaskAssigneeFilter who, TaskGoalFilter goal, bool waitingForMerge = false) =>
         new[]
         {
             (Filter: InboxFilter.Status, On: status != TaskFilter.Open),
             (Filter: InboxFilter.Claude, On: claude != ClaudeSessionFilter.Off),
+            (Filter: InboxFilter.WaitingForMerge, On: waitingForMerge),
             (Filter: InboxFilter.Workspace, On: !where.Any && !where.Follows),
             (Filter: InboxFilter.Assignee, On: who.Kind.HasValue),
             (Filter: InboxFilter.Goal, On: !goal.Any),

@@ -829,6 +829,7 @@ public partial class TasksWindow
         {
             case InboxFilter.Status: Actions?.Filter(TaskFilter.Open); break;
             case InboxFilter.Claude: Actions?.FilterClaude(ClaudeSessionFilter.Off); break;
+            case InboxFilter.WaitingForMerge: Actions?.FilterWaitingForMerge?.Invoke(false); break;
             case InboxFilter.Workspace: Actions?.FilterWorkspace(TaskWorkspaceFilter.All); break;
             case InboxFilter.Assignee: Actions?.FilterAssignee(TaskAssigneeFilter.All); break;
             default: Actions?.FilterGoal(Deskbar.Core.Goals.TaskGoalFilter.All); break;

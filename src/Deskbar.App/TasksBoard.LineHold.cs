@@ -164,7 +164,7 @@ public sealed partial class TasksBoard
     // holds or how it lays them out; the workspace in front only while "Current workspace" follows it (`shown` is the
     // filter resolved against it).
     string HoldShape(TaskWorkspaceFilter shown, bool byId) =>
-        $"{filter}|{shown}|{claudeFilter}|{goalFilter}|{assigneeFilter}|{search.Text}|{byId}|{statsShown}|{PanelState.HideSubtasks}|{PanelState.UngroupWorkspaces}|{manager.State.TasksMatrix}|{PanelState.Inbox}|{PanelState.Sort}";
+        $"{filter}|{shown}|{claudeFilter}|{waitingForMerge}|{goalFilter}|{assigneeFilter}|{search.Text}|{byId}|{statsShown}|{PanelState.HideSubtasks}|{PanelState.UngroupWorkspaces}|{manager.State.TasksMatrix}|{PanelState.Inbox}|{PanelState.Sort}";
 
     // The groups and cells to draw: the fresh ones, or, while the list holds, the last drawn arrangement with each line's
     // fresh content (see the header). `whole` is the board with the pending closes, where a line the fresh view no longer

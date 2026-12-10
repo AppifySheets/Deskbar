@@ -194,6 +194,8 @@ public sealed partial class TasksBoard : IDisposable
     TaskSearch search = TaskSearch.None;
     // The three-way Claude switch (task 10b49554), off by default, kept across opens (AppState.TasksPanel.ClaudeFilter).
     ClaudeSessionFilter claudeFilter;
+    // The "Waiting for merge" chip (Deskbar task 4d890f8c), off by default, kept across opens (AppState.TasksPanel.WaitingForMergeOnly).
+    bool waitingForMerge;
     // Whether the Stats view shows in place of the List or the Matrix (task 521d2b07, TasksWindow.Stats.cs). Not
     // remembered: a fresh open starts on the Inbox (the default, task 43a11881), or on the List or the Matrix, whichever
     // AppState.TasksMatrix says, once one of them was picked over it (TasksPanelState.Inbox).
@@ -564,6 +566,8 @@ public sealed partial class TasksBoard : IDisposable
             // The "Repeat" submenu of both "⋯" menus (task 0b78269e; Repeat).
             Repeat = (id, words) => Repeat(id, words),
             ShowSubtasks = ShowSubtasks,
+            // The Filter sheet's "Waiting for merge" chip (Deskbar task 4d890f8c; FilterWaitingForMerge).
+            FilterWaitingForMerge = FilterWaitingForMerge,
             // The Inbox's "By workspace" checkbox (task 522f234d; GroupByWorkspace).
             GroupByWorkspace = GroupByWorkspace,
             // The Inbox's "Open in windows" checkbox (task 2d8215a1; OpenTasksInWindows).
@@ -804,6 +808,7 @@ public sealed partial class TasksBoard : IDisposable
         filter = TaskFilter.Open;
         where = TaskWorkspaceFilter.All;
         claudeFilter = ClaudeSessionFilter.Off;
+        waitingForMerge = false;
         goalFilter = TaskGoalFilter.All;
         assigneeFilter = TaskAssigneeFilter.All;
         // The box empties with the search, as RevealPastSearch does: the controller's search first, so the TextChanged
@@ -858,6 +863,7 @@ public sealed partial class TasksBoard : IDisposable
             : PanelState.CurrentWorkspace ? TaskWorkspaceFilter.Current
             : TaskWorkspaceFilter.All;
         claudeFilter = PanelState.ClaudeSwitch;
+        waitingForMerge = PanelState.WaitingForMergeOnly;
         goalFilter = TaskGoalFilter.All;
         assigneeFilter = TaskAssigneeFilter.All;
         // The window empties its search box in its own Open (TasksWindow.Open), so the box and this agree.
@@ -1369,6 +1375,16 @@ public sealed partial class TasksBoard : IDisposable
     }
 
     /// <summary>
+    /// The Filter sheet's "Waiting for merge" chip (Deskbar task 4d890f8c): on, only the tasks whose mark is
+    /// InboxMark.WaitsForMerge. Remembered across opens and restarts (AppState.TasksPanel.WaitingForMergeOnly).
+    /// </summary>
+    public void FilterWaitingForMerge(bool on)
+    {
+        KeepWaitingForMerge(on);
+        Refresh();
+    }
+
+    /// <summary>
     /// The toolbar's "Subtasks" checkbox (task 173ef268): ticked, subtasks are drawn under their parent; unticked, they
     /// fold into the parent's line, which counts them (TaskViews.FoldSubtasks has the rule). Saved at once and kept
     /// across opens and restarts (AppState.TasksPanel.HideSubtasks), so the redraw reads it back from the state.
@@ -1469,6 +1485,14 @@ public sealed partial class TasksBoard : IDisposable
     {
         claudeFilter = shown;
         _ = manager.SaveTasksPanel(PanelState with { ClaudeFilter = shown, ClaudeWorking = false });
+    }
+
+    // The chip's state and its saved copy move together, as the switch's do, so whatever turns it off (the chip, its × under
+    // the folded sheet, a task it hides being shown) is what the next open starts with.
+    void KeepWaitingForMerge(bool on)
+    {
+        waitingForMerge = on;
+        _ = manager.SaveTasksPanel(PanelState with { WaitingForMergeOnly = on });
     }
 
     // Whether a session of the task is working right now (task 10b49554): the count the session halos wear, from the App's
@@ -1747,6 +1771,7 @@ public sealed partial class TasksBoard : IDisposable
             window.ClearSearch();
         }
         if (!ClaudeWorking.Admits(claudeFilter, task.Value, Busy)) KeepClaudeFilter(ClaudeSessionFilter.Off);
+        if (!WaitingForMergeOnly.Admits(waitingForMerge, task.Value, MarkWaitsForMerge)) KeepWaitingForMerge(false);
     }
 
     /// <summary>A line's click (see the header). The window stays open; a refusal shows on its problem line.</summary>
@@ -2177,13 +2202,25 @@ public sealed partial class TasksBoard : IDisposable
         var searched = search.Narrow(goalFilter.Narrow(whole, goalBoard));
         // The task Petre picked stays past the Claude switch (task 10b49554): under "working" a line would otherwise vanish,
         // open thread and all, the moment its session ends its turn, as FoldSubtasks keeps the selected task (b0526e18).
-        var board = ClaudeWorking.Narrow(searched, claudeFilter, Busy, keep: selection.Current);
+        var claudeBoard = ClaudeWorking.Narrow(searched, claudeFilter, Busy, keep: selection.Current);
+        // The "Waiting for merge" chip narrows right after the switch (Deskbar task 4d890f8c), the selected task kept for the
+        // same reason. `claudeBoard` is the board before it.
+        var board = WaitingForMergeOnly.Narrow(claudeBoard, waitingForMerge, MarkWaitsForMerge, keep: selection.Current);
         // The workspace filter as it applies now: "Current workspace" becomes the workspace in front (task ed1a01fc, see
         // TaskWorkspaceFilter.Current), so the groups, the Matrix, every chip's count and the add box all follow a
         // desktop switch, which redraws through ShownStateKey (it holds CurrentWorkspaceId).
         var shown = Resolve(where);
         // Each part of the Claude switch says how many it would show under every other filter (task 10b49554).
-        int ClaudeCount(ClaudeSessionFilter part) => TaskViews.Count(ClaudeWorking.Narrow(searched, part, Busy), filter, shown, assigneeFilter);
+        // The parts count under the "Waiting for merge" chip too (task 4d890f8c), as it counts under the switch: every
+        // number says what it would show under the other filters in force.
+        var mergeSearched = WaitingForMergeOnly.Narrow(searched, waitingForMerge, MarkWaitsForMerge);
+        int ClaudeCount(ClaudeSessionFilter part) => TaskViews.Count(ClaudeWorking.Narrow(mergeSearched, part, Busy), filter, shown, assigneeFilter);
+        // The chip says how many tasks it shows: those the Claude switch admits that wait for a merge, under the status,
+        // workspace and assignee filters, so the number is the Claude tab's "Waiting for merge" count under the same filters.
+        // Counted without the kept selected task, as the switch's parts are: a line that stays only because it is selected
+        // is not one the switch shows (review finding).
+        int WaitingForMergeCount() => TaskViews.Count(
+            WaitingForMergeOnly.Narrow(ClaudeWorking.Narrow(searched, claudeFilter, Busy), true, MarkWaitsForMerge), filter, shown, assigneeFilter);
         // Follow-up to the subtasks spec: a subtask is drawn right under its parent, in the parent's group (TaskViews.UnderParents);
         // such a line is Nested, so it shows the arrow without the parent's name. The Claude working block is split into
         // its working and idle parts by Busy (task 10b49554), once there is a list to tell them by (knowsActivity).
@@ -2321,6 +2358,8 @@ public sealed partial class TasksBoard : IDisposable
             ClaudeCount = ClaudeCount(ClaudeSessionFilter.Any),
             ClaudeWorkingCount = ClaudeCount(ClaudeSessionFilter.Working),
             ClaudeIdleCount = ClaudeCount(ClaudeSessionFilter.Idle),
+            WaitingForMerge = waitingForMerge,
+            WaitingForMergeCount = WaitingForMergeCount(),
             ShowsSubtasks = showsSubtasks,
             // The Stats view counts the whole board, not the filtered one: it is about the work, not about what a filter
             // shows (spec 2026-11-25-task-stats-design.md, "What it shows"). Made only while it shows.
@@ -2352,6 +2391,8 @@ public sealed partial class TasksBoard : IDisposable
     // wrong while open tasks are only hidden by them; otherwise the status filter's own line.
     string EmptyText() =>
         !search.IsBlank ? "No task matches the search."
+        // The chip (task 4d890f8c) before the switch: it is the narrower of the two and the one just ticked.
+        : waitingForMerge ? "No task waits for a merge."
         : claudeFilter switch
         {
             ClaudeSessionFilter.Any => "Claude has no session open on any of these.",
@@ -3254,6 +3295,14 @@ internal sealed partial record TasksView(IReadOnlyList<TaskFilterChip> Filters, 
 
     public int ClaudeIdleCount { get; init; }
 
+    /// <summary>
+    /// The "Waiting for merge" chip (Deskbar task 4d890f8c): whether it is on, and how many tasks it shows (or would show)
+    /// under every other filter, the Claude switch's included.
+    /// </summary>
+    public bool WaitingForMerge { get; init; }
+
+    public int WaitingForMergeCount { get; init; }
+
     /// <summary>Whether the "Subtasks" checkbox is ticked (task 173ef268): subtasks drawn under their parent, not folded.</summary>
     public bool ShowsSubtasks { get; init; } = true;
 
@@ -3495,6 +3544,9 @@ internal sealed partial record TasksWindowActions(
 
     /// <summary>The "Subtasks" checkbox (task 173ef268): true draws subtasks under their parent, false folds them. None, no checkbox.</summary>
     public Action<bool>? ShowSubtasks { get; init; }
+
+    /// <summary>The Filter sheet's "Waiting for merge" chip (Deskbar task 4d890f8c): true shows only the tasks waiting for a merge, false all. None, no chip.</summary>
+    public Action<bool>? FilterWaitingForMerge { get; init; }
 
     /// <summary>The Inbox's "By workspace" checkbox (task 522f234d): true groups each section by workspace under "Everywhere", false keeps the List's order. None, no checkbox.</summary>
     public Action<bool>? GroupByWorkspace { get; init; }

@@ -90,6 +90,13 @@ public sealed partial class TasksBoard
     // pulses TaskService.Changed, which redraws.
     bool WaitsForMerge(TaskItem task) => InboxTabs.HasOpenPullRequest(task, tasks.StateOf);
 
+    // WHETHER THE TASK'S MARK IS WaitsForMerge (Deskbar task 4d890f8c): the one test behind the Filter sheet's "Waiting for
+    // merge" chip, its count and the go-to-task check. It asks InboxMarkOf, which hands InboxTabs.MarkOf the tests the
+    // Inbox's own split hands it, so the chip and the Claude tab's section share one definition and cannot drift. An open
+    // pull request is a condition of the mark, so it is asked first: the cheap test keeps the marks of every other task
+    // from being worked out at each redraw.
+    bool MarkWaitsForMerge(TaskItem task) => WaitsForMerge(task) && InboxMarkOf(task) == InboxMark.WaitsForMerge;
+
     // THE MARK A TASK'S INBOX LINE WOULD WEAR, for one task on its own (task 35bdee23: the subtasks a parent's page lists
     // at its top show the same tiles the Inbox's lines do). The same tests WithInbox hands InboxTabs.Split, so a subtask's
     // tile on its parent's page is the one its own line shows: the "?" while it asks, the merge glyph, the deploy wait,
@@ -144,7 +151,7 @@ public sealed partial class TasksBoard
         // while the Filter sheet is folded. And, while any is on and the tabs apply, every tab's count with them all
         // cleared, which the cards show as "of N" where it differs. Not under a search, a search by id, Closed or Snoozed:
         // the cards are dimmed then and count the matches, so a total beside them would compare unlike things.
-        var hiding = InboxTabs.Hiding(filter, claudeFilter, where, assigneeFilter, goalFilter);
+        var hiding = InboxTabs.Hiding(filter, claudeFilter, where, assigneeFilter, goalFilter, waitingForMerge);
         IReadOnlyDictionary<InboxTab, int> TotalsOf(InboxView all) => Enum.GetValues<InboxTab>().ToDictionary(tab => tab, all.Count);
         var totals = hiding.Count > 0 && tabbed
             ? unfiltered() switch { var all => TotalsOf(SplitOf(all.Listed, all.Nested, all.OwnKinds)) }
@@ -199,7 +206,7 @@ public sealed partial class TasksBoard
             Inbox = inbox,
             FiltersOn = InboxTabs.FiltersOn(filter, claudeFilter, where, assigneeFilter, goalFilter, PanelState.HideSubtasks,
                 // The unticked "By workspace" box counts only where it would group (severalWorkspaces).
-                PanelState.UngroupWorkspaces && severalWorkspaces),
+                PanelState.UngroupWorkspaces && severalWorkspaces, waitingForMerge),
             HidingFilters = hiding.Select(f => new InboxFilterChip(f, HidingLabel(f))).ToArray(),
             InboxTotals = totals,
             FoldedHeld = foldedHeld,
@@ -226,6 +233,7 @@ public sealed partial class TasksBoard
             ClaudeSessionFilter.Idle => "tasks with an idle Claude session",
             _ => "tasks with a Claude session",
         },
+        InboxFilter.WaitingForMerge => "tasks waiting for a merge",
         InboxFilter.Workspace => where.Workspace.HasValue ? PlaceOf(where.Workspace).Name : "tasks with no workspace",
         InboxFilter.Assignee => assigneeFilter.Kind.Map(k => k == AssigneeKind.Me ? "assigned to me" : "assigned to Claude").GetValueOrDefault(""),
         _ => goalFilter.Goal.Bind((goals?.Board ?? Deskbar.Core.Goals.GoalBoard.Empty).Get).Map(g => $"goal: {g.Title}").GetValueOrDefault("tasks with no goal"),
