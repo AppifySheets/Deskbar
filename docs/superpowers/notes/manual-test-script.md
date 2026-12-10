@@ -2783,3 +2783,13 @@ RB4. Right-click `README.md`: Copy and Run in a terminal. Run in a terminal runs
 RB5. Start a long command (`sleep 30` in a plain block) and close its window before it ends: no comment ever comes.
 RB6. With Windows Terminal uninstalled or renamed away: the run opens a console window instead, kept open the same way, and the reply still comes.
 
+
+## Claude sessions hear comments on pull requests
+
+(Design `docs/superpowers/specs/2026-12-09-pr-comment-watch-design.md`.) Needs `gh` signed in, a repository where you are a member or collaborator, and a task with a live Claude session that opened a pull request there with `gh pr create`. Another GitHub account (or a colleague) comments in steps PC1 and PC3.
+
+PC1. Have a member or collaborator comment on the task's own open pull request. Within about a minute the session wakes with the comment in a quiet nudge; the task's line shows the comment. The pull request chip's hover ends "Watched for comments", and no second chip appears for the same pull request.
+PC2. Let a bot comment on that pull request (a CI bot, or any account whose login ends in `[bot]`), and then someone outside the repository: nothing wakes, and no comment reaches the task.
+PC3. From the session, run `gh pr comment` on another person's pull request. A chip with the pull request icon appears beside the task's own; hovering says "Asked on from this task, watched for replies". Have the owner of that pull request reply: the session wakes with the reply.
+PC4. Repeat PC3, but end the session (close its window) before the reply comes. When the reply arrives, a new session starts on the task and its first message carries the reply.
+PC5. Run two of your own sessions on one GitHub login that comment on each other's pull requests. Each comment carries its marker (`<!-- deskbar:author -->` or `<!-- deskbar:asker -->`), so each session hears the other and neither wakes on its own comment.
