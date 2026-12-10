@@ -347,7 +347,9 @@ public static class UsagePace
     {
         var line = 100 - input.Settings.Reserve;
         var window = Target(input with { Hold = Maybe<string>.None, Busy = Maybe<string>.None, Settings = input.Settings with { On = true } });
-        return window.Used is { } used && used + Math.Max(0, points) >= line
+        // The admitted reloads not yet on the meter (Reloading) count too: a burst let go in one poll is otherwise judged
+        // against the same `used` wake by wake (review of the branch).
+        return window.Used is { } used && used + Math.Max(0, input.Reloading) + Math.Max(0, points) >= line
             ? Maybe.From(Inv($"the five-hour window is at {used:0}% and a cold session's wake costs about {Math.Max(0, points):0.#} points, so it waits for the reset below {line}%"))
             : Maybe<string>.None;
     }
