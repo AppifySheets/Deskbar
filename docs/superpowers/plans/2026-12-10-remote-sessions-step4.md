@@ -64,11 +64,13 @@ The session id decides, never the folder alone (V3, V10):
 
 - Claude Code sets `CLAUDE_CODE_SESSION_ID` in the Bash tool's environment (measured, 2.1.341, the
   version on both PCs; a subagent carries its parent's id, which is the right answer here). The
-  pipe client appends `--caller-session <id>` to every command when it is set, beside the
-  existing `--from`. `RemoteControl.Execute` strips it before dispatch on both machines, so no
-  handler sees it and an older Deskbar's dispatch is unaffected.
-- The server's gate takes the session from `--session`, else `--caller-session`, else the hook
-  JSON's `session_id`, and asks `RemoteHosting.HostedCall(sessionId)`: the client's task id when
+  pipe client appends `--caller-session <id>` to `task` and `report` when it is set, after the
+  existing `--from`. `RemoteControl.Execute` strips it before dispatch, so no handler sees it. An
+  older running Deskbar does not strip it and misreads those commands; that only happens across an
+  update, while a newer exe answers the shim for an app that has not restarted yet (accepted).
+- The server's gate takes the session from `--caller-session`, else (an older client) `--session`,
+  never the named session over the caller's own (a session on the server, the manager most of all,
+  naming a hosted session must not act as it); for a hook, the hook JSON's `session_id`, and asks `RemoteHosting.HostedCall(sessionId)`: the client's task id when
   the session id or its short-id prefix is on a hosted record.
 - The launch window (the hook can come before `claude --bg` has printed the short id): a call whose
   folder is the one launching (one launch per repo at a time already, under the repo lock in

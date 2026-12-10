@@ -169,16 +169,18 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
     }
 
     // A HOSTED SESSION'S `task` OR `report` (remote sessions step 4, plan docs/superpowers/plans/2026-12-10-remote-sessions-step4.md):
-    // the session is the one the command names with --session, else the caller's own (--caller-session). When this PC runs
-    // that session for a task on the paired PC, the command goes there (TaskSessionCommands.Hosted answers Pending, or what
-    // the session is told when it cannot go); otherwise None and the command runs here as it always did. Hooks have their
-    // own gate in ClaudeHook, after the keep-warm split.
+    // the session is the CALLER's own (--caller-session), and only for a caller that does not say (an older client) the one
+    // the command names with --session. Never the named one over the caller (review of PR A, finding 4): another session on
+    // this PC, the manager most of all, naming a hosted session with --session would otherwise act on the paired PC's task
+    // as that session, past the manager's guards. When this PC runs the session for a task on the paired PC, the command
+    // goes there (TaskSessionCommands.Hosted answers Pending, or what the session is told when it cannot go); otherwise
+    // None and the command runs here as it always did. Hooks have their own gate in ClaudeHook, after the keep-warm split.
     Maybe<ControlReply> HostedCommand(IReadOnlyList<string> args, string? callerSession)
     {
         if (taskSessions is null || !(args[0].Equals("task", StringComparison.OrdinalIgnoreCase) || args[0].Equals("report", StringComparison.OrdinalIgnoreCase)))
             return Maybe<ControlReply>.None;
         var named = Enumerable.Range(0, args.Count - 1).Where(i => args[i] == "--session").Select(i => args[i + 1]).LastOrDefault();
-        var session = (named ?? callerSession)?.Trim();
+        var session = (callerSession ?? named)?.Trim();
         var from = Enumerable.Range(0, args.Count - 1).Where(i => args[i] == "--from").Select(i => args[i + 1]).LastOrDefault();
         return string.IsNullOrEmpty(session)
             ? Maybe<ControlReply>.None
@@ -214,7 +216,7 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
         ("task", _) => Task(rest),
         // A hosted session's caller asking whether the paired PC has answered its call yet (ControlReply.Pending; remote
         // sessions step 4). The app answers it before the dispatcher; this arm is the same answer for every other caller.
-        (ControlArguments.ProxyWaitVerb, [var ticket]) => taskSessions?.ProxyWait(ticket) ?? HostedCalls.Unknown,
+        (ControlArguments.ProxyWaitVerb, [var ticket]) => taskSessions?.ProxyWait(ticket) ?? HostedCalls.ForPoll(HostedCalls.Unknown),
         // The Sort menu's twin (task b6afd4f1): `tasks-window sort <how>`.
         ("tasks-window", ["sort", var how]) => TasksWindowSort(how),
         ("tasks-window", [var state]) => TasksWindow(state),

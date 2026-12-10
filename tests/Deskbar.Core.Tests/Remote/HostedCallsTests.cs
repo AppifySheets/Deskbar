@@ -15,10 +15,11 @@ public class HostedCallsTests
     DateTimeOffset clock = T0;
     HostedCalls Calls() => new(() => clock);
 
-    static ProxyCall Call(string session = Session, DateTimeOffset? deadline = null, params string[] args) =>
-        new(Guid.NewGuid(), Guid.NewGuid(), session, args.Length == 0 ? ["task", "show"] : [.. args], deadline ?? T0 + TimeSpan.FromSeconds(3));
+    static ProxyCall Call(string session = Session, params string[] args) =>
+        new(Guid.NewGuid(), Guid.NewGuid(), session, args.Length == 0 ? ["task", "show"] : [.. args], 3000);
 
     static readonly ControlReply Fallback = ControlReply.Fail("fallback");
+    static readonly ControlReply NotSent = ControlReply.Fail("not sent");
 
     // ---- the tickets ----
 
@@ -27,7 +28,7 @@ public class HostedCallsTests
     {
         var call = Call();
 
-        var reply = Calls().Open(call, Fallback);
+        var reply = Calls().Open(call, Fallback, NotSent);
 
         Assert.Equal(ControlReply.Pending, reply.ExitCode);
         Assert.Equal($"{call.Id:N} 3000", reply.Output);
@@ -38,7 +39,7 @@ public class HostedCallsTests
     {
         var calls = Calls();
         var call = Call();
-        calls.Open(call, Fallback);
+        calls.Open(call, Fallback, NotSent);
 
         Assert.Equal(ControlReply.Pending, calls.Poll(call.Id.ToString("N")).ExitCode);
         Assert.True(calls.Replied(new ProxyReply(call.Id, 0, "done")));
@@ -52,7 +53,7 @@ public class HostedCallsTests
     {
         var calls = Calls();
         var call = Call();
-        calls.Open(call, Fallback);
+        calls.Open(call, Fallback, NotSent);
 
         clock = T0 + TimeSpan.FromSeconds(4);
 
@@ -62,15 +63,28 @@ public class HostedCallsTests
     }
 
     [Fact]
-    public void A_failed_send_gives_the_fallback_at_once()
+    public void A_failed_send_gives_the_not_sent_answer_at_once()
     {
         var calls = Calls();
         var call = Call();
-        calls.Open(call, Fallback);
+        calls.Open(call, Fallback, NotSent);
 
         calls.Failed(call.Id);
 
-        Assert.Equal(Fallback, calls.Poll(call.Id.ToString("N")));
+        Assert.Equal(NotSent, calls.Poll(call.Id.ToString("N")));
+    }
+
+    // The final answer of a poll is wrapped, so a caller can tell it from a poll that broke on the way; Pending is not.
+    [Fact]
+    public void A_final_poll_answer_is_wrapped_and_pending_is_not()
+    {
+        var pending = new ControlReply(ControlReply.Pending, "t 100");
+        var refused = ControlReply.Fail("refused");
+
+        Assert.Equal(pending, HostedCalls.ForPoll(pending));
+        var wrapped = HostedCalls.ForPoll(refused);
+        Assert.Equal(HostedCalls.Answered, wrapped.ExitCode);
+        Assert.Equal(refused, ControlWire.DecodeReply(wrapped.Output).Value);
     }
 
     [Fact]
@@ -88,7 +102,7 @@ public class HostedCallsTests
     {
         var calls = Calls();
         var call = Call();
-        calls.Open(call, Fallback);
+        calls.Open(call, Fallback, NotSent);
         calls.Replied(new ProxyReply(call.Id, 0, "done"));
 
         clock = T0 + HostedCalls.KeepResolved + TimeSpan.FromSeconds(1);
@@ -99,32 +113,48 @@ public class HostedCallsTests
     // ---- the launch window: held until the launch names its session ----
 
     [Fact]
-    public void A_held_call_is_released_when_the_launch_names_its_session()
+    public void A_held_call_is_released_with_the_launching_task_and_a_fresh_budget()
     {
         var calls = Calls();
         var ours = Call();
         var other = Call(session: "ffff0000-0000-0000-0000-000000000000");
-        calls.Open(ours, Fallback, @"D:\work\Deskbar");
-        calls.Open(other, Fallback, @"D:\work\Deskbar");
+        var task = Guid.NewGuid();
+        calls.Open(ours, Fallback, NotSent, @"D:\work\Deskbar");
+        calls.Open(other, Fallback, NotSent, @"D:\work\Deskbar");
+        clock = T0 + TimeSpan.FromSeconds(10);
 
-        var released = calls.Confirm(@"D:\work\Deskbar", "abcd1234");
+        var released = calls.Confirm(@"D:\work\Deskbar", "abcd1234", task);
 
-        Assert.Equal([ours], released);
-        // The other session in the same folder is not carried: it gets its fallback at once.
-        Assert.Equal(Fallback, calls.Poll(other.Id.ToString("N")));
-        Assert.Equal(ControlReply.Pending, calls.Poll(ours.Id.ToString("N")).ExitCode);
+        Assert.Equal([ours with { TaskId = task }], released);
+        // Its budget runs from the release: 3 s left, though it was opened 10 s ago.
+        Assert.Equal($"{ours.Id:N} 3000", calls.Poll(ours.Id.ToString("N")).Output);
+        // The other session in the folder stays held: it may be another launch's in the same folder.
+        Assert.Equal(ControlReply.Pending, calls.Poll(other.Id.ToString("N")).ExitCode);
     }
 
     [Fact]
-    public void A_launch_that_ends_without_an_id_answers_its_held_calls()
+    public void Calls_still_held_when_no_launch_is_left_get_the_not_sent_answer()
     {
         var calls = Calls();
         var held = Call();
-        calls.Open(held, Fallback, @"D:\work\Deskbar");
+        calls.Open(held, Fallback, NotSent, @"D:\work\Deskbar");
 
         calls.Unconfirmed(@"D:\work\Deskbar");
 
-        Assert.Equal(Fallback, calls.Poll(held.Id.ToString("N")));
+        Assert.Equal(NotSent, calls.Poll(held.Id.ToString("N")));
+    }
+
+    [Fact]
+    public void A_held_call_that_outlasts_its_hold_was_never_sent()
+    {
+        var calls = Calls();
+        var held = Call();
+        var reply = calls.Open(held, Fallback, NotSent, @"D:\work\Deskbar");
+        Assert.Equal($"{held.Id:N} {(long)HostedCalls.HoldBudget.TotalMilliseconds}", reply.Output);
+
+        clock = T0 + HostedCalls.HoldBudget + TimeSpan.FromSeconds(1);
+
+        Assert.Equal(NotSent, calls.Poll(held.Id.ToString("N")));
     }
 
     [Fact]
@@ -132,9 +162,9 @@ public class HostedCallsTests
     {
         var calls = Calls();
         var elsewhere = Call();
-        calls.Open(elsewhere, Fallback, @"D:\work\Other");
+        calls.Open(elsewhere, Fallback, NotSent, @"D:\work\Other");
 
-        Assert.Empty(calls.Confirm(@"D:\work\Deskbar", "abcd1234"));
+        Assert.Empty(calls.Confirm(@"D:\work\Deskbar", "abcd1234", Guid.NewGuid()));
         calls.Unconfirmed(@"D:\work\Deskbar");
 
         Assert.Equal(ControlReply.Pending, calls.Poll(elsewhere.Id.ToString("N")).ExitCode);

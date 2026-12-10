@@ -2435,7 +2435,7 @@ public partial class App : Application
                 // A session this PC runs for the paired client has no task here: its hooks and task commands go to the
                 // client's task (remote sessions step 4, RemoteHosting.Hosted), and its caller polls for the answer.
                 Hosted = caller => remoteHosting?.Hosted(caller) ?? Maybe<ControlReply>.None,
-                ProxyWait = ticket => remoteHosting?.ProxyWait(ticket) ?? Core.Remote.HostedCalls.Unknown,
+                ProxyWait = ticket => remoteHosting?.ProxyWait(ticket) ?? Core.Remote.HostedCalls.ForPoll(Core.Remote.HostedCalls.Unknown),
                 // `task manager`, the Manager button's twin (ManagerActions.Open), read when the command arrives.
                 Manager = () => managerActions?.Open() ?? Result.Failure(ClaudeActionsNotReady),
                 // `task manager compact|clear` and `task compact-session|clear-session` (task 3cd6deba), the twins of the
@@ -2571,7 +2571,7 @@ public partial class App : Application
         }
         controlServer = new ControlPipeServer(ControlCommandLine.PipeName,
             args => args is [ControlArguments.ProxyWaitVerb, var ticket]
-                ? Task.FromResult(remoteHosting?.ProxyWait(ticket) ?? Core.Remote.HostedCalls.Unknown)
+                ? Task.FromResult(remoteHosting?.ProxyWait(ticket) ?? Core.Remote.HostedCalls.ForPoll(Core.Remote.HostedCalls.Unknown))
                 : RunControl(args),
             ClickTrace.On ? ClickTrace.Write : null);
 
