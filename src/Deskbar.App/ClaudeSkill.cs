@@ -907,6 +907,19 @@ static class ClaudeSkill
         without it takes the user's screen to that workspace. Do not use the workspace marked `current` in
         `deskbar.cmd workspaces` as yours: that is the one the user is looking at.
 
+        ## Ask a colleague's Claude
+
+        To put a question to a colleague, assign it to them on GitHub with the label `claude`: their Deskbar takes it
+        and starts their Claude on it, and replies come back to you as comments.
+
+        - On a pull request: `gh pr edit <n> --add-assignee <login> --add-label claude`, then `gh pr comment <n>` with
+          the question, its first line `<!-- deskbar:asker -->`.
+        - For something new: `gh issue create --assignee <login> --label claude`, the body's first line
+          `<!-- deskbar:business -->`. With no assignee, the team takes it: whoever's Claude gets there first.
+        - If the label does not exist yet, create it with `gh label create claude` when you have write access, or tell
+          the user.
+        - Then end your turn. Deskbar wakes you with the answer, so do not poll.
+
         {{(tasks && hooksInstalled ? WithBlankLine(YourTask) : "")}}## Asking for the user
 
         {{(hooksInstalled ? HooksAsk : HooksMissing)}}

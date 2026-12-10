@@ -2828,3 +2828,14 @@ RT3. With tasks added yesterday and earlier in the week, Recent shows them under
 RT4. Pin a task you added last month: it is on top of every tab but Recent. Add a subtask by hand to an older task: on Recent it is a line of its own reading "↳ parent › title", not indented.
 RT5. On Recent, press on a line and drag: no drag starts. Pick Sort > Longest first: Recent's order does not change, the other tabs' does.
 RT6. Narrow the panel to its least width: the five cards fit the row, each count shrinking rather than spilling out of its card.
+
+## Claude inbox: work from colleagues
+
+(Design `docs/superpowers/specs/2026-12-09-pr-comment-watch-design.md`.) Needs `gh` signed in, the label `claude` in a repository you can write to, and a second GitHub account (or a colleague) to assign things.
+
+IN1. Assign a pull request to your login and add the label `claude`. Within about a minute a comment "Taken by ... Claude on ..." appears on it, and a task with the pull request's title appears in the workspace whose folder is a clone of that repository; a capped session starts and answers on the thread. The task's thread has the line "... assigned ... to your Claude."
+IN2. With two PCs on one login, assign another pull request the same way. Both claim it; only the earlier claim comment stays, and the other PC's task never appears (its claim comment is deleted).
+IN3. From another login, file an issue in a team intake repository (Manage, Team intake) with the label `claude` and no assignee. One PC takes it, assigns it to itself and claims it; the other leaves it alone.
+IN4. Assign a thread from a repository with no clone on this PC. A task appears assigned to you, on the board, and no session starts.
+IN5. Close the task IN1 made, then have the other login write on the thread again: a new task, related to the closed one, appears and starts, and no second claim comment is posted. A bot comment or a label edit after the close makes nothing.
+IN6. Let a bot account assign something to your login with the label: nothing is taken.

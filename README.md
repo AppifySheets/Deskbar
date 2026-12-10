@@ -841,6 +841,17 @@ finished. It tells the manager only when a run on a merge commit failed. These n
 thread. If `gh` is missing or signed out, Deskbar says so to the sessions after five minutes and they watch for
 themselves again.
 
+Your Claude can also take work from colleagues. Assign an issue or a pull request to your GitHub login and add the
+label `claude`, and your Deskbar picks it up within a minute: it posts a comment on the thread that says whose Claude
+took it, then wakes the task that already has the thread or makes a new one, and starts a capped session to answer. The
+task goes to the workspace whose folder is a clone of that repository, and when this PC has no clone it waits on your
+board for you. If you run Deskbar on two PCs with one login, the earliest claim comment wins and the other PC leaves
+the thread alone. A bot's assignment is ignored. The session answers on the thread from the code and the history, and
+asks you through the task before it changes code, pushes, closes or merges. In Manage, under Team intake, you can list
+repositories (`deskbar.cmd intake add owner/repo`) whose open issues with the label `claude` and no assignee are taken
+by whoever's Claude gets there first. To ask a colleague's Claude yourself, assign them the issue or pull request with
+the label `claude`; your own sessions know how, and the reply wakes them.
+
 When the manager needs a decision from you, its question shows as a violet line at the top of the bar's task list and
 of the tasks panel, above every task's question. Click it to open the manager; your reply clears it.
 

@@ -25,9 +25,10 @@ public partial class App
     Core.Tasks.ClaudeInbox? claudeInbox;
 
     // Called once at start-up, right after the issue watch is built, on the UI thread. claudeActions is built a little
-    // later in the same start-up; the inbox's first take needs gh answers first (its calls run on the thread pool and come
-    // back through the dispatcher), so by then it is there. If it ever is not, the task is still made and the line in the
-    // trace says why nothing started; the person sees the task on their board.
+    // later in the same start-up, but the inbox queues its first look AFTER start-up (on the scheduler, behind the code
+    // that is still running here), so there is no race with claudeActions: it is set before any take can run. Should it
+    // ever be missing anyway, the task is still made and the trace says why nothing started. A refused start (see
+    // StartInboxTask) leaves the task on the board for the person; nothing retries it.
     void StartClaudeInbox(WorkspaceManager workspaces, TaskService taskService, System.Reactive.Concurrency.IScheduler uiScheduler) =>
         claudeInbox = new Core.Tasks.ClaudeInbox(taskService,
             GitHubCli.Assigned, GitHubCli.Intake, GitHubCli.AssignedBy, GitHubCli.Issue, GitHubCli.PostComment,
@@ -35,7 +36,9 @@ public partial class App
             workspaces.MachineId(), Environment.MachineName,
             intakeRepos: () => workspaces.State.TeamIntakeRepos,
             place: repo => InboxPlacement.Place(repo, MoveOfferHomes(workspaces.State.Workspaces), taskService.Board,
-                GitOrigin.OfFolder, Directory.Exists),
+                // Reachable first: a UNC path or a drive that is not ready is never touched on the UI thread.
+                folder => InboxPlacement.Reachable(folder) ? GitOrigin.OfFolder(folder) : Maybe<string>.None,
+                folder => InboxPlacement.Reachable(folder) && Directory.Exists(folder)),
             leftAlone: () => workspaces.State.InboxLeftAlone.ToHashSet(StringComparer.Ordinal),
             leaveAlone: workspaces.LeaveInboxThreadAlone,
             start: StartInboxTask,
