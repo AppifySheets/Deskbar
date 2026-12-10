@@ -580,6 +580,9 @@ public static class ControlUsage
                 "Manage's \"Root folder for remote work\": where the server puts the other PC's work. A full path, or clear"),
             new("remote", "repos <path>|clear",
                 "Manage's \"Root folder for my repos\" (the folder the New workspace dialog offers). A full path, or clear"),
+            new("remote", "run-on <folder> here|server|busy",
+                "preview: where the task sessions of the repo at <folder> start, on this PC (the default), on the paired\n"
+                + "server, or on the server only while this PC is busy. The server needs the repo on GitHub, pushed"),
             new("usage", "",
                 "the Claude account's usage as last read: how much of the five-hour window and of the week is used, when\n"
                 + "      each resets and when it was read. Read with a tiny Haiku request when Deskbar starts and while Claude\n"

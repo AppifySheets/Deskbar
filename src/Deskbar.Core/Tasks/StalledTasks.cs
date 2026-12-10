@@ -222,6 +222,9 @@ public static class StalledTasks
             .Union(board.Tasks.Where(t => t.IsOpen && t.HasLiveRecipe).Select(t => t.Id))
             .Union(board.Tasks.Where(t => SubtaskWait.Waits(board, t)).Select(t => t.Id))
             .Union(othersMerge ?? new HashSet<Guid>())
+            // A task whose session runs on the paired server (TaskSession.Hosted, remote sessions step 3) too: this PC
+            // never sees that session busy, so it would always look quiet. Step 4 carries its hooks here.
+            .Union(board.Tasks.Where(t => OwnLatest(t) is { Hosted: true, IsLive: true }).Select(t => t.Id))
             .ToHashSet();
         var said = heard ?? ImmutableDictionary<Guid, DateTimeOffset>.Empty;
         var watched = board.Tasks.Where(t => t is { IsOpen: true, Status: TaskStatus.InProgress, IsClaudes: true }).ToArray();

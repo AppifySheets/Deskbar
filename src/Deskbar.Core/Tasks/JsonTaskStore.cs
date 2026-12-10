@@ -120,7 +120,10 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
         // MovedAt: TaskSession.MovedAt (Deskbar task 7aeaa377), when the session joined another task and left this one.
         // Left out unless set, like ReplacedAt; an older build drops it, and the next load marks the entry again from the
         // sessions' join times (TaskBoard.WithMovesMarked).
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? MovedAt = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? MovedAt = null,
+        // Host: TaskSession.Host (remote sessions step 3), the paired server's id for a session that runs there. Left out
+        // unless set; an older build drops it and then ends the session for not being in its own list.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? Host = null);
 
     // Asks: TaskComment.Asks (task 968c2216), the question an ask wrote into the thread. Left out of the file unless set,
     // so every other comment is written as before and an older build simply drops it (the comment stays, as a plain one).
@@ -436,7 +439,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
                 s.FirstJoined.HasValue ? s.FirstJoined.Value.ToUniversalTime() : null,
                 s.StoppedTurn.HasValue ? s.StoppedTurn.Value : null,
                 s.EndedByUserAt.HasValue ? s.EndedByUserAt.Value.ToUniversalTime() : null,
-                s.MovedAt.HasValue ? s.MovedAt.Value.ToUniversalTime() : null)).ToArray(),
+                s.MovedAt.HasValue ? s.MovedAt.Value.ToUniversalTime() : null,
+                s.Host.HasValue ? s.Host.Value : null)).ToArray(),
             t.Comments.Select(c => new CommentDto(c.Id, c.SessionId.HasValue ? c.SessionId.Value : null,
                 c.At.ToUniversalTime(), c.Markdown, c.Settled.HasValue ? c.Settled.Value.ToUniversalTime() : null, c.Asks ? true : null, c.FromClaude ? true : null,
                 c.OffersMove.HasValue ? c.OffersMove.Value : null)).ToArray(),
@@ -538,6 +542,7 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
                 StoppedTurn = string.IsNullOrWhiteSpace(s.StoppedTurn) ? Maybe<string>.None : s.StoppedTurn,
                 EndedByUserAt = s.EndedByUser is { } byUser ? byUser.ToUniversalTime() : Maybe<DateTimeOffset>.None,
                 MovedAt = s.MovedAt is { } moved ? moved.ToUniversalTime() : Maybe<DateTimeOffset>.None,
+                Host = s.Host is { } host ? host : Maybe<Guid>.None,
             }).ToArray(),
             (d.Comments ?? []).Select(c => new TaskComment(c.Id, Maybe.From(c.SessionId), c.At.ToUniversalTime(), c.Markdown ?? "")
             { Settled = c.Settled is { } settled ? settled.ToUniversalTime() : Maybe<DateTimeOffset>.None, Asks = c.Asks ?? false, FromClaude = c.FromClaude ?? false,

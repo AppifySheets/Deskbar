@@ -44,6 +44,9 @@ public partial class App : Application
     // Sessions this PC runs for the paired client (remote sessions step 3, RemoteHosting). Built after claudeSessions,
     // which it reads; the hooks, the pipe and the keeper ask it through lambdas, so it may still be null when they first run.
     Remote.RemoteHosting? remoteHosting;
+    // Starts this PC sends to the paired server (remote sessions step 3, HostedStarts); built after claudeSessions, asked
+    // through a lambda from ClaudeSessions.Start.
+    Remote.HostedStarts? hostedStarts;
     WindowMonitor? monitor;
     // Flashing taskbar buttons. Held for the process lifetime like `monitor`: it owns a real
     // hwnd registered with the shell, and letting it go would silently stop the notification
@@ -2673,6 +2676,8 @@ public partial class App : Application
                 Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), LongPath.Of),
             // Nor a session this PC runs for the paired client (remote sessions step 3, RemoteHosting.IsHosted).
             hosted: agent => remoteHosting?.IsHosted(agent) ?? false,
+            // A task whose repo runs its sessions on the paired server starts there (HostedStarts.Take).
+            toServer: (task, folder, model, here) => hostedStarts?.Take(task, folder, model, here) ?? Maybe<Task<Result<string>>>.None,
             // Every resume first retires the session's comment waiter, which can outlive the session's process and
             // swallow the next comment (task daeaa26c, CommentInbox.Retire).
             retireWaiter: commentInbox.Retire,
@@ -2726,6 +2731,10 @@ public partial class App : Application
         remoteHosting = new Remote.RemoteHosting(manager, remoteLink!, new Deskbar.Windows.Claude.ClaudeCli(),
             new Deskbar.Windows.Claude.GitCli(), Path.Combine(AppPaths.NewStateDir, "remote"), claudeSessions.Live,
             claudeSessions.BusyHold, ClickTrace.Write);
+        // And sends the starts of repos set to run there (`remote run-on`) to the paired server, joining what it runs.
+        hostedStarts = new Remote.HostedStarts(manager, tasks!, remoteLink!, new Deskbar.Windows.Claude.GitCli(), claudeSessions.BusyHold,
+            new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
+            ClickTrace.Write);
 
         // Petre's comment on a task reaches its Claude session, waking it if idle (CommentWaker; plan
         // docs/superpowers/plans/2026-11-24-comment-wakes-session.md). It reads the sessions' list ClaudeSessions keeps,
@@ -4684,6 +4693,8 @@ public partial class App : Application
         // Hosting stops taking starts before the link goes (a start already running finishes on the pool, or dies with us).
         remoteHosting?.Dispose();
         remoteHosting = null;
+        hostedStarts?.Dispose();
+        hostedStarts = null;
         // The remote link next (docs/superpowers/specs/2026-12-07-remote-sessions-design.md): its server frees its port and
         // its client closes the connection, so a restarting copy can bind the same port at once. ExitApp is synchronous on
         // the UI thread, so the async dispose runs on the pool and is waited for at most 6 seconds: the wait never needs the

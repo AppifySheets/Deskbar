@@ -14,8 +14,10 @@ namespace Deskbar.Core.Control;
 //   remote forget                 server: forget the paired client
 //   remote root <path>|clear      server: "Root folder for remote work"
 //   remote repos <path>|clear     client: "Root folder for my repos" (AppState.ReposFolder)
+//   remote run-on <folder> here|server|busy
+//                                 client, preview: where that repo's task sessions start (step 3, AppState.SessionHosts)
 //
-// Only the commands that talk to the running link need an IRemoteLink; the three that change a setting work without one,
+// Only the commands that talk to the running link need an IRemoteLink; the four that change a setting work without one,
 // because the setting is persisted and the link reads it when it starts.
 public sealed partial class RemoteControl
 {
@@ -35,6 +37,8 @@ public sealed partial class RemoteControl
         ["forget"] => WithLink(link => Done(link.Forget())),
         ["root", var path] => Done(manager.SetRemoteWorkRoot(ClearOrPath(path))),
         ["repos", var path] => Done(manager.SetReposFolder(ClearOrPath(path))),
+        // Where a repo's task sessions run (remote sessions step 3, SessionHosting); a preview until step 5's Manage control.
+        ["run-on", var folder, var where] => Done(manager.SetSessionHost(folder, where)),
         _ => ControlReply.Fail(ControlUsage.LineFor("remote")),
     };
 

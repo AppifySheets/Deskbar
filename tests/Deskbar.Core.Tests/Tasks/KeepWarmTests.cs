@@ -539,4 +539,15 @@ public class KeepWarmTests
 
         Assert.Single(KeepWarm.Candidates(new TaskBoard([task]), NoneHeld, listed, unbegun: _ => true, now: Now));
     }
+
+    // remote sessions step 3
+    [Fact]
+    public void A_latest_session_on_the_paired_server_is_not_a_candidate()
+    {
+        var plain = Asking(Now.AddHours(-1));
+        var hosted = plain with { Sessions = [Session("s1") with { Host = Guid.NewGuid() }] };
+
+        Assert.Single(KeepWarm.Candidates(new TaskBoard([plain]), NoneHeld));
+        Assert.Empty(KeepWarm.Candidates(new TaskBoard([hosted]), NoneHeld));
+    }
 }

@@ -757,4 +757,14 @@ public class SessionKeeperTests
 
         Assert.Equal(own.Id, step.TaskId);
     }
+
+    // remote sessions step 3
+    [Fact]
+    public void A_hosted_session_is_never_resumed_though_the_same_one_here_is()
+    {
+        var host = Guid.NewGuid();
+
+        Assert.IsType<KeeperStep.Resume>(Assert.Single(Plan([Task(TaskStatus.InProgress, 5, Session("s1"))])));
+        Assert.Empty(Plan([Task(TaskStatus.InProgress, 5, Session("s1") with { Host = host })]));
+    }
 }

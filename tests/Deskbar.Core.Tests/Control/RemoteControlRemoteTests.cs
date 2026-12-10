@@ -161,6 +161,21 @@ public sealed class RemoteControlRemoteTests
         Assert.NotEqual(ControlReply.Ok, control.Execute(["remote", "repos", "repos"]).ExitCode);
     }
 
+    // Remote sessions step 3: where a repo's task sessions run, set by its folder (a worktree's repo), "here" the default.
+    [Fact]
+    public void Remote_run_on_sets_where_a_repos_sessions_run()
+    {
+        var manager = Manager();
+        var control = new RemoteControl(manager);
+
+        Assert.Equal(ControlReply.Ok, control.Execute(["remote", "run-on", @"D:\repos\Deskbar", "server"]).ExitCode);
+        Assert.Equal(SessionHost.Server, SessionHosting.Of(manager.State.SessionHosts, @"D:\repos\Deskbar\.claude\worktrees\x"));
+        Assert.Equal(ControlReply.Ok, control.Execute(["remote", "run-on", @"D:\repos\Deskbar", "here"]).ExitCode);
+        Assert.Null(manager.State.SessionHosts);
+        Assert.NotEqual(ControlReply.Ok, control.Execute(["remote", "run-on", @"D:\repos\Deskbar", "moon"]).ExitCode);
+        Assert.NotEqual(ControlReply.Ok, control.Execute(["remote", "run-on", "Deskbar", "server"]).ExitCode);
+    }
+
     [Theory]
     [InlineData("status")]
     [InlineData("code")]
