@@ -103,6 +103,41 @@ public sealed class TaskIssueStoreTests : IDisposable
         Assert.Equal(saved.Tasks.Single().Issues, store.Load().Value.Tasks.Single().Issues);
     }
 
+    // A pull request is a thread the watch follows too (PR comment watch): its kind and its two new sides survive a save.
+    [Theory]
+    [InlineData(IssueSide.Asked)]
+    [InlineData(IssueSide.Author)]
+    public void Pull_request_thread_round_trips(IssueSide side)
+    {
+        var (board, task) = Made();
+        var pull = new IssueLink("o", "r", 7, IssueKind.PullRequest);
+        var saved = board.AddIssue(task.Id, pull, side, clock).Value
+            .RememberIssue(task.Id, new TaskIssue(pull, side, 12, false, clock)).Value;
+        var store = new JsonTaskStore(dir);
+
+        Assert.True(store.Save(saved).IsSuccess);
+        var loaded = store.Load().Value.Tasks.Single().Issues.Single();
+        Assert.Equal(new TaskIssue(pull, side, 12, false, clock), loaded);
+        Assert.Equal(IssueKind.PullRequest, loaded.Link.Kind);
+    }
+
+    [Fact]
+    public void Stored_issue_reads_unchanged()
+    {
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "tasks.json"), """
+            {"version":2,"tasks":[{"id":"6e4dc116-25fd-4f3a-9c1e-0d2b3a4c5d6e","title":"t","status":"InProgress",
+             "created":"2026-11-25T10:00:00Z","updatedAt":"2026-11-25T10:00:00Z",
+             "issues":[{"url":"https://github.com/o/r/issues/3","side":"picked","lastComment":5}]}]}
+            """);
+
+        var issue = new JsonTaskStore(dir).Load().Value.Tasks.Single().Issues.Single();
+
+        Assert.Equal(IssueKind.Issue, issue.Link.Kind);
+        Assert.Equal(IssueSide.Picked, issue.Side);
+        Assert.Equal(5, issue.LastComment);
+    }
+
     [Fact]
     public void No_issues_write_no_field()
     {

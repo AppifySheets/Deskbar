@@ -14,6 +14,27 @@ public sealed class TaskIssuesTests
 
     static readonly DateTimeOffset PickedAt = new(2026, 12, 2, 10, 0, 0, TimeSpan.Zero);
 
+    // Thread reads pull request links as well as issue links, each with its kind; In stays issues-only.
+    [Fact]
+    public void Thread_reads_issue_and_pull_links()
+    {
+        var links = TaskIssues.Thread("see https://github.com/o/r/pull/7 and https://github.com/o/r/issues/8");
+
+        Assert.Equal([new IssueLink("o", "r", 7, IssueKind.PullRequest), new IssueLink("o", "r", 8, IssueKind.Issue)], links);
+        Assert.Equal("https://github.com/o/r/pull/7", links[0].Url);
+        Assert.Equal("https://github.com/o/r/issues/8", links[1].Url);
+        Assert.Equal("o/r#7", links[0].Key);
+        Assert.Equal([new IssueLink("o", "r", 8)], TaskIssues.In("https://github.com/o/r/pull/7 https://github.com/o/r/issues/8"));
+    }
+
+    [Fact]
+    public void Thread_reads_a_comment_link_as_its_thread()
+    {
+        var links = TaskIssues.Thread("https://github.com/o/r/pull/7#issuecomment-1");
+
+        Assert.Equal(7, links.Single().Number);
+    }
+
     // Review finding 2: a picked-up issue's first look counts what the other side wrote AFTER the pick-up, so an answer
     // that lands before that look (a minute later, or after a run of gh failures) is not swallowed as already read.
     [Fact]
