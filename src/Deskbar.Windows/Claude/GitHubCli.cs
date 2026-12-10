@@ -145,6 +145,86 @@ public static class GitHubCli
                 .Bind(TaskIssues.ParseChanged)
             : Task.FromResult(Result.Failure<IReadOnlyList<int>>("gh.exe is not on the PATH or in %ProgramFiles%\\GitHub CLI"));
 
+    // ---- The Claude inbox (part 2 of the PR comment watch; InboxRules in Core holds the rules and the parsing). ----
+    // Every list call is paginated: an inbox of more than one page must not lose threads, and an events list must be read
+    // to its end so the NEWEST assignment is seen on a long thread.
+
+    const string NoGh = "gh.exe is not on the PATH or in %ProgramFiles%\\GitHub CLI";
+
+    /// <summary>
+    /// The open issues and pull requests assigned to the signed-in user that carry the label `claude`
+    /// (<c>gh api --paginate "issues?filter=assigned&amp;state=open&amp;labels=claude&amp;per_page=100"</c>), one JSON object
+    /// per line through <see cref="InboxRules.ThreadsJq"/>, read by InboxRules.ParseThreads. Across every repository the
+    /// user can see, which is why it needs no repository. A failure when gh cannot be found or run.
+    /// </summary>
+    public static Task<Result<IReadOnlyList<InboxThread>>> Assigned() =>
+        Find() is { HasValue: true } gh
+            ? new ClaudeCli(gh.Value).Run(["api", "--paginate", "issues?filter=assigned&state=open&labels=claude&per_page=100", "--jq", InboxRules.ThreadsJq], null, Timeout)
+                .Map(lines => InboxRules.ParseThreads(lines, false))
+            : Task.FromResult(Result.Failure<IReadOnlyList<InboxThread>>(NoGh));
+
+    /// <summary>
+    /// A repository's team intake: open threads with the label `claude` that nobody is assigned to
+    /// (<c>assignee=none</c>), read like <see cref="Assigned"/> but flagged as intake. A failure as for <see cref="Assigned"/>.
+    /// </summary>
+    public static Task<Result<IReadOnlyList<InboxThread>>> Intake(string owner, string repo) =>
+        Find() is { HasValue: true } gh
+            ? new ClaudeCli(gh.Value).Run(["api", "--paginate", $"repos/{owner}/{repo}/issues?state=open&labels=claude&assignee=none&per_page=100", "--jq", InboxRules.ThreadsJq], null, Timeout)
+                .Map(lines => InboxRules.ParseThreads(lines, true))
+            : Task.FromResult(Result.Failure<IReadOnlyList<InboxThread>>(NoGh));
+
+    /// <summary>
+    /// Whether a person (not a bot) assigned <paramref name="login"/> to the thread, from its paginated events
+    /// (<see cref="InboxRules.AssignJq"/>), read by InboxRules.AssignedByPerson. A failure as for <see cref="Assigned"/>.
+    /// </summary>
+    public static Task<Result<bool>> AssignedBy(IssueLink link, string login) =>
+        Find() is { HasValue: true } gh
+            ? new ClaudeCli(gh.Value).Run(["api", "--paginate", $"repos/{link.Owner}/{link.Repo}/issues/{link.Number}/events?per_page=100", "--jq", InboxRules.AssignJq], null, Timeout)
+                .Map(lines => InboxRules.AssignedByPerson(lines, login))
+            : Task.FromResult(Result.Failure<bool>(NoGh));
+
+    /// <summary>
+    /// Posts a comment and returns its id (<c>--jq .id</c>), which a claim is ranked and deleted by. ClaudeCli.Run closes
+    /// stdin at once and cannot feed it, so the body goes through a temp file read with `-F body=@file` (`-F`, not `-f`:
+    /// only `-F` reads a file), deleted afterwards. That also keeps a multi-line body out of the argument list.
+    /// </summary>
+    public static async Task<Result<long>> PostComment(IssueLink link, string body)
+    {
+        if (Find() is not { HasValue: true } gh) return Result.Failure<long>(NoGh);
+        var file = Path.Combine(Path.GetTempPath(), $"deskbar-comment-{Guid.NewGuid():N}.md");
+        try
+        {
+            await File.WriteAllTextAsync(file, body);
+            return (await new ClaudeCli(gh.Value).Run(["api", $"repos/{link.Owner}/{link.Repo}/issues/{link.Number}/comments", "-F", $"body=@{file}", "--jq", ".id"], null, Timeout))
+                .Bind(id => long.TryParse(id.Trim(), out var parsed) ? Result.Success(parsed) : Result.Failure<long>($"gh answered no comment id: {id.Trim()}"));
+        }
+        catch (IOException e)
+        {
+            return Result.Failure<long>($"the comment could not be written for gh: {e.Message}");
+        }
+        finally
+        {
+            try { File.Delete(file); } catch (IOException) { /* a leftover temp file is harmless */ }
+        }
+    }
+
+    /// <summary>Deletes a comment (a lost claim's): <c>gh api -X DELETE repos/o/r/issues/comments/id</c>.</summary>
+    public static Task<Result> DeleteComment(string owner, string repo, long id) =>
+        Find() is { HasValue: true } gh
+            ? new ClaudeCli(gh.Value).Run(["api", "-X", "DELETE", $"repos/{owner}/{repo}/issues/comments/{id}"], null, Timeout).Bind(_ => Result.Success())
+            : Task.FromResult(Result.Failure(NoGh));
+
+    /// <summary>Assigns <paramref name="login"/> to the thread (the intake claim): POST .../assignees.</summary>
+    public static Task<Result> AssignSelf(IssueLink link, string login) => Assignees("POST", link, login);
+
+    /// <summary>Takes <paramref name="login"/> off the thread again (a lost intake claim): DELETE .../assignees.</summary>
+    public static Task<Result> UnassignSelf(IssueLink link, string login) => Assignees("DELETE", link, login);
+
+    static Task<Result> Assignees(string method, IssueLink link, string login) =>
+        Find() is { HasValue: true } gh
+            ? new ClaudeCli(gh.Value).Run(["api", "-X", method, $"repos/{link.Owner}/{link.Repo}/issues/{link.Number}/assignees", "-f", $"assignees[]={login}"], null, Timeout).Bind(_ => Result.Success())
+            : Task.FromResult(Result.Failure(NoGh));
+
     /// <summary>
     /// The merged pull requests whose head branch is <paramref name="branch"/> (Deskbar task f3a15645, the worktree sweep):
     /// <c>gh pr list --head &lt;branch&gt; --state merged --json number,headRefOid</c>, run in <paramref name="repoDir"/> so
