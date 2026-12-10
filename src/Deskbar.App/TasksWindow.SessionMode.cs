@@ -265,6 +265,8 @@ public partial class TasksWindow
             // Not IsChecked: the theme's tick would stand at the left (see the header). The row draws its own.
             var item = new MenuItem { Header = ModeItem(mode, ticked: mode == current) };
             AutomationProperties.SetName(item, SessionModes.Name(mode));
+            // The drawn tick says nothing to a screen reader, so the row of the mode in force says it is the current one.
+            if (mode == current) AutomationProperties.SetItemStatus(item, "Current");
             // Run once the menu has closed, so the redraw the switch causes is not held back by it (MustWait).
             if (mode != current)
                 item.Click += (_, _) => Dispatcher.BeginInvoke(() => Actions?.SwitchMode?.Invoke(task, session, mode),
@@ -275,12 +277,14 @@ public partial class TasksWindow
         return menu;
     }
 
+    // The name wears the panel's ink, not the theme's: the menu's fill is the panel's dark sheet whatever the Windows theme,
+    // and the theme's own ink is near black in light mode.
     // One mode in the menu: its picture, its name with what it lets Claude do under it, and at the right end the tick, shown
     // on the mode in force and only keeping its place on the others.
     static UIElement ModeItem(SessionMode mode, bool ticked)
     {
         var words = new StackPanel();
-        words.Children.Add(new TextBlock { Text = SessionModes.Name(mode), FontWeight = FontWeights.SemiBold });
+        words.Children.Add(new TextBlock { Text = SessionModes.Name(mode), FontWeight = FontWeights.SemiBold, Foreground = InboxLook.Ink });
         words.Children.Add(new TextBlock { Text = SessionModes.What(mode), FontSize = 11.5, Foreground = InboxLook.Ink3 });
         var picture = ModePath(ModeIcon(mode));
         picture.Margin = new Thickness(0, 0, 9, 0);
