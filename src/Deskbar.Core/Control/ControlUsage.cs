@@ -141,6 +141,10 @@ public static class ControlUsage
             new("task", "open <id>",
                 "open a task in a window of its own: the whole description, every comment, sessions and subtasks,\n"
                 + "      editable; a task already open in one brings that window forward, onto the desktop in front"),
+            // Task fdbc8832: the twin of the line menus' "Open in a new workspace" (TasksBoard.OpenInNewWorkspace in the app).
+            new("task", "open <id> --new-workspace",
+                "open a task's window in a new workspace right below the one in front, in its group (a group is made\n"
+                + "      for that one when it has none), and go there; the workspace goes when the window closes, unless renamed"),
             // Task 5016d533: the twin of the line menus' "Copy link" (TaskLink).
             new("task", "link <id>",
                 "a markdown link to the task for a pull request, an issue or a comment; clicked, it opens the task in\n"

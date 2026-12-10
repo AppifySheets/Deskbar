@@ -3713,6 +3713,12 @@ public partial class TasksWindow : Window
             if (Actions?.OpenWindow is { } openWindow)
                 menu.Items.Add(Item(OpenInWindowText, () => Dispatcher.BeginInvoke(() => openWindow(id), System.Windows.Threading.DispatcherPriority.Input))
                     .WithIcon(TaskMenuIcons.OpenInWindow));
+            // OPEN IN A NEW WORKSPACE (Deskbar task fdbc8832, TasksBoard.OpenInNewWorkspace): the page in a throwaway
+            // workspace below this one, right under its sibling Open in window. Run once this menu has closed, as Open in
+            // window is, so the page is not activated under the menu. On a task page's own menu too: there it takes that page.
+            if (Actions?.OpenInNewWorkspace is { } inNewWorkspace)
+                menu.Items.Add(Item(OpenInNewWorkspaceText, () => Dispatcher.BeginInvoke(() => inNewWorkspace(id), System.Windows.Threading.DispatcherPriority.Input))
+                    .WithIcon(TaskMenuIcons.NewWorkspace));
             // OPEN CLAUDE (task 7f61af2e; Petre: "make it possible to open claude without opening the task first"): the
             // double-click's go (Actions.Go: the task's workspace, then its session's window) without the single click
             // that picks the task and opens its thread first (Ruling 54). Only on a Claude task, which has a session to

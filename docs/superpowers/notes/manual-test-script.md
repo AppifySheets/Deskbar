@@ -1433,6 +1433,22 @@ TW13. (Task ee9bd3fc.) A task whose last three comments together are taller than
      it stays where you left it. Make the panel shorter: the thread shrinks with it. A subtask opened inside the thread
      scrolls with the parent's comments and has no scroll of its own. Same in a Matrix cell, against the cell's height.
 
+## A task in a new workspace
+
+(Task fdbc8832.) Stand on a tiled workspace with a few windows, in no group.
+
+NW1. Right-click a task's line in the panel: "Open in a new workspace" is right after "Open in window". Pick it: a
+     workspace named after the task appears right below yours, the two are now one group named after yours, in its
+     colour, and you are on the new one with the task's window in front. Your workspace still has every window, tiled as
+     before.
+NW2. Close the task's window: the new workspace goes, the group goes with it, and you are back on your workspace.
+NW3. Do it again from a workspace that is in a group: the new workspace joins that group, below yours; no new group.
+NW4. Open a task's window on your workspace first, then press the new-workspace icon in its page's header: that same
+     window moves to the new workspace, and its tile on your workspace closes up.
+NW5. Rename the new workspace, then close the task's window: the workspace and its group stay.
+NW6. The icon after "Open in window" on a wide List line and on an Inbox line's hover strip does the same, and so does
+     `deskbar.cmd task open <id> --new-workspace`.
+
 ## The narrow panel's titles
 
 (Task 65ab598d.) The tasks panel docked, a Claude task with a long title (two lines or more at 460 DIP) and one with a

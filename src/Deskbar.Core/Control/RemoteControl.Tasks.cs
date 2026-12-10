@@ -39,6 +39,7 @@ namespace Deskbar.Core.Control;
 //   task unrelate <id> <other-id>
 //   task go <id>
 //   task open <id>                    (task dca4ebeb: the task in a window of its own, the menus' "Open in window")
+//   task open <id> --new-workspace    (task fdbc8832: the same in a new throwaway workspace, "Open in a new workspace")
 //   task link <id>                    (task 5016d533: a markdown link that opens the task in Deskbar, "Copy link")
 //   task start <id> [--folder <path>] [--model <model>]
 //   task open-session <id> <session>
@@ -324,6 +325,10 @@ public sealed partial class RemoteControl
             // The task in a window of its own (task dca4ebeb), as "Open in window" on a line's menu does. The task is found
             // first, so an unknown id refuses before any window opens; the reply is the task.
             ["open", var id] => TaskChange(service, id, task => openTaskWindow is { } open ? open(task) : Result.Failure(TaskWindowUnavailable)),
+            // The same in a new throwaway workspace below the one in front (Deskbar task fdbc8832), as "Open in a new
+            // workspace" on a line's menu does.
+            ["open", var id, "--new-workspace"] => TaskInNewWorkspace(service, id),
+            ["open", "--new-workspace", var id] => TaskInNewWorkspace(service, id),
             // Task 5016d533: the line menus' "Copy link", as markdown for a pull request or an issue. The link is the web form
             // (TaskLink.Web), the one GitHub keeps; clicked, it opens the task in Deskbar through the deskbar: protocol.
             ["link", var id] => service.Board.Find(id).Match(t => Said(TaskLink.Markdown(t.Id)), ControlReply.Fail),
@@ -1067,6 +1072,10 @@ public sealed partial class RemoteControl
                 .Bind(folder => service.SetRepeat(task.Id, new TaskRepeat(set.Schedule,
                     set.Model.Or(() => task.Repeat.Map(r => r.Model)).GetValueOrDefault(TaskRepeat.DefaultModel), folder)))
             : service.ClearRepeat(task.Id);
+
+    // `task open <id> --new-workspace`, the flag on either side of the id (Deskbar task fdbc8832).
+    ControlReply TaskInNewWorkspace(TaskService service, string id) =>
+        TaskChange(service, id, task => openTaskInNewWorkspace is { } open ? open(task) : Result.Failure(TaskWindowUnavailable));
 
     /// <summary>Why `task open` refuses in a copy of Deskbar with no task windows (no openTaskWindow handed in).</summary>
     public const string TaskWindowUnavailable = "Task windows are not available in this copy of Deskbar";

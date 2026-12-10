@@ -29,6 +29,7 @@ internal static class TaskMenuIcons
 {
     internal const string Edit = "";           // pencil (the line's Edit)
     internal const string OpenInWindow = "";   // a window (the line's Open in window)
+    internal const string NewWorkspace = ""; // Segoe's TaskView, Windows' own picture for its desktops (the line's Open in a new workspace, task fdbc8832)
     internal const string AddSubtask = "";     // plus (the line's Add subtask)
     internal const string AssignTo = "";       // a person (the line's Assign to)
     internal const string RelatedTo = "";      // a chain link (the line's Related to)

@@ -104,6 +104,10 @@ internal static class InboxMarks
         ["flag"] = [S("M3.5 14V2.5"), S("M3.5 3h8.2L9.9 5.75l1.8 2.75H3.5")],
         ["bolt"] = [S("M9 1.8L3.5 9h4l-.5 5.2L12.5 7h-4z")],
         ["open"] = [S("M9.5 2.5h4v4"), S("M13.5 2.5l-6 6"), S("M11.5 9.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3")],
+        // Open in a new workspace (Deskbar task fdbc8832): a desktop in front of another, as Windows' Task View draws its
+        // desktops, with a plus on the front one, so it reads as "one more desktop" and not as "open" beside it.
+        ["newWorkspace"] = [S("M4.75 4.25V3a1.25 1.25 0 0 1 1.25-1.25h7A1.25 1.25 0 0 1 14.25 3v5.5a1.25 1.25 0 0 1-1.25 1.25H12"),
+            Box(1.75, 4.25, 10.25, 9.5, 1.5), S("M6.9 6.9v4.2M4.8 9h4.2")],
         ["terminal"] = [Box(1.75, 2.75, 12.5, 10.5, 2), S("M4.5 6.2l2 1.8-2 1.8M8.5 10h3")],
         ["play"] = [S("M5 3.2v9.6L12.8 8z")],
         // The Stop button (task e58a63c4): a media player's stop, a square the size of play's triangle, beside it in meaning.

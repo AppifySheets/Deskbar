@@ -2341,6 +2341,9 @@ public partial class App : Application
             // `task open <id>` (task dca4ebeb), the twin of the line menus' "Open in window" (TasksBoard.OpenWindow). Read
             // when the command arrives: the board is built later, with quick find, and is missing in compatibility mode.
             openTaskWindow: task => tasksBoard?.OpenWindow(task.Id) ?? Result.Failure(RemoteControl.TaskWindowUnavailable),
+            // `task open <id> --new-workspace` (Deskbar task fdbc8832), the twin of the line menus' "Open in a new workspace"
+            // (TasksBoard.OpenInNewWorkspace), read at the command for the same reason.
+            openTaskInNewWorkspace: task => tasksBoard?.OpenInNewWorkspace(task.Id) ?? Result.Failure(RemoteControl.TaskWindowUnavailable),
             // `goal ...` and `task goal`, the planner's pipe twins (RemoteControl.Goals.cs).
             goals: goals,
             // `task go|start|open-session` (Task 9), the twins of a line's double-click, "Start Claude on this" and the
@@ -3285,6 +3288,8 @@ public partial class App : Application
                 // A line menu's "Open in window" (task dca4ebeb): the task in a window of its own (TasksBoard.OpenWindow).
                 // Read through the field: the board is built later, with quick find.
                 OpenTaskWindow = id => tasksBoard?.OpenWindow(id),
+                // A line menu's "Open in a new workspace" (Deskbar task fdbc8832, TasksBoard.OpenInNewWorkspace), read the same way.
+                OpenTaskInNewWorkspace = id => tasksBoard?.OpenInNewWorkspace(id),
                 // A subtask line menu's "Open parent" (task 54b39c4c): the parent shown in the tasks panel, past any
                 // filter that would hide it (TasksBoard.OpenParent). Read through the field, as above.
                 OpenParentTask = id => tasksBoard?.OpenParent(id),
@@ -3911,6 +3916,11 @@ public partial class App : Application
                     ?? Result.Failure<IObservable<string>>(ClaudeActionsNotReady),
                 DescribeRun = (id, run) => claudeActions?.DescribeRun(id, run)
                     ?? $"Run in {Core.Tasks.CommandRun.NameOf(run.Shell)}, in a new terminal",
+                // "Open in a new workspace" on a task (Deskbar task fdbc8832): the throwaway workspace below the one in front,
+                // grouped with it (WorkspaceManager.NewThrowawayBesideCurrent); the board then brings the task's page in.
+                NewThrowawayWorkspace = title => manager is { } m
+                    ? m.NewThrowawayBesideCurrent(title).Map(w => w.Id)
+                    : Result.Failure<Guid>("Workspaces are not available in this mode."),
                 OpenInOwnWorkspace = (name, companion, uri) => manager is { } m
                     ? m.OpenLinkInNewWorkspace(new LinkWorkspaceOpen(name, companion, uri, DefaultBrowser.Exe(), ProgramStarter.Start,
                         IsBrowserAppWindow,

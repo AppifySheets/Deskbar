@@ -1515,7 +1515,7 @@ public class RemoteControlTaskTests
              "comment <id> <markdown>|-", "delete <id>", "flag <id> important|urgent on|off", "order <id> top|end|<n>",
              // Task 9: going to a task, starting Claude on it and opening one of its sessions.
              // Task dca4ebeb: `open` is the menus' "Open in window", between go and start.
-             "go <id>", "open <id>",
+             "go <id>", "open <id>", "open <id> --new-workspace",
              // Task 5016d533: "Copy link"'s twin.
              "link <id>", "start <id> [--folder <path>] [--model <model>]", "start <id> --anyway [--folder <path>]", "hold <id>", "hold <id> --until-limits", "open-session <id> <session>",
              // Task 3cd6deba: the session line's Compact and Clear, and the manager page's.
@@ -2009,6 +2009,28 @@ public class RemoteControlTaskTests
         Assert.Single(opened);
 
         var without = Run(manager, "task", "open", id.ToString());
+        Assert.Equal(ControlReply.Failed, without.ExitCode);
+        Assert.Contains(RemoteControl.TaskWindowUnavailable, without.Output);
+    }
+
+    // Task fdbc8832: `task open <id> --new-workspace` hands the task to the app's "Open in a new workspace", not to the
+    // plain open, and refuses in a copy with no task windows.
+    [Fact]
+    public void Task_open_new_workspace_hands_the_task_to_the_new_workspace_open()
+    {
+        var manager = Started();
+        var id = tasks.AddNote("A long brief", Maybe<Guid>.None).Value.Id;
+        var plain = new List<Guid>();
+        var inNew = new List<Guid>();
+        var control = new RemoteControl(manager, tasks: tasks,
+            openTaskWindow: task => Result.Success().Tap(() => plain.Add(task.Id)),
+            openTaskInNewWorkspace: task => Result.Success().Tap(() => inNew.Add(task.Id)));
+
+        Ok(control.Execute(["task", "open", id.ToString()[..6], "--new-workspace"]));
+        Assert.Equal([id], inNew);
+        Assert.Empty(plain);
+
+        var without = Run(manager, "task", "open", id.ToString(), "--new-workspace");
         Assert.Equal(ControlReply.Failed, without.ExitCode);
         Assert.Contains(RemoteControl.TaskWindowUnavailable, without.Output);
     }

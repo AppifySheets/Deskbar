@@ -5198,9 +5198,11 @@ public partial class TasksBoardTests
 
         var menu = t.Window.OpenMenuFor(id, atPointer: true);
         var items = menu.Items.OfType<MenuItem>().ToList();
-        // "Open in window" (task dca4ebeb) comes first after Edit, then Open Claude, and no "Start Claude on this".
-        Assert.Equal(["Edit", "Open in window", "Open Claude", "Add subtask…"], items.Take(4).Select(i => ((TextBlock)i.Header).Text));
-        items[2].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        // "Open in window" (task dca4ebeb) comes first after Edit, then "Open in a new workspace" (task fdbc8832), then Open
+        // Claude, and no "Start Claude on this".
+        Assert.Equal(["Edit", "Open in window", TasksWindow.OpenInNewWorkspaceText, "Open Claude", "Add subtask…"],
+            items.Take(5).Select(i => ((TextBlock)i.Header).Text));
+        items[3].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         menu.IsOpen = false;
         // Run once the menu has closed (an Input-priority dispatch): a lower priority runs after it.
         t.Window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
@@ -5282,9 +5284,10 @@ public partial class TasksBoardTests
 
         var menu = t.Window.OpenMenuFor(id);
         var items = menu.Items.OfType<MenuItem>().ToList();
-        // "Open in window" (task dca4ebeb) sits between them, right after Edit.
-        Assert.Equal(["Edit", "Open in window", "Start Claude on this"], items.Take(3).Select(i => ((TextBlock)i.Header).Text));
-        items[2].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        // "Open in window" (task dca4ebeb) and "Open in a new workspace" (task fdbc8832) sit between them, right after Edit.
+        Assert.Equal(["Edit", "Open in window", TasksWindow.OpenInNewWorkspaceText, "Start Claude on this"],
+            items.Take(4).Select(i => ((TextBlock)i.Header).Text));
+        items[3].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         menu.IsOpen = false;
         // Run once the menu has closed (an Input-priority dispatch): a lower priority runs after it.
         t.Window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
@@ -5691,10 +5694,11 @@ public partial class TasksBoardTests
         var moreLeft = more.TranslatePoint(new Point(0, 0), strip).X;
         var moreRight = more.TranslatePoint(new Point(more.ActualWidth, 0), line).X;
         Console.WriteLine($"MEASURED {width}: {shown} of 7 shown in {strip.ActualWidth:0.##} DIP, More at {moreLeft:0.##}, ends at {moreRight:0.##} of {line.ActualWidth:0.##}");
-        // Measured: 7 at 800, 6 at 460, 1 at 360 (this line has a comment count, which takes a little of the room).
+        // Measured: 7 at 800, 6 at 460, 1 at 360 (this line has a comment count, which takes a little of the room). Since
+        // the eighth slot, Open in a new workspace (task fdbc8832), the 800 DIP line gives up Delete, the last; it stays in "⋯".
         Assert.True(shown >= (width >= WideWithCost ? 7 : width >= TasksPanelLayout.DefaultWidth ? 5 : 1), $"{width}: only {shown} shown");
         Assert.Equal(shown * 22, moreLeft, 0.5);
-        // A full line shows all seven, and "⋯" right after Delete.
+        // A full line shows seven of the eight, and "⋯" right after the seventh.
         if (width >= WideWithCost) Assert.Equal(7, shown);
         Assert.True(moreRight <= line.ActualWidth + 0.5, $"\"⋯\" ends at {moreRight:0.##}, past the line's {line.ActualWidth:0.##}");
         // Edit is first, after Reevaluate on a slim line of this Claude task (task 3dd07539: a slim strip leads with it); a
@@ -6873,7 +6877,7 @@ public partial class TasksBoardTests
         t.Controller.Show();
 
         var menu = t.Window.OpenMenuFor(id);
-        Assert.Equal(["Edit", "Open in window", "Start Claude on this", "Add subtask…"], MenuWords(menu).Take(4));
+        Assert.Equal(["Edit", "Open in window", TasksWindow.OpenInNewWorkspaceText, "Start Claude on this", "Add subtask…"], MenuWords(menu).Take(5));
         menu.IsOpen = false;
     });
 
