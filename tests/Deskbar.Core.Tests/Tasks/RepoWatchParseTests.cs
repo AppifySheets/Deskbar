@@ -141,4 +141,46 @@ public sealed class RepoWatchParseTests
         Assert.Contains("p13: pullRequest(number: 13)", query);
         Assert.Contains("repository(owner: \"AppifySheets\", name: \"Deskbar\")", query);
     }
+
+    // Deskbar task e741a4e0: the head commit and its check rollup, folded into HeadChecks.
+    [Theory]
+    [InlineData("{\"state\":\"SUCCESS\"}", HeadChecks.Success)]
+    [InlineData("{\"state\":\"FAILURE\"}", HeadChecks.Failure)]
+    [InlineData("{\"state\":\"ERROR\"}", HeadChecks.Failure)]
+    [InlineData("{\"state\":\"PENDING\"}", HeadChecks.Pending)]
+    [InlineData("{\"state\":\"EXPECTED\"}", HeadChecks.Pending)]
+    [InlineData("{\"state\":\"SOMETHING_NEW\"}", HeadChecks.Pending)]
+    [InlineData("null", HeadChecks.None)]
+    public void ParsesTheHeadCommitsChecks(string rollup, HeadChecks expected)
+    {
+        var json = """
+            {"data":{"repository":{"p12":{"state":"OPEN","mergeable":"MERGEABLE","baseRefName":"main",
+            "baseRef":{"target":{"oid":"abc"}},"mergeCommit":null,
+            "commits":{"nodes":[{"commit":{"oid":"head1","statusCheckRollup":ROLLUP}}]}}}}}
+            """.Replace("ROLLUP", rollup);
+
+        var facts = RepoWatch.ParseRepository([Pr12], json).Value.Single();
+
+        Assert.Equal("head1", facts.HeadCommit);
+        Assert.Equal(expected, facts.Checks);
+    }
+
+    // An answer without the commits field (the shape before task e741a4e0) still parses: no head, no checks.
+    [Fact]
+    public void ParsesAnAnswerWithoutCommits()
+    {
+        const string json = """
+            {"data":{"repository":{"p12":{"state":"OPEN","mergeable":"MERGEABLE","baseRefName":"main",
+            "baseRef":{"target":{"oid":"abc"}},"mergeCommit":null}}}}
+            """;
+
+        var facts = RepoWatch.ParseRepository([Pr12], json).Value.Single();
+
+        Assert.Equal("", facts.HeadCommit);
+        Assert.Equal(HeadChecks.None, facts.Checks);
+    }
+
+    [Fact]
+    public void QueryAsksForTheHeadCommitsChecks() =>
+        Assert.Contains("commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }", RepoWatch.Query([Pr12]));
 }

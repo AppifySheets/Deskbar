@@ -26,8 +26,9 @@ This file holds the full text moved out of [CLAUDE.md](../../CLAUDE.md) on 2026-
 
   **Deskbar does the watching when it can** (Deskbar task c8e6967d, spec
   `docs/superpowers/specs/2026-11-27-repo-watcher-design.md`): once a minute it asks GitHub about every
-  pull request a task has in flight, and nudges the session when GitHub cannot land the pull
-  request, it merges, or the runs on its merge commit finish. A rebase nudge still waiting for
+  pull request a task has in flight, and nudges the session when the checks on its head commit
+  finish (task e741a4e0, once per head, from the same GraphQL request: no REST call), when GitHub
+  cannot land the pull request, when it merges, and when the runs on its merge commit finish. A rebase nudge still waiting for
   delivery is dropped once the watch sees the pull request merged, closed or mergeable again.
   When the session's prompt line says Deskbar watches its pull request, do not run the loop
   below: rebase and push when the nudge comes, after checking the state as above.

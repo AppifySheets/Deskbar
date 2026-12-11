@@ -483,7 +483,7 @@ public static class SessionBriefing
         + "- review comments not answered yet: address them and push\n"
         // Review finding: a resumed session's prompt also gets WatchedHint ("do not run your own watch loop") when Deskbar
         // polls the pull request, so this bullet defers to it, in the words of the briefing's own rule.
-        + "- checks still running: watch them to the end, unless your prompt line says Deskbar watches your pull request\n"
+        + "- checks still running: watch them to the end, unless your prompt line says Deskbar watches your pull request (it then nudges you when they finish)\n"
         + "- something in it no longer belongs (work the task dropped, a change another pull request already made): take it out, or say so in your question\n"
         + $"- up to date, green and waiting only on the user's merge: make sure your question asks for exactly that, with the pull request as a link ({Shim} task ask - --session <your session id>)\n"
         + "- closed without being merged: find out why (its comments, a pull request that replaced it) and carry on from there\n"
@@ -752,7 +752,7 @@ public static class SessionBriefing
     // to watch their pull requests (personalized-health's and Deskbar's own did) otherwise reads as the rule that wins,
     // since the briefing says the repository's CLAUDE.md wins where it says otherwise.
     const string WatchedHint =
-        " Deskbar watches your pull request and nudges you when GitHub cannot rebase and merge it or its merge's runs finish: do not run your own watch loop, even where the repository's CLAUDE.md asks for one, and stop one that runs.";
+        " Deskbar watches your pull request and nudges you when its checks finish, when GitHub cannot rebase and merge it and when its merge's runs finish: do not run your own watch loop (no gh pr checks --watch, no gh run watch), even where the repository's CLAUDE.md asks for one, and stop one that runs.";
 
     // DESKBAR WATCHES IT FROM THE MOMENT IT OPENS (Deskbar task 17239085, 2026-12-04). Petre, shown a session's "The watch
     // on PR 707 timed out after 30 minutes with no change": "watch is done by deskbar, right? if so, don't time out".
@@ -787,7 +787,7 @@ public static class SessionBriefing
         string.Join(" ", new[]
         {
             pullRequests.Count > 0
-                ? $"Deskbar now watches {string.Join(", ", pullRequests.Select(p => p.Label))} for you (it asks GitHub every minute) and nudges you when GitHub cannot rebase and merge it or its merge's runs finish. Do not start a watch loop or Monitor of your own for it, even where the repository's CLAUDE.md asks for one, and end your turn once the rest of your work is done. Colleagues' comments on it wake you too: answer them with `gh pr comment`, starting with the line `{TaskIssues.AuthorMarker}`. "
+                ? $"Deskbar now watches {string.Join(", ", pullRequests.Select(p => p.Label))} for you (it asks GitHub every minute) and nudges you when its checks finish, when GitHub cannot rebase and merge it and when its merge's runs finish. Do not start a watch loop or Monitor of your own for it (no gh pr checks --watch, no gh run watch), even where the repository's CLAUDE.md asks for one, and end your turn once the rest of your work is done. Colleagues' comments on it wake you too: answer them with `gh pr comment`, starting with the line `{TaskIssues.AuthorMarker}`. "
                   + "If the merge is not the user's to make (someone else merges pull requests here), do not ask them for it: say what it waits on in your status line and end your turn; Deskbar shows the task as waiting for merge and wakes you when it merges."
                 : "",
             issues.Count > 0
