@@ -74,6 +74,40 @@ public class BreakOutTests
         Assert.Equal(made.Value.DesktopId, desktops.Switches.Last());
     }
 
+    // Deskbar task 421eec24: a pinned row is drawn at the top but stored where it was, so a plain row stored right after
+    // it was drawn near the bottom of the bar, among the rows a full docked bar clips. The break-out keeps that stored
+    // place (no row before it changes colour) and is pinned too, so it is drawn in the pinned block right below.
+    [Fact]
+    public void A_break_out_from_a_pinned_workspace_is_pinned_too_and_drawn_right_below_it()
+    {
+        var manager = Started(
+            s => s with { Workspaces = [other, work with { Pinned = true }] },
+            (code, Here, OnLeft), (edge, Here, OnRight));
+
+        var made = manager.BreakOutWindow(code.Handle);
+
+        Assert.True(made.IsSuccess, made.IsFailure ? made.Error : "");
+        Assert.Equal(["Other", "Work", "TaskSpaces"], manager.State.Workspaces.Select(w => w.Name));
+        var stored = manager.State.Workspaces.Single(w => w.Id == made.Value.Id);
+        Assert.True(stored.Pinned);
+        Assert.True(stored.BrokenOut);
+        Assert.Null(manager.State.GroupOf(made.Value.Id));
+        Assert.Equal(1, manager.RowOf(work.Id).GetValueOrDefault());
+        Assert.Equal(2, manager.RowOf(made.Value.Id).GetValueOrDefault());
+        Assert.Equal(3, manager.RowOf(other.Id).GetValueOrDefault());
+    }
+
+    [Fact]
+    public void A_break_out_from_a_plain_workspace_is_not_pinned()
+    {
+        var manager = Started((code, Here, OnLeft), (edge, Here, OnRight));
+
+        var made = manager.BreakOutWindow(code.Handle);
+
+        Assert.True(made.IsSuccess, made.IsFailure ? made.Error : "");
+        Assert.False(manager.State.Workspaces.Single(w => w.Id == made.Value.Id).Pinned);
+    }
+
     [Fact]
     public void A_screen_breaks_out_alone_and_the_other_screens_windows_stay()
     {

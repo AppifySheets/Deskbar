@@ -67,7 +67,7 @@ public sealed partial class WorkspaceManager
             : Result.Success(front.HasValue ? front.Value.GroupId : null);
         if (group.IsFailure) return Result.Failure<Workspace>(group.Error);
         // Step 2, read after step 1, which may have persisted a new state.
-        var (index, _) = BesideCurrent();
+        var (index, _, _) = BesideCurrent();
         trace?.Invoke($"task workspace: '{name}' below '{front.Map(w => w.Name).GetValueOrDefault("an unnamed desktop")}'" +
                       (madeGroup ? ", grouping it" : ""));
         var made = InsertWorkspace(name, index, group.Value)

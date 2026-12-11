@@ -53,7 +53,7 @@ public sealed partial class WorkspaceManager
     {
         // Placed and named as a break-out's workspace is (WorkspaceManager.BreakOut.cs): right below the one in front, in
         // its group, and the task's title cut and made free. A blank title gives "Link".
-        var (index, group) = BesideCurrent();
+        var (index, group, _) = BesideCurrent();
         var name = BreakOutName.For(open.Name, "Link", State.Workspaces.Select(w => w.Name));
         trace?.Invoke($"link workspace: '{name}' for {open.Link.Host}, companion {open.Companion.Map(c => $"0x{c.Value:X}").GetValueOrDefault("none")}");
         return InsertWorkspace(name, index, group).Bind(workspace =>
