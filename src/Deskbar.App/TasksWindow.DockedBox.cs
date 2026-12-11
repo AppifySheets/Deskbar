@@ -76,6 +76,10 @@ public partial class TasksWindow
         // What Claude is doing now (task e89c5fa8): its to-do list and the working line, just above the box, for a page that
         // follows a session (TasksWindow.Transcript.cs ProgressFor). Collapsed while no turn is under way.
         if (ProgressFor(row.Id) is { } progress) area.Children.Add(progress);
+        // His comments Claude has not read yet, under the working line and above the box (Deskbar task a34f181d,
+        // TasksWindow.Transcript.cs UNREAD COMMENTS WAIT UNDER THE WORKING LINE): ChatStreamFor took them out of the stream
+        // when it drew the page, and they go back into it once Claude has them.
+        if (UnreadDockFor(row.Id) is { } unread) area.Children.Add(unread);
         TextBox? text = null;
         if (dockedBox is { } box && dockedBoxFor == row.Id)
         {
