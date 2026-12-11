@@ -92,6 +92,14 @@ public sealed partial class RemoteControl
             .Match(found => KeptWarm(found.hook, found.request.From)
                 ? Quiet
                 : HostedHook(found.hook.SessionId, Folder(found.request.From) ?? Folder(found.hook.Folder), rest)
+                    // A hosted session's Stop, the user's prompt, its end or a resume settle the question this PC holds for
+                    // it (plan 2026-12-11-hosted-permission-cards): the hook goes on to the client, so Heard's own settle
+                    // never runs here, and the client's copy follows the relay's next set.
+                    .Map(reply =>
+                    {
+                        QuestionsSettledBy(found.hook);
+                        return reply;
+                    })
                     .GetValueOrDefault(() => Heard(found.request, found.hook)), ControlReply.Fail);
 
     // The answer for a hosted session's hook (TaskSessionCommands.Hosted); none for every other session's.
@@ -397,10 +405,11 @@ public sealed partial class RemoteControl
         && manager.State is { ClaudePermissionsInEffect: true, TasksInbox: true }
         && hook is { Headless: false }
         && hook.DialogQuestionOnPage.HasValue
-        // A session on the paired server (remote sessions step 4, review V12) has no card here: its permission hook
-        // registers on the server, which does not relay cards yet, so the question says "answer in the terminal" from the
-        // start rather than pointing at a card that never comes.
-        && !RunsElsewhere(hook.SessionId);
+        // A session on the paired server (remote sessions step 4, review V12) has a card here only when that server
+        // relays its questions (plan 2026-12-11-hosted-permission-cards: connected, listing the feature, its own permission
+        // setting on); otherwise the question says "answer in the terminal" from the start rather than pointing at a card
+        // that never comes.
+        && (!RunsElsewhere(hook.SessionId) || (taskSessions?.CardsRelayed(hook.SessionId) ?? false));
 
     // Whether a session runs on the paired server and reaches this PC only through its calls (TaskService.HostOf).
     bool RunsElsewhere(string sessionId) => tasks?.HostOf(sessionId).HasValue ?? false;

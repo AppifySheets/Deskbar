@@ -45,7 +45,9 @@ public sealed class PermissionKeeper : IDisposable
         IScheduler scheduler, Func<DateTimeOffset> now)
     {
         this.desk = desk;
-        subscriptions.Add(shown.DistinctUntilChanged().ObserveOn(scheduler).Where(on => !on).Subscribe(_ => desk.ReleaseAll()));
+        // Not the questions this PC relays to the paired client: the client draws them, by its own setting and look (hosted
+        // cards plan, R3). The server's relay releases those when this PC's permission setting goes off.
+        subscriptions.Add(shown.DistinctUntilChanged().ObserveOn(scheduler).Where(on => !on).Subscribe(_ => desk.ReleaseAllButRelayed()));
         // Blocked AND running (task 9c9dcdb0): Claude Code goes on listing a background session whose process ended, with no
         // pid and its last state, "blocked" included (ClaudeAgent.HasProcess). Such a row asks nobody anything. The hook
         // script it started can outlive it (nothing ends a child process when its parent dies on Windows) and keep

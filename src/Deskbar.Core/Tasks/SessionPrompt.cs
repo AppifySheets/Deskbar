@@ -57,7 +57,8 @@ public static class SessionPrompt
     // The two notification texts that are about one tool call, so the PermissionRequest that opened the dialog names it.
     // Matched by their start: the SDK path appends " to use <tool>".
     const string PermissionText = "Claude needs your permission";
-    const string PlanText = "Claude Code needs your approval for the plan";
+    /// <summary>Claude Code's own words for a plan's Notification (also the message R7 of the hosted cards plan places a plan with).</summary>
+    public const string PlanText = "Claude Code needs your approval for the plan";
 
     /// <summary>Whether a notification_type means a dialog is waiting on the user.</summary>
     public static bool IsQuestion(string type) => QuestionTypes.Contains(type, StringComparer.Ordinal);

@@ -277,6 +277,8 @@ With the same box ticked, a session that worked in plan mode puts its plan on th
 
 A comment written in the page's comment box while the plan waits is posted as a comment. It does not answer the plan; only the card's buttons do.
 
+A session that runs on the other PC for one of this PC's tasks (see [Manage](manage.md), the remote preview) gets the same cards here. The other PC keeps the question and its one-time code, and only your choice crosses the link; the other PC then answers the session. For that, the other PC needs this box ticked too, and both PCs need this version. The cards have no **Answer in the terminal**, since that terminal is on the other PC. A question the session asks while this PC sleeps waits there, and its card shows once this PC is back. A click while the link is down says so and the card stays. Without the box ticked on the other PC, its questions stay in its own terminal, and the task's question says "Answer in the session".
+
 Some of Claude Code's prompts cannot be answered from Deskbar, because no hook can see them: "Session paused" (pick a fallback model or use credits), a sandboxed command asking for network access, Claude asking to use your browser or computer, and anything Claude Code asks before a session starts, such as trusting a folder or approving a project's MCP servers. For those the task says "Answer in the session" and the terminal is the place.
 
 ### The session's permission mode

@@ -222,30 +222,37 @@ public static class HostedCallFallback
         return LinkJson.Write(cut).Length <= SendLimit ? cut : Maybe<ProxyCall>.None;
     }
 
-    static string CutJson(string json)
+    static string CutJson(string json) => CutJson(json, CutStringsTo);
+
+    /// <summary>
+    /// A hook's JSON with every string longer than <paramref name="to"/> cut to that with <see cref="CutMarker"/>; JSON that
+    /// does not parse is cut whole. Also used for a relayed permission question (HostedQuestionSet), whose card then shows
+    /// the marker where the text stops.
+    /// </summary>
+    public static string CutJson(string json, int to)
     {
         try
         {
-            return JsonNode.Parse(json) is { } node ? Cut(node).ToJsonString() : json;
+            return JsonNode.Parse(json) is { } node ? Cut(node, to).ToJsonString() : json;
         }
         catch (JsonException)
         {
-            return json.Length > CutStringsTo ? json[..CutStringsTo] : json;
+            return json.Length > to ? json[..to] : json;
         }
     }
 
-    static JsonNode Cut(JsonNode node)
+    static JsonNode Cut(JsonNode node, int to)
     {
         switch (node)
         {
             case JsonObject o:
-                o.Select(p => p.Key).ToList().ForEach(k => o[k] = o[k] is { } v ? Cut(v.DeepClone()) : null);
+                o.Select(p => p.Key).ToList().ForEach(k => o[k] = o[k] is { } v ? Cut(v.DeepClone(), to) : null);
                 return o;
             case JsonArray a:
-                Enumerable.Range(0, a.Count).ToList().ForEach(i => a[i] = a[i] is { } v ? Cut(v.DeepClone()) : null);
+                Enumerable.Range(0, a.Count).ToList().ForEach(i => a[i] = a[i] is { } v ? Cut(v.DeepClone(), to) : null);
                 return a;
-            case JsonValue v when v.TryGetValue<string>(out var s) && s.Length > CutStringsTo:
-                return JsonValue.Create(s[..CutStringsTo] + CutMarker);
+            case JsonValue v when v.TryGetValue<string>(out var s) && s.Length > to:
+                return JsonValue.Create(s[..to] + CutMarker);
             default:
                 return node;
         }

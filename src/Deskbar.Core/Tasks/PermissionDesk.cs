@@ -137,9 +137,17 @@ public sealed class PermissionDesk(string folder, Func<DateTimeOffset> now)
     /// only with its session's next event, a newer question or its expiry.
     /// <c>Manager</c>: the question is the manager session's (task 1e8c8b98). The manager has no task, so its card goes on
     /// the manager's page instead of a task's (OfManager); its answers are a task's answers, auto mode included (task 01e576f8).
+    /// <c>RelayId</c> and <c>Host</c>: a hosted session's question (plan docs/superpowers/plans/2026-12-11-hosted-permission-
+    /// cards.md, the HOSTED QUESTIONS section below). On the server that runs the session, RelayId alone: the question is
+    /// registered here with its slot and code as usual, and relayed to the paired client under that id. On the client, both:
+    /// a COPY of the server's question with that id, held by the server whose link id is Host, with no slot or code here.
     /// </summary>
     public sealed record Pending(string Slot, PermissionRequest Request, DateTimeOffset Arrived, DateTimeOffset Until,
-        bool Listed = true, TranscriptMark? Mark = null, bool Manager = false);
+        bool Listed = true, TranscriptMark? Mark = null, bool Manager = false, Guid? RelayId = null, Guid? Host = null)
+    {
+        /// <summary>A client's copy of a question the paired server holds (no slot, no code here).</summary>
+        public bool IsCopy => Host.HasValue;
+    }
 
     readonly List<(Pending Pending, string Code)> held = [];
 
@@ -173,7 +181,7 @@ public sealed class PermissionDesk(string folder, Func<DateTimeOffset> now)
     /// and <paramref name="mark"/> say how the question is watched (Pending).
     /// </summary>
     public Result<string> Register(string slot, PermissionRequest request, bool listed = true, TranscriptMark? mark = null,
-        bool manager = false) =>
+        bool manager = false, Guid? relayId = null) =>
         Result.SuccessIf(SlotName.IsMatch(slot ?? ""), $"\"{slot}\" is not a permission slot")
             .Ensure(() => held.All(h => h.Pending.Slot != slot), $"The slot {slot} is already registered")
             .Bind(() => Result.Try(() => Directory.Exists(SlotPath(slot!)) && !Directory.EnumerateFileSystemEntries(SlotPath(slot!)).Any(),
@@ -181,13 +189,13 @@ public sealed class PermissionDesk(string folder, Func<DateTimeOffset> now)
             .Ensure(usable => usable, $"The slot {slot} is not a fresh, empty folder of the permission box")
             .Map(_ =>
             {
-                Drop(h => h.Request.SessionId == request.SessionId);
+                Drop(h => !h.IsCopy && h.Request.SessionId == request.SessionId);
                 var code = RandomNumberGenerator.GetHexString(32, lowercase: true);
                 var at = now();
                 // A day when the list or a transcript can say the question was answered elsewhere, an hour for a dialog
                 // when nothing can (UnwatchedHeldFor, task 9c9dcdb0).
                 var shortened = !listed && mark is null && request.IsDialog;
-                held.Add((new Pending(slot!, request, at, at + (shortened ? UnwatchedHeldFor : HeldFor), listed, listed ? null : mark, manager), code));
+                held.Add((new Pending(slot!, request, at, at + (shortened ? UnwatchedHeldFor : HeldFor), listed, listed ? null : mark, manager, relayId), code));
                 Changed?.Invoke();
                 return code;
             });
@@ -200,8 +208,8 @@ public sealed class PermissionDesk(string folder, Func<DateTimeOffset> now)
     public Result Answer(string slot, PermissionDecision decision) =>
         // A dialog's slot takes its answers (AnswerDialog, AnswerPlan) or Pass; Allow and Deny are not answers to a dialog,
         // and its script would print nothing for them anyway (PermissionAnswer.LineFor).
-        held.Any(h => h.Pending.Slot == slot && h.Pending.Request.IsDialog) && decision != PermissionDecision.Pass
-            ? Result.Failure("This question takes its answers, not Allow or Deny.")
+        held.FirstOrDefault(h => h.Pending.Slot == slot).Pending is { } found && DecisionFits(found.Request, decision) is { IsFailure: true } refused
+            ? refused
             // The manager may be switched to auto mode like any session (task 01e576f8 lifted task 1e8c8b98's refusal: the
             // manager starts in auto mode now, so the switch only brings a manager resumed in manual mode back to it).
             : Handed(slot, (path, code) => Write(path, AnswerFile, $"{code} {PermissionAnswer.WordOf(decision)}\n"));
@@ -220,9 +228,7 @@ public sealed class PermissionDesk(string folder, Func<DateTimeOffset> now)
     /// code; what it prints can only be what Deskbar holds.
     /// </summary>
     public Result AnswerDialog(string slot, IReadOnlyDictionary<string, string> answers) =>
-        HandedLine(slot, request => DialogAsk.Of(request)
-            .ToResult("This question is not a dialog Deskbar can answer. Answer it in the terminal.")
-            .Bind(dialog => dialog.AnswerLine(answers)));
+        HandedLine(slot, request => DialogLine(request, answers));
 
     /// <summary>
     /// The user's click on a plan card (task 8dbbaa0b, PlanAsk): approve, approve and accept edits, or keep planning with
@@ -231,9 +237,7 @@ public sealed class PermissionDesk(string folder, Func<DateTimeOffset> now)
     /// keep planning without a note; refused like <see cref="Answer"/> for a plan no longer on show.
     /// </summary>
     public Result AnswerPlan(string slot, PlanDecision decision, string note = "") =>
-        HandedLine(slot, request => PlanAsk.Of(request)
-            .ToResult("This question is not a plan Deskbar can answer. Answer it in the terminal.")
-            .Bind(plan => plan.AnswerLine(decision, note)));
+        HandedLine(slot, request => PlanLine(request, decision, note));
 
     /// <summary>
     /// The user's click on a "Yes, and ..." built from one of Claude Code's permission_suggestions (task bd55bd54,
@@ -243,16 +247,7 @@ public sealed class PermissionDesk(string folder, Func<DateTimeOffset> now)
     /// refused like <see cref="Answer"/> for a question no longer on show.
     /// </summary>
     public Result AnswerSuggestion(string slot, int index) =>
-        HandedLine(slot, request =>
-                request.IsDialog
-                    ? Result.Failure<string>("This question takes its answers, not Allow or Deny.")
-                    : index >= 0 && index < request.Suggestions.Count
-                        // Re-serialising the entry can throw on text JSON allows but .NET will not write (a lone
-                        // surrogate escape, say), which must not reach the click handler as an exception.
-                        ? Result.Try(() => PermissionAnswer.SuggestionLine(request.Suggestions[index]),
-                            _ => "This choice could not be handed to Claude Code. Answer it in the terminal.")
-                        : Result.Failure<string>("This choice is not one Claude Code offered. Answer it in the terminal."),
-            PermissionAnswer.FetchWord);
+        HandedLine(slot, request => SuggestionLine(request, index), PermissionAnswer.FetchWord);
 
     // An answer with a line built from data (a dialog's, or a picked suggestion's): the line `lineOf` makes for the slot's
     // request is kept for the script's fetch, then `word` goes into the slot and the question off the desk. A refused line
@@ -261,10 +256,11 @@ public sealed class PermissionDesk(string folder, Func<DateTimeOffset> now)
     {
         var found = held.FirstOrDefault(h => h.Pending.Slot == slot).Pending;
         if (found is null) return Result.Failure(Ended);
+        if (found.IsCopy) return Result.Failure(AnsweredOnServer);
         return lineOf(found.Request)
             .Bind(line => Handed(slot, (path, code) =>
             {
-                handedLines[slot] = (code, line, now() + FetchWindow);
+                handedLines[slot] = (code, line, now() + FetchWindow, found.RelayId.HasValue);
                 Write(path, AnswerFile, $"{code} {word}\n");
             }))
             // Noted for RemoteControl.CardsGone (task 28fd8550): the card leaves the desk the moment Send is pressed, a few
@@ -286,7 +282,8 @@ public sealed class PermissionDesk(string folder, Func<DateTimeOffset> now)
 
     // The answer lines waiting for their scripts, by slot, with the code a fetch must show: a dialog's or a plan's
     // (AnswerDialog, AnswerPlan) and a picked suggestion's (AnswerSuggestion, task bd55bd54). Fetch hands them over.
-    readonly Dictionary<string, (string Code, string Line, DateTimeOffset Until)> handedLines = [];
+    // Relayed: the line is a relayed question's (hosted cards plan), which ReleaseAllButRelayed leaves for its script.
+    readonly Dictionary<string, (string Code, string Line, DateTimeOffset Until, bool Relayed)> handedLines = [];
 
     /// <summary>
     /// An answer line (a dialog's, a plan's or a picked suggestion's), handed ONCE to the script of <paramref name="slot"/> that shows its code
@@ -303,6 +300,7 @@ public sealed class PermissionDesk(string folder, Func<DateTimeOffset> now)
     }
 
     const string Ended = "This question has ended. Answer it in the terminal.";
+    const string AnsweredOnServer = "This question is answered through the server that runs its session.";
 
     // Takes the question off the desk and hands its answer to the script by `write` (the slot's folder and the code), or
     // says why it cannot: not on show, held past its time, or the slot gone.
@@ -310,6 +308,8 @@ public sealed class PermissionDesk(string folder, Func<DateTimeOffset> now)
     {
         var index = held.FindIndex(h => h.Pending.Slot == slot);
         if (index < 0) return Result.Failure(Ended);
+        // A copy has no slot here: its click goes to the server that holds the question (TakeCopy), never into a file.
+        if (held[index].Pending.IsCopy) return Result.Failure(AnsweredOnServer);
         var (pending, code) = held[index];
         held.RemoveAt(index);
         Changed?.Invoke();
@@ -379,7 +379,8 @@ public sealed class PermissionDesk(string folder, Func<DateTimeOffset> now)
         var at = now();
         if (lastQuietLook is { } last && at - last > Silent / 2) quietFrom = at;
         lastQuietLook = at;
-        return Drop(h => at - new[] { h.Arrived, LastBeat(h.Slot), quietFrom }.Max() >= Silent);
+        // A copy has no heartbeat here: the server's own Quiet ends its question, and the server's next set takes the copy.
+        return Drop(h => !h.IsCopy && at - new[] { h.Arrived, LastBeat(h.Slot), quietFrom }.Max() >= Silent);
     }
 
     // When the slot's heartbeat file was last written; long ago when it is missing (the API's answer for no file is the
@@ -389,7 +390,13 @@ public sealed class PermissionDesk(string folder, Func<DateTimeOffset> now)
             .GetValueOrDefault(DateTimeOffset.MinValue);
 
     /// <summary>A session's questions taken off, their slots deleted: it ended, or settled them elsewhere. True when any went.</summary>
-    public bool Forget(string sessionId) => Drop(h => h.Request.SessionId == sessionId);
+    /// <remarks>
+    /// A client's copies are passed by (plan 2026-12-11-hosted-permission-cards, R2): the server sees the same hooks first
+    /// (RemoteControl.ClaudeHook settles a hosted session's questions there before carrying the hook), ends its question,
+    /// and its next set takes the copy. Dropping the copy here as well would lose it for good if the server's question
+    /// lived on, since a set that did not change is not sent again until the server's resend.
+    /// </remarks>
+    public bool Forget(string sessionId) => Drop(h => !h.IsCopy && h.Request.SessionId == sessionId);
 
     /// <summary>
     /// After a read of the session list: the questions of sessions that no longer wait on a permission prompt taken off
@@ -480,7 +487,8 @@ public sealed class PermissionDesk(string folder, Func<DateTimeOffset> now)
         going.ForEach(h =>
         {
             held.Remove(h);
-            Delete(h.Pending.Slot);
+            // A copy's slot is a name only (relay-<id>), not a folder of the box.
+            if (!h.Pending.IsCopy) Delete(h.Pending.Slot);
         });
         if (going.Count > 0) Changed?.Invoke();
         return going.Count > 0;
@@ -510,4 +518,144 @@ public sealed class PermissionDesk(string folder, Func<DateTimeOffset> now)
     void RetryUndeleted() => undeleted.RemoveWhere(Deleted);
 
     string SlotPath(string slot) => Path.Combine(folder, slot);
+
+    // ---- HOSTED QUESTIONS (plan docs/superpowers/plans/2026-12-11-hosted-permission-cards.md) ----
+    //
+    // A session the paired server runs for one of the client's tasks asks its permissions on the server: its hook script
+    // makes its slot there and registers with the server's Deskbar. THE SERVER OWNS THE QUESTION: the slot, the code and
+    // every rule that ends it (the heartbeat, its own `claude agents`, the session's hooks, the hold) stay there, and the
+    // question is registered with a RelayId. The server sends the client every relayed question as a set
+    // (HostedQuestions), and the client holds a COPY of each (Host set), drawn as a card like a local question. A copy's
+    // click never writes anything here: the board checks it with the same rules the desk applies (DecisionFits,
+    // DialogLine, PlanLine, SuggestionLine), takes the copy off (TakeCopy) and sends the decision to the server, whose desk
+    // writes the slot through Answer, AnswerDialog, AnswerPlan or AnswerSuggestion from its own request. The code never
+    // crosses the link.
+    //
+    // A copy is touched only by Mirror (the server's set), TakeCopy and PutBack (a click), Expire (its hold) and the
+    // releases (ReleaseAll, HandOver). Quiet, Keep, Settle, Forget and a local Register pass it by: each of them watches
+    // something that exists only on the server, which ends the question there, and the next set follows.
+
+    /// <summary>A copy as the server's set describes it: the server's id, the request, and how long it is still offered.</summary>
+    public sealed record Copy(Guid Id, PermissionRequest Request, TimeSpan Held);
+
+    /// <summary>The slot name a copy is kept under: never one the hook script makes (SlotName), so no folder is touched.</summary>
+    public static string CopySlot(Guid id) => $"relay-{id:N}";
+
+    /// <summary>On the server: the questions relayed to the paired client, the oldest first.</summary>
+    public IReadOnlyList<Pending> Relayed => held.Select(h => h.Pending).Where(p => p.RelayId.HasValue && !p.IsCopy).ToList();
+
+    /// <summary>On the server: the slot of the relayed question with this id, if it is still on show.</summary>
+    public Maybe<string> SlotOfRelay(Guid id) =>
+        Maybe.From(held.Select(h => h.Pending).FirstOrDefault(p => !p.IsCopy && p.RelayId == id)?.Slot);
+
+    /// <summary>
+    /// On the client: the copies of <paramref name="host"/>'s questions made to match its set. A new one is added (one card
+    /// per session: it takes the place of the session's older question of either kind), one no longer in the set goes, and
+    /// one already held stays as it is. True when anything changed.
+    /// </summary>
+    public bool Mirror(Guid host, IReadOnlyList<Copy> copies)
+    {
+        var wanted = copies.GroupBy(c => c.Request.SessionId, StringComparer.Ordinal).Select(g => g.Last()).ToList();
+        var slots = wanted.Select(c => CopySlot(c.Id)).ToHashSet(StringComparer.Ordinal);
+        // A copy of another host's goes too: pairing allows one server, so a copy from a server this PC no longer pairs
+        // with would otherwise wait out its hold, and its click would go to the new server.
+        var changed = Drop(h => h.IsCopy && (h.Host != host || !slots.Contains(h.Slot)));
+        var at = now();
+        var added = wanted.Where(c => held.All(h => h.Pending.Slot != CopySlot(c.Id))).ToList();
+        added.ForEach(c =>
+        {
+            Drop(h => h.Request.SessionId == c.Request.SessionId);
+            held.Add((new Pending(CopySlot(c.Id), c.Request, at, at + c.Held, Listed: false, Mark: null, Manager: false, RelayId: c.Id, Host: host), ""));
+        });
+        if (added.Count > 0) Changed?.Invoke();
+        return changed || added.Count > 0;
+    }
+
+    /// <summary>
+    /// On the client: a copy taken off for the user's click, after <paramref name="check"/> (the rule its kind of answer
+    /// has on the desk) passed. A refused check leaves the copy, so the card keeps its picks and says why. <paramref
+    /// name="onCard"/>: a dialog's or plan's answer, noted for AnsweredOnCardSince as HandedLine notes a local one, so the
+    /// dialog's question is not reworded in the moment before the server's next set.
+    /// </summary>
+    public Result<Pending> TakeCopy(string slot, Func<PermissionRequest, Result> check, bool onCard)
+    {
+        var index = held.FindIndex(h => h.Pending.Slot == slot && h.Pending.IsCopy);
+        if (index < 0) return Result.Failure<Pending>(Ended);
+        var pending = held[index].Pending;
+        if (now() >= pending.Until)
+        {
+            held.RemoveAt(index);
+            Changed?.Invoke();
+            return Result.Failure<Pending>(Ended);
+        }
+        return check(pending.Request)
+            .Map(() =>
+            {
+                held.RemoveAt(index);
+                if (onCard) answeredOnCard[pending.Request.SessionId] = now();
+                Changed?.Invoke();
+                return pending;
+            });
+    }
+
+    /// <summary>
+    /// On the client: a copy put back after its answer could not be sent, unless the session has another question on show
+    /// by now or the copy's hold has run out.
+    /// </summary>
+    public void PutBack(Pending copy)
+    {
+        if (!copy.IsCopy || now() >= copy.Until || held.Any(h => h.Pending.Request.SessionId == copy.Request.SessionId)) return;
+        held.Add((copy, ""));
+        Changed?.Invoke();
+    }
+
+    /// <summary>
+    /// Every question taken off except those relayed to the paired client: the keeper's release when this PC's Inbox look
+    /// is off (PermissionKeeper). A relayed question is drawn on the client, whose own Inbox look decides (R3); this PC's
+    /// copies of a server's questions go, since this PC can no longer draw them.
+    /// </summary>
+    public bool ReleaseAllButRelayed()
+    {
+        // As ReleaseAll does, the answer lines not yet fetched go too, except a relayed question's (review of the code).
+        handedLines.Where(h => !h.Value.Relayed).Select(h => h.Key).ToList().ForEach(k => handedLines.Remove(k));
+        return Drop(h => h.RelayId is null || h.IsCopy);
+    }
+
+    /// <summary>
+    /// On the server: the questions relayed to the paired client taken off, their slots deleted (the scripts then print
+    /// nothing and the terminal asks): this PC's permission setting went off, so it no longer offers them.
+    /// </summary>
+    public bool ReleaseRelayed() => Drop(h => h.RelayId.HasValue && !h.IsCopy);
+
+    // ---- the desk's rules for each kind of answer, shared by a local click and a copy's (the board checks a copy's with
+    // them before taking it, so a refusal keeps the card as a local one does) ----
+
+    /// <summary>Allow, Deny and AllowAuto answer a tool permission; a dialog takes its answers, or Pass.</summary>
+    public static Result DecisionFits(PermissionRequest request, PermissionDecision decision) =>
+        request.IsDialog && decision != PermissionDecision.Pass
+            ? Result.Failure("This question takes its answers, not Allow or Deny.")
+            : Result.Success();
+
+    /// <summary>The hook's line for a multiple-choice dialog's answers, or why there is none.</summary>
+    public static Result<string> DialogLine(PermissionRequest request, IReadOnlyDictionary<string, string> answers) =>
+        DialogAsk.Of(request)
+            .ToResult("This question is not a dialog Deskbar can answer. Answer it in the terminal.")
+            .Bind(dialog => dialog.AnswerLine(answers));
+
+    /// <summary>The hook's line for a plan's decision and note, or why there is none.</summary>
+    public static Result<string> PlanLine(PermissionRequest request, PlanDecision decision, string note) =>
+        PlanAsk.Of(request)
+            .ToResult("This question is not a plan Deskbar can answer. Answer it in the terminal.")
+            .Bind(plan => plan.AnswerLine(decision, note));
+
+    /// <summary>The hook's line for one of Claude Code's permission suggestions, or why there is none.</summary>
+    public static Result<string> SuggestionLine(PermissionRequest request, int index) =>
+        request.IsDialog
+            ? Result.Failure<string>("This question takes its answers, not Allow or Deny.")
+            : index >= 0 && index < request.Suggestions.Count
+                // Re-serialising the entry can throw on text JSON allows but .NET will not write (a lone surrogate
+                // escape, say), which must not reach the click handler as an exception.
+                ? Result.Try(() => PermissionAnswer.SuggestionLine(request.Suggestions[index]),
+                    _ => "This choice could not be handed to Claude Code. Answer it in the terminal.")
+                : Result.Failure<string>("This choice is not one Claude Code offered. Answer it in the terminal.");
 }
