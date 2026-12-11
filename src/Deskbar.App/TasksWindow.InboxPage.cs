@@ -314,6 +314,9 @@ public partial class TasksWindow
             // A finished task's chat starting or ending a turn (task 6664f5e3, InboxTabs.WithTurnUnderWay): the header's
             // words and the Close row follow it. Only a Done task's, so other pages do not redraw at every turn.
             + (AllRows(view).Any(r => r.Id == id && r.Status == TaskStatus.Done) && TurnUnderWay(id) ? "|turn" : "")
+            // Which of his comments wait under the working line as the chat stands now (Deskbar task a34f181d,
+            // TasksWindow.Transcript.cs UnreadKey): a turn that began or ended moves an unmarked one, and the page draws again.
+            + "|unread" + string.Join(';', AllRows(view).Where(r => r.Id == id).Select(UnreadKey))
             + TerminalSignature;
 
     // The page over the list while one is open, or the list; a page whose task no longer has its thread open (closed,

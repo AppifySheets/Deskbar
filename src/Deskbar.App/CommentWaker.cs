@@ -556,6 +556,9 @@ sealed class CommentWaker : IDisposable
         // comments whose inboxes were claimed into Read. Both on the UI thread, where the board's sources and `live` emit.
         marks = new System.Reactive.Disposables.CompositeDisposable(
             tasks.SentNow.Subscribe(SendHeld),
+            // A task's page that shows a Sent comment waiting under its working line asks on its own 2-second poll (Deskbar
+            // task a34f181d, TaskService.CheckRead), so the comment goes into the chat as Claude takes it, not up to a list later.
+            tasks.ReadChecks.Subscribe(Unread),
             live.Subscribe(_ => UnreadAll(), error => trace?.Invoke($"comment waker: read marks stopped by {error.Message}")));
         Replay();
     }
