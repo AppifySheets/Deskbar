@@ -1819,8 +1819,10 @@ public partial class TasksBoardTests
 
     // Task acd0897e (Petre, on a finished parent under Finished that would not close, its open subtasks in other blocks:
     // "parents should show me all children, in different statuses. i can't close this and there's no reason why"). The
-    // parent's own Inbox line lists every subtask with its mark, the one asking in Questions included, open ones first and
-    // the closed one last, and its text starts with why the close is held. A link opens the subtask's page.
+    // parent's own Inbox line lists its subtasks with their marks, open ones first and the closed one last, and its text
+    // starts with why the close is held. A link opens the subtask's page. The two open
+    // ones are drawn on lines of their own right under the Done parent, in its Finished section, so the list leaves them
+    // out (task 1e2cae2b, "one subtask is enough") while the caption still counts them; the closed one has no line there.
     [Fact]
     public void A_finished_parents_line_lists_every_subtask_and_says_why_it_will_not_close() => StaThread.Run(() =>
     {
@@ -1841,24 +1843,25 @@ public partial class TasksBoardTests
         var shelf = Inside(line).OfType<StackPanel>().Single(p => Equals(p.Tag, TasksWindow.LineSubtasksTag));
         Assert.Contains(Inside(shelf).OfType<TextBlock>(), b => b.Text == "3 SUBTASKS · 2 OPEN");
         var links = Inside(shelf).OfType<Button>().Where(b => Equals(b.Tag, TasksWindow.LineSubtaskLinkTag)).ToList();
-        Assert.Equal(3, links.Count);
-        Assert.Equal(["Subtask File papers with no lab", "Subtask Parse the new layouts"], links.Take(2).Select(AutomationProperties.GetName).Order());
-        Assert.Equal("Subtask Old probe", AutomationProperties.GetName(links[2]));
-        Assert.Equal("Asks you", AutomationProperties.GetItemStatus(links.Single(l => AutomationProperties.GetName(l) == "Subtask Parse the new layouts")));
+        Assert.Equal(["Subtask Old probe"], links.Select(AutomationProperties.GetName));
+        Assert.Equal(30, LineOf(t.Window, note).Margin.Left);
+        Assert.Equal(30, LineOf(t.Window, asking).Margin.Left);
         Assert.DoesNotContain(Inside(shelf).OfType<Button>(), b => Equals(b.Tag, TasksWindow.LineSubtasksMoreTag));
         // Why it will not close, on the line itself and not only in the tile's tooltip.
         Assert.Contains(Inside(line).OfType<TextBlock>(), b => Equals(b.Tag, TasksWindow.InboxTextTag) && AutomationProperties.GetName(b) == "Close its 2 open subtasks first");
 
-        Click(links.Single(l => AutomationProperties.GetName(l) == "Subtask Parse the new layouts"));
-        Assert.Equal(asking, t.Window.InboxPageShown);
+        Click(links.Single());
+        Assert.Equal(gone, t.Window.InboxPageShown);
     });
 
     // Past five subtasks the line's list ends in "+N more", which opens the parent's page, where every one is listed.
-    // A line without subtasks has no list at all.
+    // A line without subtasks has no list at all. Subtasks unticked, so the seven fold into the parent's line and have no
+    // line of their own under it (task 1e2cae2b: one drawn there is not listed again).
     [Fact]
     public void A_parents_line_lists_five_subtasks_then_more() => StaThread.Run(() =>
     {
         using var t = Build();
+        t.Harness.Manager.SaveTasksPanel(t.Harness.Manager.State.TasksPanel! with { HideSubtasks = true });
         var parent = t.Tasks.Create("Many children", t.Gepha, Session("s1")).Value.Id;
         var single = t.Tasks.AddNote("No children", t.Gepha).Value.Id;
         Enumerable.Range(1, 7).ToList().ForEach(i =>
@@ -1876,6 +1879,26 @@ public partial class TasksBoardTests
 
         Click(more);
         Assert.Equal(parent, t.Window.InboxPageShown);
+    });
+
+    // Task 1e2cae2b (Petre, a screenshot of a parent whose one subtask showed as "SUBTASK" in its line's list and again as
+    // the "↳" line right below: "one subtask is enough, you choose which one"). The "↳" line stays, with its buttons; the
+    // parent's line has no list, and still says why it will not close.
+    [Fact]
+    public void A_subtask_drawn_under_its_parent_is_not_listed_on_the_parents_line() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var parent = t.Tasks.Create("Refinance product matrix", t.Gepha, Session("s1")).Value.Id;
+        t.Tasks.MarkDone(parent);
+        var child = t.Tasks.AddNote("Online create rollback empty 500", t.Gepha).Value.Id;
+        Assert.True(t.Tasks.SetParent(child, Maybe.From(parent)).IsSuccess);
+        t.Controller.Show();
+        ChooseInbox(t);
+
+        var line = LineOf(t.Window, parent);
+        Assert.DoesNotContain(Inside(line).OfType<StackPanel>(), p => Equals(p.Tag, TasksWindow.LineSubtasksTag));
+        Assert.Contains(Inside(line).OfType<TextBlock>(), b => Equals(b.Tag, TasksWindow.InboxTextTag) && AutomationProperties.GetName(b) == "Close its open subtask first");
+        Assert.Equal(30, LineOf(t.Window, child).Margin.Left);
     });
 
     // Criterion 11, and Stats: a task shown from outside (a click on the bar, a Stats line) lands on its page, in its tab.
