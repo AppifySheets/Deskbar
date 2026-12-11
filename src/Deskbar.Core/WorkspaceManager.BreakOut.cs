@@ -84,7 +84,7 @@ public sealed partial class WorkspaceManager
     // and its name itself. A given name is made free among the taken ones as a window's title is.
     internal Result<Workspace> BreakOut(IReadOnlyList<WindowInfo> windows, WindowInfo front, string? name = null)
     {
-        var (index, group) = BesideCurrent();
+        var (index, group, pinned) = BesideCurrent();
         // Read BEFORE anything moves: once the window is on the new workspace, WorkspaceOf names that one.
         var source = SettingsSource(front);
         name = BreakOutName.For(name ?? front.Title, front.ProcessName, State.Workspaces.Select(w => w.Name));
@@ -93,7 +93,7 @@ public sealed partial class WorkspaceManager
         // it first looks at this one when SwitchInto lands there, and finds it already tiled. It also sees it was BORN
         // tiled (Tiler.knownLast), so a window broken out maximized stays maximized instead of being restored as if the
         // user had just turned tiling on there.
-        return InsertWorkspace(name, index, group).Map(made => TakeSettings(made, source)).Bind(workspace =>
+        return InsertWorkspace(name, index, group).Map(made => PinnedLikeFront(made, pinned)).Map(made => TakeSettings(made, source)).Bind(workspace =>
         {
             var moves = windows.Select(w => (Window: w.Handle, Moved: Assign(w, workspace.Id, monitor: null, follows: false))).ToList();
             var landed = moves.Where(m => m.Moved.IsSuccess).Select(m => m.Window).ToList();
@@ -261,9 +261,33 @@ public sealed partial class WorkspaceManager
 
     // Where a new workspace beside the one in front goes: right below it, in its group. At the end, ungrouped, when the
     // desktop in front is not a workspace (an unnamed desktop) or cannot be read.
-    (int Index, Guid? Group) BesideCurrent() =>
+    //
+    // `Pinned` says the one in front is PINNED (Deskbar task 421eec24). The bar draws pinned rows at the top while the
+    // stored list keeps them where they were (DrawnBlocks), so a workspace stored right after a pinned one but not
+    // pinned itself is drawn wherever that stored place falls among the other rows. Petre's pinned messengers sat
+    // third from the end of his list: Beeper broken out of it was drawn under BTC, among the rows his docked bar had no
+    // room for and clips, and he asked "i can't see the active beeper workspace, is it invisible". A break-out pins the
+    // new one too (PinnedLikeFront), which draws it in the pinned block right below its source. A link's workspace
+    // (WorkspaceManager.LinkWorkspace.cs) does not: it is never removed by itself, so its pin would leave an item on
+    // every screen's strip until someone unpinned it by hand, where a break-out's goes with its last window.
+    //
+    // Moving it to the top of the stored list instead was tried and dropped in review: a row with no colour of its own
+    // takes its colour from its stored place (LaneColour), so every such row would change colour while the throwaway
+    // lived. Kept at its old place, only the rows after it shift, as for any break-out.
+    (int Index, Guid? Group, bool Pinned) BesideCurrent() =>
         desktops.CurrentDesktop()
             .Map(here => State.Workspaces.Select((w, i) => (w, i)).FirstOrDefault(x => x.w.DesktopId == here))
-            .Map(x => x.w is null ? (State.Workspaces.Count, (Guid?)null) : (x.i + 1, x.w.GroupId))
-            .GetValueOrDefault((State.Workspaces.Count, null));
+            .Map(x => x.w is null ? (State.Workspaces.Count, (Guid?)null, false) : (x.i + 1, x.w.GroupId, x.w.Pinned))
+            .GetValueOrDefault((State.Workspaces.Count, null, false));
+
+    // Pins a workspace just made beside a pinned one (see BesideCurrent), returning the record as stored. A pinned
+    // workspace is never grouped (SetWorkspacePinned), so the new one, which took its group, has none to leave.
+    // Not pinned by anything else: once it is renamed into a real workspace, the row menu unpins it like any other.
+    Workspace PinnedLikeFront(Workspace made, bool pinned)
+    {
+        if (!pinned) return made;
+        var marked = made with { Pinned = true };
+        Persist(State with { Workspaces = State.Workspaces.Select(w => w.Id == made.Id ? marked : w).ToList() });
+        return State.Workspaces.FirstOrDefault(w => w.Id == made.Id) ?? marked;
+    }
 }
