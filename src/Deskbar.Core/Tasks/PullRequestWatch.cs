@@ -17,8 +17,11 @@ namespace Deskbar.Core.Tasks;
 // Half a minute between looks: Petre merges and then glances at the bar, and a minute of a task still sitting there as
 // waiting on him is the thing being fixed. A look is one `gh api repos/o/r/pulls/n` per linked pull request (REST, not GraphQL, task 5edf0e00: AskedPullRequests.RestJq), a second or so each
 // (measured 2026-11-25), and a look still out when the next tick comes makes that tick skip, so a slow or hung gh never
-// piles calls up. GitHub's rate limit (5000 an hour for a signed-in gh) is far away: one pull request watched all hour
-// is 120.
+// piles calls up. GitHub's rate limit (5000 an hour for a signed-in gh, shared with every session and the nightly deploy)
+// was NOT far away: one pull request watched all hour is 120 looks, and on 2026-12-11 the board linked 26 from waiting
+// questions, about 3,100 calls an hour, and the budget ran out two nights running (Deskbar task 80ee03b4). So each look
+// sends the last answer's ETag (GitHubCli.Pull, ConditionalRest), and an unchanged pull request answers 304, which
+// costs nothing; only a change, such as the merge this watch is for, is paid for.
 //
 // A failure (gh missing, signed out, offline, a pull request it cannot see) leaves that link unknown, and unknown settles
 // nothing (AskedPullRequests.Settles), so the question waits as it did before this existed. The trace says why, once per
