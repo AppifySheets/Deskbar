@@ -70,4 +70,10 @@ internal static class OwnToolTips
 
     public static void Track(System.Windows.Controls.Primitives.Popup popup) =>
         tracked = Tracked.Remove(popup).Add(popup);
+
+    // Stops lifting a popup. For a caller that makes one popup per box and many boxes over the app's life (SkillCompletion:
+    // every comment box built on a redraw has its own), which tracks it only while it is open, so the list does not keep
+    // every box that ever was.
+    public static void Untrack(System.Windows.Controls.Primitives.Popup popup) =>
+        tracked = Tracked.Remove(popup);
 }
