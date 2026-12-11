@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -228,10 +229,18 @@ public partial class TasksWindow
             LiveQuestionCard(row, comment) ? CommentOf(comment, row.Id, AskCaption(row), LiveQuestionTag)
             : PastQuestionCard(row, comment) ? CommentOf(comment, row.Id, AskCaption(row, past: true), PastQuestionTag)
             : CommentOf(comment, row.Id);
+        // Nothing waits under the working line until this page says so below (DockBottom reads it right after). Only the
+        // page's own thread clears it: another thread drawn on the page meanwhile (a subtask's) must not take it away.
+        if (inboxPage == row.Id) unreadDock = ([], null);
         if (inboxPage != row.Id || transcript is not { Task: { } followed } poll || followed != row.Id || poll.Source.Kind == ChatSourceKind.None)
             return ChatThread.WithDays(shown, DrawnInTime);
-        var comments = GroupedInStream(shown, poll.Latest?.Items ?? [], earlierFolded)
-            .Select(c => ("comment:" + c.Id, c.At, DrawnInTime(c))).ToList();
+        // His comments Claude has not read yet leave the stream for the docked area under the working line (UNREAD COMMENTS
+        // WAIT UNDER THE WORKING LINE, below); the rest stay, each at its place in time (StreamAt).
+        var unread = UnreadUnderWorking(shown, poll.Latest?.Progress, poll.Source.Kind == ChatSourceKind.Live, row.Status != TaskStatus.Closed);
+        var unreadIds = unread.Select(c => c.Id).ToHashSet();
+        unreadDock = (ChatThread.Grouped(unread).Select(DrawnInTime).ToList(), row.Id);
+        var comments = GroupedInStream(shown.Where(c => !unreadIds.Contains(c.Id)).ToList(), poll.Latest?.Items ?? [], earlierFolded)
+            .Select(c => ("comment:" + c.Id, StreamAt(c), DrawnInTime(c))).ToList();
         if (stream is null || streamTask != row.Id)
         {
             stream = new ChatStreamPanel(new ChatStreamDeps((ControlTemplate)FindResource("BareRichTextBox"), LinkOpener(row.Id),
@@ -265,7 +274,7 @@ public partial class TasksWindow
         bool earlierFolded)
     {
         var byKey = shown.GroupBy(c => "comment:" + c.Id).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
-        var entries = ClaudeChatStream.Build(items, byKey.Select(p => new StreamComment(p.Key, p.Value.At)).ToList(), earlierFolded).Entries;
+        var entries = ClaudeChatStream.Build(items, byKey.Select(p => new StreamComment(p.Key, StreamAt(p.Value))).ToList(), earlierFolded).Entries;
         var grouped = new Dictionary<Guid, TaskCommentView>();
         var stretch = new List<TaskCommentView>();
         void Close()
@@ -283,4 +292,62 @@ public partial class TasksWindow
         Close();
         return shown.Select(c => grouped.GetValueOrDefault(c.Id, c)).ToList();
     }
+
+    // UNREAD COMMENTS WAIT UNDER THE WORKING LINE (Deskbar task a34f181d, the owner: "when claude hasn't seen my message,
+    // don't show it as sent; or show working above it, as is the case in vscode and native claude terminal"; he picked
+    // mockup A). A comment of his that Claude has not taken into its turn is not part of the conversation yet, so it is not
+    // drawn in the stream at the time he posted it, above everything Claude does after: it waits in the page's docked area,
+    // below the working line and above the comment box (DockBottom), as VS Code and the terminal queue a message under
+    // their spinner. Once Claude has it, the next draw puts it back in the stream at the moment Claude got it (StreamAt), so
+    // what Claude did before it stays above it and Claude's answer comes after it.
+    //
+    // "Not read yet" is the comment's own mark (Deskbar task 3fa342e8, TaskComment.Delivery, set by CommentWaker's SENT AND
+    // READ): Held (waits for the limits) and Sent (in the session's inbox or mid-turn file, not claimed) wait here; Read goes
+    // back. A mark change saves the board, and the page is drawn again with it, so the move needs nothing of its own.
+    //
+    // One more case has no mark yet: the comment he just posted while a turn is under way, before the waker has put it
+    // anywhere (it may wait for a slot or the pace). Posted after the turn began, Claude cannot have it, so it waits here
+    // too instead of showing as sent for the second or the minutes until its Sent mark comes. Before a turn, or with no turn,
+    // an unmarked comment stays in the stream as it always did: an old comment from before marks existed, or one on a
+    // task nothing delivers to, would otherwise sit under the line for good.
+    //
+    // A closed task's page docks nothing: the waker stops looking at a closed task's Sent comments (CommentWaker.UnreadAll),
+    // so a mark left at Sent would never move.
+    (IReadOnlyList<UIElement> Elements, Guid? Task) unreadDock = ([], null);
+
+    // The tag of the docked list of unread comments, for the tests and the page's readers.
+    internal const string UnreadDockTag = "chat-unread";
+
+    // The unread comments of the page now drawn, for DockBottom; null when the page has none (or is another task's).
+    StackPanel? UnreadDockFor(Guid task)
+    {
+        if (unreadDock.Task != task || unreadDock.Elements.Count == 0) return null;
+        var list = new StackPanel { Tag = UnreadDockTag, Margin = new Thickness(10, 2, 10, 4) };
+        AutomationProperties.SetName(list, unreadDock.Elements.Count == 1
+            ? "Your comment Claude has not read yet" : $"{unreadDock.Elements.Count} comments of yours Claude has not read yet");
+        unreadDock.Elements.ToList().ForEach(e => list.Children.Add(e));
+        unreadDock = ([], null);
+        return list;
+    }
+
+    /// <summary>
+    /// Which of the shown comments wait under the working line (see UNREAD COMMENTS WAIT UNDER THE WORKING LINE): his own,
+    /// marked held or sent, or unmarked and posted after the live session's turn under way began. None on a closed task.
+    /// In the order shown.
+    /// </summary>
+    internal static IReadOnlyList<TaskCommentView> UnreadUnderWorking(IReadOnlyList<TaskCommentView> shown, ChatProgress? progress,
+        bool live, bool open) =>
+        !open ? []
+        : shown.Where(c => c.Who == CommentAuthor.You && !c.IsStatus && (
+                c.Mark is { Mark: CommentMark.Held or CommentMark.Sent }
+                || c.Mark is null && live && progress is { Working: true, Since.HasValue: true } turn && c.At > turn.Since.Value))
+            .ToList();
+
+    /// <summary>
+    /// Where a comment stands in the stream's time order: when Claude read it, for a comment of his marked read later than
+    /// he posted it (one that waited under the working line, then went in at the moment Claude took it); else when it was
+    /// posted. The bubble still shows the time he posted it, and its mark says when it was read.
+    /// </summary>
+    internal static DateTimeOffset StreamAt(TaskCommentView comment) =>
+        comment.Mark is { Mark: CommentMark.Read } read && read.At > comment.At ? read.At : comment.At;
 }
