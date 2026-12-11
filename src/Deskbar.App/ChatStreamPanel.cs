@@ -143,7 +143,13 @@ internal sealed class ChatStreamPanel : StackPanel
                             slot.Turn = turn;
                         }
                     }
-                    else slot.Element = commentOf[entry.Key];
+                    else
+                    {
+                        slot.Element = commentOf[entry.Key];
+                        // A comment's moment can move (Deskbar task a34f181d, TasksWindow.StreamAt: read later than posted),
+                        // and the day lines below go by it.
+                        slot.At = entry.At;
+                    }
                 }
                 else
                 {
@@ -213,7 +219,7 @@ internal sealed class ChatStreamPanel : StackPanel
     sealed class Slot(string key, DateTimeOffset at, UIElement element, ChatItem? item)
     {
         public string Key { get; } = key;
-        public DateTimeOffset At { get; } = at;
+        public DateTimeOffset At { get; set; } = at;
         public UIElement Element { get; set; } = element;
         public ChatItem? Item { get; set; } = item;
         public TextBlock? DayLine { get; set; }

@@ -79,7 +79,16 @@ public partial class TasksWindow
         // His comments Claude has not read yet, under the working line and above the box (Deskbar task a34f181d,
         // TasksWindow.Transcript.cs UNREAD COMMENTS WAIT UNDER THE WORKING LINE): ChatStreamFor took them out of the stream
         // when it drew the page, and they go back into it once Claude has them.
-        if (UnreadDockFor(row.Id) is { } unread) area.Children.Add(unread);
+        // At most a quarter of the page, then the list scrolls inside itself: a long pasted log, or a few comments held for
+        // hours while the limits are out, must not push the box off the page (review of the branch).
+        if (UnreadDockFor(row.Id) is { } unread)
+        {
+            var room = new ScrollViewer { Content = unread, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
+            void Cap() => room.MaxHeight = Math.Max(80, (dock.ActualHeight > 0 ? dock.ActualHeight : InboxPage.ActualHeight) / 4);
+            Cap();
+            dock.SizeChanged += (_, _) => Cap();
+            area.Children.Add(room);
+        }
         TextBox? text = null;
         if (dockedBox is { } box && dockedBoxFor == row.Id)
         {

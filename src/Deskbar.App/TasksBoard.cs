@@ -500,6 +500,8 @@ public sealed partial class TasksBoard : IDisposable
             StartClaude = startClaude,
             // Send now under a held comment of his (Deskbar task 3fa342e8).
             SendHeldNow = comment => SendHeldNow(comment),
+            // A page's look at its Sent comments (Deskbar task a34f181d, TaskService.CheckRead).
+            CheckRead = tasks.CheckRead,
             // "Start when there's room" (Deskbar task a535cefa): only beside a Start Claude on this, so never while Claude
             // cannot be started.
             StartWhenRoom = startClaude is null ? null : startWhenRoom,
@@ -3574,6 +3576,12 @@ internal sealed partial record TasksWindowActions(
     /// the comment's id. None, a held comment shows its mark with no Send now.
     /// </summary>
     public Action<Guid>? SendHeldNow { get; init; }
+
+    /// <summary>
+    /// Asks whether a task's Sent comments have been taken yet (Deskbar task a34f181d, TaskService.CheckRead), by the task's
+    /// id: the page asks on its transcript poll while one waits under its working line. None, the page waits for the waker's own look.
+    /// </summary>
+    public Action<Guid>? CheckRead { get; init; }
 
     /// <summary>
     /// "Start when there's room" (Deskbar task a535cefa): the line menu's item under Start Claude on this, a start that

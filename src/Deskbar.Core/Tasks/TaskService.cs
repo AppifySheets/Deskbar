@@ -1332,6 +1332,19 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// <summary>Held comments he sent now (<see cref="SendNow"/>), by id, after the mark is gone.</summary>
     public IObservable<Guid> SentNow => sentNow;
 
+    /// <summary>
+    /// A task's page asks whether its Sent comments have been taken yet (Deskbar task a34f181d): the page shows them waiting
+    /// under the working line until they are Read, and the app's CommentWaker otherwise looks only on its 15-second list,
+    /// long enough for Claude's answer to stream in above a comment it has already read. <see cref="ReadChecks"/> tells the
+    /// waker, which looks at once (CommentWaker.Unread). Costs a file look per session of the task, nothing more.
+    /// </summary>
+    public void CheckRead(Guid taskId) => readChecks.OnNext(taskId);
+
+    readonly Subject<Guid> readChecks = new();
+
+    /// <summary>The tasks whose pages asked for a look at their Sent comments (<see cref="CheckRead"/>).</summary>
+    public IObservable<Guid> ReadChecks => readChecks;
+
     // REEVALUATE (task 3dd07539; Petre asked for "a button on a task" that makes its Claude session look at the task again,
     // after a session kept its task waiting on him for a pull request already merged). The press is announced on
     // Reevaluations, and the app's CommentWaker hands its session SessionBriefing.Reevaluate on the roads a comment

@@ -176,6 +176,16 @@ public partial class TasksWindow
         if (!managerPage && TurnChangedOnPage())
             Dispatcher.BeginInvoke(new Action(() => { if (TurnChangedOnPage()) RedrawInbox(); }), DispatcherPriority.Background);
         if (!managerPage) ApplyTerminal();
+        // His comments under the working line (Deskbar task a34f181d, UNREAD COMMENTS WAIT UNDER THE WORKING LINE): a Sent
+        // one is looked at now (CheckRead), so it goes into the chat as Claude takes it; and a turn that began or ended
+        // since the page was drawn changes which unmarked comments wait, so the page is drawn again, posted as above.
+        if (!managerPage && unreadDrawn is { } drawnUnread && inboxPage == drawnUnread.Task)
+        {
+            if (drawnUnread.Open && drawnUnread.Comments.Any(c => c.Mark is { Mark: CommentMark.Sent }))
+                Actions?.CheckRead?.Invoke(drawnUnread.Task);
+            if (UnreadChangedOnPage())
+                Dispatcher.BeginInvoke(new Action(() => { if (UnreadChangedOnPage()) RedrawInbox(); }), DispatcherPriority.Background);
+        }
         if (scroller is not null && pinned)
         {
             scroller.UpdateLayout();
@@ -231,14 +241,20 @@ public partial class TasksWindow
             : CommentOf(comment, row.Id);
         // Nothing waits under the working line until this page says so below (DockBottom reads it right after). Only the
         // page's own thread clears it: another thread drawn on the page meanwhile (a subtask's) must not take it away.
-        if (inboxPage == row.Id) unreadDock = ([], null);
+        if (inboxPage == row.Id)
+        {
+            unreadDock = ([], null);
+            unreadDrawn = null;
+        }
         if (inboxPage != row.Id || transcript is not { Task: { } followed } poll || followed != row.Id || poll.Source.Kind == ChatSourceKind.None)
             return ChatThread.WithDays(shown, DrawnInTime);
         // His comments Claude has not read yet leave the stream for the docked area under the working line (UNREAD COMMENTS
         // WAIT UNDER THE WORKING LINE, below); the rest stay, each at its place in time (StreamAt).
-        var unread = UnreadUnderWorking(shown, poll.Latest?.Progress, poll.Source.Kind == ChatSourceKind.Live, row.Status != TaskStatus.Closed);
+        var open = row.Status != TaskStatus.Closed;
+        var unread = UnreadUnderWorking(shown, poll.Latest?.Progress, poll.Source.Kind == ChatSourceKind.Live, open);
         var unreadIds = unread.Select(c => c.Id).ToHashSet();
         unreadDock = (ChatThread.Grouped(unread).Select(DrawnInTime).ToList(), row.Id);
+        unreadDrawn = new UnreadDrawn(row.Id, row.Comments, open, UnreadKey(row.Id, row.Comments, open));
         var comments = GroupedInStream(shown.Where(c => !unreadIds.Contains(c.Id)).ToList(), poll.Latest?.Items ?? [], earlierFolded)
             .Select(c => ("comment:" + c.Id, StreamAt(c), DrawnInTime(c))).ToList();
         if (stream is null || streamTask != row.Id)
@@ -314,6 +330,27 @@ public partial class TasksWindow
     // A closed task's page docks nothing: the waker stops looking at a closed task's Sent comments (CommentWaker.UnreadAll),
     // so a mark left at Sent would never move.
     (IReadOnlyList<UIElement> Elements, Guid? Task) unreadDock = ([], null);
+
+    // What the page now drawn decided (ChatStreamFor): its task, all its comments, whether it was open, and UnreadKey's
+    // words for them then. ApplyTranscript asks again with each poll's turn.
+    sealed record UnreadDrawn(Guid Task, IReadOnlyList<TaskCommentView> Comments, bool Open, string Key);
+    UnreadDrawn? unreadDrawn;
+
+    // Which of a task's comments wait under the working line with the poll as it is now, as one string: part of the page's
+    // redraw signature (InboxPageSignature), and what ApplyTranscript compares. Empty for a task the poll does not follow.
+    // Computed from all the task's comments, the draw's and the signature's alike, so after a redraw the two agree and
+    // the next poll asks for nothing.
+    string UnreadKey(Guid task, IReadOnlyList<TaskCommentView> comments, bool open) =>
+        transcript is { Task: { } followed } poll && followed == task && poll.Source.Kind != ChatSourceKind.None
+            ? string.Join(',', UnreadUnderWorking(comments, poll.Latest?.Progress, poll.Source.Kind == ChatSourceKind.Live, open).Select(c => c.Id))
+            : "";
+
+    // The signature's part for a row (InboxPageSignature).
+    string UnreadKey(TaskRowView row) => UnreadKey(row.Id, row.Comments, row.Status != TaskStatus.Closed);
+
+    // The turn moved an unmarked comment in or out since the page was drawn.
+    bool UnreadChangedOnPage() =>
+        !managerPage && unreadDrawn is { } drawn && inboxPage == drawn.Task && UnreadKey(drawn.Task, drawn.Comments, drawn.Open) != drawn.Key;
 
     // The tag of the docked list of unread comments, for the tests and the page's readers.
     internal const string UnreadDockTag = "chat-unread";
