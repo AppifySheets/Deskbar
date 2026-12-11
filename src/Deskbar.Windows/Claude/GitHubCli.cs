@@ -35,8 +35,30 @@ public static class GitHubCli
     // `gh api repos/o/r/pulls/n --jq <AskedPullRequests.RestJq>`. Not `gh pr view` itself, which asks GraphQL, and GraphQL
     // was refused for minutes on end while REST answered (task 5edf0e00; the reasons are at RestJq). The jq is one
     // argument of the argument list, so it needs no shell quoting.
-    static Task<Result<string>> Pull(string gh, PullRequestLink link) =>
-        new ClaudeCli(gh).Run(["api", AskedPullRequests.RestPath(link), "--jq", AskedPullRequests.RestJq], null, Timeout);
+    //
+    // CONDITIONAL (Deskbar task 80ee03b4; ConditionalRest holds the reasons and the measurements). The look sends the last
+    // answer's ETag, and GitHub answers 304 for a pull request that did not change, which costs none of the hourly REST
+    // budget Petre's sessions and his nightly deploy share; the remembered output then stands. Both watches that call
+    // this (PullRequestWatch every half minute, RunningChangeWatch every minute) share the one memory, keyed by the path.
+    // It lives as long as the process and holds one short JSON per pull request ever looked at, a few dozen a day.
+    static async Task<Result<string>> Pull(string gh, PullRequestLink link)
+    {
+        var last = PullAnswers.TryGetValue(link.Key, out var known) ? Maybe.From(known) : Maybe<RestAnswer>.None;
+        var answer = ConditionalRest.Read(
+            await new ClaudeCli(gh).Run(ConditionalRest.Arguments(AskedPullRequests.RestPath(link), AskedPullRequests.RestJq, last), null, Timeout),
+            last);
+        // Only a new answer is written: a 304 hands back `last`, and writing it could put an older ETag over the newer
+        // answer another watch stored meanwhile (it would heal at the cost of one paid look, but need not happen).
+        answer.Tap(a => a.Remember.Match(
+            remember => { if (last.HasNoValue || last.Value.ETag != remember.ETag) PullAnswers[link.Key] = remember; },
+            () => PullAnswers.TryRemove(link.Key, out _)));
+        return answer.Map(a => a.Output);
+    }
+
+    // The last answer per pull request, keyed by PullRequestLink.Key (lower-cased, so two spellings of a repository share
+    // one entry), for Pull's If-None-Match. Concurrent: the watches look from the thread pool and can ask the same pull
+    // request at once.
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, RestAnswer> PullAnswers = new();
 
     /// <summary>
     /// What GitHub says about one pull request (task 8470d176; RunningChanges holds the rules): its state and merge commit
