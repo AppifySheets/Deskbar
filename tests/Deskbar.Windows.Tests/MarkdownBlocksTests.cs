@@ -394,16 +394,85 @@ public class MarkdownBlocksTests
     [Fact]
     public void Unknown_markdown_shows_as_text() => StaThread.Run(() =>
     {
-        var document = MarkdownBlocks.Render("#tag\n> quoted\n| a | b |\n**unclosed");
+        var document = MarkdownBlocks.Render("#tag\n| a | b |\n**unclosed");
 
         Assert.All(document.Blocks, b => Assert.IsType<Paragraph>(b));
         var text = TextOf(document);
         // "#tag" has no space after its hash, so it is not a heading (as on GitHub) and stays as written.
         Assert.Contains("#tag", text);
-        Assert.Contains("> quoted", text);
         Assert.Contains("| a | b |", text);
         Assert.Contains("**unclosed", text);
         Assert.Empty(InlinesOf(document).OfType<Bold>());
+    });
+
+    // A quote block as a session writes one (Deskbar task cd394cb8: a message "ready to send" showed every line with
+    // its ">" and the table and list inside it as rows of pipes and dashes). The ">" lines become one tagged section,
+    // the markers are gone, and what they held is read as markdown again: bold, a paragraph break at a bare ">", a
+    // table and a list. The line before it and the line after it stay paragraphs of their own.
+    [Fact]
+    public void Lines_starting_with_a_marker_are_one_quote_read_as_markdown() => StaThread.Run(() =>
+    {
+        var document = MarkdownBlocks.Render(
+            "Here is the message:\n" +
+            "> **Firewall request**\n" +
+            ">\n" +
+            "> Please allow:\n" +
+            ">\n" +
+            "> | Destination | Port |\n" +
+            "> |---|---|\n" +
+            "> | 10.0.0.44 | 1433/TCP |\n" +
+            ">\n" +
+            "> - one works\n" +
+            "> - two time out\n" +
+            "after");
+
+        var quote = Assert.Single(document.Blocks.OfType<Section>());
+        Assert.Equal(MarkdownBlocks.QuoteBlockTag, quote.Tag);
+        Assert.True(quote.BorderThickness.Left > 0);
+        Assert.Equal(["Here is the message:", "after"], document.Blocks.OfType<Paragraph>().Select(p => TextOf(p).Trim()));
+
+        var inner = quote.Blocks.ToList();
+        Assert.Equal([typeof(Paragraph), typeof(Paragraph), typeof(Table), typeof(List)], inner.Select(b => b.GetType()));
+        Assert.Equal("Firewall request", TextOf(Assert.Single(InlinesOf(document).OfType<Bold>())));
+        var table = (Table)inner[2];
+        Assert.Equal(["Destination", "Port"], CellTexts(table.RowGroups[0].Rows[0]));
+        Assert.Equal(["10.0.0.44", "1433/TCP"], CellTexts(table.RowGroups[1].Rows[0]));
+        Assert.Equal(["one works", "two time out"], ((List)inner[3]).ListItems.Select(ItemText));
+        Assert.DoesNotContain(">", TextOf(quote));
+        // The last block inside gives up its gap, so the rule ends with the text.
+        Assert.Equal(0, inner[^1].Margin.Bottom);
+    });
+
+    // Up to three spaces may stand before the marker, a quote nests, a paragraph ends where a quote starts, and a
+    // line without the marker ends the quote (no lazy continuation; see the header).
+    [Fact]
+    public void A_quote_nests_and_ends_at_a_line_without_its_marker() => StaThread.Run(() =>
+    {
+        var document = MarkdownBlocks.Render("intro\n   > outer\n> > inner\nplain");
+
+        var quote = Assert.Single(document.Blocks.OfType<Section>());
+        Assert.Equal("outer", TextOf((Paragraph)quote.Blocks.FirstBlock).Trim());
+        var nested = Assert.IsType<Section>(quote.Blocks.LastBlock);
+        Assert.Equal(MarkdownBlocks.QuoteBlockTag, nested.Tag);
+        Assert.Equal("inner", TextOf(nested).Trim());
+        Assert.Equal(["intro", "plain"], document.Blocks.OfType<Paragraph>().Select(p => TextOf(p).Trim()));
+    });
+
+    // A ">" with no space after it is a comparison, not a quote, so it keeps its meaning; and a run of markers (a
+    // pasted merge conflict's ">>>>>>> origin/main") nests three quotes deep, then the rest stays as written.
+    [Fact]
+    public void A_comparison_stays_text_and_quotes_nest_three_deep_at_most() => StaThread.Run(() =>
+    {
+        var comparison = MarkdownBlocks.Render(">=5 GB free\n>90% used");
+        Assert.All(comparison.Blocks, b => Assert.IsType<Paragraph>(b));
+        Assert.Contains(">=5 GB free", TextOf(comparison));
+
+        var conflict = MarkdownBlocks.Render(">>>>>>> origin/main");
+        var depth = 0;
+        Block block = Assert.Single(conflict.Blocks);
+        while (block is Section section) { depth++; block = Assert.Single(section.Blocks); }
+        Assert.Equal(3, depth);
+        Assert.Equal(">>>> origin/main", TextOf(Assert.IsType<Paragraph>(block)).Trim());
     });
 
     // Task descriptions are written in sections under "## ..." lines (2026-11-23): each heading is its own semibold
