@@ -283,4 +283,114 @@ public sealed class RepoWatchTests
         Assert.False(RepoWatch.Watched(merged, task, Now));
         Assert.True(RepoWatch.Watched(merged with { Following = [new FollowedMerge(ids[0], Pr1, "merge1", Now)] }, task, Now));
     }
+
+    // --- THE PULL REQUEST'S OWN CI (Deskbar task e741a4e0) ---------------------------------------------------------------
+
+    static PullFacts Checked(PullRequestLink link, string headCommit, HeadChecks checks) =>
+        Open(link, "h1") with { HeadCommit = headCommit, Checks = checks };
+
+    // Pending, then finished on the same head: the session hears it once, and not again while nothing changes.
+    [Fact]
+    public void ChecksPassingOnTheSameHeadNudgeOnce()
+    {
+        var (board, ids) = Board(Pr1);
+        var running = Poll(RepoWatchState.Empty, board, Checked(Pr1, "abc1234567", HeadChecks.Pending));
+        Assert.Empty(running.Nudges);
+
+        var passed = Poll(running.State, board, Checked(Pr1, "abc1234567", HeadChecks.Success));
+
+        var nudge = Assert.Single(passed.Nudges);
+        Assert.Equal(ids[0], nudge.TaskId);
+        Assert.False(nudge.Rebase);
+        Assert.Contains("The checks on Deskbar #1 passed (head abc1234)", nudge.Text);
+        Assert.Empty(Poll(passed.State, board, Checked(Pr1, "abc1234567", HeadChecks.Success)).Nudges);
+    }
+
+    // A failure names the checks page and the commands that read it once, and says Deskbar watches the next run.
+    [Fact]
+    public void ChecksFailingNudgeWithWhereToLook()
+    {
+        var (board, _) = Board(Pr1);
+        var running = Poll(RepoWatchState.Empty, board, Checked(Pr1, "abc1234567", HeadChecks.Pending));
+
+        var text = Assert.Single(Poll(running.State, board, Checked(Pr1, "abc1234567", HeadChecks.Failure)).Nudges).Text;
+
+        Assert.Contains("A check failed on Deskbar #1 (head abc1234): https://github.com/AppifySheets/Deskbar/pull/1/checks", text);
+        Assert.Contains("gh pr checks 1 --repo AppifySheets/Deskbar", text);
+        Assert.Contains("start no watch of your own", text);
+    }
+
+    // Checks not reported yet (no rollup) count as unfinished: their end is told too.
+    [Fact]
+    public void ChecksFinishingAfterNoneYetNudge()
+    {
+        var (board, _) = Board(Pr1);
+        var none = Poll(RepoWatchState.Empty, board, Checked(Pr1, "abc1234567", HeadChecks.None));
+
+        Assert.Single(Poll(none.State, board, Checked(Pr1, "abc1234567", HeadChecks.Success)).Nudges);
+    }
+
+    // First seen already finished (Deskbar started, or the pull request was put on the task, after its CI ended): nothing,
+    // so a restart does not wake every session whose pull request is green.
+    [Fact]
+    public void ChecksFirstSeenFinishedNudgeNobody()
+    {
+        var (board, _) = Board(Pr1);
+
+        Assert.Empty(Poll(RepoWatchState.Empty, board, Checked(Pr1, "abc1234567", HeadChecks.Success)).Nudges);
+        Assert.Empty(Poll(RepoWatchState.Empty, board, Checked(Pr1, "abc1234567", HeadChecks.Failure)).Nudges);
+    }
+
+    // A push is a new head: finished checks on a head never seen running are not told (they belong to no run the watch
+    // saw), and the new head's run is told when it ends.
+    [Fact]
+    public void ChecksOnANewHeadAreToldOnlyAfterSeenRunning()
+    {
+        var (board, _) = Board(Pr1);
+        var running = Poll(RepoWatchState.Empty, board, Checked(Pr1, "aaa", HeadChecks.Pending));
+
+        var pushed = Poll(running.State, board, Checked(Pr1, "bbb", HeadChecks.Success));
+        Assert.Empty(pushed.Nudges);
+
+        var again = Poll(pushed.State, board, Checked(Pr1, "ccc", HeadChecks.Pending));
+        Assert.Contains("head ccc", Assert.Single(Poll(again.State, board, Checked(Pr1, "ccc", HeadChecks.Failure)).Nudges).Text);
+    }
+
+    // A failed check re-run goes Pending again on the same head: its end is told again.
+    [Fact]
+    public void ARerunOnTheSameHeadIsToldAgain()
+    {
+        var (board, _) = Board(Pr1);
+        var failed = Poll(Poll(RepoWatchState.Empty, board, Checked(Pr1, "abc", HeadChecks.Pending)).State, board, Checked(Pr1, "abc", HeadChecks.Failure));
+        Assert.Single(failed.Nudges);
+
+        var rerun = Poll(failed.State, board, Checked(Pr1, "abc", HeadChecks.Pending));
+        Assert.Empty(rerun.Nudges);
+        Assert.Contains("passed", Assert.Single(Poll(rerun.State, board, Checked(Pr1, "abc", HeadChecks.Success)).Nudges).Text);
+    }
+
+    // The memory forgets a pull request once it is merged or closed.
+    [Fact]
+    public void ChecksMemoryForgetsAMergedPullRequest()
+    {
+        var (board, _) = Board(Pr1);
+        var running = Poll(RepoWatchState.Empty, board, Checked(Pr1, "abc", HeadChecks.Pending));
+        Assert.True(running.State.ChecksSeen.ContainsKey(Pr1.Key));
+
+        Assert.False(Poll(running.State, board, Merged(Pr1)).State.ChecksSeen.ContainsKey(Pr1.Key));
+    }
+
+    // A conflict and passing checks in one poll: the rebase nudge and the checks nudge travel apart (WatchNudge.Rebase).
+    [Fact]
+    public void ChecksNudgeTravelsApartFromTheRebaseNudge()
+    {
+        var (board, _) = Board(Pr1);
+        var running = Poll(RepoWatchState.Empty, board, Checked(Pr1, "abc", HeadChecks.Pending));
+
+        var step = Poll(running.State, board, Checked(Pr1, "abc", HeadChecks.Success) with { Mergeable = Mergeable.Conflicting });
+
+        Assert.Equal(2, step.Nudges.Count);
+        Assert.Contains("passed", step.Nudges.Single(n => !n.Rebase).Text);
+        Assert.Contains("conflicts with main", step.Nudges.Single(n => n.Rebase).Text);
+    }
 }

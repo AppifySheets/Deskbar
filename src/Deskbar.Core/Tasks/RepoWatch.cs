@@ -20,7 +20,7 @@ namespace Deskbar.Core.Tasks;
 // with plain values and no clock, scheduler or gh.
 //
 // THE GH ANSWERS. One GraphQL query per repository asks, for each in-flight pull request, its state, mergeable flag,
-// canBeRebased and mergeStateStatus (whether GitHub can land it itself, task cf33474c), base branch, that base branch's head commit and its merge commit. The merge commit's workflow runs come from
+// canBeRebased and mergeStateStatus (whether GitHub can land it itself, task cf33474c), base branch, that base branch's head commit, its merge commit, and its own head commit with that commit's check rollup (task e741a4e0). The merge commit's workflow runs come from
 // `gh run list --commit <sha> --json name,status,conclusion,url`. Both parsers fail loudly (Result.Failure) on anything
 // unexpected, as RunningChanges.ParseMerge does: a look that cannot be read is a failed look, never a guess.
 public static class RepoWatch
@@ -157,6 +157,10 @@ public static class RepoWatch
                 && !(task.IsSnoozed && OnlyBehind(f))
                 && state.ConflictNudged.GetValueOrDefault(f.Link.Key) != f.BaseHead)
                 yield return (RebaseText(f, why.Value), true);
+            // ITS CHECKS FINISHED (Deskbar task e741a4e0): told once per head commit, when this poll finds the checks
+            // finished on the same head the last poll saw unfinished (ChecksFinished).
+            if (ChecksFinished(f))
+                yield return (ChecksText(f), false);
             // MERGED, only if seen Open before: one first seen already merged (a link recorded late, Deskbar off while
             // it merged) is left to its session under the old rule, since nothing says it is not already past this.
             if (IsNewMerge(f))
@@ -166,6 +170,25 @@ public static class RepoWatch
         bool IsNewMerge(PullFacts f) =>
             f.State == PullRequestState.Merged && f.MergeCommit.HasValue
             && state.Seen.TryGetValue(f.Link.Key, out var seen) && seen == PullRequestState.Open;
+
+        // THE PULL REQUEST'S OWN CI (Deskbar task e741a4e0). The watch told the merge and the runs on the merge commit, but
+        // not the pull request's checks before the merge, so sessions still polled those themselves and spent the shared
+        // REST budget doing it. Now a poll that finds the head commit's checks finished (Success or Failure) on the same
+        // head the last poll saw unfinished (Pending, or None: checks not reported yet) tells the session once.
+        // "The same head the last poll saw" is the whole guard, and it is deliberate:
+        // - a restart empties the memory, so a pull request whose CI finished while Deskbar was off is not told again on
+        //   every start (it would wake every session with a green pull request); one still running when Deskbar starts is
+        //   seen Pending first and told as usual;
+        // - a push is a new head, so the next CI run is told on its own; checks that start AND finish between two polls
+        //   (under a minute) go untold, which real CI does not do;
+        // - a re-run of a failed check goes Pending again on the same head, so its end is told as well;
+        // - a failure is told as soon as GitHub's rollup says FAILURE, even while other checks still run: the session can
+        //   read the failure and fix it at once.
+        bool ChecksFinished(PullFacts f) =>
+            f.State == PullRequestState.Open && f.HeadCommit.Length > 0
+            && f.Checks is HeadChecks.Success or HeadChecks.Failure
+            && state.ChecksSeen.TryGetValue(f.Link.Key, out var was)
+            && was.Head == f.HeadCommit && was.Checks is HeadChecks.Pending or HeadChecks.None;
 
         // One nudge per task and kind: the rebase texts apart from the rest, so the rebase nudge can skip the usage pace (WatchNudge.Rebase) without taking a merge's news along with it.
         var nudges = facts
@@ -194,6 +217,9 @@ public static class RepoWatch
                 open.Where(f => CannotLand(f).HasValue).Select(f => KeyValuePair.Create(f.Link.Key, f.BaseHead))),
             Following = [.. state.Following, .. newMerges],
             LastSuccess = Updated(state.LastSuccess, [KeyValuePair.Create(repository.ToLowerInvariant(), now)]),
+            // Task e741a4e0: each open pull request's head and checks as seen now; a merged or closed one is forgotten.
+            ChecksSeen = Updated(state.ChecksSeen.Where(kv => !endingNow.Contains(kv.Key)).ToDictionary(),
+                open.Select(f => KeyValuePair.Create(f.Link.Key, new SeenChecks(f.HeadCommit, f.Checks)))),
         };
         // The deploy pull requests this poll told the end of, per task, for TaskService.Watched to keep on the tasks.
         var deployEnded = facts
@@ -261,6 +287,19 @@ public static class RepoWatch
         + $"check it is still open and still blocked (gh api graphql -f query='{{ repository(owner: \"{f.Link.Owner}\", name: \"{f.Link.Repo}\") {{ pullRequest(number: {f.Link.Number}) {{ state mergeable mergeStateStatus canBeRebased }} }} }}'): "
         + "blocked is mergeable CONFLICTING, canBeRebased false with mergeable MERGEABLE, or mergeStateStatus BEHIND. "
         + $"If it merged, closed or GitHub can now land it, leave it alone. Otherwise rebase it onto the latest {f.BaseRef}, resolve and push it now, by the repository's own rules.";
+
+    // The CI-finished nudge (Deskbar task e741a4e0). It names the head commit, so a session that pushed again since knows the
+    // news is about an older commit. A failure points at the pull request's checks page and the commands that read the
+    // failure once: the session looks once, not in a loop. A success says what usually comes next, the user's merge.
+    static string ChecksText(PullFacts f)
+    {
+        var head = f.HeadCommit[..Math.Min(7, f.HeadCommit.Length)];
+        var repo = $"{f.Link.Owner}/{f.Link.Repo}";
+        return f.Checks == HeadChecks.Failure
+            ? $"A check failed on {f.Link.Label} (head {head}): {f.Link.Url}/checks. Read the failure once (gh pr checks {f.Link.Number} --repo {repo}, "
+              + "then gh run view <run id> --log-failed), fix it and push; Deskbar tells you when the checks on the new head finish, so start no watch of your own."
+            : $"The checks on {f.Link.Label} passed (head {head}). If it now waits only on the user's merge, make sure your question asks for exactly that; Deskbar tells you when it merges.";
+    }
 
     /// <summary>
     /// Whether a rebase nudge about <paramref name="keys"/> (WatchNudge.PullRequests) is still worth delivering: at least one
@@ -483,10 +522,16 @@ public static class RepoWatch
     /// inside <c>repository(owner: "...", name: "...")</c>. Owner and repo are GitHub names (letters, digits, '-', '_',
     /// '.'), which AskedPullRequests' link pattern already guarantees, so nothing here needs escaping.
     /// </summary>
+    // THE HEAD COMMIT'S CHECKS (Deskbar task e741a4e0): commits(last: 1) is the pull request's head commit, and its
+    // statusCheckRollup the one state GitHub folds all its checks and statuses into. It rides in the same GraphQL request
+    // the watch already makes every minute, so watching a pull request's CI costs no REST call at all. Sessions used to
+    // poll it themselves with `gh pr checks --watch` or `gh run watch`, on the REST budget the whole account shares (a bare
+    // `gh run watch` was measured at about 4,500 calls an hour on 2026-12-11, against a limit of 5,000).
     public static string Query(IReadOnlyList<PullRequestLink> links) =>
         $"{{ repository(owner: \"{links[0].Owner}\", name: \"{links[0].Repo}\") {{ "
         + string.Join(" ", links.Select(l =>
-            $"{Alias(l)}: pullRequest(number: {l.Number}) {{ state mergeable canBeRebased mergeStateStatus baseRefName baseRef {{ target {{ oid }} }} mergeCommit {{ oid }} }}"))
+            $"{Alias(l)}: pullRequest(number: {l.Number}) {{ state mergeable canBeRebased mergeStateStatus baseRefName baseRef {{ target {{ oid }} }} mergeCommit {{ oid }} "
+            + "commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } } }"))
         + " } }";
 
     /// <summary>
@@ -528,6 +573,28 @@ public static class RepoWatch
             ? Text(target, "oid")
             : "";
 
+    // commits(last: 1).nodes[0].commit: the pull request's head commit (Deskbar task e741a4e0), None when the answer has
+    // no such node (an older answer shape, or GitHub nulling what it cannot show).
+    static Maybe<JsonElement> HeadCommitOf(JsonElement pull) =>
+        pull.TryGetProperty("commits", out var commits) && commits.ValueKind == JsonValueKind.Object
+        && commits.TryGetProperty("nodes", out var nodes) && nodes.ValueKind == JsonValueKind.Array
+        && nodes.EnumerateArray().LastOrDefault() is { ValueKind: JsonValueKind.Object } node
+        && node.TryGetProperty("commit", out var commit) && commit.ValueKind == JsonValueKind.Object
+            ? Maybe.From(commit)
+            : Maybe<JsonElement>.None;
+
+    // The head commit's statusCheckRollup.state, folded (HeadChecks). A null rollup is a commit with no checks yet. An
+    // unknown word reads as Pending rather than finished, so a state GitHub adds later can never fake a "CI finished".
+    static HeadChecks ChecksOf(JsonElement commit) =>
+        commit.TryGetProperty("statusCheckRollup", out var rollup) && rollup.ValueKind == JsonValueKind.Object
+            ? Text(rollup, "state").ToUpperInvariant() switch
+            {
+                "SUCCESS" => HeadChecks.Success,
+                "FAILURE" or "ERROR" => HeadChecks.Failure,
+                _ => HeadChecks.Pending,
+            }
+            : HeadChecks.None;
+
     static Result<PullFacts> ParsePull(PullRequestLink link, JsonElement pull) =>
         Text(pull, "state").ToUpperInvariant() switch
         {
@@ -555,6 +622,8 @@ public static class RepoWatch
                 // is known, because GitHub answers false while it is still computing.
                 CanBeRebased = !(pull.TryGetProperty("canBeRebased", out var rebase) && rebase.ValueKind == JsonValueKind.False),
                 Behind = Text(pull, "mergeStateStatus").Equals("BEHIND", StringComparison.OrdinalIgnoreCase),
+                HeadCommit = HeadCommitOf(pull).Match(commit => Text(commit, "oid"), () => ""),
+                Checks = HeadCommitOf(pull).Match(ChecksOf, () => HeadChecks.None),
             }
             : Result.Failure<PullFacts>($"gh gave an unknown state for {link.Label}: {Text(pull, "state")}");
 
@@ -604,7 +673,23 @@ public sealed record PullFacts(PullRequestLink Link, PullRequestState State, Mer
 
     /// <summary>mergeStateStatus BEHIND: the repository requires it to be up to date before it merges, and it is not.</summary>
     public bool Behind { get; init; }
+
+    /// <summary>
+    /// The pull request's head commit (its last commit's oid), "" when gh did not say. The checks below are this
+    /// commit's, and a push makes a new head, so the CI-finished nudge is told once per head (Deskbar task e741a4e0).
+    /// </summary>
+    public string HeadCommit { get; init; } = "";
+
+    /// <summary>The head commit's check rollup (statusCheckRollup.state), None when it has no checks (yet).</summary>
+    public HeadChecks Checks { get; init; } = HeadChecks.None;
 }
+
+/// <summary>
+/// GitHub's statusCheckRollup state on a pull request's head commit, folded to what the CI-finished nudge needs (Deskbar
+/// task e741a4e0): None (no checks, or none reported yet), Pending (PENDING, or EXPECTED: a required check that has not
+/// reported), Success, Failure (FAILURE or ERROR).
+/// </summary>
+public enum HeadChecks { None, Pending, Success, Failure }
 
 /// <summary>One workflow run on a merge commit; <see cref="Conclusion"/> is lower case and "" while it runs.</summary>
 public sealed record RunFacts(string Name, string Url, bool Finished, string Conclusion)
@@ -718,9 +803,19 @@ public sealed record RepoWatchState(
     /// </summary>
     public IReadOnlyDictionary<string, IReadOnlyList<RunFacts>> RunsSeen { get; init; } = new Dictionary<string, IReadOnlyList<RunFacts>>();
 
+    /// <summary>
+    /// Per open pull request (link key), its head commit and that commit's checks as the last poll saw them (Deskbar task
+    /// e741a4e0): the CI-finished nudge fires when a poll finds the SAME head finished that this memory still holds as
+    /// unfinished. An entry leaves once its pull request is seen merged or closed.
+    /// </summary>
+    public IReadOnlyDictionary<string, SeenChecks> ChecksSeen { get; init; } = new Dictionary<string, SeenChecks>();
+
     public static readonly RepoWatchState Empty = new(
         new Dictionary<string, PullRequestState>(), new Dictionary<string, string>(), [], new Dictionary<string, DateTimeOffset>());
 }
+
+/// <summary>A pull request's head commit and its checks, as one poll saw them (RepoWatchState.ChecksSeen).</summary>
+public sealed record SeenChecks(string Head, HeadChecks Checks);
 
 /// <summary>
 /// The memory after a poll and the nudges it produced, and the deploy pull requests whose end those nudges tell (task
