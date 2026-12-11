@@ -39,6 +39,16 @@ namespace Deskbar.App;
 //                     a blank line, a pipeless line or another block (TableOf has the details). Cells are read for inline markdown; "\|" is a pipe inside a cell. Columns share
 //                     the width by how much text each holds, since a FlowDocument table cannot size a column to its
 //                     content. Without the dashes row the lines are a paragraph, as on GitHub.
+//   > quoted          a quote block (Deskbar task cd394cb8: a session's "here is the message for the network admin,
+//   >                 ready to send" showed every line with its ">" in front, and the table and list inside it as rows
+//   > - more          of pipes and dashes). Every consecutive line starting with ">" (up to three spaces before it)
+//                     belongs to it; the ">" and one space after it are dropped and what is left is read again as
+//                     markdown, so a quote holds paragraphs, lists, tables, code and quotes of its own. It is drawn
+//                     with a rule down its left edge and indented, as GitHub draws one. A line without ">" ends it:
+//                     GitHub's "lazy" continuation (a bare line carrying on the quoted paragraph) is not read, since
+//                     sessions mark every line and the plain line under a quote is far likelier their own words.
+//                     The ">" needs a space, another ">" or the line's end after it, so ">=5 GB" stays a comparison,
+//                     and quotes nest three deep at most (QuoteLine and QuoteDepthLimit have the reasons).
 //
 // TASK IDS (task 1789d0e3, Petre: "should give me clickable links"). Where the caller hands in the board's lookup
 // (taskOf), a task named in plain text by its eight-character id, or its whole id, becomes a link that opens that task
@@ -49,7 +59,7 @@ namespace Deskbar.App;
 // backticks, none clickable: "always include links when referencing deskbar tasks"). Sessions put ids in backticks
 // often, and the backticks were what kept 1789d0e3's links away from them.
 //
-// Anything else (quotes, an unclosed **) shows as the text it is, in a paragraph: a comment is never lost to a
+// Anything else (an unclosed **, a "#tag" without its space) shows as the text it is, in a paragraph: a comment is never lost to a
 // construct this does not know.
 //
 // COPY ON A CLICK (task b6af9445, Petre: "when there's a backticked or otherwise quoted command or something in the
@@ -93,6 +103,9 @@ internal static class MarkdownBlocks
     internal const string TableTag = "table";
     internal const string TableHeaderTag = "table-header";
 
+    /// <summary>The Tag of a quote block's section (lines starting with "&gt;"), for the tests and the window's styling.</summary>
+    internal const string QuoteBlockTag = "quote-block";
+
     /// <summary>The Tag of a double-quoted run's words (the quote marks are runs of their own beside it).</summary>
     internal const string QuoteTag = "quote";
 
@@ -125,6 +138,22 @@ internal static class MarkdownBlocks
     // document lands on (a chat bubble, the tasks panel, a task window) without a colour of their own.
     static readonly Brush TableRule = Frozen(Color.FromArgb(0x48, 0xFF, 0xFF, 0xFF));
     static readonly Brush TableHeaderFill = Frozen(Color.FromArgb(0x1C, 0xFF, 0xFF, 0xFF));
+
+    // A quote block's rule down its left edge: the same see-through white as a table's lines but stronger, since it is
+    // one line standing alone rather than a grid, and it has to read as "this is quoted" at a glance.
+    static readonly Brush QuoteRule = Frozen(Color.FromArgb(0x70, 0xFF, 0xFF, 0xFF));
+
+    // A quote line: up to three spaces, the ">", then a space (which belongs to the marker), another ">" (a nested
+    // quote) or the end of the line; the rest is the quoted line, kept as written (a list item's indent or a code
+    // line's spaces inside the quote survive). Stricter than GitHub, which also takes ">text": a session writes
+    // ">=5 GB free" or ">90%" as a comparison far more often than a quote without its space, and reading it as a quote
+    // would drop the ">" and turn the meaning round.
+    static readonly Regex QuoteLine = new(@"^ {0,3}>(?: |(?=>)|$)(.*)$", RegexOptions.Compiled);
+
+    // How deep quotes nest before a further ">" is left as text. Two levels is all a conversation quotes (a reply
+    // quoting a quote); a pasted merge conflict's ">>>>>>> origin/main" would otherwise be seven sections, each
+    // indented further, around two words.
+    const int QuoteDepthLimit = 3;
 
     // A list item: a dash, star or plus then a space; or a number with a full stop or a bracket then a space.
     static readonly Regex Bullet = new(@"^\s*[-*+]\s+(.*)$", RegexOptions.Compiled);
@@ -206,8 +235,14 @@ internal static class MarkdownBlocks
     // NewWorkspace is the hover button's opener on a web link (task 05724df6, LinkWorkspaceButton); null, no button. Only
     // Render passes one: a TextBlock's links (InlinesOf, a task line) sit on a line whose press picks the task.
     sealed record Reading(Action<Uri> Open, Copier? Copy, Copier LinkCopy, bool InLink = false, Func<string, Maybe<TaskItem>>? TaskOf = null,
-        Action<Uri, nint>? NewWorkspace = null, CommandRunner? Runner = null)
+        Action<Uri, nint>? NewWorkspace = null, CommandRunner? Runner = null, int QuoteDepth = 0)
     {
+        // Inside a quote block one level deeper (QuoteOf), so nesting stops at QuoteDepthLimit.
+        public Reading InsideQuote => this with { QuoteDepth = QuoteDepth + 1 };
+
+        // Whether a ">" line may still open a quote block here (see QuoteDepthLimit).
+        public bool QuotesAllowed => QuoteDepth < QuoteDepthLimit;
+
         // Inside a link's text nothing is copied or run: a click there is the link's.
         public Reading InsideLink => this with { Copy = null, InLink = true, Runner = null };
     }
@@ -243,8 +278,9 @@ internal static class MarkdownBlocks
         if (Numbered.IsMatch(first)) return ListOf(lines, Numbered, TextMarkerStyle.Decimal, open);
         if (Heading.Match(first) is { Success: true } heading) return (HeadingOf(heading.Groups[1].Value, open), 1);
         if (TableStarts(lines, 0)) return TableOf(lines, open);
+        if (open.QuotesAllowed && QuoteLine.IsMatch(first)) return QuoteOf(lines, open);
 
-        // A paragraph runs to the next blank line, fence, list item, heading or table. A table may follow its
+        // A paragraph runs to the next blank line, fence, list item, heading, quote or table. A table may follow its
         // introducing line directly, as GitHub allows, so the lead-in line is not read as the table's header.
         var taken = lines.TakeWhile((line, i) => i == 0 || !(EndsParagraph(line) || TableStarts(lines, i))).ToArray();
         return (ParagraphOf(taken, open), taken.Length);
@@ -252,7 +288,30 @@ internal static class MarkdownBlocks
 
     static bool EndsParagraph(string line) =>
         string.IsNullOrWhiteSpace(line) || line.TrimStart().StartsWith("```", StringComparison.Ordinal) || Bullet.IsMatch(line) || Numbered.IsMatch(line)
-        || Heading.IsMatch(line);
+        || Heading.IsMatch(line) || QuoteLine.IsMatch(line);
+
+    // A quote block: every consecutive line starting with ">", the marker dropped, the rest read again as blocks of its
+    // own (so a quote can hold a table, a list or another quote, which is the case task cd394cb8 showed). They go in a
+    // Section with a rule down its left edge. The last inner block gives up its bottom margin, so the rule ends with the
+    // text instead of a paragraph gap below it; the Section's own margin parts it from what follows. A quote of only
+    // ">" lines quotes nothing and shows nothing, as on GitHub. Past QuoteDepthLimit the ">" lines are read as
+    // paragraph text instead (Next checks the depth before calling this).
+    static (Block, int) QuoteOf(IReadOnlyList<string> lines, Reading open)
+    {
+        var taken = lines.TakeWhile(line => QuoteLine.IsMatch(line)).ToArray();
+        var inner = taken.Select(line => QuoteLine.Match(line).Groups[1].Value).ToArray();
+        var section = new Section
+        {
+            Tag = QuoteBlockTag,
+            BorderBrush = QuoteRule,
+            BorderThickness = new Thickness(3, 0, 0, 0),
+            Padding = new Thickness(10, 0, 0, 0),
+            Margin = new Thickness(0, 2, 0, 6),
+        };
+        Blocks(inner, open.InsideQuote).ToList().ForEach(section.Blocks.Add);
+        if (section.Blocks.LastBlock is { } last) last.Margin = new Thickness(last.Margin.Left, last.Margin.Top, last.Margin.Right, 0);
+        return (section, taken.Length);
+    }
 
     // Whether a table starts at line i: a line with a pipe, then a dashes row with as many cells (GitHub's rule; a
     // header of three cells over a dashes row of two is no table, and both stay the text they were).

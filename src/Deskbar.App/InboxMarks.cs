@@ -442,6 +442,18 @@ internal static class InboxLook
                     foreach (var inner in cell.Blocks) Emphasise(inner, size);
             }
         }
+        // A quote block (task cd394cb8): what it holds is emphasised like the same blocks outside it, and its inner
+        // blocks are parted the way the page parts its own (twice the gap), except the last, which keeps none so the
+        // quote's rule ends with its text.
+        else if (block is System.Windows.Documents.Section section)
+        {
+            foreach (var inner in section.Blocks)
+            {
+                if (inner != section.Blocks.LastBlock)
+                    inner.Margin = new Thickness(inner.Margin.Left, inner.Margin.Top, inner.Margin.Right, inner.Margin.Bottom * 2);
+                Emphasise(inner, size);
+            }
+        }
         else if (block is System.Windows.Documents.Paragraph paragraph)
         {
             if (Equals(paragraph.Tag, MarkdownBlocks.HeadingTag)) paragraph.Foreground = Strong;
