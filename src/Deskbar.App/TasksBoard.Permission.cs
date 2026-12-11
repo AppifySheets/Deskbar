@@ -37,15 +37,40 @@ public sealed partial class TasksBoard
         : id == ManagerSession.PageId ? desk.OfManager
         : desk.OfTask(tasks.Board, id);
 
+    /// <summary>
+    /// The mirror of a paired server's questions (Remote.HostedQuestionMirror, plan
+    /// docs/superpowers/plans/2026-12-11-hosted-permission-cards.md): a click on a COPY of a hosted session's question goes
+    /// to the server through it, checked by the desk's own rule for that kind of answer first, so a refusal keeps the card
+    /// as a local one does. None in a copy without the link: then no copies exist either.
+    /// </summary>
+    internal Remote.HostedQuestionMirror? HostedQuestions { get; set; }
+
+    // Whether a slot is a copy's (PermissionDesk.Pending.IsCopy).
+    bool IsCopy(string slot) => permissions?.All.Any(p => p.Slot == slot && p.IsCopy) == true;
+
+    // A copy's click: the mirror sends it, or says why it cannot.
+    Result Relayed(string slot, Func<PermissionRequest, Result> check, bool onCard, Func<Guid, Core.Remote.HostedAnswer> answer) =>
+        HostedQuestions?.Answer(slot, check, onCard, answer) ?? Result.Failure("This question has ended. Answer it in the terminal.");
+
     Result AnswerPermission(string slot, PermissionDecision decision) =>
-        permissions?.Answer(slot, decision) ?? Result.Failure("This question has ended. Answer it in the terminal.");
+        IsCopy(slot)
+            ? Relayed(slot, request => PermissionDesk.DecisionFits(request, decision), onCard: false,
+                id => new Core.Remote.HostedAnswer(id, Core.Remote.HostedAnswerKind.Decision, decision.ToString(), 0, [], ""))
+            : permissions?.Answer(slot, decision) ?? Result.Failure("This question has ended. Answer it in the terminal.");
 
     // A card's "Yes, and ..." built from one of Claude Code's suggestions (task bd55bd54, PermissionChoices).
     Result AnswerSuggestion(string slot, int index) =>
-        permissions?.AnswerSuggestion(slot, index) ?? Result.Failure("This question has ended. Answer it in the terminal.");
+        IsCopy(slot)
+            ? Relayed(slot, request => PermissionDesk.SuggestionLine(request, index).Bind(_ => Result.Success()), onCard: false,
+                id => new Core.Remote.HostedAnswer(id, Core.Remote.HostedAnswerKind.Suggestion, "", index, [], ""))
+            : permissions?.AnswerSuggestion(slot, index) ?? Result.Failure("This question has ended. Answer it in the terminal.");
 
     Result AnswerDialog(string slot, IReadOnlyDictionary<string, string> answers) =>
-        permissions?.AnswerDialog(slot, answers) ?? Result.Failure("This question has ended. Answer it in the terminal.");
+        IsCopy(slot)
+            ? Relayed(slot, request => PermissionDesk.DialogLine(request, answers).Bind(_ => Result.Success()), onCard: true,
+                id => new Core.Remote.HostedAnswer(id, Core.Remote.HostedAnswerKind.Dialog, "", 0,
+                    Core.Domain.ValueList.ToValueList(answers.Select(a => new Core.Remote.HostedPick(a.Key, a.Value))), ""))
+            : permissions?.AnswerDialog(slot, answers) ?? Result.Failure("This question has ended. Answer it in the terminal.");
 
     // A plan card's click (task 8dbbaa0b). What was decided goes into the task's thread as Deskbar's line, so the chat
     // keeps it after the card has gone: nothing else would say a plan was approved from here, or what the note was.
@@ -53,8 +78,11 @@ public sealed partial class TasksBoard
     {
         if (permissions is not { } desk) return Result.Failure("This question has ended. Answer it in the terminal.");
         var task = desk.All.FirstOrDefault(p => p.Slot == slot) is { } pending ? tasks.Board.TaskOf(pending.Request.SessionId) : default;
-        return desk.AnswerPlan(slot, decision, note)
-            .Tap(() => task.Tap(t => tasks.Note(t.Id, PlanAsk.ThreadLine(decision, note))));
+        var answered = IsCopy(slot)
+            ? Relayed(slot, request => PermissionDesk.PlanLine(request, decision, note).Bind(_ => Result.Success()), onCard: true,
+                id => new Core.Remote.HostedAnswer(id, Core.Remote.HostedAnswerKind.Plan, decision.ToString(), 0, [], note))
+            : desk.AnswerPlan(slot, decision, note);
+        return answered.Tap(() => task.Tap(t => tasks.Note(t.Id, PlanAsk.ThreadLine(decision, note))));
     }
 }
 

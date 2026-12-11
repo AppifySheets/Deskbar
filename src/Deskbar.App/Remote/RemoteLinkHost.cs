@@ -105,9 +105,11 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
         // start the server's settings do not allow is refused with the reason, which says more than a missing feature would.
         // It also runs a hosted session's calls for its own tasks (HostedCallRunner, step 4): the server reads that from
         // the client's Hello before it proxies anything, and answers the session itself for a client without it. And it
-        // keeps the outbox (part B): the server queues for it while it is away, and both sides read it from the other.
+        // keeps the outbox (part B): the server queues for it while it is away, and both sides read it from the other. And
+        // it carries a hosted session's permission questions both ways (HostedQuestionRelay on the server, HostedQuestionMirror
+        // on the client; plan docs/superpowers/plans/2026-12-11-hosted-permission-cards.md).
         identity = new LinkIdentity(manager.MachineId(), Environment.MachineName, appVersion)
-            { Features = [LinkFeatures.HostedStart, LinkFeatures.HostedProxy, LinkFeatures.HostedOutbox] };
+            { Features = [LinkFeatures.HostedStart, LinkFeatures.HostedProxy, LinkFeatures.HostedOutbox, LinkFeatures.HostedPermission] };
 
         StartClient();
 

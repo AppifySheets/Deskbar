@@ -84,9 +84,13 @@ public sealed partial class RemoteControl
     }
 
     // Whether the session's dialog still has its card, or was answered on it a moment ago.
+    // A hosted session's card is a copy the server sends (plan 2026-12-11-hosted-permission-cards, R4): until a set from its
+    // server has been applied on this connection (after this PC restarted, or while the link is coming back), the copy may
+    // simply not have arrived yet, so its question is not reworded to the terminal meanwhile.
     bool HasCard(TaskService service, string session) =>
         permissions is { } desk
-        && (desk.Of(session).Any(q => q.Request.IsAskUserQuestion) || desk.AnsweredOnCardSince(session, service.Now - CardGrace));
+        && (desk.Of(session).Any(q => q.Request.IsAskUserQuestion) || desk.AnsweredOnCardSince(session, service.Now - CardGrace)
+            || (taskSessions?.CardsUnsettled(session) ?? false));
 
     void OrphanedCardsGone(TaskService service) =>
         service.Board.Tasks

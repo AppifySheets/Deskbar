@@ -67,7 +67,8 @@ internal sealed class QuestionChimes
     void Look()
     {
         var (next, ring) = chime.After(QuestionChime.Waiting(tasks.Board),
-            permissions.All.Select(p => p.Slot).ToImmutableHashSet(StringComparer.Ordinal), DateTimeOffset.UtcNow);
+            // A question this PC relays to the paired client is drawn and chimed there, not here (hosted cards plan, R8).
+            permissions.All.Where(p => p.RelayId is null || p.IsCopy).Select(p => p.Slot).ToImmutableHashSet(StringComparer.Ordinal), DateTimeOffset.UtcNow);
         chime = next;
         if (!ring || !on()) return;
         var played = PlaySound("Notification.Default", 0, SndAlias | SndAsync | SndNoDefault | SndSystem);

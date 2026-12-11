@@ -33,6 +33,9 @@ public static class LinkProtocol
 [JsonDerivedType(typeof(HostedTask), "hosted-task")]
 [JsonDerivedType(typeof(OutboxFrom), "outbox-from")]
 [JsonDerivedType(typeof(OutboxEntries), "outbox-entries")]
+[JsonDerivedType(typeof(HostedQuestions), "hosted-questions")]
+[JsonDerivedType(typeof(HostedAnswer), "hosted-answer")]
+[JsonDerivedType(typeof(HostedAnswered), "hosted-answered")]
 public abstract record LinkMessage;
 
 // Client to server, first contact: proves the pairing code without sending it.
@@ -92,7 +95,15 @@ public sealed record HostedRow(Guid TaskId, string State, string? ShortId, strin
 
 // Server to client after every poll of `claude agents`: every hosted session the server has a record
 // of, ended and refused ones included, so the client can tell "ended" from "not sent".
-public sealed record HostedRows(ValueList<HostedRow> Rows) : LinkMessage;
+public sealed record HostedRows(ValueList<HostedRow> Rows) : LinkMessage
+{
+    // The server's permission card is in effect (its permission setting on, and its Claude Code new enough for the hook),
+    // so its hook script registers a hosted session's questions and relays them (HostedQuestions). The client reads it
+    // from the latest rows: a server that relays nothing must not get a page-led dialog question that points at a card
+    // which never comes (plan docs/superpowers/plans/2026-12-11-hosted-permission-cards.md, R3). An older server's rows
+    // have no such field and read as false.
+    public bool RelaysCards { get; init; }
+}
 
 // ---- the hosted session's calls (remote sessions step 4, plan PR A) ----
 
@@ -137,6 +148,44 @@ public static class OutboxKind
 // link's frame limit).
 public sealed record OutboxEntries(ValueList<OutboxEntry> Entries) : LinkMessage;
 
+// ---- a hosted session's permission questions (plan docs/superpowers/plans/2026-12-11-hosted-permission-cards.md) ----
+//
+// The server keeps the question: the slot its hook script polls, the code the answer must carry, and every rule that ends
+// it. The client shows a copy as a card on the task's page and sends back the click, never a code or an answer line; the
+// server turns the click into the slot's answer through its own PermissionDesk, from its own copy of the request.
+
+// One question the server relays. Id is the server's name for it (a fresh Guid per registration: the slot is a name of the
+// server's folder and the code never leaves it). Hook is the PermissionRequest JSON, cut when it is big (HostedQuestionSet,
+// R1), so a card can show a marked cut text. HeldMs: how long the server still offers it, a length and not a moment,
+// because the two PCs' clocks need not agree.
+public sealed record HostedQuestion(Guid Id, Guid TaskId, string SessionId, string Hook, long HeldMs);
+
+// Server to client: EVERY question the server relays now, the whole set, so one lost message cannot leave a card behind
+// and a client restart needs only the next set. Seq rises with every set one server process sends; the client ignores a
+// set older than the last it applied on the current connection (sends run on the pool and may pass each other, R2).
+public sealed record HostedQuestions(long Seq, ValueList<HostedQuestion> Questions) : LinkMessage;
+
+// One pick of a multiple-choice dialog: the question's text and the answer chosen (DialogAsk.AnswerLine's input).
+public sealed record HostedPick(string Question, string Answer);
+
+// Client to server: the user's click on a copy. Kind is one of HostedAnswerKind. Decision: a PermissionDecision's name for
+// "decision", a PlanDecision's for "plan". Index: the suggestion's for "suggestion". Picks: a dialog's answers. Note: the
+// plan's note. The server applies it through the PermissionDesk method of that kind, which builds the line from its own
+// request, so nothing the client sends can become the hook's output except through those methods' own rules.
+public sealed record HostedAnswer(Guid Id, string Kind, string Decision, int Index, ValueList<HostedPick> Picks, string Note) : LinkMessage;
+
+public static class HostedAnswerKind
+{
+    public const string Decision = "decision";
+    public const string Suggestion = "suggestion";
+    public const string Dialog = "dialog";
+    public const string Plan = "plan";
+}
+
+// Server to client: an answer the server could not apply (the question had ended, or its rules refused it). Sent only on
+// a refusal; the client notes it on the task, so a click that did not count says so.
+public sealed record HostedAnswered(Guid Id, string Error) : LinkMessage;
+
 public static class HostedState
 {
     public const string Starting = "starting";
@@ -159,6 +208,11 @@ public static class LinkFeatures
     // The client keeps the server's outbox: it sends HostedTask and OutboxFrom and applies OutboxEntries (step 4, PR B).
     // Without it the server answers a hosted session's calls that cannot go as PR A did, queueing nothing.
     public const string HostedOutbox = "hosted-outbox";
+
+    // A hosted session's permission questions cross the link (plan 2026-12-11-hosted-permission-cards): listed by both
+    // sides. The server relays questions only to a client that listed it, and the client counts on cards only from a
+    // server that listed it (and whose rows say RelaysCards).
+    public const string HostedPermission = "hosted-permission";
 }
 
 // JSON in and out. Read never throws: a bad frame from the other PC is an expected situation.

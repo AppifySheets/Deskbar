@@ -102,7 +102,8 @@ public partial class TasksWindow
         buttons.Children.Add(PlanButton(task, question, PlanDecision.Approve, ApprovePlanText, primary: true));
         buttons.Children.Add(PlanButton(task, question, PlanDecision.ApproveEdits, ApprovePlanEditsText));
         buttons.Children.Add(keep);
-        buttons.Children.Add(PermissionButton(task, question, TerminalChoice));
+        // Not for a hosted session's copy: its terminal is on the server (R10 of the hosted cards plan).
+        if (!question.IsCopy) buttons.Children.Add(PermissionButton(task, question, TerminalChoice));
         card.Children.Add(buttons);
         card.Children.Add(Text("\"Accept edits\" lets this session edit files without asking from now on, also after a restart.",
             11.5, InboxLook.Ink3, margin: new Thickness(0, 6, 0, 0)).Wrapped());

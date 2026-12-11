@@ -48,6 +48,13 @@ public partial class App : Application
     // through a lambda from ClaudeSessions.Start.
     Remote.HostedStarts? hostedStarts;
     Remote.HostedCallRunner? hostedCalls;
+    // A hosted session's permission questions (plan docs/superpowers/plans/2026-12-11-hosted-permission-cards.md): relayed
+    // from this PC when it runs sessions for the paired client, and shown here as copies when this PC is the client.
+    Remote.HostedQuestionRelay? hostedQuestionRelay;
+    Remote.HostedQuestionMirror? hostedQuestionMirror;
+    // Whether this machine's Claude Code runs the permission hook as measured (ClaudeVersion.SupportsPermissionHook), read
+    // once `claude --version` answers: with the setting, whether a hosted session's questions register here (RelaysCards).
+    volatile bool permissionHookSupported;
     WindowMonitor? monitor;
     // Flashing taskbar buttons. Held for the process lifetime like `monitor`: it owns a real
     // hwnd registered with the shell, and letting it go would silently stop the notification
@@ -2438,6 +2445,12 @@ public partial class App : Application
                 // client's task (remote sessions step 4, RemoteHosting.Hosted), and its caller polls for the answer.
                 Hosted = caller => remoteHosting?.Hosted(caller) ?? Maybe<ControlReply>.None,
                 ProxyWait = ticket => remoteHosting?.ProxyWait(ticket) ?? Core.Remote.HostedCalls.ForPoll(Core.Remote.HostedCalls.Unknown),
+                // A hosted session's permission questions (plan 2026-12-11-hosted-permission-cards): registered and relayed
+                // here when this PC runs the session; shown as copies, and their dialogs led to the page, when this PC is
+                // the client.
+                RelaysQuestions = session => remoteHosting?.RelaysQuestions(session) ?? false,
+                CardsRelayed = session => hostedQuestionMirror?.CardsRelayed(session) ?? false,
+                CardsUnsettled = session => hostedQuestionMirror?.CardsUnsettled(session) ?? false,
                 // `task manager`, the Manager button's twin (ManagerActions.Open), read when the command arrives.
                 Manager = () => managerActions?.Open() ?? Result.Failure(ClaudeActionsNotReady),
                 // `task manager compact|clear` and `task compact-session|clear-session` (task 3cd6deba), the twins of the
@@ -2639,6 +2652,7 @@ public partial class App : Application
             {
                 var waiter = claude.Waiter;
                 var startWaiter = waiter && claude.StartWaiter;
+                permissionHookSupported = claude.PermissionHook;
                 ClickTrace.Write($"claude skill: the comment waiter is {(waiter ? "on" : "off (Claude Code too old, or not found)")}"
                     + $", {(startWaiter ? "also" : "not")} at a session's start");
                 ClaudeSkill.Sync(manager.State.ClaudeSkill, manager.State.ClaudeTasks, waiter, manager.State.ClaudePermissions && claude.PermissionHook, startWaiter);
@@ -2759,7 +2773,14 @@ public partial class App : Application
         // takes the link's StartHosted, and after each poll of claudeSessions sends the client its records.
         remoteHosting = new Remote.RemoteHosting(manager, remoteLink!, new Deskbar.Windows.Claude.ClaudeCli(),
             new Deskbar.Windows.Claude.GitCli(), Path.Combine(AppPaths.NewStateDir, "remote"), claudeSessions.Live,
-            claudeSessions.BusyHold, ClickTrace.Write);
+            claudeSessions.BusyHold, ClickTrace.Write,
+            // Its rows say whether its permission card is in effect, so the client knows a hosted dialog's card will come.
+            relaysCards: () => manager.State.ClaudePermissionsInEffect && permissionHookSupported);
+        // And relays a hosted session's permission questions to the client's task page, applying the clicks that come back.
+        hostedQuestionRelay = new Remote.HostedQuestionRelay(PermissionDesk, remoteLink!, remoteHosting.TaskOfSession,
+            manager.StateChanged.StartWith(System.Reactive.Unit.Default).Select(_ => manager.State.ClaudePermissionsInEffect),
+            new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
+            ClickTrace.Write);
         // And sends the starts of repos set to run there (`remote run-on`) to the paired server, joining what it runs.
         hostedStarts = new Remote.HostedStarts(manager, tasks!, remoteLink!, new Deskbar.Windows.Claude.GitCli(), claudeSessions.BusyHold,
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
@@ -2769,6 +2790,12 @@ public partial class App : Application
         hostedCalls = new Remote.HostedCallRunner(tasks!, remoteLink!, hostedStarts, RunControl, Path.Combine(AppPaths.NewStateDir, "remote"),
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
             ClickTrace.Write);
+        // And shows the questions those sessions ask as cards on their tasks' pages (copies of the server's), sending the
+        // clicks back. RemoteControl decides which copies a card would show.
+        hostedQuestionMirror = new Remote.HostedQuestionMirror(PermissionDesk, tasks!, remoteLink!, control.HostedQuestions,
+            new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
+            ClickTrace.Write);
+        if (tasksBoard is not null) tasksBoard.HostedQuestions = hostedQuestionMirror;
 
         // Petre's comment on a task reaches its Claude session, waking it if idle (CommentWaker; plan
         // docs/superpowers/plans/2026-11-24-comment-wakes-session.md). It reads the sessions' list ClaudeSessions keeps,
@@ -4039,6 +4066,8 @@ public partial class App : Application
                 ManagerChat = ManagerChatSource,
                 // Allow / Deny from a task's page: the questions on show, as cards on the page and the Inbox's mark.
                 Permissions = PermissionDesk,
+                // A hosted session's copies are answered through the paired server (plan 2026-12-11-hosted-permission-cards).
+                HostedQuestions = hostedQuestionMirror,
                 // A task window starting or stopping to glow (task 65ddc874): the bar draws its window rows again, since a
                 // task change alone repaints only its task lines. Wired before RestoreWindows below, so reopened windows
                 // on waiting tasks glow from the start. Posted, not run inline: the change can come from a task window's
@@ -4739,6 +4768,10 @@ public partial class App : Application
         remoteHosting = null;
         hostedCalls?.Dispose();
         hostedCalls = null;
+        hostedQuestionRelay?.Dispose();
+        hostedQuestionRelay = null;
+        hostedQuestionMirror?.Dispose();
+        hostedQuestionMirror = null;
         hostedStarts?.Dispose();
         hostedStarts = null;
         // The remote link next (docs/superpowers/specs/2026-12-07-remote-sessions-design.md): its server frees its port and

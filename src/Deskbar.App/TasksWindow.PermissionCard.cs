@@ -130,8 +130,10 @@ public partial class TasksWindow
         var buttons = new WrapPanel { Margin = new Thickness(0, 9, 0, 0) };
         // The terminal's choices (PermissionChoices), then the card's own way back to the terminal. The manager's question
         // offers the same, auto mode included (task 01e576f8).
+        // A copy of a hosted session's question (its server holds it, plan 2026-12-11-hosted-permission-cards) has no way back
+        // to "the terminal": that terminal is on the server, where nobody watches (R10).
         PermissionChoices.Of(question.Request)
-            .Append(TerminalChoice)
+            .Concat(question.IsCopy ? [] : [TerminalChoice])
             .ToList()
             .ForEach(choice => buttons.Children.Add(PermissionButton(task, question, choice)));
         card.Children.Add(buttons);

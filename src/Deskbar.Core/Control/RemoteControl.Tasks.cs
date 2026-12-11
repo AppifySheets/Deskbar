@@ -1262,6 +1262,27 @@ public sealed record TaskSessionCommands(
     public Func<string, ControlReply> ProxyWait { get; init; } = _ => HostedCalls.ForPoll(HostedCalls.Unknown);
 
     /// <summary>
+    /// On the server (plan docs/superpowers/plans/2026-12-11-hosted-permission-cards.md): whether this PC runs the session
+    /// with this id for the paired client and relays its permission questions there (RemoteHosting.RelaysQuestions: the
+    /// session is on a hosted record, and the client listed the feature at its last connection). The default relays none.
+    /// </summary>
+    public Func<string, bool> RelaysQuestions { get; init; } = _ => false;
+
+    /// <summary>
+    /// On the client: whether the server a hosted session runs on relays its permission questions now (connected, listing
+    /// the feature, its rows saying its permission card is in effect), so a dialog's question may lead to the page
+    /// (CardDraws). The default: none, every hosted dialog leads to the terminal.
+    /// </summary>
+    public Func<string, bool> CardsRelayed { get; init; } = _ => false;
+
+    /// <summary>
+    /// On the client: whether a hosted session's card may still be on its way, because its server relays cards but no set
+    /// from it has been applied on the current connection yet (R4). While true the session counts as carded (HasCard), so a
+    /// page-led question is not reworded to the terminal before the copies come back. The default: never.
+    /// </summary>
+    public Func<string, bool> CardsUnsettled { get; init; } = _ => false;
+
+    /// <summary>
     /// `task manager`, the bar's Manager button's twin (ManagerActions.Open in the app): opens today's manager session,
     /// attaching to it, resuming it or starting it. Answers at once; a later failure is told in a message. An init
     /// property for the same reason as Transcript; the default refuses.

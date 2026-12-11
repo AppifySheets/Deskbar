@@ -70,9 +70,12 @@ public sealed class RemoteHosting : IDisposable
     /// <param name="stateFolder">The remote state folder (…\Deskbar\remote); the records are kept in hosted.json there.</param>
     /// <param name="live">Each successful poll of `claude agents` on this PC (ClaudeSessions.Live).</param>
     /// <param name="busyHold">The machine-busy hold's reason while it holds (ClaudeSessions.BusyHold).</param>
+    /// <param name="relaysCards">Whether this PC's permission card is in effect (its setting on and its Claude Code able to
+    /// run the hook), so a hosted session's questions register here and are relayed (HostedRows.RelaysCards).</param>
     public RemoteHosting(WorkspaceManager manager, IRemoteLink link, IClaudeCli claude, IGit git, string stateFolder,
-        IObservable<IReadOnlyCollection<ClaudeAgent>> live, Func<Maybe<string>> busyHold, Action<string> trace)
+        IObservable<IReadOnlyCollection<ClaudeAgent>> live, Func<Maybe<string>> busyHold, Action<string> trace, Func<bool>? relaysCards = null)
     {
+        this.relaysCards = relaysCards ?? (() => false);
         this.manager = manager;
         this.link = link;
         this.claude = claude;
@@ -113,6 +116,7 @@ public sealed class RemoteHosting : IDisposable
             .Subscribe(_ =>
             {
                 clientKeepsOutbox = link.Server.PeerFeatures.Contains(LinkFeatures.HostedOutbox);
+                clientTakesQuestions = link.Server.PeerFeatures.Contains(LinkFeatures.HostedPermission);
                 // Whatever waits goes at once on a new connection (finding 2): the client's own ask may have come before
                 // this subscription, or been lost.
                 SendOutbox(0);
@@ -126,6 +130,24 @@ public sealed class RemoteHosting : IDisposable
     }
 
     static readonly TimeSpan OutboxResend = TimeSpan.FromSeconds(30);
+    // Whether the client takes a hosted session's permission questions, as it said at its last connection; assumed until
+    // the first, as clientKeepsOutbox is (hosted cards plan, R9): a question asked while the client sleeps waits for it.
+    volatile bool clientTakesQuestions = true;
+    readonly Func<bool> relaysCards;
+
+    /// <summary>
+    /// Whether a hosted session's permission questions are registered here and relayed to the client (TaskSessionCommands.
+    /// RelaysQuestions, plan docs/superpowers/plans/2026-12-11-hosted-permission-cards.md): the session is on a hosted
+    /// record, by id or short id, and the client takes questions. A session still launching is not yet: its first
+    /// permission prompt comes after its first turn began, long after the launch printed its id.
+    /// </summary>
+    public bool RelaysQuestions(string sessionId) => clientTakesQuestions && TaskOfSession(sessionId).HasValue;
+
+    /// <summary>The client's task a hosted session works for, by its id or short id; none for a session this PC does not host.</summary>
+    public Maybe<Guid> TaskOfSession(string sessionId)
+    {
+        lock (gate) return book.TaskOf(sessionId);
+    }
     // Whether the client keeps the outbox, as it said at its last connection (finding 4).
     volatile bool clientKeepsOutbox = true;
 
@@ -591,7 +613,7 @@ public sealed class RemoteHosting : IDisposable
     {
         if (link.Server.State != LinkState.Connected) return;
         HostedRows rows;
-        lock (gate) rows = book.Rows();
+        lock (gate) rows = book.Rows() with { RelaysCards = relaysCards() };
         var sent = await link.ToClient(rows).ConfigureAwait(false);
         if (sent.IsFailure) trace($"remote hosting: rows not sent: {sent.Error}");
     }

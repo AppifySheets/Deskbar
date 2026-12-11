@@ -45,20 +45,26 @@ public static class PermissionHandover
     /// <summary>
     /// One question as handed over. <c>Mark*</c> are the transcript mark's parts, null when there was none. <c>Manager</c>:
     /// the manager session's question (task 1e8c8b98), which only the manager's page draws; a file from before it reads false.
+    /// <c>RelayId</c>: a hosted session's question this PC relays to the paired client (PermissionDesk.Pending.RelayId), so
+    /// a restart of the server puts it back relayed; a file from before it reads null, a question kept on this PC.
     /// </summary>
     public sealed record Entry(string Slot, string Code, string Hook, DateTimeOffset Arrived, DateTimeOffset Until, bool Listed,
-        string? MarkPath = null, long MarkLength = 0, string? MarkAsking = null, bool Manager = false)
+        string? MarkPath = null, long MarkLength = 0, string? MarkAsking = null, bool Manager = false, Guid? RelayId = null)
     {
         /// <summary>The question as it was on the desk, read again from the hook's JSON; none when that does not read.</summary>
         public Maybe<PermissionDesk.Pending> ToPending() =>
             PermissionRequest.Parse(Hook).AsMaybe().Map(request => new PermissionDesk.Pending(Slot, request, Arrived, Until, Listed,
-                MarkPath is { Length: > 0 } path ? new TranscriptMark(path, MarkLength, Maybe.From(MarkAsking)) : null, Manager));
+                MarkPath is { Length: > 0 } path ? new TranscriptMark(path, MarkLength, Maybe.From(MarkAsking)) : null, Manager, RelayId));
 
-        /// <summary>A question on the desk as an entry; none for a request not read from a hook (nothing to read again).</summary>
+        /// <summary>
+        /// A question on the desk as an entry; none for a request not read from a hook (nothing to read again), and none for
+        /// a client's copy of a server's question (PermissionDesk.Pending.Host): it has no slot here, and the server's next
+        /// set brings it back.
+        /// </summary>
         public static Maybe<Entry> Of(PermissionDesk.Pending pending, string code) =>
-            pending.Request.Hook is { Length: > 0 } hook
+            pending.Request.Hook is { Length: > 0 } hook && pending.Host is null
                 ? new Entry(pending.Slot, code, hook, pending.Arrived, pending.Until, pending.Listed,
-                    pending.Mark?.Path, pending.Mark?.Length ?? 0, pending.Mark?.Asking.GetValueOrDefault(), pending.Manager)
+                    pending.Mark?.Path, pending.Mark?.Length ?? 0, pending.Mark?.Asking.GetValueOrDefault(), pending.Manager, pending.RelayId)
                 : Maybe<Entry>.None;
     }
 
