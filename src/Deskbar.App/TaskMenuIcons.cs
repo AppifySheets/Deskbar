@@ -54,6 +54,7 @@ internal static class TaskMenuIcons
     internal const string ShowInPanel = "";    // a bulleted list: the tasks panel (task window only)
     internal const string PinToTop = "";       // a pin (task be98c892, "Pin to top"; Segoe Fluent Icons' Pin)
     internal const string Unpin = "";          // a pin struck through ("Unpin"; Segoe Fluent Icons' Unpin)
+    internal const string Priority = "";       // a lightning bolt: a priority task goes ahead (Deskbar task 861bbb5a)
     internal const string EndSessions = "";   // Segoe's PowerButton: a process ended ("End all sessions", Deskbar-reports #32)
 
     /// <summary>A menu item's icon: <paramref name="glyph"/> in the icon font, inheriting the item's ink.</summary>

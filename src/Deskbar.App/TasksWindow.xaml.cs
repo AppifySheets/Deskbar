@@ -2875,6 +2875,9 @@ public partial class TasksWindow : Window
 
     /// <summary>The line menu's pin items (task be98c892): pin to the top of the Inbox, or take the pin off.</summary>
     internal const string PinToTopText = "Pin to top";
+    // The line menu's priority items (Deskbar task 861bbb5a), the twins of the page's "Priority" checkbox.
+    internal const string MakePriorityText = "Make priority";
+    internal const string ClearPriorityText = "Clear priority";
 
     internal const string UnpinText = "Unpin";
     /// <summary>
@@ -3904,13 +3907,10 @@ public partial class TasksWindow : Window
                     .WithIcon(TaskMenuIcons.PinToTop));
         // PRIORITY (Deskbar task 861bbb5a, TaskItem.Priority): the twin of the page's "Priority" checkbox, checked while set.
         // Open lines, and a closed one still marked so the mark can come off. `task priority <id> on|off` is the remote twin.
+        // Words rather than a tick: every top-level item here wears an icon, and WPF draws the icon where the tick would go.
         if (Actions?.SetPriority is { } setPriority && !row.Closing && (row.Priority || row.Status != TaskStatus.Closed))
-        {
-            var priorityItem = Item(PriorityText, () => setPriority(id, !row.Priority));
-            priorityItem.IsCheckable = true;
-            priorityItem.IsChecked = row.Priority;
-            menu.Items.Add(priorityItem);
-        }
+            menu.Items.Add(Item(row.Priority ? ClearPriorityText : MakePriorityText, () => setPriority(id, !row.Priority))
+                .WithIcon(TaskMenuIcons.Priority));
         // Repeat (task 0b78269e, RepeatMenu): the five schedules, Custom… and, while it repeats, Off. Open lines only.
         if (Actions?.Repeat is { } repeat && row.Status != TaskStatus.Closed && !row.Closing)
         {
