@@ -52,7 +52,9 @@ public partial class TasksWindow
     /// <summary>The automation name of the Close button among an Inbox line's buttons.</summary>
     internal const string CloseTaskText = "Close task";
 
-    Button InboxLineOf(TaskRowView row, InboxLine line)
+    // drawnBelow: the subtasks drawn on a line of their own right under their parent in this draw (DrawInbox works it
+    // out), which the parent's list of subtasks leaves out (SubtaskShelfOnLine, task 1e2cae2b).
+    Button InboxLineOf(TaskRowView row, InboxLine line, IReadOnlySet<Guid> drawnBelow)
     {
         var needsYou = line.Mark is InboxMark.Asks or InboxMark.ReadyToMerge or InboxMark.WentQuiet or InboxMark.WaitsForDeploy;
         var grid = new Grid();
@@ -80,7 +82,7 @@ public partial class TasksWindow
         middle.Children.Add(chipRow);
         if (row.Problem is { Length: > 0 } problem) middle.Children.Add(ProblemOf(problem));
         // A parent lists its subtasks under its own text, every one in its state (task acd0897e, SubtaskShelfOnLine).
-        if (SubtaskShelfOnLine(row) is { } shelf) middle.Children.Add(shelf);
+        if (SubtaskShelfOnLine(row, drawnBelow) is { } shelf) middle.Children.Add(shelf);
         Grid.SetColumn(middle, 1);
         grid.Children.Add(middle);
 
@@ -389,17 +391,27 @@ public partial class TasksWindow
     //   * past LineShelfCap of them, "+N more", which opens the parent's page, where all are listed.
     // The subtasks keep their own lines where they are: this is a list on the parent, not a move. A nested line (a
     // subtask) has no subtasks of its own, subtasks being one level deep. Null for a line without subtasks.
-    FrameworkElement? SubtaskShelfOnLine(TaskRowView row)
+    //
+    // ONE SUBTASK IS ENOUGH (task 1e2cae2b, Petre, on a parent whose one subtask showed twice, as "SUBTASK" in this list
+    // and again as the "↳" line right below it: "one subtask is enough, you choose which one"). The list was made for
+    // subtasks with no line near the parent, the ones working, idle or asking in another block; a subtask drawn right
+    // under its parent (TaskViews.UnderParents, InboxLine.Nested) is already on screen. So the list leaves out the ones in
+    // drawnBelow and keeps the "↳" line, which has the buttons, the status line and the menu a bare link lacks (task
+    // 249a1e8a: "they are regular tasks"). The same rule the List's thread keeps (task 0eb943d8, TaskViews.DrawnUnderParents).
+    // The caption still counts every subtask, open ones included, so it agrees with "Close its N open subtasks first":
+    // the ones not listed are the lines right below. With every subtask drawn below, there is no list at all.
+    FrameworkElement? SubtaskShelfOnLine(TaskRowView row, IReadOnlySet<Guid> drawnBelow)
     {
-        var subtasks = row.PageSubtasks;
+        var family = row.PageSubtasks;
+        var subtasks = family.Where(s => !drawnBelow.Contains(s.Id)).ToArray();
         // Not on a closed parent's line either: its row carries the list only while its thread is open (PageSubtasks), and a
         // closed task has nothing left to wait for.
-        if (subtasks.Count == 0 || row.Nested || row.Status == TaskStatus.Closed) return null;
+        if (subtasks.Length == 0 || row.Nested || row.Status == TaskStatus.Closed) return null;
         var block = new StackPanel { Tag = LineSubtasksTag, Margin = new Thickness(0, 4, 0, 0) };
         AutomationProperties.SetName(block, "Subtasks");
         var open = row.OpenSubtasks.Count;
-        var caption = subtasks.Count == 1 ? "SUBTASK" : $"{subtasks.Count} SUBTASKS";
-        block.Children.Add(Text(open == subtasks.Count ? caption : $"{caption} · {open} OPEN", 10.5, InboxLook.Ink3,
+        var caption = family.Count == 1 ? "SUBTASK" : $"{family.Count} SUBTASKS";
+        block.Children.Add(Text(open == family.Count ? caption : $"{caption} · {open} OPEN", 10.5, InboxLook.Ink3,
             FontWeights.SemiBold, new Thickness(4, 0, 0, 1)));
         subtasks.Take(LineShelfCap).ToList().ForEach(sub =>
         {
@@ -407,9 +419,9 @@ public partial class TasksWindow
             link.Tag = LineSubtaskLinkTag;
             block.Children.Add(link);
         });
-        if (subtasks.Count > LineShelfCap)
+        if (subtasks.Length > LineShelfCap)
         {
-            var more = InboxButton(Text($"+{subtasks.Count - LineShelfCap} more", 12, InboxLook.Ink3), $"All {subtasks.Count} subtasks",
+            var more = InboxButton(Text($"+{subtasks.Length - LineShelfCap} more", 12, InboxLook.Ink3), $"All {family.Count} subtasks",
                 () => OpenInboxPage(row.Id), new Thickness(4, 1, 6, 1), Brushes.Transparent, 6, ignoredWhen: ClickIgnored);
             more.Template = (ControlTemplate)FindResource("LinkButton");
             more.Tag = LineSubtasksMoreTag;

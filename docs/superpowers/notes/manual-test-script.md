@@ -2287,6 +2287,7 @@ CB3. Click the subtask in the header: its own page opens, and Back returns to th
 CB4. Reopen the parent and give it two more subtasks, one of them closed: the caption reads "3 SUBTASKS · 2 OPEN", the open ones first and the closed one last, dimmed and struck through. Scroll the chat to its top: no subtask line or link sits under the description or at the head of the thread.
 CB5. Give the parent eight subtasks: the header shows six and scrolls the rest in place; the chat below keeps its room.
 CB6. Open the parent in its own window (Open in window): the subtasks are under the state line from the start. Press Close task there: the words show on the window's line above the page, once.
+CB7. Since [Deskbar task 1e2cae2b](https://deskbar.app/task#1e2cae2b-a94a-4fb4-a3f2-fe6e8ca38558), back on the list with the parent's page closed and Subtasks ticked: the subtask is drawn once, as its own "↳" line right under the parent, and the parent's line has no "SUBTASK" list under its text. It still starts with "Close its open subtask first".
 
 ## The manager in its own docked panel
 

@@ -255,6 +255,14 @@ public partial class TasksWindow
         // only. Ungrouped (one workspace on show, "By workspace" unticked), or with every line of one workspace, no
         // workspace caption is drawn and the sections are the top-level captions, as before. Pinned lines carry no
         // workspace, so their caption stays a top-level one above the first workspace.
+        // The Recent tab (task 21476d41) draws no nesting: its parent may not be in the tab, so a subtask is its own line
+        // with the parent named in front of its title ("↳ Parent › title", which ParentTitle gives every subtask).
+        TaskRowView Drawn(InboxLine line) =>
+            inbox.Tabbed && inboxTab == InboxTab.Recent && rows[line.Id].Nested ? rows[line.Id] with { Nested = false } : rows[line.Id];
+        // THE SUBTASKS DRAWN RIGHT UNDER THEIR PARENT (task 1e2cae2b, "one subtask is enough"): a nested line always comes
+        // right after its parent, in its block (InboxTabs, InboxWorkspaceGroups), so the parent's list of subtasks leaves
+        // these out (SubtaskShelfOnLine). Worked out before the loop, since the parent's line is drawn before them.
+        var drawnBelow = lines.Where(l => !InboxWorkspaceGroups.Folded(l, folded) && Drawn(l).Nested).Select(l => l.Id).ToHashSet();
         var underWorkspace = false;
         foreach (var (line, index) in lines.Select((l, i) => (l, i)))
         {
@@ -275,11 +283,9 @@ public partial class TasksWindow
                 captions.Add(InboxTabs.CaptionOf(section.Section).Caption);
                 Rows.Children.Add(SectionCaption(section.Section, section.Count, Rows.Children.Count > 0, underWorkspace));
             }
-            // The Recent tab (task 21476d41) draws no nesting: its parent may not be in the tab, so a subtask is its own
-            // line with the parent named in front of its title ("↳ Parent › title", which ParentTitle gives every subtask).
-            var row = inbox.Tabbed && inboxTab == InboxTab.Recent && rows[line.Id].Nested ? rows[line.Id] with { Nested = false } : rows[line.Id];
+            var row = Drawn(line);
             closing[row.Id] = row.Closing;
-            Rows.Children.Add(InboxLineOf(row, line));
+            Rows.Children.Add(InboxLineOf(row, line, drawnBelow));
         }
         Headers = captions;
         // THE LINES DRAWN, IN THEIR ORDER, as the List's Keys are (the tester's M1): F2 edits the selected line only when
