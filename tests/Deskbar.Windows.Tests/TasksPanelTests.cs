@@ -914,6 +914,66 @@ public class TasksPanelTests
         rig.Close();
     });
 
+    // Deskbar task 4fb07c0a, Petre's screenshot of 2026-12-11: "/iam-check-data" typed in a task page's comment box in
+    // the panel, and no list under it, though Claude Code listed the skill there (probed the same morning). The "/" list
+    // is a Popup with no owner window, as a menu and a tooltip are, so the panel's 1 s climb to the top of the band
+    // covered it within a second of it opening, and the bar's did the same wherever the two overlap. It is lifted back
+    // like a tooltip (OwnToolTips.Track) while it is open. Here a plain topmost window stands in for the bar, as in the
+    // tooltip's test above.
+    [Fact]
+    public void An_open_skill_list_is_lifted_back_above_the_bar_and_the_panel_after_they_climb_on_top() => StaThread.Run(() =>
+    {
+        var rig = new Rig();
+        var box = new System.Windows.Controls.TextBox { FontSize = 12 };
+        rig.Window.Content = box;
+        rig.Open();
+        var barWindow = new Window
+        {
+            WindowStyle = WindowStyle.None,
+            ResizeMode = ResizeMode.NoResize,
+            ShowInTaskbar = false,
+            ShowActivated = false,
+            Topmost = true,
+        };
+        barWindow.Show();
+        var bar = new WindowInteropHelper(barWindow).Handle;
+        rig.BarHwnd = bar;
+        var ink = System.Windows.Media.Brushes.White;
+        var list = new SkillCompletion(box,
+            () => Task.FromResult<IReadOnlyList<SkillChoice>>([new SkillChoice("iam-check-data", [])]),
+            () => true,
+            new SkillCompletion.Look(System.Windows.Media.Brushes.Black, ink, ink, ink, ink));
+        rig.Window.Activate();
+        box.Focus();
+        Assert.True(box.IsKeyboardFocused, "the box has no keyboard focus");
+        box.Text = "/iam";
+        box.CaretIndex = box.Text.Length;
+        rig.Pump();
+        Assert.True(list.IsOpen, "the list did not open");
+        Assert.Equal(["iam-check-data"], list.Shown);
+        var listHwnd = list.Handle;
+        Assert.NotEqual(0, listHwnd);
+        var panel = new WindowInteropHelper(rig.Window).Handle;
+
+        // The bar's climb, as FloatingBar.ReclaimTopmost makes it before lifting: the list is under the bar now.
+        NativeMethods.SetWindowPos(bar, NativeMethods.HWND_TOPMOST, 0, 0, 0, 0,
+            NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
+        Assert.True(Above(bar, listHwnd));
+
+        rig.Panel.ReclaimTopmost();
+        Assert.True(Above(listHwnd, bar), "the bar covers the list");
+        Assert.True(Above(listHwnd, panel), "the panel covers the list");
+        // The panel still took its place behind the bar, and still topmost: the list did not hold it back.
+        Assert.True(Above(bar, panel));
+        Assert.True(IsTopmost(rig.Window));
+
+        box.Text = "";
+        rig.Pump();
+        Assert.False(list.IsOpen);
+        barWindow.Close();
+        rig.Close();
+    });
+
     // The trace (CLAUDE.md, "Instrumentation"): one line per dock with its reason, and the geometry line (the granted
     // rectangle and the bar's edge) only when it changes. Nothing at all with tracing off.
     [Fact]

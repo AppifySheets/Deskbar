@@ -127,6 +127,12 @@ sealed class SkillCompletion
     /// <summary>The names the list shows, in order, without their "/" or "@" (for the tests).</summary>
     public IReadOnlyList<string> Shown => shown.Select(s => s.Name).ToList();
 
+    /// <summary>The list's own window, 0 while it has none (for the tests: where it sits in the topmost band).</summary>
+    public nint Handle =>
+        popup.Child is not null && PresentationSource.FromVisual(popup.Child) is System.Windows.Interop.HwndSource source
+            ? source.Handle
+            : 0;
+
     // What is typed at the caret, and in which list: a skill's "/name" at the start of the box first, else a mention's
     // "@name" anywhere, when this box has mentions. None, neither is being typed.
     Maybe<(char Mode, string Query)> Typed() =>
@@ -166,6 +172,11 @@ sealed class SkillCompletion
         var mine = ++opening;
         popup.MinWidth = box.ActualWidth;
         popup.MaxWidth = Math.Max(box.ActualWidth, 260);
+        // LIFTED LIKE A TOOLTIP WHILE OPEN (Deskbar task 4fb07c0a, "no skill shows up": /iam-check-data typed in a task
+        // page's comment box in the panel, no list). The popup has no owner window, so the panel's and the bar's 1 s
+        // climb to the top of the band (their ReclaimTopmost) covered it within a second of it opening. Tracked, it is
+        // put back above them right after each climb (OwnToolTips.Lift); untracked again in Close.
+        OwnToolTips.Track(popup);
         popup.IsOpen = true;
         _ = Load(mine);
     }
@@ -193,6 +204,7 @@ sealed class SkillCompletion
     {
         if (!popup.IsOpen) return;
         popup.IsOpen = false;
+        OwnToolTips.Untrack(popup);
         opening++;
         shown = [];
     }
