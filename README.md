@@ -732,8 +732,8 @@ subtasks is drawn under it, working, waiting or not, and none folds away while t
 still count each of them only in its own tab, and the panel's filters still apply to it. A script does the same with
 `deskbar.cmd task pin <id>` and `task unpin <id>`.
 
-A task can be made a priority. Tick "Priority" at the top of its page (or "Priority" on its line's "⋯" menu, in the
-tasks panel or on the bar), and its session no longer waits its turn: it starts, resumes and is woken past the start
+A task can be made a priority. Tick "Priority" at the top of its page (or "Make priority" on its line's "⋯" menu in the
+tasks panel, "Priority" on the bar's), and its session no longer waits its turn: it starts, resumes and is woken past the start
 queue, the machine-busy hold and the usage reserve. It still stops for your own hold, for Claude's own limit, for a
 lost login, and in the last 5% of either usage window, which stays yours. A small orange arrow marks its line. The tick
 lasts until you clear it or close the task, and a priority task still counts as running, so the others wait a little

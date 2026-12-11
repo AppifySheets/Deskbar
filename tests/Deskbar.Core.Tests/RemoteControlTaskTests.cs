@@ -1559,6 +1559,8 @@ public class RemoteControlTaskTests
              "snooze <id> 1h|3h|tomorrow|monday|<n>m|<n>h|<n>d", "wake <id>",
              // Task be98c892: pinned to the top of the Inbox.
              "pin <id>", "unpin <id>",
+             // Deskbar task 861bbb5a: the page's "Priority" checkbox.
+             "priority <id> on|off",
              "repeat <id> <schedule>|off [--model <model>] [--folder <path>]",
              // Task 3dd07539: the Reevaluate button's twin.
              "reevaluate <id>",
