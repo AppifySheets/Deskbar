@@ -13,6 +13,9 @@ namespace Deskbar.Core.Tasks;
 /// </summary>
 public sealed record BodyContext(string Login, Maybe<string> CodeRepo, Func<Guid, Maybe<IssueLink>> BriefingOf);
 
+/// <summary>An issue as the writer's look for an earlier one reads it (TaskIssueBody.ParseFound): where, its title and body, and whether closed.</summary>
+public sealed record FoundIssue(IssueLink Link, string Title, string Body, bool Closed);
+
 // THE TASK ISSUE'S BODY (task issue, spec docs/superpowers/specs/2026-12-10-task-issue-design.md, "What the issue says").
 //
 // Deskbar owns the body: it renders the task into markdown and overwrites whatever is there, so the first line says that
@@ -41,10 +44,38 @@ public static class TaskIssueBody
     // An HTML image tag is dropped whole: its src can be a local path.
     static readonly Regex ImgTag = new(@"<img\b[^>]*>", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
-    // Anything that names a file on this PC or a machine on its network: file:// URLs, drive-letter paths, UNC paths.
+    // Anything that names a file on this PC or a machine on its network (final review F7 widened it), in this order:
+    //   - file:// URLs;
+    //   - a drive path under Users, home or Program Files, whose folder names may hold spaces ("C:\Users\Jane Doe\...",
+    //     "C:\Program Files (x86)\My App\..."): a folder with spaces counts only while a separator follows it, so the path
+    //     stops at its last part and the prose after it ("... notes.txt for details") survives;
+    //   - any other drive path, with a backslash or a forward slash ("C:\x", "C:/x"); the drive letter must not follow a
+    //     letter or digit, or "http://" would read as the drive "p:/";
+    //   - a Git Bash drive path ("/c/Users/..."): one letter between two slashes, something after it, and the lookbehind
+    //     keeps a URL ("github.com/c/d", "http://c/d") and a relative path ("src/a/b", "./c/x") out of it;
+    //   - UNC paths ("\\server\share\...").
     static readonly Regex LocalPath = new(
-        @"file://[^\s)>\]]*|[A-Za-z]:\\[^\s)>\]]*|\\\\[^\s\\]+\\[^\s)>\]]*",
+        @"file://[^\s)>\]]*"
+        + @"|(?<![A-Za-z0-9])[A-Za-z]:[\\/](?:Users|home|Program Files(?: \(x86\))?)(?:[\\/][\w.()-]+(?: [\w.()-]+)*(?=[\\/]))*[\\/]?[^\s)>\]]*"
+        + @"|(?<![A-Za-z0-9])[A-Za-z]:[\\/][^\s)>\]]*"
+        + @"|(?<![\w:/.])/[A-Za-z]/[^\s)>\]]+"
+        + @"|\\\\[^\s\\]+\\[^\s)>\]]*",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+
+    // A user's folder name left in text after LocalPath ("/home/jane/...", "/Users/jane/..." from a Mac or Linux box): the
+    // name goes. The separator before it must not follow a word character, a dot, a colon or another slash, so a URL path
+    // ("github.com/home/x") is left alone.
+    static readonly Regex UserFolder = new(
+        @"(?<![\w.:/])[\\/](?:Users|home)[\\/][^\s\\/)>\]]+",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+
+    // "<!--" in free text would open an HTML comment that hides everything after it on GitHub, State and the hidden
+    // marker lines included (final review F4). A zero-width space between the dashes renders the same and opens nothing.
+    const string CommentOpen = "<!--";
+    const string CommentOpenNeutral = "<!-\u200B-";
+
+    /// <summary>GitHub refuses an issue title over 256 characters.</summary>
+    public const int MaxTitle = 256;
 
     // An @name followed by a letter or digit: it would notify that GitHub user.
     static readonly Regex Mention = new(@"@(?=[A-Za-z0-9])", RegexOptions.CultureInvariant);
@@ -62,12 +93,27 @@ public static class TaskIssueBody
     }
 
     // The one scrub every free-text field goes through before it is written (review of task 4): images become their alt
-    // text, local paths and file URLs become a placeholder, and an @name gets a zero-width space after the @ so it renders
-    // the same but notifies nobody (Deskbar rewrites the body, and colleagues watch these repositories).
+    // text, local paths and file URLs become a placeholder, a user's folder name becomes "(user)", "<!--" is neutralised
+    // so free text cannot hide the rest of the body (final review F4), and an @name gets a zero-width space after the @ so
+    // it renders the same but notifies nobody (Deskbar rewrites the body, and colleagues watch these repositories).
     static string Scrub(string text) =>
         Mention.Replace(
-            LocalPath.Replace(ImgTag.Replace(Image.Replace(text, m => m.Groups["alt"].Value), ""), "(local file)"),
+            UserFolder.Replace(
+                LocalPath.Replace(ImgTag.Replace(Image.Replace(text, m => m.Groups["alt"].Value), ""), "(local file)"),
+                "(user)")
+            .Replace(CommentOpen, CommentOpenNeutral, StringComparison.Ordinal),
             "@\u200B");
+
+    /// <summary>
+    /// The issue's title (final review F6): the task title's first non-blank line, scrubbed as free text is, its whitespace
+    /// collapsed, and cut to GitHub's 256 characters. The one title the writer creates and edits with, hashes and records,
+    /// so a two-line or overlong task title never fails a write or reads as a rename on every tick.
+    /// </summary>
+    public static string Title(TaskItem task) =>
+        Whitespace.Replace(Scrub(task.Title.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? ""), " ").Trim() is var one
+            && one.Length > MaxTitle
+            ? one[..(char.IsHighSurrogate(one[MaxTitle - 2]) ? MaxTitle - 2 : MaxTitle - 1)] + "\u2026"
+            : one.Length > 0 ? one : $"Task {TaskLink.Short(task.Id)}";
 
     // A value for one list item: scrubbed, on one line (a newline would end the item and let a line start with # or -),
     // and cut to MaxValue.
@@ -115,9 +161,11 @@ public static class TaskIssueBody
         if (task.Question.TryGetValue(out var question) && Value(question).Length > 0)
             yield return $"- Open question: {Value(question)}";
 
-        // PullRequestLink records no state (merged, closed, open), so each link stands alone; GitHub shows its state.
+        // PullRequestLink records no state (merged, closed, open), so each link stands alone. The bare URL, not a labelled
+        // link: GitHub renders a bare pull request URL in an issue as a reference with its state (open, merged, closed),
+        // which a [label](url) link would hide (final review, minors).
         foreach (var pr in task.PullRequests)
-            yield return $"- Pull request: [{pr.Label}]({pr.Url})";
+            yield return $"- Pull request: {pr.Url}";
 
         foreach (var deployed in task.Deployed)
             yield return $"- Deployed: {deployed.Key}" + (Value(deployed.Note) is { Length: > 0 } note ? $", {note}" : "");
@@ -145,6 +193,68 @@ public static class TaskIssueBody
     static string Hidden(TaskItem task, BodyContext context) =>
         $"<!-- deskbar:task {task.Id} -->"
         + (context.CodeRepo.TryGetValue(out var repo) ? $"\n<!-- deskbar:repo {repo} -->" : "");
+
+    // FINDING AN ISSUE DESKBAR MAY ALREADY HAVE OPENED (final review F4, ruling R6). A create whose answer was lost (a gh
+    // timeout after GitHub made the issue, or a restart mid-call) must not become a second issue, so the writer looks for
+    // one before it creates again. These are the pieces of that look that need no gh: the path of the list, the jq that
+    // turns GitHub's answer into one line per issue, the parse, and the marker test.
+
+    /// <summary>What a found issue's look is turned into, one JSON line per issue (pull requests flagged, and left out).</summary>
+    public const string FoundJq = "{number, title, body, state, pr: (.pull_request != null)}";
+
+    /// <summary>
+    /// The REST path of the issues <paramref name="login"/> opened in <paramref name="repo"/>, open and closed, newest first
+    /// (GitHub's default order): one page of 100 is enough, since the issue looked for was opened by the last create.
+    /// The list, not search: search is indexed with a delay and has its own, smaller rate limit.
+    /// </summary>
+    public static string CreatedByPath(string repo, string login) =>
+        $"repos/{repo}/issues?creator={Uri.EscapeDataString(login)}&state=all&per_page=100";
+
+    /// <summary>
+    /// gh's answer through <see cref="FoundJq"/> (one object per line, for a list or one issue) as found issues of
+    /// <paramref name="repo"/> ("owner/repo"); pull requests are left out. A line that does not read fails the whole
+    /// answer: a list read in part could miss the issue looked for, and a second issue would follow.
+    /// </summary>
+    public static Result<IReadOnlyList<FoundIssue>> ParseFound(string repo, string lines)
+    {
+        var parts = repo.Split('/');
+        if (parts.Length != 2) return Result.Failure<IReadOnlyList<FoundIssue>>($"'{repo}' is not an owner/repo");
+        try
+        {
+            return Result.Success<IReadOnlyList<FoundIssue>>(lines.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(line =>
+                {
+                    using var document = System.Text.Json.JsonDocument.Parse(line);
+                    var e = document.RootElement;
+                    var text = (string name) => e.TryGetProperty(name, out var v) && v.ValueKind == System.Text.Json.JsonValueKind.String ? v.GetString()! : "";
+                    return (Pr: e.TryGetProperty("pr", out var pr) && pr.ValueKind == System.Text.Json.JsonValueKind.True,
+                        Issue: new FoundIssue(new IssueLink(parts[0], parts[1], e.GetProperty("number").GetInt32()), text("title"), text("body"), text("state") == "closed"));
+                })
+                .Where(x => !x.Pr)
+                .Select(x => x.Issue)
+                .ToArray());
+        }
+        catch (Exception e) when (e is System.Text.Json.JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
+        {
+            return Result.Failure<IReadOnlyList<FoundIssue>>($"gh answered something unexpected for the issues of {repo}: {e.Message}");
+        }
+    }
+
+    // The hidden lines Hidden writes, as they are read back.
+    static readonly Regex HiddenLine = new(@"^<!-- deskbar:(?:task|repo) [^ ]+ -->$", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Whether <paramref name="body"/> is the issue Deskbar wrote for task <paramref name="id"/>: its TRAILING hidden lines
+    /// (the block of <c>&lt;!-- deskbar:... --&gt;</c> lines at the very end, as <see cref="Render"/> writes them) carry
+    /// <c>&lt;!-- deskbar:task id --&gt;</c>. A marker quoted anywhere earlier in the body (a description pasting another
+    /// issue's body, say) is never taken: adopting the wrong issue would overwrite someone's work.
+    /// </summary>
+    public static bool CarriesMarker(string body, Guid id) =>
+        body.Replace("\r\n", "\n").TrimEnd().Split('\n')
+            .Reverse()
+            .Select(l => l.Trim())
+            .TakeWhile(l => HiddenLine.IsMatch(l))
+            .Contains($"<!-- deskbar:task {id} -->");
 
     // The words the task window uses for a status (TaskStatus's own comment).
     static string StatusWord(TaskStatus status) => status switch
