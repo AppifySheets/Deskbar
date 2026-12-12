@@ -332,8 +332,9 @@ sealed class VoiceNote
         Show(Phase.Listening);
         var captured = await mine.Finished;
         feed.Dispose();
-        // Finish encodes thumbnails and thins the shots: on the pool, off the UI thread.
-        IReadOnlyList<TaskImageFiles.Pending> shots = watch is null ? [] : await Task.Run(watch.Finish);
+        // Finish thins the shots on the pool; their thumbnails are made back here on the UI thread (ScreenWatch's NO WPF
+        // OBJECT ON THE POOL).
+        var shots = watch is null ? [] : ScreenWatch.Pictures(await Task.Run(watch.Finish));
         if (ReferenceEquals(recorder, mine))
         {
             recorder = null;
