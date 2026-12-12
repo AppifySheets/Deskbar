@@ -263,7 +263,7 @@ public sealed partial class RemoteControl
                 .Match(p => TaskChange(service, id, t => service.Place(t.Id, t.Quadrant, p)), ControlReply.Fail),
             // A pull request on a task by hand (task e7aa49b1, TaskPullRequests): the link is read before the task is looked up.
             ["pr", var id, var url] => AskedPullRequests.In(url) is [var link]
-                ? TaskChange(service, id, t => service.AddPullRequest(t.Id, link))
+                ? TaskChange(service, id, t => AddPullRequest(service, t.Id, link))
                 : ControlReply.Fail($"'{url}' is not a GitHub pull request link (https://github.com/<owner>/<repo>/pull/<n>)"),
             // The task's deploy pull request by hand (task 1565789d): the manager's or the user's way to register one.
             ["pr", var id, var url, "--deploy"] => AskedPullRequests.In(url) is [var link]
@@ -344,6 +344,14 @@ public sealed partial class RemoteControl
             // The task in a window of its own (task dca4ebeb), as "Open in window" on a line's menu does. The task is found
             // first, so an unknown id refuses before any window opens; the reply is the task.
             ["open", var id] => TaskChange(service, id, task => openTaskWindow is { } open ? open(task) : Result.Failure(TaskWindowUnavailable)),
+            // The "Start a Deskbar task" button (Deskbar task 05f05836): the url is checked here, at once, so a bad one is
+            // refused before anything runs (TaskLink.ThreadOf accepts only a github.com issue or pull request); the canonical
+            // thread goes to the app, which makes or finds the task in the background and opens its window.
+            ["new-from", var url] => TaskLink.ThreadOf(url).Match(
+                thread => openThreadTask is { } open
+                    ? open(thread).Match(() => Said($"Opening a task for {thread.Label}."), ControlReply.Fail)
+                    : ControlReply.Fail(NewFromUnavailable),
+                () => ControlReply.Fail($"{url} is not a GitHub issue or pull request link.")),
             // The same in a new throwaway workspace below the one in front (Deskbar task fdbc8832), as "Open in a new
             // workspace" on a line's menu does.
             ["open", var id, "--new-workspace"] => TaskInNewWorkspace(service, id),
@@ -1159,8 +1167,17 @@ public sealed partial class RemoteControl
     ControlReply TaskInNewWorkspace(TaskService service, string id) =>
         TaskChange(service, id, task => openTaskInNewWorkspace is { } open ? open(task) : Result.Failure(TaskWindowUnavailable));
 
+    /// <summary>Why `task new-from` refuses in a copy of Deskbar with no task windows (no openThreadTask handed in).</summary>
+    public const string NewFromUnavailable = "Making a task from a GitHub thread is not available in this copy of Deskbar";
+
     /// <summary>Why `task open` refuses in a copy of Deskbar with no task windows (no openTaskWindow handed in).</summary>
     public const string TaskWindowUnavailable = "Task windows are not available in this copy of Deskbar";
+
+    /// <summary>
+    /// Why `task new-from` refuses in a copy of Deskbar whose button task maker is not built yet (App.OpenThreadTask).
+    /// A link client that reads it waits and asks again (TaskLinkCommandLine.Settled), as for <see cref="TaskWindowUnavailable"/>.
+    /// </summary>
+    public const string StillStartingUp = "Deskbar is still starting up";
 
     /// <summary>Why Claude is not started on a closed task, said by `task start` and by the menu (ClaudeTaskActions).</summary>
     public const string ClosedTaskRefusal = "The task is closed. Reopen it to start Claude on it.";

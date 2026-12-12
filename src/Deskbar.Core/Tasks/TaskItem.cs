@@ -632,6 +632,15 @@ public sealed record TaskItem(
     /// </summary>
     public bool Priority { get; init; }
 
+    /// <summary>
+    /// Whether the GitHub thread this task was made from (the "Start a Deskbar task" button, TaskFromThread; spec
+    /// docs/superpowers/specs/2026-12-10-task-issue-design.md, "The button") was still free for Claude to take when the
+    /// click made the task: it carried the label `claude` and either nobody was assigned (an issue) or this login was the only assignee. Start reads it to know it must claim
+    /// the thread (assign this login) before the session starts, and clears it once it has (TaskService.Claimed).
+    /// An init property like the flags, stored as an optional `unclaimed` written only when true.
+    /// </summary>
+    public bool Unclaimed { get; init; }
+
     /// <summary>Whether the task is snoozed (<see cref="SnoozedUntil"/>): hidden from the bar and the panel's usual views.</summary>
     public bool IsSnoozed => SnoozedUntil.HasValue;
 

@@ -63,6 +63,8 @@ public sealed class TaskIssueWriterTests
         public Result EditAnswer { get; set; } = Result.Success();
         public Result StateAnswer { get; set; } = Result.Success();
         public List<FoundIssue> Issues { get; } = [];
+        // Every edit's issue and body, to read what the follow-up edit wrote.
+        public List<(IssueLink Link, string Body)> Edits { get; } = [];
 
         public IReadOnlyList<string> Of(string verb) => Calls.Where(c => c.StartsWith(verb + " ", StringComparison.Ordinal) || c == verb).ToArray();
 
@@ -95,6 +97,7 @@ public sealed class TaskIssueWriterTests
             Edit: (link, title, body) =>
             {
                 Calls.Add($"edit {link.Key} {title}");
+                Edits.Add((link, body));
                 return Task.FromResult(EditAnswer);
             },
             SetState: (link, closed, completed) =>
@@ -233,8 +236,28 @@ public sealed class TaskIssueWriterTests
         Assert.True(task.BriefingSync.HasValue);
         Assert.Equal("Task 1", task.BriefingSync.Value.Title);
         Assert.False(task.BriefingSync.Value.Finished);
-        Assert.Empty(rig.GitHub.Of("edit"));
+        // The one edit is the button's, right after the create (A_new_issue_gets_its_button_in_the_edit_right_after_creation).
+        Assert.Equal(["edit octo-me/shop#1 Task 1"], rig.GitHub.Of("edit"));
         Assert.Empty(rig.Lines(ids[0]));
+    }
+
+    // THE BUTTON (task issue button): a new issue has no address when it is created, so the edit right after creation
+    // writes the body with its own button; once that edit has landed its hash is the stored one and nothing repeats.
+    [Fact]
+    public void A_new_issue_gets_its_button_in_the_edit_right_after_creation()
+    {
+        var (board, ids) = Board(Shop);
+        using var rig = new Rig(board);
+
+        rig.First();
+        rig.Next(3);
+        rig.Clock.AdvanceBy(TimeSpan.FromMinutes(30).Ticks);
+
+        var self = new IssueLink("octo-me", "shop", 1);
+        var edit = Assert.Single(rig.GitHub.Edits);
+        Assert.Equal(self, edit.Link);
+        Assert.Contains(TaskLink.StartButton(self), edit.Body);
+        Assert.Equal(TaskIssueBody.Hash("Task 1\n" + edit.Body.Replace("\r\n", "\n")), rig.Task(ids[0]).BriefingSync.Value.Hash);
     }
 
     [Fact]
@@ -330,16 +353,19 @@ public sealed class TaskIssueWriterTests
         rig.First();
         Assert.True(rig.Tasks.Describe(ids[0], "The shop's front page loads slowly.").IsSuccess);
 
+        // The first edit is the button's, made right after the create; the clock for the next body edit starts there.
+        Assert.Equal(["edit octo-me/shop#1 Task 1"], rig.GitHub.Of("edit"));
+
         rig.Next(9);
-        Assert.Empty(rig.GitHub.Of("edit"));
+        Assert.Single(rig.GitHub.Of("edit"));
 
         rig.Next();
-        Assert.Equal(["edit octo-me/shop#1 Task 1"], rig.GitHub.Of("edit"));
+        Assert.Equal(["edit octo-me/shop#1 Task 1", "edit octo-me/shop#1 Task 1"], rig.GitHub.Of("edit"));
         // Stamped when the edit landed: the tick at ten minutes, give or take the scheduler's hops.
         Assert.InRange(rig.Task(ids[0]).BriefingSync.Value.At, Made.AddMinutes(10), Made.AddMinutes(10).AddSeconds(1));
 
         rig.Next(12);
-        Assert.Single(rig.GitHub.Of("edit"));
+        Assert.Equal(2, rig.GitHub.Of("edit").Count);
     }
 
     [Fact]
@@ -352,7 +378,8 @@ public sealed class TaskIssueWriterTests
         Assert.True(rig.Tasks.Rename(ids[0], "Speed up the shop").IsSuccess);
         rig.Next();
 
-        Assert.Equal(["edit octo-me/shop#1 Speed up the shop"], rig.GitHub.Of("edit"));
+        // The button's edit came with the create; the rename is the second.
+        Assert.Equal(["edit octo-me/shop#1 Task 1", "edit octo-me/shop#1 Speed up the shop"], rig.GitHub.Of("edit"));
         Assert.Equal("Speed up the shop", rig.Task(ids[0]).BriefingSync.Value.Title);
     }
 
@@ -474,7 +501,8 @@ public sealed class TaskIssueWriterTests
         Assert.True(rig.Tasks.MarkDone(ids[0]).IsSuccess);
         rig.Next(15);
 
-        Assert.Empty(rig.GitHub.Of("edit"));
+        // Only the button's edit, made before the switch went off.
+        Assert.Single(rig.GitHub.Of("edit"));
         Assert.Empty(rig.GitHub.Of("state"));
         // Nothing is ever deleted: the issue stays on the task.
         Assert.Single(rig.Task(ids[0]).Issues, i => i.Side == IssueSide.Briefing);
@@ -490,11 +518,12 @@ public sealed class TaskIssueWriterTests
 
         Assert.True(rig.Tasks.Rename(ids[0], "Speed up the shop").IsSuccess);
         rig.Next(3);
-        Assert.Single(rig.GitHub.Of("edit"));
+        // The first edit is the failed button (traced, no line on the task); the rename is the second and is told once.
+        Assert.Equal(2, rig.GitHub.Of("edit").Count);
 
         Assert.True(rig.Tasks.Rename(ids[0], "Speed up the shop's front page").IsSuccess);
         rig.Next(3);
-        Assert.Equal(2, rig.GitHub.Of("edit").Count);
+        Assert.Equal(3, rig.GitHub.Of("edit").Count);
 
         Assert.Equal(["Could not update the GitHub issue [shop#1](https://github.com/octo-me/shop/issues/1): HTTP 502"], rig.Lines(ids[0]));
         Assert.Equal("Task 1", rig.Task(ids[0]).BriefingSync.Value.Title);
@@ -590,10 +619,11 @@ public sealed class TaskIssueWriterTests
         Assert.Equal([new IssueLink("octo-me", "shop", 1)], task.Issues.Where(i => i.Side == IssueSide.Briefing).Select(i => i.Link));
         Assert.Equal("Task 1", task.BriefingSync.Value.Title);
 
-        // The adopted issue holds what this task renders, so nothing more is written.
+        // The adopted issue holds a body without the button, so the normal hash-changed edit gives it its button, once.
         rig.Next(12);
         Assert.Single(rig.GitHub.Of("create"));
-        Assert.Empty(rig.GitHub.Of("edit"));
+        var edit = Assert.Single(rig.GitHub.Edits);
+        Assert.Contains(TaskLink.StartButton(edit.Link), edit.Body);
     }
 
     // FINAL REVIEW F4: the same, across a restart, with the issue's body as GitHub would hold it after the task changed.
@@ -738,7 +768,8 @@ public sealed class TaskIssueWriterTests
         Assert.Equal(256, title.Length);
         Assert.DoesNotContain("second", title);
         Assert.Equal(title, rig.Task(ids[0]).BriefingSync.Value.Title);
-        Assert.Empty(rig.GitHub.Of("edit"));
+        // Only the button's edit: the cut title is not read as a rename.
+        Assert.Single(rig.GitHub.Of("edit"));
     }
 
     // FINAL REVIEW F8: states, renames, the opening, then body edits. With the budget nearly spent by edits that are due,
@@ -758,6 +789,7 @@ public sealed class TaskIssueWriterTests
         rig.First();
 
         Assert.Equal(["create octo-me/shop Task 61"], rig.GitHub.Of("create"));
+        // 58 body edits, the create and the new issue's own button edit are the 60 writes.
         Assert.Equal(59, rig.GitHub.Of("edit").Count);
         Assert.Equal("create octo-me/shop Task 61", rig.GitHub.Calls.First(c => c.StartsWith("create ") || c.StartsWith("edit ")));
     }
@@ -776,11 +808,12 @@ public sealed class TaskIssueWriterTests
 
         Assert.True(rig.Tasks.Describe(ids[0], "Written after it was done.").IsSuccess);
         rig.Next(15);
-        Assert.Empty(rig.GitHub.Of("edit"));
+        // Only the button's edit, from before it was done.
+        Assert.Single(rig.GitHub.Of("edit"));
 
         Assert.True(rig.Tasks.Rename(ids[0], "Speed up the shop").IsSuccess);
         rig.Next();
-        Assert.Equal(["edit octo-me/shop#1 Speed up the shop"], rig.GitHub.Of("edit"));
+        Assert.Equal(["edit octo-me/shop#1 Task 1", "edit octo-me/shop#1 Speed up the shop"], rig.GitHub.Of("edit"));
     }
 
     // Final review, minors: a companion's grants are writes too, charged against the hour's budget.
@@ -796,5 +829,142 @@ public sealed class TaskIssueWriterTests
         Assert.Single(rig.GitHub.Of("companion"));
         Assert.Empty(rig.GitHub.Of("create"));
         Assert.Empty(rig.Task(ids[0]).Issues);
+    }
+
+    // PR 1 parked minor: the refusal line has its own kind, so a write line an earlier failure left on the task (said once
+    // per kind per run) does not swallow it.
+    [Fact]
+    public void A_refusal_line_is_not_swallowed_by_an_earlier_write_line()
+    {
+        var hub = new Hub { CreateError = "gh timed out after 20 s" };
+        var (board, ids) = Board(Shop);
+        using var rig = new Rig(board, hub: hub);
+        rig.First();
+        Assert.Single(rig.Lines(ids[0]));
+
+        hub.CreateError = "Issues are disabled for this repo (HTTP 410)";
+        rig.Next(10);
+
+        Assert.Equal(2, rig.Lines(ids[0]).Count);
+        Assert.Contains("octo-me/shop refuses new issues", rig.Lines(ids[0])[1]);
+    }
+
+    // PR 1 parked minor: an edit or a state change refused because of the repository (archived, 403, 404, 410) is
+    // remembered for the run as a create's refusal is: no task's issue there is written again, and one line is said.
+    [Fact]
+    public void An_archived_repository_stops_edits_for_the_run()
+    {
+        var hub = new Hub { EditAnswer = Result.Failure("Repository was archived so is read-only (HTTP 403)") };
+        var (made, ids) = Board(Shop, Shop);
+        var board = ids.Select((id, i) => (id, i)).Aggregate(made, (b, x) =>
+            b.AddIssue(x.id, new IssueLink("octo-me", "shop", 100 + x.i), IssueSide.Briefing, Made).Value
+                .BriefingWritten(x.id, new BriefingSync("old", $"Task {x.i + 1}", false, Made.AddHours(-1))).Value);
+        using var rig = new Rig(board, hub: hub);
+
+        rig.First();
+        rig.Next(30);
+
+        // The first edit found out; the second task's edit, due in the same tick, and every later one are held back.
+        Assert.Single(rig.GitHub.Of("edit"));
+        Assert.Single(rig.Lines(ids[0]));
+        Assert.Contains("octo-me/shop refuses", rig.Lines(ids[0])[0]);
+        Assert.Empty(rig.Lines(ids[1]));
+    }
+
+    // PR 1 parked minor: a task may hold several Filed threads in the target; every one is read before anything is created.
+    [Fact]
+    public void Every_filed_thread_in_the_target_is_checked_before_creating()
+    {
+        var (made, ids) = Board(Shop);
+        var first = new IssueLink("octo-me", "shop", 7);
+        var second = new IssueLink("octo-me", "shop", 8);
+        var board = made.AddIssue(ids[0], first, IssueSide.Filed, Made).Value.AddIssue(ids[0], second, IssueSide.Filed, Made).Value;
+        var hub = new Hub();
+        hub.Issues.Add(new FoundIssue(first, "Someone else's", "No marker here\n", false));
+        hub.Issues.Add(new FoundIssue(second, "Task 1", $"_Kept by Deskbar_\n\n<!-- deskbar:task {ids[0]} -->\n", false));
+        using var rig = new Rig(board, hub: hub);
+
+        rig.First();
+
+        Assert.Equal(["read octo-me/shop#7", "read octo-me/shop#8"], rig.GitHub.Of("read"));
+        Assert.Empty(rig.GitHub.Of("create"));
+        Assert.Contains(rig.Task(ids[0]).Issues, i => i.Link == second && i.Side == IssueSide.Briefing);
+    }
+
+    // PR 1 parked minor: the look's reads are gh calls against the same hourly limit, so they are counted, and a look the
+    // budget holds waits for a later tick (nothing is created blind).
+    [Fact]
+    public void Looking_for_an_earlier_issue_counts_against_the_budget()
+    {
+        // 60 tasks with issues whose bodies changed long ago spend the whole hour in edits; the last task wants a look
+        // (it holds a Filed thread) and then an issue. With every read counted the look is held and nothing is created.
+        var (made, ids) = Board(Enumerable.Repeat(Shop, 61).ToArray());
+        var filed = new IssueLink("octo-me", "shop", 7);
+        var board = ids.Take(60).Select((id, i) => (id, i)).Aggregate(made, (b, x) =>
+        {
+            var withIssue = b.AddIssue(x.id, new IssueLink("octo-me", "shop", 100 + x.i), IssueSide.Briefing, Made).Value;
+            return withIssue.BriefingWritten(x.id, new BriefingSync("old", $"Task {x.i + 1}", false, Made.AddHours(-1))).Value;
+        }).AddIssue(ids[60], filed, IssueSide.Filed, Made).Value;
+        var hub = new Hub();
+        hub.Issues.Add(new FoundIssue(filed, "Someone else's", "No marker\n", false));
+        using var rig = new Rig(board, hub: hub);
+
+        rig.First();
+
+        // The opening goes first in the tick: its read takes write number 1, its create number 2, its button edit 3, and
+        // the body edits fill the rest of the 60; the read being counted leaves one fewer edit than without it.
+        Assert.Single(rig.GitHub.Of("read"));
+        Assert.Equal(58, rig.GitHub.Of("edit").Count);
+        Assert.Single(rig.GitHub.Of("create"));
+    }
+
+    // Review of task 7: a look is started only when the budget has room for its reads AND the create after it. With one
+    // unit free the look would take it and the create be held, again every tick (a clean look is not remembered): so
+    // nothing is read, and the create lands once the hour frees room.
+    [Fact]
+    public void A_look_the_budget_cannot_finish_is_not_started_and_the_create_still_lands()
+    {
+        var (made, ids) = Board(Enumerable.Repeat(Shop, 59).ToArray());
+        var board = ids.Select((id, i) => (id, i)).Aggregate(made, (b, x) =>
+            b.AddIssue(x.id, new IssueLink("octo-me", "shop", 100 + x.i), IssueSide.Briefing, Made).Value
+                .BriefingWritten(x.id, new BriefingSync("old", $"Task {x.i + 1}", false, Made.AddHours(-1))).Value);
+        var hub = new Hub();
+        using var rig = new Rig(board, hub: hub);
+        rig.First();
+        Assert.Equal(59, rig.GitHub.Of("edit").Count);
+
+        var late = rig.Tasks.Create("Late task", Maybe<Guid>.None, new TaskSession("sx", Shop, Made, Maybe<DateTimeOffset>.None)).Value;
+        var filed = new IssueLink("octo-me", "shop", 7);
+        hub.Issues.Add(new FoundIssue(filed, "Someone else's", "No marker\n", false));
+        Assert.True(rig.Tasks.AddIssue(late.Id, filed, IssueSide.Filed, Made).IsSuccess);
+
+        rig.Next(5);
+        Assert.Empty(rig.GitHub.Of("read"));
+        Assert.Empty(rig.GitHub.Of("create"));
+
+        rig.Next(62);
+        Assert.Single(rig.GitHub.Of("create"));
+    }
+
+    // Review of task 7: a refused create marks the repository, which also stops edits of an existing issue there.
+    [Fact]
+    public void A_refused_create_stops_edits_of_an_existing_issue_in_the_same_repository()
+    {
+        var hub = new Hub { CreateError = "Issues are disabled for this repo (HTTP 410)" };
+        var (made, ids) = Board(Shop, Shop);
+        // The first task holds an issue whose body is due an edit; the second wants one created.
+        var board = made.AddIssue(ids[0], new IssueLink("octo-me", "shop", 100), IssueSide.Briefing, Made).Value
+            .BriefingWritten(ids[0], new BriefingSync("old", "Task 1", false, Made.AddHours(-1))).Value;
+        using var rig = new Rig(board, hub: hub);
+
+        rig.First();
+        var before = rig.GitHub.Of("edit").Count;
+        Assert.Single(rig.GitHub.Of("create"));
+
+        // Change the first task so that its body would be due again: the refusal holds it back.
+        Assert.True(rig.Tasks.Describe(ids[0], "New words.").IsSuccess);
+        rig.Next(15);
+
+        Assert.Equal(before, rig.GitHub.Of("edit").Count);
     }
 }

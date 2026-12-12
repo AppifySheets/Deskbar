@@ -1,3 +1,4 @@
+using CSharpFunctionalExtensions;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Deskbar.Core.Control;
@@ -46,10 +47,19 @@ static class TaskLinkCommandLine
     public static int Run(IReadOnlyList<string> args)
     {
         // A click has no console to print to, so whatever goes wrong is said in a message box.
-        if (args.Count != 1 || TaskLink.TaskIdOf(args[0]) is not { HasValue: true } found)
+        // Two verbs arrive here: task/<id> opens a task, new/<thread url> (the "Start a Deskbar task" button, spec
+        // docs/superpowers/specs/2026-12-10-task-issue-design.md, "The button") makes one from a GitHub thread. TaskIdOf
+        // never accepts a new/ form, so the order of the two checks is not what keeps them apart.
+        if (args.Count != 1)
             return Tell($"This is not a link to a Deskbar task:\n\n{string.Join(" ", args)}", ControlReply.Failed);
-        var id = found.Value;
-        string[] open = ["task", "open", id];
+        var taskId = TaskLink.TaskIdOf(args[0]);
+        var thread = TaskLink.ThreadOf(args[0]);
+        if (!taskId.HasValue && !thread.HasValue)
+            return Tell($"This is not a link to a Deskbar task:\n\n{string.Join(" ", args)}", ControlReply.Failed);
+        // Empty id means the new/ verb, which has no task id (Result words its failures in terms of the button).
+        var id = taskId.GetValueOrDefault("");
+        // new-from takes the canonical thread url, never the raw argument; the retry and not-running paths are the same.
+        string[] open = taskId.HasValue ? ["task", "open", id] : ["task", "new-from", thread.Value.Url];
 
         // The shell started this process from a click, so it may bring a window forward; the window to bring forward
         // belongs to the running Deskbar, another process. Passing the right on lets that window come to the front
@@ -73,14 +83,23 @@ static class TaskLinkCommandLine
     }
 
     // A reply worth no second try: the task opened, or a refusal that waiting will not change (an unknown task). Not
-    // settled: no Deskbar listening yet, or one listening whose task windows are not wired yet.
+    // settled: no Deskbar listening yet, or one listening whose task windows are not wired yet, or (the new/ verb, final
+    // review of PR 2, M5) one whose button task maker is not built yet and answers that it is still starting up.
     static bool Settled(ControlReply reply) =>
         reply.ExitCode != ControlReply.NotRunning
-        && !(reply.ExitCode != ControlReply.Ok && reply.Output.Contains(RemoteControl.TaskWindowUnavailable, StringComparison.Ordinal));
+        && !(reply.ExitCode != ControlReply.Ok
+            && (reply.Output.Contains(RemoteControl.TaskWindowUnavailable, StringComparison.Ordinal)
+                || reply.Output.Contains(RemoteControl.StillStartingUp, StringComparison.Ordinal)));
 
     static int Result(string id, ControlReply reply) =>
         reply.ExitCode == ControlReply.Ok
             ? reply.ExitCode
+            // The new/ verb has no task id: say what failed in terms of the button.
+            : id.Length == 0
+                // A click makes a task and starts nothing (spec "The button"), so the words are "made", never "started".
+                ? Tell(reply.ExitCode == ControlReply.NotRunning
+                    ? "Deskbar did not answer, so no task was made. Start Deskbar and click the button again."
+                    : $"Deskbar could not make a task from this thread.\n\n{reply.Output}", reply.ExitCode)
             : Tell(reply.ExitCode == ControlReply.NotRunning
                 ? $"Deskbar did not answer, so task {id[..8]} could not be opened. Start Deskbar and click the link again."
                 // The board has no such task: most likely a link from someone else's pull request or issue, which

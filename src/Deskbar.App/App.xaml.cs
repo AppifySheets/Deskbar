@@ -2378,6 +2378,10 @@ public partial class App : Application
             // `task open <id> --new-workspace` (Deskbar task fdbc8832), the twin of the line menus' "Open in a new workspace"
             // (TasksBoard.OpenInNewWorkspace), read at the command for the same reason.
             openTaskInNewWorkspace: task => tasksBoard?.OpenInNewWorkspace(task.Id) ?? Result.Failure(RemoteControl.TaskWindowUnavailable),
+            // `task new-from <url>` (the "Start a Deskbar task" button, App.TaskIssues.cs): started in the background.
+            openThreadTask: OpenThreadTask,
+            // The button atop a pull request newly put on a task (App.TaskIssues.cs, PullRequestButtons).
+            pullRequestRecorded: PullRequestRecorded,
             // `goal ...` and `task goal`, the planner's pipe twins (RemoteControl.Goals.cs).
             goals: goals,
             // `voice-microphone` (Deskbar task 7387962b): the microphones Windows has, listed when the command arrives.
@@ -2389,7 +2393,8 @@ public partial class App : Application
                 // `go` and `open-session` record pipe-go in the wake ledger when they resume a session (WakeLedger).
                 Go: task => claudeActions?.Go(task, Core.Tasks.WakeReason.PipeGo) ?? GoToTask(task),
                 Folders: task => claudeActions?.Folders(task) ?? [],
-                Start: (task, folder, model) => claudeActions?.Start(task, folder, model) ?? Result.Failure(ClaudeActionsNotReady),
+                // A refusal for a click-made task waiting for Start is also written on the task (SaidOnTask), here and in the two below.
+                Start: (task, folder, model) => claudeActions is { } starting ? starting.SaidOnTask(task.Id, starting.Start(task, folder, model)) : Result.Failure(ClaudeActionsNotReady),
                 OpenSession: (task, session) => claudeActions?.OpenSession(task, session, Core.Tasks.WakeReason.PipeGo) ?? Result.Failure(ClaudeActionsNotReady))
             {
                 // `task close --stop-claude` (task 37cd7081), the twin of the ticks' "Stop Claude and close".
@@ -2401,12 +2406,12 @@ public partial class App : Application
                 EndSessions = (task, session) => claudeActions?.EndSessions(task, session) ?? Result.Failure<int>(ClaudeActionsNotReady),
                 // `task start <id> --anyway` and `task hold <id>` (task baf83d68), the line menu's Start anyway and Hold.
                 // Its reply says what went (a new session, a waiting start, already working, or queued N behind).
-                StartAnyway = (task, folder) => claudeActions?.StartAnyway(task, folder) ?? Result.Failure<string>(ClaudeActionsNotReady),
+                StartAnyway = (task, folder) => claudeActions is { } starting ? starting.SaidOnTask(task.Id, starting.StartAnyway(task, folder)) : Result.Failure<string>(ClaudeActionsNotReady),
                 Hold = (task, untilLimits) => claudeActions?.Hold(task, untilLimits) ?? Result.Failure(ClaudeActionsNotReady),
                 // A session's `task subtask` starting the subtask's session (task fa056b2f), and `task start` itself (task
                 // 43833985: another session or the manager starting a task put a terminal on Petre's screen): no window,
                 // no message box.
-                StartQuietly = (task, folder, model) => claudeActions?.Start(task, folder, model, quiet: true) ?? Result.Failure(ClaudeActionsNotReady),
+                StartQuietly = (task, folder, model) => claudeActions is { } starting ? starting.SaidOnTask(task.Id, starting.Start(task, folder, model, quiet: true)) : Result.Failure(ClaudeActionsNotReady),
                 // The manager session's folder, so a call from it is refused close, delete and done (manager session design).
                 ManagerFolder = Core.Tasks.ManagerSession.FolderIn(AppPaths.NewStateDir),
                 // The usage investigator's folder, so its SessionStart gets its own line (usage watch step 2), and the
@@ -2873,7 +2878,9 @@ public partial class App : Application
             Deskbar.Windows.Claude.GitHubCli.Changed, Deskbar.Windows.Claude.GitHubCli.Login,
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
             trace: ClickTrace.On ? ClickTrace.Write : null,
-            enabled: () => manager.State.ClaudeTasksInEffect);
+            enabled: () => manager.State.ClaudeTasksInEffect,
+            // This PC's own claims are no news to a click-made task waiting for Start (TaskIssues.Step, re-review R4).
+            machineId: manager.MachineId());
 
         // The Claude inbox (PR comment watch part 2, App.Inbox.cs): once a minute it asks GitHub for the threads assigned to
         // this gh login with the label `claude` and for the team intake's unassigned ones, claims each it takes, makes its
@@ -2885,6 +2892,11 @@ public partial class App : Application
         // GitHub issue of a task in a switched-on repository (one a minute), keeps its title and body current and closes or
         // reopens it with the task. Silent while ClaudeTasksInEffect is off, and without gh it calls nothing else.
         StartTaskIssues(manager, tasks!,
+            new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)));
+        // The "Start a Deskbar task" button's task maker (App.TaskIssues.cs, control command `task new-from`).
+        StartTaskFromThread(manager, tasks!);
+        // The button atop a recorded pull request's description (App.TaskIssues.cs, PullRequestButtons).
+        StartPullRequestButtons(
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)));
 
         commentWaker = new CommentWaker(tasks!, () => manager.State.ClaudeTasksInEffect, claudeSessions.Live, claudeSessions.Resumable, claudeSessions.EndedOnApiError, commentInbox,
@@ -3002,6 +3014,10 @@ public partial class App : Application
             {
                 // The user's own click starts at once, whatever the cap (C3 of the limit-resume fix).
                 StartUncapped = (task, folder, model) => claudeSessions.Start(task, folder, model, capped: false),
+                // Start's claim on a click-made task's thread (task issue spec, "The button" step 4): the Claude inbox's own
+                // claim steps (App.Inbox.cs). Read when a Start presses it, long after start-up built the inbox.
+                ClaimForStart = (id, thread) => claudeInbox?.ClaimForStart(id, thread)
+                    ?? Task.FromResult<Core.Tasks.ClaimOutcome>(new Core.Tasks.ClaimOutcome.Failed("Deskbar is still starting up")),
                 // The pipe's `task go` and `task open-session` wait for the usage pace (usage pacing step 3, section 4).
                 ResumeHeld = claudeSessions.ResumeHeld,
                 // A session Deskbar is taking a message to counts as working from the comment on (task 573d3323).
@@ -3990,9 +4006,15 @@ public partial class App : Application
                 switchMode: (task, session, mode) => claudeActions?.SwitchMode(task, session, mode) ?? Result.Failure(ClaudeActionsNotReady),
                 // Start anyway and Hold on a line's menu (task baf83d68): the twins of `task start <id> --anyway` and
                 // `task hold <id>`, each offered only where it would act.
-                startsAnyway: task => claudeSessions?.WaitsToGo(task) ?? false,
+                // Also on an open Unclaimed task (final review of PR 2, M12): a click-made task whose Start lost its claim
+                // keeps the mark, and every later Start loses the same way, so the person's Start anyway is its way out.
+                // Left out while Start's own claim is out (re-review R2): the claim's outcome is the start then.
+                startsAnyway: task => (task.IsOpen && task.Unclaimed && !(claudeActions?.ClaimingNow(task.Id) ?? false))
+                    || (claudeSessions?.WaitsToGo(task) ?? false),
                 // The menu shows a refusal only; what went is the verb's reply, and the line itself shows it here.
-                startAnyway: task => claudeActions is { } actions ? (Result)actions.StartAnyway(task) : Result.Failure(ClaudeActionsNotReady),
+                // byPerson: this is the person's own click, which may start an Unclaimed task without a claim
+                // (ClaudeTaskActions.StartAnyway writes that on the task first); the pipe's twin may not.
+                startAnyway: task => claudeActions is { } actions ? (Result)actions.StartAnyway(task, byPerson: true) : Result.Failure(ClaudeActionsNotReady),
                 holds: task => claudeSessions?.CanHold(task) ?? false,
                 hold: task => claudeActions?.Hold(task) ?? Result.Failure(ClaudeActionsNotReady),
                 // "Hold until the limits are back" beside Hold (task baf83d68), the twin of `task hold <id> --until-limits`.
@@ -4298,6 +4320,7 @@ public partial class App : Application
             issueWatchPoll?.Dispose();
             claudeInbox?.Dispose();
             taskIssueWriter?.Dispose();
+            pullRequestButtons?.Dispose();
             worktreeCleanup?.Dispose();
             claudeSessions?.Dispose();
             // The tasks panel, before WPF's Shutdown closes its window (which follows this event when nothing cancels
@@ -4864,6 +4887,7 @@ public partial class App : Application
         issueWatchPoll?.Dispose();
         claudeInbox?.Dispose();
         taskIssueWriter?.Dispose();
+        pullRequestButtons?.Dispose();
         claudeSessions?.Dispose();
         monitor?.Dispose();
         hotkeys?.Dispose(); // unregisters RegisterHotKey chords before the process exits

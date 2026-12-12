@@ -150,6 +150,10 @@ public static class ControlUsage
             new("task", "open <id> --new-workspace",
                 "open a task's window in a new workspace right below the one in front, in its group (a group is made\n"
                 + "      for that one when it has none), and go there; the workspace goes when the window closes, unless renamed"),
+            // Deskbar task 05f05836: the "Start a Deskbar task" button on a GitHub issue or pull request.
+            new("task", "new-from <github issue or pull request url>",
+                "open the task that holds a GitHub issue or pull request, or make one from it, assigned to you, and open\n"
+                + "      its window; nothing is started and nothing is written to GitHub (Start in the task claims and starts)"),
             // Task 5016d533: the twin of the line menus' "Copy link" (TaskLink).
             new("task", "link <id>",
                 "a markdown link to the task for a pull request, an issue or a comment; clicked, it opens the task in\n"

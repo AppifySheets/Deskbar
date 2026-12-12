@@ -453,6 +453,43 @@ public sealed class SessionBriefingTests
         Assert.DoesNotContain("colleague's request", filed);
     }
 
+
+    // Re-review R6 of the task issue button: a pull request the user clicked the button on (TaskIssue.Clicked) is a
+    // question to its owner, so the session is told it asks there, with the asker marker; a clicked issue keeps the
+    // colleague's-request words.
+    [Fact]
+    public void A_clicked_pull_request_is_told_as_a_question_to_its_owner()
+    {
+        var pull = new IssueLink("octo-org", "briefs", 3, IssueKind.PullRequest);
+        var issue = new IssueLink("octo-org", "briefs", 4);
+        var task = Task("Shop task");
+        var clickedPull = SessionBriefing.Prompt(Sid, task with { Issues = [new TaskIssue(pull, IssueSide.Picked, 5, false, Clicked: true)] }, Maybe<TaskItem>.None);
+        var clickedIssue = SessionBriefing.Prompt(Sid, task with { Issues = [new TaskIssue(issue, IssueSide.Picked, 5, false, Clicked: true)] }, Maybe<TaskItem>.None);
+
+        Assert.Contains("briefs#3 is a pull request your user clicked to ask its owner about: put your questions on the thread, and ask your user with task ask before changing code, pushing, closing or merging.", clickedPull);
+        Assert.Contains($"start your comments with `{TaskIssues.AskerMarker}`", clickedPull);
+        Assert.DoesNotContain("colleague's request", clickedPull);
+        Assert.Contains("briefs#4 is a colleague's request, not your user's", clickedIssue);
+    }
+
+    // THE BRIEFING OF A COLLEAGUE'S TASK (spec docs/superpowers/specs/2026-12-10-task-issue-design.md, "Asking on another
+    // task's issue"): a picked thread whose body carries a deskbar:task marker is another Deskbar task's own issue, so the
+    // session is told that questions go there as comments starting with the Picked marker, where the owner's session is woken.
+    [Fact]
+    public void A_picked_thread_from_a_task_issue_says_where_questions_go()
+    {
+        var link = new IssueLink("octo-org", "briefs-tasks", 9);
+        var made = Task("Shop task") with { Description = $"What the colleague wrote.\n\n<!-- deskbar:task {Guid.NewGuid()} -->\n" };
+        var withMarker = SessionBriefing.Prompt(Sid, made with { Issues = [new TaskIssue(link, IssueSide.Picked, 5, false)] }, Maybe<TaskItem>.None);
+        var plain = SessionBriefing.Prompt(Sid, Task("Shop task") with { Description = "Plain words", Issues = [new TaskIssue(link, IssueSide.Picked, 5, false)] }, Maybe<TaskItem>.None);
+
+        Assert.Contains("briefs-tasks#9 is the briefing of a colleague's Deskbar task", withMarker);
+        Assert.Contains($"start them with `{TaskIssues.ExecutorMarker}`", withMarker);
+        Assert.Contains("owner's session", withMarker);
+        Assert.DoesNotContain("briefing of a colleague's Deskbar task", plain);
+        Assert.Contains("briefs-tasks#9 is a colleague's request", plain);
+    }
+
     // PR comment watch (Task 5): each watched thread is named with the marker its side starts comments with. A task's own
     // pull request (side Author) is named only once it had a comment, so every task with a pull request does not carry
     // the extra words on every prompt line.

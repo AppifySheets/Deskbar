@@ -9,9 +9,11 @@ namespace Deskbar.Core.Tasks;
 /// <summary>
 /// What the body renderer needs besides the task: the GitHub login written as the owner, the code repository when the
 /// issue lives in a companion repository (null otherwise), and a lookup from a task to its own Briefing issue, so a
-/// related task or a subtask is a link when it has one.
+/// related task or a subtask is a link when it has one. <c>Self</c> is the issue this body is written to, when it is
+/// known: the body then opens with the "Start a Deskbar task" button for that very thread (spec, "The button"). A
+/// brand-new issue has no address yet, so its first body has none and the writer's follow-up edit carries the button.
 /// </summary>
-public sealed record BodyContext(string Login, Maybe<string> CodeRepo, Func<Guid, Maybe<IssueLink>> BriefingOf);
+public sealed record BodyContext(string Login, Maybe<string> CodeRepo, Func<Guid, Maybe<IssueLink>> BriefingOf, Maybe<IssueLink> Self = default);
 
 /// <summary>An issue as the writer's look for an earlier one reads it (TaskIssueBody.ParseFound): where, its title and body, and whether closed.</summary>
 public sealed record FoundIssue(IssueLink Link, string Title, string Body, bool Closed);
@@ -52,13 +54,14 @@ public static class TaskIssueBody
     //   - any other drive path, with a backslash or a forward slash ("C:\x", "C:/x"); the drive letter must not follow a
     //     letter or digit, or "http://" would read as the drive "p:/";
     //   - a Git Bash drive path ("/c/Users/..."): one letter between two slashes, something after it, and the lookbehind
-    //     keeps a URL ("github.com/c/d", "http://c/d") and a relative path ("src/a/b", "./c/x") out of it;
+    //     keeps a URL ("github.com/c/d", "http://c/d"), a relative path ("src/a/b", "./c/x") and a markdown link
+    //     target ("[readme](/d/readme.md)", a link on the issue's own site) out of it;
     //   - UNC paths ("\\server\share\...").
     static readonly Regex LocalPath = new(
         @"file://[^\s)>\]]*"
         + @"|(?<![A-Za-z0-9])[A-Za-z]:[\\/](?:Users|home|Program Files(?: \(x86\))?)(?:[\\/][\w.()-]+(?: [\w.()-]+)*(?=[\\/]))*[\\/]?[^\s)>\]]*"
         + @"|(?<![A-Za-z0-9])[A-Za-z]:[\\/][^\s)>\]]*"
-        + @"|(?<![\w:/.])/[A-Za-z]/[^\s)>\]]+"
+        + @"|(?<![\w:/.])(?:(?<!\]\()|(?=/[A-Za-z]/(?:Users|home)/))/[A-Za-z]/[^\s)>\]]+"
         + @"|\\\\[^\s\\]+\\[^\s)>\]]*",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
@@ -138,15 +141,16 @@ public static class TaskIssueBody
     }
 
     static string Build(TaskItem task, TaskBoard board, BodyContext context, string briefText) =>
-        string.Join("\n\n", new[]
-        {
+        string.Join("\n\n", (string[])
+        [
             KeptBy,
+            .. context.Self.HasValue ? new[] { TaskLink.StartButton(context.Self.Value) } : [],
             TaskLink.Markdown(task.Id),
             "## Brief\n\n" + briefText,
             "## Context and decisions\n\n" + ContextText(task),
             "## State\n\n" + string.Join("\n", StateLines(task, board, context)),
             Hidden(task, context),
-        }) + "\n";
+        ]) + "\n";
 
     static string ContextText(TaskItem task) =>
         task.Brief.TryGetValue(out var brief) && Scrub(brief.Text).Trim().Length > 0
@@ -250,11 +254,45 @@ public static class TaskIssueBody
     /// issue's body, say) is never taken: adopting the wrong issue would overwrite someone's work.
     /// </summary>
     public static bool CarriesMarker(string body, Guid id) =>
+        TrailingHiddenLines(body).Contains($"<!-- deskbar:task {id} -->");
+
+    // The block of hidden lines at the very end of a body, as the one reader of it (CarriesMarker, CodeRepoOf and TaskIdOf
+    // all go through here, so a marker quoted earlier in the text is never taken by any of them).
+    static IEnumerable<string> TrailingHiddenLines(string body) =>
         body.Replace("\r\n", "\n").TrimEnd().Split('\n')
             .Reverse()
             .Select(l => l.Trim())
-            .TakeWhile(l => HiddenLine.IsMatch(l))
-            .Contains($"<!-- deskbar:task {id} -->");
+            .TakeWhile(l => HiddenLine.IsMatch(l));
+
+    // The value of the trailing hidden line of one kind ("task" or "repo"), if there is one.
+    static Maybe<string> TrailingValue(string body, string kind) =>
+        TrailingHiddenLines(body)
+            .Select(l => Regex.Match(l, $@"^<!-- deskbar:{kind} ([^ ]+) -->$", RegexOptions.CultureInvariant))
+            .Where(m => m.Success)
+            .Select(m => m.Groups[1].Value)
+            .FirstOrDefault() is { } value ? value : Maybe<string>.None;
+
+    // owner/repo with GitHub's name characters, so a hand-edited or hostile marker is never trusted as a repository.
+    static readonly Regex RepoName = new(@"^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?/[A-Za-z0-9._-]+$", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// The code repository a companion issue names in its trailing <c>&lt;!-- deskbar:repo owner/repo --&gt;</c> line, lower
+    /// case; None when there is no such line in the trailing block or its value is not an <c>owner/repo</c>. Placement
+    /// goes by this repository, not by the companion one the issue lives in (spec 2026-12-10-task-issue-design.md).
+    /// </summary>
+    public static Maybe<string> CodeRepoOf(string body) =>
+        TrailingValue(body, "repo").Where(v => RepoName.IsMatch(v)).Select(v => v.ToLowerInvariant());
+
+    /// <summary>The task id of the trailing <c>&lt;!-- deskbar:task id --&gt;</c> line; None when absent or not a Guid.</summary>
+    public static Maybe<Guid> TaskIdOf(string body) =>
+        TrailingValue(body, "task").Bind(v => Guid.TryParse(v, out var id) ? Maybe.From(id) : Maybe<Guid>.None);
+
+    /// <summary>
+    /// The repository the inbox places a thread by (lower case): the code repository its body names when it is a companion
+    /// issue, else the thread's own repository.
+    /// </summary>
+    public static string PlacementRepo(IssueLink link, string body) =>
+        CodeRepoOf(body).GetValueOrDefault($"{link.Owner}/{link.Repo}".ToLowerInvariant());
 
     // The words the task window uses for a status (TaskStatus's own comment).
     static string StatusWord(TaskStatus status) => status switch

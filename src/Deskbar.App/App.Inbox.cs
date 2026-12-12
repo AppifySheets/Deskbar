@@ -35,16 +35,24 @@ public partial class App
             GitHubCli.DeleteComment, GitHubCli.AssignSelf, GitHubCli.UnassignSelf, GitHubCli.Login,
             workspaces.MachineId(), Environment.MachineName,
             intakeRepos: () => workspaces.State.TeamIntakeRepos,
-            place: repo => InboxPlacement.Place(repo, MoveOfferHomes(workspaces.State.Workspaces), taskService.Board,
-                // Reachable first: a UNC path or a drive that is not ready is never touched on the UI thread.
-                folder => InboxPlacement.Reachable(folder) ? GitOrigin.OfFolder(folder) : Maybe<string>.None,
-                folder => InboxPlacement.Reachable(folder) && Directory.Exists(folder)),
+            place: repo => PlaceThread(workspaces, taskService, repo),
             leftAlone: () => workspaces.State.InboxLeftAlone.ToHashSet(StringComparer.Ordinal),
             leaveAlone: workspaces.LeaveInboxThreadAlone,
             start: StartInboxTask,
             scheduler: uiScheduler,
             trace: ClickTrace.On ? ClickTrace.Write : null,
-            enabled: () => workspaces.State.ClaudeTasksInEffect);
+            enabled: () => workspaces.State.ClaudeTasksInEffect,
+            // Start's claim on a click-made task reads the thread again first (labels, assignees), with the same gh read
+            // the Start a Deskbar task button uses (task issue spec, "The button" step 4; ClaudeInbox.ClaimForStart).
+            read: GitHubCli.Thread);
+
+    // Where a thread of a repository goes, for the inbox and for the "Start a Deskbar task" button alike (one helper, so the two
+    // cannot drift): InboxPlacement over the workspaces as the misfiled-task offer sees them and the board's session folders.
+    // Reachable first: a UNC path or a drive that is not ready is never touched on the UI thread.
+    InboxPlace PlaceThread(WorkspaceManager workspaces, TaskService taskService, string repo) =>
+        InboxPlacement.Place(repo, MoveOfferHomes(workspaces.State.Workspaces), taskService.Board,
+            folder => InboxPlacement.Reachable(folder) ? GitOrigin.OfFolder(folder) : Maybe<string>.None,
+            folder => InboxPlacement.Reachable(folder) && Directory.Exists(folder));
 
     // The capped, quiet start of a task the inbox made (see above). A refusal (the feature off since, the task closed in
     // the meantime, a batch subtask) or a missing claudeActions is traced, never shown: nobody clicked anything.

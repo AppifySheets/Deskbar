@@ -838,8 +838,9 @@ public static class SessionBriefing
     // 0): nearly every task has one, and a thread nobody wrote on would lengthen every prompt line for nothing.
     static string IssuesHint(TaskItem task) =>
         task.Issues.Where(i => !i.Closed && (i.Side != IssueSide.Author || i.LastComment is > 0))
-            // The kind matters for a picked-up pull request (Claude inbox): it writes the author marker, not the executor's.
-            .Select(i => $"{i.Link.Label} (start your comments with `{TaskIssues.OwnMarker(i.Side, i.Link.Kind)}`)")
+            // The kind matters for a picked-up pull request (Claude inbox): it writes the author marker, not the executor's;
+            // one a click on the Start a Deskbar task button put there (TaskIssue.Clicked) asks its owner, with the asker's.
+            .Select(i => $"{i.Link.Label} (start your comments with `{TaskIssues.OwnMarker(i)}`)")
             .ToArray() is { Length: > 0 } open
             ? $" Deskbar watches {string.Join(", ", open)} and wakes you with the other side's new comments: do not poll it yourself, and end your turn while you wait on them.{ColleagueHint(task)}"
             : "";
@@ -847,9 +848,23 @@ public static class SessionBriefing
     // CLAUDE INBOX (spec step 10): a thread the task has Picked, whether the inbox took it or the session ran `task issue`,
     // is somebody else's request. The session may answer on the thread from the code and history, but the user decides
     // anything that changes the world, so it asks through `task ask` first. One sentence per open picked thread.
+    //
+    // A COLLEAGUE'S TASK ISSUE (spec docs/superpowers/specs/2026-12-10-task-issue-design.md, "Asking on another task's
+    // issue"): when the picked thread's body is another Deskbar task's own issue (the task's description, which the inbox
+    // took from the thread, ends in a `deskbar:task` marker), the thread is that task's briefing, and the owner's session is
+    // woken by a comment on it that starts with the Picked marker. Saying so lets the session ask its question there.
+    //
+    // A CLICKED PULL REQUEST (re-review R6; TaskIssue.Clicked): the user clicked the button atop someone's pull request to
+    // ask its owner about it, so this session is the ASKER there, not the one answering a colleague's request; it is told
+    // so. A clicked issue keeps the wording above, since there the clicker works on what the issue asks.
     static string ColleagueHint(TaskItem task) =>
         string.Concat(task.Issues.Where(i => !i.Closed && i.Side == IssueSide.Picked)
-            .Select(i => $" {i.Link.Label} is a colleague's request, not your user's: answer it on the thread from the code and history, and ask your user with task ask before changing code, pushing, closing or merging."));
+            .Select(i => (i.Clicked && i.Link.Kind == IssueKind.PullRequest
+                    ? $" {i.Link.Label} is a pull request your user clicked to ask its owner about: put your questions on the thread, and ask your user with task ask before changing code, pushing, closing or merging."
+                    : $" {i.Link.Label} is a colleague's request, not your user's: answer it on the thread from the code and history, and ask your user with task ask before changing code, pushing, closing or merging.")
+                + (TaskIssueBody.TaskIdOf(task.Description).HasValue
+                    ? $" {i.Link.Label} is the briefing of a colleague's Deskbar task: put questions about it there as comments, and start them with `{TaskIssues.OwnMarker(i)}`, which wakes the owner's session."
+                    : "")));
 
     static string Same(string markdown) => markdown;
 

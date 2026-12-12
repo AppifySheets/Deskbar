@@ -7,7 +7,7 @@ namespace Deskbar.App;
 
 // Deskbar's entries in Claude Code's ~/.claude/settings.json (see ClaudeSkill for why they exist): two that ask for the
 // user (Notification, Stop) while "Teach Claude Code about Deskbar" is on, and four more (SessionStart,
-// UserPromptSubmit, SessionEnd, PostToolUse for `gh pr create`, `gh issue create`, `gh pr comment`, `gh issue comment`, `gh api` on comments and `task ask` only, see CreatingCommands,
+// UserPromptSubmit, SessionEnd, PostToolUse for `gh pr create`, `gh pr edit`, `gh issue create`, `gh pr comment`, `gh issue comment`, `gh api` on comments and `task ask` only, see CreatingCommands,
 // PostToolUse for the Skill tool, see SkillEntry, and PreToolUse plus PostToolUse
 // for the AskUserQuestion dialog, see DialogEntry) while Claude Code sessions also keep their tasks (AppState.ClaudeTasksInEffect; design
 // docs/superpowers/specs/2026-11-22-tasks-board-design.md, "Who gets it"). Each runs a script that hands the event's
@@ -250,7 +250,10 @@ static class ClaudeHooks
     // own sessions posted it. Without this entry a session's own unmarked issue comment would wake it a minute later.
     // `gh api*comments*` for the same reason: some sessions post comments through the API (TaskIssues.Posted checks that
     // the command really sends a body; a read of the comments is heard and changes nothing).
-    static readonly string[] CreatingCommands = ["gh pr create*", "gh issue create*", "gh pr comment*", "gh issue comment*", "gh api*comments*", "*task ask*"];
+    // `gh pr edit*` (task issue button, spec docs/superpowers/specs/2026-12-10-task-issue-design.md, "The button"): a session
+    // that rewrites its pull request's description drops the "Start a Deskbar task" button above it, so the hook offers a
+    // pull request the task lists to PullRequestButtons again (TaskPullRequests.Edited checks the command again).
+    static readonly string[] CreatingCommands = ["gh pr create*", "gh pr edit*", "gh issue create*", "gh pr comment*", "gh issue comment*", "gh api*comments*", "*task ask*"];
 
     static JsonObject ToolEntry(string tool, string created, string command) =>
         new()

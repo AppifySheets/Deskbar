@@ -40,6 +40,23 @@ public sealed class TaskIssueBodyTests
     }
 
     [Fact]
+    public void The_issue_body_starts_with_its_own_button_once_known()
+    {
+        var task = NewTask("Cap memory");
+        var self = new IssueLink("o", "r", 5);
+
+        var known = Render(task, context: Context() with { Self = self });
+        var unknown = Render(task);
+
+        // Order: kept-by line, button, task link.
+        var lines = known.Split("\n\n");
+        Assert.Equal(TaskLink.StartButton(self), lines[1]);
+        Assert.Equal(TaskLink.Markdown(task.Id), lines[2]);
+        Assert.DoesNotContain("deskbar.app/badge", unknown);
+        Assert.NotEqual(TaskIssueBody.Hash(known), TaskIssueBody.Hash(unknown));
+    }
+
+    [Fact]
     public void A_companion_body_names_the_code_repository()
     {
         var body = Render(NewTask("Cap memory"), context: Context(codeRepo: "o/r"));
@@ -228,6 +245,29 @@ public sealed class TaskIssueBodyTests
         Assert.Contains($"- Status: In progress, {text}\n", Render(task));
     }
 
+    // PR 1 parked minor: a root-relative markdown link target ("](/d/readme.md)") looks like a Git Bash drive path but is a
+    // link on the issue's own site, so the scrub leaves it alone; the same path as bare text still goes.
+    [Fact]
+    public void A_root_relative_markdown_link_survives_the_scrub()
+    {
+        var task = NewTask("Links") with { StatusLine = "read [the readme](/d/readme.md) and /d/notes.txt" };
+
+        Assert.Contains("- Status: In progress, read [the readme](/d/readme.md) and (local file)\n", Render(task));
+    }
+
+    // Review of task 7: the link-target exemption is for plain root-relative targets only. A target under a user or home
+    // folder still names this PC's account, so it is scrubbed as it is anywhere else.
+    [Theory]
+    [InlineData("see [log](/c/Users/jane/x.txt) now", "see [log]((local file)) now")]
+    [InlineData("see [log](/home/jane/x.txt) now", "see [log]((user)/x.txt) now")]
+    [InlineData("see [docs](/docs/x.md) and [readme](/d/readme.md) now", "see [docs](/docs/x.md) and [readme](/d/readme.md) now")]
+    public void A_link_target_under_a_user_folder_is_still_scrubbed(string text, string expected)
+    {
+        var task = NewTask("Links") with { StatusLine = text };
+
+        Assert.Contains($"- Status: In progress, {expected}\n", Render(task));
+    }
+
     // Final review F4: free text cannot open an HTML comment that would hide State and the hidden marker lines.
     [Fact]
     public void A_comment_opener_in_free_text_is_neutralised()
@@ -273,6 +313,57 @@ public sealed class TaskIssueBodyTests
         Assert.True(TaskIssueBody.CarriesMarker($"text\r\n\r\n<!-- deskbar:task {id} -->\r\n<!-- deskbar:repo o/r -->\r\n", id));
         Assert.False(TaskIssueBody.CarriesMarker($"<!-- deskbar:task {id} -->\n\n## State\n\n- Owner: me\n", id));
         Assert.False(TaskIssueBody.CarriesMarker($"text\n<!-- deskbar:task {Guid.NewGuid()} -->\n", id));
+    }
+
+    [Fact]
+    public void The_code_repository_comes_from_the_trailing_hidden_line()
+    {
+        var id = Guid.NewGuid();
+
+        Assert.Equal(Maybe.From("octo/site"), TaskIssueBody.CodeRepoOf($"text\n\n<!-- deskbar:task {id} -->\n<!-- deskbar:repo Octo/Site -->\n"));
+        Assert.Equal(Maybe<string>.None, TaskIssueBody.CodeRepoOf($"text\n<!-- deskbar:task {id} -->\n"));
+        Assert.Equal(Maybe<string>.None, TaskIssueBody.CodeRepoOf("text\n<!-- deskbar:repo not-a-repo -->\n"));
+        Assert.Equal(Maybe<string>.None, TaskIssueBody.CodeRepoOf("text\n<!-- deskbar:repo ../x/y -->\n"));
+    }
+
+    [Fact]
+    public void A_quoted_repo_marker_in_the_text_is_ignored()
+    {
+        var id = Guid.NewGuid();
+
+        Assert.Equal(Maybe<string>.None, TaskIssueBody.CodeRepoOf($"<!-- deskbar:repo o/quoted -->\n\n## State\n\n<!-- deskbar:task {id} -->\n"));
+        Assert.Equal("o/own", TaskIssueBody.PlacementRepo(new IssueLink("O", "Own", 1), "<!-- deskbar:repo o/quoted -->\n\ntext\n"));
+        Assert.Equal("o/site", TaskIssueBody.PlacementRepo(new IssueLink("o", "site-tasks", 1), "text\n<!-- deskbar:repo o/site -->\n"));
+    }
+
+    [Fact]
+    public void The_task_id_comes_from_the_trailing_hidden_line()
+    {
+        var id = Guid.NewGuid();
+
+        Assert.Equal(Maybe.From(id), TaskIssueBody.TaskIdOf($"text\r\n<!-- deskbar:task {id} -->\r\n<!-- deskbar:repo o/r -->\r\n"));
+        Assert.Equal(Maybe<Guid>.None, TaskIssueBody.TaskIdOf($"<!-- deskbar:task {id} -->\n\n## State\n"));
+        Assert.Equal(Maybe<Guid>.None, TaskIssueBody.TaskIdOf("text\n<!-- deskbar:task not-a-guid -->\n"));
+    }
+
+    [Fact]
+    public void Thread_facts_are_parsed_from_the_jq_line()
+    {
+        var facts = ThreadFacts.Parse("{\"title\":\"Fix it\",\"body\":\"one\\ntwo\",\"author\":\"octo-me\",\"association\":\"MEMBER\",\"state\":\"open\",\"labels\":[\"Bug\",\"Deskbar\"],\"assignees\":[\"Octo-Me\"]}").Value;
+
+        Assert.Equal("Fix it", facts.Title);
+        Assert.Equal("one\ntwo", facts.Body);
+        Assert.Equal("octo-me", facts.Author);
+        Assert.Equal("MEMBER", facts.Association);
+        Assert.True(facts.Open);
+        Assert.Equal(["bug", "deskbar"], facts.Labels);
+        Assert.Equal(["octo-me"], facts.Assignees);
+
+        var pull = ThreadFacts.Parse("{\"title\":\"PR\",\"body\":null,\"author\":\"a\",\"association\":\"NONE\",\"state\":\"closed\",\"labels\":[],\"assignees\":[]}").Value;
+        Assert.False(pull.Open);
+        Assert.Equal("", pull.Body);
+        Assert.Empty(pull.Assignees);
+        Assert.True(ThreadFacts.Parse("nonsense").IsFailure);
     }
 
     [Fact]

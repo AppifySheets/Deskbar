@@ -94,9 +94,15 @@ public sealed class ClaudeInboxTests
             return Task.FromResult(Result.Success(new IssueFacts(false, "", comments)));
         }
 
+        // Runs when this PC posts its claim, before the claim is written: something that happens on the board while the
+        // claim's calls are out (a click on the Start a Deskbar task button, final review of PR 2, M6).
+        public Action? OnPost { get; set; }
+
         public Task<Result<long>> Post(IssueLink link, string body)
         {
             Calls.Add($"post {link.Key}");
+            OnPost?.Invoke();
+            if (PostFails) return Task.FromResult(Result.Failure<long>("HTTP 502: Bad Gateway"));
             if (Race) On(link).Add(Claim(OtherPc, next));
             var mine = new IssueComment(next + 1, Me, body, $"https://example.test/c{next + 1}", null, Association);
             next += 10;
@@ -124,6 +130,21 @@ public sealed class ClaudeInboxTests
         {
             Calls.Add($"unassignSelf {link.Key}");
             return Task.FromResult(Result.Success());
+        }
+
+        // What reading a thread answers for Start's claim (GitHubCli.Thread): by default labelled `claude` and assigned to
+        // this login alone, so the claim posts without assigning (an intake test empties the assignees).
+        public ThreadFacts Facts { get; set; } = new("Which shop does the brief mean?", "Is it the shop in the brief or the old one?",
+            Colleague, "MEMBER", true, ["claude"], [Me]);
+
+        // A post or a read that fails the way gh does.
+        public bool PostFails { get; set; }
+        public bool ReadFails { get; set; }
+
+        public Task<Result<ThreadFacts>> Read(IssueLink link)
+        {
+            Calls.Add($"read {link.Key}");
+            return Task.FromResult(ReadFails ? Result.Failure<ThreadFacts>("HTTP 404: Not Found") : Result.Success(Facts));
         }
     }
 
@@ -156,7 +177,7 @@ public sealed class ClaudeInboxTests
                     return Place;
                 },
                 () => LeftAlone, key => LeftAlone.Add(key), (task, folder) => Starts.Add((task, folder)),
-                Clock, Scheduler.Immediate, trace: Traces.Add);
+                Clock, Scheduler.Immediate, trace: Traces.Add, read: GitHub.Read);
         }
 
         // The first tick runs at once; this lets it (and anything it scheduled) happen.
@@ -205,6 +226,17 @@ public sealed class ClaudeInboxTests
         Assert.Equal(@"C:\repos\briefs", start.Folder);
         Assert.Equal(["octo-org/briefs"], inbox.Placed);
         Assert.Empty(inbox.Nudges);
+    }
+
+    // A companion issue lives in a tasks-only repository; its hidden repo line names the code repository the task belongs to.
+    [Fact]
+    public void A_companion_issue_is_placed_by_its_code_repository()
+    {
+        var companion = new IssueLink("o", "site-tasks", 4);
+        using var inbox = new Inbox(hub: h => h.Assigned = Threads(Thread(companion, Made) with { Body = "Brief.\n\n<!-- deskbar:task 11111111-1111-1111-1111-111111111111 -->\n<!-- deskbar:repo o/site -->\n" }));
+        inbox.First();
+        Assert.Equal(["o/site"], inbox.Placed);
+        Assert.Equal(Maybe.From(Workspace), Assert.Single(inbox.Tasks.Board.Tasks).WorkspaceId);
     }
 
     [Fact]
@@ -664,6 +696,238 @@ public sealed class ClaudeInboxTests
         Assert.Contains("Why does the cart round down?", task.Description);
         Assert.DoesNotContain(TaskIssues.AskerMarker, task.Description);
         Assert.Contains(task.Comments, c => c.Markdown.StartsWith($"{Colleague} assigned [shop #5]", StringComparison.Ordinal));
+    }
+
+    // START'S CLAIM (task issue spec docs/superpowers/specs/2026-12-10-task-issue-design.md, "The button" step 4): a task the
+    // Start a Deskbar task button made waits, Unclaimed, until the person presses Start; Start then runs the inbox's own claim
+    // steps through ClaimForStart. These tests run it the way the app does: after the first tick has learnt the login.
+
+    // A board whose one task holds Issue3 as Picked and carries Unclaimed, as a click on the button leaves it.
+    static Func<TaskBoard, TaskBoard> ClickMade() => board =>
+    {
+        var held = Holding(Issue3, IssueSide.Picked)(board);
+        return held.SetUnclaimed(held.Tasks.Single().Id, on: true).Value;
+    };
+
+    // ClaimForStart, run to its answer: the claim's calls run on the test clock, so it moves a second.
+    static ClaimOutcome ClaimForStart(Inbox inbox)
+    {
+        var claim = inbox.Poll.ClaimForStart(inbox.Tasks.Board.Tasks.Single().Id, Issue3);
+        inbox.Clock.AdvanceBy(TimeSpan.FromSeconds(1).Ticks);
+        Assert.True(claim.IsCompleted);
+        return claim.Result;
+    }
+
+    [Fact]
+    public void Claim_for_start_wins_when_this_pc_is_first()
+    {
+        using var inbox = new Inbox(ClickMade());
+        inbox.First();
+        inbox.GitHub.Calls.Clear();
+
+        Assert.IsType<ClaimOutcome.Won>(ClaimForStart(inbox));
+        // Assigned to this login already: read, the look before posting, the claim, the look after it. No assignment.
+        Assert.Equal(["read octo-org/briefs#3", "look octo-org/briefs#3", "post octo-org/briefs#3", "look octo-org/briefs#3"], inbox.GitHub.Calls);
+        Assert.Equal(Maybe.From(ThisPc), InboxRules.ClaimOf(Assert.Single(inbox.GitHub.On(Issue3)).Body));
+        Assert.Empty(inbox.LeftAlone);
+    }
+
+    [Fact]
+    public void Claim_for_start_loses_to_an_earlier_claim_and_withdraws()
+    {
+        using var inbox = new Inbox(ClickMade(), h =>
+        {
+            // An intake issue a colleague's Deskbar claims in the same minute: their claim lands just before this PC's.
+            h.Facts = h.Facts with { Assignees = [] };
+            h.Race = true;
+            h.RivalLogin = Colleague;
+        });
+        inbox.First();
+        inbox.GitHub.Calls.Clear();
+
+        Assert.Equal(new ClaimOutcome.Lost(Colleague), ClaimForStart(inbox));
+        // As the inbox's own loss: this PC's claim deleted, its self-assignment taken back, the thread left alone here.
+        Assert.Equal(Maybe.From(OtherPc), InboxRules.ClaimOf(Assert.Single(inbox.GitHub.On(Issue3)).Body));
+        Assert.Contains(inbox.GitHub.Calls, c => c.StartsWith("delete ", StringComparison.Ordinal));
+        Assert.Contains("unassignSelf octo-org/briefs#3", inbox.GitHub.Calls);
+        Assert.Contains(Issue3.Key, inbox.LeftAlone);
+    }
+
+    [Fact]
+    public void Claim_for_start_on_an_intake_issue_assigns_this_login_first()
+    {
+        using var inbox = new Inbox(ClickMade(), h => h.Facts = h.Facts with { Assignees = [] });
+        inbox.First();
+        inbox.GitHub.Calls.Clear();
+
+        Assert.IsType<ClaimOutcome.Won>(ClaimForStart(inbox));
+        Assert.Equal(["read octo-org/briefs#3", "look octo-org/briefs#3", "assignSelf octo-org/briefs#3", "post octo-org/briefs#3", "look octo-org/briefs#3"],
+            inbox.GitHub.Calls);
+        Assert.DoesNotContain("unassignSelf octo-org/briefs#3", inbox.GitHub.Calls);
+    }
+
+    // The claim is all ClaimForStart does: Start starts the session itself once the claim is won. No task is made (the
+    // click made it), none is started and none is woken, and the inbox's next tick still leaves the thread to that task.
+    [Fact]
+    public void Claim_for_start_never_takes_or_starts()
+    {
+        using var inbox = new Inbox(ClickMade(), h => h.Assigned = Threads(Thread(Issue3, Made)));
+        inbox.First();
+        Assert.Single(inbox.Tasks.Board.Tasks);
+        Assert.DoesNotContain(inbox.GitHub.Calls, c => c.StartsWith("post ", StringComparison.Ordinal));
+
+        Assert.IsType<ClaimOutcome.Won>(ClaimForStart(inbox));
+        inbox.Next();
+
+        var task = Assert.Single(inbox.Tasks.Board.Tasks);
+        Assert.True(task.Unclaimed);
+        Assert.Empty(inbox.Starts);
+        Assert.Empty(inbox.Nudges);
+        Assert.Single(inbox.GitHub.On(Issue3));
+    }
+
+    // Review of Task 5, finding 1: the claim's own self-assignment puts the intake issue in the assigned list on the next
+    // tick. That is no new assignment, so it must not wake the task Start has just started ("assigned again"), nor take it.
+    [Fact]
+    public void A_won_claim_for_start_does_not_wake_its_task_when_the_thread_shows_as_assigned()
+    {
+        using var inbox = new Inbox(ClickMade(), h => h.Facts = h.Facts with { Assignees = [] });
+        inbox.First();
+        Assert.IsType<ClaimOutcome.Won>(ClaimForStart(inbox));
+        // What Start does on Won, then GitHub lists the thread as assigned to this login.
+        Assert.True(inbox.Tasks.Claimed(inbox.Tasks.Board.Tasks.Single().Id).IsSuccess);
+        inbox.GitHub.Assigned = Threads(Thread(Issue3, Made.AddMinutes(1)));
+        inbox.Next();
+
+        Assert.Empty(inbox.Nudges);
+        Assert.Single(inbox.Tasks.Board.Tasks);
+        Assert.Single(inbox.GitHub.On(Issue3));
+    }
+
+    // Final review of PR 2, M7: the won claim's seen mark must survive a tick whose assigned list does not show the thread
+    // yet (a tick in flight when the claim won, or a list lagging behind the claim's self-assignment). Before, that tick
+    // overwrote `seen` without the thread, and the next tick that listed it counted it as an arrival and woke the task.
+    [Fact]
+    public void A_won_claim_for_start_wakes_nothing_after_a_tick_that_does_not_list_the_thread_yet()
+    {
+        using var inbox = new Inbox(ClickMade(), h => h.Facts = h.Facts with { Assignees = [] });
+        inbox.First();
+        Assert.IsType<ClaimOutcome.Won>(ClaimForStart(inbox));
+        Assert.True(inbox.Tasks.Claimed(inbox.Tasks.Board.Tasks.Single().Id).IsSuccess);
+        // The assigned list lags: still empty on the next tick.
+        inbox.Next();
+        // Then it lists the thread, and again a tick later.
+        inbox.GitHub.Assigned = Threads(Thread(Issue3, Made.AddMinutes(1)));
+        inbox.Next();
+        inbox.Next();
+
+        Assert.Empty(inbox.Nudges);
+        Assert.Single(inbox.Tasks.Board.Tasks);
+        Assert.Single(inbox.GitHub.On(Issue3));
+    }
+
+    // Re-review R1: a Start claim won on the posts-false road (the thread assigned to a colleague since the click) touched
+    // nothing on GitHub, so it must not mark the thread as seen: a later genuine assignment to this login wakes the task.
+    [Fact]
+    public void A_won_claim_for_start_on_a_colleagues_thread_still_hears_a_later_assignment()
+    {
+        using var inbox = new Inbox(ClickMade(), h => h.Facts = h.Facts with { Assignees = [Colleague] });
+        inbox.First();
+        Assert.IsType<ClaimOutcome.Won>(ClaimForStart(inbox));
+        Assert.Empty(inbox.GitHub.On(Issue3));
+        Assert.True(inbox.Tasks.Claimed(inbox.Tasks.Board.Tasks.Single().Id).IsSuccess);
+        inbox.Next();
+        // Later a person assigns the thread to this login.
+        inbox.GitHub.Assigned = Threads(Thread(Issue3, Made.AddMinutes(5)));
+        inbox.Next();
+
+        var nudge = Assert.Single(inbox.Nudges);
+        Assert.Equal(inbox.Tasks.Board.Tasks.Single().Id, nudge.TaskId);
+    }
+
+    // Final review of PR 2, M6: a click on the button lands while the inbox's claim is out (between the look and the claim
+    // winning). The inbox looks the holder up again before its take, so the click's task is the only one, and nothing is
+    // started; the claim it won stays on the thread for Start to find.
+    [Fact]
+    public void A_click_landing_during_an_inbox_claim_gives_one_task()
+    {
+        using var inbox = new Inbox(hub: h => h.Assigned = Threads(Thread(Issue3, Made)));
+        inbox.GitHub.OnPost = () => inbox.Tasks.TakeClicked(Thread(Issue3, Made), inbox.Place, Maybe<Guid>.None, unclaimed: true);
+
+        inbox.First();
+
+        var task = Assert.Single(inbox.Tasks.Board.Tasks);
+        Assert.True(task.Unclaimed);
+        Assert.Empty(inbox.Starts);
+        Assert.Equal(Maybe.From(ThisPc), InboxRules.ClaimOf(Assert.Single(inbox.GitHub.On(Issue3)).Body));
+        // Start pressed on the click's task finds this PC's claim the earliest and wins without posting again.
+        inbox.GitHub.Calls.Clear();
+        Assert.IsType<ClaimOutcome.Won>(ClaimForStart(inbox));
+        Assert.DoesNotContain(inbox.GitHub.Calls, c => c.StartsWith("post ", StringComparison.Ordinal));
+    }
+
+    // A thread no longer the inbox's to give (assigned to someone else since the click): nobody claims it, so nothing is
+    // posted or assigned, and with no claim on it the start goes ahead.
+    [Fact]
+    public void Claim_for_start_on_a_thread_assigned_elsewhere_posts_nothing_and_wins()
+    {
+        using var inbox = new Inbox(ClickMade(), h => h.Facts = h.Facts with { Assignees = [Colleague] });
+        inbox.First();
+        inbox.GitHub.Calls.Clear();
+
+        Assert.IsType<ClaimOutcome.Won>(ClaimForStart(inbox));
+        Assert.Equal(["read octo-org/briefs#3", "look octo-org/briefs#3"], inbox.GitHub.Calls);
+        Assert.Empty(inbox.GitHub.On(Issue3));
+    }
+
+    // Another PC's claim already on the thread: Lost, naming the login it is written under, with nothing posted.
+    [Fact]
+    public void Claim_for_start_finds_another_pcs_claim_and_loses_without_posting()
+    {
+        using var inbox = new Inbox(ClickMade(), h =>
+        {
+            h.RivalLogin = Colleague;
+            h.On(Issue3).Add(h.Claim(OtherPc, 7));
+        });
+        inbox.First();
+
+        Assert.Equal(new ClaimOutcome.Lost(Colleague), ClaimForStart(inbox));
+        Assert.DoesNotContain(inbox.GitHub.Calls, c => c.StartsWith("post ", StringComparison.Ordinal) || c.StartsWith("delete ", StringComparison.Ordinal));
+        Assert.Contains(Issue3.Key, inbox.LeftAlone);
+    }
+
+    // GitHub lags after the post: Pending. Start pressed again looks, finds the claim posted the first time and wins,
+    // without posting a second one.
+    [Fact]
+    public void Claim_for_start_pending_then_won_posts_once()
+    {
+        using var inbox = new Inbox(ClickMade(), h => h.LagOnce = true);
+        inbox.First();
+
+        Assert.IsType<ClaimOutcome.Pending>(ClaimForStart(inbox));
+        Assert.IsType<ClaimOutcome.Won>(ClaimForStart(inbox));
+        Assert.Single(inbox.GitHub.Calls, c => c.StartsWith("post ", StringComparison.Ordinal));
+        Assert.Single(inbox.GitHub.On(Issue3));
+    }
+
+    // A read or a post that fails is Failed, naming gh's error; the task keeps its mark, so Start can try again.
+    [Theory]
+    [InlineData(true, false, "HTTP 404")]
+    [InlineData(false, true, "HTTP 502")]
+    public void Claim_for_start_fails_on_a_failed_read_or_post(bool readFails, bool postFails, string error)
+    {
+        using var inbox = new Inbox(ClickMade(), h =>
+        {
+            h.ReadFails = readFails;
+            h.PostFails = postFails;
+        });
+        inbox.First();
+
+        var failed = Assert.IsType<ClaimOutcome.Failed>(ClaimForStart(inbox));
+        Assert.Contains(error, failed.Why);
+        Assert.True(inbox.Tasks.Board.Tasks.Single().Unclaimed);
+        Assert.Empty(inbox.LeftAlone);
+        Assert.Empty(inbox.Starts);
     }
 
     [Fact]

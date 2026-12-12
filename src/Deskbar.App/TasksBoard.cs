@@ -3309,7 +3309,8 @@ internal sealed record TaskRowView(Guid Id, string Title, string Detail, TaskSta
 
     /// <summary>
     /// Whether the line's menu offers "Start anyway" (task baf83d68): Deskbar is holding the task back, by Petre's hold, the
-    /// 85% reserve stop, or the pace or the cap (ClaudeSessions.WaitsToGo in the app).
+    /// 85% reserve stop, or the pace or the cap (ClaudeSessions.WaitsToGo in the app), or the task is a click-made one
+    /// still waiting for its claim (TaskItem.Unclaimed, final review of PR 2, M12: the way out of a Start whose claim lost).
     /// </summary>
     public bool StartsAnyway { get; init; }
 

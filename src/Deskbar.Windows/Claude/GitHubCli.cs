@@ -370,6 +370,16 @@ public static class GitHubCli
             : Task.FromResult(Result.Failure<FoundIssue>(NoGh));
 
     /// <summary>
+    /// A thread's facts for the Start a Deskbar task button (<c>gh api repos/o/r/issues/n --jq ThreadFacts.Jq</c>, which
+    /// answers pull requests too), parsed by ThreadFacts.Parse. Read-only.
+    /// </summary>
+    public static Task<Result<ThreadFacts>> Thread(IssueLink link) =>
+        Find() is { HasValue: true } gh
+            ? new ClaudeCli(gh.Value).Run(["api", $"repos/{link.Owner}/{link.Repo}/issues/{link.Number}", "--jq", ThreadFacts.Jq], null, Timeout)
+                .Bind(ThreadFacts.Parse)
+            : Task.FromResult(Result.Failure<ThreadFacts>(NoGh));
+
+    /// <summary>
     /// Files a task's issue (<c>POST repos/o/r/issues</c>, spec 2026-12-10-task-issue-design.md) and returns its link from
     /// <c>--jq .number</c>. The title is `-f`, the body goes through a temp file as in <see cref="PostComment"/>.
     /// </summary>
@@ -388,6 +398,40 @@ public static class GitHubCli
     /// </summary>
     public static async Task<Result> EditIssue(IssueLink link, string title, string body) =>
         (await RunWithBody(body, file => ["api", "-X", "PATCH", $"repos/{link.Owner}/{link.Repo}/issues/{link.Number}", "-f", $"title={title}", "-F", $"body=@{file}"]))
+        .Bind(_ => Result.Success());
+
+    /// <summary>
+    /// A pull request's description and the login that opened it (<c>gh api repos/o/r/issues/n</c>, which answers pull
+    /// requests too), for the button atop a recorded pull request (PullRequestButtons, spec 2026-12-10-task-issue-design.md,
+    /// "The button"). The answer is a JSON object so the body arrives exactly as GitHub holds it, trailing whitespace and
+    /// line endings included. Read-only.
+    /// </summary>
+    public static Task<Result<PullRequestBody>> ReadBody(IssueLink link) =>
+        Find() is { HasValue: true } gh
+            ? new ClaudeCli(gh.Value).Run(["api", $"repos/{link.Owner}/{link.Repo}/issues/{link.Number}", "--jq", "{body: (.body // \"\"), author: .user.login}"], null, Timeout)
+                .Bind(ParseBody)
+            : Task.FromResult(Result.Failure<PullRequestBody>(NoGh));
+
+    static Result<PullRequestBody> ParseBody(string json)
+    {
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(json);
+            var root = document.RootElement;
+            return Result.Success(new PullRequestBody(root.GetProperty("body").GetString() ?? "", root.GetProperty("author").GetString() ?? ""));
+        }
+        catch (Exception e) when (e is System.Text.Json.JsonException or InvalidOperationException or KeyNotFoundException)
+        {
+            return Result.Failure<PullRequestBody>($"gh answered something unexpected for a pull request body: {e.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Replaces an issue's or pull request's description and nothing else (<c>PATCH repos/o/r/issues/n</c>), the body
+    /// through a temp file as in <see cref="PostComment"/>: the button atop a recorded pull request.
+    /// </summary>
+    public static async Task<Result> EditBody(IssueLink link, string body) =>
+        (await RunWithBody(body, file => ["api", "-X", "PATCH", $"repos/{link.Owner}/{link.Repo}/issues/{link.Number}", "-F", $"body=@{file}"]))
         .Bind(_ => Result.Success());
 
     /// <summary>

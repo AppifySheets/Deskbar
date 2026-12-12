@@ -292,6 +292,24 @@ public sealed class JsonTaskStoreTests : IDisposable
         Assert.Contains("\"rank\": 2.5", text);
     }
 
+    // The task-issue button's Unclaimed mark (TaskItem.Unclaimed): written only when true, so a file of ordinary tasks does
+    // not change, and read back as set.
+    [Fact]
+    public void Unclaimed_round_trips_and_is_left_out_when_false()
+    {
+        var store = new JsonTaskStore(dir);
+        var board = Sample();
+        Assert.True(store.Save(board).IsSuccess);
+        Assert.DoesNotContain("unclaimed", File.ReadAllText(TasksPath));
+
+        board = new TaskBoard(board.Tasks.Select((t, i) => t with { Unclaimed = i == 0 }).ToArray());
+        Assert.True(store.Save(board).IsSuccess);
+        var loaded = store.Load().Value;
+
+        Assert.Equal(board.Tasks.Select(t => t.Unclaimed), loaded.Tasks.Select(t => t.Unclaimed));
+        Assert.Contains("\"unclaimed\": true", File.ReadAllText(TasksPath));
+    }
+
     // Goals plan, Task 2: the goal a task counts toward is an optional `goalId` on the task, still version 2.
     [Fact]
     public void The_goal_round_trips()
