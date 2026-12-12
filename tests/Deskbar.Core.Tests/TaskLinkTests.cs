@@ -79,6 +79,8 @@ public class TaskLinkTests
     [InlineData("deskbar://new/https%3A%2F%2Fgithub.com%2FAppifySheets%2FDeskbar%2Fissues%2F12", "appifysheets", "deskbar", 12, IssueKind.Issue)]
     [InlineData("deskbar:new/https%3A%2F%2Fgithub.com%2Fo%2Fr%2Fpull%2F7", "o", "r", 7, IssueKind.PullRequest)]
     [InlineData("https://github.com/o/r/issues/3", "o", "r", 3, IssueKind.Issue)]
+    [InlineData("deskbar://NEW/https%3A%2F%2Fgithub.com%2Fo%2Fr%2Fissues%2F3", "o", "r", 3, IssueKind.Issue)]
+    [InlineData("deskbar://new/https%3A%2F%2Fgithub.com%2Fo%2Fr%2Fissues%2F3%0A", "o", "r", 3, IssueKind.Issue)]
     public void A_new_link_names_its_thread(string link, string owner, string repo, int number, IssueKind kind)
     {
         var thread = TaskLink.ThreadOf(link);
@@ -96,6 +98,12 @@ public class TaskLinkTests
     [InlineData("deskbar://new/https%3A%2F%2Fgist.github.com%2Fo%2F1")]
     [InlineData("deskbar://new/https%253A%252F%252Fgithub.com%252Fo%252Fr%252Fissues%252F1")] // double-encoded
     [InlineData("deskbar://new/")]
+    [InlineData("https://github.com/o/../issues/1")]
+    [InlineData("https://github.com/o/./issues/1")]
+    [InlineData("https://github.com/../r/issues/1")]
+    [InlineData("https://github.com/\u212Aevin/r/issues/1")] // Kelvin sign is not ASCII K
+    [InlineData("https://github.com/o/r/issues/0")]
+    [InlineData("https://github.com/o/r/issues/99999999999")]
     public void Anything_but_a_github_issue_or_pull_request_is_refused(string link) =>
         Assert.False(TaskLink.ThreadOf(link).HasValue);
 

@@ -103,9 +103,13 @@ public static class TaskLink
     static readonly Regex NewPrefix = new(@"^deskbar:(?://)?new/", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     // Only a GitHub issue or pull request, anchored: no other host, no query, no fragment, no trailing path.
+    // Case-insensitivity is scoped to the scheme, host and kind with (?i:...) and NOT set on the whole pattern: under
+    // IgnoreCase the character classes [A-Za-z] also match look-alikes such as the Kelvin sign (U+212A), which would
+    // let a non-ASCII owner through into the url Task 4 hands to gh. A repo of "." or ".." is refused by the
+    // lookahead, so the canonical url never carries a dot segment. The number starts at 1: thread 0 does not exist.
     static readonly Regex ThreadPattern = new(
-        @"^https://github\.com/(?<owner>[A-Za-z0-9-]+)/(?<repo>[A-Za-z0-9._-]+)/(?<kind>issues|pull)/(?<n>[0-9]+)$",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        @"^(?i:https)://(?i:github\.com)/(?<owner>[A-Za-z0-9-]+)/(?!\.{1,2}/)(?<repo>[A-Za-z0-9._-]+)/(?<kind>(?i:issues|pull))/(?<n>[1-9][0-9]*)$",
+        RegexOptions.CultureInvariant);
 
     // The thread a new link names; None for anything else. The text is decoded EXACTLY ONCE: a second decode is how a
     // double-encoded link (https%253A...) would turn into something the pattern accepts, so what still holds a '%'

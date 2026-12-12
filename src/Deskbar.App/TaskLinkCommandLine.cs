@@ -50,13 +50,17 @@ static class TaskLinkCommandLine
         // Two verbs arrive here: task/<id> opens a task, new/<thread url> (the "Start a Deskbar task" button, spec
         // docs/superpowers/specs/2026-12-10-task-issue-design.md, "The button") makes one from a GitHub thread. TaskIdOf
         // never accepts a new/ form, so the order of the two checks is not what keeps them apart.
-        var thread = args.Count == 1 ? TaskLink.ThreadOf(args[0]) : Maybe<IssueLink>.None;
-        if (args.Count != 1 || (TaskLink.TaskIdOf(args[0]) is not { HasValue: true } && !thread.HasValue))
+        if (args.Count != 1)
             return Tell($"This is not a link to a Deskbar task:\n\n{string.Join(" ", args)}", ControlReply.Failed);
-        var id = TaskLink.TaskIdOf(args[0]).GetValueOrDefault("");
+        var taskId = TaskLink.TaskIdOf(args[0]);
+        var thread = TaskLink.ThreadOf(args[0]);
+        if (!taskId.HasValue && !thread.HasValue)
+            return Tell($"This is not a link to a Deskbar task:\n\n{string.Join(" ", args)}", ControlReply.Failed);
+        // Empty id means the new/ verb, which has no task id (Result words its failures in terms of the button).
+        var id = taskId.GetValueOrDefault("");
         // new-from takes the canonical thread url, never the raw argument. The running copy answers "unknown command"
         // until the control command exists (a later task of the plan); the retry and not-running paths are the same.
-        string[] open = thread.HasValue ? ["task", "new-from", thread.Value.Url] : ["task", "open", id];
+        string[] open = taskId.HasValue ? ["task", "open", id] : ["task", "new-from", thread.Value.Url];
 
         // The shell started this process from a click, so it may bring a window forward; the window to bring forward
         // belongs to the running Deskbar, another process. Passing the right on lets that window come to the front
