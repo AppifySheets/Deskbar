@@ -166,6 +166,50 @@ public sealed class PullRequestButtonsTests
         Assert.Empty(fake.Edits);
     }
 
+    // Task 137c3233: the task's own link goes first on the button's line, so the way back to the task is there even when
+    // the session left it out of the description.
+    static readonly Guid TaskId = Guid.Parse("137c3233-68c6-4e52-baaf-56a5353c1537");
+
+    [Fact]
+    public void The_task_link_goes_first_on_the_button_line()
+    {
+        var fake = new Fake("Text");
+        using var buttons = fake.Make();
+        var issue = new IssueLink("octo-me", "shop", 12);
+
+        buttons.Recorded(Pull, issue, TaskId);
+
+        Assert.Equal([$"{Marker}\n{TaskLink.Markdown(TaskId)} · {Button} · [Task issue]({issue.Url})\n\nText"], fake.Edits);
+    }
+
+    // A session that followed the briefing already linked its task: the line does not link it twice.
+    [Theory]
+    [InlineData("[Deskbar task 137c3233](https://deskbar.app/task#137c3233-68c6-4e52-baaf-56a5353c1537)\n\nText")]
+    [InlineData("See <a href=\"https://deskbar.app/task#137C3233-68C6-4E52-BAAF-56A5353C1537\">the task</a>")]
+    [InlineData("deskbar://task/137c3233-68c6-4e52-baaf-56a5353c1537")]
+    public void A_description_already_linking_the_task_gets_only_the_button(string body)
+    {
+        var fake = new Fake(body);
+        using var buttons = fake.Make();
+
+        buttons.Recorded(Pull, Maybe<IssueLink>.None, TaskId);
+
+        Assert.Equal([$"{Marker}\n{Button}\n\n{body}"], fake.Edits);
+    }
+
+    // Another task's link in the description does not stand in for this one's.
+    [Fact]
+    public void A_link_to_another_task_does_not_count()
+    {
+        var other = TaskLink.Markdown(Guid.Parse("ee0bf0c4-0000-0000-0000-000000000000"));
+        var fake = new Fake($"Part 1 of 2 for {other}");
+        using var buttons = fake.Make();
+
+        buttons.Recorded(Pull, Maybe<IssueLink>.None, TaskId);
+
+        Assert.Equal([$"{Marker}\n{TaskLink.Markdown(TaskId)} · {Button}\n\nPart 1 of 2 for {other}"], fake.Edits);
+    }
+
     // The task issue is linked only from the pull request's own repository (a private companion would show its name in a
     // public pull request); owner and repository compare without case.
     [Fact]

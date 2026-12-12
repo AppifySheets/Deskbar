@@ -634,7 +634,8 @@ that thread, in the workspace whose folder is a clone of the repository; the cli
 starts nothing and writes nothing to GitHub: the task waits on your board until you press Start, and only Start
 claims the thread and starts a session. A thread that is not a plain GitHub issue or pull request address is refused with
 a message, and so is anything on another host. On a pull request the button sits in the description behind a hidden
-first line, so Deskbar adds it once, and only to a pull request your own `gh` login opened. Next to it
+first line, so Deskbar adds it once, and only to a pull request your own `gh` login opened. Ahead of it goes the link
+back to the task the pull request was recorded on, unless the description already links that task. Next to it
 sits a link to the task's issue when that issue lives in the pull request's own repository (never one in a private
 companion, so a public pull request does not show the companion's name). A session that rewrites its pull request's
 description with `gh pr edit` gets the button put back; a pull request recorded before this release gets it the next

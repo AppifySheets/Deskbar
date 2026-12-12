@@ -128,7 +128,9 @@ public partial class App
             .FirstOrDefault(Maybe<Core.Tasks.IssueLink>.None) ?? Maybe<Core.Tasks.IssueLink>.None;
         // The same-repository rule lives in Core (PullRequestButtons.TaskIssueFor), where it is tested.
         var issue = Core.Tasks.PullRequestButtons.TaskIssueFor(pullRequest, briefing);
-        _ = LearnLoginThen(() => buttons.Recorded(pullRequest, issue));
+        // The task's own link goes on the button's line too (task 137c3233): many sessions leave it out of the
+        // description, and without it nothing on the pull request leads back to the task.
+        _ = LearnLoginThen(() => buttons.Recorded(pullRequest, issue, taskId));
     }
 
     async Task LearnLoginThen(Action then)
