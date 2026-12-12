@@ -52,38 +52,74 @@ public sealed class TaskFromThread(TaskService tasks, Func<IssueLink, Task<Resul
     /// <summary>The label that marks a thread as Claude's to take; the same one the inbox looks for.</summary>
     const string ClaudeLabel = "claude";
 
-    /// <summary>The id of the task for the thread: the one that holds it, or a new one. A failed read is a failure and makes no task.</summary>
-    public async Task<Result<Guid>> Open(IssueLink thread)
-    {
-        // Step 1: a task holding the thread as its own briefing or as picked up, on any status (a closed one too: it is the
-        // task's history, and Deskbar does not make a second). An Author or Asked side does not count: those threads are
-        // the task's own pull request or a question it put, not the work the thread asks for. The newest holder wins.
-        var holder = tasks.Board.Tasks
+    // Clicks whose read is still out, by thread key. A second click on the same thread (a double-click in the browser, the
+    // link followed twice) awaits the first one's answer instead of starting its own, so one thread never yields two tasks.
+    // Touched only on the UI thread (control commands and their continuations run there), so a plain dictionary is enough.
+    readonly Dictionary<string, Task<Result<Guid>>> inFlight = [];
+
+    // A task holding the thread as its own briefing or as picked up, on any status (a closed one too: it is the task's
+    // history, and Deskbar does not make a second). An Author or Asked side does not count: those threads are the task's own
+    // pull request or a question it put, not the work the thread asks for. The newest holder wins.
+    Maybe<Guid> Holder(IssueLink thread) =>
+        tasks.Board.Tasks
             .Where(t => t.Issues.Any(i => i.Link.Key == thread.Key && i.Side is IssueSide.Briefing or IssueSide.Picked))
             .OrderByDescending(t => t.UpdatedAt)
+            .Select(t => Maybe.From(t.Id))
             .FirstOrDefault();
-        if (holder is not null) return Result.Success(holder.Id);
 
+    /// <summary>The id of the task for the thread: the one that holds it, or a new one. A failed read is a failure and makes no task.</summary>
+    public Task<Result<Guid>> Open(IssueLink thread)
+    {
+        // Step 1: the holder, with nothing read.
+        if (Holder(thread) is { HasValue: true } holder) return Task.FromResult(Result.Success(holder.Value));
+        // A click already out for this thread: share its answer.
+        if (inFlight.TryGetValue(thread.Key, out var running)) return running;
+        var started = MakeThenForget(thread);
+        // A read that answered at once is already finished and forgotten; only one still out is kept for a second click.
+        if (!started.IsCompleted) inFlight[thread.Key] = started;
+        return started;
+    }
+
+    // Make, and drop the in-flight entry when it ends, whatever way (the finally runs on the caller's context, the UI thread).
+    async Task<Result<Guid>> MakeThenForget(IssueLink thread)
+    {
+        try
+        {
+            return await Make(thread);
+        }
+        finally
+        {
+            inFlight.Remove(thread.Key);
+        }
+    }
+
+    async Task<Result<Guid>> Make(IssueLink thread)
+    {
         // Step 2: read the thread. A failure names the thread and gh's first line, and no task is made.
         var facts = await read(thread);
         if (facts.IsFailure)
             return Result.Failure<Guid>($"Could not read {thread.Label}: {facts.Error.Split('\n')[0].Trim()}");
         var f = facts.Value;
 
+        // The read took a moment: the inbox may have taken the thread meanwhile. The holder is looked up again right before
+        // the take; both run on the UI thread, so nothing can slip in between this check and TakeClicked.
+        if (Holder(thread) is { HasValue: true } taken) return Result.Success(taken.Value);
+
         // Step 3: the take. A companion issue is placed by the code repository its body names (PlacementRepo), and is related
         // to the task its body names when that task is on this board.
         var related = TaskIssueBody.TaskIdOf(f.Body).Bind(id => tasks.Board.Tasks.Any(t => t.Id == id) ? Maybe.From(id) : Maybe<Guid>.None);
-        var made = tasks.TakeClicked(
-            new InboxThread(thread, f.Title, f.Body, f.Author, f.Association, DateTimeOffset.UtcNow, Intake: false),
-            place(TaskIssueBody.PlacementRepo(thread, f.Body)), related, Unclaimed(thread, f));
-        return made.Map(t => t.Id);
+        return tasks.TakeClicked(
+            new InboxThread(thread, f.Title, f.Body, f.Author, f.Association, tasks.CurrentTime(), Intake: false),
+            place(TaskIssueBody.PlacementRepo(thread, f.Body)), related, Unclaimed(thread, f))
+            .Map(t => t.Id);
     }
 
-    // Step 4: the thread was free for Claude to take: it has the label, and it is an issue with no assignees or one assigned
-    // to this login. A pull request with no assignees is not free: the inbox never takes an unassigned pull request as
-    // intake, so Start has nothing to claim on one. Assignees are lower case in the facts; the login is compared the same way.
+    // Step 4: the thread was free for Claude to take: it has the label, and either it is an issue nobody is assigned to, or
+    // this login is the ONLY assignee (a thread shared with someone else is theirs too, and Start must not claim it over them).
+    // A pull request with no assignees is not free: the inbox never takes an unassigned pull request as intake. Assignees are
+    // lower case in the facts; the login is compared the same way.
     bool Unclaimed(IssueLink thread, ThreadFacts f) =>
         f.Labels.Contains(ClaudeLabel)
         && ((thread.Kind == IssueKind.Issue && f.Assignees.Count == 0)
-            || login().Match(me => f.Assignees.Contains(me.ToLowerInvariant()), () => false));
+            || login().Match(me => f.Assignees.Count == 1 && f.Assignees[0] == me.ToLowerInvariant(), () => false));
 }
