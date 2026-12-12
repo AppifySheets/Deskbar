@@ -17,6 +17,7 @@ namespace Deskbar.Core.Tasks;
 //   signal           trips when (the default, each a setting: `usage-alarm <signal> <value>|off`)
 //   fast-burn        15 points or more in the last 15 minutes, this machine's transcripts
 //   reload-storm     5 or more calls in 10 minutes that each wrote 100K tokens or more to the cache (cold reloads)
+//                    in turns Deskbar woke; reloads in turns Petre started are named but not counted (task 45dfd9b3)
 //   runaway          one session spends 6 points or more in 15 minutes, its subagents' calls included
 //   empty-wakes      3 or more of Deskbar's own wakes issued in the last 30 minutes ended within 7 calls at a point or
 //                    more each (the digest's rule, UsageDigest.EmptyWakes, so both count the same wakes)
@@ -181,13 +182,25 @@ public static class UsageAlarm
         return new(UsageSignal.FastBurn, points, threshold, Inv($"{points:0.0} points in 15 minutes{Priced(input.Rate)}"));
     }
 
-    // Calls in the last 10 minutes that wrote a whole conversation to the cache. The digest's ReloadTokens, so the digest's
-    // "cold reloads" line counts the same calls.
+    // Calls in the last 10 minutes that wrote a whole conversation to the cache (the digest's ReloadTokens), counting only
+    // those in turns Deskbar itself woke.
+    //
+    // ONLY DESKBAR'S OWN (Deskbar task 45dfd9b3, Petre picked it on 2026-12-12). Reload storm holds, and the hold stops
+    // only Deskbar's automatic roads; Petre's own (typed, user-start, user-comment, user-open, user-message, the digest's
+    // UsersOwn) never go through it. Measured that day: the storm at 17:09 counted 5 reloads worth 0.7 points, from
+    // sessions he had typed into, and held three of Deskbar's queued tasks until 17:40 at 56% of the window. Holding
+    // Deskbar's queue for reloads it did not cause stops nothing that made them, so the user's own reloads only show in the
+    // words, not in the count. The digest's "cold reloads" line still counts every reload in the burst, his included.
     static AlarmCheck ReloadStorm(AlarmInput input, double? threshold)
     {
-        var reloads = input.Ledger.Between(input.At - ReloadSpan, input.At).Count(call => call.Written >= UsageDigest.ReloadTokens);
-        return new(UsageSignal.ReloadStorm, reloads, threshold,
-            Inv($"{reloads} cold reloads of {UsageDigest.ReloadTokens / 1000}K tokens or more in 10 minutes"));
+        var reloads = input.Calls
+            .Where(c => c.Call.At > input.At - ReloadSpan && c.Call.At <= input.At && c.Call.Written >= UsageDigest.ReloadTokens)
+            .ToList();
+        var own = reloads.Count(c => !UsageDigest.UsersOwn.Contains(c.Cause));
+        var yours = reloads.Count - own;
+        return new(UsageSignal.ReloadStorm, own, threshold,
+            Inv($"{own} cold reloads of {UsageDigest.ReloadTokens / 1000}K tokens or more in 10 minutes from Deskbar's own wakes")
+            + (yours > 0 ? Inv($" ({yours} more from turns you started, not counted)") : ""));
     }
 
     // The session that spent most in the last 15 minutes, its subagents included (their calls are the session's).

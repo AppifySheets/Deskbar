@@ -185,7 +185,7 @@ public sealed class UsageLogTests : IDisposable
     {
         var held = new PaceDecision(0, 6, PaceMode.Held, "the usage alarm holds", null, null, null, null, 0, clock, clock, null);
 
-        Assert.Equal("usage held (fast-burn) until 20:36",
+        Assert.Equal("usage alarm (fast-burn) until 20:36",
             UsagePace.QueuedReason(held, Maybe.From(clock.AddMinutes(36)), Zone, Maybe.From("fast-burn")));
     }
 

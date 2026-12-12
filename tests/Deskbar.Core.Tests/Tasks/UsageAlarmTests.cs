@@ -83,6 +83,25 @@ public sealed class UsageAlarmTests
         Assert.Contains("big", runaway.Summary);
     }
 
+    // Deskbar task 45dfd9b3: the storm holds only Deskbar's own roads, so it counts only reloads in turns Deskbar woke.
+    // On 2026-12-12 five reloads in sessions Petre typed into held three queued tasks at 56% of the window.
+    [Fact]
+    public void Reloads_in_turns_the_user_started_do_not_make_a_storm()
+    {
+        var yours = Enumerable.Range(0, 6)
+            .SelectMany(i => Wake($"t{i}", i % 2 == 0 ? WakeLedger.Typed : "user-comment", At.AddMinutes(-5).AddSeconds(20 * i), 400_000, 1))
+            .Select(c => c with { WokenAt = Maybe<DateTimeOffset>.None })
+            .ToList();
+        var own = Wake("q1", "queued-start", At.AddMinutes(-4), 400_000, 1).ToList();
+
+        var storm = Of(UsageAlarm.Check(Input(yours.Concat(own)), null), UsageSignal.ReloadStorm);
+
+        Assert.False(storm.Tripped);
+        Assert.Equal(1, storm.Value);
+        Assert.Equal("1 cold reloads of 100K tokens or more in 10 minutes from Deskbar's own wakes (6 more from turns you started, not counted)",
+            storm.Summary);
+    }
+
     [Fact]
     public void A_reload_older_than_ten_minutes_is_out_of_the_storm()
     {
