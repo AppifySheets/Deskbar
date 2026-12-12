@@ -1755,9 +1755,11 @@ public sealed class ClaudeTaskActions : IDisposable
         // refused for such a task: none of them is the person's press, and a link someone else wrote must never start a
         // session. The claim is asynchronous (gh calls), so this returns at once and ClaimThenStart runs this very start
         // again once the claim is won and the mark cleared; Lost, Pending and Failed write a line on the task instead.
+        // The rerun carries every argument of this call, `went` included, so a caller waiting for the session to answer
+        // (StartSortOut) still hears about the start that goes after the claim.
         if (Current(task.Id).GetValueOrDefault(task) is { Unclaimed: true } unclaimed)
             return claim
-                ? ClaimThenStart(unclaimed, () => Start(unclaimed, folder, model, quiet, failed, background, clicked, trust, launched))
+                ? ClaimThenStart(unclaimed, () => Start(unclaimed, folder, model, quiet, failed, background, clicked, trust, launched, went))
                 : Result.Failure(UnclaimedRefusal);
         // A start someone asked for, on a machine missing Git or GitHub CLI: the setup is offered first (task eb28fb28), and
         // on Yes its window becomes this task's session, so nothing starts here.
