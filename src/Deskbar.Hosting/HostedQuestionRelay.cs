@@ -9,7 +9,7 @@ using Deskbar.Core.Domain;
 using Deskbar.Core.Remote;
 using Deskbar.Core.Tasks;
 
-namespace Deskbar.App.Remote;
+namespace Deskbar.Hosting;
 
 // THE SERVER RELAYS A HOSTED SESSION'S PERMISSION QUESTIONS (plan docs/superpowers/plans/2026-12-11-hosted-permission-
 // cards.md). A session this PC runs for the paired client asks its permissions here: its hook script registers with this

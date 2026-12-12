@@ -78,17 +78,48 @@ jobs:
         shell: pwsh
         run: ./scripts/Test-CiShard.ps1 -Shard ${{ matrix.shard }} -Of 2
 
+  # THE SHARED CODE ON LINUX (design docs/superpowers/specs/2026-12-12-linux-session-host-design.md, step 2). Deskbar.Core
+  # and Deskbar.Hosting are plain net10.0 because a Linux host (a VPS running Claude sessions for this PC) will run them.
+  # Until this job nothing checked that they really work there: a backslash, a case-insensitive compare or a Windows-only
+  # API in shared code would only have shown on the VPS. So their tests run here too, on ubuntu-latest, building just those
+  # two projects (the WPF app and Deskbar.Windows target net10.0-windows and do not build on Linux). Tests that resolve
+  # Windows paths skip themselves here and Linux-path ones skip on Windows (tests/Deskbar.Core.Tests/OsFacts.cs). The
+  # store tests run on the e_sqlite3 bundle here (Deskbar.Core.Tests.csproj picks the SQLite bundle by OS).
+  linux:
+    name: tests (linux, Core and Hosting)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+        with:
+          # Full history for Nerdbank.GitVersioning, as on the Windows runners.
+          fetch-depth: 0
+
+      - name: Install the .NET SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Test Deskbar.Core on Linux
+        # Same filter as the Windows runners: no Integration tests (they drive real virtual desktops).
+        run: dotnet test tests/Deskbar.Core.Tests/Deskbar.Core.Tests.csproj -c Release -warnaserror --filter "Category!=Integration"
+
+      - name: Test Deskbar.Hosting on Linux
+        run: dotnet test tests/Deskbar.Hosting.Tests/Deskbar.Hosting.Tests.csproj -c Release -warnaserror --filter "Category!=Integration"
+
   # THE ONE CHECK THAT MEANS "BUILT AND TESTED". release.yml asks GitHub whether a check run named
   # build-and-test passed on a commit before it skips its own tests, and a matrix job's check runs are
-  # named per shard. So this job keeps the name and passes only when both halves passed. `!cancelled()`
+  # named per shard. So this job keeps the name and passes only when both halves and the Linux leg passed. `!cancelled()`
   # makes it run, and fail, when a half failed, instead of being skipped (a skipped check would not read
   # as a failure). A run cancelled because a newer push superseded it is left alone.
   build-and-test:
-    needs: tests
+    # The Linux leg counts too: shared code that breaks on Linux is as broken as a failing Windows test.
+    needs: [tests, linux]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - name: Both halves passed
         run: |
-          echo "tests: ${{ needs.tests.result }}"
+          echo "tests: ${{ needs.tests.result }}, linux: ${{ needs.linux.result }}"
           test "${{ needs.tests.result }}" = success
+          test "${{ needs.linux.result }}" = success

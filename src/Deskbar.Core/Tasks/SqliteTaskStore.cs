@@ -98,9 +98,9 @@ public sealed class SqliteTaskStore : ITaskStore
         json = new JsonTaskStore(baseDirectory, trace);
     }
 
-    // winsqlite3.dll, Windows' own SQLite (see Deskbar.Core.csproj). The bundle would be found by reflection too; said
-    // here so it does not depend on that.
-    static SqliteTaskStore() => SQLitePCL.Batteries_V2.Init();
+    // Which SQLite runs is NOT chosen here (see Deskbar.Core.csproj): the app initialises winsqlite3 at start (App.OnStartup,
+    // SQLitePCL.Batteries_V2.Init), and anything else that opens the store references a SQLitePCLRaw bundle, which
+    // Microsoft.Data.Sqlite finds by reflection when its first connection opens.
 
     string DbPath => Path.Combine(baseDirectory, FileName);
 

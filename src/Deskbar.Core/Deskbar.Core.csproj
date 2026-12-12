@@ -11,12 +11,15 @@
          net10.0 BCL already; the explicit PackageReference only produced an NU1510
          "unnecessary reference" warning. -->
     <PackageReference Include="CSharpFunctionalExtensions" Version="3.7.0" />
-    <!-- The task board's store, tasks.db (SqliteTaskStore). The .Core package with the winsqlite3 bundle, not the plain
-         Microsoft.Data.Sqlite: that one brings its own native e_sqlite3.dll, while winsqlite3.dll ships with every
-         Windows 10 and 11 in System32, so the single-file exe and the Store package carry no native library and nothing
-         has to be extracted at start. 10.0.x to stay on the runtime the app targets. -->
+    <!-- The task board's store, tasks.db (SqliteTaskStore): the .Core package only, with NO native SQLite bundle. Which
+         SQLite runs is the choice of the program that opens the store: the Windows app references
+         SQLitePCLRaw.bundle_winsqlite3 (winsqlite3.dll ships with every Windows 10 and 11 in System32, so the single-file
+         exe and the Store package carry no native library) and initialises it at start; the tests pick the bundle of the
+         OS they run on. Core used to reference the winsqlite3 bundle itself, which tied every program built on Core to
+         Windows, the Linux host included, although the host never opens the store (design
+         docs/superpowers/specs/2026-12-12-linux-session-host-design.md, "Left to the builder"). 10.0.x to stay on the
+         runtime the app targets. -->
     <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.16" />
-    <PackageReference Include="SQLitePCLRaw.bundle_winsqlite3" Version="2.1.11" />
     <PackageReference Include="System.Reactive" Version="7.0.0" />
   </ItemGroup>
 

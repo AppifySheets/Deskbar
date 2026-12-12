@@ -2,7 +2,7 @@ using System.IO;
 using CSharpFunctionalExtensions;
 using Deskbar.Core.Tasks;
 
-namespace Deskbar.App;
+namespace Deskbar.Hosting;
 
 // TRUSTING A FOLDER FOR CLAUDE CODE, THE DISK HALF (Deskbar task 50b61120). ClaudeTrust decides what the file should say;
 // this finds Claude Code's .claude.json, reads it, hands it over, and puts the answer back.

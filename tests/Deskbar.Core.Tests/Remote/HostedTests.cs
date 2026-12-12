@@ -1,5 +1,6 @@
 using System.Text.Json;
 using CSharpFunctionalExtensions;
+using Deskbar.Core.Control;
 using Deskbar.Core.Remote;
 using Deskbar.Core.Tasks;
 
@@ -14,7 +15,7 @@ public class HostedTests
     static readonly DateTimeOffset T0 = new(2026, 12, 10, 12, 0, 0, TimeSpan.Zero);
 
     static Result<HostedClones.Plan> Resolve(HostedFolder folder, IReadOnlyCollection<HostedClones.Clone> clones, params string[] taken) =>
-        HostedClones.Resolve(Root, folder, clones, p => taken.Contains(p, StringComparer.OrdinalIgnoreCase));
+        HostedClones.Resolve(Root, folder, clones, p => taken.Contains(p, StringComparer.OrdinalIgnoreCase), HostPaths.Windows(p => p));
 
     // ---- origins ----
 
@@ -32,7 +33,7 @@ public class HostedTests
 
     // ---- where the clone is ----
 
-    [Fact]
+    [WindowsFact]
     public void The_clone_at_the_same_relative_path_is_used()
     {
         var plan = Resolve(Deskbar, [new(@"D:\work\other\Deskbar", "appifysheets/deskbar"), new(@"D:\work\repos\Deskbar", "appifysheets/deskbar")]).Value;
@@ -42,7 +43,7 @@ public class HostedTests
         Assert.True(plan.Worktree.HasNoValue);
     }
 
-    [Fact]
+    [WindowsFact]
     public void Another_clone_of_the_repo_is_used_when_the_path_holds_none()
     {
         var plan = Resolve(Deskbar, [new(@"D:\work\other\Deskbar", "appifysheets/deskbar")]).Value;
@@ -51,7 +52,7 @@ public class HostedTests
         Assert.False(plan.CloneFirst);
     }
 
-    [Fact]
+    [WindowsFact]
     public void With_no_clone_it_clones_into_the_relative_path_over_https()
     {
         var plan = Resolve(Deskbar, [new(@"D:\work\x", "someone/else")]).Value;
@@ -61,14 +62,14 @@ public class HostedTests
         Assert.Equal("https://github.com/appifysheets/deskbar.git", plan.CloneUrl);
     }
 
-    [Fact]
+    [WindowsFact]
     public void A_taken_relative_path_or_none_clones_under_owner_and_repo()
     {
         Assert.Equal(@"D:\work\appifysheets\deskbar", Resolve(Deskbar, [], @"D:\work\repos\Deskbar").Value.CloneFolder);
         Assert.Equal(@"D:\work\appifysheets\deskbar", Resolve(Deskbar with { Relative = null }, []).Value.CloneFolder);
     }
 
-    [Fact]
+    [WindowsFact]
     public void With_both_places_taken_it_is_refused() =>
         Assert.True(Resolve(Deskbar, [], @"D:\work\repos\Deskbar", @"D:\work\appifysheets\deskbar").IsFailure);
 
@@ -85,7 +86,7 @@ public class HostedTests
     public void A_repo_named_dot_dot_is_refused() =>
         Assert.True(Resolve(Deskbar with { Relative = null, Origin = "https://github.com/../x" }, []).IsFailure);
 
-    [Fact]
+    [WindowsFact]
     public void A_branch_gets_a_worktree_inside_the_clone()
     {
         var plan = Resolve(Deskbar with { Branch = "feature/remote-hosting" }, []).Value;
@@ -101,6 +102,43 @@ public class HostedTests
     [InlineData("")]
     public void A_branch_git_could_misread_is_refused(string branch) =>
         Assert.True(Resolve(Deskbar with { Branch = branch }, []).IsFailure);
+
+    // ---- where the clone is, on a Linux server (HostPaths.Posix: folders are compared by ordinal) ----
+
+    static Result<HostedClones.Plan> ResolvePosix(HostedFolder folder, IReadOnlyCollection<HostedClones.Clone> clones, params string[] taken) =>
+        HostedClones.Resolve("/home/u/work", folder, clones, p => taken.Contains(p, StringComparer.Ordinal), HostPaths.Posix);
+
+    [PosixFact]
+    public void On_linux_the_client_relative_path_lands_under_the_root_with_slashes()
+    {
+        var plan = ResolvePosix(Deskbar with { Branch = "feature/x" }, []).Value;
+
+        Assert.Equal("/home/u/work/repos/Deskbar", plan.CloneFolder);
+        Assert.Equal("/home/u/work/repos/Deskbar/.claude/worktrees/remote-feature+x", plan.Worktree.Value.Folder);
+    }
+
+    [PosixFact]
+    public void On_linux_a_clone_differing_only_in_case_is_not_the_one_at_the_path()
+    {
+        // The relative path names /home/u/work/repos/Deskbar. Windows' rule would take .../repos/deskbar as that folder; on
+        // Linux it is another folder, so there is no exact match and the first clone of the repo in order is used.
+        var plan = ResolvePosix(Deskbar, [new("/home/u/work/repos/deskbar", "appifysheets/deskbar"), new("/home/u/work/aaa/Deskbar", "appifysheets/deskbar")]).Value;
+
+        Assert.Equal("/home/u/work/aaa/Deskbar", plan.CloneFolder);
+        Assert.False(plan.CloneFirst);
+    }
+
+    [PosixFact]
+    public void On_linux_the_same_path_is_found_exactly()
+    {
+        var plan = ResolvePosix(Deskbar, [new("/home/u/work/a/Deskbar", "appifysheets/deskbar"), new("/home/u/work/repos/Deskbar/", "appifysheets/deskbar")]).Value;
+
+        Assert.Equal("/home/u/work/repos/Deskbar/", plan.CloneFolder);
+    }
+
+    [PosixFact]
+    public void On_linux_a_taken_path_falls_back_to_owner_and_repo() =>
+        Assert.Equal("/home/u/work/appifysheets/deskbar", ResolvePosix(Deskbar, [], "/home/u/work/repos/Deskbar").Value.CloneFolder);
 
     // ---- the records ----
 

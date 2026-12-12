@@ -15,6 +15,16 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
   </ItemGroup>
 
+  <!-- The SQLite the store tests run on (SqliteTaskStoreTests). Core picks none itself (Deskbar.Core.csproj), so the tests
+       take the one of the OS they run on: Windows' own winsqlite3, as the app ships, and on the Linux CI leg (ci.yml) the
+       e_sqlite3 bundle, which carries its native library. Microsoft.Data.Sqlite finds either by reflection. -->
+  <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Windows'))">
+    <PackageReference Include="SQLitePCLRaw.bundle_winsqlite3" Version="2.1.11" />
+  </ItemGroup>
+  <ItemGroup Condition="!$([MSBuild]::IsOSPlatform('Windows'))">
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.11" />
+  </ItemGroup>
+
   <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>
