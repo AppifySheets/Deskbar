@@ -556,6 +556,7 @@ public sealed partial class ClaudeSessions : IDisposable
             .Switch()
             .Subscribe(_ => Read()));
         subscriptions.Add(readCall);
+        subscriptions.Add(backgroundRead);
         subscriptions.Add(resumeCall);
         subscriptions.Add(drainTimer);
         // Task c7626c04: keep-warm's rounds and measurements come back, and a round cut by the restart is ended.
@@ -2405,6 +2406,9 @@ public sealed partial class ClaudeSessions : IDisposable
             .ToList()
             .ForEach(Stop);
 
+        // What the waiting sessions still have running (Deskbar task a4094a85, ClaudeSessions.Background.cs), read off the
+        // thread for the next list's working marks.
+        ReadBackground(listed, now);
         live.OnNext(listed);
         liveRead.OnNext(new AgentsRead(listed, askedAt));
         Drain();

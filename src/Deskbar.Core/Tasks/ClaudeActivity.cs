@@ -32,6 +32,17 @@ namespace Deskbar.Core.Tasks;
 //     The cap's KNOWN UNDERCOUNT (ClaudeRunning's header) comes with it: a Stop hook of the user's own or a plugin's that
 //     blocks the stop, or a prompt whose hook call Deskbar never received, shows a running turn as idle until the next
 //     Stop or prompt.
+//   * WORK HANDED TO SUBAGENTS COUNTS (Deskbar task a4094a85; a user's report: a page said "Claude is idle" over its
+//     own card "Running in the background · 1"). A session that hands its work to background subagents ends its turn at
+//     once, and by the two rules above it read idle for the ten or twenty minutes they worked. Now a session with a
+//     subagent out (BackgroundWork, read from its transcript: launched or started again, not reported back, alive within
+//     BackgroundWork.StaleAfter) is raw-working while the list shows it busy with a process, its Stop hook or turn over
+//     notwithstanding. No grace: a resumed session's new process ends every job the transcript held (ChatProgress.
+//     Background), so the resume's false busy never meets an agent out. Only subagents: a session whose turn ended with
+//     a Monitor or a background command alone still reads idle (the 2026-12-01 case above), since it only waits.
+//     Measured live on 2026-12-12: a session whose turn ended with one subagent out was listed status "busy", state
+//     "working", with a pid. ThroughAgents holds the working sessions that work by their subagents alone, for the
+//     page's words ("Claude's agents are working").
 //   * HELD: a session shown working stays working until HoldPolls lists IN A ROW find it not raw-working, so a line does
 //     not jump between the panel's two parts on one quiet poll (a list is read every 15 seconds, ClaudeSessions.Poll, so
 //     the hold is about 30 seconds).
@@ -53,6 +64,12 @@ public sealed record ClaudeActivity(
     /// <summary>When the last list was read; MinValue before the first.</summary>
     public DateTimeOffset LastList { get; private init; } = DateTimeOffset.MinValue;
 
+    /// <summary>
+    /// The working sessions that work by their subagents alone (see the header): their own turn is over or ended by its
+    /// Stop hook, and a subagent of theirs is out. Empty before the first list.
+    /// </summary>
+    public ImmutableHashSet<string> ThroughAgents { get; private init; } = ImmutableHashSet<string>.Empty;
+
     /// <summary>A gap in the lists this long starts the record over (see the header): four polls missed.</summary>
     public static readonly TimeSpan StaleAfter = TimeSpan.FromMinutes(1);
 
@@ -66,11 +83,14 @@ public sealed record ClaudeActivity(
     /// <param name="turnsStarted">When each session last had a prompt (TaskService.TurnsStarted); none, no waiver.</param>
     /// <param name="turnsEnded">When each session's turn last ended by its Stop hook (TaskService.TurnsEnded); none, the
     /// list alone decides whether a turn is over.</param>
+    /// <param name="agentsOut">The sessions with a subagent out (BackgroundWork, Deskbar task a4094a85); none, the turn
+    /// alone decides.</param>
     public ClaudeActivity Next(IReadOnlyCollection<ClaudeAgent> list, DateTimeOffset now,
-        IReadOnlyDictionary<string, DateTimeOffset>? turnsStarted = null, IReadOnlyDictionary<string, DateTimeOffset>? turnsEnded = null)
+        IReadOnlyDictionary<string, DateTimeOffset>? turnsStarted = null, IReadOnlyDictionary<string, DateTimeOffset>? turnsEnded = null,
+        IReadOnlySet<string>? agentsOut = null)
     {
         // After a gap the record starts over, as at a Deskbar start (see the header).
-        if (Started && now - LastList >= StaleAfter) return None.Next(list, now, turnsStarted, turnsEnded);
+        if (Started && now - LastList >= StaleAfter) return None.Next(list, now, turnsStarted, turnsEnded, agentsOut);
         // One row per session id: a duplicate row (two processes on one id) counts as working if either is.
         var rows = list.GroupBy(agent => agent.SessionId).ToArray();
         // Each listed session keeps the moment it was first listed; the first list's are trusted at once (see the header).
@@ -83,18 +103,21 @@ public sealed record ClaudeActivity(
         // The Stop hook after the last prompt says the turn is over even when the list still says working (see the header).
         bool EndedByHook(string id) =>
             turnsEnded is not null && ClaudeRunning.TurnEndedByHook(id, turnsStarted ?? ImmutableDictionary<string, DateTimeOffset>.Empty, turnsEnded);
-        bool RawWorking(IGrouping<string, ClaudeAgent> g) =>
+        bool TurnWorking(IGrouping<string, ClaudeAgent> g) =>
             g.Any(agent => agent.Busy && !agent.TurnOver) && Trusted(g.Key) && !EndedByHook(g.Key);
+        // A subagent out, while the list shows the session busy with a process (see the header).
+        bool AgentsWorking(IGrouping<string, ClaudeAgent> g) =>
+            agentsOut is not null && agentsOut.Contains(g.Key) && g.Any(agent => agent.Busy && agent.HasProcess);
         // Quiet lists in a row for every listed session that was showing working and is not raw-working now.
-        var states = rows.Select(g => (Id: g.Key, Raw: RawWorking(g),
+        var states = rows.Select(g => (Id: g.Key, Turn: TurnWorking(g), Agents: AgentsWorking(g),
                 Quiet: Working.Contains(g.Key) ? QuietLists.GetValueOrDefault(g.Key) + 1 : HoldPolls))
-            .Select(s => (s.Id, Working: s.Raw || s.Quiet < HoldPolls, Quiet: s.Raw ? 0 : s.Quiet))
+            .Select(s => (s.Id, s.Turn, s.Agents, Working: s.Turn || s.Agents || s.Quiet < HoldPolls, Quiet: s.Turn || s.Agents ? 0 : s.Quiet))
             .ToArray();
         return new ClaudeActivity(
             firstSeen,
             states.Where(s => s.Working && s.Quiet > 0).ToImmutableDictionary(s => s.Id, s => s.Quiet),
             states.Where(s => s.Working).Select(s => s.Id).ToImmutableHashSet(),
-            true) { LastList = now };
+            true) { LastList = now, ThroughAgents = states.Where(s => s.Agents && !s.Turn).Select(s => s.Id).ToImmutableHashSet() };
     }
 
     /// <summary>How far before the last list a prompt still counts as after it (see TurnBeganSinceList): one poll.</summary>

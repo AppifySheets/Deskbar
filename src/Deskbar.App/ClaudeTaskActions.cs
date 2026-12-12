@@ -175,7 +175,9 @@ public sealed class ClaudeTaskActions : IDisposable
                 latest = Maybe.From(list);
                 // The Stop hooks' times too (task c33113c5): a session whose turn ended while a background job of its own
                 // runs on can stay listed busy/working, and only its Stop hook says it is idle (ClaudeActivity's header).
-                activity = activity.Next(list, scheduler.Now, tasks.TurnsStarted, tasks.TurnsEnded);
+                // And the sessions with a subagent out (Deskbar task a4094a85): work handed to subagents counts as working.
+                activity = activity.Next(list, scheduler.Now, tasks.TurnsStarted, tasks.TurnsEnded,
+                    list.Select(agent => agent.SessionId).Where(id => seams.BackgroundOf(id).AgentsOut).ToHashSet(StringComparer.Ordinal));
                 changed.OnNext(Unit.Default);
             }),
             // A session starting or stopping to take a message (task 573d3323) changes TakingMessage between two lists, so
@@ -2185,6 +2187,22 @@ public sealed class ClaudeTaskActions : IDisposable
     bool TurnBegan(string sessionId) => activity.TurnBeganSinceList(sessionId, tasks.TurnsStarted, tasks.TurnsEnded, scheduler.Now);
 
     /// <summary>
+    /// Whether the task works by its sessions' subagents alone (Deskbar task a4094a85, ClaudeActivity.ThroughAgents): some
+    /// live session of it is working, and each working one is so only through its subagents, with no turn of its own
+    /// begun since the list and no message being taken to it. The page's header then says "Claude's agents are working".
+    /// </summary>
+    // A session on the paired server (TaskSession.Hosted) is never in this PC's list, so its subagents are never read here:
+    // it counts working by WorkingCount's rule (the server's rows), and a working one keeps the plain "Claude is working".
+    public bool WorksThroughAgents(TaskItem task)
+    {
+        if (!Latest.HasValue || TakingMessage(task)) return false;
+        var working = task.Sessions.Where(s => s.IsLive && (s.Hosted
+            ? !s.Moved && (seams.HostedBusy(s.Id) || TurnBegan(s.Id))
+            : activity.Working.Contains(s.Id) || TurnBegan(s.Id))).ToList();
+        return working.Count > 0 && working.All(s => !s.Hosted && activity.ThroughAgents.Contains(s.Id) && !TurnBegan(s.Id));
+    }
+
+    /// <summary>
     /// Whether Deskbar is taking a message to one of the task's sessions right now, live or not (task 573d3323,
     /// ClaudeSessions.TakingMessage): the task's mark counts it as Claude working. False before the first list and while
     /// the feature is off (Latest), as WorkingCount.
@@ -2322,6 +2340,12 @@ public sealed record ClaudeTaskSeams(
     /// </summary>
     public Func<Guid, TaskSession, Result> HostedStop { get; init; } =
         (_, _) => Result.Failure("Claude runs on the other PC for this task, and Deskbar cannot stop it from here.");
+
+    /// <summary>
+    /// What a waiting session's transcript shows still running (ClaudeSessions.BackgroundOf, Deskbar task a4094a85): a
+    /// subagent out counts the session working. Nothing by default, so a test that does not hand one in counts by the turn.
+    /// </summary>
+    public Func<string, SessionBackground> BackgroundOf { get; init; } = _ => SessionBackground.None;
 
     /// <summary>
     /// What Deskbar is doing to a session that cannot run yet (ClaudeSessions.WakeStepOf, Deskbar task 05ff383d): compacting
