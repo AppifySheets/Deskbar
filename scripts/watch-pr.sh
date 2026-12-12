@@ -9,6 +9,8 @@
 # and can race the user's merge. So this prints only when GitHub says it cannot land it:
 #   - mergeable CONFLICTING (a real conflict),
 #   - mergeable MERGEABLE but canBeRebased false (its commits do not replay one by one),
+#     Only where the repository allows rebase merging: a squash-only repository answers
+#     canBeRebased false for every pull request (Deskbar-reports #61, #71), so it is ignored there.
 #   - mergeStateStatus BEHIND (the repository requires it to be up to date before it merges;
 #     a repository without that rule reports CLEAN however far behind it is, measured 2026-12-04).
 # UNKNOWN means GitHub is still computing: nothing is printed until it answers.
@@ -35,9 +37,10 @@ while true; do
   info=$(gh api graphql -F number="$pr" -f owner="$owner" -f name="$name" -f query='
     query($owner: String!, $name: String!, $number: Int!) {
       repository(owner: $owner, name: $name) {
+        rebaseMergeAllowed
         pullRequest(number: $number) { state baseRefName mergeable mergeStateStatus canBeRebased }
       }
-    }' --jq '.data.repository.pullRequest | "\(.state) \(.baseRefName) \(.mergeable) \(.mergeStateStatus) \(.canBeRebased)"') \
+    }' --jq '.data.repository | .rebaseMergeAllowed as $r | .pullRequest | "\(.state) \(.baseRefName) \(.mergeable) \(.mergeStateStatus) \(.canBeRebased) \($r)"') \
     || { sleep 60; continue; }
   set -- $info
 
@@ -50,7 +53,7 @@ while true; do
   # Why GitHub cannot land it, or nothing when it can (or has not decided yet).
   why=
   if [ "$3" = CONFLICTING ]; then why="conflicts with $base"
-  elif [ "$3" = MERGEABLE ] && [ "$5" = false ]; then why="cannot be rebased onto $base by GitHub"
+  elif [ "$3" = MERGEABLE ] && [ "$5" = false ] && [ "$6" != false ]; then why="cannot be rebased onto $base by GitHub"
   elif [ "$3" = MERGEABLE ] && [ "$4" = BEHIND ]; then why="is behind $base, which must be up to date to merge"
   fi
 
