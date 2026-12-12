@@ -1426,6 +1426,9 @@ public partial class TasksBoardTests
         ChooseInbox(t);
         const string clear = "Clear filter: tasks running on the server";
         Assert.Contains(k.Idle, t.Window.InboxShown!.Lines.Select(l => l.Id));
+        // The hosted task has no question, so its line is on the Claude tab; the panel opens on Needs you while
+        // InboxTasks puts a task there, and only the chosen tab's lines are drawn.
+        t.Window.ChooseInboxTab(InboxTab.Claude);
 
         // Only the hosted task's line has the chip.
         var chips = Inside(t.Window).OfType<Button>().Where(b => AutomationProperties.GetName(b) == TasksWindow.HostChipName).ToArray();
