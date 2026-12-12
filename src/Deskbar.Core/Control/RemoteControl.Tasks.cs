@@ -29,6 +29,7 @@ namespace Deskbar.Core.Control;
 //   task assign <id> me|claude
 //   task pr <id> <url>                       (task e7aa49b1: a pull request on the task, found by its number in search)
 //   task pr <id> <url> --deploy              (task 1565789d: the task's deploy pull request, watched for its merge)
+//   task pr <id> <url> --remove              (Deskbar-reports #59: a pull request taken off the task, from either list)
 //   task describe <id> <markdown>|-          (Ruling 58: his own description under the title)
 //   task comment-edit <comment-id> <markdown>|-   (his own comment only; a session's is refused)
 //   task goal <id> <goal-id>|none     (the goals planner; needs the goal service, RemoteControl.Goals.cs)
@@ -166,7 +167,7 @@ public sealed partial class RemoteControl
             ["deployed", _, "--unknown"] or ["deployed", "--unknown", _] => ControlReply.Fail(
                 "task deployed <reason> --unknown is a session's form and needs --session <id>; for a task by its id it is task deployed <id> <reason>|- --unknown"),
             // A session's form typed without its --session: it cannot know whose task is meant.
-            ["done"] or ["answered"] or ["join", _] or ["new", _] or ["status-line", _] or ["ask", _] or ["ask", _, "--deploy"] or ["ask", "--deploy", _] or ["later", _] or ["subtask", ..] or ["pr", _] or ["pr", _, "--deploy"]
+            ["done"] or ["answered"] or ["join", _] or ["new", _] or ["status-line", _] or ["ask", _] or ["ask", _, "--deploy"] or ["ask", "--deploy", _] or ["later", _] or ["subtask", ..] or ["pr", _] or ["pr", _, "--deploy"] or ["pr", _, "--remove"]
                 or ["issue", _] or ["issue", _, "--filed"] or ["duplicate-of", _] or ["relate", _] or ["unrelate", _] or ["deployed", _]
                 or ["fixes", _] or ["fixed-by", _]
                 or ["batch"] or ["batch", "--off"]
@@ -274,6 +275,10 @@ public sealed partial class RemoteControl
             // The task's deploy pull request by hand (task 1565789d): the manager's or the user's way to register one.
             ["pr", var id, var url, "--deploy"] => AskedPullRequests.In(url) is [var link]
                 ? TaskChange(service, id, t => service.AddDeployPullRequest(t.Id, link))
+                : ControlReply.Fail($"'{url}' is not a GitHub pull request link (https://github.com/<owner>/<repo>/pull/<n>)"),
+            // A pull request taken off a task by hand (Deskbar-reports #59), from either list.
+            ["pr", var id, var url, "--remove"] => AskedPullRequests.In(url) is [var link]
+                ? TaskChange(service, id, t => service.RemovePullRequest(t.Id, link))
                 : ControlReply.Fail($"'{url}' is not a GitHub pull request link (https://github.com/<owner>/<repo>/pull/<n>)"),
             // A picked-up GitHub issue on a task by hand (task 4c1efc97, TaskIssues): the user's or the manager's way to have
             // Deskbar watch it for that task, the link read before the task is looked up. A pull request link goes on as

@@ -51,6 +51,34 @@ public sealed class RepoWatchParseTests
         Assert.False(facts[1].Behind);
     }
 
+    // Deskbar-reports #59, #61, #71: the repository's rebaseMergeAllowed goes on every fact, viewerDidAuthor per pull
+    // request; only an explicit false counts, so an answer without them keeps the old reading.
+    [Fact]
+    public void ParsesRebaseMergeAllowedAndViewerDidAuthor()
+    {
+        const string json = """
+            {"data":{"repository":{"rebaseMergeAllowed":false,
+            "p12":{"state":"OPEN","mergeable":"MERGEABLE","canBeRebased":false,"viewerDidAuthor":false,
+            "baseRefName":"main","baseRef":{"target":{"oid":"abc"}},"mergeCommit":null},
+            "p13":{"state":"OPEN","mergeable":"MERGEABLE",
+            "baseRefName":"main","baseRef":{"target":{"oid":"abc"}},"mergeCommit":null}}}}
+            """;
+
+        var facts = RepoWatch.ParseRepository([Pr12, Pr13], json).Value;
+
+        Assert.All(facts, f => Assert.False(f.RebaseMergeAllowed));
+        Assert.False(facts[0].ViewerDidAuthor);
+        Assert.True(facts[1].ViewerDidAuthor);
+    }
+
+    [Fact]
+    public void QueryAsksForRebaseMergeAllowedAndViewerDidAuthor()
+    {
+        var query = RepoWatch.Query([Pr12]);
+        Assert.Contains("rebaseMergeAllowed", query);
+        Assert.Contains("viewerDidAuthor", query);
+    }
+
     [Fact]
     public void QueryAsksForCanBeRebasedAndMergeStateStatus() =>
         Assert.Contains("canBeRebased mergeStateStatus", RepoWatch.Query([Pr12]));

@@ -67,6 +67,37 @@ public sealed class RepoWatchTests
         Assert.Empty(Poll(first.State, board, blocked).Nudges);
     }
 
+    // Deskbar-reports #61, #71: a squash-only repository (rebaseMergeAllowed false) answers canBeRebased false for every
+    // pull request, and its squash button lands a clean one anyway, so that flag asks for nothing there.
+    [Fact]
+    public void CannotRebaseInSquashOnlyRepositoryNudgesNobody()
+    {
+        var (board, _) = Board(Pr1);
+
+        Assert.Empty(Poll(RepoWatchState.Empty, board, Open(Pr1, "h1") with { CanBeRebased = false, RebaseMergeAllowed = false }).Nudges);
+    }
+
+    // A conflict still blocks a squash-only repository: its merge button cannot land that either.
+    [Fact]
+    public void ConflictInSquashOnlyRepositoryStillNudges()
+    {
+        var (board, _) = Board(Pr1);
+
+        var step = Poll(RepoWatchState.Empty, board, Open(Pr1, "h1", Mergeable.Conflicting) with { CanBeRebased = false, RebaseMergeAllowed = false });
+
+        Assert.Contains("conflicts with main", Assert.Single(step.Nudges).Text);
+    }
+
+    // Deskbar-reports #59: a colleague's pull request recorded on the task (viewerDidAuthor false) is never the session's
+    // to rebase, even where GitHub really cannot land it.
+    [Fact]
+    public void SomeoneElsesPullRequestGetsNoRebaseNudge()
+    {
+        var (board, _) = Board(Pr1);
+
+        Assert.Empty(Poll(RepoWatchState.Empty, board, Open(Pr1, "h1", Mergeable.Conflicting) with { ViewerDidAuthor = false }).Nudges);
+    }
+
     // A repository that requires branches to be up to date reports BEHIND, and there GitHub will not merge it as it is.
     [Fact]
     public void BehindWhereUpToDateIsRequiredNudges()

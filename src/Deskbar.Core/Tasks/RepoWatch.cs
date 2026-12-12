@@ -162,7 +162,11 @@ public static partial class RepoWatch
             // base is a new head while it stays behind, so a snoozed task's stopped session would be resumed on every move
             // of the base, the very thing the old base-moved rule spared it. Its session hears of it once the snooze ends.
             // UNKNOWN is neither stuck nor clear: GitHub is still computing, so nothing fires until it has an answer.
-            if (CannotLand(f) is { HasValue: true } why
+            // ONLY THE VIEWER'S OWN PULL REQUEST (Deskbar-reports #59): a session recorded a colleague's pull request on its
+            // task as a reference, and the watch asked it to rebase and force-push someone else's branch. A pull request
+            // the gh account did not author (viewerDidAuthor false) is never the session's to rebase, so it gets no nudge.
+            if (f.ViewerDidAuthor
+                && CannotLand(f) is { HasValue: true } why
                 && !(task.IsSnoozed && OnlyBehind(f))
                 && state.ConflictNudged.GetValueOrDefault(f.Link.Key) != f.BaseHead)
                 yield return (RebaseText(f, why.Value), true);
@@ -293,17 +297,24 @@ public static partial class RepoWatch
     /// read once mergeable is known). Merely behind its base is NOT a reason: "Rebase and merge" rebases it by itself,
     /// unless the repository requires it to be up to date first, which GitHub reports as mergeStateStatus BEHIND (a repo
     /// without that rule says CLEAN however far behind it is, measured on personalized-health #655, 22 commits behind).
+    /// canBeRebased counts only where the repository allows rebase merging (Deskbar-reports #59, #61, #71): a squash-only
+    /// repository answers canBeRebased false for every pull request, however clean, and its squash button lands it anyway.
     /// </summary>
     public static Maybe<string> CannotLand(PullFacts f) =>
         f.State != PullRequestState.Open ? Maybe<string>.None
         : f.Mergeable == Mergeable.Conflicting ? Maybe.From($"it conflicts with {f.BaseRef}")
         : f.Mergeable != Mergeable.Mergeable ? Maybe<string>.None
-        : !f.CanBeRebased ? Maybe.From($"GitHub cannot rebase its commits onto {f.BaseRef} one by one")
+        : CannotRebase(f) ? Maybe.From($"GitHub cannot rebase its commits onto {f.BaseRef} one by one")
         : f.Behind ? Maybe.From($"it is behind {f.BaseRef} and the repository requires it to be up to date before it merges")
         : Maybe<string>.None;
 
     // Blocked only because the repository requires it up to date: no conflict, and GitHub could replay its commits.
-    static bool OnlyBehind(PullFacts f) => f.Mergeable == Mergeable.Mergeable && f.CanBeRebased && f.Behind;
+    static bool OnlyBehind(PullFacts f) => f.Mergeable == Mergeable.Mergeable && !CannotRebase(f) && f.Behind;
+
+    // canBeRebased false is a block only in a repository that merges by rebasing at all. Measured 2026-12-12 through
+    // GraphQL: deskbar-site and gpc-backend-api answer rebaseMergeAllowed false (squash only), and every pull request
+    // there reads canBeRebased false, merged ones included.
+    static bool CannotRebase(PullFacts f) => f.RebaseMergeAllowed && !f.CanBeRebased;
 
     // GitHub has said it can land it: open, mergeable known and nothing in CannotLand. Clears the nudge memory.
     static bool CanLand(PullFacts f) => f.State == PullRequestState.Open && f.Mergeable == Mergeable.Mergeable && CannotLand(f).HasNoValue;
@@ -316,8 +327,8 @@ public static partial class RepoWatch
         $"GitHub cannot rebase and merge {f.Link.Label} by itself: {why}. Right before you rebase, and again right before you push, "
         // Review finding: gh pr view has no canBeRebased, so a check through it reads MERGEABLE and CLEAN for a pull request
         // GitHub cannot rebase, and the session stood down. The check is the watch's own GraphQL question instead.
-        + $"check it is still open and still blocked (gh api graphql -f query='{{ repository(owner: \"{f.Link.Owner}\", name: \"{f.Link.Repo}\") {{ pullRequest(number: {f.Link.Number}) {{ state mergeable mergeStateStatus canBeRebased }} }} }}'): "
-        + "blocked is mergeable CONFLICTING, canBeRebased false with mergeable MERGEABLE, or mergeStateStatus BEHIND. "
+        + $"check it is still open and still blocked (gh api graphql -f query='{{ repository(owner: \"{f.Link.Owner}\", name: \"{f.Link.Repo}\") {{ rebaseMergeAllowed pullRequest(number: {f.Link.Number}) {{ state mergeable mergeStateStatus canBeRebased }} }} }}'): "
+        + "blocked is mergeable CONFLICTING, canBeRebased false with mergeable MERGEABLE where rebaseMergeAllowed is true, or mergeStateStatus BEHIND. "
         + $"If it merged, closed or GitHub can now land it, leave it alone. Otherwise rebase it onto the latest {f.BaseRef}, resolve and push it now, by the repository's own rules.";
 
     // The CI-finished nudge (Deskbar task e741a4e0). It names the head commit, so a session that pushed again since knows the
@@ -557,8 +568,8 @@ public static partial class RepoWatch
 
     /// <summary>
     /// The GraphQL text asking about every pull request in <paramref name="links"/>, all of one repository (the first
-    /// link's): <c>p12: pullRequest(number: 12) { state mergeable canBeRebased mergeStateStatus baseRefName baseRef { target { oid } } mergeCommit { oid } }</c>
-    /// inside <c>repository(owner: "...", name: "...")</c>. Owner and repo are GitHub names (letters, digits, '-', '_',
+    /// link's): <c>p12: pullRequest(number: 12) { state mergeable canBeRebased mergeStateStatus viewerDidAuthor baseRefName baseRef { target { oid } } mergeCommit { oid } }</c>
+    /// inside <c>repository(owner: "...", name: "...")</c>, next to the repository's own rebaseMergeAllowed. Owner and repo are GitHub names (letters, digits, '-', '_',
     /// '.'), which AskedPullRequests' link pattern already guarantees, so nothing here needs escaping.
     /// </summary>
     // THE HEAD COMMIT'S CHECKS (Deskbar task e741a4e0): commits(last: 1) is the pull request's head commit, and its
@@ -568,11 +579,13 @@ public static partial class RepoWatch
     // `gh run watch` was measured at about 4,500 calls an hour on 2026-12-11, against a limit of 5,000).
     public static string Query(IReadOnlyList<PullRequestLink> links) =>
         $"{{ repository(owner: \"{links[0].Owner}\", name: \"{links[0].Repo}\") {{ "
+        // Whether the repository merges by rebasing at all (Deskbar-reports #61): canBeRebased means nothing where it does not.
+        + "rebaseMergeAllowed "
         + string.Join(" ", links.Select(l =>
             // mergedAt and the merge commit's check runs (report #70, RepoWatch.RedMain.cs's Breaking): which tracked merge
             // broke main, when no merge follow is left to say so. GitHub gives a merge commit only once merged, so an open
             // pull request adds nothing but the null.
-            $"{Alias(l)}: pullRequest(number: {l.Number}) {{ state mergeable canBeRebased mergeStateStatus baseRefName baseRef {{ target {{ oid }} }} "
+            $"{Alias(l)}: pullRequest(number: {l.Number}) {{ state mergeable canBeRebased mergeStateStatus viewerDidAuthor baseRefName baseRef {{ target {{ oid }} }} "
             + $"mergedAt mergeCommit {{ oid {ChecksFragment} }} "
             + "commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } } }"))
         // Main's head and its checks, once per repository (task fdf06e82, RepoWatch.RedMain.cs).
@@ -596,9 +609,12 @@ public static partial class RepoWatch
                 return Result.Failure<IReadOnlyList<PullFacts>>($"gh gave no repository: {json}");
             // Main's head is read once and put on every fact (PullFacts.Main), so the poll's signature stays one list.
             var main = ParseMain(repository);
+            // The repository's rebaseMergeAllowed, put on every fact the same way. Only an explicit false counts, so an
+            // answer without the field keeps the old reading of canBeRebased.
+            var rebaseAllowed = !(repository.TryGetProperty("rebaseMergeAllowed", out var allowed) && allowed.ValueKind == JsonValueKind.False);
             return links
                 .Select(link => repository.TryGetProperty(Alias(link), out var pull) && pull.ValueKind == JsonValueKind.Object
-                    ? ParsePull(link, pull).Map(facts => facts with { Main = main })
+                    ? ParsePull(link, pull).Map(facts => facts with { Main = main, RebaseMergeAllowed = rebaseAllowed })
                     : Result.Failure<PullFacts>($"gh's answer has nothing for {link.Label}: {json}"))
                 .Combine()
                 .Map(facts => (IReadOnlyList<PullFacts>)facts.ToArray());
@@ -668,6 +684,8 @@ public static partial class RepoWatch
                 // rebase it", so a missing flag never asks a session for a rebase. CannotLand reads it only once mergeable
                 // is known, because GitHub answers false while it is still computing.
                 CanBeRebased = !(pull.TryGetProperty("canBeRebased", out var rebase) && rebase.ValueKind == JsonValueKind.False),
+                // Only an explicit false (Deskbar-reports #59): an answer without the field still gets its rebase nudge.
+                ViewerDidAuthor = !(pull.TryGetProperty("viewerDidAuthor", out var mine) && mine.ValueKind == JsonValueKind.False),
                 Behind = Text(pull, "mergeStateStatus").Equals("BEHIND", StringComparison.OrdinalIgnoreCase),
                 HeadCommit = HeadCommitOf(pull).Match(commit => Text(commit, "oid"), () => ""),
                 Checks = HeadCommitOf(pull).Match(ChecksOf, () => HeadChecks.None),
@@ -726,6 +744,18 @@ public sealed record PullFacts(PullRequestLink Link, PullRequestState State, Mer
 {
     /// <summary>GitHub's canBeRebased: "Rebase and merge" can replay its commits onto the base. Meaningless while Mergeable is Unknown.</summary>
     public bool CanBeRebased { get; init; } = true;
+
+    /// <summary>
+    /// The repository's rebaseMergeAllowed (Deskbar-reports #61, #71). False in a squash-only repository, where GitHub
+    /// answers canBeRebased false for every pull request, so CannotLand ignores that flag there.
+    /// </summary>
+    public bool RebaseMergeAllowed { get; init; } = true;
+
+    /// <summary>
+    /// GitHub's viewerDidAuthor: the gh account opened this pull request. False for a colleague's pull request recorded on
+    /// a task as a reference (Deskbar-reports #59), which the watch never asks a session to rebase.
+    /// </summary>
+    public bool ViewerDidAuthor { get; init; } = true;
 
     /// <summary>mergeStateStatus BEHIND: the repository requires it to be up to date before it merges, and it is not.</summary>
     public bool Behind { get; init; }

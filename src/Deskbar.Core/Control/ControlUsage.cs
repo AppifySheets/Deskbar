@@ -272,6 +272,10 @@ public static class ControlUsage
                 "a pull request you ask the user to merge but did not open (a release's pull request in a stacks\n"
                 + "      repository), as the deploy step of your own task: Deskbar tells you once when it is merged or\n"
                 + "      closed, and its merge settles no question, since the deploy still follows"),
+            // Deskbar-reports #59: a pull request recorded by mistake comes off again, so the watch stops asking about it.
+            new("task", "pr <url> --remove --session <session>",
+                "take a pull request off your own task, one recorded by mistake (someone else's you only noted\n"
+                + "      as a reference): Deskbar stops watching it for this task"),
             // Task 4c1efc97: a picked-up issue, watched for the other side's comments (TaskItem.Issues, IssueWatchPoll).
             // Task cee0092e: --filed, for one the session filed that the hook did not record.
             // PR comment watch: a pull request link goes on as asked (a thread the session asked on some other way than its
@@ -392,6 +396,7 @@ public static class ControlUsage
                 + "      or ended session as a comment does; a task no session worked on is refused"),
             new("task", "pr <id> <url>", "put a GitHub pull request on a task, so the tasks panel's search finds the task by its number"),
             new("task", "pr <id> <url> --deploy", "put a deploy pull request on a task: its Claude session is told once when it is merged or closed"),
+            new("task", "pr <id> <url> --remove", "take a pull request off a task, from its own or its deploy pull requests"),
             // PR comment watch: a pull request link goes on as asked (RemoteControl.ThreadSide).
             new("task", "issue <id> <url> [--filed]", "put a GitHub issue someone else filed, or a pull request the task asked on, on a task: Deskbar watches\n"
                 + "      it and wakes the task's session on the other side's comments.\n"

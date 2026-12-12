@@ -402,6 +402,25 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             }));
 
     /// <summary>
+    /// A pull request taken off a task (Deskbar-reports #59: a colleague's pull request recorded by mistake kept the watch
+    /// nudging the session about it, with no way to stop it). It leaves the task's own and deploy lists, the deploy list's
+    /// "told" memory, and the own-pull-request comment thread (side Author) that AddPullRequest put on. A thread in another
+    /// role stays: the session asked a question there, and that question still wants its answer. A task that does not
+    /// list it fails, so a mistyped link is reported instead of silently doing nothing.
+    /// </summary>
+    public Result<TaskBoard> RemovePullRequest(Guid id, PullRequestLink link, DateTimeOffset now) =>
+        Lookup(id).Bind(task => !task.PullRequests.Any(p => p.Key == link.Key) && !task.DeployPullRequests.Any(p => p.Key == link.Key)
+            ? Result.Failure<TaskBoard>($"Task {TaskLink.Short(id)} has no pull request {link.Key}")
+            : Result.Success(Replaced(task with
+            {
+                PullRequests = task.PullRequests.Where(p => p.Key != link.Key).ToArray(),
+                DeployPullRequests = task.DeployPullRequests.Where(p => p.Key != link.Key).ToArray(),
+                DeployPullRequestsEnded = task.DeployPullRequestsEnded.Where(k => k != link.Key).ToArray(),
+                Issues = task.Issues.Where(i => !(i.Link.Key == link.Key && i.Side == IssueSide.Author)).ToArray(),
+                UpdatedAt = now,
+            })));
+
+    /// <summary>
     /// The session was told that these deploy pull requests merged or closed (task 1565789d, RepoWatch.Poll): their keys
     /// are kept on the task so the poll leaves them alone from now on, across restarts too. Keys already kept, or not the
     /// task's deploy pull requests, change nothing; a task gone from the board is left as it is. UpdatedAt does not move:

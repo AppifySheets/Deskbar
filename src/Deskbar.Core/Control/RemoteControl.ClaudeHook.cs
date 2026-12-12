@@ -1332,6 +1332,8 @@ public sealed partial class RemoteControl
 //   task pr <url> --deploy --session <sid>  a DEPLOY pull request of the session's own task, one it did not open (CI's
 //                                           release pull request in a stacks repository): watched for its merge, which is
 //                                           told to the session once and settles no question (task 1565789d)
+//   task pr <url> --remove --session <sid>  a pull request taken off the session's own task, one recorded by mistake
+//                                           (Deskbar-reports #59: a colleague's, noted as a reference)
 //   task issue <url> --session <sid>        a GitHub issue the session picked up, on its own task: Deskbar watches it and
 //                                           wakes the session on the other side's comments (task 4c1efc97; the hook
 //                                           records `gh issue create` by itself, as the filing side; `--filed` adds one
@@ -1538,6 +1540,11 @@ public sealed partial class RemoteControl
             // A deploy pull request (task 1565789d, TaskItem.DeployPullRequests), checked the same way.
             ["pr", var url, "--deploy"] => AskedPullRequests.In(url) is [var link]
                 ? Changed(Own().Bind(t => service.AddDeployPullRequest(t.Id, link).Map(() => t)))
+                : ControlReply.Fail($"'{url}' is not a GitHub pull request link (https://github.com/<owner>/<repo>/pull/<n>)"),
+            // A pull request taken off the session's own task (Deskbar-reports #59): one recorded by mistake, such as a
+            // colleague's noted only as a reference, which the watch then kept asking about.
+            ["pr", var url, "--remove"] => AskedPullRequests.In(url) is [var link]
+                ? Changed(Own().Bind(t => service.RemovePullRequest(t.Id, link).Map(() => t)))
                 : ControlReply.Fail($"'{url}' is not a GitHub pull request link (https://github.com/<owner>/<repo>/pull/<n>)"),
             // An issue the session PICKED UP (task 4c1efc97): one another side filed, which its task now works on. Deskbar
             // watches it from here on and wakes the session when the other side comments (IssueWatchPoll); the comments
