@@ -1,4 +1,4 @@
-using Deskbar.Windows.Control;
+using Deskbar.Hosting.Control;
 
 namespace Deskbar.Windows.Tests.Control;
 

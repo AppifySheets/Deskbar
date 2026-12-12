@@ -2,7 +2,9 @@ using System.IO;
 using System.Text;
 using Deskbar.Core.Control;
 using Deskbar.Core.Tasks;
+using Deskbar.Hosting.Control;
 using Deskbar.Windows.Control;
+using Deskbar.Windows.Monitoring;
 
 namespace Deskbar.Windows.Tests;
 
@@ -61,7 +63,7 @@ public sealed class WaiterHoldTests : IDisposable
         var code = WaiterHold.Run(WaiterHold.Wants(args).Value,
             rest => { sent = rest; return answer; },
             () => new Kept(stdout), () => new Kept(stderr),
-            claudeRuns ?? (() => true), deskbarRuns ?? (() => true), Tick);
+            new ProcessTree(), claudeRuns ?? (() => true), deskbarRuns ?? (() => true), Tick);
         return (code, Encoding.ASCII.GetString(stdout.ToArray()), stderr.ToArray(), sent);
     }
 
@@ -134,7 +136,7 @@ public sealed class WaiterHoldTests : IDisposable
         using var stdout = new MemoryStream();
         var code = WaiterHold.Run(WaiterHold.Wants(Hold("--held", "s1", waiter.Generation.ToString())).Value,
             _ => throw new InvalidOperationException("a held waiter registers nothing"),
-            () => new Kept(stdout), () => new Kept(new MemoryStream()), claudeRuns: () => true, tick: Tick);
+            () => new Kept(stdout), () => new Kept(new MemoryStream()), new ProcessTree(), claudeRuns: () => true, tick: Tick);
 
         Assert.Equal(WaiterHold.Away, code);
     }
@@ -159,7 +161,7 @@ public sealed class WaiterHoldTests : IDisposable
         File.WriteAllText(waiter.InboxPath, "keep me\n");
 
         var code = WaiterHold.Run(WaiterHold.Wants(Hold()).Value, _ => new ControlReply(ControlReply.Ok, $"s1 {waiter.Generation}"),
-            () => new MemoryStream(), () => throw new IOException("the pipe is broken"), () => true, () => true, Tick);
+            () => new MemoryStream(), () => throw new IOException("the pipe is broken"), new ProcessTree(), () => true, () => true, Tick);
 
         Assert.Equal(0, code);
         Assert.Equal("keep me\n", File.ReadAllText(waiter.InboxPath));

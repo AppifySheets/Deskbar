@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Deskbar.Core.Control;
 using Deskbar.Windows.Control;
+using Deskbar.Hosting.Control;
 
 namespace Deskbar.App;
 
@@ -46,7 +47,8 @@ static class ControlCommandLine
     public static int Run(IReadOnlyList<string> args) =>
         WaiterHold.Wants(args.Skip(1).ToList()) is { HasValue: true } hold
             // ClickTrace.Write: the client's end goes into the trace log while tracing is on (Deskbar task 9beb03dc).
-            ? WaiterHold.Run(hold.Value, rest => Asked(rest).Reply, Console.OpenStandardOutput, Console.OpenStandardError, trace: ClickTrace.Write)
+            ? WaiterHold.Run(hold.Value, rest => Asked(rest).Reply, Console.OpenStandardOutput, Console.OpenStandardError,
+                new Deskbar.Windows.Monitoring.ProcessTree(), trace: ClickTrace.Write)
             : Printed(Asked(args.Skip(1).ToList()));
 
     // Off the UI thread and waited for synchronously. Nothing in the client needs the dispatcher,
@@ -63,7 +65,7 @@ static class ControlCommandLine
             ControlArguments.WithCallerFolder(ControlArguments.WithCaller(command, Environment.GetEnvironmentVariable("CLAUDECODE")), Environment.CurrentDirectory),
             ControlConsole.ReadStandardInput), Environment.GetEnvironmentVariable("CLAUDE_CODE_SESSION_ID"));
         return (forwarded, ControlArguments.HookReply(forwarded,
-            ControlConsole.SendChecked(forwarded, () => ControlClient.RunAsync(ClientPipeName, forwarded))));
+            ControlConsole.SendChecked(forwarded, () => ControlClient.RunAsync(ClientPipeName, forwarded, new Deskbar.Windows.Monitoring.ProcessTree()))));
     }
 
     static int Printed((IReadOnlyList<string> Forwarded, ControlReply Reply) asked)

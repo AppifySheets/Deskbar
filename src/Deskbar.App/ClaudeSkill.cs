@@ -2,6 +2,7 @@ using System.IO;
 using System.Text;
 using System.Text.Json;
 using Deskbar.Windows.Control;
+using Deskbar.Hosting.Control;
 
 namespace Deskbar.App;
 

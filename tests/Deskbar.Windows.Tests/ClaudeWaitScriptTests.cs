@@ -3,7 +3,7 @@ using System.IO;
 using System.Text;
 using Deskbar.App;
 using Deskbar.Core.Tasks;
-using Deskbar.Windows.Control;
+using Deskbar.Hosting.Control;
 
 namespace Deskbar.Windows.Tests;
 

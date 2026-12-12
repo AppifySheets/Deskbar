@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using Deskbar.Core.Control;
 using Deskbar.Core.Tasks;
 using Deskbar.Windows.Control;
+using Deskbar.Hosting.Control;
 
 namespace Deskbar.App;
 
@@ -115,7 +116,7 @@ static class TaskLinkCommandLine
     }
 
     static ControlReply Send(IReadOnlyList<string> args) =>
-        Task.Run(() => ControlClient.RunAsync(ControlCommandLine.PipeName, args)).GetAwaiter().GetResult();
+        Task.Run(() => ControlClient.RunAsync(ControlCommandLine.PipeName, args, new Deskbar.Windows.Monitoring.ProcessTree())).GetAwaiter().GetResult();
 
     // Starts the same exe, bare, as Start or the Run value would, unless a Deskbar already holds its single-instance
     // mutex (up, or starting: an updater handover included, where a third copy is how the desktop heap incident began).

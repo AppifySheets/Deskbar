@@ -1,6 +1,7 @@
 using System.IO;
 using Deskbar.Core.Control;
-using Deskbar.Windows.Control;
+using Deskbar.Hosting.Control;
+using Deskbar.Windows.Monitoring;
 
 namespace Deskbar.Windows.Tests.Control;
 
@@ -13,7 +14,7 @@ public class ControlConsoleTests
     {
         var (stdout, stderr) = (new StringWriter(), new StringWriter());
 
-        var code = ControlConsole.Run(["windows"], "pipe", (_, _) => Task.FromResult(new ControlReply(ControlReply.Ok, "[]")), stdout, stderr);
+        var code = ControlConsole.Run(["windows"], "pipe", (_, _) => Task.FromResult(new ControlReply(ControlReply.Ok, "[]")), stdout, stderr, new ProcessTree());
 
         Assert.Equal(0, code);
         Assert.Equal("[]" + Environment.NewLine, stdout.ToString());
@@ -25,7 +26,7 @@ public class ControlConsoleTests
     {
         var (stdout, stderr) = (new StringWriter(), new StringWriter());
 
-        var code = ControlConsole.Run(["nope"], "pipe", (_, _) => Task.FromResult(ControlReply.Fail("unknown command")), stdout, stderr);
+        var code = ControlConsole.Run(["nope"], "pipe", (_, _) => Task.FromResult(ControlReply.Fail("unknown command")), stdout, stderr, new ProcessTree());
 
         Assert.Equal(ControlReply.Failed, code);
         Assert.Contains("unknown command", stderr.ToString());
@@ -37,7 +38,7 @@ public class ControlConsoleTests
     {
         var (stdout, stderr) = (new StringWriter(), new StringWriter());
 
-        var code = ControlConsole.Run(["move"], "pipe", (_, _) => Task.FromResult(new ControlReply(ControlReply.NothingMatched, "no match")), stdout, stderr);
+        var code = ControlConsole.Run(["move"], "pipe", (_, _) => Task.FromResult(new ControlReply(ControlReply.NothingMatched, "no match")), stdout, stderr, new ProcessTree());
 
         Assert.Equal(ControlReply.NothingMatched, code);
         Assert.Contains("no match", stderr.ToString());
@@ -53,7 +54,7 @@ public class ControlConsoleTests
         {
             (seenPipe, seenArgs) = (pipe, args);
             return Task.FromResult(new ControlReply(ControlReply.Ok, ""));
-        }, new StringWriter(), new StringWriter());
+        }, new StringWriter(), new StringWriter(), new ProcessTree());
 
         Assert.Equal("the-pipe", seenPipe);
         Assert.Equal(["move", "--title", "a b"], seenArgs);
@@ -70,7 +71,7 @@ public class ControlConsoleTests
         {
             seenArgs = args;
             return Task.FromResult(new ControlReply(ControlReply.Ok, "{}"));
-        }, new StringWriter(), new StringWriter(), callerFolder: @"C:\work\repo", stdin: new StringReader(text + "\n"));
+        }, new StringWriter(), new StringWriter(), new ProcessTree(), callerFolder: @"C:\work\repo", stdin: new StringReader(text + "\n"));
 
         Assert.Equal(["task", "ask", text, "--session", "s1", "--from", @"C:\work\repo"], seenArgs);
     }
@@ -86,7 +87,7 @@ public class ControlConsoleTests
         {
             seenArgs = args;
             return Task.FromResult(new ControlReply(ControlReply.Ok, ""));
-        }, new StringWriter(), new StringWriter(), callerFolder: @"C:\work\repo", stdin: new StringReader("""{"hook_event_name":"Stop"}"""));
+        }, new StringWriter(), new StringWriter(), new ProcessTree(), callerFolder: @"C:\work\repo", stdin: new StringReader("""{"hook_event_name":"Stop"}"""));
 
         Assert.Equal(0, code);
         Assert.Equal(["claude-hook", "--entry", "claude-vscode", "--from", @"C:\work\repo", "--json", """{"hook_event_name":"Stop"}"""], seenArgs);
@@ -100,7 +101,7 @@ public class ControlConsoleTests
 
         var code = ControlConsole.Run(["claude-hook"], "pipe",
             (_, _) => Task.FromResult(new ControlReply(ControlReply.NotRunning, "Deskbar is not running")),
-            stdout, stderr, stdin: new StringReader("{}"));
+            stdout, stderr, new ProcessTree(), stdin: new StringReader("{}"));
 
         Assert.Equal(0, code);
         Assert.Equal("", stdout.ToString());
@@ -115,9 +116,9 @@ public class ControlConsoleTests
         var (quiet, spoken) = (new StringWriter(), new StringWriter());
 
         ControlConsole.Run(["claude-hook"], "pipe", (_, _) => Task.FromResult(new ControlReply(ControlReply.Ok, "")),
-            quiet, new StringWriter(), stdin: new StringReader("{}"));
+            quiet, new StringWriter(), new ProcessTree(), stdin: new StringReader("{}"));
         ControlConsole.Run(["claude-hook"], "pipe", (_, _) => Task.FromResult(new ControlReply(ControlReply.Ok, "Your task is X.")),
-            spoken, new StringWriter(), stdin: new StringReader("{}"));
+            spoken, new StringWriter(), new ProcessTree(), stdin: new StringReader("{}"));
 
         Assert.Equal("", quiet.ToString());
         Assert.Equal("Your task is X." + Environment.NewLine, spoken.ToString());
@@ -136,7 +137,7 @@ public class ControlConsoleTests
         {
             seenArgs = args;
             return Task.FromResult(new ControlReply(ControlReply.Ok, ""));
-        }, new StringWriter(), new StringWriter(), callerFolder: @"C:\work\repo");
+        }, new StringWriter(), new StringWriter(), new ProcessTree(), callerFolder: @"C:\work\repo");
 
         Assert.Equal([command, "--from", @"C:\work\repo"], seenArgs);
     }

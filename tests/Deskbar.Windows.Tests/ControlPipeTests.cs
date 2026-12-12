@@ -5,7 +5,9 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
 using Deskbar.Core.Control;
+using Deskbar.Hosting.Control;
 using Deskbar.Windows.Control;
+using Deskbar.Windows.Monitoring;
 
 namespace Deskbar.Windows.Tests;
 
@@ -114,7 +116,7 @@ public class ControlPipeTests
         await Task.Delay(200);
         _ = Task.Delay(3000).ContinueWith(_ => release.Set());
 
-        var reply = await ControlClient.RunAsync(pipe, ["workspaces"]);
+        var reply = await ControlClient.RunAsync(pipe, ["workspaces"], new ProcessTree());
         await stuck;
 
         Assert.Equal(ControlReply.Ok, reply.ExitCode);
@@ -160,7 +162,7 @@ public class ControlPipeTests
         await Task.Delay(200);
 
         var clock = System.Diagnostics.Stopwatch.StartNew();
-        var hook = await ControlClient.RunAsync(pipe, ["claude-hook", "--json", "{}"]);
+        var hook = await ControlClient.RunAsync(pipe, ["claude-hook", "--json", "{}"], new ProcessTree());
         var waited = clock.Elapsed;
         release.Set();
         await stuck;
@@ -190,7 +192,7 @@ public class ControlPipeTests
         await Task.Delay(200);
         _ = Task.Delay(2500).ContinueWith(_ => release.Set());
 
-        var waiter = await ControlClient.RunAsync(pipe, ["claude-wait", "--json", "{}"], waiterPatience: TimeSpan.FromSeconds(10));
+        var waiter = await ControlClient.RunAsync(pipe, ["claude-wait", "--json", "{}"], new ProcessTree(), waiterPatience: TimeSpan.FromSeconds(10));
         await stuck;
 
         Assert.Equal(ControlReply.Ok, waiter.ExitCode);
@@ -209,7 +211,7 @@ public class ControlPipeTests
     {
         var clock = System.Diagnostics.Stopwatch.StartNew();
 
-        var waiter = await ControlClient.RunAsync(UniquePipe(), ["claude-wait", "--json", "{}"], waiterPatience: TimeSpan.FromSeconds(3));
+        var waiter = await ControlClient.RunAsync(UniquePipe(), ["claude-wait", "--json", "{}"], new ProcessTree(), waiterPatience: TimeSpan.FromSeconds(3));
 
         Assert.Equal(ControlReply.NotRunning, waiter.ExitCode);
         Assert.True(clock.Elapsed < TimeSpan.FromSeconds(6), $"took {clock.ElapsedMilliseconds} ms");
@@ -271,7 +273,7 @@ public class ControlPipeTests
                 : new ControlReply(ControlReply.Ok, "moved"));
         });
 
-        var reply = await ControlClient.RunAsync(pipe, ["move", "x", "--title", "y", "--wait", "10"]);
+        var reply = await ControlClient.RunAsync(pipe, ["move", "x", "--title", "y", "--wait", "10"], new ProcessTree());
 
         Assert.Equal(ControlReply.Ok, reply.ExitCode);
         Assert.Equal(3, attempts.Count);
@@ -300,7 +302,7 @@ public class ControlPipeTests
                 : new ControlReply(ControlReply.Pending, "t1 3000"));
         });
 
-        var reply = await ControlClient.RunAsync(pipe, ["task", "show"]);
+        var reply = await ControlClient.RunAsync(pipe, ["task", "show"], new ProcessTree());
 
         Assert.Equal(new ControlReply(ControlReply.Ok, "answered"), reply);
         Assert.Equal([ControlArguments.ProxyWaitVerb, "t1"], asked[1]);
@@ -318,8 +320,8 @@ public class ControlPipeTests
             ? ControlReply.Fail("the pipe broke")
             : new ControlReply(ControlReply.Pending, "t1 100")));
 
-        var command = await ControlClient.RunAsync(pipe, ["task", "show"]);
-        var hook = await ControlClient.RunAsync(pipe, ["claude-hook", "--json", "{}"]);
+        var command = await ControlClient.RunAsync(pipe, ["task", "show"], new ProcessTree());
+        var hook = await ControlClient.RunAsync(pipe, ["claude-hook", "--json", "{}"], new ProcessTree());
 
         Assert.Equal(ControlReply.Failed, command.ExitCode);
         Assert.Contains("task show", command.Output);
@@ -337,7 +339,7 @@ public class ControlPipeTests
             return Task.FromResult(new ControlReply(ControlReply.NothingMatched, "not yet"));
         });
 
-        var reply = await ControlClient.RunAsync(pipe, ["move", "x", "--title", "y"]);
+        var reply = await ControlClient.RunAsync(pipe, ["move", "x", "--title", "y"], new ProcessTree());
 
         Assert.Equal(ControlReply.NothingMatched, reply.ExitCode);
         Assert.Equal(1, attempts);

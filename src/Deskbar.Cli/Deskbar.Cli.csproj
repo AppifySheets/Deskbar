@@ -3,6 +3,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Deskbar.Core\Deskbar.Core.csproj" />
     <ProjectReference Include="..\Deskbar.Windows\Deskbar.Windows.csproj" />
+    <ProjectReference Include="..\Deskbar.Hosting\Deskbar.Hosting.csproj" />
   </ItemGroup>
 
   <PropertyGroup>
