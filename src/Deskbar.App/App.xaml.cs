@@ -2064,6 +2064,9 @@ public partial class App : Application
         // %APPDATA%\Deskbar, or the same folder under DESKBAR_APPDATA when that is set (see AppPaths).
         var stateDir = AppPaths.NewStateDir;
         var statePath = Path.Combine(stateDir, "state.json");
+        // The keep-warm seal's key (Deskbar-reports #63, KeepWarmSeal), beside state.json, before any session is briefed:
+        // a session keeps the seal its briefing named across Deskbar's restarts, so the key must outlive this run.
+        Core.Tasks.KeepWarmSeal.UseKeyFile(Path.Combine(stateDir, Core.Tasks.KeepWarmSeal.FileName));
         // The trace explains the "Unplaced" row: why a window's desktop could not be resolved.
         // Wrapped in a short memory of each window's desktop and pinned state (PlacementCache): the overview
         // query asks both for every window on every rebuild, and two rebuilds follow each switch, which is

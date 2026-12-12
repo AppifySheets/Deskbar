@@ -1484,8 +1484,11 @@ public sealed partial class RemoteControl
                 + $"Do not create a second task: for a follow-up run task later - --session {session}, and to split off part of the work run task subtask - --session {session} (each with a short title on stdin, the brief below a blank line)."),
             // The text's first line is the title and the lines below it the description (TaskText, Deskbar task b329f56a),
             // and a title over TaskText.SessionTitleLimit is refused before anything is made. `later` and `subtask` too.
-            ["new", var title] => Changed(TaskText.ForSession(title)
-                .Bind(text => service.Create(text.Title, Here(), service.NewSession(session, folder ?? ""), text.Description))),
+            // Answered with the keep-warm seal too (Created, Deskbar-reports #63): this session was on no task at its start.
+            ["new", var title] => TaskText.ForSession(title)
+                .Bind(text => service.Create(text.Title, Here(), service.NewSession(session, folder ?? ""), text.Description))
+                .Map(t => service.Board.Tasks.First(x => x.Id == t.Id))
+                .Match(t => Success(Created(t)), ControlReply.Fail),
             ["status-line", var text] => Changed(Own().Bind(t => service.SetStatusLine(t.Id, text).Map(() => t))),
             // THE SORT-OUT SESSION HANDS ITS TASK OFF (sort-out session design, step 7; SessionHandOff in
             // RemoteControl.Tasks.cs): files the task in the workspace, detaches this session and starts the repo session in

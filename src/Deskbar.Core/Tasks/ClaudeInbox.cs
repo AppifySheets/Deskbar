@@ -609,12 +609,14 @@ public sealed class ClaudeInbox : IDisposable
             ? (asked.Value.Login, WithoutMarker(asked.Value.Body))
             : (thread.Author.Length > 0 ? thread.Author : "Someone", thread.Body);
 
-    // A comment's text without its leading side marker line (<!-- deskbar:asker --> and the like), which means nothing to
-    // the person reading the description.
+    // A comment's text without its side marker line (<!-- deskbar:asker --> and the like), which means nothing to the
+    // person reading the description. Any hidden first line goes, as it always did (a template's own `<!-- ... -->` too);
+    // a side marker near the end goes since Deskbar-reports #60 (TaskIssues.WithoutMarker).
     static string WithoutMarker(string body) =>
-        body.TrimStart().Split('\n', 2) is [var first, var rest] && first.Trim() is var line && line.StartsWith("<!--", StringComparison.Ordinal) && line.EndsWith("-->", StringComparison.Ordinal)
-            ? rest.Trim()
-            : body.Trim();
+        TaskIssues.WithoutMarker(
+            body.TrimStart().Split('\n', 2) is [var first, var rest] && first.Trim() is var line && line.StartsWith("<!--", StringComparison.Ordinal) && line.EndsWith("-->", StringComparison.Ordinal)
+                ? rest
+                : body);
 
     // Another PC claimed first: this PC leaves the thread for good (first, so a failure below never retakes it), deletes
     // its own claims and takes back its intake assignment. A failed delete is traced and left: the other PC's claim is the

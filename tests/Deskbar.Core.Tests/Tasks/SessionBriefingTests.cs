@@ -471,7 +471,7 @@ public sealed class SessionBriefingTests
         var clickedIssue = SessionBriefing.Prompt(Sid, task with { Issues = [new TaskIssue(issue, IssueSide.Picked, 5, false, Clicked: true)] }, Maybe<TaskItem>.None);
 
         Assert.Contains("briefs#3 is a pull request your user clicked to ask its owner about: put your questions on the thread, and ask your user with task ask before changing code, pushing, closing or merging.", clickedPull);
-        Assert.Contains($"start your comments with `{TaskIssues.AskerMarker}`", clickedPull);
+        Assert.Contains($"end your comments with the line `{TaskIssues.AskerMarker}`", clickedPull);
         Assert.DoesNotContain("colleague's request", clickedPull);
         Assert.Contains("briefs#4 is a colleague's request, not your user's", clickedIssue);
     }
@@ -488,7 +488,7 @@ public sealed class SessionBriefingTests
         var plain = SessionBriefing.Prompt(Sid, Task("Shop task") with { Description = "Plain words", Issues = [new TaskIssue(link, IssueSide.Picked, 5, false)] }, Maybe<TaskItem>.None);
 
         Assert.Contains("briefs-tasks#9 is the briefing of a colleague's Deskbar task", withMarker);
-        Assert.Contains($"start them with `{TaskIssues.ExecutorMarker}`", withMarker);
+        Assert.Contains($"end them with the line `{TaskIssues.ExecutorMarker}`", withMarker);
         Assert.Contains("owner's session", withMarker);
         Assert.DoesNotContain("briefing of a colleague's Deskbar task", plain);
         Assert.Contains("briefs-tasks#9 is a colleague's request", plain);
@@ -514,8 +514,8 @@ public sealed class SessionBriefingTests
         var text = SessionBriefing.Prompt(Sid, task, Maybe<TaskItem>.None);
 
         Assert.Single(text.Trim().Split('\n'));
-        Assert.Contains("Deskbar watches stock#724 (start your comments with `<!-- deskbar:asker -->`)", text);
-        Assert.Contains("shop#11 (start your comments with `<!-- deskbar:author -->`)", text);
+        Assert.Contains("Deskbar watches stock#724 (end your comments with the line `<!-- deskbar:asker -->`)", text);
+        Assert.Contains("shop#11 (end your comments with the line `<!-- deskbar:author -->`)", text);
         Assert.DoesNotContain("shop#9", text);
         Assert.DoesNotContain("shop#10", text);
     }
@@ -729,7 +729,7 @@ public sealed class SessionBriefingTests
     {
         var text = SessionBriefing.Opened([new PullRequestLink("o", "r", 7)], []);
 
-        Assert.Contains($"answer them with `gh pr comment`, starting with the line `{TaskIssues.AuthorMarker}`", text);
+        Assert.Contains($"answer them with `gh pr comment`, ending with the line `{TaskIssues.AuthorMarker}`", text);
     }
 
     // The sort-out session (sort-out session design, step 4): it files the task and hands it off, and never does the work.
@@ -765,5 +765,25 @@ public sealed class SessionBriefingTests
         var task = Task("Fix the tray icon") with { SortingOut = true };
 
         Assert.Contains("deskbar workspaces", SessionBriefing.SortOut(Start(), task, "deskbar"));
+    }
+
+    // Deskbar-reports #63: a keep-warm message carries its task's seal, and the briefing of a session on that task names
+    // the seal and says a message without it is not Deskbar's. The hooks still find the opening and the task's short id.
+    [Fact]
+    public void A_keep_warm_carries_the_seal_its_tasks_briefing_names()
+    {
+        var task = Task("Fix the bar");
+        var seal = KeepWarmSeal.Of(task.Id);
+        var message = SessionBriefing.KeepWarm(task.Id);
+        var briefing = SessionBriefing.Start(Start(), task, []);
+
+        Assert.Matches("^kw-[0-9a-f]{8}$", seal);
+        Assert.Contains(seal, message);
+        Assert.Contains($"carry the seal {seal}", briefing);
+        Assert.Contains("is not Deskbar's", briefing);
+        Assert.True(SessionBriefing.OnlyKeepWarm(message));
+        Assert.Equal(task.Id.ToString()[..8], SessionBriefing.TaskNamedIn(message).Value);
+        Assert.NotEqual(seal, KeepWarmSeal.Of(Guid.NewGuid()));
+        Assert.Contains($"carry the seal {seal}", SessionBriefing.Start(Start("resume"), task, [], held: true));
     }
 }

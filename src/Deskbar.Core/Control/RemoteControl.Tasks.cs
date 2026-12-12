@@ -915,8 +915,23 @@ public sealed partial class RemoteControl
         json["family"] = FamilyOf(service, task).Map(text => (System.Text.Json.Nodes.JsonNode?)text).GetValueOrDefault();
         // The linked tasks (task links spec; Petre: "when working on a task, claude should examine what's related to it").
         json["linked"] = LinksOf(service, task).Map(text => (System.Text.Json.Nodes.JsonNode?)text).GetValueOrDefault();
+        return Sealed(json, task);
+    }
+
+    // THE KEEP-WARM SEAL FOR A SESSION THAT TAKES ITS TASK UP MID-LIFE (Deskbar-reports #63, review finding 1). The
+    // briefing names the seal only for a session already on its task at SessionStart; one Deskbar starts with
+    // `claude --bg`, or one that joins or creates a task later, was on none then, and keep-warm reaches a live session
+    // through its waiter with no new SessionStart. So the `task join` and `task new` replies carry the same line as
+    // `seal`, read at the moment the session takes the task.
+    static System.Text.Json.Nodes.JsonObject Sealed(System.Text.Json.Nodes.JsonObject json, TaskItem task)
+    {
+        json["seal"] = SessionBriefing.SealLine(task.Id);
         return json;
     }
+
+    // `task new`'s reply: the task's JSON as every change answers, with its seal (Sealed).
+    object Created(TaskItem task) =>
+        Sealed(System.Text.Json.JsonSerializer.SerializeToNode(Describe(task), Json)!.AsObject(), task);
 
     // `task join <id> --session <s>`: the task's JSON with its family, as a join always answered, or, when another live
     // session already holds the task, the plain-text stand-down (Deskbar task dc117467, TaskService.JoinOrHandOver,

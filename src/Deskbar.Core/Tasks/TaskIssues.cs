@@ -54,6 +54,68 @@ public static class TaskIssues
 
     const string MarkerStart = "<!-- deskbar:";
 
+    // WHERE A MARKER LINE SITS (Deskbar-reports #60). Sessions were told to START every comment with it, and a colleague's
+    // protocol on one issue said every comment starts with "Client:" or "Server:": its watcher, checking that the body
+    // starts with "Client:", never saw a Deskbar session's comment and kept polling after the issue closed. So sessions
+    // are now told to END their comments with the marker line, which leaves the first words the author's, and every reader
+    // here takes the marker from the first line or the last one: comments written under the old rule (and the briefs
+    // repository's CLAUDE.md, which may still say "start") keep reading back as they did.
+    //
+    // A signature may follow the marker: a session's rules can ask for a closing line of their own (a model name, a
+    // "Generated with" footer), so the marker is looked for among the last TailLines non-empty lines, not on the very
+    // last one alone (review of the branch, finding 2). Deeper than that it counts for nothing, so a marker quoted in the
+    // middle of a long comment is no side's word; a quoted one ("> <!-- ...") is never a whole marker line anyway.
+
+    // How many of a comment's last non-empty lines may hold its side marker.
+    const int TailLines = 3;
+
+    /// <summary>
+    /// The Deskbar marker line a comment carries, if any: its first line when that is one (the old rule), else a side
+    /// marker among its last few lines (the rule since Deskbar-reports #60, see TailLines). Elsewhere it does not count.
+    /// </summary>
+    public static Maybe<string> MarkerOf(string body) =>
+        body.Trim().Split('\n') is var lines && lines[0].Trim() is var first && first.StartsWith(MarkerStart, StringComparison.Ordinal)
+            ? first
+            : TailMarker(lines).Map(at => lines[at].Trim());
+
+    /// <summary>Whether a comment carries a Deskbar marker line, first or last (<see cref="MarkerOf"/>).</summary>
+    public static bool HasMarker(string body) => MarkerOf(body).HasValue;
+
+    /// <summary>Whether a comment's marker line (<see cref="MarkerOf"/>) is the given marker.</summary>
+    public static bool HasMarker(string body, string marker) =>
+        MarkerOf(body).Map(found => found.StartsWith(marker, StringComparison.Ordinal)).GetValueOrDefault(false);
+
+    // Near the END only the four side markers count. The first line keeps the old rule (anything opening with MarkerStart,
+    // more text after its "-->" included), but Deskbar writes other hidden lines at the end of what it posts (an issue's
+    // `<!-- deskbar:task ... -->` block, TaskIssueBody; the Start button's marker, PullRequestButtons), and none of those
+    // may read as a side's word.
+    static readonly IReadOnlySet<string> SideMarkers = new HashSet<string>(StringComparer.Ordinal)
+        { BusinessMarker, ExecutorMarker, AuthorMarker, AskerMarker };
+
+    // The index of the side marker line among the last TailLines non-empty lines, the one nearest the end.
+    static Maybe<int> TailMarker(string[] lines) =>
+        Enumerable.Range(0, lines.Length).Reverse()
+            .Where(at => lines[at].Trim().Length > 0)
+            .Take(TailLines)
+            .TryFirst(at => SideMarkers.Contains(lines[at].Trim()));
+
+    /// <summary>
+    /// A comment's text without its Deskbar marker line, first or near the end (<see cref="MarkerOf"/>): what a person
+    /// reading it is shown, since the marker means nothing to them.
+    /// </summary>
+    public static string WithoutMarker(string body)
+    {
+        var trimmed = body.Trim();
+        // The first line's marker: whatever follows its "-->" stays (an old comment could go on on the same line).
+        if (trimmed.StartsWith(MarkerStart, StringComparison.Ordinal))
+            return trimmed.IndexOf("-->", StringComparison.Ordinal) is var end and >= 0 ? trimmed[(end + 3)..].Trim() : trimmed;
+        // A marker near the end: that line goes whole, a signature after it stays.
+        var lines = trimmed.Split('\n');
+        return TailMarker(lines).Match(
+            at => string.Join("\n", lines.Where((_, i) => i != at)).Trim(),
+            () => trimmed);
+    }
+
     // A GitHub issue link anywhere in a text. Only /issues/<n>: a pull request's /pull/<n> is AskedPullRequests' business.
     static readonly Regex Link = new(@"https?://github\.com/(?<owner>[A-Za-z0-9_.-]+)/(?<repo>[A-Za-z0-9_.-]+)/issues/(?<number>\d+)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -178,8 +240,9 @@ public static class TaskIssues
         bool clicked = false) =>
         // An untrusted comment (a stranger's or a bot's) is checked before anything else: no marker vouches for it.
         Trusted(comment) && InboxRules.ClaimOf(comment.Body).HasNoValue &&
-        (comment.Body.TrimStart().StartsWith(MarkerStart, StringComparison.Ordinal)
-            ? !comment.Body.TrimStart().StartsWith(OwnMarker(side, kind, clicked), StringComparison.Ordinal)
+        // The marker line, first or last (MarkerOf, Deskbar-reports #60).
+        (HasMarker(comment.Body)
+            ? !HasMarker(comment.Body, OwnMarker(side, kind, clicked))
             : !string.Equals(comment.Login, me, StringComparison.OrdinalIgnoreCase)
                 // Task a0b3ec76: one's own login on another PC (another Claude, or the person on GitHub) is the other
                 // side too, unless this task's sessions posted it. Side Author keeps the login rule (see the top).
@@ -327,17 +390,12 @@ public static class TaskIssues
     static bool MaybeOwnPost(IssueComment comment, IssueSide side, string me, IReadOnlySet<long>? posted) =>
         side != IssueSide.Author
         && Trusted(comment)
-        && !comment.Body.TrimStart().StartsWith(MarkerStart, StringComparison.Ordinal)
+        && !HasMarker(comment.Body)
         && string.Equals(comment.Login, me, StringComparison.OrdinalIgnoreCase)
         && !(posted?.Contains(comment.Id) ?? false);
 
-    /// <summary>A comment's text as Deskbar shows and sends it: the marker line, if any, taken off.</summary>
-    public static string Text(IssueComment comment) =>
-        comment.Body.TrimStart().StartsWith(MarkerStart, StringComparison.Ordinal)
-            ? comment.Body.TrimStart() is var body && body.IndexOf("-->", StringComparison.Ordinal) is var end and >= 0
-                ? body[(end + 3)..].Trim()
-                : comment.Body.Trim()
-            : comment.Body.Trim();
+    /// <summary>A comment's text as Deskbar shows and sends it: the marker line, first or last, taken off.</summary>
+    public static string Text(IssueComment comment) => WithoutMarker(comment.Body);
 
     /// <summary>The thread line a new comment becomes on the task, so the person reads it in Deskbar.</summary>
     public static string Note(IssueLink link, IssueComment comment) =>
@@ -364,7 +422,7 @@ public static class TaskIssues
     /// <summary>
     /// What the task's session is woken with: the new comments of one issue or pull request, its closing or reopening, in
     /// one message. A pull request is called one (the kind decides the word), and on a pull request the session is told
-    /// how to answer: `gh pr comment`, starting with its side's marker line, so the other side (perhaps another session
+    /// how to answer: `gh pr comment`, ending with its side's marker line, so the other side (perhaps another session
     /// under the same login) can tell the answer apart; anything that needs its user goes to them first.
     /// </summary>
     public static string Nudge(IssueLink link, IssueStep step) => Nudge(link, step, Kind(link));
@@ -385,7 +443,7 @@ public static class TaskIssues
     // on the task (TaskIssue.Clicked) asks its owner, with the asker marker.
     static string AnswerHint(TaskIssue issue) =>
         issue.Link.Kind == IssueKind.PullRequest && issue.Side is IssueSide.Author or IssueSide.Asked or IssueSide.Picked
-            ? $" Answer on the pull request with `gh pr comment`, starting with the line `{OwnMarker(issue)}`; a question that needs your user goes to them with task ask first."
+            ? $" Answer on the pull request with `gh pr comment`, ending with the line `{OwnMarker(issue)}`; a question that needs your user goes to them with task ask first."
             : "";
 
     static string ClosedWords(string reason, bool merged) => merged ? "was merged" : $"was closed{ReasonWords(reason)}";
