@@ -1021,7 +1021,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     ///   * a subtask: the task is put under the other (a related link instead when the other is itself a subtask, since
     ///     subtasks go one level deep), and the other task's session, if it is building, is told;
     ///   * related: the two are linked.
-    /// Each change leaves a Deskbar line in both chats. The decision is returned and kept for the manager.
+    /// Each change leaves a Deskbar line in both chats (none in a finished task's). The decision is returned and kept for the manager.
     /// </summary>
     // `seen`: the task's UpdatedAt when the prompt was built. A task changed since (a description typed in, a flag set)
     // was judged on what it no longer says, so the answer is dropped (TaskTriage, "IT WAITS FOR THE TASK TO SETTLE").

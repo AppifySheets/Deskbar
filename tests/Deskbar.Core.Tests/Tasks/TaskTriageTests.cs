@@ -295,7 +295,7 @@ public sealed class TaskTriageTests
 
         var finished = TaskTriage.Finished(s.Board, s.Board.Tasks.Single(t => t.Id == fresh.Id), clock);
 
-        Assert.Equal([closed.Id, done.Id].Order(), finished.Select(t => t.Id).Order());
+        Assert.Equal(new[] { closed.Id, done.Id }.Order(), finished.Select(t => t.Id).Order());
     }
 
     [Fact]
