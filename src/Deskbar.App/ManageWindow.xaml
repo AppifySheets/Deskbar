@@ -228,6 +228,14 @@
                                  VerticalScrollBarVisibility="Auto" LostFocus="OnTeamIntakeLostFocus"/>
                         <TextBlock TextWrapping="Wrap" Margin="40,2,0,0" Opacity="0.75"
                                    Text="Deskbar takes new issues labelled claude with no assignee in these repositories: it assigns them to your GitHub login, says so on the issue, and starts a task on them. Issues and pull requests assigned to you with the label are taken in any repository."/>
+                        <!-- TASK ISSUES ON GITHUB (spec docs/superpowers/specs/2026-12-10-task-issue-design.md, "Which repository,
+                             and when the issue is opened"; ManageWindow.TaskIssues.cs; AppState.TaskIssueSwitches). The rows are
+                             built in code: one three-state checkbox per owner and per repository (checked on, unchecked off,
+                             filled square no switch) with a grey note of the effective state. `task-issues` is its twin. -->
+                        <TextBlock Text="Task issues on GitHub" FontWeight="SemiBold" Margin="40,14,0,0"/>
+                        <TextBlock TextWrapping="Wrap" Margin="40,2,0,0" Opacity="0.75"
+                                   Text="Each task gets an issue of its own on GitHub that Deskbar keeps up to date. Tick an owner or a repository to switch it on, untick it to switch it off, leave it filled to use the default: on for your own private repositories, off for the rest. A public repository's issues go to a private companion repository."/>
+                        <StackPanel x:Name="TaskIssuesPanel" Margin="40,6,0,0"/>
                         <!-- CLAUDE SESSIONS ON ANOTHER PC (docs/superpowers/specs/2026-12-07-remote-sessions-design.md, plan task 8;
                              ManageWindow.Remote.cs). Two halves on one machine: "This PC" is the client that dials a server, the
                              checkbox below it makes this PC the always-on server. Status lines are LinkStatusText, refreshed on the

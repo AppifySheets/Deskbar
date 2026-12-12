@@ -38,8 +38,9 @@ public partial class ManageWindow : Window
     // shown in one line under the resume box while it lasts. Optional for the same reason as `pro`.
     public ManageWindow(WorkspaceManager manager, bool compatibilityMode, TimeTracker? timeTracker = null, Func<bool>? taskbarAutoHides = null,
         ProActions? pro = null, IObservable<Maybe<string>>? claudeListProblem = null, ToolActions? tools = null,
-        IRemoteLink? remote = null)
+        IRemoteLink? remote = null, Deskbar.Core.Tasks.TaskIssueWriter? taskIssues = null)
     {
+        this.taskIssues = taskIssues;
         this.manager = manager;
         this.timeTracker = timeTracker;
         this.pro = pro;
@@ -119,6 +120,8 @@ public partial class ManageWindow : Window
         StartRemote();
         // The team intake box (ManageWindow.Intake.cs): filled now, kept in step with the setting until the window closes.
         StartTeamIntake();
+        // The task issue switches (ManageWindow.TaskIssues.cs): rows built now, rebuilt on a state change and on activation.
+        StartTaskIssues();
         // Ruling 20. ClaudeSessions publishes on the UI thread, where this window lives, and gives its current value
         // first, so the line is right from the moment the window opens; the subscription ends with the window.
         if (claudeListProblem is not null)
