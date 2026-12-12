@@ -17,12 +17,13 @@
 
   <!-- The SQLite the store tests run on (SqliteTaskStoreTests). Core picks none itself (Deskbar.Core.csproj), so the tests
        take the one of the OS they run on: Windows' own winsqlite3, as the app ships, and on the Linux CI leg (ci.yml) the
-       e_sqlite3 bundle, which carries its native library. Microsoft.Data.Sqlite finds either by reflection. -->
+       e_sqlite3 bundle, which carries its native library (2.1.14: the native SQLite in 2.1.11 and older is
+       GHSA-2m69-gcr7-jv3q, which NuGet audit turns into a build error). Microsoft.Data.Sqlite finds either by reflection. -->
   <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Windows'))">
     <PackageReference Include="SQLitePCLRaw.bundle_winsqlite3" Version="2.1.11" />
   </ItemGroup>
   <ItemGroup Condition="!$([MSBuild]::IsOSPlatform('Windows'))">
-    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.11" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.14" />
   </ItemGroup>
 
   <ItemGroup>
