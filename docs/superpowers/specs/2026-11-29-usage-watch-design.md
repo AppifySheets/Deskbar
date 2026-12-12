@@ -173,6 +173,9 @@ Deskbar stops the session once its question is up; its context is small, so a re
 
 - One investigation at a time. While its task is open, a further trip, of any signal, adds a Deskbar line with the new
   numbers to that task and starts nothing.
+- Amended 2026-12-12 (Deskbar task e8bdad42): once its question has been up for an hour, it no longer counts as the
+  open one. Its question stays for the user, and the next trip starts an investigation of its own, under the cap below.
+  The 17:52 alarm of 8 December had waited four days and taken twenty unrelated trips as lines nobody read.
 - After it closes, the same signal starts no new one for 60 minutes; a different signal can start one after 15.
 - At most four a day (a setting). The fifth trip of a day writes the digest on a task and starts no session.
 
