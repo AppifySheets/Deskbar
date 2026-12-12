@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Text.RegularExpressions;
 using CSharpFunctionalExtensions;
 
@@ -46,26 +47,51 @@ public static partial class StartedSessions
     // Whether some command of the line runs claude with --bg and no resume: each piece between separators (; & | and a
     // newline) is read on its own, so `cd x && claude --bg "..."` counts and `claude --bg --resume abc` does not. The
     // program may be named by a path or with .exe ("$HOME/.local/bin/claude.exe", PowerShell's `& claude`).
+    // THE COMMAND IS READ AS WORDS, NOT AS TEXT (review of the branch): a prompt that says "dotnet build -c Release" must
+    // not be taken for -c (continue), one that only mentions --bg starts nothing, and a `;` or `&&` inside a quoted prompt
+    // is no separator. So the line is split into tokens first (Tokens: a quoted string, a run of separators, or a word),
+    // then into commands at the separators. In each command, after any `VAR=value` assignments, the first token is the
+    // program, quoted or not; only the unquoted words after it count as flags.
     static bool Starts(string command) =>
-        Pieces().Split(command).Any(piece =>
-            Claude().IsMatch(piece) && Background().IsMatch(piece) && !Resume().IsMatch(piece));
+        Commands(Tokens().Matches(command).Select(match => match.Value).ToArray())
+            .Any(words => words.SkipWhile(Assignment).ToArray() is [var program, .. var rest]
+                && IsClaude(program)
+                && rest.Where(word => !IsQuoted(word)).ToArray() is var flags
+                && flags.Any(flag => flag == "--bg" || flag.StartsWith("--bg=", StringComparison.Ordinal))
+                && !flags.Any(flag => ResumeFlags.Contains(flag) || flag.StartsWith("--resume=", StringComparison.Ordinal)));
+
+    static readonly IReadOnlySet<string> ResumeFlags = new HashSet<string>(["--resume", "-r", "--continue", "-c"]);
+
+    // The tokens between separators, one array per command.
+    static IEnumerable<string[]> Commands(IReadOnlyList<string> tokens) =>
+        tokens.Aggregate(ImmutableList.Create(ImmutableList<string>.Empty), (commands, token) => Separator().IsMatch(token)
+            ? commands.Add(ImmutableList<string>.Empty)
+            : commands.SetItem(commands.Count - 1, commands[^1].Add(token)))
+            .Select(words => words.ToArray());
+
+    static bool Assignment(string word) => !IsQuoted(word) && EnvAssignment().IsMatch(word);
+
+    static bool IsQuoted(string word) => word.Length > 0 && word[0] is '"' or '\'';
+
+    // claude by name, with or without a path, .exe or quotes, and PowerShell's call operator or a bracket glued in front.
+    static bool IsClaude(string program) =>
+        program.Trim('"', '\'').TrimStart('(', '{').Split('\\', '/')[^1] is var name
+        && (name.Equals("claude", StringComparison.OrdinalIgnoreCase) || name.Equals("claude.exe", StringComparison.OrdinalIgnoreCase));
 
     // What follows the id on its line, without the separator before the name: "·" normally, "Â·" when the output was
     // decoded with the wrong code page (ClaudeCli), so both are trimmed as characters.
     static string NameOf(string rest) => rest.Trim().TrimStart('·', 'Â', ' ', '\t').Trim();
 
-    [GeneratedRegex(@"[;&|\n]+")]
-    private static partial Regex Pieces();
+    // A double-quoted string (backslash escapes kept inside), a single-quoted one, a run of separators (; & | and a
+    // newline), or a word: anything else up to a space or separator, quoted parts glued to it included (--name="a b").
+    [GeneratedRegex(@"""(?:[^""\\]|\\.)*""?|'[^']*'?|[;&|\n]+|(?:[^\s;&|""']|""(?:[^""\\]|\\.)*""|'[^']*')+")]
+    private static partial Regex Tokens();
 
-    // claude as the piece's program: at its start, after a path, an opening bracket or PowerShell's call operator.
-    [GeneratedRegex(@"^\s*[({]?\s*(?:\S*[\\/])?[""']?claude(?:\.exe)?[""']?(?=\s|$)", RegexOptions.IgnoreCase)]
-    private static partial Regex Claude();
+    [GeneratedRegex(@"^[;&|\n]+$")]
+    private static partial Regex Separator();
 
-    [GeneratedRegex(@"(?<=\s)--bg(?=\s|=|$)")]
-    private static partial Regex Background();
-
-    [GeneratedRegex(@"(?<=\s)(?:--resume|-r|--continue|-c)(?=\s|=|$)")]
-    private static partial Regex Resume();
+    [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]*=")]
+    private static partial Regex EnvAssignment();
 
     // The line `claude --bg` prints. Any run of non-hex characters between the word and the id, as ClaudeAgents reads it,
     // and the id ends where the hex digits do rather than at a word boundary: a mis-decoded "Â" right after it is a letter.

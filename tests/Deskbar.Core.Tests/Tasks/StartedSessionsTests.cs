@@ -219,12 +219,50 @@ public sealed class StartedSessionsTests
         Assert.False(JsonTaskStore.TaskOfRow(JsonTaskStore.RowOf(Trial)).IsHelper);
     }
 
+    // Review of the branch: the started session was briefed as one with no task (its SessionStart beat the starter's
+    // PostToolUse), so it may run `task new` or `task join`. Either is refused, and it is on its helper.
+    [Theory]
+    [InlineData("new")]
+    [InlineData("join")]
+    public void A_started_session_cannot_take_a_task_of_its_own(string form)
+    {
+        var manager = Started();
+        Hooked(manager, PostToolUse("s1", "claude --bg \"hi\"", Printed));
+
+        var reply = Ran(manager, "task", form, form == "new" ? "Probe work" : Trial.Id.ToString(), "--session", Probe, "--from", Repo);
+
+        Assert.NotEqual(ControlReply.Ok, reply.ExitCode);
+        Assert.True(tasks.Board.TaskOf(Probe).Value.IsHelper);
+        Assert.DoesNotContain(tasks.Board.Tasks, t => t.Title == "Probe work");
+    }
+
+    // Review of the branch: the starter's refused done names its helpers with the command that ends each, and a helper
+    // closing wakes no parent that did not ask to wait.
+    [Fact]
+    public void The_starters_done_names_its_helpers_and_their_close_wakes_no_one_unasked()
+    {
+        var manager = Started();
+        Hooked(manager, PostToolUse("s1", "claude --bg \"hi\"", Printed));
+        Hooked(manager, Prompt(Probe));
+        var helper = tasks.Board.TaskOf(Probe).Value;
+
+        Assert.Contains("`claude stop f378783d`", SubtaskWait.Refusal([helper]));
+
+        var before = tasks.Board;
+        var after = before.Close(helper.Id, clock, stoppingClaude: true, anyway: true).Value;
+        Assert.Empty(SubtaskWait.NowFinished(before, after));
+    }
+
     [Theory]
     [InlineData("claude --bg \"hi\"")]
     [InlineData("cd /c/x && claude --bg --name=probe \"hi\"")]
     [InlineData("\"$HOME/.local/bin/claude.exe\" --bg \"hi\"")]
     [InlineData("& claude --bg \"hi\"")]
     [InlineData("CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS=1000; claude --model haiku --bg \"hi\"")]
+    [InlineData("CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS=1000 claude --bg \"hi\"")]
+    // Review of the branch: flags inside the quoted prompt are the prompt's, and so are its separators.
+    [InlineData("claude --bg \"build it with dotnet build -c Release -warnaserror\"")]
+    [InlineData("claude --bg --name=\"idle probe\" \"run ls; then reply -r ready && stop\"")]
     public void Commands_that_start_a_background_session(string command) =>
         Assert.Equal(["f378783d"], StartedSessions.In(command, Printed).Select(s => s.ShortId));
 
@@ -234,6 +272,8 @@ public sealed class StartedSessionsTests
     [InlineData("claude -p \"hi\"")]
     [InlineData("echo claude --bg")]
     [InlineData("grep -n 'claude --bg' notes.md")]
+    [InlineData("claude \"--bg is the flag\"")]
+    [InlineData("claude --bg --continue")]
     public void Commands_that_start_nothing(string command) =>
         Assert.Empty(StartedSessions.In(command, Printed));
 

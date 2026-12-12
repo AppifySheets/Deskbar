@@ -92,7 +92,19 @@ public static class SubtaskWait
     public static string Refusal(IReadOnlyList<TaskItem> unfinished) =>
         $"Not done yet: {Named(unfinished)} {(unfinished.Count == 1 ? "is" : "are")} not finished. "
         + $"Deskbar set this task's status line to \"{Line}\" and wakes this session once the last one is done or closed. "
-        + "End your turn now, unless there is other work on this task to do meanwhile.";
+        + "End your turn now, unless there is other work on this task to do meanwhile."
+        + Helpers(unfinished);
+
+    // HELPERS ARE THE STARTER'S TO STOP (Deskbar task 2cac9192, TaskItem.IsHelper). A session this one started with
+    // `claude --bg` is one of its unfinished subtasks until its process ends, and an idle background session keeps its
+    // process for hours, so waiting alone would hold the Done for good. Each is named with the command that ends it; its
+    // helper closes by itself once it has (TaskService.HelpersEnded), and the wake above follows.
+    static string Helpers(IReadOnlyList<TaskItem> unfinished) =>
+        unfinished.Where(t => t.IsHelper).SelectMany(t => t.Sessions.OrderByDescending(s => s.Joined).Take(1)).ToArray() is { Length: > 0 } started
+            ? " Sessions this one started run on as helper subtasks: stop each with "
+              + string.Join(", ", started.Select(s => $"`claude stop {s.Id[..Math.Min(8, s.Id.Length)]}`"))
+              + " once you are done with it, and Deskbar closes its helper."
+            : "";
 
     /// <summary>
     /// The parents whose last unfinished subtask became finished between <paramref name="before"/> and
@@ -107,7 +119,9 @@ public static class SubtaskWait
             .Where(p => p.IsOpen && p.Status != TaskStatus.Done && !p.Repeat.HasValue && !p.IsSnoozed && p.Sessions.Count > 0
                 && Unfinished(before, p.Id).Count > 0 && Unfinished(after, p.Id).Count == 0
                 && (p.WaitsForSubtasks
-                    || Unfinished(before, p.Id).Any(was => after.Tasks.Any(t => t.Id == was.Id && t.ParentId == p.Id && Finished(t)))))
+                    // A helper's close is its session ending (Deskbar task 2cac9192), not work finished: it wakes only a
+                    // parent that asked to wait (above), never one in the middle of its own work.
+                    || Unfinished(before, p.Id).Any(was => !was.IsHelper && after.Tasks.Any(t => t.Id == was.Id && t.ParentId == p.Id && Finished(t)))))
             .ToArray();
 
     /// <summary>What the parent's session reads when its last subtask is finished (sent as a watch nudge).</summary>

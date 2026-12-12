@@ -584,7 +584,10 @@ public sealed partial class RemoteControl
         // A `claude --bg` the session ran (Deskbar task 2cac9192): the sessions it started become its helpers once they
         // show up (TaskService.TakeStarted). Says nothing.
         service.SessionsStarted(hook.SessionId, StartedSessions.In(hook.ToolCommand, hook.ToolOutput));
-        return ToolReply(service, hook, planChoice);
+        // A helper hears nothing here either (Deskbar task 2cac9192): not that Deskbar watches a pull request it opened,
+        // not the ask's end-of-turn line. What the command did (a pull request put on its task) still happens.
+        var reply = ToolReply(service, hook, planChoice);
+        return IsHelper(hook) ? Quiet : reply;
     }
 
     ControlReply ToolReply(TaskService service, ClaudeHookEvent hook, bool planChoice) =>
@@ -737,6 +740,11 @@ public sealed partial class RemoteControl
     // The cost: one short extra turn on most replies of a session with a task, delivered quietly where it can be (Nudge,
     // task 8710ac09). What this misses, StalledTasks catches after 15 quiet minutes: it asks the session again, and hands
     // the task back to Petre only if the session does not answer.
+    /// <summary>What `task new` and `task join` answer a helper's session (Deskbar task 2cac9192).</summary>
+    public const string HelperTakesNoTask =
+        "This session was started by another Claude session, so Deskbar keeps it on a helper subtask of that session's task. "
+        + "It needs no task of its own: do the work you were started for and leave the task commands to the session that started you.";
+
     // Whether the hook's session is on a helper task (Deskbar task 2cac9192, TaskItem.IsHelper): one another session
     // started, which Deskbar never writes into.
     bool IsHelper(ClaudeHookEvent hook) =>
@@ -1495,6 +1503,15 @@ public sealed partial class RemoteControl
             : Result.Failure<Guid>(NothingSetAside))
             // No options hint: nothing new was asked, so there is nothing to offer answers for.
             .Match(id => AskedReply(service.Board, service.Board.Tasks.First(x => x.Id == id), gaveOptions: true), ControlReply.Fail);
+
+        // A SESSION ANOTHER SESSION STARTED (Deskbar task 2cac9192) is its starter's helper, so it takes no task of its own.
+        // Its SessionStart came before the starter's PostToolUse named it (measured), so it was briefed as a session with no
+        // task and may well run `task new` or `task join`; either would move it off the helper (TaskBoard.Create's
+        // WithoutSessionElsewhere) and bring back the keep-warm, the stalled ask and the hand-back. Made a helper here if it
+        // is not one yet, then refused.
+        if (args is ["new", _] or ["join", _]
+            && (service.TakeStarted(session, folder ?? "").HasValue || service.Board.TaskOf(session).Map(t => t.IsHelper).GetValueOrDefault(false)))
+            return ControlReply.Fail(HelperTakesNoTask);
 
         return args switch
         {
