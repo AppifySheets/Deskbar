@@ -820,6 +820,10 @@ public partial class TasksWindow : Window
         $"{r.Starting}|" +
         // Whether the Stop button shows (task e58a63c4): it comes and goes with Claude's turn, nothing else on the line moving.
         $"{r.StopsClaude}|" +
+        // "Close when finished" pressed or taken back (Deskbar task 604c3fc6): the button beside Stop turns between its grey
+        // "Close when finished" and its blue "Keep open" with nothing else on the line changing. Without it a press of Keep
+        // open cleared the mark on the board and drew nothing, so the button stayed blue and seemed not to work.
+        $"{r.CloseWhenFinished}|" +
         // Whether the menu offers Start anyway and Hold (task baf83d68): the menu reads the drawn row, so a line whose
         // session went to or came from a terminal is redrawn even when its text did not change.
         $"{r.StartsAnyway}|{r.Holds}|" +
@@ -3632,8 +3636,14 @@ public partial class TasksWindow : Window
         }, marked ? KeepOpenText : CloseWhenFinishedText, () =>
         {
             // Marked and out of view: back to the list (or the parent's page), as the task has left it. Kept open again:
-            // the page stays, and the redraw turns the button back.
-            if (set(id, !marked) && !marked && inboxPage == id) BackFromPage();
+            // the page stays, and the redraw turns the button back (ListRowSignature carries the mark).
+            //
+            // NOT IN A TASK'S OWN WINDOW (Deskbar task 604c3fc6, "makes window go blank for a few seconds"). The window's
+            // page has no list behind it: going back emptied the page the window shows, and nothing drew it again until
+            // the next change on the board put the page back. The window keeps showing its task, with Keep open on the
+            // button so the press can be taken back, as a close's Undo stays in the window. The turn's end closes the task
+            // but not the window (a window closes only on a close pressed in it, or its task deleted).
+            if (set(id, !marked) && !marked && inboxPage == id && !pageInWindow) BackFromPage();
         }, new Thickness(0), ignoredWhen: ClickIgnored);
         button.Background = Brushes.Transparent;
         button.ToolTip = marked ? KeepOpenTip : CloseWhenFinishedTip;
