@@ -403,22 +403,31 @@ public sealed class ClaudeInbox : IDisposable
     // the thread and nothing else: the task exists, and Start starts it.
     IObservable<ClaimOutcome> ClaimingForStart(Guid taskId, IssueLink link, ThreadFacts facts, string who) =>
         Claiming(new InboxThread(link, facts.Title, facts.Body, facts.Author, facts.Association, tasks.CurrentTime(), facts.IsIntake(link)),
-            Maybe<InboxStep.TakeAgain>.None, who, posts: facts.FreeForClaude(link, who), won: _ =>
-            {
-                Settled(link.Key);
-                assigners.Remove(link.Key);
-                // NO "ASSIGNED AGAIN" WAKE FOR THE CLAIM'S OWN ASSIGNMENT (review of Task 5, finding 1). An intake issue
-                // won here was assigned to this login by the claim itself, so the next tick finds it in the assigned list,
-                // where no earlier answer had it: it would count as an ARRIVAL (Sorted), Decide would answer Wake (Start
-                // clears the Unclaimed mark), and a StartsNew nudge could start a second session beside the start still
-                // queued. The thread is counted as already seen by the assigned source instead. A source with no memory
-                // yet needs nothing: its first answer primes and wakes nothing anyway.
-                // Final review of PR 2, M7: `seen` alone is overwritten by a tick in flight or a lagging list, so the key
-                // is also kept in claimedForStart until the assigned source lists the thread.
-                if (seen.TryGetValue(AssignedSource, out var keys)) keys.Add(link.Key);
-                claimedForStart.Add(link.Key);
-                trace?.Invoke($"claude inbox: Start claimed {link.Key} for task {taskId:N}");
-            });
+            Maybe<InboxStep.TakeAgain>.None, who, posts: facts.FreeForClaude(link, who), won: _ => Claimed(taskId, link, facts.FreeForClaude(link, who)));
+
+    // Start's claim won (ClaimingForStart). `free` is whether this claim was the inbox's to make (ThreadFacts.FreeForClaude),
+    // that is, whether it posted or assigned this login at all.
+    void Claimed(Guid taskId, IssueLink link, bool free)
+    {
+        Settled(link.Key);
+        assigners.Remove(link.Key);
+        trace?.Invoke($"claude inbox: Start claimed {link.Key} for task {taskId:N}");
+        // NO "ASSIGNED AGAIN" WAKE FOR THE CLAIM'S OWN ASSIGNMENT (review of Task 5, finding 1). An intake issue
+        // won here was assigned to this login by the claim itself, so the next tick finds it in the assigned list,
+        // where no earlier answer had it: it would count as an ARRIVAL (Sorted), Decide would answer Wake (Start
+        // clears the Unclaimed mark), and a StartsNew nudge could start a second session beside the start still
+        // queued. The thread is counted as already seen by the assigned source instead. A source with no memory
+        // yet needs nothing: its first answer primes and wakes nothing anyway.
+        // Final review of PR 2, M7: `seen` alone is overwritten by a tick in flight or a lagging list, so the key
+        // is also kept in claimedForStart until the assigned source lists the thread.
+        // Re-review R1: only a claim that was the inbox's to make (free: it posted, and on an intake issue assigned
+        // this login) marks the thread. A win on the posts-false road (assigned to someone else since the click,
+        // its label gone, or closed) touched nothing on GitHub, so a later assignment to this login is a genuine
+        // arrival, and marking it would swallow that wake for the whole run.
+        if (!free) return;
+        if (seen.TryGetValue(AssignedSource, out var keys)) keys.Add(link.Key);
+        claimedForStart.Add(link.Key);
+    }
 
     // THE CLAIM STEPS, ONE PATH FOR THE INBOX'S TAKE AND FOR START'S CLAIM (task issue spec, "The button" step 4: "runs the
     // inbox's own claim step first"). The look before posting, what it says (a TakeAgain goes on only when it shows a new
