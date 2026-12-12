@@ -521,6 +521,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         DeployNotices.NotToldRecently(DeployNotices.For(before, Board, id, facts, SelfChecked), deployTold, at).ToList().ForEach(notice =>
         {
             deployTold = notice.Repositories.Aggregate(deployTold, (told, repository) => told.SetItem((notice.TaskId, repository), at));
+            // The pull requests this deploy held are kept on the task, so no later report tells it about them again
+            // (DeployNotices: TOLD ONCE PER PULL REQUEST, Deskbar task c5629563). Saved with the thread line just below.
+            CommitIfChanged(Board.DeployNoticed(notice.TaskId, notice.Covered));
             Note(notice.TaskId, DeployNotices.ThreadLine(notice));
             deployNoticed.OnNext(notice);
         });

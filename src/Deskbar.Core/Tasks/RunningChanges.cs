@@ -253,8 +253,10 @@ public static class RunningChanges
     /// unless merged). Measured on 2026-11-25:
     /// <c>{"closedAt":"2026-11-25T17:53:11Z","mergeCommit":{"oid":"64599cab..."},"state":"MERGED"}</c>; an open one has
     /// <c>"mergeCommit":null</c>. A merged pull request without a merge commit is a failure, never a guess.
+    /// MergedAt is its closedAt when merged (GitHub closes a pull request in the act of merging it), none otherwise: the
+    /// deploy notices read it to tell whether a deploy reported soon after the merge could hold it (DeployNotices.Margin).
     /// </summary>
-    public static Result<(PullRequestState State, Maybe<string> MergeCommit)> ParseMerge(string json) =>
+    public static Result<(PullRequestState State, Maybe<string> MergeCommit, Maybe<DateTimeOffset> MergedAt)> ParseMerge(string json) =>
         AskedPullRequests.Parse(json).Bind(facts =>
         {
             try
@@ -267,13 +269,14 @@ public static class RunningChanges
                     && oid.GetString() is { Length: > 0 } sha
                         ? Maybe.From(sha)
                         : Maybe<string>.None;
+                var mergedAt = facts.State == PullRequestState.Merged ? facts.ClosedAt : Maybe<DateTimeOffset>.None;
                 return facts.State == PullRequestState.Merged && merge.HasNoValue
-                    ? Result.Failure<(PullRequestState, Maybe<string>)>($"gh gave a merged pull request without its merge commit: {json}")
-                    : Result.Success((facts.State, merge));
+                    ? Result.Failure<(PullRequestState, Maybe<string>, Maybe<DateTimeOffset>)>($"gh gave a merged pull request without its merge commit: {json}")
+                    : Result.Success((facts.State, merge, mergedAt));
             }
             catch (JsonException e)
             {
-                return Result.Failure<(PullRequestState, Maybe<string>)>($"gh's answer is not JSON: {e.Message}");
+                return Result.Failure<(PullRequestState, Maybe<string>, Maybe<DateTimeOffset>)>($"gh's answer is not JSON: {e.Message}");
             }
         });
 
@@ -343,10 +346,17 @@ public sealed record PullRequestArrival(PullRequestState State, bool Running)
     /// </summary>
     public IReadOnlyList<Guid> Fixes { get; init; } = [];
 
+    /// <summary>
+    /// When GitHub merged it (RunningChanges.ParseMerge), none unless merged or when the answer did not say. The deploy
+    /// notices (Deskbar task c5629563) count a deploy reported at least DeployNotices.Margin after the merge as one that
+    /// holds the pull request, and tell its task about no later deploy for it.
+    /// </summary>
+    public Maybe<DateTimeOffset> MergedAt { get; init; }
+
     // Value equality over Fixes too: TaskService.Arrived compares every answer with the last to decide whether anything
     // changed, and a list compared by reference would read as a change on every look and redraw the views each minute.
     public bool Equals(PullRequestArrival? other) =>
-        other is not null && State == other.State && Running == other.Running && Fixes.SequenceEqual(other.Fixes);
+        other is not null && State == other.State && Running == other.Running && MergedAt == other.MergedAt && Fixes.SequenceEqual(other.Fixes);
 
     public override int GetHashCode() => HashCode.Combine(State, Running, Fixes.Count);
 

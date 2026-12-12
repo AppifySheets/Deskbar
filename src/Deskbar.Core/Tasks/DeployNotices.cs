@@ -4,7 +4,21 @@ namespace Deskbar.Core.Tasks;
 /// One task told about a deploy another task reported (DeployNotices.For): the repositories of that report it waits on,
 /// the task that reported it and the report's evidence.
 /// </summary>
-public sealed record DeployNotice(Guid TaskId, IReadOnlyList<string> Repositories, Guid ReporterId, string ReporterTitle, string Evidence);
+public sealed record DeployNotice(Guid TaskId, IReadOnlyList<string> Repositories, Guid ReporterId, string ReporterTitle, string Evidence)
+{
+    /// <summary>
+    /// The keys (PullRequestLink.Key) of the task's merged pull requests this notice is about: those in
+    /// <see cref="Repositories"/> it has not been told about before (see TOLD ONCE PER PULL REQUEST in DeployNotices).
+    /// </summary>
+    public IReadOnlyList<string> PullRequests { get; init; } = [];
+
+    /// <summary>
+    /// Of <see cref="PullRequests"/>, the ones this deploy is taken to hold: merged at least DeployNotices.Margin before
+    /// the report, or at an unknown time. TaskService keeps them on the task (TaskBoard.DeployNoticed) once the notice
+    /// goes out, and no later report tells the task about them again.
+    /// </summary>
+    public IReadOnlyList<string> Covered { get; init; } = [];
+}
 
 /// <summary>
 /// A deploy report that made <see cref="Repositories"/> deployed (DeployNotices.Deployed), by the task
@@ -41,6 +55,20 @@ public sealed record DeployReport(Guid ReporterId, IReadOnlyList<string> Reposit
 // of Deskbar's own repository, which the running build decides (selfChecked). One deploy confirmed by several tasks in
 // turn tells each waiting task once an hour per repository (Quiet, NotToldRecently), not once per confirmation.
 //
+// TOLD ONCE PER PULL REQUEST (Deskbar task c5629563, from the usage alarm of 2026-12-08 17:52, task 04876931). The hour
+// window alone let one merged pull request wake its task for every deploy of its repository until the task reported it.
+// "Advice requests round" (70bbb7c1) merged personalized-health #759 and #762 on 12-07 as steps of a feature it went on
+// building on a new branch, so it reported neither until the feature shipped on 12-09: in between, eleven deploys other
+// tasks reported each woke it, each a cold reload of about 68K tokens for a notice that had nothing new for it. The
+// pull requests WERE in those deploys; what made every notice after the first a waste is that the first deploy holding
+// them already did. So a task is told about each merged pull request once: at the first report that comes at least
+// Margin after its merge (DeployNotice.Covered, kept on the task as TaskItem.DeployNoticed, so it holds across restarts).
+// A report sooner after the merge may come from a build cut before it, so it tells the task but does not use up the
+// pull request: the next deploy past the margin tells it again. A merge time GitHub did not give (a deploy pull request
+// has no answer of its own as a rule, see SHIPPED) counts the first notice as the one. A pull request merged later is
+// news again and is told at the next deploy. WaitingOn, which DeployWaits and the delivery check read, is unchanged: a
+// deploy question still gets its scheduled checks, and a notice already queued is not dropped for being recorded.
+//
 // A TASK WITH A LIVE DEPLOY RECIPE IS NOT TOLD (Deskbar task 30a1e404, DeployRecipe.cs): Deskbar checks its deploy itself,
 // and the whole point of a recipe is that its session is not woken for a check. Waits leaves it out, so no notice is
 // made for it and StillWaitsOnDeploy drops one that waited in the queue; instead TaskService.DeployReported tells
@@ -75,12 +103,33 @@ public static class DeployNotices
         var repositories = Deployed(before, after, reporterId, pullRequests, selfChecked);
         if (repositories.Count == 0) return [];
         var fresh = Fresh(before, reporter);
+        // The report's own time (TaskBoard.MarkDeployed stamps it), against which each merge is measured (Holds).
+        var reportedAt = fresh[0].At;
         return after.Tasks
             .Where(t => t.Id != reporterId)
-            .Select(t => new DeployNotice(t.Id, WaitingOn(t, repositories, pullRequests, selfChecked), reporter.Id, reporter.Title, fresh[0].Note))
-            .Where(notice => notice.Repositories.Count > 0)
+            // The pull requests the task waits on in those repositories, less the ones an earlier deploy already held
+            // (see TOLD ONCE PER PULL REQUEST above).
+            .Select(t => (Task: t, Links: Waiting(t, repositories, pullRequests, selfChecked).Where(p => !t.DeployNoticed.Contains(p.Key)).ToArray()))
+            .Where(w => w.Links.Length > 0)
+            .Select(w => new DeployNotice(w.Task.Id, RepositoriesOf(repositories, w.Links), reporter.Id, reporter.Title, fresh[0].Note)
+            {
+                PullRequests = w.Links.Select(p => p.Key).ToArray(),
+                Covered = w.Links.Where(p => Holds(reportedAt, p, pullRequests)).Select(p => p.Key).ToArray(),
+            })
             .ToList();
     }
+
+    /// <summary>
+    /// How long after a merge a deploy report must come to be taken as holding the merged pull request (see TOLD ONCE PER
+    /// PULL REQUEST above). Half an hour covers a release build and its image push (personalized-health's runs take 10 to
+    /// 20 minutes from the merge); a report sooner than that may speak of a build cut before the merge.
+    /// </summary>
+    public static readonly TimeSpan Margin = TimeSpan.FromMinutes(30);
+
+    // Whether a deploy reported at reportedAt is taken to hold the pull request: merged at least Margin before, or at a
+    // time GitHub did not give.
+    static bool Holds(DateTimeOffset reportedAt, PullRequestLink link, IReadOnlyDictionary<string, PullRequestArrival> pullRequests) =>
+        !(pullRequests.TryGetValue(link.Key, out var arrival) && arrival.MergedAt.HasValue && reportedAt - arrival.MergedAt.Value < Margin);
 
     /// <summary>
     /// The repositories the report of <paramref name="reporterId"/> just made deployed: the repositories of the pull
@@ -120,9 +169,19 @@ public static class DeployNotices
     /// </summary>
     public static IReadOnlyList<string> WaitingOn(TaskItem task, IReadOnlyList<string> repositories,
         IReadOnlyDictionary<string, PullRequestArrival> pullRequests, Func<PullRequestLink, bool> selfChecked) =>
+        RepositoriesOf(repositories, Waiting(task, repositories, pullRequests, selfChecked));
+
+    // Which of the repositories, in their order, the pull requests belong to.
+    static IReadOnlyList<string> RepositoriesOf(IReadOnlyList<string> repositories, IEnumerable<PullRequestLink> links) =>
+        repositories.Where(r => links.Any(p => RepositoryOf(p.Key) == r)).ToList();
+
+    // The task's pull requests in those repositories that wait on a deploy: recorded, not Deskbar's own, not reported
+    // deployed, and shipped (merged). None for a task that cannot be waiting at all (Waits).
+    static IReadOnlyList<PullRequestLink> Waiting(TaskItem task, IReadOnlyList<string> repositories,
+        IReadOnlyDictionary<string, PullRequestArrival> pullRequests, Func<PullRequestLink, bool> selfChecked) =>
         Waits(task)
-            ? repositories.Where(r => Recorded(task).Any(p => RepositoryOf(p.Key) == r && !selfChecked(p)
-                && task.Deployed.All(d => d.Key != p.Key) && Shipped(task, p, pullRequests))).ToList()
+            ? Recorded(task).Where(p => repositories.Contains(RepositoryOf(p.Key)) && !selfChecked(p)
+                && task.Deployed.All(d => d.Key != p.Key) && Shipped(task, p, pullRequests)).ToArray()
             : [];
 
     // A DEPLOY PULL REQUEST IS THE TASK'S TOO (Deskbar task a193f19f, 2026-12-04). The user, on an iam.ge task whose
@@ -171,12 +230,19 @@ public static class DeployNotices
     public static IReadOnlyList<DeployNotice> NotToldRecently(IReadOnlyList<DeployNotice> notices,
         IReadOnlyDictionary<(Guid Task, string Repository), DateTimeOffset> told, DateTimeOffset now) =>
         notices
-            .Select(n => n with
-            {
-                Repositories = n.Repositories.Where(r => !told.TryGetValue((n.TaskId, r), out var at) || now - at >= Quiet).ToList(),
-            })
+            .Select(n => Within(n, n.Repositories.Where(r => !told.TryGetValue((n.TaskId, r), out var at) || now - at >= Quiet).ToList()))
             .Where(n => n.Repositories.Count > 0)
             .ToList();
+
+    // The notice cut down to the repositories left: a pull request of a repository taken out is neither told nor used up
+    // (TOLD ONCE PER PULL REQUEST above).
+    static DeployNotice Within(DeployNotice notice, IReadOnlyList<string> left) =>
+        notice with
+        {
+            Repositories = left,
+            PullRequests = notice.PullRequests.Where(k => left.Contains(RepositoryOf(k))).ToArray(),
+            Covered = notice.Covered.Where(k => left.Contains(RepositoryOf(k))).ToArray(),
+        };
 
     // Who can be waiting on a deploy at all (see WHO WAITS above).
     // A task with a live deploy recipe is Deskbar's to check, never its session's (see the header).

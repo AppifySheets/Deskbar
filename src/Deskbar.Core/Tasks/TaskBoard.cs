@@ -379,6 +379,18 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             : this;
 
     /// <summary>
+    /// The task was told about a deploy that held these merged pull requests (Deskbar task c5629563, DeployNotices): their
+    /// keys are kept on the task so no later deploy report tells it about them again, across restarts too. Keys already
+    /// kept change nothing; a task gone from the board is left as it is. UpdatedAt does not move: this is Deskbar's
+    /// bookkeeping, nothing the user did or needs to see.
+    /// </summary>
+    public TaskBoard DeployNoticed(Guid id, IReadOnlyList<string> keys) =>
+        Lookup(id) is { IsSuccess: true } found
+        && keys.Where(k => !found.Value.DeployNoticed.Contains(k)).Distinct().ToArray() is { Length: > 0 } fresh
+            ? Replaced(found.Value with { DeployNoticed = [.. found.Value.DeployNoticed, .. fresh] })
+            : this;
+
+    /// <summary>
     /// Freshly counted costs for these tasks (task b0fd7957, ClaudeSessions' transcript scan), laid over the recorded ones
     /// part by part (TaskCost.MergedWith): a session's part never shrinks, because a smaller count means a transcript went
     /// missing (Claude Code deletes them after 30 days), not that the task got cheaper. Tasks gone from the board are

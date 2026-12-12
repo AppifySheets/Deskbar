@@ -310,7 +310,12 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
         // tolerantly like the other flags. Still version 2: an older build drops it on its next save, which only puts
         // the task back in the queue with the rest, and never costs a task.
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantFlagConverter))]
-        bool? Priority = null);
+        bool? Priority = null,
+        // TaskItem.DeployNoticed (Deskbar task c5629563): the keys of the merged pull requests whose deploy the task was
+        // told about. Left out of the file while empty and read tolerantly like DeployPullRequestsEnded. Still version 2:
+        // an older build drops it on its next save, which costs at most one more deploy notice per pull request, never a task.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantStringListConverter))]
+        IReadOnlyList<string>? DeployNoticed = null);
 
     // TaskItem.Issues as stored (see the field above).
     // Since: when a picked-up issue was picked up (TaskIssue.Since), until its first look counts what came after it.
@@ -523,7 +528,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             t.MoveOffered ? true : null,
             t.FixedBy.HasValue ? t.FixedBy.Value : null,
             t.FiledBySession ? true : null,
-            t.Priority ? true : null);
+            t.Priority ? true : null,
+            t.DeployNoticed.Count > 0 ? t.DeployNoticed : null);
 
     // A recipe as stored: its state by name, with the time and note of a match or a drop.
     static DeployRecipeDto RecipeDtoOf(DeployRecipe r) =>
@@ -666,6 +672,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             FiledBySession = d.FiledBySession == true,
             // Deskbar task 861bbb5a: absent, or anything but true, reads as an ordinary task that waits its turn.
             Priority = d.Priority == true,
+            // The told keys kept as written, lower case, like DeployPullRequestsEnded (Deskbar task c5629563).
+            DeployNoticed = (d.DeployNoticed ?? []).Where(k => !string.IsNullOrWhiteSpace(k)).Select(k => k.ToLowerInvariant()).Distinct().ToArray(),
         };
 
     // A stored repeat as a TaskRepeat, or none (task 0b78269e). It needs a schedule that parses (so a minute-level hand edit

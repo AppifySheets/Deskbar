@@ -174,6 +174,80 @@ public sealed class DeployNoticesTests
         Assert.Empty(DeployNotices.NotToldRecently([onlyPortal], told, t0.AddMinutes(10)));
     }
 
+    // TOLD ONCE PER PULL REQUEST (Deskbar task c5629563): "Advice requests round" merged two pull requests on 12-07 and
+    // went on building, and eleven later deploys each woke it for the same two. A deploy reported at least Margin after
+    // the merge holds the pull request, so the notice uses it up, and no later report tells the task about it again.
+    static IReadOnlyDictionary<string, PullRequestArrival> MergedAt(DateTimeOffset at, params PullRequestLink[] links) =>
+        links.ToDictionary(l => l.Key, _ => new PullRequestArrival(PullRequestState.Merged, false) { MergedAt = at });
+
+    [Fact]
+    public void A_deploy_well_after_the_merge_uses_the_pull_request_up()
+    {
+        var notice = Assert.Single(Report(Reporter(), Waiting(portal2), MergedAt(t0.AddHours(-1), portal1, portal2)));
+        Assert.Equal([portal2.Key], notice.PullRequests);
+        Assert.Equal([portal2.Key], notice.Covered);
+        // Exactly the margin counts as holding it.
+        Assert.Equal([portal2.Key], Assert.Single(Report(Reporter(), Waiting(portal2), MergedAt(t0 - DeployNotices.Margin, portal1, portal2))).Covered);
+    }
+
+    [Fact]
+    public void A_pull_request_an_earlier_deploy_held_is_not_told_again()
+    {
+        var told = Waiting(portal2) with { DeployNoticed = [portal2.Key] };
+        Assert.Empty(Report(Reporter(), told, MergedAt(t0.AddDays(-1), portal1, portal2)));
+    }
+
+    // A report this soon after the merge may speak of a build cut before it: the task is told, the pull request stays.
+    [Fact]
+    public void A_deploy_soon_after_the_merge_tells_but_does_not_use_the_pull_request_up()
+    {
+        var notice = Assert.Single(Report(Reporter(), Waiting(portal2), MergedAt(t0.AddMinutes(-10), portal1, portal2)));
+        Assert.Equal([portal2.Key], notice.PullRequests);
+        Assert.Empty(notice.Covered);
+    }
+
+    // GitHub gave no merge time (a deploy pull request has no answer of its own as a rule): the first notice is the one.
+    [Fact]
+    public void A_merge_time_nobody_knows_counts_the_first_notice_as_the_one() =>
+        Assert.Equal([portal2.Key], Assert.Single(Report(Reporter(), Waiting(portal2), Merged(portal1, portal2))).Covered);
+
+    // A pull request merged after the told one is news: the next deploy tells the task about it, and only it.
+    [Fact]
+    public void A_pull_request_merged_since_is_told_at_the_next_deploy()
+    {
+        var portal3 = new PullRequestLink("AppifySheets", "portal", 303);
+        var both = Waiting(portal2) with { PullRequests = [portal2, portal3], DeployNoticed = [portal2.Key] };
+        var notice = Assert.Single(Report(Reporter(), both, MergedAt(t0.AddHours(-2), portal1, portal2, portal3)));
+        Assert.Equal([portal3.Key], notice.PullRequests);
+        Assert.Equal(["appifysheets/portal"], notice.Repositories);
+    }
+
+    // The hour window takes a repository out of a notice; its pull requests are then neither told nor used up.
+    [Fact]
+    public void A_repository_held_back_by_the_hour_keeps_its_pull_requests()
+    {
+        var notice = new DeployNotice(id1, ["appifysheets/api", "appifysheets/portal"], reporter, "Activity chips", Evidence)
+        {
+            PullRequests = [api1.Key, portal2.Key],
+            Covered = [api1.Key, portal2.Key],
+        };
+        var told = new Dictionary<(Guid, string), DateTimeOffset> { [(id1, "appifysheets/portal")] = t0 };
+        var left = Assert.Single(DeployNotices.NotToldRecently([notice], told, t0.AddMinutes(10)));
+        Assert.Equal([api1.Key], left.PullRequests);
+        Assert.Equal([api1.Key], left.Covered);
+    }
+
+    [Fact]
+    public void The_board_keeps_each_told_pull_request_once_without_moving_the_task()
+    {
+        var board = new TaskBoard([Waiting(portal2)]);
+        var told = board.DeployNoticed(id1, [portal2.Key]);
+        Assert.Equal([portal2.Key], told.Tasks.Single().DeployNoticed);
+        Assert.Equal(board.Tasks.Single().UpdatedAt, told.Tasks.Single().UpdatedAt);
+        Assert.Same(told, told.DeployNoticed(id1, [portal2.Key]));
+        Assert.Same(board, board.DeployNoticed(id1, []));
+    }
+
     // Asked again at delivery: a task that reported the deploy meanwhile no longer waits.
     [Fact]
     public void A_task_that_reported_meanwhile_no_longer_waits()
@@ -198,5 +272,17 @@ public sealed class DeployNoticesTests
         Assert.Contains("task deployed - --session", message);
         Assert.Contains("task answered --session", message);
         Assert.True(SessionBriefing.DeliveredByDeskbar(message));
+    }
+
+    // Deskbar task c5629563: the session hears that this is its only notice for the pull requests the deploy used up, and
+    // nothing of the kind when it used none up.
+    [Fact]
+    public void The_sessions_message_says_when_it_is_the_only_notice()
+    {
+        var notice = new DeployNotice(id1, ["appifysheets/portal"], reporter, "Activity chips", Evidence) { PullRequests = [portal2.Key] };
+        Assert.DoesNotContain("only deploy notice", SessionBriefing.DeployNotice(Waiting(portal2), notice));
+        var used = SessionBriefing.DeployNotice(Waiting(portal2), notice with { Covered = [portal2.Key] });
+        Assert.Contains("This is the only deploy notice Deskbar sends for appifysheets/portal#302.", used);
+        Assert.Contains("task deploy-check", used);
     }
 }
