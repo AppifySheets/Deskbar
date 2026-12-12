@@ -23,8 +23,9 @@ public partial class App
     // Called once at start-up, right after the Claude inbox is built, on the UI thread. Disposed with the issue watch.
     void StartTaskIssues(WorkspaceManager workspaces, TaskService taskService, System.Reactive.Concurrency.IScheduler uiScheduler) =>
         taskIssueWriter = new Core.Tasks.TaskIssueWriter(taskService,
-            new TaskIssuePorts(GitHubCli.Login, GitHubCli.AdminOrgs, GitHubCli.Visibility, GitHubCli.CreateCompanion,
-                GitHubCli.CreateIssue, GitHubCli.EditIssue, GitHubCli.SetIssueState),
+            new TaskIssuePorts(GitHubCli.Login, GitHubCli.Visibility, GitHubCli.CreateCompanion,
+                GitHubCli.CreateIssue, GitHubCli.EditIssue, GitHubCli.SetIssueState,
+                GitHubCli.IssuesCreatedBy, GitHubCli.ReadIssue),
             originOf: folder => InboxPlacement.Reachable(folder) ? GitOrigin.OfFolder(folder) : Maybe<string>.None,
             switches: () => workspaces.State.TaskIssueSwitches,
             scheduler: uiScheduler,

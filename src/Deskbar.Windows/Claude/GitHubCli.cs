@@ -255,8 +255,10 @@ public static class GitHubCli
 
     static string FirstLine(string text) => text.Split('\n', 2)[0].Trim();
 
-    // gh prints "HTTP 404" / "Not Found" for a missing resource; the failure text carries that output.
-    static bool IsNotFound(string error) => error.Contains("HTTP 404") || error.Contains("Not Found", StringComparison.OrdinalIgnoreCase);
+    // gh prints "HTTP 404" for a missing resource; the failure text carries that output. Only the status counts (final
+    // review, minors): "Not Found" alone could be any text in an error, a repository or a team named so, and reading it
+    // as Missing would switch a repository off for the run.
+    static bool IsNotFound(string error) => error.Contains("HTTP 404", StringComparison.Ordinal);
 
     // Runs gh with a body written to a temp file (ClaudeCli.Run closes stdin, so `-F body=@file` is the way, as in
     // PostComment) and deletes the file afterwards. `args` receives the file's path to put it into the arguments.
@@ -303,19 +305,20 @@ public static class GitHubCli
     /// Creates the private companion repository that holds task briefings for <paramref name="from"/> when that repository
     /// is public or not ours to write to (spec 2026-12-10-task-issue-design.md), then gives every team and direct
     /// collaborator of <paramref name="from"/> pull access so the same people can read the briefings. Only a failed
-    /// <c>gh repo create</c> fails the call; the returned list holds the grants that failed, each as
-    /// <c>team or login: first line of the error</c>. A user-owned repository has no teams (the endpoint answers 404),
-    /// which is no teams, not a failure.
+    /// <c>gh repo create</c> fails the call; the answer counts the grants tried (each a write, which the writer charges to
+    /// its hourly budget, final review minors) and lists those that failed, each as <c>team or login: first line of the
+    /// error</c>. A user-owned repository has no teams (the endpoint answers 404), which is no teams, not a failure.
     /// </summary>
-    public static async Task<Result<IReadOnlyList<string>>> CreateCompanion(string companion, string from)
+    public static async Task<Result<CompanionGrants>> CreateCompanion(string companion, string from)
     {
-        if (Find() is not { HasValue: true } gh) return Result.Failure<IReadOnlyList<string>>(NoGh);
+        if (Find() is not { HasValue: true } gh) return Result.Failure<CompanionGrants>(NoGh);
         var cli = new ClaudeCli(gh.Value);
         var created = await cli.Run(["repo", "create", companion, "--private", "--description", $"Task briefings for {from}, kept by Deskbar"], null, Timeout);
-        if (created.IsFailure) return Result.Failure<IReadOnlyList<string>>(created.Error);
+        if (created.IsFailure) return Result.Failure<CompanionGrants>(created.Error);
 
         var org = from.Split('/')[0];
         var failed = new List<string>();
+        var tried = 0;
         var lines = (string text) => text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
         // Teams: pull on the companion, one PUT each.
@@ -323,6 +326,7 @@ public static class GitHubCli
         if (teams.IsFailure && !IsNotFound(teams.Error)) failed.Add($"teams: {FirstLine(teams.Error)}");
         foreach (var slug in teams.IsSuccess ? lines(teams.Value) : [])
         {
+            tried++;
             var grant = await cli.Run(["api", "-X", "PUT", $"orgs/{org}/teams/{slug}/repos/{companion}", "-f", "permission=pull"], null, Timeout);
             if (grant.IsFailure) failed.Add($"{slug}: {FirstLine(grant.Error)}");
         }
@@ -334,11 +338,36 @@ public static class GitHubCli
         var owner = companion.Split('/')[0];
         foreach (var login in people.IsSuccess ? lines(people.Value).Where(l => !l.Equals(owner, StringComparison.OrdinalIgnoreCase)) : [])
         {
+            tried++;
             var grant = await cli.Run(["api", "-X", "PUT", $"repos/{companion}/collaborators/{login}", "-f", "permission=pull"], null, Timeout);
             if (grant.IsFailure) failed.Add($"{login}: {FirstLine(grant.Error)}");
         }
-        return Result.Success<IReadOnlyList<string>>(failed);
+        return Result.Success(new CompanionGrants(tried, failed));
     }
+
+    /// <summary>
+    /// The issues <paramref name="login"/> opened in <paramref name="repo"/> (<c>owner/repo</c>), open and closed, newest
+    /// first, with their bodies (final review F4: before it opens a task's issue again, the writer looks for the one an
+    /// earlier create may have made): <c>gh api TaskIssueBody.CreatedByPath --jq ".[] | FoundJq"</c>, read by
+    /// TaskIssueBody.ParseFound. Read-only. A failure when gh cannot be run or answers something unexpected.
+    /// </summary>
+    public static Task<Result<IReadOnlyList<FoundIssue>>> IssuesCreatedBy(string repo, string login) =>
+        Find() is { HasValue: true } gh
+            ? new ClaudeCli(gh.Value).Run(["api", TaskIssueBody.CreatedByPath(repo, login), "--jq", ".[] | " + TaskIssueBody.FoundJq], null, Timeout)
+                .Bind(lines => TaskIssueBody.ParseFound(repo, lines))
+            : Task.FromResult(Result.Failure<IReadOnlyList<FoundIssue>>(NoGh));
+
+    /// <summary>
+    /// One issue with its body (<c>gh api repos/o/r/issues/n --jq FoundJq</c>), read by TaskIssueBody.ParseFound: the
+    /// writer reads a thread an older build recorded as Filed to see whether its marker names the task (final review F4).
+    /// Read-only. A failure as for <see cref="IssuesCreatedBy"/>, and when the number is a pull request.
+    /// </summary>
+    public static Task<Result<FoundIssue>> ReadIssue(IssueLink link) =>
+        Find() is { HasValue: true } gh
+            ? new ClaudeCli(gh.Value).Run(["api", $"repos/{link.Owner}/{link.Repo}/issues/{link.Number}", "--jq", TaskIssueBody.FoundJq], null, Timeout)
+                .Bind(lines => TaskIssueBody.ParseFound($"{link.Owner}/{link.Repo}", lines))
+                .Bind(found => found.Count == 1 ? Result.Success(found[0]) : Result.Failure<FoundIssue>($"{link.Key} is not an issue"))
+            : Task.FromResult(Result.Failure<FoundIssue>(NoGh));
 
     /// <summary>
     /// Files a task's issue (<c>POST repos/o/r/issues</c>, spec 2026-12-10-task-issue-design.md) and returns its link from
@@ -377,7 +406,8 @@ public static class GitHubCli
     /// <summary>
     /// The organisations (lower case logins) where the signed-in user is an active admin
     /// (<c>gh api --paginate user/memberships/orgs</c>), which is where a companion repository may be created for them
-    /// (spec 2026-12-10-task-issue-design.md).
+    /// (spec 2026-12-10-task-issue-design.md). Kept, but no longer asked by TaskIssueWriter: since the final review (F1)
+    /// an organisation is never "mine" for the default, whatever the login's role in it, so the writer has no use for it.
     /// </summary>
     public static Task<Result<IReadOnlySet<string>>> AdminOrgs() =>
         Find() is { HasValue: true } gh

@@ -42,22 +42,27 @@ public sealed class TaskIssueWriterTests
         public Result Save(TaskBoard board) => Result.Success();
     }
 
-    // A fake GitHub: what each repository is, what each write answers, and a log of every call in order.
+    // A fake GitHub: what each repository is, what each write answers, the issues it holds (each create adds one, with
+    // its body, unless the create is refused outright), and a log of every call in order.
     sealed class Hub
     {
         int next = 1;
         public List<string> Calls { get; } = [];
         public Result<string> LoginAnswer { get; set; } = Me;
-        public Result<IReadOnlySet<string>> AdminAnswer { get; set; } = Result.Success<IReadOnlySet<string>>(new HashSet<string>());
         public Dictionary<string, RepoKind> Kinds { get; } = new()
         {
             ["octo-me/shop"] = RepoKind.Private,
             ["octo-me/site"] = RepoKind.Public,
             ["client-org/app"] = RepoKind.Private,
         };
-        public Result<IReadOnlyList<string>> CompanionAnswer { get; set; } = Result.Success<IReadOnlyList<string>>([]);
+        public Result<CompanionGrants> CompanionAnswer { get; set; } = Result.Success(new CompanionGrants(0, []));
+        // A create's answer: none answers with the new issue. With CreateLands the issue is made anyway (a gh timeout
+        // after GitHub created it); without, GitHub refused and nothing exists.
+        public string? CreateError { get; set; }
+        public bool CreateLands { get; set; }
         public Result EditAnswer { get; set; } = Result.Success();
         public Result StateAnswer { get; set; } = Result.Success();
+        public List<FoundIssue> Issues { get; } = [];
 
         public IReadOnlyList<string> Of(string verb) => Calls.Where(c => c.StartsWith(verb + " ", StringComparison.Ordinal) || c == verb).ToArray();
 
@@ -66,11 +71,6 @@ public sealed class TaskIssueWriterTests
             {
                 Calls.Add("login");
                 return Task.FromResult(LoginAnswer);
-            },
-            AdminOrgs: () =>
-            {
-                Calls.Add("admins");
-                return Task.FromResult(AdminAnswer);
             },
             Visibility: repo =>
             {
@@ -87,7 +87,10 @@ public sealed class TaskIssueWriterTests
             {
                 Calls.Add($"create {repo} {title}");
                 var parts = repo.Split('/');
-                return Task.FromResult(Result.Success(new IssueLink(parts[0], parts[1], next++)));
+                if (CreateError is not null && !CreateLands) return Task.FromResult(Result.Failure<IssueLink>(CreateError));
+                var link = new IssueLink(parts[0], parts[1], next++);
+                Issues.Insert(0, new FoundIssue(link, title, body, false));
+                return Task.FromResult(CreateError is null ? Result.Success(link) : Result.Failure<IssueLink>(CreateError));
             },
             Edit: (link, title, body) =>
             {
@@ -98,6 +101,19 @@ public sealed class TaskIssueWriterTests
             {
                 Calls.Add($"state {link.Key} {(closed ? completed ? "completed" : "not_planned" : "open")}");
                 return Task.FromResult(StateAnswer);
+            },
+            CreatedBy: (repo, login) =>
+            {
+                Calls.Add($"created-by {repo} {login}");
+                return Task.FromResult(Result.Success<IReadOnlyList<FoundIssue>>(
+                    Issues.Where(i => $"{i.Link.Owner}/{i.Link.Repo}".Equals(repo, StringComparison.OrdinalIgnoreCase)).ToArray()));
+            },
+            Read: link =>
+            {
+                Calls.Add($"read {link.Key}");
+                return Task.FromResult(Issues.FirstOrDefault(i => i.Link.Key == link.Key) is { } found
+                    ? Result.Success(found)
+                    : Result.Failure<FoundIssue>("Not Found (HTTP 404)"));
             });
     }
 
@@ -271,7 +287,7 @@ public sealed class TaskIssueWriterTests
     [Fact]
     public void A_failed_companion_says_so_once_and_is_not_retried()
     {
-        var hub = new Hub { CompanionAnswer = Result.Failure<IReadOnlyList<string>>("no right to create repositories") };
+        var hub = new Hub { CompanionAnswer = Result.Failure<CompanionGrants>("no right to create repositories") };
         var (board, ids) = Board(Site);
         using var rig = new Rig(board, RepoSwitch("octo-me/site", true), hub);
 
@@ -512,15 +528,273 @@ public sealed class TaskIssueWriterTests
         Assert.Equal(2, hub.Of("visibility").Count);
     }
 
+    // FINAL REVIEW F1: "mine" for the default is the gh login's own account and nothing else. An organisation's private
+    // repository with no switch gets nothing (whatever the login's role there), the login's own private one does, and an
+    // owner switch turns the organisation's private repositories on.
     [Fact]
-    public void An_admin_orgs_repository_is_mine()
+    public void Only_the_logins_own_private_repositories_are_on_by_default()
     {
-        var hub = new Hub { AdminAnswer = Result.Success<IReadOnlySet<string>>(new HashSet<string> { "client-org" }) };
-        var (board, _) = Board(Client);
+        var (board, ids) = Board(Client, Shop);
+        using var rig = new Rig(board);
+
+        rig.First();
+        rig.Next(3);
+
+        Assert.Equal(["create octo-me/shop Task 2"], rig.GitHub.Of("create"));
+        Assert.Empty(rig.Task(ids[0]).Issues);
+        Assert.False(rig.Writer.OwnerOn("client-org").Value);
+        Assert.False(rig.Writer.EffectiveOn("client-org/app").HasValue);
+
+        rig.Switches = IssueRepoSwitches.None with { Owners = new Dictionary<string, bool> { ["client-org"] = true } };
+        rig.Next();
+        Assert.Equal(["create octo-me/shop Task 2", "create client-org/app Task 1"], rig.GitHub.Of("create"));
+    }
+
+    // FINAL REVIEW F2: an owner's switch covers its private repositories only; a public repository needs its own switch.
+    [Fact]
+    public void An_owner_switch_never_turns_on_a_public_repository()
+    {
+        var (board, ids) = Board(Site);
+        using var rig = new Rig(board, IssueRepoSwitches.None with { Owners = new Dictionary<string, bool> { ["octo-me"] = true } });
+
+        rig.First();
+        rig.Next(2);
+
+        Assert.Empty(rig.GitHub.Of("create"));
+        Assert.Empty(rig.GitHub.Of("companion"));
+        Assert.False(rig.Writer.EffectiveOn("octo-me/site").Value);
+        Assert.Empty(rig.Task(ids[0]).Issues);
+    }
+
+    // FINAL REVIEW F4: the create's answer was lost (a gh timeout after GitHub made the issue). The "creating" mark stored
+    // before the call makes the next try look first, and the issue found is adopted instead of a second being opened.
+    [Fact]
+    public void A_timeout_after_github_created_the_issue_adopts_it_instead_of_opening_another()
+    {
+        var hub = new Hub { CreateError = "gh timed out after 20 s", CreateLands = true };
+        var (board, ids) = Board(Shop);
         using var rig = new Rig(board, hub: hub);
 
         rig.First();
+        Assert.Single(rig.GitHub.Of("create"));
+        Assert.Equal("creating:octo-me/shop", rig.Task(ids[0]).BriefingSync.Value.Hash);
+        Assert.Empty(rig.Task(ids[0]).Issues);
 
-        Assert.Equal(["create client-org/app Task 1"], rig.GitHub.Of("create"));
+        // The failed create is held for ten minutes, then the look finds the issue GitHub did make.
+        hub.CreateError = null;
+        rig.Next(10);
+
+        Assert.Single(rig.GitHub.Of("create"));
+        Assert.Equal(["created-by octo-me/shop octo-me"], rig.GitHub.Of("created-by"));
+        var task = rig.Task(ids[0]);
+        Assert.Equal([new IssueLink("octo-me", "shop", 1)], task.Issues.Where(i => i.Side == IssueSide.Briefing).Select(i => i.Link));
+        Assert.Equal("Task 1", task.BriefingSync.Value.Title);
+
+        // The adopted issue holds what this task renders, so nothing more is written.
+        rig.Next(12);
+        Assert.Single(rig.GitHub.Of("create"));
+        Assert.Empty(rig.GitHub.Of("edit"));
+    }
+
+    // FINAL REVIEW F4: the same, across a restart, with the issue's body as GitHub would hold it after the task changed.
+    // The adopted issue's old comments must not wake anyone: it starts unlooked-at from the adoption, with no LastComment.
+    [Fact]
+    public void An_adopted_issue_starts_unlooked_at_and_is_brought_up_to_date()
+    {
+        var (made, ids) = Board(Shop);
+        var marked = made.BriefingWritten(ids[0], BriefingSync.Creating("octo-me/shop", "Task 1", Made.AddHours(-2))).Value;
+        var hub = new Hub();
+        hub.Issues.Add(new FoundIssue(new IssueLink("octo-me", "shop", 41), "An older title", $"Old text\n\n<!-- deskbar:task {ids[0]} -->\n", false));
+        using var rig = new Rig(marked, hub: hub);
+
+        rig.First();
+
+        Assert.Empty(rig.GitHub.Of("create"));
+        var issue = rig.Task(ids[0]).Issues.Single();
+        Assert.Equal(IssueSide.Briefing, issue.Side);
+        Assert.Null(issue.LastComment);
+        Assert.InRange(issue.Since!.Value, Made, Made.AddSeconds(1));
+
+        // The record is what the issue holds, so the next tick renames it to the task's title at once.
+        rig.Next();
+        Assert.Equal(["edit octo-me/shop#41 Task 1"], rig.GitHub.Of("edit"));
+    }
+
+    // FINAL REVIEW F4: an older build recorded the task's own issue as Filed. Its trailing marker names the task, so the
+    // thread is re-sided to Briefing (keeping where the comment watch stood) and no second issue is opened.
+    [Fact]
+    public void A_filed_thread_carrying_this_tasks_marker_is_resided_not_duplicated()
+    {
+        var (made, ids) = Board(Shop);
+        var link = new IssueLink("octo-me", "shop", 7);
+        var filed = made.AddIssue(ids[0], link, IssueSide.Filed, Made).Value;
+        var hub = new Hub();
+        hub.Issues.Add(new FoundIssue(link, "Task 1", $"_Kept by Deskbar_\n\n## State\n\n- Owner: octo-me\n\n<!-- deskbar:task {ids[0]} -->\n", false));
+        using var rig = new Rig(filed, hub: hub);
+
+        rig.First();
+        rig.Next(2);
+
+        Assert.Empty(rig.GitHub.Of("create"));
+        Assert.Equal(["read octo-me/shop#7"], rig.GitHub.Of("read"));
+        var issue = rig.Task(ids[0]).Issues.Single();
+        Assert.Equal(IssueSide.Briefing, issue.Side);
+        Assert.Equal(0, issue.LastComment);
+    }
+
+    // FINAL REVIEW F4: a marker quoted earlier in a body (here a description pasting another issue's text) is not this
+    // task's issue: only the trailing hidden lines count, so the writer opens the task's own.
+    [Fact]
+    public void A_marker_quoted_in_the_body_is_not_adopted()
+    {
+        var (made, ids) = Board(Shop);
+        var marked = made.BriefingWritten(ids[0], BriefingSync.Creating("octo-me/shop", "Task 1", Made.AddHours(-2))).Value;
+        var hub = new Hub();
+        var other = Guid.NewGuid();
+        hub.Issues.Add(new FoundIssue(new IssueLink("octo-me", "shop", 41), "Someone else's",
+            $"## Brief\n\nPasted: <!-- deskbar:task {ids[0]} -->\n\n## State\n\n- Owner: octo-me\n\n<!-- deskbar:task {other} -->\n", false));
+        using var rig = new Rig(marked, hub: hub);
+
+        rig.First();
+
+        Assert.Single(rig.GitHub.Of("created-by"));
+        Assert.Equal(["create octo-me/shop Task 1"], rig.GitHub.Of("create"));
+        Assert.DoesNotContain(rig.Task(ids[0]).Issues, i => i.Link.Number == 41);
+    }
+
+    // FINAL REVIEW F5: a failed write is retried once EditGap has passed, even when the task did not change.
+    [Fact]
+    public void A_failed_close_is_retried_after_ten_minutes()
+    {
+        var hub = new Hub { StateAnswer = Result.Failure("HTTP 502") };
+        var (board, ids) = Board(Shop);
+        using var rig = new Rig(board, hub: hub);
+        rig.First();
+        Assert.True(rig.Tasks.MarkDone(ids[0]).IsSuccess);
+
+        rig.Next();
+        Assert.Single(rig.GitHub.Of("state"));
+        rig.Next(8);
+        Assert.Single(rig.GitHub.Of("state"));
+
+        hub.StateAnswer = Result.Success();
+        rig.Next(2);
+        Assert.Equal(2, rig.GitHub.Of("state").Count);
+        Assert.True(rig.Task(ids[0]).BriefingSync.Value.Finished);
+        // Said once, folded: it asks nothing of the user.
+        Assert.Equal(["Could not close the GitHub issue [shop#1](https://github.com/octo-me/shop/issues/1): HTTP 502"], rig.Lines(ids[0]));
+        Assert.All(rig.Task(ids[0]).Comments.Where(c => c.ByDeskbar), c => Assert.True(c.Settled.HasValue));
+    }
+
+    // FINAL REVIEW F5: a repository that refuses issues is said once, on the task that found out, and no other task tries.
+    [Fact]
+    public void A_repository_that_refuses_issues_gives_one_line_and_no_more_creates_this_run()
+    {
+        var hub = new Hub { CreateError = "Issues are disabled for this repo (HTTP 410)" };
+        var (board, ids) = Board(Shop, Shop, Shop);
+        using var rig = new Rig(board, hub: hub);
+
+        rig.First();
+        rig.Next(15);
+
+        Assert.Single(rig.GitHub.Of("create"));
+        Assert.Single(rig.Lines(ids[0]));
+        Assert.Contains("octo-me/shop refuses new issues", rig.Lines(ids[0])[0]);
+        Assert.Empty(rig.Lines(ids[1]));
+        Assert.Empty(rig.Lines(ids[2]));
+    }
+
+    // FINAL REVIEW F5: a secondary rate limit is a 403 too, but about the moment, not the repository: the other tasks
+    // still get their issues once it passes.
+    [Fact]
+    public void A_rate_limit_is_not_a_refusing_repository()
+    {
+        var hub = new Hub { CreateError = "You have exceeded a secondary rate limit (HTTP 403)" };
+        var (board, _) = Board(Shop, Shop);
+        using var rig = new Rig(board, hub: hub);
+
+        rig.First();
+        hub.CreateError = null;
+        rig.Next();
+
+        Assert.Equal(["create octo-me/shop Task 1", "create octo-me/shop Task 2"], rig.GitHub.Of("create"));
+    }
+
+    // FINAL REVIEW F6: one title, the first line cut to GitHub's 256 characters, for the create and the record alike, so
+    // it never reads as a rename on the next tick.
+    [Fact]
+    public void A_long_two_line_title_is_cut_to_its_first_line_and_256_characters()
+    {
+        var (made, ids) = Board(Shop);
+        var long300 = new string('x', 300);
+        var board = made.Rename(ids[0], long300 + "\nsecond line", Made).Value;
+        using var rig = new Rig(board);
+
+        rig.First();
+        rig.Next(3);
+
+        var created = Assert.Single(rig.GitHub.Of("create"));
+        var title = created["create octo-me/shop ".Length..];
+        Assert.Equal(256, title.Length);
+        Assert.DoesNotContain("second", title);
+        Assert.Equal(title, rig.Task(ids[0]).BriefingSync.Value.Title);
+        Assert.Empty(rig.GitHub.Of("edit"));
+    }
+
+    // FINAL REVIEW F8: states, renames, the opening, then body edits. With the budget nearly spent by edits that are due,
+    // the opening still goes first.
+    [Fact]
+    public void Under_a_full_budget_the_opening_goes_before_body_edits()
+    {
+        // 60 tasks with issues whose bodies changed long ago, plus one new task wanting an issue.
+        var (made, ids) = Board(Enumerable.Repeat(Shop, 61).ToArray());
+        var board = ids.Take(60).Select((id, i) => (id, i)).Aggregate(made, (b, x) =>
+        {
+            var withIssue = b.AddIssue(x.id, new IssueLink("octo-me", "shop", 100 + x.i), IssueSide.Briefing, Made).Value;
+            return withIssue.BriefingWritten(x.id, new BriefingSync("old", $"Task {x.i + 1}", false, Made.AddHours(-1))).Value;
+        });
+        using var rig = new Rig(board);
+
+        rig.First();
+
+        Assert.Equal(["create octo-me/shop Task 61"], rig.GitHub.Of("create"));
+        Assert.Equal(59, rig.GitHub.Of("edit").Count);
+        Assert.Equal("create octo-me/shop Task 61", rig.GitHub.Calls.First(c => c.StartsWith("create ") || c.StartsWith("edit ")));
+    }
+
+    // Final review, minors: the issue of a task finished on the board and in the record is closed and its body froze at
+    // the close, so a later change of the body writes nothing; a rename still goes out.
+    [Fact]
+    public void A_finished_tasks_body_is_not_edited_but_a_rename_is()
+    {
+        var (board, ids) = Board(Shop);
+        using var rig = new Rig(board);
+        rig.First();
+        Assert.True(rig.Tasks.MarkDone(ids[0]).IsSuccess);
+        rig.Next();
+        Assert.Single(rig.GitHub.Of("state"));
+
+        Assert.True(rig.Tasks.Describe(ids[0], "Written after it was done.").IsSuccess);
+        rig.Next(15);
+        Assert.Empty(rig.GitHub.Of("edit"));
+
+        Assert.True(rig.Tasks.Rename(ids[0], "Speed up the shop").IsSuccess);
+        rig.Next();
+        Assert.Equal(["edit octo-me/shop#1 Speed up the shop"], rig.GitHub.Of("edit"));
+    }
+
+    // Final review, minors: a companion's grants are writes too, charged against the hour's budget.
+    [Fact]
+    public void A_companions_grants_count_against_the_budget()
+    {
+        var hub = new Hub { CompanionAnswer = Result.Success(new CompanionGrants(TaskIssueWriter.HourlyWrites, [])) };
+        var (board, ids) = Board(Site);
+        using var rig = new Rig(board, RepoSwitch("octo-me/site", true), hub);
+
+        rig.First();
+
+        Assert.Single(rig.GitHub.Of("companion"));
+        Assert.Empty(rig.GitHub.Of("create"));
+        Assert.Empty(rig.Task(ids[0]).Issues);
     }
 }

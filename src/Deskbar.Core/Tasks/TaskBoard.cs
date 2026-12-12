@@ -326,11 +326,34 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     /// one counts the replies written after the question, and an own one (Author) has nothing older worth a wake.
     /// <paramref name="since"/> moves that start back for a side that is not Filed: the Claude inbox taking a thread again
     /// after its task closed passes the close, so the question that brought it back (written before this moment) is told.
+    /// For a Briefing issue a given <paramref name="since"/> means the opposite of new: an issue TaskIssueWriter ADOPTED
+    /// (found already open on GitHub, final review F4) may carry comments from before, so it starts unlooked-at from
+    /// <paramref name="since"/> as a picked-up issue does, and its old comments wake nobody.
     /// </summary>
     public Result<TaskBoard> AddIssue(Guid id, IssueLink link, IssueSide side, DateTimeOffset now, DateTimeOffset? since = null) =>
         Lookup(id).Map(task => task.Issues.Any(i => i.Link.Key == link.Key)
             ? this
-            : Replaced(task with { Issues = [.. task.Issues, new TaskIssue(link, side, side is IssueSide.Filed or IssueSide.Briefing ? 0 : null, false, side is IssueSide.Filed or IssueSide.Briefing ? null : since ?? now)], UpdatedAt = now }));
+            : Replaced(task with
+            {
+                Issues = [.. task.Issues, side is IssueSide.Filed || side is IssueSide.Briefing && since is null
+                    ? new TaskIssue(link, side, 0, false)
+                    : new TaskIssue(link, side, null, false, since ?? now)],
+                UpdatedAt = now,
+            }));
+
+    /// <summary>
+    /// One of the task's issues takes another side (final review F4): TaskIssueWriter found that a thread an older build
+    /// recorded as Filed is the task's own briefing (its trailing hidden marker names this task), so it becomes Briefing.
+    /// AddIssue cannot do it: it is a no-op for a key the task already lists. The entry keeps its LastComment, Since and
+    /// Closed, so the comment watch carries on where it was. A task without that issue fails; the side it has already
+    /// returns this same board. UpdatedAt is left alone: a change of bookkeeping, not of the task's own.
+    /// </summary>
+    public Result<TaskBoard> ResideIssue(Guid id, IssueLink link, IssueSide side) =>
+        Lookup(id).Bind(task => task.Issues.FirstOrDefault(i => i.Link.Key == link.Key) is not { } old
+            ? Result.Failure<TaskBoard>($"Task {TaskLink.Short(id)} has no issue {link.Key}")
+            : old.Side == side
+                ? Result.Success(this)
+                : Result.Success(Replaced(task with { Issues = task.Issues.Select(i => i.Link.Key == link.Key ? i with { Side = side } : i).ToArray() })));
 
     /// <summary>
     /// What the issue watch learned about one of the task's issues (TaskIssues.Step's issue): stored in place of the
@@ -341,7 +364,6 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
         Lookup(id).Map(task => task.Issues.FirstOrDefault(i => i.Link.Key == issue.Link.Key) is not { } old || old == issue
             ? this
             : Replaced(task with { Issues = task.Issues.Select(i => i.Link.Key == issue.Link.Key ? issue : i).ToArray() }));
-
 
     /// <summary>
     /// What TaskIssueWriter last wrote to the task's own GitHub issue (TaskItem.BriefingSync, spec
@@ -1629,15 +1651,13 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     /// the length). The same text again returns this same board. Only Brief changes, so the line keeps its place.
     /// </summary>
     public Result<TaskBoard> SetBrief(Guid id, string text, DateTimeOffset now) =>
-        Lookup(id).Bind(task => (text ?? "").Trim() is var brief
-            ? brief.Length == 0
-                ? Result.Failure<TaskBoard>("A brief cannot be empty")
-                : brief.Length > TaskBrief.MaxLength
-                    ? Result.Failure<TaskBoard>($"A brief is at most {TaskBrief.MaxLength:N0} characters; this one is {brief.Length:N0}")
-                    : task.Brief is { HasValue: true, Value.Text: var current } && current == brief
-                        ? Result.Success(this)
-                        : Result.Success(Replaced(task with { Brief = new TaskBrief(brief, now) }))
-            : Result.Failure<TaskBoard>("A brief cannot be empty"));
+        Lookup(id).Bind(task => (text ?? "").Trim() is var brief && brief.Length == 0
+            ? Result.Failure<TaskBoard>("A brief cannot be empty")
+            : brief.Length > TaskBrief.MaxLength
+                ? Result.Failure<TaskBoard>($"A brief is at most {TaskBrief.MaxLength:N0} characters; this one is {brief.Length:N0}")
+                : task.Brief is { HasValue: true, Value.Text: var current } && current == brief
+                    ? Result.Success(this)
+                    : Result.Success(Replaced(task with { Brief = new TaskBrief(brief, now) })));
 
     /// <summary>
     /// A comment by full id or by a unique prefix of at least four characters, as <see cref="Find"/> does for tasks:

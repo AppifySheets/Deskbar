@@ -363,7 +363,13 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
 
     // An issue on the task (Deskbar task 4c1efc97, TaskIssues): filed by its session or picked up; one it already lists
     // saves and pulses nothing.
-    public Result AddIssue(Guid id, IssueLink link, IssueSide side) => ApplyIfChanged(Board.AddIssue(id, link, side, now()));
+    // `since` is TaskBoard.AddIssue's: for a Briefing issue TaskIssueWriter adopted (final review F4) it starts the issue
+    // unlooked-at from that moment, so comments written before it wake nobody.
+    public Result AddIssue(Guid id, IssueLink link, IssueSide side, DateTimeOffset? since = null) => ApplyIfChanged(Board.AddIssue(id, link, side, now(), since));
+
+    // TaskIssueWriter (final review F4): a thread an older build recorded as Filed turned out to be the task's own
+    // briefing, so it becomes Briefing (TaskBoard.ResideIssue). The side it has already saves and pulses nothing.
+    public Result ResideIssue(Guid id, IssueLink link, IssueSide side) => ApplyIfChanged(Board.ResideIssue(id, link, side));
 
     /// <summary>
     /// The Claude inbox took a thread (ClaudeInbox, spec docs/superpowers/specs/2026-12-09-pr-comment-watch-design.md,
