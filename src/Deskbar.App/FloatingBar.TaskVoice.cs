@@ -30,7 +30,7 @@ public partial class FloatingBar
     // Built once by BuildTaskList, in the box's second column.
     Button TaskAddMicButton(TextBox box)
     {
-        // Screenshots taken while speaking (VoiceNote's SCREENSHOTS) wait under the box like pasted pictures.
+        // Screenshots taken while speaking (VoiceNote's SCREENSHOTS WHILE SPEAKING) wait under the box like pasted pictures.
         taskAddVoice = new VoiceNote(() =>
         {
             if (!taskTyping) BeginTyping();

@@ -3,123 +3,93 @@ using CSharpFunctionalExtensions;
 
 namespace Deskbar.Windows.Voice;
 
-/// <summary>
-/// One screen's picture: which screen (its index in Windows' monitor order), its pixels as top-down 32-bit BGRA rows at
-/// <paramref name="Width"/> by <paramref name="Height"/>, already scaled down to fit <see cref="ScreenGrab.LongEdge"/>,
-/// and a coarse fingerprint for telling whether the screen changed.
-/// </summary>
-public sealed record ScreenFrame(int Screen, int Width, int Height, byte[] Bgra, byte[] Fingerprint);
+/// <summary>A rectangle in physical screen pixels, as Windows reports monitors (left and top inclusive, right and bottom not).</summary>
+public sealed record PixelRect(int Left, int Top, int Right, int Bottom)
+{
+    public int Width => Right - Left;
+    public int Height => Bottom - Top;
+}
 
-// SCREENS WHILE A VOICE NOTE RECORDS (Deskbar task 7387962b; Petre on task a9fee2c1: "it should see my screens, maybe take
-// screenshots every second as i'm recording the voice note"). This file is the pixel half: one call grabs every screen,
-// scaled down as it is copied, and fingerprints it. The App's ScreenWatch decides which grabs are worth keeping.
+/// <summary>
+/// Every screen at once: the virtual desktop's rectangle, its pixels as top-down 32-bit BGRA rows at full resolution, and
+/// each monitor's rectangle in the same physical coordinates.
+/// </summary>
+public sealed record DesktopShot(PixelRect Bounds, byte[] Bgra, IReadOnlyList<PixelRect> Monitors);
+
+// A PICTURE OF ALL THE SCREENS WHILE A VOICE NOTE RECORDS (Deskbar task 7387962b; Petre: "i think it would be better if i
+// was offered to take a screenshot as i'm speaking, with the ability to select what i want to highlight", then "Outline
+// the area on the whole screen", "it's both screens"). This file is the pixel half: one call copies the whole virtual
+// desktop, every monitor in one picture. The App's ScreenSnip freezes it under an overlay, lets the user drag the area to
+// outline, and makes the picture.
 //
-// GDI, not Windows.Graphics.Capture: StretchBlt from the screen DC copies what is on the screen right now, every monitor,
-// with no capture session, no yellow border and no permission prompt, and it scales while it copies (HALFTONE, so text
-// stays legible), so a 4K screen never sits in memory at full size. The app is PerMonitorV2 (app.manifest), so the
-// monitor rectangles and the copy are both physical pixels. The cursor is not in the picture (BitBlt never draws it).
-// CAPTUREBLT includes layered windows (the bar, menus, tooltips), which is what the user saw.
+// GDI, not Windows.Graphics.Capture: a BitBlt from the screen DC copies what is on every monitor right now, with no
+// capture session, no yellow border and no permission prompt. The app is PerMonitorV2 (app.manifest), so the virtual
+// desktop, the monitors and the copy are all physical pixels and line up. The cursor is not in the picture (BitBlt never
+// draws it); CAPTUREBLT brings in layered windows (the bar, menus, tooltips), which is what the user sees.
 //
-// THE FINGERPRINT is the average luminance of a 32 by 18 grid of cells, one byte each. Two frames whose cells differ by
-// more than ChangedCell in at least ChangedCells cells show something new; fewer is a clock ticking, the recording's own
-// level meter or a blinking caret, which are not worth a picture.
+// NO WPF HERE (and none should be made with these bytes on a pool thread: ScreenSnip turns them into a bitmap on the UI
+// thread), because a WPF object made on a thread without a dispatcher leaks a window class atom (CLAUDE.md's "Not enough
+// memory resources" trap). Measured on Petre's PC on 2026-12-12: a locked session grabs one screen as pure black and the
+// other as the lock screen; two screens scaled took about 130 ms.
 public static class ScreenGrab
 {
-    /// <summary>
-    /// A screen is scaled down to fit this many pixels on its longer side: about what Claude reads an image at, so
-    /// nothing a session could see is lost, and a 2560 by 1440 screen becomes about 400 KB of pixels, not 14 MB.
-    /// </summary>
-    public const int LongEdge = 1568;
+    /// <summary>All the screens as they are now. Failure when there is nothing to copy (no desktop, a GDI failure).</summary>
+    public static Result<DesktopShot> Desktop() =>
+        Result.Try(() =>
+        {
+            var monitors = Monitors();
+            if (monitors.Count == 0) throw new InvalidOperationException("Windows reported no screen.");
+            var bounds = new PixelRect(monitors.Min(m => m.Left), monitors.Min(m => m.Top), monitors.Max(m => m.Right), monitors.Max(m => m.Bottom));
+            return new DesktopShot(bounds, Copy(bounds), monitors);
+        }, e => $"The screens could not be copied: {e.Message}");
 
-    /// <summary>The fingerprint grid.</summary>
-    public const int GridWidth = 32, GridHeight = 18;
-
-    /// <summary>A cell whose average luminance moved by more than this (of 255) changed.</summary>
-    public const int ChangedCell = 10;
-
-    /// <summary>At least this many changed cells (about 1% of the grid) make a frame show something new.</summary>
-    public const int ChangedCells = 6;
-
-    /// <summary>Every screen as it is now, in Windows' monitor order. Empty on any failure (a locked session has no screen to copy).</summary>
-    public static IReadOnlyList<ScreenFrame> All() =>
-        Result.Try(() => Monitors().Select((bounds, i) => Grab(i, bounds)).Where(f => f is not null).Select(f => f!).ToList())
-            .GetValueOrDefault([]);
-
-    /// <summary>Whether <paramref name="next"/> shows something <paramref name="last"/> did not (see the header).</summary>
-    public static bool Changed(byte[] last, byte[] next) =>
-        last.Length != next.Length || last.Zip(next).Count(p => Math.Abs(p.First - p.Second) > ChangedCell) >= ChangedCells;
-
-    static IReadOnlyList<RECT> Monitors()
+    static IReadOnlyList<PixelRect> Monitors()
     {
-        var found = new List<RECT>();
+        var found = new List<PixelRect>();
         EnumDisplayMonitors(0, 0, (monitor, _, _, _) =>
         {
             var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
-            if (GetMonitorInfoW(monitor, ref info)) found.Add(info.rcMonitor);
+            if (GetMonitorInfoW(monitor, ref info))
+                found.Add(new PixelRect(info.rcMonitor.Left, info.rcMonitor.Top, info.rcMonitor.Right, info.rcMonitor.Bottom));
             return true;
         }, 0);
         return found;
     }
 
-    // One monitor through a top-down 32-bit DIB section sized to the scaled picture. Every GDI object is released in the
-    // finally, in reverse order, whether the copy worked or not.
-    static ScreenFrame? Grab(int index, RECT bounds)
+    // The rectangle through a top-down 32-bit DIB section. Every GDI object is released in the finally, in reverse order,
+    // whether the copy worked or not.
+    static byte[] Copy(PixelRect bounds)
     {
-        var width = bounds.Right - bounds.Left;
-        var height = bounds.Bottom - bounds.Top;
-        if (width <= 0 || height <= 0) return null;
-        var scale = Math.Min(1.0, LongEdge / (double)Math.Max(width, height));
-        var w = Math.Max(1, (int)Math.Round(width * scale));
-        var h = Math.Max(1, (int)Math.Round(height * scale));
-
         var screen = GetDC(0);
         var memory = CreateCompatibleDC(screen);
         var header = new BITMAPINFOHEADER
         {
-            biSize = Marshal.SizeOf<BITMAPINFOHEADER>(), biWidth = w, biHeight = -h, biPlanes = 1, biBitCount = 32, biCompression = 0,
+            biSize = Marshal.SizeOf<BITMAPINFOHEADER>(), biWidth = bounds.Width, biHeight = -bounds.Height, biPlanes = 1, biBitCount = 32,
         };
         var bitmap = CreateDIBSection(memory, ref header, 0, out var bits, 0, 0);
-        var old = SelectObject(memory, bitmap);
+        var old = bitmap == 0 ? 0 : SelectObject(memory, bitmap);
         try
         {
-            SetStretchBltMode(memory, Halftone);
-            SetBrushOrgEx(memory, 0, 0, 0);
-            if (bitmap == 0 || !StretchBlt(memory, 0, 0, w, h, screen, bounds.Left, bounds.Top, width, height, SrcCopy | CaptureBlt)) return null;
+            if (bitmap == 0) throw new InvalidOperationException("no bitmap for the copy");
+            if (!BitBlt(memory, 0, 0, bounds.Width, bounds.Height, screen, bounds.Left, bounds.Top, SrcCopy | CaptureBlt))
+                throw new InvalidOperationException($"BitBlt failed ({Marshal.GetLastWin32Error()})");
             GdiFlush();
-            var pixels = new byte[w * h * 4];
+            var pixels = new byte[bounds.Width * bounds.Height * 4];
             Marshal.Copy(bits, pixels, 0, pixels.Length);
-            return new ScreenFrame(index, w, h, pixels, Fingerprint(pixels, w, h));
+            return pixels;
         }
         finally
         {
-            SelectObject(memory, old);
-            if (bitmap != 0) DeleteObject(bitmap);
+            if (bitmap != 0)
+            {
+                SelectObject(memory, old);
+                DeleteObject(bitmap);
+            }
             DeleteDC(memory);
             ReleaseDC(0, screen);
         }
     }
 
-    // The average luminance of each grid cell, sampling every second pixel each way (plenty for an average, a quarter of
-    // the work).
-    static byte[] Fingerprint(byte[] bgra, int width, int height)
-    {
-        var sums = new long[GridWidth * GridHeight];
-        var counts = new int[GridWidth * GridHeight];
-        for (var y = 0; y < height; y += 2)
-        {
-            var row = y * GridHeight / height * GridWidth;
-            for (var x = 0; x < width; x += 2)
-            {
-                var i = (y * width + x) * 4;
-                var cell = row + x * GridWidth / width;
-                sums[cell] += (bgra[i] * 29 + bgra[i + 1] * 150 + bgra[i + 2] * 77) >> 8;
-                counts[cell]++;
-            }
-        }
-        return sums.Select((sum, cell) => (byte)(counts[cell] == 0 ? 0 : sum / counts[cell])).ToArray();
-    }
-
-    const int Halftone = 4;
     const int SrcCopy = 0x00CC0020;
     const int CaptureBlt = 0x40000000;
 
@@ -156,8 +126,6 @@ public static class ScreenGrab
     [DllImport("gdi32.dll")] static extern nint CreateDIBSection(nint dc, ref BITMAPINFOHEADER header, uint usage, out nint bits, nint section, uint offset);
     [DllImport("gdi32.dll")] static extern nint SelectObject(nint dc, nint obj);
     [DllImport("gdi32.dll")] static extern bool DeleteObject(nint obj);
-    [DllImport("gdi32.dll")] static extern int SetStretchBltMode(nint dc, int mode);
-    [DllImport("gdi32.dll")] static extern bool SetBrushOrgEx(nint dc, int x, int y, nint previous);
-    [DllImport("gdi32.dll")] static extern bool StretchBlt(nint dest, int x, int y, int w, int h, nint src, int sx, int sy, int sw, int sh, int rop);
+    [DllImport("gdi32.dll", SetLastError = true)] static extern bool BitBlt(nint dest, int x, int y, int w, int h, nint src, int sx, int sy, int rop);
     [DllImport("gdi32.dll")] static extern bool GdiFlush();
 }

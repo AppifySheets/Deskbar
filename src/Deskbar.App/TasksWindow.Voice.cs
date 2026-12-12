@@ -77,8 +77,8 @@ public partial class TasksWindow
     // Once, from the constructor, after the add box's other wiring.
     void WireAddVoice()
     {
-        // Screenshots taken while speaking (VoiceNote's SCREENSHOTS) wait with the box's pasted pictures; so in the two
-        // boxes below.
+        // Screenshots taken while speaking (VoiceNote's SCREENSHOTS WHILE SPEAKING) wait with the box's pasted pictures; so
+        // in the two boxes below.
         addVoice = new VoiceNote(takePictures: taken =>
         {
             addImages.AddRange(taken);

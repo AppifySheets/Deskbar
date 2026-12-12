@@ -69,12 +69,13 @@ sealed record VoiceLook(Brush Ink, Brush DimInk, Brush Edge, double FontSize, do
 // ready. Pieces built for an old box stop listening at the next Bind. Words ready while no box is bound wait and go into
 // the next one.
 //
-// SCREENSHOTS (Deskbar task 7387962b, ScreenWatch's header). With Manage's "Take screenshots while I speak" on, a
-// ScreenWatch runs beside the recorder from the moment it opens to the moment it stops, and its pictures go to the box's
-// own waiting pictures (the box hands over how, as `takePictures`) at the moment the words land, the way a paste puts
-// them there. A note whose words could not be made still hands them over, as its recording waits too; a note thrown
-// away, too short, silent or with no words heard keeps none. A box that takes no pictures passes no `takePictures`, and
-// nothing is grabbed for it.
+// SCREENSHOTS WHILE SPEAKING (Deskbar task 7387962b, ScreenSnip's header). While listening, the camera in the listening
+// line or Ctrl+Shift+M opens ScreenSnip: the user marks an area and gets a picture of both screens with it outlined. The
+// pictures taken during a recording are held with it and go to the box's own waiting pictures (the box hands over how,
+// as `takePictures`) when the words land, the way a paste puts them there. A note whose words could not be made still
+// hands them over, as its recording waits too; a note thrown away, too short, silent or with no words heard keeps none.
+// An overlay still open when the recording stops or is thrown away is taken down without a picture, and Esc with one
+// open cancels the snip, not the recording. A box that passes no `takePictures` gets no camera.
 //
 // GENERATIONS. Reset (the box emptied by Esc or an add) and Discard bump a counter; every await checks it afterwards, so a
 // recording or transcription that finishes after the user moved on changes nothing.
@@ -94,6 +95,7 @@ sealed class VoiceNote
 
     readonly Action? beforeStart;
     readonly Action<IReadOnlyList<TaskImageFiles.Pending>>? takePictures;
+    readonly List<TaskImageFiles.Pending> shots = [];
     readonly Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
     readonly Subject<Unit> changed = new();
     readonly Subject<Unit> rebound = new();
@@ -118,8 +120,8 @@ sealed class VoiceNote
 
     /// <param name="beforeStart">Runs on a press that starts a note, before anything else: the bar opens its box for typing
     /// there (BeginTyping), so the words have an open box to land in and the keyboard goes back where it came from.</param>
-    /// <param name="takePictures">Puts screenshots among the box's waiting pictures (see SCREENSHOTS); null for a box
-    /// that takes no pictures.</param>
+    /// <param name="takePictures">Puts screenshots taken while speaking among the box's waiting pictures (see SCREENSHOTS
+    /// WHILE SPEAKING); null for a box that takes no pictures.</param>
     public VoiceNote(Action? beforeStart = null, Action<IReadOnlyList<TaskImageFiles.Pending>>? takePictures = null)
     {
         this.beforeStart = beforeStart;
@@ -194,6 +196,17 @@ sealed class VoiceNote
         }
         var enter = key is System.Windows.Input.Key.Enter or System.Windows.Input.Key.Return;
         var escape = key == System.Windows.Input.Key.Escape;
+        // A screenshot's overlay never takes the keyboard (ScreenSnip), so its Esc arrives here: it cancels the snip only.
+        if (escape && ScreenSnip.Open)
+        {
+            ScreenSnip.Cancel();
+            return true;
+        }
+        if (key == System.Windows.Input.Key.M && modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && phase is Phase.Listening)
+        {
+            Snap();
+            return true;
+        }
         switch (phase)
         {
             case Phase.Listening when enter:
@@ -234,6 +247,8 @@ sealed class VoiceNote
     public void Reset()
     {
         generation++;
+        if (ScreenSnip.Open) ScreenSnip.Cancel();
+        shots.Clear();
         recorder?.Discard();
         writing?.Cancel();
         VoiceNotes.Forget(pending);
@@ -304,6 +319,7 @@ sealed class VoiceNote
     {
         var at = generation;
         Show(Phase.Starting);
+        shots.Clear();
         var microphone = VoiceNotes.Microphone();
         var started = await Recorder.Start(microphone?.Id, microphone?.Name);
         if (at != generation)
@@ -328,15 +344,10 @@ sealed class VoiceNote
             .Subscribe(levels.OnNext);
         recorder = mine;
         levelFeed = feed;
-        // The screens are watched for exactly as long as the microphone is open (see SCREENSHOTS).
-        var watch = takePictures is not null && VoiceNotes.Screenshots() ? ScreenWatch.Start() : null;
         clock.Restart();
         Show(Phase.Listening);
         var captured = await mine.Finished;
         feed.Dispose();
-        // Finish thins the shots on the pool; their thumbnails are made back here on the UI thread (ScreenWatch's NO WPF
-        // OBJECT ON THE POOL).
-        var shots = watch is null ? [] : ScreenWatch.Pictures(await Task.Run(watch.Finish));
         if (ReferenceEquals(recorder, mine))
         {
             recorder = null;
@@ -351,11 +362,13 @@ sealed class VoiceNote
             Show(Phase.Idle);
             return;
         }
-        await Write(captured.Value, at, shots);
+        // The pictures taken during this recording go with it (a copy: the list is the next recording's from its start).
+        await Write(captured.Value, at, [.. shots]);
     }
 
     void Stop()
     {
+        if (ScreenSnip.Open) ScreenSnip.Cancel();
         recorder?.Stop();
         Show(Phase.Writing);
     }
@@ -364,14 +377,37 @@ sealed class VoiceNote
     void Discard()
     {
         generation++;
+        if (ScreenSnip.Open) ScreenSnip.Cancel();
+        shots.Clear();
         recorder?.Discard();
         writing?.Cancel();
         Show(Phase.Idle);
     }
 
+    // The camera, or Ctrl+Shift+M, while listening (SCREENSHOTS WHILE SPEAKING). An async void (a press's handler):
+    // everything is caught, so nothing reaches the dispatcher. A picture that arrives after this recording ended or was
+    // thrown away (the generation moved, or the phase is no longer Listening) is dropped.
+    async void Snap()
+    {
+        if (takePictures is null || phase is not Phase.Listening || ScreenSnip.Open) return;
+        var at = generation;
+        try
+        {
+            var taken = await ScreenSnip.Take();
+            if (taken.IsFailure) ClickTrace.Write($"voice: {taken.Error}");
+            if (at != generation || phase is not Phase.Listening || taken.IsFailure || taken.Value.HasNoValue) return;
+            shots.Add(taken.Value.Value);
+            Changed();
+        }
+        catch (Exception e)
+        {
+            ClickTrace.Write($"voice: the screenshot failed: {e}");
+        }
+    }
+
     // The recording is kept (Keep recordings on) and turned into words, both off the UI thread. It joins Pending only
     // with its words, or with the news that none could be made (A RECORDING WAITS ONLY WITH ITS WORDS).
-    async Task Write(Captured captured, int at, IReadOnlyList<TaskImageFiles.Pending> shots)
+    async Task Write(Captured captured, int at, IReadOnlyList<TaskImageFiles.Pending> pictures)
     {
         Show(Phase.Writing);
         if (captured.Duration < TimeSpan.FromSeconds(0.5))
@@ -424,7 +460,7 @@ sealed class VoiceNote
             : words.Value.Note is { HasValue: true } note ? (note.Value, false, false)
             : null;
         if (heard) Put(words.Value.Text);
-        if ((heard || words.IsFailure) && shots.Count > 0) takePictures?.Invoke(shots);
+        if ((heard || words.IsFailure) && pictures.Count > 0) takePictures?.Invoke(pictures);
         Show(Phase.Idle);
     }
 
@@ -620,7 +656,11 @@ sealed class VoiceNote
         ticking = new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Background, (_, _) =>
             time.Text = TaskAudio.ClockOf(clock.Elapsed), dispatcher);
         ticking.Start();
-        return Row(dot, time, meter, Words("Enter stops, Esc throws it away", look.DimInk, look));
+        // The camera (SCREENSHOTS WHILE SPEAKING), with the count of pictures taken so far, for a box that takes pictures.
+        if (takePictures is null) return Row(dot, time, meter, Words("Enter stops, Esc throws it away", look.DimInk, look));
+        var camera = Link(shots.Count == 0 ? "Screenshot" : $"Screenshot ({shots.Count})", look, Snap);
+        camera.ToolTip = "Mark an area on your screens: it is outlined on a picture of both screens that goes with the words (Ctrl+Shift+M)";
+        return Row(dot, time, meter, camera, Words("   Enter stops, Esc throws it away", look.DimInk, look));
     }
 
     static FrameworkElement Spinner(VoiceLook look)
