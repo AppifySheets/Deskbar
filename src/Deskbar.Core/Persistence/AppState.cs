@@ -1,4 +1,5 @@
 ﻿using Deskbar.Core.Domain;
+using Deskbar.Core.Tasks;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Deskbar.Core.Rules;
@@ -420,6 +421,12 @@ public sealed record AppState(
     // thread again and post a second claim; ClaudeInbox reads it back as a set every tick. Only ever grows: a lost thread is
     // another PC's for good, and each entry is a few dozen bytes.
     public IReadOnlyList<string> InboxLeftAlone { get; init; } = [];
+
+    // THE TASK-ISSUE SWITCHES (spec docs/superpowers/specs/2026-12-10-task-issue-design.md, "Which repository, and when the
+    // issue is opened"): per owner and per "owner/repo", lower case, whether Deskbar keeps a GitHub issue for the tasks
+    // working in that repository. `task-issues on|off|clear <owner|owner/repo>` sets them (WorkspaceManager.SetTaskIssueSwitch);
+    // TaskIssueRepos.IsOn reads them. None in every state.json that predates it, as the property is simply absent there.
+    public IssueRepoSwitches TaskIssueSwitches { get; init; } = IssueRepoSwitches.None;
 
     // The model Deskbar names when it starts a Claude Code session on a task (ClaudeStart.Arguments; design
     // docs/superpowers/specs/2026-11-25-session-model-pick-design.md), what `claude-model <name>` sets. Null in every

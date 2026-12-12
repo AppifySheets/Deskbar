@@ -1728,6 +1728,25 @@ public sealed partial class RemoteControl
 
     object DescribeIntake() => new { teamIntake = manager.State.TeamIntakeRepos };
 
+    // `task-issues [list] | on|off|clear <owner|owner/repo>` (task-issue design, AppState.TaskIssueSwitches): which owners and
+    // repositories get a GitHub issue per task. A top-level verb like `intake`. list, or no word, shows both maps; a key that
+    // is neither "owner" nor "owner/repo" is refused by name, and clear takes a switch away so the default applies again.
+    ControlReply TaskIssuesCommand(string[] words) => words switch
+    {
+        [] or ["list"] => Success(DescribeTaskIssues()),
+        ["on", var key] => Reply(manager.SetTaskIssueSwitch(key, true), DescribeTaskIssues),
+        ["off", var key] => Reply(manager.SetTaskIssueSwitch(key, false), DescribeTaskIssues),
+        ["clear", var key] => Reply(manager.SetTaskIssueSwitch(key, Maybe<bool>.None), DescribeTaskIssues),
+        _ => ControlReply.Fail(ControlUsage.LineFor("task-issues")),
+    };
+
+    // Plain lines of "on" or "off", one map per list, as the other describers show their settings.
+    object DescribeTaskIssues() => new
+    {
+        owners = manager.State.TaskIssueSwitches.Owners.OrderBy(p => p.Key).Select(p => $"{p.Key} {(p.Value ? "on" : "off")}").ToArray(),
+        repositories = manager.State.TaskIssueSwitches.Repos.OrderBy(p => p.Key).Select(p => $"{p.Key} {(p.Value ? "on" : "off")}").ToArray(),
+    };
+
     // `manager-keep on|off|status` (task 21fa2d8a): Manage's "Keep the manager running for the phone app" box
     // (AppState.KeepManagerRunning). status, or no word, says what is set and whether it is in effect (it follows
     // claude-tasks, as keep-warm follows claude-resume).
