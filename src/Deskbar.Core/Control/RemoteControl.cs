@@ -321,6 +321,8 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
         // The team intake the Claude inbox takes labelled, unassigned issues from (PR comment watch part 2,
         // RemoteControl.ClaudeHook.cs): Manage's "Team intake" box.
         ("intake", var intakeWords) => IntakeCommand(intakeWords),
+        // The per-owner and per-repository switches for a GitHub issue per task (task-issue design, TaskIssueRepos).
+        ("task-issues", var taskIssueWords) => TaskIssuesCommand(taskIssueWords),
         // The link to another PC (remote sessions design, RemoteControl.Remote.cs): status, the role, pairing, the folders.
         ("remote", var remoteWords) => RemoteCommand(remoteWords),
         // The usage watch's investigator (step 2 of docs/superpowers/specs/2026-11-29-usage-watch-design.md,

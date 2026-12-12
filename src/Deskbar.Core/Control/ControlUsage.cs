@@ -571,6 +571,10 @@ public static class ControlUsage
                 "Manage's \"Team intake\" box: the repositories whose open issues with the label claude and no assignee\n"
                 + "      this PC's Claude inbox takes, assigning each to your gh login, claiming it and starting a task on it.\n"
                 + "      list, or no word, shows them; add and remove change one (any case; a repository is kept once)"),
+            new("task-issues", "[list | on <owner|owner/repo> | off <owner|owner/repo> | clear <owner|owner/repo>]",
+                "which owners and repositories get a GitHub issue of their own for each task. A repository's switch beats its\n"
+                + "      owner's; with none, a private repository of your own is on and the rest off. clear removes a switch.\n"
+                + "      list, or no word, shows both"),
             new("remote", "[status]",
                 "the link to another PC (docs/superpowers/specs/2026-12-07-remote-sessions-design.md): both sides' state, the\n"
                 + "      endpoint, the peer and its Deskbar version, when it was last seen, and the line Manage shows, as JSON"),

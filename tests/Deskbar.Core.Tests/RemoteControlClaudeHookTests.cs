@@ -476,6 +476,37 @@ public class RemoteControlClaudeHookTests
         Assert.False(manager.State.QuestionSound);
     }
 
+    // The task-issue switches (task-issue design, TaskIssueRepos): `task-issues on|off|clear <owner|owner/repo>`, a state.json
+    // keeps them, one from before them reads None, and a key of another shape is refused.
+    [Fact]
+    public void Task_issues_on_and_clear_change_the_switches()
+    {
+        var manager = Started();
+        Assert.Same(Deskbar.Core.Tasks.IssueRepoSwitches.None, manager.State.TaskIssueSwitches);
+
+        Assert.Equal(ControlReply.Ok, Run(manager, "task-issues", "on", "Acme").ExitCode);
+        Assert.Equal(ControlReply.Ok, Run(manager, "task-issues", "off", "Acme/Site").ExitCode);
+        Assert.True(manager.State.TaskIssueSwitches.Owners["acme"]);
+        Assert.False(manager.State.TaskIssueSwitches.Repos["acme/site"]);
+
+        var list = Run(manager, "task-issues", "list").Output;
+        Assert.Contains("acme on", list);
+        Assert.Contains("acme/site off", list);
+
+        var roundTrip = System.Text.Json.JsonSerializer.Deserialize<Deskbar.Core.Persistence.AppState>(
+            System.Text.Json.JsonSerializer.Serialize(manager.State))!;
+        Assert.True(roundTrip.TaskIssueSwitches.Owners["acme"]);
+        Assert.False(roundTrip.TaskIssueSwitches.Repos["acme/site"]);
+        Assert.Equal(Deskbar.Core.Tasks.IssueRepoSwitches.None.Owners.Count,
+            System.Text.Json.JsonSerializer.Deserialize<Deskbar.Core.Persistence.AppState>("{}")!.TaskIssueSwitches.Owners.Count);
+
+        Assert.Equal(ControlReply.Ok, Run(manager, "task-issues", "clear", "acme").ExitCode);
+        Assert.Empty(manager.State.TaskIssueSwitches.Owners);
+        Assert.Equal(ControlReply.Failed, Run(manager, "task-issues", "on", "a/b/c").ExitCode);
+        Assert.Equal(ControlReply.Failed, Run(manager, "task-issues", "maybe", "acme").ExitCode);
+        Assert.Contains(ControlUsage.All, c => c.Verb == "task-issues");
+    }
+
     // The machine-busy hold (task c454d19a): on by default at the measured 80% CPU, 90% memory and 2 minutes; the pipe turns
     // it off and sets each number within its range, and a state.json from before it reads as the defaults.
     [Fact]
