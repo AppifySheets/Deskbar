@@ -225,6 +225,21 @@ public sealed partial class TasksBoard : IDisposable
     /// </summary>
     internal Func<TaskDetailWindow> NewTaskWindow { get; init; } = () => new TaskDetailWindow();
 
+    // THE NEW-TASK WINDOW ("+ New", "+ Add", Shift+N; AddTaskWindow), one at a time: a second open brings the open one
+    // forward. What a close left written in it (AddTaskDraft), kept for this run of the app only, and the size it had.
+    AddTaskWindow? addTaskWindow;
+    AddTaskDraft? addDraft;
+    Size? addTaskSize;
+
+    /// <summary>For the tests: the new-task window while it is open.</summary>
+    internal AddTaskWindow? AddTaskWindowShown => addTaskWindow;
+
+    /// <summary>
+    /// The panel's N: the keyboard to the bar's "Add to deskbar…" box (FloatingBar.TypeNewTask), set by the App. False, or
+    /// none, when the bar has no box on show; the panel then opens the new-task window.
+    /// </summary>
+    internal Func<bool>? TypeInBar { get; init; }
+
     /// <summary>
     /// Whether a folder exists (task 0b78269e, final review, item 4): SetRepeat keeps a repeat's folder only while it does.
     /// The disk's answer in the app; the tests hand their own, since their folders are made-up paths.
@@ -399,13 +414,10 @@ public sealed partial class TasksBoard : IDisposable
         Func<TaskItem, string, Result>? openSession = null, IObservable<System.Reactive.Unit>? sessionsChanged = null,
         Func<TaskItem, int>? workingOf = null, Func<TaskItem, Result>? stopClaudeAndClose = null, Func<bool>? knowsActivity = null,
         Func<TaskItem, bool>? opensSession = null,
-        Func<Maybe<Guid>, Maybe<Guid>, Task<IReadOnlyList<SkillChoice>>>? workspaceSkills = null,
         Func<TaskItem, Action<string>, ContextMenu?>? pickFolder = null, Func<Guid, Result>? runNow = null,
         Func<Guid, Task<IReadOnlyList<SkillChoice>>>? taskSkills = null,
         Func<Guid, Task<IReadOnlyList<SkillChoice>>>? taskMentions = null,
         Func<TaskSession, Maybe<string>>? transcriptOf = null, Action<Guid>? startClaudeInBackground = null,
-        Action<Guid>? startClaudeAndOpen = null,
-        Func<Result<WindowShot.Shot>>? shootWindow = null, Func<Maybe<Guid>, bool>? enterStartsClaude = null,
         Func<TaskItem, bool>? stopsClaude = null, Func<TaskItem, Result>? stopClaude = null,
         Func<TaskItem, string, Result>? compactSession = null, Func<TaskItem, string, Result>? clearSession = null,
         Func<TaskItem, bool>? startsAnyway = null, Func<TaskItem, Result>? startAnyway = null,
@@ -417,7 +429,8 @@ public sealed partial class TasksBoard : IDisposable
         Action<Guid>? startWhenRoom = null,
         Func<TaskItem, int>? endable = null, Func<TaskItem, Maybe<string>, Result<int>>? endSessions = null,
         Func<TaskItem, string, Maybe<SessionMode>, SessionModeView?>? sessionModeOf = null,
-        Func<TaskItem, string, SessionMode, Result>? switchMode = null)
+        Func<TaskItem, string, SessionMode, Result>? switchMode = null,
+        Func<Maybe<Guid>, bool>? claudeStartsOn = null)
     {
         this.sessionModeOf = sessionModeOf;
         this.switchMode = switchMode;
@@ -474,7 +487,7 @@ public sealed partial class TasksBoard : IDisposable
             MoveTo: (id, workspace) => MoveTo(id, workspace),
             Delete: id => Delete(id),
             Comment: (id, markdown) => Comment(id, markdown).IsSuccess,
-            AddNote: (title, workspace, quadrant, describe) => AddNote(title, workspace, quadrant, describe: describe).IsSuccess,
+            AddNote: (title, workspace, quadrant, describe) => AddNote(title, workspace, quadrant, describe: describe),
             SetFlag: (id, flag, on) => SetFlag(id, flag, on),
             Place: (id, quadrant, place) => Place(id, quadrant, place),
             // List or Matrix also leaves the Stats view. SetTasksMatrix pulses only when the setting changes, so the
@@ -509,27 +522,25 @@ public sealed partial class TasksBoard : IDisposable
             // "Start when there's room" (Deskbar task a535cefa): only beside a Start Claude on this, so never while Claude
             // cannot be started.
             StartWhenRoom = startClaude is null ? null : startWhenRoom,
-            // The add box's "/" list of Claude Code skills (task 3a872301, SkillCompletion): none, no list.
-            WorkspaceSkills = workspaceSkills,
             // A comment box's "/" list of Claude Code skills (task 29bdd158, SkillCompletion): none, no list.
             TaskSkills = taskSkills,
             TaskMentions = taskMentions,
-            // The add box's Start Claude button (task 3c40dec9): none, as StartClaude, while Claude cannot be started.
-            // Since task 7b17a573 it starts in the background (`startClaudeInBackground`, no terminal; nothing opens, task bb7c200c)
-            // when the App gives that; the tests give only `startClaude`.
+            // The new-task window's "Add and start Claude" (task 3c40dec9, once the panel's add box's): none, as
+            // StartClaude, while Claude cannot be started. Since task 7b17a573 it starts in the background
+            // (`startClaudeInBackground`, no terminal; nothing opens, task bb7c200c) when the App gives that; the tests give
+            // only `startClaude`.
             AddNoteAndStartClaude = (startClaudeInBackground ?? startClaude) is { } start
                 ? (title, workspace, quadrant, describe) => AddNoteAndStartClaude(start, title, workspace, quadrant, describe)
                 : null,
-            // The add box's open-in-window button (task 567c28f9): the same add and start, and the task's own window once
-            // the start has gone (`startClaudeAndOpen`, the App's ClaudeTaskActions.OfferInBackgroundAndOpen). None, no button.
-            AddNoteStartClaudeAndOpen = startClaudeAndOpen is { } startOpen
-                ? (title, workspace, quadrant, describe) => AddNoteAndStartClaude(startOpen, title, workspace, quadrant, describe)
-                : null,
-            // A plain Enter in the add box starts Claude where this says so (task 64c9eb8f); none, Enter only adds.
-            EnterStartsClaude = enterStartsClaude,
-            // The add box's camera (task 494d34ee, WindowShot): the picture of the window Petre was in before Deskbar. Only
-            // with a way to start Claude, since the camera adds and starts in one press. None, the camera is not shown.
-            ShootWindow = (startClaudeInBackground ?? startClaude) is null ? null : shootWindow,
+            // Whether Claude can start on a new task on a workspace (the App's ClaudeTaskActions.EnterStartsClaude, as the
+            // bar's add box asks it): where it says no, the new-task window only adds notes. None (the tests): it can
+            // wherever AddNoteAndStartClaude is.
+            ClaudeStartsOn = claudeStartsOn,
+            // "+ New", "+ Add" and Shift+N: the new-task window (OpenAddTask).
+            OpenNewTask = OpenAddTask,
+            // N: the keyboard to the bar's own add box, read when pressed, since the App sets TypeInBar after this
+            // constructor. False when the bar has no box on show, and the panel opens the new-task window instead.
+            TypeInBar = () => TypeInBar?.Invoke() ?? false,
             // The manager line's click (task 61e4d143): the Manager button's own click, read when it happens, since the
             // App sets OpenManager after this constructor. A refusal shows on the problem line like any other.
             OpenManager = () => Report(OpenManager?.Invoke() ?? Result.Failure("The manager is not available.")),
@@ -2126,34 +2137,71 @@ public sealed partial class TasksBoard : IDisposable
     }
 
     /// <summary>
-    /// One of Petre's notes, in the backlog, where the add box's chip says, with the flags its toggles say (Ruling 37):
-    /// it lands at the top of that quadrant. <paramref name="describe"/>, when the add box holds pasted pictures, writes them
+    /// One of Petre's notes, in the backlog, where the new-task window's chip says, with the flags its toggles say (Ruling
+    /// 37): it lands at the top of that quadrant. <paramref name="describe"/>, when the window holds a description or pictures, writes them
     /// under the new task's id and answers its description (TaskService.AddNote); a failure there adds nothing and shows
     /// on the problem line like any other refusal. <paramref name="added"/>, when given, is run with the new task's id
-    /// once it is shown: the add box's Start Claude button (task 3c40dec9, AddNoteAndStartClaude) hands the note to
-    /// Claude through it.
+    /// once it is shown: the window's "Add and start Claude" (task 3c40dec9, AddNoteAndStartClaude) hands the note to
+    /// Claude through it. Shown (picked, past the search, glowing) only while the panel is open: the new-task window
+    /// outlives a closed panel, and a panel nobody sees must not lose its search and selection to it (it opens fresh
+    /// anyway, OpenFresh).
     /// </summary>
     public Result AddNote(string title, Maybe<Guid> workspace, Quadrant quadrant = Quadrant.IV, Maybe<Guid> parent = default,
         Func<Guid, Result<string>>? describe = null, Action<Guid>? added = null, bool show = true) =>
         Report((describe is null
             ? tasks.AddNote(title, workspace, quadrant, parent)
             : tasks.AddNote(title, workspace, quadrant, parent, describe))
-            .Tap(task => { if (show) ShowAdded(task.Id); })
+            .Tap(task => { if (show && window.IsOpen) ShowAdded(task.Id); })
             .Tap(task => added?.Invoke(task.Id))
             .Bind(_ => Result.Success()));
 
+    /// <summary>
+    /// "+ New" (Inbox), "+ Add" (List) and Shift+N: the new-task window (AddTaskWindow). One at a time: one already open is
+    /// brought forward. A new one shows the draft the last one left, or else where a task would go now (the filtered
+    /// workspace, or the one in front: DefaultAddTarget) with the Matrix's active cell as its flags in the Matrix and
+    /// none elsewhere. A workspace picked by hand stays, in the open window and in the draft; one that was only the
+    /// default follows the workspace in front, at each open (task 701c71a8's rule for the bar's box). It opens on the desktop in front, and comes to it again when it was left on another, without ever
+    /// taking Petre to another desktop: BringTaskWindowForward with no workspace (App.BringTaskWindowHere) moves it here
+    /// and raises it, the path task windows take. None (the tests): it activates where it is.
+    /// </summary>
+    public void OpenAddTask()
+    {
+        if (shutDown) return;
+        if (addTaskWindow is { } open) open.FollowDefault(DefaultAddTarget());
+        if (addTaskWindow is not { } shown)
+        {
+            shown = new AddTaskWindow { StateDir = window.StateDir, Now = window.Now, OpenPendingImage = window.OpenPendingImage, Quiet = window.Quiet };
+            shown.Actions = actions;
+            // Read whenever the window needs them (its chip's menu, an add), so a workspace renamed or removed meanwhile
+            // shows as it is now.
+            shown.Places = () => WorkspaceChipMenu.Entries(manager.State, withNone: true, tasks: tasks.Board.Tasks);
+            shown.Start(DefaultAddTarget(), window.MatrixShown ? window.ActiveCell : Quadrant.IV, addDraft);
+            var opened = shown;
+            shown.Leaving = draft =>
+            {
+                if (addTaskWindow == opened) addTaskWindow = null;
+                addDraft = draft;
+                if (opened.RestoreBounds is { IsEmpty: false } bounds) addTaskSize = bounds.Size;
+            };
+            addTaskWindow = shown;
+            shown.Open(addTaskSize);
+        }
+        if (BringTaskWindowForward is { } bring) bring(shown.EnsureHandle(), Maybe<Guid>.None);
+        else shown.ActivateHere();
+    }
+
     // ADD AND START CLAUDE (task 3c40dec9; Petre: "when adding a task, have a button to start immediately with claude").
-    // The add box's Start Claude button and Enter (Ctrl+Enter until task 64c9eb8f): the note is added as a plain add adds it, then handed to
-    // "Start Claude on this" (`startClaude`, the App's ClaudeTaskActions.Offer), so the one folder starts at once and
-    // several open the pick list, with every refusal that item has. Queued on the panel's thread rather than run inside
-    // the key press or click, so the add box has closed (TasksWindow.HideAdd) before Offer asks a question or opens its
-    // pick list. Whether the add worked, as AddNote answers it: a refused note starts nothing.
-    bool AddNoteAndStartClaude(Action<Guid> startClaude, string title, Maybe<Guid> workspace, Quadrant quadrant,
+    // The new-task window's "Add and start Claude" (the panel's add box's button and Enter until that box went): the note
+    // is added as a plain add adds it, then handed to "Start Claude on this" (`startClaude`, the App's
+    // ClaudeTaskActions.Offer), so the one folder starts at once and several open the pick list, with every refusal that
+    // item has. Queued on the panel's thread rather than run inside the click, so the window has closed before Offer asks
+    // a question or opens its pick list. The add's result, as AddNote answers it: a refused note starts nothing.
+    Result AddNoteAndStartClaude(Action<Guid> startClaude, string title, Maybe<Guid> workspace, Quadrant quadrant,
         Func<Guid, Result<string>>? describe) =>
         // Not selected or scrolled to (show: false, task 7b17a573; Petre: "don't even take me away from my current
         // thread"): the panel stays on the thread he has open, and the bar's "running · pending" chip lists the start (task bb7c200c).
         AddNote(title, workspace, quadrant, describe: describe, show: false,
-            added: id => window.Dispatcher.BeginInvoke(() => startClaude(id), System.Windows.Threading.DispatcherPriority.Input)).IsSuccess;
+            added: id => window.Dispatcher.BeginInvoke(() => startClaude(id), System.Windows.Threading.DispatcherPriority.Input));
 
     /// <summary>
     /// A subtask typed into the box in a thread, where "Add subtask" was (task 0eb943d8, Petre: "make it right there, at
@@ -2259,6 +2307,8 @@ public sealed partial class TasksBoard : IDisposable
         pendingCloses.Clear();
         // An arrival's retry still waiting (TasksBoard.Arrival.cs) ends with the board too.
         EndArrivals();
+        // The new-task window goes with the board.
+        addTaskWindow?.Close();
     }
 
     /// <summary>
@@ -2317,7 +2367,7 @@ public sealed partial class TasksBoard : IDisposable
         // same reason. `claudeBoard` is the board before it.
         var board = WaitingForMergeOnly.Narrow(claudeBoard, waitingForMerge, MarkWaitsForMerge, keep: selection.Current);
         // The workspace filter as it applies now: "Current workspace" becomes the workspace in front (task ed1a01fc, see
-        // TaskWorkspaceFilter.Current), so the groups, the Matrix, every chip's count and the add box all follow a
+        // TaskWorkspaceFilter.Current), so the groups, the Matrix, every chip's count and where a new task goes all follow a
         // desktop switch, which redraws through ShownStateKey (it holds CurrentWorkspaceId).
         var shown = Resolve(where);
         // Each part of the Claude switch says how many it would show under every other filter (task 10b49554).
@@ -2409,11 +2459,11 @@ public sealed partial class TasksBoard : IDisposable
             .Select(x => new TaskFilterChip(x.Filter, $"{FilterName(x.Filter)} {x.Count}", x.Filter == filter,
                 x.Filter == TaskFilter.WaitingOnYou && x.Count > 0))
             .ToArray();
-        // Every workspace menu of the window (move, the workspace filter, the add box's chip) is the task list's one
+        // Every workspace menu of the window (move, the workspace filter, the new-task window's chip) is the task list's one
         // workspace menu: chips in their colours, in the bar's order, grouped as on the bar, none first, under the Recent
         // row of the workspaces the newest tasks went to (task 46eddcb0), which is why it is handed the whole board.
         var places = WorkspaceChipMenu.Entries(manager.State, withNone: true, tasks: tasks.Board.Tasks);
-        var addTarget = shown.Any ? PlaceOf(manager.CurrentWorkspaceId) : PlaceOf(shown.Workspace);
+        var addTarget = AddTargetOf(shown);
         // The Matrix's four cells (Ruling 28), drawn instead of the groups while the switch says so (AppState.TasksMatrix).
         // Not split by Busy (task 10b49554 review): a compact Matrix line shows no sessions, so a line moving between
         // working and idle would jump inside its cell with nothing on screen to say why.
@@ -2915,6 +2965,14 @@ public sealed partial class TasksBoard : IDisposable
         : day.Year == today.Year ? day.ToString("d MMM")
         : day.ToString("d MMM yyyy");
 
+    // Where a new task goes unless Petre picks another: the workspace the filter names, or with none the one in front.
+    TaskPlaceChoice AddTargetOf(TaskWorkspaceFilter shown) =>
+        shown.Any ? PlaceOf(manager.CurrentWorkspaceId) : PlaceOf(shown.Workspace);
+
+    // The same, now: read at the new-task window's open, not from the last drawn view, which a desktop switch while the
+    // panel was closed (or not redrawn) leaves behind.
+    TaskPlaceChoice DefaultAddTarget() => AddTargetOf(Resolve(where));
+
     // A workspace as a chip: its name and lane colour, or "none". A workspace that no longer exists reads as none, the
     // way TaskService.Prune will soon make it.
     TaskPlaceChoice PlaceOf(Maybe<Guid> workspace) =>
@@ -2947,7 +3005,7 @@ public sealed partial class TasksBoard : IDisposable
 
     static string EmptyText(TaskFilter shown) => shown switch
     {
-        TaskFilter.Open => "Nothing open. \"+ Add\" writes a note.",
+        TaskFilter.Open => "Nothing open. \"+ Add\" writes a new task.",
         TaskFilter.WaitingOnYou => "Nothing is waiting on you.",
         TaskFilter.Done => "Nothing done and waiting to be closed.",
         TaskFilter.InProgress => "Nothing in progress.",
@@ -2961,7 +3019,7 @@ public sealed partial class TasksBoard : IDisposable
     // task, not at the top of the bar"):
     //   - on one task (`task`, a task that still exists): on that task's line in the panel, under its title, and on that
     //     task's window's problem line. Other task windows show nothing, since the refusal is not theirs.
-    //   - on no task (the add box's note, the manager, the Matrix switch), or on a task whose line the panel is not
+    //   - on no task (the new-task window's note, which its window says too; the manager; the Matrix switch), or on a task whose line the panel is not
     //     showing (filtered out, folded under its parent, the Stats view): on the panel's problem line at the top, as
     //     every refusal did before, so it is never shown nowhere. Task windows show it too in that case, as before.
     // A refusal on the line redraws the panel when it comes or goes, since a refusal changes nothing on the board and so
@@ -3596,9 +3654,9 @@ internal sealed partial record TasksWindowActions(
     Action<Guid, Maybe<Guid>> MoveTo,
     Action<Guid> Delete,
     Func<Guid, string, bool> Comment,
-    // The add box's note: title, workspace, flags, and the writer of its description when pictures were pasted (none
-    // for a plain note); whether it worked.
-    Func<string, Maybe<Guid>, Quadrant, Func<Guid, Result<string>>?, bool> AddNote,
+    // The new-task window's note: title, workspace, flags, and the writer of its description when it has one (none for a
+    // plain note); the add's result, so the window can say why a refusal was one.
+    Func<string, Maybe<Guid>, Quadrant, Func<Guid, Result<string>>?, Result> AddNote,
     Action<Guid, TaskFlag, bool> SetFlag,
     Action<Guid, Quadrant, TaskPlace> Place,
     Action<bool> ShowMatrix,
@@ -3635,12 +3693,6 @@ internal sealed partial record TasksWindowActions(
     public Action<Guid>? StartWhenRoom { get; init; }
 
     /// <summary>
-    /// The add box's "/" list (task 3a872301, SkillCompletion): the Claude Code skills of the folders a task on a
-    /// workspace (under a parent) would start in. None, typing "/" lists nothing.
-    /// </summary>
-    public Func<Maybe<Guid>, Maybe<Guid>, Task<IReadOnlyList<SkillChoice>>>? WorkspaceSkills { get; init; }
-
-    /// <summary>
     /// A comment box's "/" list (task 29bdd158, SkillCompletion), in the panel's threads and a task's own window: the
     /// Claude Code skills of the folder the task's comments reach (its latest session's). None, typing "/" lists nothing.
     /// </summary>
@@ -3653,31 +3705,26 @@ internal sealed partial record TasksWindowActions(
     public Func<Guid, Task<IReadOnlyList<SkillChoice>>>? TaskMentions { get; init; }
 
     /// <summary>
-    /// The add box's Start Claude button and Enter (task 3c40dec9; Enter since task 64c9eb8f, Ctrl+Enter before):
-    /// AddNote's note, then "Start Claude on this" on it; whether the add worked. None, the button is not shown and Enter
-    /// only adds, as Ctrl+Enter does.
+    /// The new-task window's "Add and start Claude" (task 3c40dec9): AddNote's task, then "Start Claude on this" on it in
+    /// the background; the add's result, a refusal with its reason. None, the button is not shown.
     /// </summary>
-    public Func<string, Maybe<Guid>, Quadrant, Func<Guid, Result<string>>?, bool>? AddNoteAndStartClaude { get; init; }
+    public Func<string, Maybe<Guid>, Quadrant, Func<Guid, Result<string>>?, Result>? AddNoteAndStartClaude { get; init; }
 
     /// <summary>
-    /// The add box's open-in-window button (Deskbar task 567c28f9): <see cref="AddNoteAndStartClaude"/>, and once the
-    /// start has gone off, the task's own window opened in front. None, the button is not shown.
+    /// Whether Claude can start on a new task on this workspace (task 64c9eb8f's rule, ClaudeTaskActions.EnterStartsClaude:
+    /// sessions on, Claude Code installed, a folder to start in). Where it says no, the new-task window shows no "Add and
+    /// start Claude" and Shift+Enter adds a note. None: wherever AddNoteAndStartClaude is given.
     /// </summary>
-    public Func<string, Maybe<Guid>, Quadrant, Func<Guid, Result<string>>?, bool>? AddNoteStartClaudeAndOpen { get; init; }
+    public Func<Maybe<Guid>, bool>? ClaudeStartsOn { get; init; }
+
+    /// <summary>"+ New", "+ Add" and Shift+N: the new-task window (TasksBoard.OpenAddTask). None, they do nothing.</summary>
+    public Action? OpenNewTask { get; init; }
 
     /// <summary>
-    /// Whether a plain Enter in the add box starts Claude on a note for this workspace (task 64c9eb8f; Petre: "switch
-    /// enter vs ctrl+enter"): the App's ClaudeTaskActions.EnterStartsClaude, Claude sessions on and a folder for the task
-    /// to start in. Where it says no, Enter only adds, as Ctrl+Enter does. None, Enter only adds.
+    /// N in the panel: the keyboard to the bar's "Add to deskbar…" box, as a click in it gives it; false when the bar has
+    /// no such box on show (its Tasks item hidden), and the panel opens the new-task window instead.
     /// </summary>
-    public Func<Maybe<Guid>, bool>? EnterStartsClaude { get; init; }
-
-    /// <summary>
-    /// The add box's camera (task 494d34ee): the picture of the window Petre was in before he clicked Deskbar, and the
-    /// line naming it, or why there is none. The note then goes through <see cref="AddNoteAndStartClaude"/>. None, the
-    /// camera is not shown.
-    /// </summary>
-    public Func<Result<WindowShot.Shot>>? ShootWindow { get; init; }
+    public Func<bool>? TypeInBar { get; init; }
 
     /// <summary>The manager line's click (task 61e4d143): opens the manager session.</summary>
     public Action? OpenManager { get; init; }

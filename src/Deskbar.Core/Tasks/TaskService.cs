@@ -134,7 +134,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     }
 
     /// <summary>
-    /// A note made with its description: the tasks panel's add box with pictures pasted into it. <paramref name="describe"/>
+    /// A note made with its description: the new-task window, or an add box with pictures pasted into it. <paramref name="describe"/>
     /// gets the new task's id, because the pictures are filed under it (task-images\&lt;task id&gt;\), and answers the
     /// description, or why the pictures could not be written. The note and its description are ONE save and one pulse, so
     /// nothing (the panel, the bar, a session's `task list`) ever sees the task without its pictures. A failed

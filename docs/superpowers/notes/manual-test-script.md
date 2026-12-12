@@ -222,8 +222,8 @@ The task list at the bottom of the bar (spec `docs/superpowers/specs/2026-11-22-
     workspace): the keyboard edge jumps to it; Enter files the note there. Type "probe 3", Enter, then Esc: the
     menu closes, nothing is added, "probe 3" is still in the box with the caret in it. Hold Enter down for a
     second on "probe 4": only the menu opens, nothing is picked by the repeats. Ctrl+Enter on "probe 5": the
-    menu opens, Enter picks, and the note is only added, with no Claude. In the tasks panel's + Add box, Enter, Enter and Esc do
-    the same.
+    menu opens, Enter picks, and the note is only added, with no Claude. (The tasks panel has no add box any more: its
+    + Add opens the new-task window, NW1 to NW14.)
 46b. The arrows cross groups (task f94524ce). Open any workspace menu (a line's workspace chip will do) with the
     keyboard on a workspace inside a group, say iam.ge. Up: the white edge goes to the line above, into the group
     above, past its caption, and on up to the top block with more presses. Down from the top block's last line:
@@ -336,8 +336,8 @@ written for the floating window and now describe the panel; 64a to 64n cover wha
 61a. Click a line to open its thread, then close the task with its tick: the thread folds at once and the struck line
     stands alone with Undo. Undo: the task comes back with its thread open again. Close a task whose thread is folded
     and Undo it: the thread stays folded.
-62. Click a note's line on a workspace: you go there and the panel stays open. "+ Add": a box
-    opens, "<workspace> ▾" says where; Enter adds the note there, Esc closes the box.
+62. Click a note's line on a workspace: you go there and the panel stays open. "+ Add": the "New task" window
+    opens, its chip "<workspace> ▾" says where; type a title, press "Add as a note": the note is added there and the window closes.
 63. With flagged tasks, the panel's List shows Waiting on you, then the quadrants captioned "I Urgent and
     important" to "IV Not urgent, not important". The toggles and the drag work as on the bar, and the bar
     follows every change. Pick the "In progress" chip: the quadrants stay, with only tasks in progress.
@@ -790,7 +790,7 @@ S3. **Add subtask…** on the subtask's own line adds a sibling: the note now sa
 S4. In the tasks panel at full width (692 DIP or more) the subtask reads "↳ <parent, cut> › <title>"; drag the panel
     narrower: the slim line reads "↳ <title>". In the Matrix too it is "↳" alone. Rename the parent in the panel: its
     subtasks' lines follow. The panel's "..." menu has **Add subtask…**: it opens the task's thread with a box where
-    **Add subtask** was (S11a), not the add box at the top.
+    **Add subtask** was (S11a).
 S5. Close one subtask: the parent's count drops by one. Delete the parent: the subtasks stay, as plain lines.
 S6. `$ts task parent <note> <another note>` is refused when the note has subtasks ("has subtasks of its own"), and
     `$ts task parent <x> <a subtask>` is refused ("Subtasks go one level deep"). `$ts task add "Child" --parent <id>`
@@ -818,7 +818,7 @@ S11. Open the parent in the tasks panel: with Subtasks ticked its thread lists n
     Undo in the tick's place; Undo brings it back; after the undo window its entry says Closed and has no tick. A closed subtask in the thread opens the same way, without
     the filter changing.
 S11a. Adding a subtask in place (task 0eb943d8). Open a note's thread and press **Add subtask**: a box takes its place,
-    in the thread, with the keyboard; the add box at the top stays shut. Type a title, Shift+Enter, a second line, Enter:
+    in the thread, with the keyboard. Type a title, Shift+Enter, a second line, Enter:
     the note's thread closes and the new subtask, right under the note, is picked, glows and has its thread open; its
     description is the second line. Untick Subtasks and add another from the note's thread: the note's thread stays
     open and the new subtask opens inside it, under its entry, nothing picked. Again, then Esc: the box goes and **Add subtask** is back, the thread still open;
@@ -1179,7 +1179,7 @@ TI1. Win+Shift+S a region, open a task's comments in the tasks panel, click the 
 TI2. Copy two PNG files in Explorer and Ctrl+V in the box, or drop them on it: two thumbnails wait.
      Click one x: one is left. Enter with no text: a comment of the picture alone.
 TI3. Copy plain text and Ctrl+V in the box: the text is pasted as before, no thumbnail.
-TI3a. Paste a picture into a comment box, the add box, the bar's box and the description editor, and click its
+TI3a. Paste a picture into a comment box, the new-task window, the bar's box and the description editor, and click its
      waiting thumbnail each time: the picture opens large in the lightbox. Close it (click or Esc): the box,
      its text and its pictures are as they were, and the editor is still open. A click on an x only removes.
 TI4. Paste a picture, then let a session change its status line before posting: the picture is still
@@ -1200,12 +1200,13 @@ TI9. Delete the task (Delete for good): its task-images folder is gone. Close an
 TI10. In a Claude session on the task, `deskbar.cmd task list`: the comment's `markdown` carries the
      picture's full path, and the session can Read it without a permission prompt;
      ~/.claude/settings.json has one `Read(//c/.../Deskbar/task-images/**)` rule under permissions.allow.
-TI11. In the tasks panel, + Add, then Win+Shift+S a region and Ctrl+V in the add box: a thumbnail with an
-     x waits under the box. Type a title, Enter: the new task has that title, its open line shows the
+TI11. In the tasks panel, + Add, then Win+Shift+S a region and Ctrl+V in the new-task window: a thumbnail with an
+     x waits under the description. Type a title, Add as a note: the new task has that title, its open line shows the
      picture under the description, and task-images\<new task id>\ holds one PNG.
-TI12. + Add, Ctrl+V a picture, Enter with nothing typed: a task called "Picture" whose closed line says
+TI12. + Add, Ctrl+V a picture, Add as a note with no title: a task called "Picture" whose closed line says
      "image". Paste two first: "Pictures".
-TI13. + Add, Ctrl+V a picture, Esc, then + Add again: the box is empty and no file was written.
+TI13. + Add, Ctrl+V a picture, Discard, then + Add again: the window is empty and no file was written. (Esc instead
+     keeps the picture for the next + Add: NW5.)
      "Add subtask…" on a line, Ctrl+V into the box in its thread, Enter: the subtask carries the picture.
 TI14. The bar's own box ("Add to Deskbar…"): click it, Win+Shift+S a region, Ctrl+V. A small thumbnail
      with an x waits between the box and the "on" chip; on a docked bar the task lines below make room.
@@ -1217,8 +1218,8 @@ ML1. The bar's box: type a title, Shift+Enter, two more lines. The box grows a l
      docked bar's task lines make room. Enter: the task has the first line as its title and the other
      two as its description. Paste ten lines: the box stops at six and scrolls inside.
 ML2. A long title with no line break wraps in the bar's box instead of scrolling sideways out of sight.
-ML3. The tasks panel, + Add: Shift+Enter starts a new line, the box grows, Enter adds title and
-     description the same way. With a picture pasted too, the description holds the text, then the picture.
+ML3. The tasks panel, + Add: the window has a title box and a description box of its own. With a picture pasted
+     too, the description holds the text, then the picture.
 
 ## Comments wake their session
 
@@ -1290,7 +1291,7 @@ NH1. Select some task on the bar. Type a note in the bar's box and press Enter: 
 NH2. Same on a floating bar with several flagged tasks, so the note (top of quadrant IV) lands below the three
      lines on show: the list scrolls to it (the bar's task scrolling, task ea017420), glowing.
 NH3. With the tasks panel open, add from the bar: the panel shows the new task selected too.
-NH4. In the panel, type "rent" in the search, then + Add, type "Call the bank", Enter: the search clears, the panel
+NH4. In the panel, type "rent" in the search, then + Add, type "Call the bank", press "Add as a note": the search clears, the panel
      scrolls to the new line, which glows and stays selected; the bar shows it selected too.
 NH5. Turn off Windows' "Animation effects" (Settings, Accessibility, Visual effects) and add a note: the line holds
      the glow's blue, still, for about two seconds, then turns to the selected look in one step.
@@ -1804,9 +1805,10 @@ AS2. (Task 64c9eb8f.) Type another note and press Enter, Enter instead: the same
      Ctrl+Enter, Enter only adds (and selects the new note), and the chip does not count it. On a workspace with no
      folder (no repo, no VS Code window), Enter, Enter only adds too and no folder list opens; the play button there
      still opens it.
-AS3. The tasks panel, + Add: the same play button sits after the toggles, before the workspace chip, and Enter
-     does the same (Ctrl+Enter only adds). The box closes once the note is added, the panel stays on the task and
-     thread you had open, and no task window opens.
+AS3. The tasks panel, + Add: the new-task window's "Add and start Claude" (the blue button, or Shift+Enter) does the same
+     ("Add as a note" only adds). The window closes once the note is added, the panel stays on the task and thread you had open, and no
+     task window opens. On a workspace with no folder the window shows no "Add and start Claude", and Shift+Enter only
+     adds, as Enter, Enter does on the bar (AS2).
 AS3a. (Task bb7c200c.) Click the chip: a list drops from it, "Pending" first, then "Running", the newest at the top of
      each, every task with its state after the title (starting, waiting for a slot, usage limit, working, idle). The
      task you last started from an add box is highlighted. Tasks assigned to Claude are in it, though the bar has no
@@ -1834,12 +1836,12 @@ AS5b. Type `/` again: the list now opens at once. Esc closes it and keeps the bo
      /summary), plugins' (superpowers:...) and Claude Code's own (/simplify) are not in the list.
 AS5c. On a workspace whose tasks know two repos, a repo's own skill shows that repo's name beside it, and starting a
      task titled with it starts in that repo without the folder list.
-AS5d. The tasks panel, + Add: the same list under its box.
+AS5d. (Gone: the tasks panel's new-task window has no "/" list. The bar's box keeps it.)
 AS5e. (Task 29bdd158.) Open the thread of a Claude task whose session works in this repo and type `/` in its comment
      box: the same list opens under the box with this repo's own skills (`/refresh-pr`). Type `ref`, Tab: the box reads
      `/refresh-pr ` with the caret after the space. Enter while the list is open picks, not posts; type `245` and press
      Enter: the comment posts, and the session runs /refresh-pr with 245 (its next turn shows the Skill tool call).
-     Esc with the list open closes only the list, even with the + Add box shown. A comment "/etc/hosts is wrong" goes
+     Esc with the list open closes only the list. A comment "/etc/hosts is wrong" goes
      as plain words. The task's own window (Open in window): `/` in its comment box shows the same list, Ctrl+Enter
      takes the pick and posts.
 AS5. The button on an empty box adds nothing and starts nothing. With Claude sessions off in Manage the note is
@@ -1858,8 +1860,7 @@ AW2. Type "Why is this red" in the box, then press the camera: the task is calle
 AW3. A Notepad window (it has a classic frame): the picture has no black edge at its sides or bottom.
 AW4. Switch to an empty desktop, click the desktop, press the camera: a message says there is no window on this desktop
      to take a picture of, and nothing is added. The keyboard is left as it was.
-AW5. The tasks panel, + Add: the camera sits after the toggles, before the play button. Click your browser, then the
-     panel's camera: the same task. With no window, the panel's problem line says so.
+AW5. (Gone: the tasks panel's new-task window has no camera. The bar's camera stays.)
 AW6. The bar in the Inbox look (panel on the Inbox): the camera sits after the toggles, drawn like an "off" toggle.
 
 ## Reevaluate
@@ -2203,7 +2204,7 @@ The list holds still while you are in a thread ([Deskbar task 106bc422](https://
 
 LH1. Open A's comments and keep moving the pointer over the panel. From a terminal run `deskbar.cmd task close <B>`: B's line stays where it was, drawn closed, and A does not move. Close A's comments: B leaves.
 LH2. Reopen B (`deskbar.cmd task reopen <B>`), start Claude on it and tell its session to ask you something with `task ask`. While it works, open A's comments and keep touching the panel: when the question comes, B keeps its place with the question under its title. Leave the panel alone for one to two minutes: B moves to Waiting on you.
-LH3. Open A's comments, touch the panel, then `deskbar.cmd task add -` a note: it does not show yet. Type a note in the panel's **+ Add** box and press Enter: both notes show.
+LH3. Open A's comments, touch the panel, then `deskbar.cmd task add -` a note: it does not show yet. Write a note in the panel's **+ Add** window and press its "Add as a note" button: both notes show.
 LH4. With no comments open, run `deskbar.cmd task close <A>`: A's line leaves at once, as before.
 LH5. Ticked lines stay while you go through the list ([Deskbar task af38579b](https://deskbar.app/task#af38579b-82b3-487a-9538-8befdce2df0b)). Three throwaway notes, no comments open. Close the first with its close button, wait ten seconds while moving the pointer over the panel, then close the second: the first is still there, struck through with Undo, and nothing has moved up. Press Undo on the first: it comes back. Leave the panel alone for one to two minutes: the second leaves and the list closes up once. Close the third, keep the pointer moving over the panel for ten seconds, then hide the panel: on the next open the third is gone.
 
@@ -2517,7 +2518,7 @@ RA1. With usage past the line, Start Claude on this on a task with no session: a
 RA2. A comment on a task with a session, past the line: the same box, "Send it anyway?". No: the comment is not posted and the words are still in the box. Yes: it posts and wakes the session. A comment on a task no Claude works on posts without a box.
 RA3. Reevaluate (panel and bar menus), Wake now on a recurring task, and a session line's Clear each ask first; No leaves things as they were (Clear stops nothing).
 RA4. Under the line none of these ask. Start anyway and Open Claude never ask.
-RA4a. ([Deskbar task b120db86](https://deskbar.app/task#b120db86-c434-4cf0-8db3-1aeb8f5c6041).) Past the line, type a note in the bar's add box and press Enter (or the play button): the box ends "Start anyway? No adds the task without starting Claude." No: the task is on the board with no session, and the tasks panel comes forward on it (task bb7c200c; until then its own window opened); nothing starts now. Since [Deskbar task 6ea4e6fb](https://deskbar.app/task#6ea4e6fb-8ef4-4602-bdae-9dc1a0cbd4bb) the box ends "Start anyway? No adds the task and starts Claude on it once the usage allows." and on No the task's line says "Waits to start: usage reserve until the HH:mm reset", it is listed under Usage limit on the Claude tab with the ceiling mark, and the Claude card's red count includes it. Once the window resets (or usage falls out of the reserve) it starts by itself in the background, with no terminal. Start anyway on its menu starts it at once. The same from the panel's add box. Start Claude on this from a line's menu still says "No starts nothing" and opens nothing on No.
+RA4a. ([Deskbar task b120db86](https://deskbar.app/task#b120db86-c434-4cf0-8db3-1aeb8f5c6041).) Past the line, type a note in the bar's add box and press Enter (or the play button): the box ends "Start anyway? No adds the task without starting Claude." No: the task is on the board with no session, and the tasks panel comes forward on it (task bb7c200c; until then its own window opened); nothing starts now. Since [Deskbar task 6ea4e6fb](https://deskbar.app/task#6ea4e6fb-8ef4-4602-bdae-9dc1a0cbd4bb) the box ends "Start anyway? No adds the task and starts Claude on it once the usage allows." and on No the task's line says "Waits to start: usage reserve until the HH:mm reset", it is listed under Usage limit on the Claude tab with the ceiling mark, and the Claude card's red count includes it. Once the window resets (or usage falls out of the reserve) it starts by itself in the background, with no terminal. Start anyway on its menu starts it at once. The same from the new-task window's "Add and start Claude" (the window has closed by then). Start Claude on this from a line's menu still says "No starts nothing" and opens nothing on No.
 RA5. Hold a task, then have the manager pass on your words to it ("The user says: ..."): the task stays held, its thread says the manager's comment has not reached the session because the task is held by you, and the trace has "waits, the task is held by the user". Choose Start anyway (or comment yourself): the hold ends and the relayed comment goes on the next list.
 
 
@@ -2701,7 +2702,7 @@ AN2. Type "Fix the build" and press the window button (between the note and the 
 AN3. Repeat AN2 on a workspace with two folders: the folder pick list opens first and keeps the keyboard; pick one and the window opens after. Esc on the list starts nothing and opens no window; the task stays as a note, and the keyboard goes back to the window you were in.
 AN4. Inside the usage reserve, press the window button and answer No: the task is kept and shown in the tasks panel, and no window of its own opens.
 AN4a. When a window button start fails once `claude --bg` has run (Claude Code exits with an error), the window is already open and the failure is told in a box.
-AN5. In the tasks panel, + Add: the same two buttons sit before the play button and do the same.
+AN5. (Gone: the tasks panel's new-task window has "Add as a note" and "Add and start Claude" only, no window button.)
 AN6. With the panel on the Inbox, the bar's add row draws both buttons like the camera, quiet glyphs among the chips.
 
 ## A session waiting on its merge's runs says so, not "idle"
@@ -2783,7 +2784,7 @@ ST1. From a session with a task, run `task subtask - --session <id> --no-start` 
 ST2. The same with a first line of 81 characters or more: refused, the message says the title is at most 80 characters and the brief goes below a blank line; no task appears.
 ST3. `task later -` and `task add - --session <id>` behave as ST1 and ST2. A one-line text gives a task with no description, as before.
 ST4. `task add -` with no `--session`, a 100-character first line and a brief: added, with the long title and the brief as its description.
-ST5. Type a two-line note in the panel's add box (Shift+Enter): it keeps both lines in its title, as before.
+ST5. (Gone with the panel's add box: the new-task window has a title box and a description box.)
 
 ## A session picks how its plan runs
 
@@ -2915,7 +2916,7 @@ VN3. Turn off microphone access for apps in Windows Settings, then click the mic
 VN4. In the bar's add box: Ctrl+M starts, the box edge turns red, the dot pulses, the clock counts and the meter moves when you talk. Enter stops and "Writing it down…" shows, then the words land at the caret with a space before them. Esc during recording throws it away and leaves the text; Esc afterwards clears the box as before.
 VN5. A note under half a second says it was too short. Silence says "No words were heard." Neither posts anything.
 VN6. Talk past five minutes: the recording stops by itself at 5:00 and its words are written.
-VN7. With Keep recordings on (the default), add a task from the panel's add box with a voice note. The task's description shows a play chip with the length; click plays, click again stops. The file is under `task-audio\<task id>` in the state folder. `task list` shows the description without the recording line.
+VN7. With Keep recordings on (the default), add a task from the bar's add box with a voice note. The task's description shows a play chip with the length; click plays, click again stops. The file is under `task-audio\<task id>` in the state folder. `task list` shows the description without the recording line.
 VN8. Post a comment with a voice note and no typed words. The comment is the words plus a chip. Drop the waiting chip with its x before posting instead: only the words post, and the temp file in `%TEMP%\Deskbar-voice` is gone.
 VN9. Untick Keep recordings in Manage. Record a note: words land, no chip waits under the box, and nothing is added under `task-audio`.
 VN10. Set Language to Georgian in Manage (or `deskbar.cmd voice-language georgian`) and say a Georgian sentence: Georgian script lands. Back to Detect: a Georgian note and an English note each come out in their own script.
@@ -2930,3 +2931,54 @@ VN18. Pull the network cable during the model download and wait a minute: the li
 
 VN19. (Deskbar task 7387962b) On a PC with two microphones, leave the dead one as Windows' default and record a note. The line says "Only silence came from <its name>. Right-click the microphone to pick another one." Right-click the microphone: the menu lists "Windows default (<name>)" and each microphone, the current one ticked. Pick the live one and record again: words appear. Manage's Settings, Voice notes, Microphone shows the same pick, and `deskbar.cmd voice-microphone` reports it.
 VN20. Unplug the picked microphone and record: the line says it is not connected, and Windows' default is not used in its place. Manage and the right-click menu list it as "(not connected)". Plug it back in and the next note records from it.
+VN21. The new-task window: the microphone is in the card's foot after "Add picture…". Click into the description, press Ctrl+M and talk: the card's edge turns red and the line with the dot and the clock shows under the description. Enter stops; Esc throws the recording away and the window stays open. The words land in the description at the caret (in the title when the title had the keyboard), and the recording waits after the pictures as a chip. Shift+Enter or an add button while it listens or writes adds nothing, and an add button says "A voice note is still under way"; that line goes when the note ends, even with no words ("No words were heard."). Esc on that message only clears it; the next Esc closes the window. Press Preview while the description listens: the description is hidden, so the recording stops as Enter would, and its words show in the Preview. In Preview, Ctrl+M with the description last used: the words show in the Preview as they land. Type a title and add: the task's description shows the play chip. Again with a recording waiting: Esc, then "+ Add": the chip is still there; Discard: it is gone. Start recording and close the window with its ×: the microphone stops (the Windows tray icon goes away), and the next "+ Add" shows the words, in the description when the note began there.
+
+## The new-task window (+ New, + Add, Shift+N)
+
+NW1. Open the tasks panel on List and press "+ Add": a window titled "New task" opens in front, on the desktop you are
+     looking at, with the keyboard in the title box. In the Inbox, "+ New" opens the same window; so does Shift+N with
+     no box in the panel holding the keyboard. A second "+ Add" brings the same window forward, never a second one.
+NW2. Look at it: a dark title bar, one rounded card holding the title, a divider and the description, and in the
+     card's foot "Add picture…" and the microphone (a voice note, VN21) at the left and a Write | Preview switch at the right (the side on show is bold on a
+     lighter fill). Under the card the Important and Urgent pills at the left and "Workspace" with the workspace chip
+     at the right; a hint line with the keys; then Discard at the left of the foot and "Add as a note" and the blue
+     "Add and start Claude" at its right. The card, the pills' left end, the hint and Discard line up on the left edge;
+     the card, the chip and the blue button line up on the right edge. A toggle that is on reads "✓ Important" (the
+     check mark, not only a colour). Resize the window: the card grows with it. Close and open it again: same size.
+NW3. With no title and no picture, both add buttons are dimmed. Write a description, then press Shift+Enter:
+     nothing is added, "Write a title first." shows under the card, the keyboard goes to the title and the
+     description keeps its text (a description alone is not enough). Type a title: the line goes and both buttons turn on.
+NW4. Type a title, Enter: the keyboard moves to the description, where Enter is a new line. Type markdown (a "##" heading and a "- " list), press Preview in the switch: it is
+     drawn as in a task's own window; Write brings the text back. "Add as a note" (the button; no key does this): the
+     task is added with that title and description and no Claude starts, the window closes, and the new line in the
+     panel is selected and glows.
+NW5. Type a title, a description, paste a picture, turn on Urgent, pick another workspace, then Esc: the window closes
+     and nothing is added. "+ Add" again: everything is still there. Discard: the window closes; "+ Add" again: it is
+     empty, on the workspace you are on, no flags.
+NW6. "Add picture…" picks image files; each waits under the description with its x, and a click opens it large.
+     Add with no title: a task called "Picture" ("Pictures" for two), the pictures in its description.
+NW7. "Add and start Claude" (the blue button, or Shift+Enter from the title, the description or the Preview) on a
+     workspace with a repo: the task is added and starts in the background, the bar's running · pending chip lists it,
+     and the panel stays where it was. Pick a workspace with no folder (or turn Claude sessions off in Manage, then
+     "+ Add"): "Add and start Claude" is gone, "Add as a note" is the blue button, the hint says Shift+Enter adds a note,
+     and Shift+Enter adds a note with no message box and no folder list. Pick the repo's workspace again: the blue
+     "Add and start Claude" is back.
+NW8. In the Matrix, click in quadrant III, then "+ Add": Urgent starts on, Important off, and the task lands at the top
+     of III.
+NW9. In the panel (no box holding the keyboard) press N: the bar's add box ("Add to <workspace>…") takes the keyboard, ready to
+     type; nothing opens. Alt+N on a task's page does the same. Hide the bar's Tasks item (Manage, the strip items),
+     then N in the panel: the new-task window opens instead.
+NW10. Hold Enter down in the title for a second: the keyboard moves to the description and nothing is typed there by
+     the repeats. Press Enter again in the description and hold it: new lines. Hold Shift+Enter with a title written:
+     one task is added, once, and the window closes.
+     (Resize to the smallest width, 480: the hint line wraps and the buttons stay in the window.)
+NW11. Copy three lines of text and paste them into the empty title: the first line is the title, the other two are at
+     the end of the description, under what it already held. Paste one line: it goes into the title as typed.
+NW12. On workspace A, "+ Add", type a title, Esc. Switch to workspace B, "+ Add": the chip says B. Switch to A with the
+     window open and press "+ Add" again: the chip says A. Pick C from the chip, switch desktops, "+ Add" (and Esc,
+     "+ Add"): it stays C.
+NW13. Pick a workspace from the chip, then delete that workspace in Manage while the window is open and press "Add as
+     a note": nothing is added and the line under the card says the workspace is gone. Change anything (a flag, the
+     title): the line goes. Rename a workspace while the window is open and open the chip: the menu shows the new name.
+NW14. Close the tasks panel with the window open, then "Add as a note": the task is added. Open the panel: the task you
+     had selected is still the selected one.

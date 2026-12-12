@@ -23,7 +23,7 @@ namespace Deskbar.App;
 //   across restarts (AppState.TasksWindow, now ignored), a maximize and a Matrix that grew it; all of that went when it
 //   became a full-height panel docked inside the bar. TasksPanel places it, reserves its strip and shows or hides it;
 //   this file draws the board and the width grip.
-//   Open / Dismiss   Open readies a fresh view (no add box, no edit, threads folded) and Dismiss ends one (menus
+//   Open / Dismiss   Open readies a fresh view (no edit, threads folded) and Dismiss ends one (menus
 //                    closed, edits dropped); TasksBoard calls them around TasksPanel's Show and Hide, which do the
 //                    showing. Closing the window (Alt+F4) never closes it: it asks the controller to close the panel
 //                    (ClosePanel), until the app exits (CloseForGood), since a closed WPF window can never be shown
@@ -67,9 +67,9 @@ namespace Deskbar.App;
 //                    A session Claude is busy in wears a 2 DIP halo on its square, on either line (SessionSquare).
 //
 // Top to bottom: the toolbar in the approved mockup's three rows (the title line with "Tasks" and the end buttons,
-// List / Matrix, "+ Add" and ×; then the search row; then the filter chips: the status filters with their counts,
-// "Claude working", the workspace and assignee filters and the goal filter while goals exist, wrapping as needed), the
-// add box while "+ Add" has it open, a line saying why the last action failed, then the groups (Waiting on you, then
+// List / Matrix, "+ Add" (the new-task window, AddTaskWindow) and ×; then the search row; then the filter chips: the
+// status filters with their counts, "Claude working", the workspace and assignee filters and the goal filter while goals
+// exist, wrapping as needed), a line saying why the last action failed, then the groups (Waiting on you, then
 // Covey's quadrants I to IV, captioned; Task 12). Each line: Claude's orange edge (no CL badge since Ruling 42: the
 // edge is the mark) or a note's tick box (Undo in its place for the six seconds after a close), the title over the question or
 // status line, the important and urgent toggles (quiet until hover or selection, as on the bar), the sessions (a
@@ -162,12 +162,6 @@ public partial class TasksWindow : Window
 
     readonly IDisposable ageWatch;
 
-    // The workspace chosen in the add box, or none chosen yet (the view's AddTarget then).
-    TaskPlaceChoice? addChosen;
-
-    // The add box's "/" list of Claude Code skills (task 3a872301, SkillCompletion); kept so it lives with the window.
-    readonly SkillCompletion addSkills;
-
     // Set only when the app is going away; see QuickFindWindow.closingForGood.
     bool closingForGood;
 
@@ -229,24 +223,6 @@ public partial class TasksWindow : Window
         // A press on the window holds a redraw (MustWait); its release, after the click it made has been handled (the
         // handler sees handled events too, and runs once the button under it has raised its Click), draws what waited.
         AddHandler(MouseLeftButtonUpEvent, new MouseButtonEventHandler((_, _) => Flush()), handledEventsToo: true);
-        AddBox.TextChanged += (_, _) => AddPlaceholder.Visibility = AddBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        // The "/" list of skills (task 3a872301, SkillCompletion), as on the bar's box: attached BEFORE PressInAdd, so its
-        // Enter, Tab and Esc pick or close while it is open. It lists the skills of the workspace on the add chip, and
-        // only while the panel can hand a note to Claude (AddNoteAndStartClaude wired). Actions is read at the keystroke.
-        addSkills = new SkillCompletion(AddBox,
-            () => Actions?.WorkspaceSkills is { } skills && (addChosen ?? latest?.AddTarget) is { } target
-                ? skills(target.Workspace, Maybe<Guid>.None)
-                : Task.FromResult<IReadOnlyList<SkillChoice>>([]),
-            () => Actions?.WorkspaceSkills is not null && Actions?.AddNoteAndStartClaude is not null,
-            new SkillCompletion.Look(Frozen(0xFF, 0x15, 0x16, 0x1A), PickedEdge, Ink, DimInk, SelectedFill));
-        AddBox.PreviewKeyDown += (_, e) => e.Handled = PressInAdd(e.Key, Keyboard.Modifiers, e.IsRepeat) != KeyOutcome.Ignored;
-        // The panel resized (or the add row laid out for the first time): the chips go beside the box or under it
-        // again, whichever leaves room to type (FitAddEnd, task f212d886). Only a width change can change that answer.
-        AddLine.SizeChanged += (_, e) => { if (e.WidthChanged) FitAddEnd(); };
-        // Ctrl+V and drops of pictures on the add box (TasksWindow.Images.cs, "the add box").
-        TakeAddPictures();
-        // The add box's microphone, its line and its waiting recordings (TasksWindow.Voice.cs).
-        WireAddVoice();
         // The search box: every keystroke goes to the controller at once, which narrows and redraws (no debounce, see
         // TasksBoard.Search for why). The box is never written by a redraw, only read, so typing keeps its text, caret
         // and keyboard through every redraw ("the search box" below).
@@ -307,7 +283,6 @@ public partial class TasksWindow : Window
     // The Filter sheet's box that keeps Claude's tasks as lines on a full bar (task 700c05fa; it read "Claude lines on the
     // bar" while unticked meant no Claude lines at all).
     internal const string ClaudeLinesBoxText = "Keep Claude lines when full";
-    internal bool AddBoxShown => AddRow.Visibility == Visibility.Visible;
     internal string? Problem => ProblemText.Visibility == Visibility.Visible ? ProblemText.Text : null;
     internal bool ThreadShown(Guid id) => authors.ContainsKey(id);
     internal IReadOnlyList<string> CommentAuthors(Guid id) => authors.GetValueOrDefault(id) ?? [];
@@ -340,7 +315,7 @@ public partial class TasksWindow : Window
 
     internal Action<string> OpenImage { get; init; } = PictureViewer.Show;
 
-    // The same for a WAITING picture, which has no file yet and so no path: a click on its thumbnail under an add box, a
+    // The same for a WAITING picture, which has no file yet and so no path: a click on its thumbnail under a subtask box, a
     // comment box or the description editor opens it from its bytes (task f8325b75). A seam for the same reason.
     internal Action<byte[]> OpenPendingImage { get; init; } = PictureViewer.Show;
 
@@ -396,13 +371,12 @@ public partial class TasksWindow : Window
     }
 
     /// <summary>
-    /// A fresh view, before the panel shows the window: no add box, nothing being edited or renamed, threads folded, the
+    /// A fresh view, before the panel shows the window: nothing being edited or renamed, threads folded, the
     /// list at its top. It does not show the window: TasksPanel does, once the bar's strip stands. The keyboard goes to
     /// the toolbar, never to a text box (FocusBoard, after the controller brought the window forward).
     /// </summary>
     public void Open()
     {
-        HideAdd();
         settledOpen.Clear();
         earlierOpen.Clear();
         longOpen.Clear();
@@ -562,13 +536,9 @@ public partial class TasksWindow : Window
         // The manager's docked window (ManagerOnly, task 71aae045) draws only its page, so only the page's own signature counts.
         var signature = ManagerOnly ? ManagerOnlySignature() : Signature(view);
         // Where a new note would go (AddTarget) is not part of the signature (whole-PR review, I-1): it changes with every
-        // workspace switch, a line's click included, and redrawing every row for it reset the Matrix's scrolls. Only the
-        // add box's chip shows it, painted here in place.
-        if (signature == drawn || drawing)
-        {
-            if (!drawing) PaintAddPlace();
-            return;
-        }
+        // workspace switch, a line's click included, and redrawing every row for it reset the Matrix's scrolls. Nothing in
+        // the panel shows it; the new-task window reads it when it opens (TasksBoard.OpenAddTask).
+        if (signature == drawn || drawing) return;
         drawn = signature;
         Rebuilds++;
         drawing = true;
@@ -741,7 +711,6 @@ public partial class TasksWindow : Window
         // The column header (task 3df2d28f) heads full lines only: not the Matrix, not slim lines, not an empty list.
         PaintColumnHeader(!view.Matrix && !slimLines && Keys.Count > 0, view.Sort);
         PaintActiveCell();
-        PaintAddPlace();
     }
 
     // Everything the view shows, as text, so two views can be compared without drawing either.
@@ -1069,8 +1038,8 @@ public partial class TasksWindow : Window
         ToolbarEnd.Children.Add(listSwitch);
         ToolbarEnd.Children.Add(matrixSwitch);
         ToolbarEnd.Children.Add(statsSwitch);
-        var add = Flat(new TextBlock { Text = "+ Add", Foreground = Ink, FontSize = 11 }, "Add", ShowAdd, new Thickness(10, 2, 10, 2));
-        add.ToolTip = "Write a note";
+        var add = Flat(new TextBlock { Text = "+ Add", Foreground = Ink, FontSize = 11 }, "Add", () => Actions?.OpenNewTask?.Invoke(), new Thickness(10, 2, 10, 2));
+        add.ToolTip = "Write a new task in its own window (Shift+N)";
         ToolbarEnd.Children.Add(add);
         var close = Flat(new TextBlock { Text = "×", Foreground = Ink, FontSize = 13 }, "Close the panel", () => Actions?.ClosePanel(), new Thickness(7, 0, 7, 1));
         close.Background = Brushes.Transparent;
@@ -1849,7 +1818,7 @@ public partial class TasksWindow : Window
     }
 
     /// <summary>
-    /// The glow of a task just added from the panel's add box (TaskGlow), on its line when that line is on show and is the
+    /// The glow of a task just added from the panel's new-task window (TaskGlow), on its line when that line is on show and is the
     /// selected one. The next paint of the selection (PaintFrame) puts the plain selected fill back.
     /// </summary>
     internal void Glow(Guid id)
@@ -3336,7 +3305,7 @@ public partial class TasksWindow : Window
             // A PASTE KEEPS ALL ITS LINES (task 0596fca2, "pasting long text should increase the comment space"): with
             // AcceptsReturn off WPF cuts a paste at its first line break, so a pasted form of many lines arrived as its
             // first line and the box had nothing to grow for. With it on, the pasted lines stay and the box grows with
-            // them up to MaxHeight (about seven lines), then scrolls inside, as the subtask and add boxes do. Plain Enter
+            // them up to MaxHeight (about seven lines), then scrolls inside, as the subtask box does. Plain Enter
             // still posts: PressInComment, on PreviewKeyDown, takes it before the box can break the line.
             AcceptsReturn = true,
             MaxHeight = 120,
@@ -3360,7 +3329,7 @@ public partial class TasksWindow : Window
             drafts[id] = box.Text;
             placeholder.Visibility = box.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         };
-        // THE "/" LIST OF SKILLS (task 29bdd158, "add /skills support to comments"), as the add box has (task 3a872301):
+        // THE "/" LIST OF SKILLS (task 29bdd158, "add /skills support to comments"), as the bar's add box has (task 3a872301):
         // "/" at the start of the comment lists the Claude Code skills of the folder the comment reaches (the task's
         // session's, TasksWindowActions.TaskSkills); Tab or Enter puts "/skill " in the box for its arguments, and the
         // next Enter posts it. CommentWaker then asks the session to run that skill. Attached BEFORE PressInComment, so
@@ -3814,13 +3783,13 @@ public partial class TasksWindow : Window
         if (InboxEditPage()) return true;
         if (renaming is not null || selectedId.HasNoValue) return false;
         var id = selectedId.Value;
-        // Not from a box being typed in (the add box, the search box, the subtask box in a thread): F2 there is the box's.
+        // Not from a box being typed in (the search box, the subtask box in a thread): F2 there is the box's.
         // Any line on show, a subtask's in its parent's open thread included (task 452487b4: an open thread takes in the
         // subtasks nested under it, so a selected subtask can have no top-level line).
         // In the Inbox only a line drawn in the tab on show (Keys): RowFor reads every row of the view, the other tabs' too,
         // and F2 must not open an editor on a line that is not on screen (task 740a2231, the tester's M1).
         if (RowFor(id) is null || latest?.Inbox is not null && !Keys.Contains(id)
-            || closing.GetValueOrDefault(id) || AddBoxShown && AddBox.IsKeyboardFocusWithin || SearchBox.IsKeyboardFocusWithin
+            || closing.GetValueOrDefault(id) || SearchBox.IsKeyboardFocusWithin
             || subtaskBox?.IsKeyboardFocusWithin == true) return false;
         BeginRename(id);
         return true;
@@ -3970,8 +3939,8 @@ public partial class TasksWindow : Window
                 menu.Items.Add(Item(EndAllSessionsText(row.EndableSessions), () => Dispatcher.BeginInvoke(
                         () => EndAllSessions(Window.GetWindow(this), endSessions, id, row.EndableSessions), System.Windows.Threading.DispatcherPriority.Input))
                     .WithIcon(TaskMenuIcons.EndSessions));
-            // Subtasks (Petre's pick A): the add box with this line's task as the parent (a sibling on a subtask's line),
-            // once this menu has closed so the box can take the keyboard.
+            // Subtasks (Petre's pick A): the box in the line's thread with this line's task as the parent (a sibling on a
+            // subtask's line), once this menu has closed so the box can take the keyboard (TasksWindow.SubtaskAdd.cs).
             if (Actions?.SubtaskParent is not null)
                 menu.Items.Add(Item(FloatingBar.AddSubtaskText, () => Dispatcher.BeginInvoke(() => BeginSubtaskAdd(id), System.Windows.Threading.DispatcherPriority.Input))
                     .WithIcon(TaskMenuIcons.AddSubtask));
@@ -4282,317 +4251,6 @@ public partial class TasksWindow : Window
         return item;
     }
 
-    // --- the add box -------------------------------------------------------------------------------------------------
-
-    void ShowAdd()
-    {
-        addChosen = null;
-        AddRow.Visibility = Visibility.Visible;
-        PaintAddPlace();
-        AddBox.Focus();
-    }
-
-    void HideAdd()
-    {
-        AddBox.Text = "";
-        addChosen = null;
-        ResetAddFlags();
-        ClearAddPictures();
-        // A voice note goes with the box: a recording thrown away, words still coming dropped, waiting recordings gone
-        // (an add has copied them under the task already). TasksWindow.Voice.cs.
-        addVoice?.Reset();
-        AddRow.Visibility = Visibility.Collapsed;
-    }
-
-    // --- the add box's place and chips --------------------------------------------------------------------------------
-    //
-    // A subtask is no longer added here: "Add subtask" opens a box in the task's own thread (TasksWindow.SubtaskAdd.cs,
-    // task 0eb943d8, Petre: "a new textbox appears at the top of the bar; make it right there, at the add subtask
-    // button"). The add box at the top adds plain notes only.
-
-    const string NotePlaceholder = "A note: Enter asks where, then adds it; Esc closes the box";
-
-    internal string AddPlaceholderText => AddPlaceholder.Text;
-
-    // The toggles and chips, then where they go: beside the box or under it (FitAddEnd).
-    void PaintAddPlace()
-    {
-        PaintAddChips();
-        FitAddEnd();
-    }
-
-    // ROOM TO TYPE (task f212d886, "adding a subtask is impossible", Petre's screenshot). The toggles, the parent chip
-    // (up to 220 DIP of title) and the workspace chip used to be docked right of the box on one line, always. The box
-    // is the DockPanel's fill, so it got only what they left, and on a narrow panel that was nothing: measured 0 DIP
-    // at a 420 DIP panel and 125 DIP at 560, with a long parent title. The caret had nowhere to go, so a subtask could
-    // not be typed at all. Now the chips stay on the box's line only while the box keeps MinAddBoxWidth beside them;
-    // otherwise they take a line of their own under the box, left-aligned with it, and wrap there if even that line is
-    // too narrow. The decision reads the chips' one-line width (measured unconstrained) against the line's width, and
-    // neither changes with where the chips are docked, so it cannot flip back and forth.
-    const double MinAddBoxWidth = 200;
-
-    void FitAddEnd()
-    {
-        var room = AddLine.ActualWidth;
-        // Not laid out yet (the row was just shown for the first time): AddLine's SizeChanged calls this again once it
-        // has a width.
-        if (room <= 0) return;
-        AddEnd.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        // DesiredSize includes AddEnd's margin, which the previous call set (-4 DIP under the box, 0 beside it). Left in,
-        // it made the answer depend on the last answer, and in a 4 DIP band of widths the chips flipped between beside
-        // and under on every redraw (review of this fix). The chips' own width is the margin taken back out.
-        var chips = AddEnd.DesiredSize.Width - AddEnd.Margin.Left - AddEnd.Margin.Right;
-        var below = room - chips < MinAddBoxWidth;
-        DockPanel.SetDock(AddEnd, below ? Dock.Bottom : Dock.Right);
-        AddEnd.HorizontalAlignment = below ? HorizontalAlignment.Left : HorizontalAlignment.Stretch;
-        // Under the box: a little air above, and the first toggle's 4 DIP left margin taken back so the line starts
-        // at the box's left edge.
-        AddEnd.Margin = below ? new Thickness(-4, 6, 0, 0) : new Thickness(0);
-    }
-
-    // The chip saying where the note goes: the one picked from its menu, else the view's (the filtered workspace, or
-    // the workspace in front).
-    void PaintAddChips()
-    {
-        AddEnd.Children.Clear();
-        AddPlaceholder.Text = NotePlaceholder;
-        // The important and urgent toggles first (Ruling 37, TasksWindow.AddFlags.cs), then the workspace chip.
-        AddFlagToggles().ToList().ForEach(toggle => AddEnd.Children.Add(toggle));
-        // Then Start Claude (task 3c40dec9), while the controller can start one: AddAndStartClaudeButton.
-        // The camera (task 494d34ee) before it, beside the toggles as Petre asked: AddFromWindowButton.
-        if (AddFromWindowButton() is { } fromWindow) AddEnd.Children.Add(fromWindow);
-        // The note and the open-in-window buttons (task 567c28f9) just before the play button: AddAsNoteButton and
-        // AddStartAndOpenButton.
-        if (AddAsNoteButton() is { } note) AddEnd.Children.Add(note);
-        if (AddStartAndOpenButton() is { } startOpen) AddEnd.Children.Add(startOpen);
-        if (AddAndStartClaudeButton() is { } start) AddEnd.Children.Add(start);
-        var target = addChosen ?? latest?.AddTarget;
-        if (target is null) return;
-        // DROPDOWN THAT DID NOT OPEN (2026-11-23, Petre: "dropdown doesn't work"). The menu used to open from a second
-        // Click handler added after Flat's, and Flat's own handler marks the click handled, so WPF never called the
-        // second one: a handler added with += is skipped for an event already handled, even on the same element. The
-        // menu now opens from Flat's press itself.
-        // The chip is the workspace's name and the arrow, no "on" before it, as on the bar's add row (task 47398c0f,
-        // Petre: "drop on; make it compact").
-        addChip = Flat(new TextBlock { Text = $"{target.Name} ▾", Foreground = Ink, FontSize = 11 }, "Add to workspace",
-            () => OpenAddPlaceMenu(target, then: null), new Thickness(8, 2, 8, 2));
-        addChip.Margin = new Thickness(8, 0, 0, 0);
-        AddEnd.Children.Add(addChip);
-    }
-
-    // The add box's workspace chip as last painted: where its menu opens, from its own press or from Enter.
-    Button? addChip;
-
-    // The add chip's menu (WorkspaceChipMenu), opened on `target`. A pick becomes the chip's choice (addChosen) and then
-    // runs `then`, Enter's add (task 6184e8bf), or with none just gives the box the keyboard back. A menu closed without
-    // a pick (Esc, a click away) gives the box the keyboard back too, its text untouched. Closed comes late, from the
-    // popup's destroy timer (up to 150 ms with the menu fade on), so after a pick it finds `picked` set; and it leaves
-    // the keyboard alone while a newer menu is open (Esc then a quick Enter), whose type-ahead would otherwise type
-    // into the note.
-    ContextMenu OpenAddPlaceMenu(TaskPlaceChoice target, Action? then)
-    {
-        var places = latest?.Places ?? [];
-        var picked = false;
-        var menu = WorkspaceChipMenu.Build(places, target.Workspace,
-            workspace =>
-            {
-                picked = true;
-                AddPickMenu = null;
-                addChosen = places.Where(p => !p.IsGroup && p.Workspace.Equals(workspace))
-                    .Select(p => new TaskPlaceChoice(p.Workspace, p.Name, p.Colour))
-                    .FirstOrDefault();
-                PaintAddPlace();
-                if (then is null) AddBox.Focus();
-                else then();
-            }, addChip);
-        menu.Closed += (_, _) => Dispatcher.BeginInvoke(() =>
-        {
-            if (AddPickMenu == menu) AddPickMenu = null;
-            if (!picked && AddBoxShown && AddPickMenu is null && openMenu is null) AddBox.Focus();
-        }, System.Windows.Threading.DispatcherPriority.Input);
-        OpenMenu(menu);
-        return menu;
-    }
-
-    /// <summary>The workspace menu Enter opened and nothing has been picked from yet, for the tests.</summary>
-    internal ContextMenu? AddPickMenu { get; private set; }
-
-    KeyOutcome PressInAdd(Key key, ModifierKeys modifiers, bool isRepeat)
-    {
-        // Shift+Enter is a line break, which the box makes itself (AcceptsReturn), as in the comment boxes.
-        if (key is not (Key.Enter or Key.Return) || modifiers.HasFlag(ModifierKeys.Shift)) return KeyOutcome.Ignored;
-        // A held Enter repeats; only the first press counts, so it cannot also pick from the menu it opened.
-        if (isRepeat) return KeyOutcome.NewLine;
-        // ENTER STARTS CLAUDE, CTRL+ENTER ONLY ADDS (task 64c9eb8f; Petre: "switch enter vs ctrl+enter"), as in the bar's
-        // add box (FloatingBar.OnTaskAddKey says why). Before it Ctrl+Enter was the Start Claude button's key (task
-        // 3c40dec9). A plain Enter starts Claude only where the App's rule lets it (EnterStartsClaudeOn, judged on the
-        // workspace the note goes to once picked); elsewhere it only adds, as Ctrl+Enter does.
-        var onlyAdd = modifiers.HasFlag(ModifierKeys.Control);
-        // THE WORKSPACE ASKED AT ENTER (task 6184e8bf; Petre: "when i press enter, open a workspace selection which i
-        // can select with the keyboard so that i don't accidentally create a task in the wrong workspace"). With
-        // something to add, Enter opens the chip's menu with the keyboard on where the note would go now; a second
-        // Enter takes it, the arrows or a name's first letters move to another, and the pick adds the note there (with
-        // Claude started when this press was a plain Enter and that workspace lets it start). Esc adds nothing and leaves the text. The bar's add box does
-        // the same (FloatingBar.AskTaskTarget). An empty box is refused as before, with no menu.
-        if ((AddBox.Text.Trim().Length > 0 || AddBoxImages.Count > 0) && (addChosen ?? latest?.AddTarget) is { } target)
-        {
-            AddPickMenu = OpenAddPlaceMenu(target, () =>
-            {
-                addPickAdded = AddFromBox(startClaude: !onlyAdd && EnterStartsClaudeOn(addChosen ?? latest?.AddTarget));
-                if (!addPickAdded && AddBoxShown) AddBox.Focus();
-            });
-            return KeyOutcome.Posted;
-        }
-        // Nothing to add (or no target): refused as before, so nothing starts either.
-        return AddFromBox(startClaude: false) ? KeyOutcome.Posted : KeyOutcome.NewLine;
-    }
-
-    // Whether a plain Enter starts Claude on a note added to `target` (task 64c9eb8f): the controller's EnterStartsClaude
-    // on its workspace, and only while it can start Claude at all. None of either (the tests, a copy without Claude
-    // sessions), Enter only adds.
-    bool EnterStartsClaudeOn(TaskPlaceChoice? target) =>
-        target is not null && Actions?.AddNoteAndStartClaude is not null && Actions.EnterStartsClaude?.Invoke(target.Workspace) == true;
-
-    // Whether the last pick from Enter's menu added its note, for the tests (TypeNote).
-    bool addPickAdded;
-
-    // The box's note added, where the chip says with the flags the toggles say, and the box closed; whether it was added.
-    // With `startClaude` (the Start Claude button, or Enter since task 64c9eb8f) the note is then handed to Claude through the
-    // controller's AddNoteAndStartClaude; with none wired, it is only added. A `shot` (the camera, task
-    // 494d34ee) is one more picture after the pending ones, with the line naming its window under the typed lines.
-    // `openWindow` (the open-in-window button, task 567c28f9) starts Claude through AddNoteStartClaudeAndOpen instead, which
-    // opens the task's own window once the start has gone.
-    bool AddFromBox(bool startClaude, WindowShot.Shot? shot = null, bool openWindow = false)
-    {
-        var target = addChosen ?? latest?.AddTarget;
-        // The first line is the title and the lines after it the description (TaskNote.Split, task 98420dbc). Pasted
-        // pictures (TasksWindow.Images.cs, "the add box") follow that text in the description, and with no words typed
-        // the task is called "Picture".
-        var (title, body) = TaskNote.Split(AddBox.Text, AddBoxImages.Count + (shot is null ? 0 : 1));
-        var describe = AddDescription(body, shot);
-        var add = openWindow && Actions?.AddNoteStartClaudeAndOpen is { } andOpen ? andOpen
-            : startClaude && Actions?.AddNoteAndStartClaude is { } andStart ? andStart
-            : Actions?.AddNote;
-        var added = add is not null && target is not null && add(title, target.Workspace, AddQuadrant, describe);
-        if (!added) return false;
-        HideAdd();
-        return true;
-    }
-
-    // ADD AND START CLAUDE (task 3c40dec9; Petre: "when adding a task, have a button to start immediately with claude").
-    // After the flag toggles, before the workspace chip: adds the box's note as Enter does, then runs "Start Claude on
-    // this" on it (TasksBoard.AddNoteAndStartClaude), which starts in the workspace's one folder or opens the folder pick
-    // list. Enter in the box is the same (Ctrl+Enter until task 64c9eb8f). The glyph is the line's own Start Claude button's, Segoe's "Play" (U+E768),
-    // so the two read as one action. Unfocusable (Flat), so a refused add leaves the keyboard in the box. None while the
-    // controller cannot start Claude, as the line's button.
-    internal const string AddAndStartClaudeText = "Add and start Claude";
-
-    Button? AddAndStartClaudeButton()
-    {
-        if (Actions?.AddNoteAndStartClaude is null) return null;
-        var button = Flat(new TextBlock { Text = "", FontFamily = IconFont, FontSize = 12, Foreground = DimInk },
-            AddAndStartClaudeText, () =>
-            {
-                if (!AddFromBox(startClaude: true) && AddBoxShown) AddBox.Focus();
-            }, new Thickness(5, 2, 5, 2));
-        button.Background = Brushes.Transparent;
-        button.ToolTip = "Add and start Claude (Enter): adds the task and starts a Claude session on it";
-        button.Margin = new Thickness(4, 0, 0, 0);
-        return button;
-    }
-
-    // TWO MORE WAYS TO ADD (Deskbar task 567c28f9; Petre: "two more buttons for adding a note and adding a task AND opening
-    // its window"). Enter adds and starts Claude, so the row had a button for that and none for the other two:
-    //   Add as a note     added and left for Petre, no Claude: what Ctrl+Enter does. Segoe's "QuickNote" (U+E70B).
-    //   Add and open      added, Claude started as the play button starts it, and then the task's own window opened in
-    //                     front (TasksBoard.AddNoteStartClaudeAndOpen), for a task Petre wants to watch from its first
-    //                     message. Segoe's "OpenInNewWindow" (U+E8A7). None while the controller cannot start Claude.
-    // Both are Flat (unfocusable), as the play button, so a refused add leaves the keyboard in the box. The bar's add row
-    // has the same two (FloatingBar.TaskList.cs, AddAsNoteButton).
-    internal const string AddAsNoteText = "Add as a note";
-    internal const string AddStartAndOpenText = "Add, start Claude and open its window";
-
-    Button? AddAsNoteButton()
-    {
-        if (Actions?.AddNote is null) return null;
-        var button = Flat(new TextBlock { Text = "\uE70B", FontFamily = IconFont, FontSize = 12, Foreground = DimInk },
-            AddAsNoteText, () =>
-            {
-                if (!AddFromBox(startClaude: false) && AddBoxShown) AddBox.Focus();
-            }, new Thickness(5, 2, 5, 2));
-        button.Background = Brushes.Transparent;
-        button.ToolTip = "Add as a note (Ctrl+Enter): adds the task for you, without starting Claude";
-        button.Margin = new Thickness(4, 0, 0, 0);
-        return button;
-    }
-
-    Button? AddStartAndOpenButton()
-    {
-        if (Actions?.AddNoteStartClaudeAndOpen is null) return null;
-        var button = Flat(new TextBlock { Text = "\uE8A7", FontFamily = IconFont, FontSize = 12, Foreground = DimInk },
-            AddStartAndOpenText, () =>
-            {
-                if (!AddFromBox(startClaude: true, openWindow: true) && AddBoxShown) AddBox.Focus();
-            }, new Thickness(5, 2, 5, 2));
-        button.Background = Brushes.Transparent;
-        button.ToolTip = "Add, start Claude and open its window: adds the task, starts a Claude session on it and opens the task in a window of its own";
-        button.Margin = new Thickness(4, 0, 0, 0);
-        return button;
-    }
-
-    // A TASK FROM THE WINDOW ON SCREEN (task 494d34ee; Petre: "add a task from the window open on the screen as a separate
-    // button near the urgent/important buttons, to start immediately in the current workspace"). The camera after the
-    // flag toggles: a picture of the window Petre was in before he clicked Deskbar (the controller's ShootWindow, which
-    // asks the bar's foreground hook, WindowShot.cs has the rules), added with the box's words, if any, as the play button
-    // adds a note and then Claude started on it. No window to take is said on the problem line and nothing is added. None
-    // while the controller cannot shoot or start Claude. Segoe's "Camera" (U+E722), as the bar's camera.
-    internal const string AddFromWindowText = "Add from this window and start Claude";
-
-    Button? AddFromWindowButton()
-    {
-        if (Actions?.ShootWindow is null || Actions.AddNoteAndStartClaude is null) return null;
-        var button = Flat(new TextBlock { Text = "\uE722", FontFamily = IconFont, FontSize = 12, Foreground = DimInk },
-            AddFromWindowText, AddFromWindow, new Thickness(5, 2, 5, 2));
-        button.Background = Brushes.Transparent;
-        button.ToolTip = "Add from this window: takes a picture of the window you were in, adds it as a task and starts Claude on it";
-        button.Margin = new Thickness(4, 0, 0, 0);
-        return button;
-    }
-
-    // The press: the picture, then the add that starts Claude. Internal for the tests.
-    internal void AddFromWindow()
-    {
-        if (Actions?.ShootWindow is not { } shoot) return;
-        shoot().Match(
-            shot =>
-            {
-                ShowProblem(null);
-                if (!AddFromBox(startClaude: true, shot) && AddBoxShown) AddBox.Focus();
-            },
-            ShowProblem);
-    }
-
-    // For the tests: types into the add box and presses a key.
-    // Enter asks for the workspace (task 6184e8bf), so this presses Enter a second time as Petre would: the menu's
-    // pick of the chip it opened on, and the answer is whether that added the note. Tests that need the menu itself
-    // press with PressNote.
-    internal bool TypeNote(string text, Key key, ModifierKeys modifiers = ModifierKeys.None)
-    {
-        addPickAdded = false;
-        if (!PressNote(text, key, modifiers)) return false;
-        if (AddPickMenu is not { } menu) return true;
-        WorkspaceChipMenu.StartChip(menu).Tap(chip => chip.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)));
-        return addPickAdded;
-    }
-
-    // For the tests: types into the add box and presses a key, and no more; whether the press was taken as an add,
-    // which with a note in the box means Enter's workspace menu is open (AddPickMenu).
-    internal bool PressNote(string text, Key key, ModifierKeys modifiers = ModifierKeys.None, bool isRepeat = false)
-    {
-        AddBox.Text = text;
-        return PressInAdd(key, modifiers, isRepeat) == KeyOutcome.Posted;
-    }
-
     /// <summary>
     /// A key pressed anywhere in the panel (its PreviewKeyDown), answering whether it was taken: Esc (Escape), F2 (edit the
     /// selected line) and Ctrl+F (the search box). Internal so the tests can press Ctrl+F, whose modifier a synthetic key
@@ -4624,7 +4282,7 @@ public partial class TasksWindow : Window
     }
 
     // Esc undoes the innermost thing: in the search box, the search (Task 7: emptied, and the keyboard back to the board);
-    // else a rename, else the add box. It does not close the tasks panel: the × and Alt+F4 do. The manager's docked window
+    // else a rename, else a box. It does not close the tasks panel: the × and Alt+F4 do. The manager's docked window
     // is the exception: with nothing else to undo, Esc closes it as its × does (ManagerBack, CloseDockOnEscape).
     bool Escape()
     {
@@ -4634,14 +4292,11 @@ public partial class TasksWindow : Window
         else if (renaming is not null) EndRename();
         else if (editingComment is not null) EndCommentEdit();
         // A comment box's skill list closes before anything else does (task 29bdd158): the window's Esc runs ahead of the
-        // box's, and with the add box also shown it would otherwise hide that box and leave the list open.
+        // box's, and would otherwise close what is under the box and leave the list open.
         else if (commentSkills.Values.Any(skills => skills.Dismiss())) { }
-        // The subtask box in a thread (TasksWindow.SubtaskAdd.cs) closes first: before the add box, and before the thread
-        // it sits in, which the next Esc folds.
+        // The subtask box in a thread (TasksWindow.SubtaskAdd.cs) closes first: before the thread it sits in, which the
+        // next Esc folds.
         else if (subtaskUnder is not null) EndSubtaskAdd();
-        // The add box's skill list closes before the box does (task 3a872301): the window's Esc runs ahead of the box's.
-        else if (addSkills.Dismiss()) { }
-        else if (AddBoxShown) HideAdd();
         // An Inbox page: back, to its parent's page or the list (TasksWindow.InboxPage.cs, task 740a2231).
         // Back on the list, the keyboard on the board: the page's box went with the page, and the arrows need the keyboard
         // somewhere in the panel that is not a box (TasksWindow.Keys.cs, task b61f79de).

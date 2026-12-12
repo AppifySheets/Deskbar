@@ -561,7 +561,7 @@ public partial class TasksWindow
     // FOLLOWED INTO ITS NEXT TAB, ONCE (the owner's ask): "Add and start Claude" adds the note, and Claude starts on it a
     // moment later, which moves its line from Notes to Claude; Start Claude pressed later on the same line does the same.
     // So the task just added stays followed (inboxFollowed), and the first draw that finds it in another tab than the one
-    // on show switches there, and its line glows again (FollowAddedTask). No timer and no hook in the add box: it is read
+    // on show switches there, and its line glows again (FollowAddedTask). No timer and no hook in the new-task window: it is read
     // from the view on each draw. The follow ends, with no switch, as soon as the user takes over: a tab button, a page,
     // a search or a filter (the filters as they were when it was added), the selection moving to another task, the task
     // leaving the view, or another view.

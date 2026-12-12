@@ -3946,19 +3946,10 @@ public partial class App : Application
                 // "Start when there's room" under it (Deskbar task a535cefa): the same folder pick, then a start that
                 // waits its turn for a free slot, as `task start <id>` does.
                 startWhenRoom: id => claudeActions?.OfferWhenRoom(id),
-                // The add box's Enter and play button (task 7b17a573; Enter since task 64c9eb8f, Ctrl+Enter before): the
-                // same start in the background, with no terminal, and nothing opens (task bb7c200c: the bar's chip lists it).
+                // The new-task window's "Add and start Claude" (task 7b17a573, once the panel's add box's Enter and play
+                // button): the same start in the background, with no terminal, and nothing opens (task bb7c200c: the bar's
+                // chip lists it).
                 startClaudeInBackground: id => claudeActions?.OfferInBackground(id),
-                // The add box's open-in-window button (task 567c28f9): the same start, then the task's own window.
-                startClaudeAndOpen: id => claudeActions?.OfferInBackgroundAndOpen(id),
-                // Whether a plain Enter in the add box starts Claude (task 64c9eb8f), as the bar's; the panel's add box adds
-                // no subtasks, so no parent.
-                enterStartsClaude: workspace => claudeActions?.EnterStartsClaude(workspace, Maybe<Guid>.None) == true,
-                // The add box's camera (task 494d34ee): the window Petre was in before Deskbar, which only the bar's
-                // foreground hook knows (a click in the panel makes the panel the window in front). Read at the press.
-                shootWindow: () => WindowShot.Of(floatingBar?.WindowBeforeDeskbar ?? 0),
-                // The add box's "/" list of skills (task 3a872301), as the bar's (WorkspaceSkillsOf).
-                workspaceSkills: WorkspaceSkillsOf,
                 // The comment boxes' "/" list of skills (task 29bdd158): the skills where the task's session runs.
                 taskSkills: TaskSkillsOf,
                 taskMentions: TaskMentionsOf,
@@ -4010,6 +4001,10 @@ public partial class App : Application
                 clearSession: (task, session) => claudeActions?.ClearSession(task, session, askPastReserve: true) ?? Result.Failure(ClaudeActionsNotReady),
                 // A comment, an answer button and Reevaluate ask first inside the usage reserve too (task 7b445bda).
                 goPastReserve: GoPastReserve,
+                // Whether the new-task window offers "Add and start Claude" on its workspace (task 64c9eb8f's rule, as the
+                // bar's add box asks it): sessions on, Claude Code installed, a folder to start in. No parent: the window
+                // adds no subtasks.
+                claudeStartsOn: workspace => claudeActions?.EnterStartsClaude(workspace, Maybe<Guid>.None) == true,
                 // Where a session's transcript is (the Inbox page reads Claude's messages and steps from it).
                 transcriptOf: session => claudeSessions?.TranscriptOf(session) ?? Maybe<string>.None,
                 // Whether there is a list to split the Claude working block by (task 10b49554): until the first one,
@@ -4047,6 +4042,9 @@ public partial class App : Application
                 // A window reopened at start where it was left (Deskbar task de17bc89): moved to its workspace only, with
                 // no switch or activation, so a start does not take the keyboard from where Petre is working.
                 PutTaskWindowBack = (hwnd, workspace) => BringTaskWindowHere(hwnd, workspace, activate: false, raise: false),
+                // The panel's N: the keyboard to the bar's "Add to deskbar…" box, as a click in it gives it; false when the
+                // bar has no such box on show, and the panel opens the new-task window instead.
+                TypeInBar = () => floatingBar?.TypeNewTask() ?? false,
                 // A link in a task's text, once TasksBoard.OpenLink has gone to the task's workspace (Deskbar task 18f7e775):
                 // a web link the browser would put in its window on another desktop, taking Petre there, opens in a new
                 // browser window here instead (WorkspaceManager.OpenLinkHere has the measurement). The trace line says

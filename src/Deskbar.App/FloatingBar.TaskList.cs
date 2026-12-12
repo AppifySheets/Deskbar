@@ -2300,6 +2300,23 @@ public partial class FloatingBar
         PaintTaskList();
     }
 
+    /// <summary>
+    /// The tasks panel's N: the keyboard to the "Add to deskbar…" box, as a click in it gives it (BeginTyping). False,
+    /// with nothing done, when the bar shows no task list (its Tasks item hidden, or tasks not allowed): the panel then opens its
+    /// new-task window instead.
+    /// </summary>
+    internal bool TypeNewTask()
+    {
+        if (!TaskListShown || taskAddBox is null) return false;
+        if (!taskTyping) BeginTyping();
+        else
+        {
+            Activate();
+            taskAddBox.Focus();
+        }
+        return true;
+    }
+
     // A CLICK IN THE BOX takes the keyboard for the bar the way quick find's box does (QuickFindWindow.Open: Activate,
     // then focus the box), since a key goes to the foreground window and the bar may not be it when the click lands.
     // The chips show, the current workspace ticked unless the box still holds text from before, which keeps the chip

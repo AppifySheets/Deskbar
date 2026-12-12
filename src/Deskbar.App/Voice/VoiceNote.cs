@@ -28,8 +28,8 @@ namespace Deskbar.App.Voice;
 sealed record VoiceLook(Brush Ink, Brush DimInk, Brush Edge, double FontSize, double Size);
 
 // ONE TEXT BOX'S MICROPHONE. Design: docs/superpowers/specs/2026-12-12-voice-notes-design.md, "What the user sees" and
-// "Pieces" (VoiceButton). The four boxes (the bar's add box, the tasks panel's add box, the subtask box and the comment
-// box, the manager's included) each keep one of these and build its pieces into their own layout:
+// "Pieces" (VoiceButton). The boxes (the bar's add box, the new-task window, the subtask box and the comment box, the
+// manager's included) each keep one of these and build its pieces into their own layout:
 //
 //   MicFace   the round outline with a microphone drawn in it; the box wraps it in its own kind of button (the bar's
 //             TaskButton, the panel's Flat), which calls Toggle. Red while listening. Its right-click menu picks the
@@ -61,7 +61,8 @@ sealed record VoiceLook(Brush Ink, Brush DimInk, Brush Edge, double FontSize, do
 // microphone on unseen for up to five minutes. It STOPS rather than discards: the words are made and go into the box if
 // it is still in the tree (a hidden panel's box), or wait (unplaced) for the next box bound to this note or for this box
 // to be loaded again. The comment boxes' notes live per task across redraws, so the words reach that
-// task's box when its thread opens again; the add boxes' notes are reset by their own Esc or add, as before.
+// task's box when its thread opens again; the bar's add box's note is reset by its own Esc or add, as before. The
+// new-task window's note goes into its draft on a close (AddTaskDraft), so the words reach the window's next open.
 //
 // THE STATE OUTLIVES THE BOX. The tasks panel rebuilds its comment boxes on every redraw (a session changing its status
 // line is enough), so the panel keeps one VoiceNote per task, like its drafts, and Bind hands it each new box: a
@@ -117,10 +118,34 @@ sealed class VoiceNote
     public bool Listening => phase is Phase.Listening;
 
     /// <summary>
+    /// Whether a note is under way: the microphone opening, listening, or its words being made. The new-task window adds
+    /// nothing then and keeps the note bound to the box it began in.
+    /// </summary>
+    public bool Busy => phase is Phase.Starting or Phase.Listening or Phase.Writing;
+
+    /// <summary>
     /// Whether dropping this note loses nothing: at rest, nothing waiting, no words parked, and no box on screen whose
     /// pieces follow it. The panel prunes its per-task notes by this.
     /// </summary>
     public bool Spent => phase is Phase.Idle && pending.Count == 0 && unplaced is null && box is not { IsLoaded: true };
+
+    /// <summary>
+    /// Whether the line under the box holds a message (a problem, or news such as the model being ready), which the box's
+    /// next Esc takes away (Key) without using the key up.
+    /// </summary>
+    public bool Says => said is not null;
+
+    /// <summary>
+    /// Whether words are made and wait for a box (THE STATE OUTLIVES THE BOX): they go into the box bound now as soon as it
+    /// is loaded, or into the next one bound.
+    /// </summary>
+    public bool WordsWaiting => unplaced is not null;
+
+    /// <summary>
+    /// Every change of the note, its state, its line or its recordings, as its own pieces follow them: for a box's owner
+    /// that shows something of its own while a note is under way (the new-task window's problem line).
+    /// </summary>
+    public IObservable<Unit> Changes => changed.AsObservable();
 
     /// <summary>
     /// The box the words go into from now on. <paramref name="mark"/> paints the box's edge red while listening (true) and
@@ -235,6 +260,19 @@ sealed class VoiceNote
         Changed();
     }
 
+    /// <summary>For the tests, which have no microphone: a recording waiting under the box, as one with its words joins.</summary>
+    internal void Waits(PendingRecording recording)
+    {
+        pending.Add(recording);
+        Changed();
+    }
+
+    /// <summary>For the tests, which have no microphone: the note as it is while its words are being made.</summary>
+    internal void WritingForTests() => Show(Phase.Writing);
+
+    /// <summary>For the tests, which have no microphone: the note as it is while the microphone opens.</summary>
+    internal void StartingForTests() => Show(Phase.Starting);
+
     /// <summary>A line under the box from the box's owner, in red: why a post was refused, for instance.</summary>
     public void Tell(string problem) => Say((problem, true, false));
 
@@ -242,6 +280,16 @@ sealed class VoiceNote
     void Unbound(TextBox gone)
     {
         if (!ReferenceEquals(box, gone) || gone is { IsLoaded: true, IsVisible: true }) return;
+        Away();
+    }
+
+    /// <summary>
+    /// The box's window is closing (see A BOX THAT GOES AWAY STOPS THE MICROPHONE), said at once rather than left to its
+    /// box's Unloaded: a recording stops and its words are still made, a microphone still opening is closed, and words
+    /// being made carry on.
+    /// </summary>
+    public void Away()
+    {
         if (phase is Phase.Listening) Stop();
         else if (phase is Phase.Starting) Discard();
     }

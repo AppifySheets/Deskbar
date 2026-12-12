@@ -527,7 +527,7 @@ public partial class TasksBoardTests
         t.Window.ChooseInboxTab(InboxTab.All);
 
         Click(ButtonNamed(t.Window.InboxHeaderShown!, "New"));
-        Assert.True(t.Window.TypeNote("Pay the rent", Key.Enter));
+        AddInOpenWindow(t, "Pay the rent");
         var added = t.Tasks.Board.Tasks.Single(x => x.Title == "Pay the rent").Id;
         Assert.Equal(InboxTab.All, t.Window.InboxTabShown);
         Assert.True(t.Window.InboxGlowing(added));
@@ -2284,7 +2284,7 @@ public partial class TasksBoardTests
         Assert.NotNull(t.Window.Editor);
     });
 
-    // The tester's L1: a note added from the panel's add box shows in its tab, its line drawn and glowing, while the tab on
+    // The tester's L1: a note added from the panel's new-task window shows in its tab, its line drawn and glowing, while the tab on
     // show was another; a task added from the bar's box or by a session leaves the tab alone.
     [Fact]
     public void A_note_added_from_the_panel_shows_in_its_tab_and_glows() => StaThread.Run(() =>
@@ -2299,7 +2299,7 @@ public partial class TasksBoardTests
         Assert.Equal(InboxTab.NeedsYou, t.Window.InboxTabShown);
 
         Click(ButtonNamed(t.Window.InboxHeaderShown!, "New"));
-        Assert.True(t.Window.TypeNote("Pay the rent", Key.Enter));
+        AddInOpenWindow(t, "Pay the rent");
         var added = t.Tasks.Board.Tasks.Single(x => x.Title == "Pay the rent").Id;
 
         Assert.Equal(InboxTab.Notes, t.Window.InboxTabShown);
@@ -2470,7 +2470,7 @@ public partial class TasksBoardTests
         t.Controller.Show();
         ChooseInbox(t);
         Click(ButtonNamed(t.Window.InboxHeaderShown!, "New"));
-        Assert.True(t.Window.TypeNote("Try the faster build", Key.Enter));
+        AddInOpenWindow(t, "Try the faster build");
         var added = t.Tasks.Board.Tasks.Single(x => x.Title == "Try the faster build").Id;
         Assert.Equal(InboxTab.Notes, t.Window.InboxTabShown);
 
@@ -2490,7 +2490,7 @@ public partial class TasksBoardTests
         t.Controller.Show();
         ChooseInbox(t);
         Click(ButtonNamed(t.Window.InboxHeaderShown!, "New"));
-        Assert.True(t.Window.TypeNote("Try the faster build", Key.Enter));
+        AddInOpenWindow(t, "Try the faster build");
         var added = t.Tasks.Board.Tasks.Single(x => x.Title == "Try the faster build").Id;
 
         Click(ButtonNamed(t.Window.InboxHeaderShown!, "Needs you"));

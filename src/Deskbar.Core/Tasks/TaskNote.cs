@@ -4,8 +4,9 @@ namespace Deskbar.Core.Tasks;
 public sealed record TaskNoteParts(string Title, string Body);
 
 // A NOTE OF SEVERAL LINES (task 98420dbc, Petre on the bar's "Add to Deskbar…" box: "multiline should be allowed; longer
-// text should increase the size of the box"). Both add boxes, the bar's and the tasks panel's, take Shift+Enter as a line
-// break now, while Enter still adds the note.
+// text should increase the size of the box"). The bar's add box and the panel's subtask box take Shift+Enter as a line
+// break now, while Enter still adds the note; the new-task window takes a pasted note of several lines apart the same
+// way (AddTaskWindow.PasteIntoTitle).
 //
 // The first line that says anything is the TITLE, and every line after it is the DESCRIPTION. A title of several lines
 // was the other choice, and it was turned down: every place a title goes is one line (the bar's task line, the tasks
