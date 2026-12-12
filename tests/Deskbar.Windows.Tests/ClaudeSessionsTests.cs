@@ -2754,6 +2754,9 @@ public class ClaudeSessionsTests
         sessions.FoldersOf = _ => [@"E:\repos\Work"];
         // As HostedStarts.Waits: the waiting task, and any task pickup sent to the server since.
         sessions.WaitsForServer = id => id == waiting.Id || sentToServer.Contains(id);
+        // Server-first placement: the repo's starts go to the paired server, as HostedStarts.PlaceFor answers with one
+        // connected and room on it. Without this the default answers "here" and pickup launches on this PC.
+        sessions.PlaceFor = (_, _) => new Deskbar.Core.Remote.Placed.Server(Guid.NewGuid(), "server");
         sessions.PickUpTasks = true;
 
         rig.RunTo(SessionKeeper.Settle + Seconds(60));
