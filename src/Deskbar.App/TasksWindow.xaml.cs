@@ -4413,8 +4413,9 @@ public partial class TasksWindow : Window
         }
         // "SORT IT OUT" right after "none" (sort-out session design, step 1), while the controller can start a sort-out
         // session (Actions.AddSortOut). With it chosen the menu outlines an id no chip has, so "none" (also no workspace)
-        // is not outlined beside it.
-        var sortOut = Actions?.AddSortOut is null ? null
+        // is not outlined beside it. Not offered while a sort-out session could not start (Actions.SortOutAvailable, final
+        // review M1: Claude sessions off), since the pick could only be refused.
+        var sortOut = Actions?.AddSortOut is null || Actions.SortOutAvailable?.Invoke() == false ? null
             : new[] { new WorkspaceChipMenu.Extra(WorkspaceChipMenu.SortItOutText, target.SortOut,
                 () => Chosen(new TaskPlaceChoice(Maybe<Guid>.None, WorkspaceChipMenu.SortItOutText, null, SortOut: true)), AfterNone: true) };
         var menu = WorkspaceChipMenu.Build(places, target.SortOut ? Maybe.From(Guid.Empty) : target.Workspace,

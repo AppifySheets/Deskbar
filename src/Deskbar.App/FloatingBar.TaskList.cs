@@ -2913,9 +2913,11 @@ public partial class FloatingBar
 
     // The add chip's menus' "Sort it out" chip, right after "none", outlined while it is the choice; `pick` is what
     // choosing it does (just the choice from the chip, the choice and the add from Enter's menu). Offered only while the
-    // App can start a sort-out session (StartSortOut): without one the target could never do what it says.
+    // App can start a sort-out session (StartSortOut): without one the target could never do what it says. Nor while one
+    // could not start now (SortOutAvailable, final review M1: Claude sessions off), since the pick could only be refused.
     IReadOnlyList<WorkspaceChipMenu.Extra>? SortItOutExtra(Action pick) =>
-        StartSortOut is null ? null : [new WorkspaceChipMenu.Extra(WorkspaceChipMenu.SortItOutText, taskAddSortOut, pick, AfterNone: true)];
+        StartSortOut is null || SortOutAvailable?.Invoke() == false ? null
+        : [new WorkspaceChipMenu.Extra(WorkspaceChipMenu.SortItOutText, taskAddSortOut, pick, AfterNone: true)];
 
     // What the add chip's menus outline: the target, or with "Sort it out" chosen an id no chip has, so the "none" chip
     // (whose workspace is also none) is not outlined beside it.
@@ -2926,6 +2928,13 @@ public partial class FloatingBar
     /// note just added. Unset (most tests), the chip's menus offer no "Sort it out".
     /// </summary>
     internal Func<Guid, Task<Result>>? StartSortOut { get; init; }
+
+    /// <summary>
+    /// Whether a sort-out session could start now (final review, M1; the App's ClaudeTaskActions.CanStartSortOut: Claude
+    /// sessions on and Claude Code installed), asked each time the add chip's menu opens. Unset, "Sort it out" is offered
+    /// whenever <see cref="StartSortOut"/> is set.
+    /// </summary>
+    internal Func<bool>? SortOutAvailable { get; init; }
 
     // FLAGS WHEN ADDING (Ruling 37; Petre: "i should be able to say urgent or important or both when adding"). The note
     // about to be added has the two flags a task line has, as toggles at the end of the chip row: neither, either or
