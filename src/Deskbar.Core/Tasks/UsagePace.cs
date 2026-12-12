@@ -492,7 +492,7 @@ public static class UsagePace
     ///     now (the user's own included: they are never held, but they fill the slots) is on the bar's footer, "3/1",
     ///     NOT in the line: the line is stored on every waiting task, and a count that moves with every turn anywhere
     ///     would rewrite them all (a save, a pulse and an UpdatedAt bump each) several times a minute for hours (review
-    ///     of the branch). The pace itself moves seldom (UsagePace.Next lets it rise one a minute at most).
+    ///     of the branch). The pace itself moves seldom (UsagePace.Next lets it rise one a minute at most, one every 15 seconds while it climbs out of a busy spell on a calm machine).
     ///
     /// The status line is meant to stay short (about 60 characters), so the words are terse; the bar's tooltip and
     /// `deskbar.cmd usage` carry the full reason (Summary, WithPace).

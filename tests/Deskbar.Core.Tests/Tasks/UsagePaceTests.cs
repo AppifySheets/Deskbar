@@ -440,9 +440,11 @@ public class UsagePaceTests
         var busy = UsagePace.Next(Maybe<PaceDecision>.None, Input(Read(0), busy: "busy"));
         var first = UsagePace.Next(busy, Input(Read(0), now: T0.AddMinutes(1)) with { Calm = true });
         var second = UsagePace.Next(first, Input(Read(0), now: T0.AddMinutes(1).AddSeconds(15)) with { Calm = true });
+        var loaded = UsagePace.Next(first, Input(Read(0), now: T0.AddMinutes(1).AddSeconds(15)));
 
         Assert.Equal(1, first.Pace);
         Assert.Equal(2, second.Pace);
+        Assert.Equal(1, loaded.Pace);
         Assert.EndsWith("after the machine was busy", first.Why);
     }
 
@@ -455,6 +457,7 @@ public class UsagePaceTests
         var first = UsagePace.Next(reserve, Input(Read(10), settings: off, now: T0.AddMinutes(5)) with { Calm = true });
         var soon = UsagePace.Next(first, Input(Read(10), settings: off, now: T0.AddMinutes(5).AddSeconds(15)) with { Calm = true });
 
+        Assert.True(first.Pace < first.Target);
         Assert.Equal(first.Pace, soon.Pace);
     }
 
