@@ -43,6 +43,31 @@ public class SessionHostingTests
         Assert.Equal(SessionHost.ThisPc, SessionHosting.Of(new Dictionary<string, string> { [SessionHosting.KeyOf(Repo)] = "moon" }, Repo));
     }
 
+    // Report Deskbar-reports#78, fault 2: `remote run-on E:/repos/freight server` stored a key with forward slashes, and a
+    // session's folder, with backslashes, never found it. Either way of typing is the same key now, and a key stored the
+    // old way is still found.
+    [Fact]
+    public void Slashes_either_way_are_the_same_setting()
+    {
+        Assert.Equal(SessionHosting.KeyOf(@"E:\repos\freight"), SessionHosting.KeyOf("E:/repos/freight/"));
+        var typedWithSlashes = new Dictionary<string, string> { [SessionHosting.KeyOf("E:/repos/freight")] = "server" };
+        Assert.Equal(SessionHost.Server, SessionHosting.Of(typedWithSlashes, @"E:\repos\freight"));
+        var storedBeforeTheFix = new Dictionary<string, string> { ["e:/repos/freight"] = "server" };
+        Assert.Equal(SessionHost.Server, SessionHosting.Of(storedBeforeTheFix, @"E:\repos\freight\.claude\worktrees\topic"));
+    }
+
+    // Report Deskbar-reports#78, fault 3: why a start stays here names the key looked up, so a miss shows in the trace.
+    [Fact]
+    public void Why_a_start_stays_here_names_the_key()
+    {
+        var hosts = new Dictionary<string, string> { [@"e:\repos\freight"] = "busy", [@"e:\repos\other"] = "here" };
+
+        Assert.Contains(@"no run-on setting names e:\repos\deskbar", SessionHosting.WhyHere(hosts, Repo, busy: false));
+        Assert.Contains(@"e:\repos\freight", SessionHosting.WhyHere(hosts, Repo, busy: false));
+        Assert.Contains("only while this PC is busy", SessionHosting.WhyHere(hosts, @"E:\repos\freight", busy: false));
+        Assert.Contains("set to here", SessionHosting.WhyHere(hosts, @"E:\repos\other", busy: true));
+    }
+
     [Theory]
     [InlineData(SessionHost.ThisPc, false, false)]
     [InlineData(SessionHost.ThisPc, true, false)]

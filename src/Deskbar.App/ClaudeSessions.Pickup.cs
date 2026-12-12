@@ -57,6 +57,12 @@ public sealed partial class ClaudeSessions
     /// </summary>
     public bool PickUpTasks { get; set; }
 
+    /// <summary>
+    /// Whether a start of the task is on its way to the paired server (HostedStarts.Waits): pickup leaves such a task alone.
+    /// Left unset (tests, a PC never paired), none is.
+    /// </summary>
+    public Func<Guid, bool> WaitsForServer { get; set; } = _ => false;
+
     // Tasks whose picked-up start failed in this run of the app: not tried again until a restart (see the header).
     ImmutableHashSet<Guid> pickupFailed = [];
 
@@ -81,6 +87,10 @@ public sealed partial class ClaudeSessions
             .Where(task => !held || PriorityRuns(task))
             .OrderByDescending(task => task.Priority)
             .Where(task => !launching.ContainsKey(task.Id) && !pickupFailed.Contains(task.Id) && !investigated.Contains(task.Id))
+            // A start on its way to the paired server is a start in flight too, and a live session there holds the task
+            // (report Deskbar-reports#78, fault 1): a hosted start leaves the task in the backlog until its session joins,
+            // and pickup gave it a second, local session ten seconds after it was sent.
+            .Where(task => !WaitsForServer(task.Id) && !task.Sessions.Any(s => s is { Hosted: true, IsLive: true }))
             .Select(task => (Task: task, Folder: PickupFolder(task)))
             .Where(pick => pick.Folder.HasValue || SayNoFolder(pick.Task))
             .TryFirst();
@@ -88,7 +98,11 @@ public sealed partial class ClaudeSessions
         var (chosen, folder) = (next.Value.Task, next.Value.Folder.Value);
         trace?.Invoke($"claude sessions: pickup starts task {chosen.Id} in {folder}, {Running()} task sessions are running, the cap is {Cap}");
         // The "Picked up" line goes in the first message only (see the header).
-        Launch(chosen with { StatusLine = TaskPickup.PickedUpLine }, folder, Maybe<string>.None, WakeReason.QueuedStart)
+        var picked = chosen with { StatusLine = TaskPickup.PickedUpLine };
+        Task<Result<string>> Here() => Launch(picked, folder, Maybe<string>.None, WakeReason.QueuedStart);
+        // A task whose repo runs its sessions on the paired server goes there, as Start sends it (HostedStarts.Take); before
+        // report Deskbar-reports#78 pickup launched every task here, past the setting and without a word.
+        (toServer(picked, folder, Maybe<string>.None, Here) is { HasValue: true } toTheServer ? toTheServer.Value : Here())
             .ToObservable()
             .ObserveOn(scheduler)
             .TakeUntil(stopping)

@@ -5005,7 +5005,8 @@ public sealed partial class WorkspaceManager(
     // The hosts with the key set to host, or dropped for this PC (the default); null once none is left.
     static IReadOnlyDictionary<string, string>? HostsWith(IReadOnlyDictionary<string, string>? hosts, string key, Remote.SessionHost host) =>
         (hosts ?? new Dictionary<string, string>())
-            .Where(kv => kv.Key != key)
+            // On KeyOf of the stored key: a key written before KeyOf turned slashes ("e:/repos/x") is the same repo and goes.
+            .Where(kv => Remote.SessionHosting.KeyOf(kv.Key) != key)
             .Concat(host == Remote.SessionHost.ThisPc ? [] : [new KeyValuePair<string, string>(key, Remote.SessionHosting.Word(host))])
             .ToDictionary() is { Count: > 0 } left ? left : null;
 

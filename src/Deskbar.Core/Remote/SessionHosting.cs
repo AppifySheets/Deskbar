@@ -39,15 +39,35 @@ public static class SessionHosting
         _ => Here,
     };
 
-    // The setting's key for a folder: its repo's folder (a worktree finds its repo's setting, plan R9), lower case, so the
-    // key is the same however the path was typed.
-    public static string KeyOf(string folder) => MisfiledTasks.FolderKey(folder).ToLowerInvariant();
+    // The setting's key for a folder: its repo's folder (a worktree finds its repo's setting, plan R9), forward slashes
+    // turned into backslashes, lower case, so the key is the same however the path was typed. The slashes matter (report
+    // Deskbar-reports#78, fault 2): `remote run-on E:/repos/freight server` stored "e:/repos/freight", a session's folder
+    // is "E:\repos\freight", and every start of that repo silently stayed on this PC.
+    public static string KeyOf(string folder) => MisfiledTasks.FolderKey(folder.Replace('/', '\\')).ToLowerInvariant();
 
-    // The setting for a folder; this PC when there is none or its word is unknown.
+    // The setting for a folder; this PC when there is none or its word is unknown. Stored keys go through KeyOf again, so a
+    // setting written before KeyOf turned slashes (a key like "e:/repos/freight") is still found.
     public static SessionHost Of(IReadOnlyDictionary<string, string>? hosts, string folder) =>
-        hosts is not null && hosts.TryGetValue(KeyOf(folder), out var word) && Parse(word) is { IsSuccess: true } host
-            ? host.Value
-            : SessionHost.ThisPc;
+        WordOf(hosts, folder).Bind(word => Parse(word) is { IsSuccess: true } host ? Maybe.From(host.Value) : Maybe<SessionHost>.None)
+            .GetValueOrDefault(SessionHost.ThisPc);
+
+    // The stored word for a folder's repo, matched on KeyOf of both sides.
+    static Maybe<string> WordOf(IReadOnlyDictionary<string, string>? hosts, string folder)
+    {
+        var key = KeyOf(folder);
+        return (hosts ?? new Dictionary<string, string>()).TryFirst(kv => KeyOf(kv.Key) == key).Map(kv => kv.Value);
+    }
+
+    // Why a start of this folder stays on this PC, for the trace (report Deskbar-reports#78, fault 3: a missed setting was
+    // invisible). Names the key looked up and the keys set, so a key typed differently from the folder shows at once.
+    public static string WhyHere(IReadOnlyDictionary<string, string>? hosts, string folder, bool busy) =>
+        WordOf(hosts, folder) is { HasValue: true } word
+            ? Parse(word.Value) is { IsSuccess: true } host
+                ? host.Value == SessionHost.ServerWhenBusy && !busy
+                    ? $"{KeyOf(folder)} runs on the server only while this PC is busy, and it is not"
+                    : $"{KeyOf(folder)} is set to {Word(host.Value)}"
+                : $"{KeyOf(folder)} is set to {word.Value}, a word this build does not know, read as here"
+            : $"no run-on setting names {KeyOf(folder)} (set: {string.Join(", ", (hosts ?? new Dictionary<string, string>()).Keys)})";
 
     // Whether a start goes to the server: always for Server, while the machine is busy for ServerWhenBusy.
     public static bool ToServer(SessionHost host, bool busy) =>
