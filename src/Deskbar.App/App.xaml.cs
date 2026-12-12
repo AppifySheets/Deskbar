@@ -43,19 +43,14 @@ public partial class App : Application
     Remote.RemoteLinkHost? remoteLink;
 
     // A paired server's machine name by its id (TaskSession.Host), for the server chips on task lines, session lines and the
-    // bar (Deskbar task 5602b339). The link names the server only while connected, so the last name heard for each id is
-    // kept here and answers while the link is down; after a restart with the link down a chip says "the server" until it
-    // connects. Task 12bb31f2 turns the one pairing into a list of servers with their names; this is then the one place
-    // that reads that list instead.
-    System.Collections.Immutable.ImmutableDictionary<Guid, string> machinesHeard = System.Collections.Immutable.ImmutableDictionary<Guid, string>.Empty;
+    // bar (Deskbar task 5602b339). The list of servers (task 12bb31f2) names each one from its stored pairing, so the name
+    // answers while the link is down and after a restart too. A server no longer paired has no name: its chip says "the
+    // server".
+    Maybe<string> MachineOf(Guid server) =>
+        remoteLink?.Servers.FirstOrDefault(s => s.Id == server) is { Machine: { Length: > 0 } machine }
+            ? Maybe.From(machine)
+            : Maybe<string>.None;
 
-    Maybe<string> MachineOf(Guid server)
-    {
-        if (remoteLink?.Client is { PeerId: { } id, PeerMachine: { Length: > 0 } machine }
-            && machinesHeard.GetValueOrDefault(id) != machine)
-            machinesHeard = machinesHeard.SetItem(id, machine);
-        return machinesHeard.TryGetValue(server, out var name) ? Maybe.From(name) : Maybe<string>.None;
-    }
     // Sessions this PC runs for the paired client (remote sessions step 3, RemoteHosting). Built after claudeSessions,
     // which it reads; the hooks, the pipe and the keeper ask it through lambdas, so it may still be null when they first run.
     Deskbar.Hosting.RemoteHosting? remoteHosting;
