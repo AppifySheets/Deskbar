@@ -41,24 +41,37 @@ public static class GitHubCli
     // budget Petre's sessions and his nightly deploy share; the remembered output then stands. Both watches that call
     // this (PullRequestWatch every half minute, RunningChangeWatch every minute) share the one memory, keyed by the path.
     // It lives as long as the process and holds one short JSON per pull request ever looked at, a few dozen a day.
-    static async Task<Result<string>> Pull(string gh, PullRequestLink link)
+    static Task<Result<string>> Pull(string gh, PullRequestLink link) =>
+        Conditional(gh, $"pull:{link.Key}", AskedPullRequests.RestPath(link), AskedPullRequests.RestJq);
+
+    // One REST path through `jq`, asked with the last answer's ETag remembered under `key` (ConditionalRest). One page
+    // only: gh's --paginate with --include prints every page's headers between the bodies, so a paginated question cannot
+    // be asked this way, and its callers ask in full when a page comes back full.
+    //
+    // The key need not name the path exactly. An ETag is GitHub's digest of the answer, so an ETag remembered for another
+    // path (Changed's question moves to the next hour) answers 304 only when the new answer is the same, and the
+    // remembered output is then the right one anyway (Deskbar task 6ac96ad2). One entry per key keeps the memory to one
+    // short answer per pull request and per repository asked about, for the life of the process.
+    static async Task<Result<string>> Conditional(string gh, string key, string path, string jq)
     {
-        var last = PullAnswers.TryGetValue(link.Key, out var known) ? Maybe.From(known) : Maybe<RestAnswer>.None;
-        var answer = ConditionalRest.Read(
-            await new ClaudeCli(gh).Run(ConditionalRest.Arguments(AskedPullRequests.RestPath(link), AskedPullRequests.RestJq, last), null, Timeout),
-            last);
+        var last = Answers.TryGetValue(key, out var known) ? Maybe.From(known) : Maybe<RestAnswer>.None;
+        var answer = ConditionalRest.Read(await new ClaudeCli(gh).Run(ConditionalRest.Arguments(path, jq, last), null, Timeout), last);
         // Only a new answer is written: a 304 hands back `last`, and writing it could put an older ETag over the newer
         // answer another watch stored meanwhile (it would heal at the cost of one paid look, but need not happen).
         answer.Tap(a => a.Remember.Match(
-            remember => { if (last.HasNoValue || last.Value.ETag != remember.ETag) PullAnswers[link.Key] = remember; },
-            () => PullAnswers.TryRemove(link.Key, out _)));
+            remember => { if (last.HasNoValue || last.Value.ETag != remember.ETag) Answers[key] = remember; },
+            () => Answers.TryRemove(key, out _)));
         return answer.Map(a => a.Output);
     }
 
-    // The last answer per pull request, keyed by PullRequestLink.Key (lower-cased, so two spellings of a repository share
-    // one entry), for Pull's If-None-Match. Concurrent: the watches look from the thread pool and can ask the same pull
-    // request at once.
-    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, RestAnswer> PullAnswers = new();
+    // The last answer per key, for Conditional's If-None-Match: a pull request by PullRequestLink.Key (lower-cased, so two
+    // spellings of a repository share one entry), a repository's "what changed" and the inbox's questions by name.
+    // Concurrent: the watches look from the thread pool and can ask the same thing at once.
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, RestAnswer> Answers = new();
+
+    // Whether a one-page answer filled its page, so more pages may follow and the question must be asked in full.
+    static bool FullPage(string output, int pageSize) =>
+        output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length >= pageSize;
 
     /// <summary>
     /// What GitHub says about one pull request (task 8470d176; RunningChanges holds the rules): its state and merge commit
@@ -162,11 +175,20 @@ public static class GitHubCli
     /// number per line (`--jq ".[].number"`), read by TaskIssues.ParseChanged. A failure as for <see cref="Repository"/>;
     /// the poll then looks at nothing in that repository and asks from the same time next minute.
     /// </summary>
-    public static Task<Result<IReadOnlyList<int>>> Changed(string owner, string repo, DateTimeOffset since) =>
-        Find() is { HasValue: true } gh
-            ? new ClaudeCli(gh.Value).Run(["api", "--paginate", TaskIssues.ChangedPath(owner, repo, since), "--jq", ".[].number"], null, Timeout)
+    ///
+    /// Asked from the start of the since's hour with the last answer's ETag (TaskIssues.ChangedHourPath, Deskbar task
+    /// 6ac96ad2), so a repository where nothing moved answers 304 and costs nothing; only a full page (more than a page of
+    /// threads moved within the hour) is asked again in full, paginated, from the exact since.
+    public static async Task<Result<IReadOnlyList<int>>> Changed(string owner, string repo, DateTimeOffset since)
+    {
+        if (Find() is not { HasValue: true } gh) return Result.Failure<IReadOnlyList<int>>(NoGh);
+        var page = await Conditional(gh.Value, $"changed:{owner}/{repo}".ToLowerInvariant(), TaskIssues.ChangedHourPath(owner, repo, since), TaskIssues.ChangedJq);
+        if (page.IsFailure) return Result.Failure<IReadOnlyList<int>>(page.Error);
+        return FullPage(page.Value, TaskIssues.ChangedPage)
+            ? await new ClaudeCli(gh.Value).Run(["api", "--paginate", TaskIssues.ChangedPath(owner, repo, since), "--jq", ".[].number"], null, Timeout)
                 .Bind(TaskIssues.ParseChanged)
-            : Task.FromResult(Result.Failure<IReadOnlyList<int>>("gh.exe is not on the PATH or in %ProgramFiles%\\GitHub CLI"));
+            : TaskIssues.ParseChangedSince(page.Value, since);
+    }
 
     // ---- The Claude inbox (part 2 of the PR comment watch; InboxRules in Core holds the rules and the parsing). ----
     // Every list call is paginated: an inbox of more than one page must not lose threads, and an events list must be read
@@ -181,20 +203,28 @@ public static class GitHubCli
     /// user can see, which is why it needs no repository. A failure when gh cannot be found or run.
     /// </summary>
     public static Task<Result<IReadOnlyList<InboxThread>>> Assigned() =>
-        Find() is { HasValue: true } gh
-            ? new ClaudeCli(gh.Value).Run(["api", "--paginate", "issues?filter=assigned&state=open&labels=claude&per_page=100", "--jq", InboxRules.ThreadsJq], null, Timeout)
-                .Map(lines => InboxRules.ParseThreads(lines, false))
-            : Task.FromResult(Result.Failure<IReadOnlyList<InboxThread>>(NoGh));
+        Threads("assigned", "issues?filter=assigned&state=open&labels=claude&per_page=100")
+            .Map(lines => InboxRules.ParseThreads(lines, false));
 
     /// <summary>
     /// A repository's team intake: open threads with the label `claude` that nobody is assigned to
     /// (<c>assignee=none</c>), read like <see cref="Assigned"/> but flagged as intake. A failure as for <see cref="Assigned"/>.
     /// </summary>
     public static Task<Result<IReadOnlyList<InboxThread>>> Intake(string owner, string repo) =>
-        Find() is { HasValue: true } gh
-            ? new ClaudeCli(gh.Value).Run(["api", "--paginate", $"repos/{owner}/{repo}/issues?state=open&labels=claude&assignee=none&per_page=100", "--jq", InboxRules.ThreadsJq], null, Timeout)
-                .Map(lines => InboxRules.ParseThreads(lines, true))
-            : Task.FromResult(Result.Failure<IReadOnlyList<InboxThread>>(NoGh));
+        Threads($"intake:{owner}/{repo}".ToLowerInvariant(), $"repos/{owner}/{repo}/issues?state=open&labels=claude&assignee=none&per_page=100")
+            .Map(lines => InboxRules.ParseThreads(lines, true));
+
+    // One inbox question (a list of up to 100 threads per page): asked with the last answer's ETag (Conditional, Deskbar
+    // task 6ac96ad2), so an inbox that did not change answers 304 and costs nothing of the hourly REST budget, where it
+    // used to cost a call a minute. Only a full page is asked again in full, paginated, so no thread is lost.
+    static async Task<Result<string>> Threads(string key, string path)
+    {
+        if (Find() is not { HasValue: true } gh) return Result.Failure<string>(NoGh);
+        var page = await Conditional(gh.Value, key, path, InboxRules.ThreadsJq);
+        return page.IsSuccess && FullPage(page.Value, 100)
+            ? await new ClaudeCli(gh.Value).Run(["api", "--paginate", path, "--jq", InboxRules.ThreadsJq], null, Timeout)
+            : page;
+    }
 
     /// <summary>
     /// The person (not a bot) who assigned <paramref name="login"/> to the thread, from its paginated events

@@ -593,6 +593,22 @@ public sealed class TaskIssuesTests
         Assert.True(TaskIssues.ParseChanged("gh: Not Found (HTTP 404)").IsFailure);
     }
 
+    // Deskbar task 6ac96ad2: the question is asked from the start of the since's UTC hour, so it stays the same for up to
+    // an hour and GitHub can answer 304; the answer then covers the whole hour, and only what moved at or after the real
+    // since counts. A line that does not read fails the answer, as for the plain question.
+    [Fact]
+    public void The_hourly_changed_question_keeps_only_what_moved_since()
+    {
+        var since = new DateTimeOffset(2026, 12, 10, 13, 58, 7, TimeSpan.FromHours(4));
+        Assert.Equal("repos/octo-org/briefs/issues?state=all&since=2026-12-10T09:00:00Z&per_page=100", TaskIssues.ChangedHourPath("octo-org", "briefs", since));
+        Assert.Equal(TaskIssues.ChangedHourPath("octo-org", "briefs", since), TaskIssues.ChangedHourPath("octo-org", "briefs", since.AddMinutes(1)));
+
+        Assert.Equal([12, 13], TaskIssues.ParseChangedSince("7 2026-12-10T09:58:06Z\r\n12 2026-12-10T09:58:07Z\n13 2026-12-10T10:01:00Z\n", since).Value);
+        Assert.Empty(TaskIssues.ParseChangedSince("", since).Value);
+        Assert.True(TaskIssues.ParseChangedSince("7", since).IsFailure);
+        Assert.True(TaskIssues.ParseChangedSince("gh: Not Found (HTTP 404)", since).IsFailure);
+    }
+
     // Deskbar-reports #60: a side marker as the LAST line, so a comment still starts with its author's words (a
     // colleague's watcher checked that bodies start with "Client:"), reads back as the first-line marker always did.
     [Fact]

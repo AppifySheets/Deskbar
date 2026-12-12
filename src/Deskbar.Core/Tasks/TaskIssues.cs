@@ -518,6 +518,57 @@ public static class TaskIssues
         && lines.All(line => int.TryParse(line, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out _))
             ? Result.Success<IReadOnlyList<int>>(lines.Select(line => int.Parse(line, System.Globalization.CultureInfo.InvariantCulture)).ToArray())
             : Result.Failure<IReadOnlyList<int>>($"gh answered something unexpected for the changed threads: {string.Concat(output.Trim().Take(200))}");
+
+    // ASKED FROM THE HOUR, SO GITHUB CAN ANSWER 304 (Deskbar task 6ac96ad2, measured 2026-12-13). The poll asks each
+    // repository every minute from a since that moves every minute, so no two questions were alike and none could carry
+    // an ETag: about ten repositories cost about 600 of the login's 5,000 REST calls an hour. Asked from the start of the
+    // since's UTC hour instead, the question stays the same for up to an hour, so GitHub answers 304 (free) while no
+    // thread in the repository moved: measured, ten such repeats moved `used` by the background spend alone. The answer
+    // then covers more than was asked (everything since the hour), so each line carries its updated_at and
+    // ParseChangedSince keeps only what moved since the poll's real since. A 304 hands back the remembered lines, read
+    // against the newer since, which is still right: nothing moved meanwhile.
+
+    /// <summary>
+    /// <see cref="ChangedPath"/> asked from the start of <paramref name="since"/>'s UTC hour, one page of up to
+    /// <see cref="ChangedPage"/> threads, read through <see cref="ChangedJq"/>. A full page may have more behind it, and
+    /// GitHubCli.Changed then asks the exact, paginated <see cref="ChangedPath"/> instead.
+    /// </summary>
+    public static string ChangedHourPath(string owner, string repo, DateTimeOffset since) =>
+        ChangedPath(owner, repo, HourOf(since));
+
+    /// <summary>The page size of <see cref="ChangedHourPath"/>: an answer of this many lines may have more pages.</summary>
+    public const int ChangedPage = 100;
+
+    /// <summary>The --jq of <see cref="ChangedHourPath"/>: one line per thread, its number and its updated_at.</summary>
+    public const string ChangedJq = ".[] | \"\\(.number) \\(.updated_at)\"";
+
+    /// <summary>
+    /// gh's answer to <see cref="ChangedHourPath"/> through <see cref="ChangedJq"/>: the numbers of the threads updated at
+    /// or after <paramref name="since"/>. Anything that does not read is a failure, as for <see cref="ParseChanged"/>.
+    /// </summary>
+    public static Result<IReadOnlyList<int>> ParseChangedSince(string output, DateTimeOffset since)
+    {
+        var lines = output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var read = lines.Select(ReadChanged).ToArray();
+        return read.All(r => r.HasValue)
+            ? Result.Success<IReadOnlyList<int>>(read.Where(r => r.Value.Updated >= ToSecond(since)).Select(r => r.Value.Number).ToArray())
+            : Result.Failure<IReadOnlyList<int>>($"gh answered something unexpected for the changed threads: {string.Concat(output.Trim().Take(200))}");
+    }
+
+    // "123 2026-12-13T01:02:03Z": a number, a space and a time.
+    static Maybe<(int Number, DateTimeOffset Updated)> ReadChanged(string line) =>
+        line.Split(' ', 2) is [var number, var updated]
+        && int.TryParse(number, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n)
+        && DateTimeOffset.TryParse(updated, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var at)
+            ? Maybe.From((n, at))
+            : Maybe<(int, DateTimeOffset)>.None;
+
+    // The since as ChangedPath writes it, to the second: the plain question's answer included a thread updated within
+    // the second before the exact since, so this keeps the same threads.
+    static DateTimeOffset ToSecond(DateTimeOffset time) => time.AddTicks(-(time.Ticks % TimeSpan.TicksPerSecond));
+
+    static DateTimeOffset HourOf(DateTimeOffset time) =>
+        new(time.UtcDateTime.Date.AddHours(time.UtcDateTime.Hour), TimeSpan.Zero);
 }
 
 /// <summary>Whether a watched thread is an issue or a pull request (PR comment watch).</summary>
