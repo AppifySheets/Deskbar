@@ -21,11 +21,17 @@ public partial class TaskDetailWindow
     /// </summary>
     internal bool AttachIntoComment(IDataObject data)
     {
-        var others = TaskFileChip.Attachable(data);
+        // Not a file list (text, or a bitmap such as a screenshot): the picture paste, as before.
+        if (TaskFileChip.FromFiles(data) is not { HasValue: true } intake) return PasteIntoComment(data);
         // The same file twice is one attachment.
-        commentFiles.AddRange(others.Where(path => !commentFiles.Contains(path, StringComparer.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase));
-        if (others.Count > 0) RefreshCommentFiles();
-        return PasteIntoComment(data) || others.Count > 0;
+        commentFiles.AddRange(intake.Value.ByPath.Where(path => !commentFiles.Contains(path, StringComparer.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase));
+        if (intake.Value.ByPath.Count > 0) RefreshCommentFiles();
+        if (intake.Value.Pictures.Count > 0)
+        {
+            commentPictures.AddRange(intake.Value.Pictures);
+            RefreshCommentPictures();
+        }
+        return intake.Value.Any;
     }
 
     // Called by the constructor: the paperclip in the box's left column, and drops and pastes of files on the box.

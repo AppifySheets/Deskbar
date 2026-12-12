@@ -32,15 +32,18 @@ public static class TaskFiles
     // A whole line that is only a link to an address in angle brackets: [label](<address>), spaces around allowed.
     static readonly Regex FileLine = new(@"^\s*\[(?<label>[^\]\n]*)\]\(\s*<(?<path>[^<>\n]+)>\s*\)\s*$", RegexOptions.Compiled);
 
-    // The types the shell RUNS rather than opens. A click on a chip in the user's own comment opens the file in its own
-    // program (they picked it themselves), except one of these, which is shown in Explorer instead, so even a mistaken
-    // click on an attached installer or script never starts it. A type missing here still only opens for the user's own
-    // attachments; anyone else's goes by FileLink's stricter list of types that open.
-    static readonly IReadOnlySet<string> Runs = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    // The types a click OPENS on a chip in the user's own comment, beyond FileLink's list (pages, pictures, PDFs, plain
+    // text), which opens for anyone. It is a list of what opens, not of what is dangerous, for FileLink's reason: a type
+    // nobody thought of is only shown in Explorer, the harmless side to be wrong on (the review of this change found a
+    // dozen runnable types a blocklist had missed). Here: Office's and OpenDocument's macro-free documents (the old
+    // .doc, .xls and .ppt, and the "m" formats, can carry macros and are shown instead), archives, which Explorer opens
+    // as folders, and sound and video. "Own" is only a hint, since anything that posts without naming a session posts
+    // as the user (a hook, a script), so nothing on this list may run code when opened.
+    static readonly IReadOnlySet<string> OwnOpens = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
-        ".exe", ".com", ".scr", ".pif", ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh",
-        ".msi", ".msp", ".msix", ".appx", ".appinstaller", ".lnk", ".url", ".reg", ".hta", ".cpl", ".jar", ".application",
-        ".scf", ".inf", ".chm", ".dll", ".sys", ".gadget", ".settingcontent-ms", ".library-ms", ".search-ms",
+        ".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp", ".rtf",
+        ".zip",
+        ".mp3", ".wav", ".m4a", ".flac", ".mp4", ".mov", ".mkv", ".avi", ".webm",
     };
 
     /// <summary>The attachment lines taken out, in order; the rest is the text, without trailing blank lines.</summary>
@@ -101,14 +104,14 @@ public static class TaskFiles
         : $"{bytes / (1024 * 1024)} MB";
 
     /// <summary>
-    /// What a click on an attached file's chip does. In the user's own comment (<paramref name="own"/>) a file opens in its
-    /// own program unless the shell would run it (Runs), which is shown in Explorer; a folder opens in Explorer. Anywhere
-    /// else (a session's comment) FileLink.Plan decides, as for any file link. A path that is gone opens the nearest
+    /// What a click on an attached file's chip does. FileLink.Plan decides, as for any file link (a page, picture, PDF or
+    /// text file opens, a folder opens in Explorer, anything else is shown in Explorer); in the user's own comment
+    /// (<paramref name="own"/>) the documents, archives and media of OwnOpens open in their own program too. A path that is gone opens the nearest
     /// folder above it in both cases.
     /// </summary>
     public static (FileLinkAction Action, string Path) Plan(string path, bool own, Func<string, bool> fileExists, Func<string, bool> folderExists) =>
-        own && !folderExists(path) && fileExists(path)
-            ? (Runs.Contains(Path.GetExtension(path)) ? FileLinkAction.Reveal : FileLinkAction.Open, path)
+        own && OwnOpens.Contains(Path.GetExtension(path)) && !folderExists(path) && fileExists(path)
+            ? (FileLinkAction.Open, path)
             : FileLink.Plan(path, fileExists, folderExists);
 
     // The line a file is written as. The label is the file's name with square brackets swapped for round ones, which the

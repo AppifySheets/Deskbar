@@ -43,7 +43,9 @@ public partial class TasksWindow
     /// </summary>
     internal bool AttachFrom(Guid id, IDataObject data)
     {
-        var others = TaskFileChip.Attachable(data);
+        // Not a file list (text, or a bitmap such as a screenshot): the picture paste, as before.
+        if (TaskFileChip.FromFiles(data) is not { HasValue: true } intake) return PasteImages(id, data);
+        var others = intake.Value.ByPath;
         if (others.Count > 0)
         {
             if (!pendingFiles.TryGetValue(id, out var list)) pendingFiles[id] = list = [];
@@ -51,9 +53,13 @@ public partial class TasksWindow
             list.AddRange(others.Where(path => !list.Contains(path, StringComparer.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase));
             RefreshPendingFiles(id);
         }
-        // Pictures go the way they always went: TaskImageFiles.FromData reads the image files of a file list, or a bitmap.
-        var pictures = PasteImages(id, data);
-        return others.Count > 0 || pictures;
+        if (intake.Value.Pictures.Count > 0)
+        {
+            if (!pendingImages.TryGetValue(id, out var pictures)) pendingImages[id] = pictures = [];
+            pictures.AddRange(intake.Value.Pictures);
+            RefreshPending(id);
+        }
+        return intake.Value.Any;
     }
 
     // The row of waiting files under a comment box, kept so an attach can redraw it without redrawing the window.

@@ -20,10 +20,12 @@ namespace Deskbar.App;
 //             TaskFiles.Plan says (the user's own: in its own program, unless the shell would run it; anyone else's:
 //             by FileLink's stricter rules). Right-click offers Open, Show in folder and Copy path.
 //
-// The size and whether the file is still there are read from the disk when the chip is drawn. Attachments are paths on a
-// drive of this machine only (TaskFiles.IsOurs refuses shares), so this is a local metadata read, and a file that has
-// gone since the comment was posted shows "Not found", dimmed, rather than failing. Nothing is cached: a file put back
-// shows again on the next redraw.
+// The size and whether the file is still there are read from the disk when the chip is drawn, on the UI thread, so only
+// on a LOCAL drive: TaskFiles.IsOurs refuses a \\server path, but a drive letter can be a mapped share, and a stat there
+// can block for the network's timeout while the server is away (and would make Deskbar contact a server named in a
+// session's comment just by drawing it). On a network drive (GetDriveType, a local answer) the chip shows the type from
+// the extension and reads nothing. A local file that has gone since the comment was posted shows "Not found", dimmed,
+// rather than failing. Nothing is cached: a file put back shows again on the next redraw.
 static class TaskFileChip
 {
     /// <summary>The Tag of a posted chip, for the tests.</summary>
@@ -41,12 +43,32 @@ static class TaskFileChip
     static readonly Geometry DocumentShape = Frozen(Geometry.Parse("M 4,1.75 L 9.25,1.75 L 12.5,5 L 12.5,14.25 L 4,14.25 Z M 9.25,1.75 L 9.25,5 L 12.5,5"));
     static readonly Geometry FolderShape = Frozen(Geometry.Parse("M 1.75,3.5 L 6,3.5 L 7.5,5 L 14.25,5 L 14.25,13 L 1.75,13 Z"));
 
+    /// <summary>What a drop, a paste or the paperclip brought: files attached by path, and pictures to copy.</summary>
+    public sealed record Intake(IReadOnlyList<string> ByPath, IReadOnlyList<TaskImageFiles.Pending> Pictures)
+    {
+        public bool Any => ByPath.Count > 0 || Pictures.Count > 0;
+    }
+
     /// <summary>
-    /// The files of a paste or a drop that attach BY PATH: every file and folder on a drive of this machine that is not a
-    /// picture (a picture is copied and shown as one, TaskImageFiles). Empty for text, a bitmap, or files on a share.
+    /// The files of a paste or a drop, sorted: every picture that can be read becomes a picture (copied and shown as one,
+    /// TaskImageFiles); every other file and folder on a drive of this machine is attached BY PATH, and so is a file named
+    /// like a picture that cannot be read as one (a .webp or .tif WPF cannot decode, a .png that is something else), so a
+    /// drop never takes a file and shows nothing. None when the data holds no file list (text, or a bitmap such as a
+    /// screenshot, which the caller hands to the picture paste as before).
     /// </summary>
-    public static IReadOnlyList<string> Attachable(IDataObject data) =>
-        FilesIn(data).Where(path => !ReportImages.LooksLikeImage(path) && TaskFiles.IsOurs(path)).ToArray();
+    public static Maybe<Intake> FromFiles(IDataObject data)
+    {
+        var files = FilesIn(data);
+        if (files.Count == 0) return Maybe<Intake>.None;
+        var read = files.Where(ReportImages.LooksLikeImage).Select(path => (Path: path, Picture: TaskImageFiles.FromFile(path))).ToArray();
+        read.Where(r => r.Picture.IsFailure).ToList()
+            .ForEach(r => ClickTrace.Write($"attachments: {r.Path} is not a picture Deskbar can read, attached by its path: {r.Picture.Error}"));
+        var byPath = files.Where(path => !ReportImages.LooksLikeImage(path))
+            .Concat(read.Where(r => r.Picture.IsFailure).Select(r => r.Path))
+            .Where(TaskFiles.IsOurs)
+            .ToArray();
+        return new Intake(byPath, read.Where(r => r.Picture.IsSuccess).Select(r => r.Picture.Value).ToArray());
+    }
 
     /// <summary>Whether a drag over a comment box brings anything it takes: files on a drive of this machine, or pictures.</summary>
     public static bool HoldsAttachments(IDataObject data) =>
@@ -163,9 +185,11 @@ static class TaskFileChip
     // The chip's content: the picture, then the name over "TYPE, size" (or "Not found").
     static StackPanel Face(string path)
     {
-        var folder = Result.Try(() => Directory.Exists(path)).GetValueOrDefault(false);
-        var size = folder ? Maybe<long>.None : Result.Try(() => new FileInfo(path)).Map(info => info.Exists ? Maybe.From(info.Length) : Maybe<long>.None).GetValueOrDefault(Maybe<long>.None);
-        var missing = !folder && size.HasNoValue;
+        // Nothing is read from a network drive (see the header): no size, and never "Not found".
+        var local = OnLocalDrive(path);
+        var folder = local && Result.Try(() => Directory.Exists(path)).GetValueOrDefault(false);
+        var size = folder || !local ? Maybe<long>.None : Result.Try(() => new FileInfo(path)).Map(info => info.Exists ? Maybe.From(info.Length) : Maybe<long>.None).GetValueOrDefault(Maybe<long>.None);
+        var missing = local && !folder && size.HasNoValue;
         var kind = TaskFiles.KindOf(path, folder);
         var detail = missing ? "Not found" : size.HasValue ? $"{kind}, {TaskFiles.SizeOf(size.Value)}" : kind;
         var face = new StackPanel { Orientation = Orientation.Horizontal, Opacity = missing ? 0.6 : 1 };
@@ -191,6 +215,13 @@ static class TaskFileChip
         });
         return face;
     }
+
+    // Whether the path's drive is one of this machine's own disks (fixed, removable, optical, RAM), not a mapped share or
+    // one Windows cannot name. GetDriveType answers from the drive table without going to the network.
+    static bool OnLocalDrive(string path) =>
+        Result.Try(() => new DriveInfo(path[..1]).DriveType)
+            .Map(type => type is DriveType.Fixed or DriveType.Removable or DriveType.CDRom or DriveType.Ram)
+            .GetValueOrDefault(false);
 
     // The rounded frame around a chip, with the full path as its hover text.
     static Border Frame(UIElement face, string path) => new()
