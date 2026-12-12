@@ -1234,7 +1234,8 @@ sealed class CommentWaker : IDisposable
             // the new run reads, so nothing is carried. A run that cannot start says why in the thread, as Nothing does.
             case WakePlan.FreshRun:
                 // A stranded comment's retry carries words taken out of an inbox: they go back there (Unstranded).
-                if (delivery.Retrying is not null) delivery.Undelivered?.Invoke();
+                // So do a retired waiter's leftovers (Orphaned; review of the branch): the run reads the thread, not the inbox.
+                if (delivery.Retrying is not null || delivery.Reason == WakeReason.LeftInInbox) delivery.Undelivered?.Invoke();
                 (startRun?.Invoke(taskId, delivery.ByUser) ?? Result.Failure("Deskbar cannot start runs yet"))
                     .Tap(() => trace?.Invoke($"comment waker: {delivery.What} on {taskId} starts a run of the recurring task"))
                     // The run reads the thread first (Deskbar task 3fa342e8): the comment counts as read.
@@ -1250,7 +1251,8 @@ sealed class CommentWaker : IDisposable
             // of the thread's line say it was the reply on GitHub, not a comment of the user's, and the start is capped
             // (ByUser false: StartForReply in the App), since a colleague's reply is no click of the user's.
             case WakePlan.StartNew:
-                if (delivery.Retrying is not null) delivery.Undelivered?.Invoke();
+                // So do a retired waiter's leftovers (Orphaned; review of the branch): the run reads the thread, not the inbox.
+                if (delivery.Retrying is not null || delivery.Reason == WakeReason.LeftInInbox) delivery.Undelivered?.Invoke();
                 (startNew?.Invoke(task, delivery.ByUser) ?? Result.Failure("Deskbar cannot start sessions yet"))
                     .Tap(() => trace?.Invoke($"comment waker: {delivery.What} on {taskId} starts a new session, none is left to resume"))
                     // The new session reads the thread first (ClaudeStart.CarryOn; Deskbar task 3fa342e8): read.
@@ -1601,7 +1603,10 @@ sealed class CommentWaker : IDisposable
     public void Orphaned(string sessionId)
     {
         if (!inbox.Waiting(sessionId)) return;
-        if (tasks.Board.Tasks.FirstOrDefault(t => t.IsOpen && t.Sessions.Any(session => session.Id == sessionId)) is not { } task) return;
+        // Only a task the session still works for: one it moved on from, or that /clear or the user ended it on, would hand
+        // its words to another of the task's sessions (review of the branch).
+        if (tasks.Board.Tasks.FirstOrDefault(t => t.IsOpen && t.Sessions.Any(session => session.Id == sessionId
+                && !session.Moved && !session.Replaced && !session.EndedByUser)) is not { } task) return;
         trace?.Invoke($"comment waker: {sessionId}'s waiter was retired with messages in its inbox, so the session is resumed with them");
         var taken = Maybe<string>.None;
         leftovers.OnNext(new Delivery(task.Id, "messages left in a retired waiter's inbox", _ => "")
@@ -1611,14 +1616,34 @@ sealed class CommentWaker : IDisposable
             // One per task while it waits for a slot: a second sweep retiring the same session's next waiter finds the same
             // inbox, and the first delivery takes all of it.
             HeldOnce = "left-in-inbox:" + sessionId,
-            StillDue = () => Open(task.Id) && inbox.Lapsed(sessionId) && inbox.Waiting(sessionId),
+            // Due while the waiter stays retired and there is something to carry, in the inbox or already taken. The words
+            // are taken in Compose, which runs BEFORE the delivery can be held for a slot (DeliverOnce), so a held one keeps
+            // them here in `taken` across the hold and adds what arrived meanwhile when it goes (review of the branch: a
+            // held delivery that checked only the inbox was dropped with the words). Should a new waiter take over while
+            // it waits (the user resumed the session, a typed turn), the taken words go back to its inbox for it to read.
+            StillDue = () =>
+            {
+                if (!Open(task.Id)) return false;
+                if (inbox.Lapsed(sessionId)) return taken.HasValue || inbox.Waiting(sessionId);
+                PutBack();
+                return false;
+            },
             Compose = _ =>
             {
-                taken = inbox.Take(sessionId);
+                var more = inbox.Take(sessionId);
+                taken = string.Join("\n\n", new[] { taken, more }.Where(part => part.HasValue).Select(part => part.Value)) is { Length: > 0 } all
+                    ? Maybe.From(all)
+                    : Maybe<string>.None;
                 return Task.FromResult(taken.GetValueOrDefault(""));
             },
-            Undelivered = () => taken.Tap(text => inbox.Deliver(sessionId, text)),
+            Undelivered = PutBack,
         });
+
+        void PutBack()
+        {
+            taken.Tap(text => inbox.Deliver(sessionId, text));
+            taken = Maybe<string>.None;
+        }
     }
 
     // --- a comment taken but not picked up (task 9174d637) ---------------------------------------------------------------

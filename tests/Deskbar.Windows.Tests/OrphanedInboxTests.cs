@@ -79,10 +79,36 @@ public sealed class OrphanedInboxTests : IDisposable
         Assert.True(inbox.Waiting(Session));
     }
 
-    // A real CommentWaker over an empty list of sessions, whose resumes are recorded.
-    CommentWaker Waker()
+    // Review of the branch: the words are taken before the delivery can be held for a slot, so a held one must still carry
+    // them when a slot frees, together with anything that arrived meanwhile.
+    [Fact]
+    public void Held_for_a_slot_it_still_carries_the_words_when_one_frees()
     {
-        var live = new ReplaySubject<IReadOnlyCollection<ClaudeAgent>>(1);
+        tasks.Create("Priority tasks", Maybe<Guid>.None, new TaskSession(Session, Folder, DateTimeOffset.UnixEpoch, Maybe<DateTimeOffset>.None));
+        using var waker = Waker(() => slots);
+        Assert.True(inbox.Register(Session).IsSuccess);
+        Assert.True(inbox.Deliver(Session, "Your question is settled").IsSuccess);
+        inbox.Retire(Session);
+
+        waker.Orphaned(Session);
+        Assert.False(SpinWait.SpinUntil(() => resumes.Count > 0, TimeSpan.FromMilliseconds(500)));
+        Assert.True(inbox.Deliver(Session, "the manager commented").IsSuccess);
+
+        slots = 1;
+        live.OnNext([]);
+
+        Assert.True(SpinWait.SpinUntil(() => resumes.Count > 0, TimeSpan.FromSeconds(10)));
+        var resume = Assert.Single(resumes);
+        Assert.Contains("Your question is settled", resume.Message);
+        Assert.Contains("the manager commented", resume.Message);
+    }
+
+    int slots;
+    readonly ReplaySubject<IReadOnlyCollection<ClaudeAgent>> live = new(1);
+
+    // A real CommentWaker over an empty list of sessions, whose resumes are recorded.
+    CommentWaker Waker(Func<int>? freeSlots = null)
+    {
         live.OnNext([]);
         return new CommentWaker(tasks, () => true, live, _ => true, _ => false, inbox,
             (taskId, session, message, _, reason) =>
@@ -90,6 +116,6 @@ public sealed class OrphanedInboxTests : IDisposable
                 resumes.Add((taskId, session.Id, message, reason));
                 return System.Threading.Tasks.Task.FromResult(Result.Success());
             },
-            _ => System.Threading.Tasks.Task.FromResult(Result.Success()));
+            _ => System.Threading.Tasks.Task.FromResult(Result.Success()), freeSlots: freeSlots);
     }
 }
