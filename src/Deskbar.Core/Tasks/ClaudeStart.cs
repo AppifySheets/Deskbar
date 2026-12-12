@@ -345,9 +345,14 @@ public static class ClaudeStart
     /// </summary>
     public static IReadOnlyList<string> Folders(TaskItem task, TaskBoard board, IEnumerable<string> editorFolders,
         Maybe<string> workspaceFolder = default, IReadOnlyCollection<string>? hidden = null, bool guessAnyway = false) =>
-        task.Sessions.Where(s => s.Folder != "").OrderByDescending(s => s.Joined).FirstOrDefault() is { } latest
+        // A session whose folder is hidden (the sort-out folder, which the app always hides) is not where the task lives:
+        // the newest session in any other folder answers instead, and with none the task is guessed like a new one.
+        task.Sessions.Where(s => s.Folder != "" && !IsHidden(s.Folder, hidden)).OrderByDescending(s => s.Joined).FirstOrDefault() is { } latest
             ? [RepoOf(latest.Folder)]
             : NewTaskFolders(task.WorkspaceId, task.ParentId, board, editorFolders, workspaceFolder, hidden, guessAnyway);
+
+    static bool IsHidden(string folder, IReadOnlyCollection<string>? hidden) =>
+        (hidden ?? []).Any(h => FolderKey(h).Equals(FolderKey(folder), StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// The folders a task with no session yet would start in (the second half of <see cref="Folders"/>), for a task on

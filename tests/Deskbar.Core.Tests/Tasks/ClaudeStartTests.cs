@@ -286,6 +286,43 @@ public class ClaudeStartTests
             ClaudeStart.NewTaskFolders(workspace, Maybe<Guid>.None, board, [@"E:\repos\Editor"], @"E:\repos\Old"));
     }
 
+    // The sort-out folder is hidden by the app on every guess; a task whose only session ran there must not start there.
+    [Fact]
+    public void A_hidden_newest_session_folder_is_not_the_tasks_folder()
+    {
+        var workspace = Guid.NewGuid();
+        var sortOut = @"C:\state\sort-out";
+        var task = Task(Guid.NewGuid(), "sorted", workspace, "", Session("a", sortOut, 1));
+        var board = Board(task);
+
+        var folders = ClaudeStart.Folders(task, board, [@"E:\repos\Editor"], hidden: [sortOut]);
+
+        Assert.DoesNotContain(folders, f => ClaudeStart.FolderKey(f).Equals(sortOut, StringComparison.OrdinalIgnoreCase));
+        Assert.Equal([@"E:\repos\Editor"], folders);
+    }
+
+    // With an older session in a real repo, a hidden newest session falls back to that repo.
+    [Fact]
+    public void A_hidden_newest_session_falls_back_to_the_next_newest_sessions_repo()
+    {
+        var workspace = Guid.NewGuid();
+        var sortOut = @"C:\state\sort-out";
+        var task = Task(Guid.NewGuid(), "sorted", workspace, "", Session("a", @"E:\repos\Real", 1), Session("b", sortOut, 2));
+
+        Assert.Equal([@"E:\repos\Real"], ClaudeStart.Folders(task, Board(task), [], hidden: [sortOut.ToUpperInvariant() + @"\"]));
+    }
+
+    [Fact]
+    public void A_free_task_does_not_guess_another_free_tasks_sort_out_folder()
+    {
+        var sortOut = @"C:\state\sort-out";
+        var other = Task(Guid.NewGuid(), "other", Maybe<Guid>.None, "", Session("a", sortOut, 1));
+        var board = Board(other);
+
+        Assert.Equal([sortOut], ClaudeStart.NewTaskFolders(Maybe<Guid>.None, Maybe<Guid>.None, board, []));
+        Assert.Empty(ClaudeStart.NewTaskFolders(Maybe<Guid>.None, Maybe<Guid>.None, board, [], hidden: [sortOut]));
+    }
+
     // guessAnyway is what the Folders submenu asks with: the folder first, then the guesses, each folder once.
     [Fact]
     public void Guessing_anyway_lists_the_workspaces_folder_then_the_guesses()
