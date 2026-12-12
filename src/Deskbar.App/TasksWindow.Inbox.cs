@@ -233,7 +233,7 @@ public partial class TasksWindow
           // line changing, so their sections are part of the signature too.
           + "|" + string.Join(',', inbox.Recent.Select(l => $"{l.Id}{l.Section}"))
           + "|" + string.Join(',', view.Groups.SelectMany(g => g.Rows).Select(r => $"{r.PullRequests.Count}{r.Description.Length}{r.Cost?.Dollars}"))
-          + InboxPageSignature(view) + ManagerPageSignature();
+          + InboxPageSignature(view) + ManagerPageSignature() + HostedSignature(view);
 
     // The Inbox in place of the List (DrawRows has emptied the lines' panel and every per-line table before this): the
     // header, the footer, then the chosen tab's lines under their captions, or the task's page over them.
@@ -291,6 +291,8 @@ public partial class TasksWindow
             closing[row.Id] = row.Closing;
             Rows.Children.Add(InboxLineOf(row, line, drawnBelow));
         }
+        // The sessions this PC runs for another PC, after the owner's own lines (TasksWindow.Hosted.cs, task ee0bf0c4).
+        DrawHosted(view, inbox);
         Headers = captions;
         // THE LINES DRAWN, IN THEIR ORDER, as the List's Keys are (the tester's M1): F2 edits the selected line only when
         // it is on show (EditSelected reads Keys), so a selection in another tab is no longer renamed with no editor

@@ -63,6 +63,16 @@ public partial class App : Application
     // which it reads; the hooks, the pipe and the keeper ask it through lambdas, so it may still be null when they first run.
     Deskbar.Hosting.RemoteHosting? remoteHosting;
 
+    // Open Claude on a session this PC runs for another PC (task ee0bf0c4, TasksWindow.Hosted.cs): the same attached terminal
+    // a task's background session gets (ClaudeTaskActions.AttachTo), titled for the other PC, on the desktop in front.
+    void OpenHostedClaude(Core.Remote.HostedLine line, string client)
+    {
+        if (claudeActions is null || string.IsNullOrEmpty(line.ShortId)) return;
+        var agent = new Core.Tasks.ClaudeAgent(line.SessionId ?? line.ShortId, line.ShortId, line.Folder, true, line.Busy, line.Title);
+        claudeActions.AttachTo($"For {client}: {line.Title}", Maybe<Guid>.None, agent,
+            error => MessageBox.Show(error, "Deskbar", MessageBoxButton.OK, MessageBoxImage.Warning));
+    }
+
     // The private bytes under each Claude session on this PC, keyed by its short id (SessionMemory.ByShortId): one read of
     // every process, the command line read only of claude ones. On the pool, from RemoteHosting's memory sample.
     static IReadOnlyDictionary<string, long> SampleSessionMemory()
@@ -2919,6 +2929,17 @@ public partial class App : Application
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
             ClickTrace.Write);
         if (tasksBoard is not null) tasksBoard.HostedQuestions = hostedQuestionMirror;
+        // What this PC runs for the paired client, on its own bar and tasks panel (task ee0bf0c4): read at each paint, and
+        // repainted whenever RemoteHosting publishes a new view (a record, a mirrored task, a memory sample, the link). The
+        // panel is refreshed only while it shows; it builds its view afresh when it opens.
+        if (tasksBoard is not null) tasksBoard.HostedSessions = () => remoteHosting?.View ?? Core.Remote.HostedView.Empty;
+        remoteHosting.Shown
+            .ObserveOn(new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)))
+            .Subscribe(_ =>
+            {
+                floatingBar?.RepaintHosted();
+                if (tasksBoard is { IsOpen: true } board) board.Refresh();
+            });
 
         // Petre's comment on a task reaches its Claude session, waking it if idle (CommentWaker; plan
         // docs/superpowers/plans/2026-11-24-comment-wakes-session.md). It reads the sessions' list ClaudeSessions keeps,
@@ -3534,6 +3555,9 @@ public partial class App : Application
                 OpenKind = kind => tasksBoard?.ShowKind(kind),
                 // A line's server chip (Deskbar task 5602b339): the panel listing only that server's tasks.
                 OpenServer = server => tasksBoard?.ShowOnServer(server),
+                // The line for the sessions this PC runs for another PC (FloatingBar.Hosted.cs, task ee0bf0c4).
+                HostedSessions = () => remoteHosting?.View ?? Core.Remote.HostedView.Empty,
+                OpenHosted = () => tasksBoard?.ShowHosted(),
                 MachineOf = MachineOf,
                 // The paired servers' load buttons at the right of the stats line (server-first placement PR 2,
                 // FloatingBar.ServerLoad.cs): the servers with their last reports, repainted when the link changes, and the
@@ -3997,7 +4021,14 @@ public partial class App : Application
             // be found and dragged to another workspace. The panel is docked beside the bar and pinned to every desktop,
             // so there is nothing to find or drag: its handle opts out of the window list the way the bar's own does,
             // BEFORE its first show, or that first EVENT_OBJECT_SHOW slips through and the bar acquires a row for it.
-            var tasksWindow = new TasksWindow();
+            var tasksWindow = new TasksWindow
+            {
+                // The sessions this PC runs for another PC (TasksWindow.Hosted.cs, task ee0bf0c4): a terminal attached here,
+                // and the worktree in File Explorer. Nothing else: the other PC owns those tasks.
+                OpenHostedClaude = OpenHostedClaude,
+                OpenHostedFolder = folder => Deskbar.Windows.Processes.DetachedLauncher.Start("explorer.exe", [folder], null)
+                    .TapError(e => ClickTrace.Write($"hosted: {folder} not opened: {e}")),
+            };
             var tasksHwnd = new WindowInteropHelper(tasksWindow).EnsureHandle();
             monitor.Ignore(tasksHwnd);
             // Its app bar answers the bar's strip notices (TasksPanel: it registers after every registration of the

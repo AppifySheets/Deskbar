@@ -118,7 +118,7 @@ public partial class FloatingBarTaskListTests
         Func<bool>? knowsActivity = null, Func<TaskItem, bool>? claudeBusy = null, Func<TaskItem, bool>? claudeStarting = null,
         Func<Maybe<Guid>>? lastAddStart = null, Action<Guid>? openTaskWindow = null,
         Func<Guid, Action, ContextMenu?>? startClaudeAndOpen = null, Func<Guid, Task<Result>>? startSortOut = null,
-        Func<bool>? sortOutAvailable = null)
+        Func<bool>? sortOutAvailable = null, Func<Deskbar.Core.Remote.HostedView>? hosted = null, Action? openHosted = null)
     {
         var harness = Harness.Build();
         var minutes = 0;
@@ -139,6 +139,9 @@ public partial class FloatingBarTaskListTests
             ToggleTasksPanel = openWindow,
             OpenManager = openManager,
             UsageLine = usageLine,
+            // The line for the sessions this PC runs for another PC (task ee0bf0c4): none unless a test hands a view in.
+            HostedSessions = hosted,
+            OpenHosted = openHosted,
             SessionSlots = sessionSlots,
             SetSessionCap = setSessionCap,
             ManagerAsks = managerAsks,
