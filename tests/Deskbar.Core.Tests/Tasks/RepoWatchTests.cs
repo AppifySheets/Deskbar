@@ -341,19 +341,48 @@ public sealed class RepoWatchTests
         Assert.Empty(Poll(RepoWatchState.Empty, board, Checked(Pr1, "abc1234567", HeadChecks.Failure)).Nudges);
     }
 
-    // A push is a new head: finished checks on a head never seen running are not told (they belong to no run the watch
-    // saw), and the new head's run is told when it ends.
+    // A push is a new head, and its run is told when it ends: also when it already finished by the first poll after the
+    // push (review finding: a fast suite, or a push whose workflows all skip, ends inside the minute between polls).
     [Fact]
-    public void ChecksOnANewHeadAreToldOnlyAfterSeenRunning()
+    public void ChecksOnANewHeadAreToldEvenWhenFinishedByTheFirstPoll()
     {
         var (board, _) = Board(Pr1);
         var running = Poll(RepoWatchState.Empty, board, Checked(Pr1, "aaa", HeadChecks.Pending));
 
         var pushed = Poll(running.State, board, Checked(Pr1, "bbb", HeadChecks.Success));
-        Assert.Empty(pushed.Nudges);
+        Assert.Contains("head bbb", Assert.Single(pushed.Nudges).Text);
+        Assert.Empty(Poll(pushed.State, board, Checked(Pr1, "bbb", HeadChecks.Success)).Nudges);
 
         var again = Poll(pushed.State, board, Checked(Pr1, "ccc", HeadChecks.Pending));
         Assert.Contains("head ccc", Assert.Single(Poll(again.State, board, Checked(Pr1, "ccc", HeadChecks.Failure)).Nudges).Text);
+    }
+
+    // Review finding: a memory that went stale (the task left flight, so its pull request was not asked about) is no
+    // memory: when the task comes back, checks that finished meanwhile are not told as news.
+    [Fact]
+    public void AStaleMemoryTellsNothing()
+    {
+        var (board, _) = Board(Pr1);
+        var running = Poll(RepoWatchState.Empty, board, Checked(Pr1, "abc", HeadChecks.Pending));
+
+        var later = RepoWatch.Poll(running.State, board, Repository, [Checked(Pr1, "abc", HeadChecks.Success)], Now.AddHours(3));
+        Assert.Empty(later.Nudges);
+        // A new head after the gap is first seen too.
+        Assert.Empty(RepoWatch.Poll(running.State, board, Repository, [Checked(Pr1, "def", HeadChecks.Failure)], Now.AddHours(3)).Nudges);
+        // Within the window a poll or two may have failed in between: still told.
+        Assert.Single(RepoWatch.Poll(running.State, board, Repository, [Checked(Pr1, "abc", HeadChecks.Success)], Now.AddMinutes(4)).Nudges);
+    }
+
+    // A pass waits for a snoozed task's snooze to end; a failure still reaches it, as a conflict does.
+    [Fact]
+    public void ASnoozedTaskHearsAFailureButNotAPass()
+    {
+        var (board, ids) = Board(Pr1);
+        board = board.Snooze(ids[0], Now.AddDays(1), Now).Value;
+        var running = Poll(RepoWatchState.Empty, board, Checked(Pr1, "abc", HeadChecks.Pending));
+
+        Assert.Empty(Poll(running.State, board, Checked(Pr1, "abc", HeadChecks.Success)).Nudges);
+        Assert.Contains("A check failed", Assert.Single(Poll(running.State, board, Checked(Pr1, "abc", HeadChecks.Failure)).Nudges).Text);
     }
 
     // A failed check re-run goes Pending again on the same head: its end is told again.
