@@ -207,6 +207,17 @@ public sealed class ClaudeInboxTests
         Assert.Empty(inbox.Nudges);
     }
 
+    // A companion issue lives in a tasks-only repository; its hidden repo line names the code repository the task belongs to.
+    [Fact]
+    public void A_companion_issue_is_placed_by_its_code_repository()
+    {
+        var companion = new IssueLink("o", "site-tasks", 4);
+        using var inbox = new Inbox(hub: h => h.Assigned = Threads(Thread(companion, Made) with { Body = "Brief.\n\n<!-- deskbar:task 11111111-1111-1111-1111-111111111111 -->\n<!-- deskbar:repo o/site -->\n" }));
+        inbox.First();
+        Assert.Equal(["o/site"], inbox.Placed);
+        Assert.Equal(Maybe.From(Workspace), Assert.Single(inbox.Tasks.Board.Tasks).WorkspaceId);
+    }
+
     [Fact]
     public void Losing_claim_withdraws()
     {
