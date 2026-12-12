@@ -40,7 +40,7 @@ public static class GeminiCall
     /// <summary>
     /// Set so an expired or missing sign-in fails at once instead of the CLI opening a browser for the Google sign-in and
     /// waiting on it until the timeout (the CLI's documented switch for machines without a browser). NOT MEASURED: no
-    /// expired sign-in has been tried on the owner's PC; VN22 in the manual test script covers it.
+    /// expired sign-in has been tried on the owner's PC; VN24 in the manual test script covers it.
     /// </summary>
     public const string NoBrowserVariable = "NO_BROWSER";
 
