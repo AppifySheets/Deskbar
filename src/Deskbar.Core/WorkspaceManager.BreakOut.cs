@@ -143,14 +143,17 @@ public sealed partial class WorkspaceManager
     //     or the closing window's successor not seen yet), nothing is decided, and the sweep that adopts it decides;
     //   - the workspace must have held a window during this run (heldAWindow). After a reboot the desktops are made
     //     again empty, and a break-out must wait for its windows to come back, not go at the first close anywhere.
-    //     One made for a task's page (WorkspaceManager.TaskWorkspace.cs) also may go once its grace period is over,
-    //     so a page that never arrived does not leave it behind (MayRemoveEmptied);
+    //     One made for a task's page or a chat link (WorkspaceManager.TaskWorkspace.cs, LinkWorkspace.cs) also may go
+    //     once its grace period is over, so a window that never arrived does not leave it behind, and one restored from
+    //     an earlier run may go once this run is a few minutes old, so a throwaway whose windows closed while Deskbar was
+    //     not running does not stay for ever (task e8344117; MayRemoveEmptied has both);
     //   - nothing is decided while an app restart is under way (RestartApp, HoldBreakOuts): its windows close and come
     //     back as new ones, and the folder tier puts them back into this workspace only while it exists.
     //
     // A window minimised to the tray has left the row, so a workspace whose last window went to the tray counts as
-    // empty, as it does for Delete, and goes at the next sweep. Only workspaces Deskbar made this way are touched: one
-    // made by hand, by an older build's break-out, or by the chat link's "Open in a new workspace" is never removed here.
+    // empty, as it does for Delete, and goes at the next sweep. Only workspaces Deskbar made this way are touched: a
+    // break-out, a task page's workspace and, since task e8344117, a chat link's "Open in a new workspace". One made by
+    // hand, by an older build's break-out, or by an older build's link is never removed here.
     //
     // Never throws: OnDisappeared runs inside the window event subscription, and a throw there would end it. Never runs
     // inside itself: its COM calls pump messages, and a window event pumped mid-removal would remove the same desktop
@@ -268,8 +271,9 @@ public sealed partial class WorkspaceManager
     // third from the end of his list: Beeper broken out of it was drawn under BTC, among the rows his docked bar had no
     // room for and clips, and he asked "i can't see the active beeper workspace, is it invisible". A break-out pins the
     // new one too (PinnedLikeFront), which draws it in the pinned block right below its source. A link's workspace
-    // (WorkspaceManager.LinkWorkspace.cs) does not: it is never removed by itself, so its pin would leave an item on
-    // every screen's strip until someone unpinned it by hand, where a break-out's goes with its last window.
+    // (WorkspaceManager.LinkWorkspace.cs) does not. It was written when a link's workspace was never removed by itself,
+    // so its pin would have stayed on every screen's strip; it is a throwaway now (task e8344117), and still unpinned,
+    // because nobody asked for that change.
     //
     // Moving it to the top of the stored list instead was tried and dropped in review: a row with no colour of its own
     // takes its colour from its stored place (LaneColour), so every such row would change colour while the throwaway
