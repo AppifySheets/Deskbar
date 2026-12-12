@@ -602,10 +602,6 @@ public static class ControlUsage
                 + "      georgian (the default) sends notes in Georgian, always every note, never none. The recording goes to\n"
                 + "      Google under your Google sign-in; a missing, failing or slow CLI hands the note to Whisper.\n"
                 + "      status, or no word, says what is set"),
-            new("voice-screens", "[on|off|status]",
-                "Manage's \"Take screenshots while I speak\": while a voice note records, Deskbar looks at every screen once\n"
-                + "      a second and keeps the pictures that show something new (at most 10), which go with the task like\n"
-                + "      pasted ones (off by default). status, or no word, says what is set"),
             new("manager-keep", "[on|off|status]",
                 "Manage's \"Keep the manager running for the phone app\": once you have used the manager, Deskbar resumes\n"
                 + "      it whenever Claude Code retires it, so it stays in the Claude phone app over remote control. The\n"
