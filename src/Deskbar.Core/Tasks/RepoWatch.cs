@@ -158,8 +158,10 @@ public static class RepoWatch
                 && state.ConflictNudged.GetValueOrDefault(f.Link.Key) != f.BaseHead)
                 yield return (RebaseText(f, why.Value), true);
             // ITS CHECKS FINISHED (Deskbar task e741a4e0): told once per head commit, when this poll finds the checks
-            // finished on the same head the last poll saw unfinished (ChecksFinished).
-            if (ChecksFinished(f))
+            // finished on a head the watch saw pushed or running (ChecksFinished). A pass waits for a snoozed task's
+            // snooze to end (its resume briefing reads the checks then), as a BEHIND does above; a failure still
+            // reaches it, since only its session can fix it.
+            if (ChecksFinished(f) && !(task.IsSnoozed && f.Checks == HeadChecks.Success))
                 yield return (ChecksText(f), false);
             // MERGED, only if seen Open before: one first seen already merged (a link recorded late, Deskbar off while
             // it merged) is left to its session under the old rule, since nothing says it is not already past this.
@@ -175,12 +177,17 @@ public static class RepoWatch
         // not the pull request's checks before the merge, so sessions still polled those themselves and spent the shared
         // REST budget doing it. Now a poll that finds the head commit's checks finished (Success or Failure) on the same
         // head the last poll saw unfinished (Pending, or None: checks not reported yet) tells the session once.
-        // "The same head the last poll saw" is the whole guard, and it is deliberate:
+        // The guard is a FRESH memory of the pull request (written within ChecksFresh, so by one of the last few polls):
         // - a restart empties the memory, so a pull request whose CI finished while Deskbar was off is not told again on
         //   every start (it would wake every session with a green pull request); one still running when Deskbar starts is
         //   seen Pending first and told as usual;
-        // - a push is a new head, so the next CI run is told on its own; checks that start AND finish between two polls
-        //   (under a minute) go untold, which real CI does not do;
+        // - a push the watch saw (the memory holds another head) is told even when its checks already finished by the
+        //   first poll after it (review finding: a 30-second suite, or a push whose workflows all skip, finishes inside
+        //   the minute between polls, and the session, told to run no watch of its own, would wait for nothing);
+        // - a memory that went stale is no memory (review finding): a pull request whose task left flight (Done, closed,
+        //   between runs) is no longer asked about, so its entry stops being refreshed, and when the task comes back
+        //   hours later the pull request is "first seen" again rather than told about checks that ended long ago. A date
+        //   rather than pruning by repository, because a repository with nothing else in flight is not polled at all;
         // - a re-run of a failed check goes Pending again on the same head, so its end is told as well;
         // - a failure is told as soon as GitHub's rollup says FAILURE, even while other checks still run: the session can
         //   read the failure and fix it at once.
@@ -188,7 +195,8 @@ public static class RepoWatch
             f.State == PullRequestState.Open && f.HeadCommit.Length > 0
             && f.Checks is HeadChecks.Success or HeadChecks.Failure
             && state.ChecksSeen.TryGetValue(f.Link.Key, out var was)
-            && was.Head == f.HeadCommit && was.Checks is HeadChecks.Pending or HeadChecks.None;
+            && now - was.At <= ChecksFresh && was.Head.Length > 0
+            && (was.Head != f.HeadCommit || was.Checks is HeadChecks.Pending or HeadChecks.None);
 
         // One nudge per task and kind: the rebase texts apart from the rest, so the rebase nudge can skip the usage pace (WatchNudge.Rebase) without taking a merge's news along with it.
         var nudges = facts
@@ -217,9 +225,10 @@ public static class RepoWatch
                 open.Where(f => CannotLand(f).HasValue).Select(f => KeyValuePair.Create(f.Link.Key, f.BaseHead))),
             Following = [.. state.Following, .. newMerges],
             LastSuccess = Updated(state.LastSuccess, [KeyValuePair.Create(repository.ToLowerInvariant(), now)]),
-            // Task e741a4e0: each open pull request's head and checks as seen now; a merged or closed one is forgotten.
-            ChecksSeen = Updated(state.ChecksSeen.Where(kv => !endingNow.Contains(kv.Key)).ToDictionary(),
-                open.Select(f => KeyValuePair.Create(f.Link.Key, new SeenChecks(f.HeadCommit, f.Checks)))),
+            // Task e741a4e0: each open pull request's head and checks as seen now; a merged or closed one is forgotten, and
+            // so is any entry gone stale (ChecksFinished ignores those anyway), which keeps the memory small.
+            ChecksSeen = Updated(state.ChecksSeen.Where(kv => !endingNow.Contains(kv.Key) && now - kv.Value.At <= ChecksFresh).ToDictionary(),
+                open.Select(f => KeyValuePair.Create(f.Link.Key, new SeenChecks(f.HeadCommit, f.Checks, now)))),
         };
         // The deploy pull requests this poll told the end of, per task, for TaskService.Watched to keep on the tasks.
         var deployEnded = facts
@@ -228,6 +237,10 @@ public static class RepoWatch
             .ToArray();
         return new RepoWatchStep(nextState, nudges) { DeployEnded = deployEnded };
     }
+
+    // How recent a pull request's entry in RepoWatchState.ChecksSeen must be to count (see ChecksFinished): the polls come
+    // once a minute, so five minutes rides out a few failed looks, and it is the window Covers uses for "watched" too.
+    static readonly TimeSpan ChecksFresh = TimeSpan.FromMinutes(5);
 
     /// <summary>
     /// What the session hears when its task's deploy pull request is merged (task 1565789d). The merge is the step before
@@ -805,8 +818,9 @@ public sealed record RepoWatchState(
 
     /// <summary>
     /// Per open pull request (link key), its head commit and that commit's checks as the last poll saw them (Deskbar task
-    /// e741a4e0): the CI-finished nudge fires when a poll finds the SAME head finished that this memory still holds as
-    /// unfinished. An entry leaves once its pull request is seen merged or closed.
+    /// e741a4e0): the CI-finished nudge fires when a poll finds the checks finished on a head this fresh memory holds as
+    /// unfinished, or on a new head (a push the watch saw). An entry leaves once its pull request is seen merged or
+    /// closed, or once it is more than five minutes old (its pull request left flight, or its repository's polls fail).
     /// </summary>
     public IReadOnlyDictionary<string, SeenChecks> ChecksSeen { get; init; } = new Dictionary<string, SeenChecks>();
 
@@ -814,8 +828,8 @@ public sealed record RepoWatchState(
         new Dictionary<string, PullRequestState>(), new Dictionary<string, string>(), [], new Dictionary<string, DateTimeOffset>());
 }
 
-/// <summary>A pull request's head commit and its checks, as one poll saw them (RepoWatchState.ChecksSeen).</summary>
-public sealed record SeenChecks(string Head, HeadChecks Checks);
+/// <summary>A pull request's head commit and its checks, as the poll at <see cref="At"/> saw them (RepoWatchState.ChecksSeen).</summary>
+public sealed record SeenChecks(string Head, HeadChecks Checks, DateTimeOffset At);
 
 /// <summary>
 /// The memory after a poll and the nudges it produced, and the deploy pull requests whose end those nudges tell (task
