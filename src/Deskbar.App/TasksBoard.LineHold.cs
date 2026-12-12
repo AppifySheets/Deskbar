@@ -155,7 +155,22 @@ public sealed partial class TasksBoard
     // Whether the list holds still now: he touched the panel lately and a thread is open on the list as last drawn (a
     // line's thread, or a subtask opened inside its parent's thread; an id left in `expanded` for a task no longer drawn
     // opens nothing on screen).
-    bool Holding => !idle && drawnLines is { } drawn && expanded.Any(id => drawn.Ids.Contains(id) || NestedOpen(drawn, id));
+    bool Holding => !idle && drawnLines is { } drawn && OpenOnList().Any(id => drawn.Ids.Contains(id) || NestedOpen(drawn, id));
+
+    // THE THREADS THAT ARE REALLY OPEN ON SCREEN (Deskbar task 7f5f1401, Petre: "i added the task and it's missing in
+    // recent. that's the goal of recent to show me recent tasks"). In the List a thread opens inside its line, so every id
+    // in `expanded` that is drawn is an open thread. The Inbox draws no threads in its list: a task opens as a page over
+    // the list (TasksWindow.DrawInboxPage), and `expanded` keeps ids the Inbox list never shows as open (threads opened
+    // in the List before switching to the Inbox, a page left without its thread being folded). Those held the Inbox list
+    // whenever he had touched the panel in the last 45 seconds, with nothing open on screen, so a task he had just added
+    // from the bar stayed out of Recent (measured: "why the limit?" added at 17:33:25, still missing from Recent at
+    // 17:34:07 while he was at the panel). So in the Inbox only the page open counts, the one the board keeps in its view
+    // (InboxPageToKeep): while it shows, coming back to the list finds it as he left it; with no page open, nothing holds
+    // and new lines show at once, as they do in the List with every thread folded.
+    IEnumerable<Guid> OpenOnList() =>
+        !InboxShown ? expanded
+        : window.InboxPageToKeep is { } page && expanded.Contains(page) ? [page]
+        : [];
 
     static bool NestedOpen(DrawnLines drawn, Guid id) =>
         drawn.Groups.SelectMany(g => g.Rows).Concat(drawn.Cells.SelectMany(c => c.Rows)).Any(r => r.Subtasks.Any(s => s.Id == id));
