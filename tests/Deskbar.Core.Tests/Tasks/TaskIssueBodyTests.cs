@@ -276,6 +276,57 @@ public sealed class TaskIssueBodyTests
     }
 
     [Fact]
+    public void The_code_repository_comes_from_the_trailing_hidden_line()
+    {
+        var id = Guid.NewGuid();
+
+        Assert.Equal(Maybe.From("octo/site"), TaskIssueBody.CodeRepoOf($"text\n\n<!-- deskbar:task {id} -->\n<!-- deskbar:repo Octo/Site -->\n"));
+        Assert.Equal(Maybe<string>.None, TaskIssueBody.CodeRepoOf($"text\n<!-- deskbar:task {id} -->\n"));
+        Assert.Equal(Maybe<string>.None, TaskIssueBody.CodeRepoOf("text\n<!-- deskbar:repo not-a-repo -->\n"));
+        Assert.Equal(Maybe<string>.None, TaskIssueBody.CodeRepoOf("text\n<!-- deskbar:repo ../x/y -->\n"));
+    }
+
+    [Fact]
+    public void A_quoted_repo_marker_in_the_text_is_ignored()
+    {
+        var id = Guid.NewGuid();
+
+        Assert.Equal(Maybe<string>.None, TaskIssueBody.CodeRepoOf($"<!-- deskbar:repo o/quoted -->\n\n## State\n\n<!-- deskbar:task {id} -->\n"));
+        Assert.Equal("o/own", TaskIssueBody.PlacementRepo(new IssueLink("O", "Own", 1), "<!-- deskbar:repo o/quoted -->\n\ntext\n"));
+        Assert.Equal("o/site", TaskIssueBody.PlacementRepo(new IssueLink("o", "site-tasks", 1), "text\n<!-- deskbar:repo o/site -->\n"));
+    }
+
+    [Fact]
+    public void The_task_id_comes_from_the_trailing_hidden_line()
+    {
+        var id = Guid.NewGuid();
+
+        Assert.Equal(Maybe.From(id), TaskIssueBody.TaskIdOf($"text\r\n<!-- deskbar:task {id} -->\r\n<!-- deskbar:repo o/r -->\r\n"));
+        Assert.Equal(Maybe<Guid>.None, TaskIssueBody.TaskIdOf($"<!-- deskbar:task {id} -->\n\n## State\n"));
+        Assert.Equal(Maybe<Guid>.None, TaskIssueBody.TaskIdOf("text\n<!-- deskbar:task not-a-guid -->\n"));
+    }
+
+    [Fact]
+    public void Thread_facts_are_parsed_from_the_jq_line()
+    {
+        var facts = ThreadFacts.Parse("{\"title\":\"Fix it\",\"body\":\"one\\ntwo\",\"author\":\"octo-me\",\"association\":\"MEMBER\",\"state\":\"open\",\"labels\":[\"Bug\",\"Deskbar\"],\"assignees\":[\"Octo-Me\"]}").Value;
+
+        Assert.Equal("Fix it", facts.Title);
+        Assert.Equal("one\ntwo", facts.Body);
+        Assert.Equal("octo-me", facts.Author);
+        Assert.Equal("MEMBER", facts.Association);
+        Assert.True(facts.Open);
+        Assert.Equal(["bug", "deskbar"], facts.Labels);
+        Assert.Equal(["octo-me"], facts.Assignees);
+
+        var pull = ThreadFacts.Parse("{\"title\":\"PR\",\"body\":null,\"author\":\"a\",\"association\":\"NONE\",\"state\":\"closed\",\"labels\":[],\"assignees\":[]}").Value;
+        Assert.False(pull.Open);
+        Assert.Equal("", pull.Body);
+        Assert.Empty(pull.Assignees);
+        Assert.True(ThreadFacts.Parse("nonsense").IsFailure);
+    }
+
+    [Fact]
     public void Found_issues_are_read_and_pull_requests_left_out()
     {
         var lines = "{\"number\":3,\"title\":\"A\",\"body\":\"b\",\"state\":\"closed\",\"pr\":false}\n"

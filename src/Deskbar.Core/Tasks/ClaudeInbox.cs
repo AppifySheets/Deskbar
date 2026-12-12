@@ -443,7 +443,7 @@ public sealed class ClaudeInbox : IDisposable
         // person (this login assigned itself), so its requester, the issue's author, is the asker.
         var assigner = !wasIntake && assigners.TryGetValue(key, out var actor) ? actor : asked.Assigner;
         assigners.Remove(key);
-        var where = place($"{thread.Link.Owner}/{thread.Link.Repo}".ToLowerInvariant());
+        var where = place(TaskIssueBody.PlacementRepo(thread.Link, thread.Body));
         tasks.TakeThread(thread with { Body = asked.Question }, assigner, where, again.Map(a => a.ClosedTaskId), again.Map(a => a.ClosedAt))
             .Tap(task => trace?.Invoke($"claude inbox: took {key} as task {task.Id:N}" + (where.Folder.HasValue ? "" : " (no local clone: it waits for its person)")))
             .Tap(task => where.Folder.Tap(folder => start(task, folder)))

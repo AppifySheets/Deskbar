@@ -370,6 +370,16 @@ public static class GitHubCli
             : Task.FromResult(Result.Failure<FoundIssue>(NoGh));
 
     /// <summary>
+    /// A thread's facts for the Start a Deskbar task button (<c>gh api repos/o/r/issues/n --jq ThreadFacts.Jq</c>, which
+    /// answers pull requests too), parsed by ThreadFacts.Parse. Read-only.
+    /// </summary>
+    public static Task<Result<ThreadFacts>> Thread(IssueLink link) =>
+        Find() is { HasValue: true } gh
+            ? new ClaudeCli(gh.Value).Run(["api", $"repos/{link.Owner}/{link.Repo}/issues/{link.Number}", "--jq", ThreadFacts.Jq], null, Timeout)
+                .Bind(ThreadFacts.Parse)
+            : Task.FromResult(Result.Failure<ThreadFacts>(NoGh));
+
+    /// <summary>
     /// Files a task's issue (<c>POST repos/o/r/issues</c>, spec 2026-12-10-task-issue-design.md) and returns its link from
     /// <c>--jq .number</c>. The title is `-f`, the body goes through a temp file as in <see cref="PostComment"/>.
     /// </summary>

@@ -250,11 +250,45 @@ public static class TaskIssueBody
     /// issue's body, say) is never taken: adopting the wrong issue would overwrite someone's work.
     /// </summary>
     public static bool CarriesMarker(string body, Guid id) =>
+        TrailingHiddenLines(body).Contains($"<!-- deskbar:task {id} -->");
+
+    // The block of hidden lines at the very end of a body, as the one reader of it (CarriesMarker, CodeRepoOf and TaskIdOf
+    // all go through here, so a marker quoted earlier in the text is never taken by any of them).
+    static IEnumerable<string> TrailingHiddenLines(string body) =>
         body.Replace("\r\n", "\n").TrimEnd().Split('\n')
             .Reverse()
             .Select(l => l.Trim())
-            .TakeWhile(l => HiddenLine.IsMatch(l))
-            .Contains($"<!-- deskbar:task {id} -->");
+            .TakeWhile(l => HiddenLine.IsMatch(l));
+
+    // The value of the trailing hidden line of one kind ("task" or "repo"), if there is one.
+    static Maybe<string> TrailingValue(string body, string kind) =>
+        TrailingHiddenLines(body)
+            .Select(l => Regex.Match(l, $@"^<!-- deskbar:{kind} ([^ ]+) -->$", RegexOptions.CultureInvariant))
+            .Where(m => m.Success)
+            .Select(m => m.Groups[1].Value)
+            .FirstOrDefault() is { } value ? value : Maybe<string>.None;
+
+    // owner/repo with GitHub's name characters, so a hand-edited or hostile marker is never trusted as a repository.
+    static readonly Regex RepoName = new(@"^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?/[A-Za-z0-9._-]+$", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// The code repository a companion issue names in its trailing <c>&lt;!-- deskbar:repo owner/repo --&gt;</c> line, lower
+    /// case; None when there is no such line in the trailing block or its value is not an <c>owner/repo</c>. Placement
+    /// goes by this repository, not by the companion one the issue lives in (spec 2026-12-10-task-issue-design.md).
+    /// </summary>
+    public static Maybe<string> CodeRepoOf(string body) =>
+        TrailingValue(body, "repo").Where(v => RepoName.IsMatch(v)).Select(v => v.ToLowerInvariant());
+
+    /// <summary>The task id of the trailing <c>&lt;!-- deskbar:task id --&gt;</c> line; None when absent or not a Guid.</summary>
+    public static Maybe<Guid> TaskIdOf(string body) =>
+        TrailingValue(body, "task").Bind(v => Guid.TryParse(v, out var id) ? Maybe.From(id) : Maybe<Guid>.None);
+
+    /// <summary>
+    /// The repository the inbox places a thread by (lower case): the code repository its body names when it is a companion
+    /// issue, else the thread's own repository.
+    /// </summary>
+    public static string PlacementRepo(IssueLink link, string body) =>
+        CodeRepoOf(body).GetValueOrDefault($"{link.Owner}/{link.Repo}".ToLowerInvariant());
 
     // The words the task window uses for a status (TaskStatus's own comment).
     static string StatusWord(TaskStatus status) => status switch
