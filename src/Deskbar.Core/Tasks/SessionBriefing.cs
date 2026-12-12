@@ -742,11 +742,6 @@ public static class SessionBriefing
     static string Joined(IEnumerable<string> lines) => string.Join("\n", lines) + "\n";
 
     /// <summary>
-    /// What Deskbar's manager session reads when it starts: two short lines. Its real briefing is the system prompt
-    /// appended when it was started (ManagerSession.Briefing), so this only says it must not be put on a task, which keeps
-    /// the context small (the manager runs all day).
-    /// </summary>
-    /// <summary>
     /// What a sort-out session reads in place of <see cref="Start"/> (sort-out session design, step 4): the session
     /// Deskbar starts in the sort-out folder for a task flagged <see cref="TaskItem.SortingOut"/>. It finds where the ask
     /// belongs, asks the user only when it cannot tell, writes what it learned into the brief, and then either links the
@@ -757,7 +752,8 @@ public static class SessionBriefing
     /// <remarks>
     /// Given at SessionStart when the session is already on its flagged task (a resume, a compact, a join that beat the
     /// hook) and with the start prompt that names the task (RemoteControl.SortOutStart), since a fresh session has no
-    /// task yet at its SessionStart. <paramref name="shim"/> is the command the lines name, deskbar.cmd unless told
+    /// task yet at its SessionStart. Keyed on the task's flag alone, so any session started on a flagged task is briefed
+    /// this way, which is intended: the flag means the task is being sorted out. <paramref name="shim"/> is the command the lines name, deskbar.cmd unless told
     /// otherwise (the Store build has `deskbar` on the PATH). <paramref name="expand"/> makes the task's image paths
     /// absolute, as for Start. Not bounded like Start: it carries no family block and no command list, only these lines.
     /// </remarks>
@@ -785,6 +781,11 @@ public static class SessionBriefing
         ]);
     }
 
+    /// <summary>
+    /// What Deskbar's manager session reads when it starts: two short lines. Its real briefing is the system prompt
+    /// appended when it was started (ManagerSession.Briefing), so this only says it must not be put on a task, which keeps
+    /// the context small (the manager runs all day).
+    /// </summary>
     public static string Manager(string sessionId) =>
         $"This is Deskbar's manager session (id {sessionId}). It does not join or create a task for itself; its rules are in its system prompt.\n";
 
