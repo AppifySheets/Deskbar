@@ -106,6 +106,8 @@ public partial class ManageWindow : Window
         VoiceLanguageBox.SelectedIndex = (int)manager.State.VoiceLanguage;
         VoiceKeepBox.IsChecked = manager.State.VoiceKeepRecordings;
         FillVoiceMicrophones();
+        // ...and the Gemini setting with its CLI line (ManageWindow.Gemini.cs).
+        StartVoiceGemini();
         // #82. Read from the assembly at runtime, never written as a literal here: the whole reason
         // the question needs answering in the UI is that #71 leaves several versioned exes side by
         // side, and a number typed into the source would report the build it was written in rather

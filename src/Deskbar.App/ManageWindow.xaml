@@ -298,9 +298,10 @@
                              beside the task boxes. Language is AppState.VoiceLanguage (Detect lets Whisper choose between
                              English and Georgian for each note; pinning one skips that pass), Keep recordings is
                              AppState.VoiceKeepRecordings. Both apply to the next note. Their pipe twins are `voice-language`
-                             and `voice-keep`. The Gemini route and its line are pull request 2's. Microphone is
+                             and `voice-keep`. Microphone is
                              AppState.VoiceMicrophone (Deskbar task 7387962b), twin `voice-microphone`; its list is filled
-                             when the window opens and again each time it drops down, since microphones come and go. -->
+                             when the window opens and again each time it drops down, since microphones come and go. The Gemini setting below
+                             Language is ManageWindow.Gemini.cs. -->
                         <TextBlock Text="Voice notes" FontSize="15" FontWeight="SemiBold" Margin="0,20,0,6"/>
                         <TextBlock TextWrapping="Wrap" Opacity="0.75"
                                    Text="The microphone beside a task box, or Ctrl+M in it, records a note and writes its words at the caret. The words are made on this PC by Whisper, from the microphone picked below; the first use downloads its speech model (190 MB)."/>
@@ -317,6 +318,21 @@
                                 <ComboBoxItem Content="Georgian" Tag="georgian"/>
                             </ComboBox>
                         </StackPanel>
+                        <!-- GEMINI (pull request 2, ManageWindow.Gemini.cs): AppState.VoiceGemini, which notes Google's Gemini CLI
+                             writes down instead of Whisper; pipe twin `voice-gemini`. The items are in the enum's order and their
+                             Tags are the pipe's words. The line under it says where those recordings go, and the last line
+                             whether the CLI was found (filled off the UI thread when the window opens). -->
+                        <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                            <TextBlock Text="Gemini" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <ComboBox x:Name="VoiceGeminiBox" MinWidth="140" SelectionChanged="OnVoiceGeminiChanged">
+                                <ComboBoxItem Content="Georgian notes only" Tag="georgian"/>
+                                <ComboBoxItem Content="Every note" Tag="always"/>
+                                <ComboBoxItem Content="Never" Tag="never"/>
+                            </ComboBox>
+                        </StackPanel>
+                        <TextBlock TextWrapping="Wrap" Margin="0,2,0,0" Opacity="0.75"
+                                   Text="Those recordings are sent to Google and written down by Gemini, through Google's own Gemini CLI under your Google sign-in. If the CLI is missing, fails or takes over a minute, Whisper writes the note down instead."/>
+                        <TextBlock x:Name="VoiceGeminiFound" TextWrapping="Wrap" Margin="0,2,0,0" Opacity="0.75"/>
                         <CheckBox x:Name="VoiceKeepBox" Margin="0,6,0,0" Content="Keep recordings with the task"
                                   Checked="OnVoiceKeepToggled" Unchecked="OnVoiceKeepToggled"/>
                         <TextBlock TextWrapping="Wrap" Margin="20,2,0,0" Opacity="0.75"

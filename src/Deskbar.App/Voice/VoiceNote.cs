@@ -105,6 +105,8 @@ sealed class VoiceNote
     string? unplaced;
     string? heardFrom;
     (string Text, bool Error, bool Privacy)? said;
+    // Which engine is writing the note down now (NoteWriter's reports), for the line: Gemini takes longer and says so.
+    VoiceEngine writer = VoiceEngine.Whisper;
 
     /// <param name="beforeStart">Runs on a press that starts a note, before anything else: the bar opens its box for typing
     /// there (BeginTyping), so the words have an open box to land in and the keyboard goes back where it came from.</param>
@@ -378,13 +380,20 @@ sealed class VoiceNote
             return;
         }
         writing = new CancellationTokenSource();
-        var words = await VoiceNotes.Words(captured.Samples, language, writing.Token);
+        writer = VoiceEngine.Whisper;
+        // Progress made here, on the UI thread, reports back on it: the line follows the engine at work.
+        var words = await NoteWriter.Words(captured, language, new Progress<VoiceEngine>(now =>
+        {
+            if (at != generation || writer == now) return;
+            writer = now;
+            Changed();
+        }), writing.Token);
         if (at != generation)
         {
             if (kept.IsSuccess) VoiceNotes.Forget([kept.Value]);
             return;
         }
-        var heard = words.IsSuccess && words.Value.Length > 0;
+        var heard = words.IsSuccess && words.Value.Text.Length > 0;
         // Words: the recording waits with them. No words could be made: it waits anyway, so the note is not lost, and the
         // line says so. Nothing was heard: there is nothing worth keeping.
         if (kept.IsSuccess && (heard || words.IsFailure)) pending.Add(kept.Value);
@@ -392,8 +401,10 @@ sealed class VoiceNote
         said = words.IsFailure
                 ? (kept.IsSuccess ? $"{words.Error} The recording waits under the box." : words.Error, true, false)
             : !heard ? ("No words were heard.", true, false)
+            // Whisper stood in for Gemini: the words land, and the line says why (NoteWriter, THE FALLBACK).
+            : words.Value.Note is { HasValue: true } note ? (note.Value, false, false)
             : null;
-        if (heard) Put(words.Value);
+        if (heard) Put(words.Value.Text);
         Show(Phase.Idle);
     }
 
@@ -528,7 +539,7 @@ sealed class VoiceNote
                 Phase.Downloading => Row(Words($"Downloading the speech model… {downloaded:0%}", look.DimInk, look), Bar(downloaded, look)),
                 Phase.Starting => Row(Words("Opening the microphone…", look.DimInk, look)),
                 Phase.Listening => ListeningRow(look, out ticking),
-                Phase.Writing => Row(Spinner(look), Words("Writing it down…", look.DimInk, look)),
+                Phase.Writing => Row(Spinner(look), Words(writer == VoiceEngine.Gemini ? "Gemini is writing it down…" : "Writing it down…", look.DimInk, look)),
                 _ when said is { } line => line.Privacy
                     ? Row(Words(line.Text + " ", line.Error ? VoiceNotes.Red : look.DimInk, look), Link("Open settings", look, OpenPrivacy))
                     : Row(Words(line.Text, line.Error ? VoiceNotes.Red : look.DimInk, look)),

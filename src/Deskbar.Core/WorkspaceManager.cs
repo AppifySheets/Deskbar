@@ -2431,6 +2431,11 @@ public sealed partial class WorkspaceManager(
         State.VoiceMicrophone == microphone
             ? Result.Success()
             : Result.Success().Tap(() => Persist(State with { VoiceMicrophone = microphone }));
+    // Voice notes' Gemini setting (AppState.VoiceGemini, Manage and `voice-gemini`). A no-op when unchanged, as above.
+    public Result SetVoiceGemini(Voice.VoiceGemini gemini) =>
+        State.VoiceGemini == gemini
+            ? Result.Success()
+            : Result.Success().Tap(() => Persist(State with { VoiceGemini = gemini }));
 
     // The automatic update check showed an offer of `version`, or started its clock with no offer (version null,
     // which keeps the last offered version). AppState.LastUpdateOffer and LastUpdateOfferVersion, UpdateCadence.

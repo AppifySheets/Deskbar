@@ -1,0 +1,43 @@
+namespace Deskbar.Core.Voice;
+
+// THE GEMINI CLI CALL THAT WRITES A NOTE DOWN, as measured on the owner's PC (Gemini CLI 0.46.0, signed in with
+// oauth-personal). Design: docs/superpowers/specs/2026-12-12-voice-notes-design.md, "Where the words come from".
+//
+//     GEMINI_CLI_TRUST_WORKSPACE=true gemini -m flash-lite -e none --approval-mode plan -o json -p "Transcribe ... @note.wav ..."
+//
+// run in a fresh temp folder holding only the WAV (Deskbar.Windows' GeminiEngine makes and removes it):
+//
+//   -m flash-lite            7 s end to end for an 8 s note (3.3 s at Google, the rest the CLI starting); the default
+//                            model thinks first and took 19 s.
+//   -e none                  no extensions load, so nothing the user installed for coding runs here.
+//   --approval-mode plan     read-only: the CLI may read @note.wav and nothing it does can write or run anything.
+//   -o json                  one JSON object on stdout, read by GeminiReply.
+//   -p "..."                 the prompt; `@note.wav` makes the CLI attach the file beside it.
+//   GEMINI_CLI_TRUST_WORKSPACE=true   the documented headless switch: without it the CLI asks whether to trust the
+//                            folder, a question nobody is there to answer.
+//
+// Deskbar runs Google's own CLI and nothing else: it never reads the CLI's tokens or its settings, and the recording
+// goes to Google under the user's own Google sign-in (Manage's Voice notes section says so beside the setting). Pure
+// data, so a test pins the call and a change to it is a visible diff.
+public static class GeminiCall
+{
+    /// <summary>The recording's name in the call's folder; the prompt names it after an @ so the CLI attaches it.</summary>
+    public const string FileName = "note.wav";
+
+    /// <summary>The prompt. "Georgian in Georgian script": without it a Georgian note can come back transliterated.</summary>
+    public const string Prompt =
+        "Transcribe the speech in @" + FileName + " verbatim, in the language spoken (Georgian in Georgian script). "
+        + "Reply with the transcript only.";
+
+    /// <summary>The environment variable that trusts the call's folder without a question, and its value.</summary>
+    public const string TrustVariable = "GEMINI_CLI_TRUST_WORKSPACE";
+
+    public const string TrustValue = "true";
+
+    /// <summary>How long a call may take before it is ended and Whisper writes the note down instead.</summary>
+    public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(60);
+
+    /// <summary>The CLI's arguments, one by one (CommandLineQuoting quotes them for cmd and the C runtime).</summary>
+    public static IReadOnlyList<string> Arguments { get; } =
+        ["-m", "flash-lite", "-e", "none", "--approval-mode", "plan", "-o", "json", "-p", Prompt];
+}

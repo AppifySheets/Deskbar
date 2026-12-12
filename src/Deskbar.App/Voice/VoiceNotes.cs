@@ -18,8 +18,8 @@ sealed record PendingRecording(string File, TimeSpan Duration);
 //   Settings   the two Manage settings, read at the moment a note is turned into words (the App wires them to
 //              WorkspaceManager.State; the tests and a window built without the App get Detect and keep).
 //   Engine     the one WhisperEngine, made on the first note (its factory loads the model only then) and kept.
-//   Words      a note's samples to words: detection first when the Language setting asks for it, then Whisper with the
-//              route's language (VoiceRoute; PR 2 adds the Gemini engine there).
+//   Words      a note's samples to words: NoteWriter, which routes them to Whisper or Gemini (VoiceRoute) and uses the
+//              engine here as Whisper.
 //   Save       pending recordings copied under the task, task-audio\<task id>\<stamp>.wav (TaskAudio names them), all or
 //              nothing, for the same describe callbacks and posts that save pictures (TaskImageFiles.Save's twin).
 //   Player     the one MediaPlayer that plays a recording from a chip: starting another stops the one playing.
@@ -48,18 +48,8 @@ static class VoiceNotes
 
     static readonly Lazy<WhisperEngine> engine = new(() => new WhisperEngine(SpeechModel.PathIn(ModelsDir)));
 
-    /// <summary>A note's words: detected or pinned language, then Whisper (see the header).</summary>
-    internal static async Task<Result<string>> Words(float[] samples, VoiceLanguage language, CancellationToken cancel)
-    {
-        var detected = VoiceRoute.NeedsDetection(language)
-            ? await engine.Value.Detect(samples, cancel)
-            : Result.Success(Maybe<string>.None);
-        if (detected.IsFailure) return Result.Failure<string>(detected.Error);
-        var route = VoiceRoute.For(language, detected.Value);
-        ClickTrace.Write($"voice: {samples.Length / (double)Captured.SampleRate:0.0} s note, language {route.Language}"
-                         + (VoiceRoute.NeedsDetection(language) ? $" (detected {detected.Value.GetValueOrDefault("nothing")})" : " (pinned)"));
-        return await engine.Value.Transcribe(samples, route.Language, cancel);
-    }
+    /// <summary>The one Whisper engine, for NoteWriter (made on first use; its model loads only with the first note).</summary>
+    internal static WhisperEngine Whisper => engine.Value;
 
     /// <summary>
     /// The recording written as a WAV in <see cref="TempDir"/>, to wait under the box. Runs on the pool (the caller's
@@ -122,6 +112,9 @@ static class VoiceNotes
             var cutoff = DateTime.UtcNow.AddDays(-1);
             Directory.EnumerateFiles(TempDir, "*.wav").Where(file => File.GetLastWriteTimeUtc(file) < cutoff).ToList()
                 .ForEach(file => Result.Try(() => File.Delete(file)));
+            // A Gemini call's own folder (GeminiEngine, ONE FOLDER PER CALL) left by a crash mid-call, the same way.
+            Directory.EnumerateDirectories(TempDir, $"{GeminiEngine.CallFolderPrefix}*").Where(folder => Directory.GetLastWriteTimeUtc(folder) < cutoff).ToList()
+                .ForEach(folder => Result.Try(() => Directory.Delete(folder, recursive: true)));
         });
 
     /// <summary>

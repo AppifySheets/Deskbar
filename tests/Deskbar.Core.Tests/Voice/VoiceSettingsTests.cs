@@ -7,7 +7,8 @@ namespace Deskbar.Core.Tests.Voice;
 
 // Voice notes' two settings (docs/superpowers/specs/2026-12-12-voice-notes-design.md, "Settings"): AppState.VoiceLanguage
 // and AppState.VoiceKeepRecordings, their WorkspaceManager setters and their pipe twins `voice-language` and `voice-keep`
-// (RemoteControl.Voice.cs). A state.json from before them loads as Detect and keep, so no migration.
+// (RemoteControl.Voice.cs). A state.json from before them loads as Detect and keep, so no migration. Pull request 2 adds
+// AppState.VoiceGemini and `voice-gemini`, which load as GeorgianOnly the same way.
 public class VoiceSettingsTests
 {
     readonly FakeDesktops desktops = new();
@@ -190,5 +191,69 @@ public class VoiceSettingsTests
         Assert.True(manager.SetVoiceMicrophone(Focusrite with { }).IsSuccess);
 
         Assert.Same(before, manager.State);
+    }
+
+    // --- the Gemini setting (pull request 2) ---------------------------------------------------------------------------
+
+    [Fact]
+    public void A_state_file_without_the_gemini_key_loads_as_georgian_only()
+    {
+        var dir = Scratch();
+        var empty = JsonSerializer.Serialize(new { Workspaces = Array.Empty<object>(), WorkspaceRules = Array.Empty<object>(), RenameRules = Array.Empty<object>(), Inventory = new { } });
+        File.WriteAllText(Path.Combine(dir, "state.json"), empty);
+
+        Assert.Equal(VoiceGemini.GeorgianOnly, new JsonPersistenceStore(dir).Load().Value.VoiceGemini);
+        Assert.Equal(VoiceGemini.GeorgianOnly, AppState.Empty.VoiceGemini);
+    }
+
+    [Fact]
+    public void The_gemini_setting_survives_a_save_and_a_load_as_a_word()
+    {
+        var dir = Scratch();
+
+        Assert.True(new JsonPersistenceStore(dir).Save(AppState.Empty with { VoiceGemini = VoiceGemini.Never }).IsSuccess);
+
+        Assert.Equal(VoiceGemini.Never, new JsonPersistenceStore(dir).Load().Value.VoiceGemini);
+        Assert.Contains("\"Never\"", File.ReadAllText(Path.Combine(dir, "state.json")));
+    }
+
+    [Fact]
+    public void Voice_gemini_sets_and_reports_the_setting()
+    {
+        var manager = Started();
+        Assert.Contains("\"voiceGemini\": \"georgian\"", Run(manager, "voice-gemini").Output);
+
+        Assert.Equal(ControlReply.Ok, Run(manager, "voice-gemini", "always").ExitCode);
+        Assert.Equal(VoiceGemini.Always, manager.State.VoiceGemini);
+        Assert.Contains("\"voiceGemini\": \"always\"", Run(manager, "voice-gemini", "status").Output);
+
+        Assert.Equal(ControlReply.Ok, Run(manager, "voice-gemini", "Never").ExitCode);
+        Assert.Equal(VoiceGemini.Never, manager.State.VoiceGemini);
+    }
+
+    [Fact]
+    public void Voice_gemini_refuses_a_word_it_does_not_know_and_changes_nothing()
+    {
+        var manager = Started();
+
+        Assert.Equal(ControlReply.Failed, Run(manager, "voice-gemini", "sometimes").ExitCode);
+        Assert.Equal(VoiceGemini.GeorgianOnly, manager.State.VoiceGemini);
+    }
+
+    [Fact]
+    public void An_unchanged_gemini_setting_writes_nothing()
+    {
+        var manager = Started();
+        var before = manager.State;
+
+        Assert.True(manager.SetVoiceGemini(VoiceGemini.GeorgianOnly).IsSuccess);
+
+        Assert.Same(before, manager.State);
+    }
+
+    [Fact]
+    public void Voice_gemini_is_in_the_usage()
+    {
+        Assert.Contains("voice-gemini", ControlUsage.LineFor("voice-gemini"));
     }
 }

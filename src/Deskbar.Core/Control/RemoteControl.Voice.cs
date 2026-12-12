@@ -4,12 +4,13 @@ using Deskbar.Core.Voice;
 namespace Deskbar.Core.Control;
 
 // VOICE NOTES' SETTINGS BY PIPE (docs/superpowers/specs/2026-12-12-voice-notes-design.md, "Settings"). Every setting in
-// Manage has a remote twin calling the same WorkspaceManager method (CLAUDE.md, the control pipe), so these two are
+// Manage has a remote twin calling the same WorkspaceManager method (CLAUDE.md, the control pipe), so these are
 // Manage's "Voice notes" section:
 //
 //   voice-language [detect|english|georgian|status]   which language a note is in, or Detect to let Whisper choose
 //   voice-keep [on|off|status]                        keep each recording with its task, or delete it once transcribed
 //   voice-microphone [list|default|<name>|status]     which microphone a note records from (Deskbar task 7387962b)
+//   voice-gemini [georgian|always|never|status]       which notes Google's Gemini CLI writes down instead of Whisper
 //
 // No word, or status, says what is set. Anything else is a usage error that changes nothing. Recording itself has no
 // twin: it needs a person at the microphone, and a pipe command that switched a microphone on would be a strange door.
@@ -59,4 +60,12 @@ public sealed partial class RemoteControl
     object DescribeVoiceMicrophone() => manager.State.VoiceMicrophone is { } picked
         ? new { voiceMicrophone = picked.Name, id = (string?)picked.Id, present = (bool?)Microphones().Any(m => m.Id == picked.Id) }
         : new { voiceMicrophone = "default", id = (string?)null, present = (bool?)null };
+    ControlReply VoiceGeminiCommand(string word) =>
+        word.Trim().ToLowerInvariant() is "" or "status"
+            ? Success(DescribeVoiceGemini())
+            : VoiceRoute.GeminiFromWord(word) is { HasValue: true } gemini
+                ? Reply(manager.SetVoiceGemini(gemini.Value), DescribeVoiceGemini)
+                : ControlReply.Fail(ControlUsage.LineFor("voice-gemini"));
+
+    object DescribeVoiceGemini() => new { voiceGemini = VoiceRoute.WordFor(manager.State.VoiceGemini) };
 }
