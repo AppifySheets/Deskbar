@@ -64,11 +64,12 @@ public sealed partial class ClaudeSessions
     public Func<Guid, bool> WaitsForServer { get; set; } = _ => false;
 
     /// <summary>
-    /// Whether a start of the task in this folder would go somewhere now, a server or this PC, rather than wait for a server
-    /// (HostedStarts.PlacesNow, server-first placement PR 3): pickup's starts go now or not at all, so it passes over a task
-    /// that would only wait and tries the next. Left unset (tests, a PC never paired), every start goes.
+    /// Where a start of the task in this folder would go now (HostedStarts.PlaceFor, server-first placement PR 3): a server,
+    /// this PC, or nowhere yet. Pickup's starts go now or not at all, so it passes over a task that would only wait; and
+    /// only a start placed here is held by this PC's own gates (see PickUp). Left unset (tests, a PC never paired), every
+    /// start is this PC's.
     /// </summary>
-    public Func<TaskItem, string, bool> PlacesNow { get; set; } = (_, _) => true;
+    public Func<TaskItem, string, Core.Remote.Placed> PlaceFor { get; set; } = (_, _) => new Core.Remote.Placed.Here();
 
     // Tasks whose picked-up start failed in this run of the app: not tried again until a restart (see the header).
     ImmutableHashSet<Guid> pickupFailed = [];
@@ -86,12 +87,17 @@ public sealed partial class ClaudeSessions
         // The usage, the cap and the work already waiting hold pickup, except for a PRIORITY task (Deskbar task 861bbb5a,
         // PriorityRuns), which is picked up past them and ahead of the rest: work waiting for a slot is exactly what the
         // mark says it does not wait behind (review).
-        var held = blip || Waiting() > 0 || FreeSlots() <= 0 || ReserveHoldsStarts() || LoginHoldsStarts();
+        // TWO KINDS OF HOLD (server-first placement PR 3, review finding 5). The account's (the reserve and its blip) hold
+        // every pick, wherever it would run, since every machine spends the same account. This PC's own (its slots, its
+        // waiting work, its Claude login) hold only a pick that placement puts on this PC: a full or busy PC must still
+        // send backlog to an idle server, which is the point of the servers.
+        var accountHeld = blip || ReserveHoldsStarts();
+        var localHeld = Waiting() > 0 || FreeSlots() <= 0 || LoginHoldsStarts();
         var investigated = (manager.State.UsageInvestigations ?? []).Concat(manager.State.MemoryInvestigations ?? [])
             .Select(investigation => investigation.TaskId)
             .ToHashSet();
         var next = TaskPickup.Candidates(tasks.Board)
-            .Where(task => !held || PriorityRuns(task))
+            .Where(task => !accountHeld || PriorityRuns(task))
             .OrderByDescending(task => task.Priority)
             .Where(task => !launching.ContainsKey(task.Id) && !pickupFailed.Contains(task.Id) && !investigated.Contains(task.Id))
             // A start on its way to the paired server is a start in flight too, and a live session there holds the task
@@ -100,18 +106,24 @@ public sealed partial class ClaudeSessions
             .Where(task => !WaitsForServer(task.Id) && !task.Sessions.Any(s => s is { Hosted: true, IsLive: true }))
             .Select(task => (Task: task, Folder: PickupFolder(task)))
             .Where(pick => pick.Folder.HasValue || SayNoFolder(pick.Task))
-            // Not one that would only wait for a server (server-first placement PR 3, PlacesNow).
-            .Where(pick => PlacesNow(pick.Task, pick.Folder.Value))
+            // Placed: never one that would only wait for a server, and one placed here only past this PC's own gates.
+            .Select(pick => (pick.Task, pick.Folder, Place: PlaceFor(pick.Task, pick.Folder.Value)))
+            .Where(pick => pick.Place is Core.Remote.Placed.Server
+                || (pick.Place is Core.Remote.Placed.Here && (!localHeld || PriorityRuns(pick.Task))))
             .TryFirst();
         if (next.HasNoValue) return;
-        var (chosen, folder) = (next.Value.Task, next.Value.Folder.Value);
+        var (chosen, folder, place) = (next.Value.Task, next.Value.Folder.Value, next.Value.Place);
         trace?.Invoke($"claude sessions: pickup starts task {chosen.Id} in {folder}, {Running()} task sessions are running, the cap is {Cap}");
         // The "Picked up" line goes in the first message only (see the header).
         var picked = chosen with { StatusLine = TaskPickup.PickedUpLine };
-        Task<Result<string>> Here() => Launch(picked, folder, Maybe<string>.None, WakeReason.QueuedStart);
-        // A task whose repo runs its sessions on the paired server goes there, as Start sends it (HostedStarts.Take); before
-        // report Deskbar-reports#78 pickup launched every task here, past the setting and without a word.
-        (toServer(picked, folder, Maybe<string>.None, false, Here) is { HasValue: true } toTheServer ? toTheServer.Value : Here())
+        // Placed here: its gates were just passed, so it launches now. Placed on a server: sent there, as Start sends it
+        // (HostedStarts.Take); before report Deskbar-reports#78 pickup launched every task here, past the setting and
+        // without a word. Should that start come back to this PC later (a refusal, then placement here), it goes through
+        // StartHere as a capped start, past this PC's gates, never a bare launch (review finding 5).
+        Task<Result<string>> Gated() => StartHere(picked, folder, Maybe<string>.None, capped: true, WakeReason.QueuedStart);
+        (place is Core.Remote.Placed.Here
+                ? Launch(picked, folder, Maybe<string>.None, WakeReason.QueuedStart)
+                : toServer(picked, folder, Maybe<string>.None, false, Gated) is { HasValue: true } toTheServer ? toTheServer.Value : Gated())
             .ToObservable()
             .ObserveOn(scheduler)
             .TakeUntil(stopping)

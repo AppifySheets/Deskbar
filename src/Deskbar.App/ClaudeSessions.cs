@@ -730,8 +730,24 @@ public sealed partial class ClaudeSessions : IDisposable
         // queue and the cap, which pace this PC's own sessions only. A folder no server can have, and a start placed on
         // this PC (at once or once it overflows here later), go through StartHere with its cap and busy hold.
         if (toServer(task, folder, model, !capped, () => StartHere(task, folder, model, capped, reason)) is { HasValue: true } sent)
+        {
+            // HIS CLICK SENT TO A SERVER TAKES A WAITING LOCAL START'S PLACE (review finding 6), as StartHere does: left in
+            // the queue, the local start would launch a second session once a slot freed. Its caller hears how this went.
+            if (!capped) TakeOutWaitingStart(task.Id, sent.Value);
             return sent.Value;
+        }
         return StartHere(task, folder, model, capped, reason);
+    }
+
+    // A waiting local start of the task leaves the queue for a start that went another way (a server), and its caller, if
+    // any is still listening, hears that start's result. Its "Waits to start" line is HostedStarts' to replace.
+    void TakeOutWaitingStart(Guid taskId, Task<Result<string>> instead)
+    {
+        if (pendingStarts.TryFirst(pending => pending.TaskId == taskId) is not { HasValue: true } waiting) return;
+        pendingStarts = ImmutableQueue.CreateRange(pendingStarts.Where(pending => pending.TaskId != taskId));
+        instead.ContinueWith(result => waiting.Value.Done.TrySetResult(result.IsCompletedSuccessfully
+            ? result.Result
+            : Result.Failure<string>("The start did not go.")), TaskContinuationOptions.ExecuteSynchronously);
     }
 
     // The rest of Start, on this PC: his click taking a waiting start's place, then a free slot or the queue.
@@ -1061,6 +1077,11 @@ public sealed partial class ClaudeSessions : IDisposable
             pair.Pending.Done.TrySetResult(AlreadyHeld(pair.Pending.TaskId, pair.Holder.Value, pair.Pending.Reason).Result);
         });
         if (held.Count > 0) pendingStarts = ImmutableQueue.CreateRange(pendingStarts.Where(pending => held.All(pair => pair.Pending != pending)));
+        // A start of a task that a server has, or that waits for one (HostedStarts.Waits, review finding 6), leaves the queue
+        // and launches nothing: the server's session, or the waiting placement, is the task's start.
+        var elsewhere = pendingStarts.Where(pending => WaitsForServer(pending.TaskId)).ToList();
+        elsewhere.ForEach(pending => pending.Done.TrySetResult(Result.Success(Remote.HostedStarts.Sent)));
+        if (elsewhere.Count > 0) pendingStarts = ImmutableQueue.CreateRange(pendingStarts.Where(pending => !elsewhere.Contains(pending)));
         pendingStarts = ImmutableQueue.CreateRange(StartOrder.Of(pendingStarts, pending => Current(pending.TaskId), pending => pending.Asked));
         // A priority start (Deskbar task 861bbb5a) sorts to the head (StartOrder) and goes while PriorityRuns lets it, slot
         // or not; the others go as before, one per free slot outside the reserve.

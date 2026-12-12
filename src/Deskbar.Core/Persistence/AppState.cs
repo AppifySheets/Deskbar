@@ -468,9 +468,10 @@ public sealed record AppState(
 
     // THE OVERFLOW LINE (server-first placement PR 3, SessionPlacement in Core): when no server has room for a start under auto,
     // it runs on this PC only while overflow is on and this PC is under all three lines: the CPU and memory averages over
-    // the busy hold's window, and the sessions in a turn. Stricter than the busy hold's 80% and 90% on purpose: the point
-    // is that this PC stays mostly free for Petre's own work. Stored as "off" so every state.json before it reads as on;
-    // null thresholds mean OverflowSettings' defaults (50% CPU, 70% memory, 3 sessions). Set by `remote overflow`.
+    // the busy hold's window, and the sessions in a turn. Each can be set stricter than this PC's ordinary gates. Stored as "off" so every state.json before it reads as on. Null lines
+    // are this PC's ordinary gates: the machine-busy hold's CPU and memory thresholds and the session cap (Petre,
+    // 2026-12-13: "start sessions that are held when there's availability and don't wait for the remote server to be
+    // available"). Set by `remote overflow`.
     public bool OverflowOff { get; init; }
     public int? OverflowCpu { get; init; }
     public int? OverflowMemory { get; init; }
@@ -478,8 +479,7 @@ public sealed record AppState(
 
     // What placement reads of the overflow settings. Not stored.
     [JsonIgnore] public Remote.OverflowSettings Overflow =>
-        new(!OverflowOff, OverflowCpu ?? Remote.OverflowSettings.DefaultCpu, OverflowMemory ?? Remote.OverflowSettings.DefaultMemory,
-            OverflowSessions ?? Remote.OverflowSettings.DefaultSessions);
+        new(!OverflowOff, OverflowCpu ?? BusySettings.Cpu, OverflowMemory ?? BusySettings.Memory, OverflowSessions ?? ClaudeMaxSessionsInEffect);
 
     // THIS SERVER'S LABELS (server-first placement PR 3): words the person gives a server so a task can ask for it with
     // `task start <id> --on <label>`. Sent to the client in the Welcome's HostInfo.Labels, beside the OS, which counts as a

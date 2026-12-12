@@ -659,10 +659,12 @@ public static class ControlUsage
                 "whether a start under auto may run on this PC when no server has room (on by default). It does only while\n"
                 + "      this PC is under all three overflow lines. status, or no word, gives the lines and this PC's\n"
                 + "      CPU and memory averages and sessions in a turn now, as JSON"),
-            new("remote", "overflow cpu|memory|sessions <n>",
-                "the overflow lines: the CPU average (50 until set, 10 to 100), the memory-in-use average (70 until set, 30\n"
-                + "      to 99), both over the machine-busy window, and the sessions in a turn on this PC (3 until set, 1 to\n"
-                + "      50). A start overflows here only while this PC is under all three"),
+            new("remote", "overflow cpu|memory|sessions <n>|default",
+                "the overflow lines: the CPU average (10 to 100) and the memory-in-use average (30 to 99), both over the\n"
+                + "      machine-busy window, and the sessions in a turn on this PC (1 to 50). Until set, or after default, each\n"
+                + "      is this PC's ordinary gate: the machine-busy thresholds and claude-max-sessions, so a start no server\n"
+                + "      can take runs here whenever this PC would run it anyway. A start overflows here only while this PC is\n"
+                + "      under all three"),
             new("remote", "labels [<a,b,...>|clear]",
                 "server: words a client can name with task start --on to send a task here, beside this PC's OS (windows\n"
                 + "      or linux), which is a label already. Lower case, comma-separated; clear removes them; no word shows\n"

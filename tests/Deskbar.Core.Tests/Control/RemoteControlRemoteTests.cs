@@ -280,7 +280,7 @@ public sealed class RemoteControlRemoteTests
     public void Remote_overflow_sets_and_reports_the_line()
     {
         Assert.Contains(ControlUsage.All, c => c.Verb == "remote" && c.Arguments == "overflow [on|off|status]");
-        Assert.Contains(ControlUsage.All, c => c.Verb == "remote" && c.Arguments == "overflow cpu|memory|sessions <n>");
+        Assert.Contains(ControlUsage.All, c => c.Verb == "remote" && c.Arguments == "overflow cpu|memory|sessions <n>|default");
         Assert.Contains(ControlUsage.All, c => c.Verb == "remote" && c.Arguments == "labels [<a,b,...>|clear]");
         Assert.Contains(ControlUsage.All, c => c.Verb == "remote" && c.Arguments == "run-on <folder> auto|here|server|<machine>");
         var manager = Manager();
@@ -288,20 +288,26 @@ public sealed class RemoteControlRemoteTests
         var control = new RemoteControl(manager, taskSessions: new TaskSessionCommands(_ => Result.Success(), _ => [],
             (_, _, _) => Result.Success(), (_, _) => Result.Success()) { PlacementLoad = () => load });
 
+        // Petre, 2026-12-13: unset, the lines are this PC's ordinary gates, the busy hold's thresholds and the cap.
         var status = Json(control.Execute(["remote", "overflow"]));
         Assert.Equal("on", status.GetProperty("overflow").GetString());
-        Assert.Equal(50, status.GetProperty("cpu").GetInt32());
-        Assert.Equal(70, status.GetProperty("memory").GetInt32());
-        Assert.Equal(3, status.GetProperty("sessions").GetInt32());
+        Assert.Equal(manager.State.BusySettings.Cpu, status.GetProperty("cpu").GetInt32());
+        Assert.Equal(manager.State.BusySettings.Memory, status.GetProperty("memory").GetInt32());
+        Assert.Equal(manager.State.ClaudeMaxSessionsInEffect, status.GetProperty("sessions").GetInt32());
+        Assert.Equal("same as the busy hold", status.GetProperty("cpuFrom").GetString());
+        Assert.Equal("same as the cap", status.GetProperty("sessionsFrom").GetString());
         Assert.Equal(62, status.GetProperty("now").GetProperty("cpu").GetDouble());
         Assert.Equal(1, status.GetProperty("now").GetProperty("sessionsInTurn").GetInt32());
-        Assert.False(status.GetProperty("takesOverflow").GetBoolean());
-        Assert.Equal("this PC is over its overflow line (CPU 62%)", status.GetProperty("why").GetString());
+        Assert.True(status.GetProperty("takesOverflow").GetBoolean());
+        // The busy hold's own threshold moves the line with it while the line is unset.
+        Assert.True(manager.SetMachineBusyCpu(60).IsSuccess);
+        Assert.Equal("this PC is over its overflow line (CPU 62%)", Json(control.Execute(["remote", "overflow"])).GetProperty("why").GetString());
 
         Assert.Equal(ControlReply.Ok, control.Execute(["remote", "overflow", "cpu", "70%"]).ExitCode);
         Assert.Equal(ControlReply.Ok, control.Execute(["remote", "overflow", "memory", "80"]).ExitCode);
         Assert.Equal(ControlReply.Ok, control.Execute(["remote", "overflow", "sessions", "5"]).ExitCode);
         Assert.Equal(new OverflowSettings(true, 70, 80, 5), manager.State.Overflow);
+        Assert.Equal("set", Json(control.Execute(["remote", "overflow", "status"])).GetProperty("cpuFrom").GetString());
         Assert.True(Json(control.Execute(["remote", "overflow", "status"])).GetProperty("takesOverflow").GetBoolean());
 
         Assert.Equal(ControlReply.Ok, control.Execute(["remote", "overflow", "off"]).ExitCode);
@@ -316,6 +322,11 @@ public sealed class RemoteControlRemoteTests
         Assert.NotEqual(ControlReply.Ok, control.Execute(["remote", "overflow", "disk", "10"]).ExitCode);
         Assert.NotEqual(ControlReply.Ok, control.Execute(["remote", "overflow", "maybe"]).ExitCode);
         Assert.Equal(new OverflowSettings(true, 70, 80, 5), manager.State.Overflow);
+
+        // default puts a line back to the ordinary gate.
+        Assert.Equal(ControlReply.Ok, control.Execute(["remote", "overflow", "cpu", "default"]).ExitCode);
+        Assert.Null(manager.State.OverflowCpu);
+        Assert.Equal(60, manager.State.Overflow.Cpu);
     }
 
     // Server-first placement PR 3: this server's labels, lower case and once each, cleared with clear. The reply says when a

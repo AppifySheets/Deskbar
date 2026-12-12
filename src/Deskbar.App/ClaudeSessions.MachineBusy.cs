@@ -89,9 +89,11 @@ public sealed partial class ClaudeSessions
     internal Maybe<string> BusyHold() => MachineLoad.Hold(load);
 
     // This PC's load as server-first placement's overflow line reads it (SessionPlacement.WhyNotHere): the busy hold's
-    // averages over its window, none before the first reading, and the sessions in a turn as this PC's own cap counts them.
+    // averages over its window, none before the first reading, and the sessions in a turn as this PC's own cap counts them,
+    // plus the local starts still waiting for a slot (review finding 7): those will run here too, so one placement pass
+    // cannot move every waiting start into the local queue past the overflow cap.
     internal Core.Remote.ThisPcLoad PlacementLoad() =>
-        new(load.Cpu, load.Memory, SessionsInTurn());
+        new(load.Cpu, load.Memory, SessionsInTurn() + pendingStarts.Count());
 
     // The pace's Calm input (PaceInputNow): the last few seconds' load is under the release thresholds, so the climb out
     // of a busy spell may step faster (Deskbar task b4030bec, MachineLoad.Calm).

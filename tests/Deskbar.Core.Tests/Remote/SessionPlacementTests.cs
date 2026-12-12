@@ -27,9 +27,13 @@ public sealed class SessionPlacementTests
 
     static readonly ThisPcLoad Calm = new(10.0, 40.0, 0);
 
+    // A line stricter than this PC's ordinary gates, as Petre may set one; the default is the ordinary gates themselves
+    // (AppState.Overflow, tested in Remote_overflow_defaults_to_the_ordinary_gates).
+    static readonly OverflowSettings Strict = new(true, 50, 70, 3);
+
     static Placed Place(IReadOnlyList<ServerLink> servers, WantedPlace? wanted = null, ThisPcLoad? here = null, OverflowSettings? overflow = null,
         bool clicked = false, IReadOnlyDictionary<Guid, DateTimeOffset>? skipped = null, string? needsOs = null) =>
-        SessionPlacement.Place(new PlacementAsk(wanted ?? WantedPlace.Auto, servers, here ?? Calm, overflow ?? OverflowSettings.Default, clicked,
+        SessionPlacement.Place(new PlacementAsk(wanted ?? WantedPlace.Auto, servers, here ?? Calm, overflow ?? Strict, clicked,
             skipped ?? new Dictionary<Guid, DateTimeOffset>(), needsOs is null ? Maybe<string>.None : needsOs, Now));
 
     static string WaitLine(Placed placed) => Assert.IsType<Placed.Wait>(placed).Line;
@@ -152,12 +156,12 @@ public sealed class SessionPlacementTests
             refused,
         };
 
-        var line = WaitLine(Place(servers, overflow: OverflowSettings.Default with { On = false },
+        var line = WaitLine(Place(servers, overflow: Strict with { On = false },
             skipped: new Dictionary<Guid, DateTimeOffset> { [refused.Id] = Now + TimeSpan.FromMinutes(1) }));
 
         Assert.Equal("Waits for a server: IT-PC094 is busy (CPU 92%, memory 38%), VPS-1 is unreachable, FULL has 10 sessions working, its cap, "
             + "QUIET has sent no load report yet, STALE has sent no load report lately, "
-            + "OLD does not take starts (its server role is off or its Deskbar is too old), REFUSER refused a start just now, "
+            + "OLD does not take starts (its server role is off or its Deskbar is too old), REFUSER could not take this start just now, "
             + "overflow to this PC is off.", line);
     }
 
@@ -244,7 +248,7 @@ public sealed class SessionPlacementTests
 
         Assert.IsType<Placed.Here>(Place([busy], here: overloaded, clicked: true));
         Assert.IsType<Placed.Here>(Place([busy], new WantedPlace(WantedKind.AnyServer), overloaded, clicked: true));
-        Assert.IsType<Placed.Here>(Place([busy], overflow: OverflowSettings.Default with { On = false }, clicked: true));
+        Assert.IsType<Placed.Here>(Place([busy], overflow: Strict with { On = false }, clicked: true));
     }
 
     [Fact]
@@ -271,7 +275,27 @@ public sealed class SessionPlacementTests
         Assert.True(verdicts[1].Candidate);
     }
 
+    // Petre, 2026-12-13: with the ordinary gates as the line (busy hold 80% and 90%, the cap), a start no server can take
+    // runs here whenever this PC would run it anyway.
+    [Fact]
+    public void Under_the_ordinary_gates_a_start_no_server_can_take_runs_here()
+    {
+        var ordinary = new OverflowSettings(true, 80, 90, 10);
+        var servers = new[] { Server("IT-PC094", state: LinkState.Connecting), Server("FULL", working: 10, cap: 10), Server("QUIET", report: false) };
+
+        Assert.IsType<Placed.Here>(Place(servers, here: new ThisPcLoad(70.0, 85.0, 9), overflow: ordinary));
+        Assert.IsType<Placed.Wait>(Place(servers, here: new ThisPcLoad(70.0, 85.0, 10), overflow: ordinary));
+    }
+
+    [Fact]
+    public void A_line_without_its_numbers_keeps_the_machine_names()
+    {
+        Assert.Equal(SessionPlacement.ReasonsOf("Waits for a server: IT-PC094 is busy (CPU 92%, memory 61%), FULL has 10 sessions working, its cap."),
+            SessionPlacement.ReasonsOf("Waits for a server: IT-PC094 is busy (CPU 88%, memory 64.5%), FULL has 9 sessions working, its cap."));
+        Assert.NotEqual(SessionPlacement.ReasonsOf("Waits for IT-PC094 to start it."), SessionPlacement.ReasonsOf("Waits for IT-PC095 to start it."));
+    }
+
     [Fact]
     public void Why_not_here_is_none_under_the_line() =>
-        Assert.Equal(Maybe<string>.None, SessionPlacement.WhyNotHere(Calm, OverflowSettings.Default));
+        Assert.Equal(Maybe<string>.None, SessionPlacement.WhyNotHere(Calm, Strict));
 }

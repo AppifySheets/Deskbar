@@ -125,11 +125,16 @@ A start under `auto`, `server` or `<machine>`:
 The overflow line, new settings in Manage and as `remote overflow` commands:
 
 - "Overflow to this PC": on by default. Off means a start under `auto` waits for a server.
-- Overflow CPU and memory thresholds, stricter than the busy hold's 80% and 90%: defaults 50% and
-  70%, measured over the busy hold's window.
-- Overflow cap on Claude sessions running here: default 3. It counts every `claude` session on this
-  PC, Petre's own included, because the point is this PC's hardware. His own sessions are never
-  refused or moved; they only make overflow less likely.
+- Overflow CPU and memory thresholds, measured over the busy hold's window. Unset, they are the
+  busy hold's own thresholds; set, they can be stricter.
+- Overflow cap on Claude sessions running here. Unset, it is this PC's session cap. It counts the
+  sessions in a turn here and the local starts waiting for a slot.
+
+Changed 2026-12-13 at Petre's word: overflow defaults to this PC's ordinary gates. He asked to
+"start sessions that are held when there's availability and don't wait for the remote server to be
+available", so under `auto` a start no server can take right now (down, busy, at its cap, no fresh
+report) starts here whenever this PC's normal gates allow. The first design had stricter defaults
+(50% CPU, 70% memory, 3 sessions). The settings stay, so this PC can be made stricter later.
 
 The wait's status line names every machine: "Waits for a server: IT-PC094 is busy (CPU 92%),
 this PC is over its overflow line (memory 74%)". A server link that is down reads "IT-PC094 is
