@@ -2554,8 +2554,14 @@ public partial class App : Application
             .Select(_ => commentInbox.Orphans())
             .ObserveOn(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher))
             .Do(_ => commentInbox.PruneRetired())
+            // What a retired waiter's inbox still holds goes out by a resume (Deskbar task 9beb03dc, CommentWaker.Orphaned):
+            // nothing else would ever look at it again.
             .Subscribe(orphans => orphans.Where(commentInbox.RetireOrphan).ToList()
-                .ForEach(orphan => ClickTrace.Write($"comment waiter of {orphan.SessionId} retired: its Claude process has gone")));
+                .ForEach(orphan =>
+                {
+                    ClickTrace.Write($"comment waiter of {orphan.SessionId} retired: its Claude process has gone");
+                    commentWaker?.Orphaned(orphan.SessionId);
+                }));
         // ONE WAY INTO control.Execute (remote sessions step 4, review V2). The pipe used to be the only caller, and its one
         // instance made the calls one at a time. Now the hosted runner (HostedCallRunner) runs a server session's calls too,
         // and two dispatcher operations could nest while COM pumps the queue (the rebuild re-entrancy trap in CLAUDE.md),

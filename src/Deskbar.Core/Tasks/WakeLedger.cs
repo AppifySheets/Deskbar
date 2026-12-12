@@ -112,6 +112,11 @@ public enum WakeReason
     /// while its task had no open question (ClosingQuestion, SessionBriefing.QuestionNudge).
     /// </summary>
     ClosingQuestion,
+    /// <summary>
+    /// Added for Deskbar task 9beb03dc: messages left in the inbox of a session whose waiter was retired because its
+    /// Claude process had gone, delivered by resuming the session with them (CommentWaker.Orphaned).
+    /// </summary>
+    LeftInInbox,
 }
 
 /// <summary>One wake: when it was issued, the session, its task (none for the manager) and why.</summary>
@@ -166,6 +171,7 @@ public static class WakeLedger
         [WakeReason.QuestionRelay] = "question-relay",
         [WakeReason.SubtasksFinished] = "subtasks-finished",
         [WakeReason.ClosingQuestion] = "closing-question",
+        [WakeReason.LeftInInbox] = "left-in-inbox",
     }.ToImmutableDictionary();
 
     static readonly ImmutableDictionary<string, WakeReason> ByName =
