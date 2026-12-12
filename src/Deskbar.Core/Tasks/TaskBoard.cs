@@ -810,6 +810,56 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             .Map(any => Tasks.TryFirst(t => t.IsOpen && t.SortingOut && LiveOn(t, sessionId)).GetValueOrDefault(any))
             .Ensure(t => t.SortingOut, t => $"Task {t.Id.ToString()[..8]} is not being sorted out; only its sort-out session hands a task off. Use task move to move a task.");
 
+    /// <summary>
+    /// The task is to be sorted out (sort-out session design; ClaudeTaskActions.StartSortOut, the add boxes' "Sort it out"
+    /// and the line's "Sort it out again"): it is flagged <see cref="TaskItem.SortingOut"/>, and every ENDED entry of its
+    /// own is marked moved (<see cref="TaskSession.MovedAt"/>), all in this one change.
+    ///
+    /// WHY THE OLD ENTRIES ARE MARKED (Task 4's review ruling). On "Sort it out again" the task's newest entry is usually
+    /// the earlier sort-out session, ended and no longer listed. The new session takes seconds to join (ClaudeSessions
+    /// joins it once `claude --bg` has answered and the list shows it), and every poll meanwhile would read that old entry
+    /// to <see cref="SortOutGoneTwice"/> as the sort-out session gone twice and clear the flag the start just set. A moved
+    /// entry is one SortOutGoneTwice already skips.
+    /// WHY MOVED AND NOT REPLACED, though both are skipped there. Replaced is /clear's mark and means more than "skip me":
+    /// a session starting with source "clear" in the same folder within <see cref="ClearedWithin"/> of it takes the task
+    /// over (TaskService.JoinAfterClear), and the task page's chat drops a replaced entry altogether
+    /// (ClaudeChatStream), so the earlier sort-out's questions and answers would vanish from it. Moved is what
+    /// <see cref="HandOff"/> already leaves on a sort-out session's entry: history, shown up to that moment, never picked to
+    /// resume, wake, keep warm or revive. That is right for every ended entry of a task being filed afresh: whatever runs on
+    /// it next is the new sort-out session, then the session its hand-off starts.
+    /// Live entries are left alone (one may be the sort-out session itself, asked to sort out again), and so are the ones
+    /// already marked (moved, replaced, ended by the user) and a paired server's (hosted), which this PC's list never judges.
+    ///
+    /// Refused for a closed task, which takes no session. A task already flagged with nothing to mark returns this same
+    /// board, so nothing is saved.
+    /// </summary>
+    public Result<TaskBoard> SortOut(Guid id, DateTimeOffset now) =>
+        Lookup(id)
+            .Ensure(task => task.IsOpen, TaskIsClosed)
+            .Map(task => task.SortingOut && !task.Sessions.Any(StaleForSortOut)
+                ? this
+                : Replaced(task with
+                {
+                    SortingOut = true,
+                    Sessions = task.Sessions.Select(s => StaleForSortOut(s) ? s with { MovedAt = now } : s).ToArray(),
+                    UpdatedAt = now,
+                }));
+
+    // An ended entry no other mark covers yet (see SortOut).
+    static bool StaleForSortOut(TaskSession s) => !s.IsLive && !s.Moved && !s.Replaced && !s.EndedByUser && !s.Hosted;
+
+    /// <summary>
+    /// The sort-out start failed (ClaudeTaskActions.StartSortOut: `claude --bg` refused, the folder could not be made):
+    /// the flag goes, so triage is not left skipping, for good, a task no session will sort out. The task stays free and
+    /// open, and the line's "Sort it out again" can try once more. A task with a live session keeps the flag: that session
+    /// may be the sort-out session already (a second start answered with the one running), and its own end clears the
+    /// flag as usual (<see cref="SessionEnded"/>, <see cref="Reconcile"/>). Nothing to clear returns this same board.
+    /// </summary>
+    public Result<TaskBoard> SortOutFailed(Guid id, DateTimeOffset now) =>
+        Lookup(id).Map(task => !task.SortingOut || task.Sessions.Any(s => s.IsLive)
+            ? this
+            : Replaced(task with { SortingOut = false, UpdatedAt = now }));
+
     // The second half of HandOff, on the board the move made: the flag goes and the sort-out session's live entry is
     // ended and marked moved.
     TaskBoard SortedOut(Guid taskId, string sessionId, DateTimeOffset now) =>

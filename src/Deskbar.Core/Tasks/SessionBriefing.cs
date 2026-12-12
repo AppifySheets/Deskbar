@@ -746,6 +746,45 @@ public static class SessionBriefing
     /// appended when it was started (ManagerSession.Briefing), so this only says it must not be put on a task, which keeps
     /// the context small (the manager runs all day).
     /// </summary>
+    /// <summary>
+    /// What a sort-out session reads in place of <see cref="Start"/> (sort-out session design, step 4): the session
+    /// Deskbar starts in the sort-out folder for a task flagged <see cref="TaskItem.SortingOut"/>. It finds where the ask
+    /// belongs, asks the user only when it cannot tell, writes what it learned into the brief, and then either links the
+    /// task to the one it duplicates or belongs under, or hands it off (`task hand-off`) to a fresh session in the right
+    /// repo, and ends. Start would tell it "Keep working on it", which for this session is exactly wrong: it never does the
+    /// work, not even a small part (Petre: "File it, then hand off").
+    /// </summary>
+    /// <remarks>
+    /// Given at SessionStart when the session is already on its flagged task (a resume, a compact, a join that beat the
+    /// hook) and with the start prompt that names the task (RemoteControl.SortOutStart), since a fresh session has no
+    /// task yet at its SessionStart. <paramref name="shim"/> is the command the lines name, deskbar.cmd unless told
+    /// otherwise (the Store build has `deskbar` on the PATH). <paramref name="expand"/> makes the task's image paths
+    /// absolute, as for Start. Not bounded like Start: it carries no family block and no command list, only these lines.
+    /// </remarks>
+    public static string SortOut(ClaudeHookEvent hook, TaskItem task, string shim = Shim, Func<string, string>? expand = null) =>
+        SortOut(hook.SessionId, task, shim, expand);
+
+    /// <inheritdoc cref="SortOut(ClaudeHookEvent, TaskItem, string, Func{string, string}?)"/>
+    public static string SortOut(string sessionId, TaskItem task, string shim = Shim, Func<string, string>? expand = null)
+    {
+        var id = task.Id.ToString()[..8];
+        var session = $"--session {sessionId}";
+        return Joined(
+        [
+            $"Deskbar keeps the user's task list, and {IntroMarker(sessionId)}",
+            $"Run every command below through {shim} (%APPDATA%\\Deskbar\\deskbar.cmd; in Git Bash \"$APPDATA/Deskbar/deskbar.cmd\").",
+            $"This is a sort-out session for task {Describe(task, expand ?? Same)}. You are sorting out where this ask belongs: which workspace, which repo, and whether it is new work at all. You do not do the work, not even a small part of it. Where Deskbar's first message says to start on the task, for you that means sorting it out as below.",
+            $"If you are not on the task yet, join it first: {shim} task join {task.Id} {session}",
+            $"1. Read the task in full with {shim} task show {id}: its description and thread. Open every image it lists, and read any transcript and screen frames a voice note left on it.",
+            $"2. List the workspaces with {shim} workspaces, then the open tasks with {shim} task list, and look through those on the likely workspaces for one this ask duplicates or belongs under.",
+            $"3. Only when the workspace, the repo or the ask itself is unclear, ask the user with {shim} task ask - {session}, the question on stdin; when the choices have names, end the text with a line --options and then one answer per line. Then end your turn and wait for the answer.",
+            $"4. Write what you learned (the workspace, the repo, what the user meant and anything they told you) with {shim} task brief - {session}, the text on stdin, so the next session starts informed.",
+            $"5. If the ask duplicates another task, run {shim} task duplicate-of <id> {session}. If it belongs with another task, run {shim} task relate <id> {session}, or make it a subtask with {shim} task parent {id} <parent-id>. Then stop: start nothing.",
+            $"6. Otherwise run {shim} task hand-off <workspace> --folder <repo> {session}. It moves the task, starts a fresh session in that repo and takes you off the task. Then end.",
+            "You never edit files, never run git and never build, whatever the task asks: the session the hand-off starts does all of that.",
+        ]);
+    }
+
     public static string Manager(string sessionId) =>
         $"This is Deskbar's manager session (id {sessionId}). It does not join or create a task for itself; its rules are in its system prompt.\n";
 
