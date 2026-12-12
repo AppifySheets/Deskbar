@@ -313,7 +313,11 @@ public static class ControlArguments
     // `deployed` (task 8470d176, phase 2): a deploy's note is a version and where it was seen, free text like the rest.
     // `deploy-check` (Deskbar task 30a1e404, review finding): its pages are URLs, and a URL with `&` in its query went
     // through deskbar.cmd's %* and cmd split the command there, so the pages go on stdin too, whitespace or line separated.
-    static readonly string[] TextVerbs = ["status-line", "ask", "comment", "new", "later", "add", "describe", "comment-edit", "subtask", "rename", "deployed", "brief", DeployCheckVerb];
+    // `pr` (Deskbar-reports #41): a Claude Code session's Bash guard refused `task pr https://github.com/... --session <id>`
+    // as naming git in a form too complex to verify, so the session could not record its pull request from Bash at all.
+    // With `-` in the url's place the link comes on stdin and the command line names no GitHub. The url is no one's words,
+    // but it is traced as its length like the other text forms' text, which costs nothing.
+    static readonly string[] TextVerbs = ["status-line", "ask", "comment", "new", "later", "add", "describe", "comment-edit", "subtask", "rename", "deployed", "brief", "pr", DeployCheckVerb];
 
     static readonly string[] GoalTextVerbs = ["add", "rename"];
 
@@ -419,7 +423,9 @@ public static class ControlArguments
 
     // The words of a task text form, its text as a length. The positional words are the text, except the id that the
     // user's `task comment <id> <markdown>` names first.
-    static readonly string[] IdFirst = ["comment", "describe", "comment-edit", "rename", "deployed", DeployCheckVerb];
+    // `pr <id> <url>` names its id first too (its session form, `pr <url>`, has one positional word, which the
+    // Count > 1 check below leaves as the text).
+    static readonly string[] IdFirst = ["comment", "describe", "comment-edit", "rename", "deployed", "pr", DeployCheckVerb];
 
     static IEnumerable<string> TextForTrace(IReadOnlyList<string> args)
     {

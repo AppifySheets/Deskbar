@@ -159,6 +159,17 @@ public sealed class ControlPipeServer : IDisposable
         return false;
     }
 
+    // How long writing the reply may take once the command has run. The client is reading by then, so the write is
+    // quick; this only stops a client that went away without closing from holding the one instance.
+    static readonly TimeSpan ReplyWriteTimeout = TimeSpan.FromSeconds(10);
+
+    // RequestTimeout BOUNDS READING THE REQUEST, NOT THE COMMAND (Deskbar-reports #68). It used to be one token for the
+    // whole of Answer, so a command that took longer than 10 s (a status line set while the UI thread was stalled behind
+    // something else) ran and saved, and then the write of its reply was cancelled: the instance was disconnected with
+    // nothing written, the client read end-of-stream and said "Deskbar sent a reply that could not be read: empty
+    // message", and the session was told its change failed when it had gone through. The client gives the command its own
+    // reply timeout (ControlClient.ReplyTimeout, 30 s), which is the one that should decide; the server now waits for the
+    // handler however long it takes and then has ReplyWriteTimeout to hand the answer over.
     static async Task Answer(NamedPipeServerStream pipe, Func<IReadOnlyList<string>, Task<ControlReply>> handle, CancellationToken token)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -174,7 +185,10 @@ public sealed class ControlPipeServer : IDisposable
             args => Invoke(handle, args),
             error => Task.FromResult(ControlReply.Fail($"Deskbar could not read the request: {error}"))).ConfigureAwait(false);
 
-        await writer.WriteLineAsync(ControlWire.EncodeReply(reply).AsMemory(), timeout.Token).ConfigureAwait(false);
+        // A fresh timeout from here: however long the command took, the reply gets its own time to be written.
+        using var writing = CancellationTokenSource.CreateLinkedTokenSource(token);
+        writing.CancelAfter(ReplyWriteTimeout);
+        await writer.WriteLineAsync(ControlWire.EncodeReply(reply).AsMemory(), writing.Token).ConfigureAwait(false);
         // Without this the reply can still be in the pipe's buffer when the stream is disposed, and the
         // client reads end-of-stream instead of an answer.
         pipe.WaitForPipeDrain();

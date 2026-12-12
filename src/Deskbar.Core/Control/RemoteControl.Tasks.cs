@@ -239,7 +239,10 @@ public sealed partial class RemoteControl
             ["reopen", var id] => TaskChange(service, id, t => service.Reopen(t.Id)),
             ["status", var id, var status] => ParseStatus(status)
                 .Match(s => TaskChange(service, id, t => service.SetStatus(t.Id, s)), ControlReply.Fail),
-            ["rename", var id, var title] => TaskChange(service, id, t => service.Rename(t.Id, title)),
+            // One line of at most 80 characters (TaskText.ForRename, Deskbar-reports #74): a title with a brief below it is
+            // refused, changing nothing, with the pointer to `task describe`, rather than stored whole as the title.
+            ["rename", var id, var title] => TaskText.ForRename(title, id).Match(
+                clean => TaskChange(service, id, t => service.Rename(t.Id, clean)), ControlReply.Fail),
             ["move", var id, var workspace] => ResolveWorkspace(service, workspace, null)
                 .Match(w => TaskChange(service, id, t => service.MoveTo(t.Id, w)), ControlReply.Fail),
             // The manager's comment is its own with or without the --from-claude marker (the client adds it only when it sees

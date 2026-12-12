@@ -79,6 +79,70 @@ public class ControlPipeTests
         Assert.All(replies, reply => Assert.Equal(ControlReply.Ok, reply.ExitCode));
     }
 
+    // Deskbar-reports #68: a command that ran longer than the server's 10 s request timeout was applied, and then the
+    // write of its reply was cancelled, so the client read nothing and said the reply "could not be read: empty message".
+    // The timeout now bounds reading the request only; a slow command's answer still arrives.
+    [Fact]
+    public async Task A_command_slower_than_the_request_timeout_still_gets_its_answer()
+    {
+        var pipe = UniquePipe();
+        using var server = TestPipes.Serving(pipe, async args =>
+        {
+            await Task.Delay(TimeSpan.FromSeconds(11));
+            return new ControlReply(ControlReply.Ok, "saved");
+        });
+
+        var reply = await ControlClient.SendAsync(pipe, ["slow"], Patience, TimeSpan.FromSeconds(25));
+
+        Assert.Equal(ControlReply.Ok, reply.ExitCode);
+        Assert.Equal("saved", reply.Output);
+    }
+
+    // Deskbar-reports #43: an ordinary command meeting a Deskbar busy with another caller's command for longer than the
+    // old 2 s connect wait was told Deskbar was not running. It now waits its turn (here 3 s) and gets its answer.
+    [Fact]
+    public async Task An_ordinary_command_waits_its_turn_at_a_busy_deskbar()
+    {
+        var pipe = UniquePipe();
+        using var release = new ManualResetEventSlim();
+        using var server = TestPipes.Serving(pipe, async args =>
+        {
+            if (args is ["stuck"]) await Task.Run(() => release.Wait(TimeSpan.FromSeconds(10)));
+            return new ControlReply(ControlReply.Ok, "fine");
+        });
+        var stuck = ControlClient.SendAsync(pipe, ["stuck"], Patience);
+        await Task.Delay(200);
+        _ = Task.Delay(3000).ContinueWith(_ => release.Set());
+
+        var reply = await ControlClient.RunAsync(pipe, ["workspaces"]);
+        await stuck;
+
+        Assert.Equal(ControlReply.Ok, reply.ExitCode);
+        Assert.Equal("fine", reply.Output);
+    }
+
+    // ...and one that gives up on a pipe that stays busy says so, not "not running".
+    [Fact]
+    public async Task A_pipe_that_stays_busy_is_called_busy_not_down()
+    {
+        var pipe = UniquePipe();
+        using var release = new ManualResetEventSlim();
+        using var server = TestPipes.Serving(pipe, async args =>
+        {
+            if (args is ["stuck"]) await Task.Run(() => release.Wait(TimeSpan.FromSeconds(10)));
+            return new ControlReply(ControlReply.Ok, "fine");
+        });
+        var stuck = ControlClient.SendAsync(pipe, ["stuck"], Patience);
+        await Task.Delay(200);
+
+        var reply = await ControlClient.SendAsync(pipe, ["workspaces"], TimeSpan.FromMilliseconds(500));
+        release.Set();
+        await stuck;
+
+        Assert.Equal(ControlReply.NotRunning, reply.ExitCode);
+        Assert.Contains("is running, but its control pipe stayed busy", reply.Output);
+    }
+
     // Review of PR B, M-2: a hook waits at most about half a second to connect, not 2 s, so a Deskbar whose UI thread is
     // stuck on one request costs each later prompt that much at most. The stuck request here holds the one pipe
     // instance; the hook gives up connecting and the client says "not running", which the hook turns into silence.

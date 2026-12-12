@@ -173,4 +173,103 @@ public class RemoteControlTaskTextTests
         Assert.Equal(ControlReply.Ok, Run(manager, "task", "add", LongTitle + "\n\n" + Brief, "--from", Repo).ExitCode);
         Assert.Equal(Brief, Titled(LongTitle).Description);
     }
+
+    // --- task rename (Deskbar-reports #74) --------------------------------------------------------------
+
+    // A title with a brief below it was stored whole as the title, newlines included. Now it is refused, nothing changes,
+    // and the refusal points at task describe, which is the form that replaces a description on purpose.
+    [Fact]
+    public void Rename_refuses_a_title_with_lines_below_it_and_changes_nothing()
+    {
+        var manager = Started();
+        var task = Working(manager);
+        var id = task.Id.ToString()[..8];
+
+        var reply = Run(manager, "task", "rename", id, "Fix the bar\n\n" + Brief);
+
+        Assert.NotEqual(ControlReply.Ok, reply.ExitCode);
+        Assert.Contains($"task describe {id} -", reply.Output);
+        Assert.Equal("Parent work", tasks.Board.Tasks.Single().Title);
+    }
+
+    [Fact]
+    public void Rename_refuses_a_title_over_80_characters()
+    {
+        var manager = Started();
+        var id = Working(manager).Id.ToString()[..8];
+
+        Assert.NotEqual(ControlReply.Ok, Run(manager, "task", "rename", id, LongTitle).ExitCode);
+        Assert.Equal("Parent work", tasks.Board.Tasks.Single().Title);
+    }
+
+    // One line, with the blank lines around it a heredoc leaves, renames as before.
+    [Fact]
+    public void Rename_takes_one_line_trimmed()
+    {
+        var manager = Started();
+        var id = Working(manager).Id.ToString()[..8];
+
+        Assert.Equal(ControlReply.Ok, Run(manager, "task", "rename", id, "\n  Fix the bar  \n").ExitCode);
+        Assert.Equal("Fix the bar", tasks.Board.Tasks.Single().Title);
+    }
+
+    // --- task new on Deskbar's placeholder (Deskbar-reports #42) -----------------------------------------
+
+    // The keeper adopted the taskless session as a task named after the workspace; the session's `task new` names that
+    // task instead of being refused as a second one.
+    [Fact]
+    public void New_names_the_task_Deskbar_adopted_for_the_session()
+    {
+        var manager = Started();
+        var adopted = tasks.Adopt(new ClaudeAgent("s9", "s9", Repo, false, false, "chat"),
+            manager.State.Workspaces.Single(w => w.Name == "Deskbar").Id).Value;
+        Assert.True(adopted.Adopted);
+
+        var reply = Said(manager, "s9", "new", "Fix the bar\n\n" + Brief);
+
+        Assert.Equal(ControlReply.Ok, reply.ExitCode);
+        var task = tasks.Board.Tasks.Single();
+        Assert.Equal(adopted.Id, task.Id);
+        Assert.Equal("Fix the bar", task.Title);
+        Assert.Equal(Brief, task.Description);
+        Assert.False(task.Adopted);
+    }
+
+    // The same title limit as a new task: refused, and the placeholder keeps its name.
+    [Fact]
+    public void New_on_an_adopted_task_refuses_a_long_title()
+    {
+        var manager = Started();
+        var adopted = tasks.Adopt(new ClaudeAgent("s9", "s9", Repo, false, false, "chat"),
+            manager.State.Workspaces.Single(w => w.Name == "Deskbar").Id).Value;
+
+        Assert.NotEqual(ControlReply.Ok, Said(manager, "s9", "new", LongTitle).ExitCode);
+        Assert.Equal(adopted.Title, tasks.Board.Tasks.Single().Title);
+    }
+
+    // A task the session chose (not adopted) still refuses a second one, as before.
+    [Fact]
+    public void New_still_refuses_a_second_task_beside_one_the_session_chose()
+    {
+        var manager = Started();
+        Working(manager);
+
+        var reply = Said(manager, "p1", "new", "Another thing");
+
+        Assert.NotEqual(ControlReply.Ok, reply.ExitCode);
+        Assert.Contains("Do not create a second task", reply.Output);
+        Assert.Single(tasks.Board.Tasks);
+    }
+
+    // --- task pr - (Deskbar-reports #41) ------------------------------------------------------------------
+
+    // A shell guard refused a command line naming a GitHub URL, so `task pr` takes `-` in the url's place and the client
+    // puts stdin there, in both the session form and the by-id form.
+    [Fact]
+    public void Pr_reads_its_url_from_stdin()
+    {
+        const string url = "https://github.com/AppifySheets/Deskbar/pull/1";
+        Assert.Equal(["task", "pr", url, "--session", "s9"], ControlArguments.WithTextInput(["task", "pr", "-", "--session", "s9"], () => url + "\n"));
+        Assert.Equal(["task", "pr", "abcd1234", url, "--deploy"], ControlArguments.WithTextInput(["task", "pr", "abcd1234", "-", "--deploy"], () => url));
+    }
 }
