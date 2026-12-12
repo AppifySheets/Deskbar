@@ -104,6 +104,8 @@ public class TaskFilesTests
     [InlineData(@"C:\a\spec.docx", false, FileLinkAction.Reveal)] // a session's is only shown
     [InlineData(@"C:\a\setup.exe", true, FileLinkAction.Reveal)] // never started, even the user's own
     [InlineData(@"C:\a\run.ps1", true, FileLinkAction.Reveal)]
+    [InlineData(@"C:\a\tool.pyw", true, FileLinkAction.Reveal)] // a type nobody listed is only shown
+    [InlineData(@"C:\a\budget.xlsm", true, FileLinkAction.Reveal)] // a document that can carry macros is only shown
     [InlineData(@"C:\a\notes.pdf", false, FileLinkAction.Open)] // a PDF opens for anyone
     public void Plan_opens_the_users_own_files_but_never_runs_one(string path, bool own, FileLinkAction action)
     {
