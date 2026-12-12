@@ -19,10 +19,11 @@ Rearrange the tiles by dragging:
 - Drop a tile on a screen that has no tiles yet, close to one of its edges, and it takes that half of the screen. The other half stays open for the next window. Drop it in the middle and it takes the whole screen.
 - Drag the separation between two tiles to resize them. Where two separations cross, the drag moves only the part beside the tile you hold, so in four tiles in a square, widening the top left one leaves the bottom two as they are. Once the separations no longer line up, a separation that ends against another one moves whole.
 
-Or rest the pointer on a tile's title bar for half a second. A pill drops in just below the title bar with the app's name, five screen buttons and **Break out**:
+Or rest the pointer on a tile's title bar for half a second. A pill drops in just below the title bar with the app's name, five screen buttons, **Pin here** and **Break out**:
 
 - **Whole screen** gives the window its whole screen. When it is the only tile there, the space kept open beside it goes too. With other tiles on the screen, the window is maximized, and it goes back beside them when you restore it.
 - **Left half**, **Right half**, **Top half** and **Bottom half** put the window in exactly that half of its screen. The other tiles share the rest in the arrangement they had. When it is the only tile on the screen, the other half stays open for the next window.
+- **Pin here** keeps the tile where it is and at its size while the other tiles move around it (see below). On a pinned tile it reads **Unpin** and is lit. Putting a pinned window in a half from the pill pins it again there.
 - **Break out** moves the window to a workspace of its own, as on a window icon's menu.
 
 The button for where the window is now is lit. The pill goes once the pointer leaves the top of the window, or when you start dragging a window.
@@ -43,7 +44,7 @@ On that screen it takes the whole screen if it is empty, or a space kept open th
 
 A column holding a pinned tile, or one of the three latest windows of an app you split last, is passed over the same way as the column you work in. With both edge columns passed over, a new third-wide column opens at the right edge and the others narrow evenly.
 
-To keep a tile exactly where it is and at its size, right-click its icon on the bar and choose **Pin here**. New windows, closing windows and separators you drag are laid out around it in the rest of its screen, and a separator dragged against it stops at its edge. A window dropped on a pinned tile goes back where it was. Moving or resizing the pinned window yourself pins it again in its new place. If a pinned tile is left with nothing beside it on one side, it grows to that edge of the screen until another window lands there. **Unpin** lets it move again. The pin lasts until the window closes or Deskbar restarts. To keep every window of an app out of the landing column's way, right-click one of its icons and tick **Split <app> windows last** (for VS Code, **Split Code windows last**). It covers the app's three latest windows and is kept across restarts.
+To keep a tile exactly where it is and at its size, right-click its icon on the bar and choose **Pin here**. New windows, closing windows and separators you drag are laid out around it in the rest of its screen, and a separator dragged against it stops at its edge. A window dropped on a pinned tile goes back where it was. Moving or resizing the pinned window yourself pins it again in its new place. When the right-hand column holds a pinned tile, a new window that needs a column of its own gets it at the left edge, so the pinned tile keeps its width. If a pinned tile is left with nothing beside it on one side, it grows to that edge of the screen until another window lands there. **Unpin** lets it move again. The pin lasts until the window closes or Deskbar restarts. To keep every window of an app out of the landing column's way, right-click one of its icons and tick **Split <app> windows last** (for VS Code, **Split Code windows last**). It covers the app's three latest windows and is kept across restarts.
 
 ### Seeing what a new window did
 

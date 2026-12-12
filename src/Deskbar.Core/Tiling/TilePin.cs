@@ -76,8 +76,10 @@ public static class TilePin
             .Layout;
 
     // The smallest part of the screen, on each axis, that a tile which is not pinned keeps when pins are held (HeldAll):
-    // about a sixth, so a newcomer beside two pinned tiles is still a usable window.
-    const double MinTile = 0.15;
+    // a tenth, about 190 px of a 1920 px screen, so a newcomer beside two pinned tiles is still a usable window. It was
+    // 0.15 at first; a pinned right half beside three narrow columns then lost its width to a newcomer although every
+    // column would have kept 12.5% of the screen, which is narrow but usable, and keeping the pin is the point.
+    const double MinTile = 0.10;
 
     // ---- internals -------------------------------------------------------------------------------------------
 

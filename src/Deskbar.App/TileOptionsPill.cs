@@ -13,7 +13,8 @@ namespace Deskbar.App;
 // THE TILE OPTIONS PILL (task 44994962; FloatingBar.TileOptions.cs decides when it shows, Tiler.Options.cs does the
 // moves). Petre picked option A of the mockup (https://claude.ai/artifact/5AmZnfLgGS2mnjRkQmftUM): one row, the app's
 // name, five screen glyphs (Whole screen, Left, Right, Top and Bottom half) and Break out. The glyph of the place the
-// window is in now is lit, so the pill also shows the current layout.
+// window is in now is lit, so the pill also shows the current layout. After the glyphs, "Pin here" (or "Unpin" on a
+// pinned tile; task 124d6d06, Tiler.Lock.cs): a pinned tile keeps its exact rectangle while the others tile around it.
 //
 // Built like the arrival label (ArrivalLabel) and for the same reasons: the same dark pill with an edge in the
 // workspace's colour, the same outlined Break out, never activated (WS_EX_NOACTIVATE, so a click on it does not take
@@ -29,10 +30,13 @@ sealed class TileOptionsPill : Window
 
     readonly IReadOnlyDictionary<TilePlace, Button> places;
     readonly Button breakOut;
+    readonly Button pin;
 
-    // `current` is the place the window is in now (lit), None for none the pill names. `onPlace` and `onBreakOut` run
-    // the move; the caller closes the pill.
-    public TileOptionsPill(string text, Color colour, Maybe<TilePlace> current, Action<TilePlace> onPlace, Action onBreakOut)
+    // `current` is the place the window is in now (lit), None for none the pill names. `pinned` says whether the tile is
+    // pinned now, so the pin button reads "Unpin" rather than "Pin here". `onPlace`, `onBreakOut` and `onPin` run the
+    // move; the caller closes the pill.
+    public TileOptionsPill(string text, Color colour, Maybe<TilePlace> current, Action<TilePlace> onPlace, Action onBreakOut,
+        bool pinned, Action onPin)
     {
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
@@ -90,6 +94,27 @@ sealed class TileOptionsPill : Window
         };
         breakOut.Click += (_, _) => onBreakOut();
 
+        // A plain text button, quieter than Break out (no edge): it changes how the tile behaves, not where it is.
+        // Lifted like a lit glyph while the tile is pinned, so the pill shows the pin as it shows the place.
+        pin = new Button
+        {
+            Content = pinned ? FloatingBar.UnpinHeader : FloatingBar.PinHeader,
+            FontSize = 12,
+            Foreground = Ink,
+            Background = pinned ? Frozen(new SolidColorBrush(Color.FromRgb(0x3B, 0x42, 0x52))) : Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(9, 3, 9, 3),
+            MinHeight = 26,
+            Margin = new Thickness(4, 0, 0, 0),
+            Cursor = Cursors.Hand,
+            Focusable = false,
+            ToolTip = pinned
+                ? "Let the other tiles resize this one again"
+                : "Keep this tile's place and size; other windows tile around it",
+            Template = ArrivalLabel.PillButton(),
+        };
+        pin.Click += (_, _) => onPin();
+
         var row = new StackPanel { Orientation = Orientation.Horizontal };
         row.Children.Add(new TextBlock
         {
@@ -102,6 +127,7 @@ sealed class TileOptionsPill : Window
             TextTrimming = TextTrimming.CharacterEllipsis,
         });
         places.Values.ToList().ForEach(b => row.Children.Add(b));
+        row.Children.Add(pin);
         // A hairline between the layout glyphs and Break out, as in the mockup.
         row.Children.Add(new Border { Width = 1, Height = 16, Background = Dim, Opacity = 0.35, Margin = new Thickness(6, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center });
         row.Children.Add(breakOut);
@@ -121,6 +147,8 @@ sealed class TileOptionsPill : Window
     internal Button PlaceButton(TilePlace place) => places[place];
 
     internal Button BreakOutButton => breakOut;
+
+    internal Button PinButton => pin;
 
     public nint Handle => new WindowInteropHelper(this).EnsureHandle();
 

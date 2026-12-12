@@ -27,6 +27,11 @@ public enum TilePlaced { Placed, MaximizeInstead }
 //
 // The layout is stored first and the board kept after, as a drop does (Tiler.cs, Drop has the reason), all inside Run,
 // so it is serialised with every other input.
+//
+// A PINNED window (Tiler.Lock.cs) put somewhere from the pill is pinned again where it lands, as when it is moved by
+// hand: its pin comes off for the move (otherwise the re-tile would hold it to its old span and undo the button) and
+// goes back on read from the new layout. A pinned NEIGHBOUR is still held, so a half that would resize it is as much
+// of a half as the pinned tile leaves room for.
 public sealed partial class Tiler
 {
     // Puts `window`, a tile of the workspace being looked at, in `where` on its own screen (see the header). A failure
@@ -88,6 +93,7 @@ public sealed partial class Tiler
             || !surface.Screens().TryFirst(s => s.Number == number).TryGetValue(out var screen)) return;
         var order = board.On(number);
         var shown = ShownLayout(workspace, screen, order.Count);
+        var pin = TakePin(window);
         var (next, layout) = where == TilePlace.Whole
             // Only reached alone on the screen (PlaceTile); a second check costs nothing should the board have changed.
             ? order.Count == 1 ? (order, TileLayout.Automatic(1)) : (order, shown)
@@ -100,6 +106,7 @@ public sealed partial class Tiler
                 Keep(workspace, board.Reordered(number, next));
                 Retile(workspace, [number]);
             });
+        Repinned(window, pin);
     }
 
     static TileArrange.Zone SideOf(TilePlace where) =>

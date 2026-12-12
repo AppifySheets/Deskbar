@@ -143,7 +143,8 @@ public partial class FloatingBar
         tileOptionsWindow = window;
         tileOptionsLeft = null;
         tileOptionsPill = new TileOptionsPill(AppNameOf(window), (Color)ColorConverter.ConvertFromString(colour), place,
-            where => PlaceFromPill(window, where), () => BreakOutFromPill(window));
+            where => PlaceFromPill(window, where), () => BreakOutFromPill(window),
+            TileLockOf(window).GetValueOrDefault(false), () => PinFromPill(window));
         tileOptionsPill.Show();
         tileOptionsPill.Place(frame, PillTopDip);
         if (ClickTrace.On)
@@ -161,6 +162,16 @@ public partial class FloatingBar
         if (placed.IsSuccess && placed.Value == TilePlaced.MaximizeInstead)
             NativeMethods.ShowWindowAsync((nint)window.Value, NativeMethods.SW_MAXIMIZE);
         Report(placed);
+    }
+
+    // Pin here / Unpin on the pill (task 124d6d06): the same as the window icon menu's item (FloatingBar.Tiling.cs), read
+    // at click time and flipped.
+    void PinFromPill(WindowHandle window)
+    {
+        EndTileOptions();
+        var on = !TileLockOf(window).GetValueOrDefault(false);
+        if (ClickTrace.On) ClickTrace.Write($"tile options {window.Value:X}: {(on ? "pin" : "unpin")}");
+        Report(SetTileLocked(window, on));
     }
 
     // Break out on the pill: the same move as on the arrival label and the window icon menu.
