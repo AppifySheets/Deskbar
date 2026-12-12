@@ -79,8 +79,12 @@ public sealed class AudioActivity : IAudioActivity, IDisposable
 
     // The session PIDs, with each one's chain of parents for as long as the parent runs the same exe: a
     // browser's audio helper leads to the browser itself, which is the process that owns its windows.
-    static HashSet<int> WithSameExeAncestors(IEnumerable<int> pids)
+    static HashSet<int> WithSameExeAncestors(IReadOnlyCollection<int> pids)
     {
+        // Nothing heard: no ancestors to look up, so no snapshot. This is every poll while the machine is
+        // silent, and the snapshot (every process on the machine, every 700 ms) was Deskbar's largest idle CPU
+        // cost, measured with dotnet-trace on 2026-12-12.
+        if (pids.Count == 0) return [];
         var processes = ProcessTable();
         var result = new HashSet<int>();
         pids.ToList().ForEach(pid =>

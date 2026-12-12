@@ -36,8 +36,20 @@ namespace Deskbar.App;
 // as "not ready" rather than as zero, and the window is simply read again on the next pass.
 //
 // Never on the UI thread: a browser busy enough to answer slowly must not stall the bar. One background
-// worker reads windows as the bar asks for them (Watch), each at most every few seconds unless its title
-// changed, and Changed fires only when a reading differs from the last one.
+// worker reads windows as the bar asks for them (Watch) when a window's title changed, and otherwise only every
+// Stale (30 s) as a backstop; quick find opening (Refresh) asks for anything older than Fresh (4 s). Changed fires
+// only when a reading differs from the last one.
+//
+// WHY NOT EVERY FEW SECONDS (Petre, 2026-12-12: "why cpu is used?", then "re-read tabs on title change"). Watch
+// runs on every bar rebuild, and with a 4 s rule it re-read all 22 of his VS Code windows and his browsers about
+// five times a second between them: the largest native cost in a 30 s dotnet-trace of an idle Deskbar, and each
+// walk also costs CPU inside VS Code and the browser, which build their accessibility trees to answer. A title
+// change is what most tab changes look like from outside: switching tabs, opening a page, a VS Code editor
+// opening. What it misses is a tab opened or closed in the background, and sound starting or stopping in any tab,
+// which leaves the title alone. Counts are caught by the Stale backstop, half a minute late. Sound cannot wait that
+// long: the ring picks which of a browser's windows is sounding by its reading's PlayingAudio, so a stale reading
+// would ring the wrong window. So the windows of a process that is making sound now keep the Fresh cadence; this
+// costs reads only while something plays.
 //
 // THE ACTIVE TAB'S FAVICON (Petre, 2026-12-01: "instead of edge and chrome icons, show the favicon of the tab that's
 // currently active"). The same pass reads the window's address bar, Chromium's "OmniboxViewViews" Edit, whose value is
@@ -54,8 +66,9 @@ public interface IBrowserTabs
     TabInfo? Of(WindowHandle window);
 
     // The windows the bar is showing: browsers among them are read if stale, and windows no longer listed
-    // are forgotten.
-    void Watch(IReadOnlyList<WindowInfo> windows);
+    // are forgotten. `audible` holds the processes making sound now (AudioActivity.Playing): their windows go
+    // stale after Fresh rather than Stale, because the sound ring picks a browser's window by its reading.
+    void Watch(IReadOnlyList<WindowInfo> windows, IReadOnlySet<int>? audible = null);
 
     // Fires when a COUNT or the audio mark changes, which is what the bar draws. A tab's title changing does
     // not fire it: page titles change all the time and the bar would rebuild for nothing.
@@ -87,7 +100,13 @@ public sealed class BrowserTabs : IBrowserTabs, IDisposable
     static readonly HashSet<string> Browsers = new(StringComparer.OrdinalIgnoreCase)
         { "msedge", "chrome", "brave", "vivaldi", "opera", "firefox" };
 
+    // How old a reading may be when quick find opens (Refresh), and how soon a read that came back with nothing
+    // (a VS Code tree not built yet, a window not answering) is tried again.
     static readonly TimeSpan Fresh = TimeSpan.FromSeconds(4);
+
+    // How old a reading may be on the bar's own passes (Watch) while the window's title stays the same: a backstop
+    // for tab changes that leave the title alone. See the header for why this is not Fresh.
+    static readonly TimeSpan Stale = TimeSpan.FromSeconds(30);
 
     readonly ConcurrentDictionary<WindowHandle, TabInfo> readings = new();
     readonly ConcurrentDictionary<WindowHandle, IReadOnlyList<string>> names = new();
@@ -130,7 +149,7 @@ public sealed class BrowserTabs : IBrowserTabs, IDisposable
 
     public IReadOnlyList<string> NamesOf(WindowHandle window) => names.TryGetValue(window, out var found) ? found : [];
 
-    public void Watch(IReadOnlyList<WindowInfo> windows)
+    public void Watch(IReadOnlyList<WindowInfo> windows, IReadOnlySet<int>? audible = null)
     {
         var listed = windows.Select(w => w.Handle).ToHashSet();
         readings.Keys.Where(h => !listed.Contains(h)).ToList().ForEach(h =>
@@ -142,14 +161,18 @@ public sealed class BrowserTabs : IBrowserTabs, IDisposable
             retries.TryRemove(h, out _);
             traced.TryRemove(h, out _);
         });
-        Refresh(windows);
+        Queue(windows, w => audible?.Contains(w.ProcessId) == true ? Fresh : Stale);
     }
 
-    public void Refresh(IReadOnlyList<WindowInfo> windows)
+    public void Refresh(IReadOnlyList<WindowInfo> windows) => Queue(windows, _ => Fresh);
+
+    // Queues each window with tabs that was never read, whose title changed since its last read, or whose last read
+    // is older than `maxAge` says for that window.
+    void Queue(IReadOnlyList<WindowInfo> windows, Func<WindowInfo, TimeSpan> maxAge)
     {
         var now = DateTime.UtcNow;
         windows.Where(HasTabs)
-            .Where(w => !lastRead.TryGetValue(w.Handle, out var last) || last.Title != w.Title || now - last.At > Fresh)
+            .Where(w => !lastRead.TryGetValue(w.Handle, out var last) || last.Title != w.Title || now - last.At > maxAge(w))
             .Where(w => queued.TryAdd(w.Handle, 0))
             .ToList()
             .ForEach(w =>
@@ -170,12 +193,12 @@ public sealed class BrowserTabs : IBrowserTabs, IDisposable
             IReadOnlyList<string> titles;
             if (code)
             {
-                if (ReadCode(window) is not var (info, codeTitles)) continue;
+                if (ReadCode(window) is not var (info, codeTitles)) { Soon(window); continue; }
                 (reading, titles) = (info, codeTitles);
             }
             else
             {
-                if (Read(window) is not var (info, tabTitles, address)) continue;
+                if (Read(window) is not var (info, tabTitles, address)) { Soon(window); continue; }
                 var before = readings.TryGetValue(window, out var last) ? last.Favicon : null;
                 string? favicon;
                 // Nothing in the favicon path may end this thread (and with it the process): the tab count and the
@@ -195,6 +218,15 @@ public sealed class BrowserTabs : IBrowserTabs, IDisposable
             if (previous?.Favicon is { } dropped && dropped != reading.Favicon) LetGo(dropped);
             changed.OnNext(Unit.Default);
         }
+    }
+
+    // A read that came back with nothing is due again after Fresh rather than Stale: a VS Code window's first read
+    // usually finds no tree yet (see the header), and waiting half a minute for its count would look broken. It is
+    // done by back-dating the window's last read, so the next Watch after Fresh queues it again.
+    void Soon(WindowHandle window)
+    {
+        if (lastRead.TryGetValue(window, out var last))
+            lastRead.TryUpdate(window, (last.Title, DateTime.UtcNow - Stale + Fresh), last);
     }
 
     // The favicon key for what the window's address bar says, given the key it had. See the header for what null means.

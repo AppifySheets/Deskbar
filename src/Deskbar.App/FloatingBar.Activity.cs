@@ -65,7 +65,9 @@ public partial class FloatingBar
             .Select(r => r.Window)
             .DistinctBy(w => w.Handle)
             .ToList();
-        tabs?.Watch(windows);
+        // The sounding processes too: their windows are re-read every few seconds, so the ring follows play and
+        // pause, which do not change a window's title (see BrowserTabs' header).
+        tabs?.Watch(windows, sound?.Playing);
         var before = sounding;
         // The app Windows says is playing media, when one is (the now-playing line's session), so a browser's web
         // apps can be told apart by it (see Sounding, step 2).
