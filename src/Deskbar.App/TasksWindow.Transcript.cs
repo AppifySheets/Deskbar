@@ -222,6 +222,11 @@ public partial class TasksWindow
     // wrote are: the note is markdown, drawn by ChatStreamPanel with clickable links.
     static string? NoteOf(InboxTranscript poll) => poll.Source.Kind switch
     {
+        // A session that ran on a paired server (ChatSource.HostName, Deskbar task 8a0fc428): its record is on that machine,
+        // not gone. Read on 2026-12-13 as "expired" an hour after the session ended, which it was not. The transcript
+        // mirror (remote sessions design, step 6) is what will show those steps here.
+        ChatSourceKind.Expired when poll.Source.HostName.TryGetValue(out var machine) =>
+            $"This session ran on {machine}, so its steps are kept there and not shown here.",
         ChatSourceKind.Expired => "This session's record has expired, so its steps are not shown.",
         ChatSourceKind.Ended when poll.Source.Until.HasValue => poll.Source.MovedToLink
             // Only what holds whatever else the task has: a comment never reaches a moved session (CommentWake.Chosen). Whether

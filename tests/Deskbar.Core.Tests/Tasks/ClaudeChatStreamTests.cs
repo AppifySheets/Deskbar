@@ -300,6 +300,19 @@ public class ClaudeChatStreamTests
         Assert.Equal(new ChatSource(ChatSourceKind.Expired, null, null), source);
     }
 
+    // Deskbar task 8a0fc428: a session that ran on a paired server has no transcript here, and the page must say where it
+    // is, not that it expired. The Expired source carries the server it ran on.
+    [Fact]
+    public void An_ended_hosted_session_is_expired_with_its_server()
+    {
+        var server = Guid.NewGuid();
+        var source = Choose([Session("h", 0, true) with { Host = server }],
+            new Dictionary<string, SessionState> { ["h"] = SessionState.Ended });
+
+        Assert.Equal(ChatSourceKind.Expired, source.Kind);
+        Assert.Equal(server, source.Host.GetValueOrDefault());
+    }
+
     // A session that has just started has no file yet; it is looked at again, never called expired.
     [Fact]
     public void A_running_session_without_its_file_yet_is_live_with_no_path()

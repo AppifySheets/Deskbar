@@ -157,7 +157,10 @@ public enum ChatSourceKind
     Live,
     /// <summary>A session that has stopped and whose transcript is there: read once, no polling.</summary>
     Ended,
-    /// <summary>Sessions exist and none has a transcript left: one line says so.</summary>
+    /// <summary>
+    /// Sessions exist and none has a transcript on this PC: one line says so. That is a record gone, or, when
+    /// <see cref="ChatSource.Host"/> is set, a session that ran on a paired server and never wrote a transcript here.
+    /// </summary>
     Expired,
 }
 
@@ -188,6 +191,23 @@ public sealed record ChatSource(ChatSourceKind Kind, string? Path, string? Sessi
     /// the task page's chooser (TasksBoard.ChatSourceOf), which has the board; None everywhere else.
     /// </summary>
     public Maybe<string> MovedToLink { get; init; }
+
+    /// <summary>
+    /// The paired server the followed session ran on (TaskSession.Host), on an Expired source only (Deskbar task 8a0fc428,
+    /// "why session expired?"). A hosted session writes its transcript on that server, never here
+    /// (ClaudeSessions.TranscriptOf answers None for it without looking), so once it stops the page has nothing to read and
+    /// the source is Expired, although nothing expired: the record is on the other machine. The page then says where it is
+    /// instead of "expired". It stays so until the transcript mirror (remote sessions design, step 6) brings it here.
+    /// None for every other source, and for an Expired one whose sessions ran on this PC.
+    /// </summary>
+    public Maybe<Guid> Host { get; init; }
+
+    /// <summary>
+    /// <see cref="Host"/>'s machine name, as the server chips show it (TasksBoard.MachineName, "the server" when the
+    /// pairing is gone). Set by the task page's chooser (TasksBoard.ChatSourceOf), which knows the pairings; None
+    /// everywhere else, and wherever <see cref="Host"/> is None.
+    /// </summary>
+    public Maybe<string> HostName { get; init; }
 }
 
 // WHICH SESSION'S TRANSCRIPT A TASK'S PAGE FOLLOWS. One session, the same one a comment goes to (CommentWake.PlanFor) and a
@@ -223,7 +243,9 @@ public static class ClaudeChatSource
                 return new ChatSource(live ? ChatSourceKind.Live : ChatSourceKind.Ended, path, session.Id) { Until = session.MovedAt };
             if (live) return new ChatSource(ChatSourceKind.Live, null, session.Id);
         }
-        return new ChatSource(ChatSourceKind.Expired, null, null);
+        // No transcript for any of them. The one the page would have followed (the first in rank) says why: a session that ran
+        // on a paired server keeps its record there (ChatSource.Host, Deskbar task 8a0fc428), anything else has lost it.
+        return new ChatSource(ChatSourceKind.Expired, null, null) { Host = candidates[0].Session.Host };
     }
 
     /// <summary>
