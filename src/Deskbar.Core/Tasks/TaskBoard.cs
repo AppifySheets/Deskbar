@@ -1,4 +1,5 @@
 using CSharpFunctionalExtensions;
+using System.Runtime.CompilerServices;
 
 namespace Deskbar.Core.Tasks;
 
@@ -2099,11 +2100,32 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     /// None once the task is closed or the session has ended.
     /// </summary>
     public Maybe<TaskItem> TaskOf(string sessionId) =>
-        Tasks.Where(t => t.IsOpen)
-            .SelectMany(t => t.Sessions.Where(s => s.IsLive && s.Id == sessionId).Select(s => (Task: t, s.Joined)))
-            .OrderByDescending(x => x.Joined)
-            .Select(x => x.Task)
-            .TryFirst();
+        sessionId is not null && LiveTaskIndex.GetValue(Tasks, LiveTasksBySession).TryGetValue(sessionId, out var task) ? task : Maybe<TaskItem>.None;
+
+    // TASKOF IS LOOKED UP IN AN INDEX (Deskbar task 92d09116, "investigate memory usage"). The Inbox and the bar ask it for
+    // every line they draw (a session's permission card, its mark, its section), and each ask scanned every task and every
+    // session, so one redraw cost lines x tasks; on 2.6.201 it was the busiest allocating frame of the app's own code. The
+    // index is built once per board and read by every later ask on that board.
+    //
+    // Kept OUTSIDE the record, keyed by the Tasks list itself: a field would be copied by `with` (a board made from another
+    // with new Tasks would read the old board's index) and would take part in the record's equality. A board never changes
+    // its list (every change returns a new board with a new list), so the list is the board's identity here, and the
+    // ConditionalWeakTable lets the index go when the list does.
+    static readonly ConditionalWeakTable<IReadOnlyList<TaskItem>, IReadOnlyDictionary<string, TaskItem>> LiveTaskIndex = new();
+
+    // Each session id's task as TaskOf picked it before: the open task with that session live on it, the latest joined
+    // when there are several, and on a tie the first in the board's order (the stable OrderByDescending it replaces kept
+    // the earlier one, so a later entry takes the slot only when it joined strictly later).
+    static IReadOnlyDictionary<string, TaskItem> LiveTasksBySession(IReadOnlyList<TaskItem> tasks) =>
+        tasks.Where(t => t.IsOpen)
+            .SelectMany(t => t.Sessions.Where(s => s.IsLive && s.Id is not null).Select(s => (s.Id, Task: t, s.Joined)))
+            .Aggregate(new Dictionary<string, (TaskItem Task, DateTimeOffset Joined)>(), (latest, entry) =>
+            {
+                if (!latest.TryGetValue(entry.Id, out var held) || entry.Joined > held.Joined)
+                    latest[entry.Id] = (entry.Task, entry.Joined);
+                return latest;
+            })
+            .ToDictionary(kv => kv.Key, kv => kv.Value.Task);
 
     /// <summary>
     /// The open task a session last worked on, live or ended: how a resumed session (Claude Code keeps its id) finds

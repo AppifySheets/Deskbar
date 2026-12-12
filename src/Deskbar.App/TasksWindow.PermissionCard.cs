@@ -182,7 +182,11 @@ public partial class TasksWindow
         if (fold.Rest.Count > 0)
         {
             var words = open ? "Show less" : $"{ShowAllPartPrefix} ({fold.Rest.Count} more lines)";
-            var toggle = InboxButton(Text(words, 11.5, InboxLook.Blue), words, () =>
+            // Named apart from its words when open (task 92d09116): a task window hides every button named "Show less"
+            // after each draw, because that is a thread fold it never offers (TasksWindow.InboxWindow.cs, HideThreadFolds),
+            // and this card's toggle shared the name, so an unfolded card could not be folded again.
+            var name = open ? "Fold the command" : words;
+            var toggle = InboxButton(Text(words, 11.5, InboxLook.Blue), name, () =>
             {
                 if (!permissionUnfolded.Remove(key)) permissionUnfolded.Add(key);
                 if (latest is not null) Draw(latest);

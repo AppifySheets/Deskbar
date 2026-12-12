@@ -571,6 +571,9 @@ public partial class TasksWindow : Window
         {
             drawing = false;
         }
+        // A task window's page hides its thread folds once per real draw (TasksWindow.InboxWindow.cs, HideThreadFolds has
+        // why), never on a view that drew nothing.
+        if (pageInWindow) HideThreadFolds();
         // An edit of a comment that is no longer drawn (its thread closed, the task gone) ends, or a redraw would wait for ever.
         if (editingComment is not null && commentEditor is null) editingComment = null;
         // A comment box that had the keyboard gets it back in its new form, its text (from `drafts`) and its caret where

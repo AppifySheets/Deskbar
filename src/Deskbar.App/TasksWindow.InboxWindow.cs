@@ -49,13 +49,21 @@ public partial class TasksWindow
             earlierOpen.Add(id);
             row.Comments.ToList().ForEach(c => longOpen.Add(c.Id));
         }
+        // The folds are hidden by Draw, right after a draw that rebuilt the page (task 92d09116), not here: this runs for
+        // every open task window on every change of the board, and most of those calls draw nothing.
         Present(view);
-        HideThreadFolds();
     }
 
     // The two folds a page's thread has for the panel's narrow column: "N earlier comments" (here open, so it would read
     // "Hide N earlier comments") and a long comment's "Show less". A window shows the whole thread, so neither is offered;
     // folded, they would only be opened again by the next update. Found by their names, which the thread gives them.
+    //
+    // ONLY AFTER A DRAW THAT REBUILT THE PAGE (Deskbar task 92d09116, "investigate memory usage"). It used to run on every
+    // ShowPage, so every task change anywhere (a session's status line, comments marked read) walked the whole logical tree
+    // of every open task window, even when the window drew nothing. Measured on 2.6.201 with six task windows open: those
+    // walks were about a seventh of everything the app allocated, at about 170 MB a second in all. A page that drew
+    // nothing still has the buttons it collapsed last time, so there is nothing to hide. Draw calls this after DrawRows,
+    // which also covers a draw that was held (MustWait) and came later through Flush.
     void HideThreadFolds()
     {
         if (InboxPage.Child is not { } content) return;
@@ -63,8 +71,23 @@ public partial class TasksWindow
             .ForEach(b => b.Visibility = Visibility.Collapsed);
     }
 
-    static IEnumerable<DependencyObject> Descendants(DependencyObject node) =>
-        LogicalTreeHelper.GetChildren(node).OfType<DependencyObject>().SelectMany(child => Descendants(child).Prepend(child));
+    // Every logical descendant of `node`, each element before its own children, children in their order (KeysCard reads the
+    // texts in this order). An explicit stack rather than the recursive SelectMany/Prepend it replaces (task 92d09116):
+    // that nested one iterator per level, so each element cost work in proportion to its depth, and a task page's thread
+    // is thousands of elements deep in places. This visits each element once.
+    static IEnumerable<DependencyObject> Descendants(DependencyObject node)
+    {
+        var pending = new Stack<DependencyObject>(ChildrenOf(node).Reverse());
+        while (pending.Count > 0)
+        {
+            var next = pending.Pop();
+            yield return next;
+            // Pushed last-first, so the first child comes off the stack first.
+            ChildrenOf(next).Reverse().ToList().ForEach(pending.Push);
+        }
+    }
+
+    static IEnumerable<DependencyObject> ChildrenOf(DependencyObject node) => LogicalTreeHelper.GetChildren(node).OfType<DependencyObject>();
 
     /// <summary>
     /// The page's border, taken out of this window's tree to be put in the task window's. The page draws into it, whoever

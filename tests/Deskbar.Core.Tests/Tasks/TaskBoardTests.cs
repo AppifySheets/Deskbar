@@ -585,6 +585,21 @@ public class TaskBoardTests
     }
 
     [Fact]
+    public void TaskOf_picks_the_latest_joined_task_and_the_first_on_a_tie()
+    {
+        // Task 92d09116 moved TaskOf onto an index built once per board; which task it picks must not change. The rules
+        // keep a session live on one open task, so the board here is made by hand with the session live on both.
+        var board = Note(Note(TaskBoard.Empty, id1, ws), id2, ws);
+        TaskSession Live(DateTimeOffset joined) => new("s1", "C:\\work", joined, Maybe<DateTimeOffset>.None);
+        TaskBoard Joined(DateTimeOffset onFirst, DateTimeOffset onSecond) =>
+            new(board.Tasks.Select(t => t with { Sessions = [Live(t.Id == id1 ? onFirst : onSecond)] }).ToArray());
+
+        Assert.Equal(id2, Joined(clock, clock.AddMinutes(1)).TaskOf("s1").Value.Id);
+        Assert.Equal(id1, Joined(clock.AddMinutes(1), clock).TaskOf("s1").Value.Id);
+        Assert.Equal(id1, Joined(clock, clock).TaskOf("s1").Value.Id);
+    }
+
+    [Fact]
     public void Comments_keep_their_order_and_author()
     {
         var board = Claudes(TaskBoard.Empty, id1, ws).Comment(id1, "s1", "The **detail** behind the ask", clock, id2).Value;
