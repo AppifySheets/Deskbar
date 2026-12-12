@@ -1529,7 +1529,8 @@ public sealed partial class TasksBoard : IDisposable
     /// The server the panel lists only the tasks of, while it is open; none otherwise. The bar's server load button draws a
     /// blue rim on that server (server-first placement PR 2, FloatingBar.ServerLoad.cs).
     /// </summary>
-    public Maybe<Guid> ServerFilter => IsOpen ? hostFilter : Maybe<Guid>.None;
+    // The filter now names a machine (this PC or a server); only a server filter draws a rim on a server button.
+    public Maybe<Guid> ServerFilter => IsOpen ? hostFilter.Bind(machine => machine.Server) : Maybe<Guid>.None;
 
     /// <summary>The server filter's chip × (InboxFilter.Host): every task again.</summary>
     public void ClearServerFilter()
