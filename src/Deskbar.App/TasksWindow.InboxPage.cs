@@ -347,8 +347,15 @@ public partial class TasksWindow
         // A finished task whose chat shows a turn under way reads as Claude working, with no Close row (task 6664f5e3,
         // InboxTabs.WithTurnUnderWay). What was drawn is kept, so ApplyTranscript redraws when the turn starts or ends.
         var turn = TurnUnderWay(row.Id);
-        pageTurnDrawn = row.Status == TaskStatus.Done ? turn : null;
-        var mark = InboxTabs.WithTurnUnderWay(line?.Mark ?? MarkOfRow(row), turn);
+        var lineMark = line?.Mark ?? MarkOfRow(row);
+        // A mark that can hide a session at work (task 01ef5f52, InboxTabs.HidesWork) draws a Working chip while the chat's
+        // turn runs, so its page is redrawn when the turn starts or ends, as a finished task's is.
+        pageTurnDrawn = row.Status == TaskStatus.Done || InboxTabs.HidesWork(lineMark) ? turn : null;
+        var mark = InboxTabs.WithTurnUnderWay(lineMark, turn);
+        // CLAUDE AT WORK BEHIND A MARK THAT OUTRANKS WORKING (task 01ef5f52): "Waits for your merge" stays, and a Working chip
+        // and a badge on the tile say the session is busy too. A session at work by the session list counts (a live one, or
+        // one Deskbar is taking his message to, as MarkOfRow asks), and so does a turn in the chat the page follows.
+        var worksBehind = InboxTabs.WorksBehindMark(mark, row.LiveCount > 0 && row.WorkingCount > 0 || row.TakingMessage, turn);
         Scroller.Visibility = Visibility.Collapsed;
         EmptyText.Visibility = Visibility.Collapsed;
         InboxHeader.Visibility = Visibility.Collapsed;
@@ -356,7 +363,7 @@ public partial class TasksWindow
         InboxPage.Visibility = Visibility.Visible;
         // The thread's comment box is drawn by Thread below, and authors[id] with it, which is what Esc's fold reads.
         var dock = new DockPanel { LastChildFill = true };
-        var top = PageTop(row, mark);
+        var top = PageTop(row, mark, worksBehind);
         DockPanel.SetDock(top, Dock.Top);
         dock.Children.Add(top);
         // While a subtask is open the row has no "Close task" (task d73038e1, FinishedRow), only "Not done yet…".
@@ -608,7 +615,69 @@ public partial class TasksWindow
     // The tasks whose page title is shown whole (task e487e2e6). In memory, never saved.
     readonly HashSet<Guid> unfoldedTitles = [];
 
-    UIElement PageTop(TaskRowView row, InboxMark mark)
+    internal const string WorkingChipTag = "page-working-chip";
+    internal const string WorkingBadgeTag = "page-working-badge";
+
+    // THE WORKING CHIP (task 01ef5f52): a blue-rimmed pill with the turning working arc and "Working", drawn as the deploy
+    // track's steps are (DeployTrack), so it reads as a state beside the state words rather than as a link. Named for a screen
+    // reader and explained on hover: the mark stays his step, and the session is busy meanwhile.
+    static FrameworkElement WorkingChip()
+    {
+        var chip = new Border
+        {
+            Tag = WorkingChipTag,
+            BorderBrush = InboxLook.Blue,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(9),
+            Padding = new Thickness(6, 1, 7, 1),
+            Margin = new Thickness(0, 0, 10, 4),
+            VerticalAlignment = VerticalAlignment.Top,
+            ToolTip = "Claude is working on it now",
+            Child = Row(
+                WithMargin(InboxMarks.Icon("working", 11, InboxLook.Blue, turning: true), new Thickness(0, 0, 5, 0)),
+                Text("Working", 12, InboxLook.Blue, FontWeights.SemiBold, new Thickness(0))),
+        };
+        AutomationProperties.SetName(chip, "Claude is working");
+        return chip;
+    }
+
+    static FrameworkElement WithMargin(FrameworkElement part, Thickness margin)
+    {
+        part.Margin = margin;
+        part.VerticalAlignment = VerticalAlignment.Center;
+        return part;
+    }
+
+    // THE BADGE ON THE TILE (task 01ef5f52, "maybe on top of the pr sign"): a small disc with the turning arc over the tile's
+    // bottom-right corner, so the glyph keeps saying what is his to do and the badge says Claude is busy. The tile goes into a
+    // grid with the badge over it; the grid takes the tile's margin so the header's layout does not move.
+    static UIElement WithWorkingBadge(Border tile)
+    {
+        var badge = new Border
+        {
+            Tag = WorkingBadgeTag,
+            Width = 14,
+            Height = 14,
+            CornerRadius = new CornerRadius(7),
+            Background = InboxLook.Background,
+            BorderBrush = InboxLook.Raised,
+            BorderThickness = new Thickness(1),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, -4, -4),
+            IsHitTestVisible = false,
+            Child = Centred(InboxMarks.Icon("working", 10, InboxLook.Blue, turning: true)),
+        };
+        var grid = new Grid { Margin = tile.Margin, VerticalAlignment = tile.VerticalAlignment };
+        tile.Margin = new Thickness(0);
+        grid.Children.Add(tile);
+        grid.Children.Add(badge);
+        return grid;
+    }
+
+    // worksBehind: Claude is at work while the mark shows something else (task 01ef5f52, InboxTabs.WorksBehindMark), so the
+    // tile wears a turning badge and the state row a Working chip.
+    UIElement PageTop(TaskRowView row, InboxMark mark, bool worksBehind)
     {
         // THE TOP ROW IS A PageHeadFlow (task 5046fbdb): the back arrow and the tile on the left, the strip on the right, and
         // a long title flowing around the strip, its first line beside the buttons and the rest at full width under them.
@@ -635,7 +704,7 @@ public partial class TasksWindow
             recheckTile.HorizontalAlignment = HorizontalAlignment.Stretch;
             tile.Child = recheckTile;
         }
-        lead.Add(tile);
+        lead.Add(worksBehind ? WithWorkingBadge(tile) : tile);
         // "⋯" ends the strip of the menu's everyday actions (task 36df8809, PageButtons); PageHeadFlow keeps the title's
         // first line its floor beside it.
         pageButtons = null;
@@ -711,6 +780,9 @@ public partial class TasksWindow
             second.Children.Add(recheckState);
         }
         else second.Children.Add(state);
+        // Claude at work behind the mark (task 01ef5f52): the chip right after the state words, so "Waits for your merge ·
+        // Working" reads as one sentence about the task.
+        if (worksBehind) second.Children.Add(WorkingChip());
         // The original a closed duplicate names (see duplicateOf above): its title in link blue, cut to one line, the whole
         // title on hover. It sits right after "Duplicate of", the words' own right margin less the button's padding.
         if (duplicateOf is not null)

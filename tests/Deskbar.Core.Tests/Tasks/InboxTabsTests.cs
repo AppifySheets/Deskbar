@@ -552,6 +552,34 @@ public class InboxTabsTests
     public void A_turn_under_way_leaves_every_mark_but_the_finished_ones(InboxMark mark) =>
         Assert.Equal(mark, InboxTabs.WithTurnUnderWay(mark, turnUnderWay: true));
 
+    // Task 01ef5f52: a page that waits for his merge while its session rebases the pull request keeps the merge mark and
+    // shows a Working chip beside it, whether the session list or the followed chat is the one that says so.
+    [Theory]
+    [InlineData(InboxMark.Asks)]
+    [InlineData(InboxMark.ReadyToMerge)]
+    [InlineData(InboxMark.WaitsForDeploy)]
+    [InlineData(InboxMark.WentQuiet)]
+    public void A_mark_that_outranks_working_shows_the_working_chip_while_claude_works(InboxMark mark)
+    {
+        Assert.True(InboxTabs.WorksBehindMark(mark, sessionWorking: true, turnUnderWay: false));
+        Assert.True(InboxTabs.WorksBehindMark(mark, sessionWorking: false, turnUnderWay: true));
+        Assert.False(InboxTabs.WorksBehindMark(mark, sessionWorking: false, turnUnderWay: false));
+    }
+
+    // The Working mark says it already; a permission card holds the session; a snoozed or closed task was put away; a
+    // finished mark turns to Working itself (WithTurnUnderWay); Idle and the waits below Working have the session list's word.
+    [Theory]
+    [InlineData(InboxMark.Working)]
+    [InlineData(InboxMark.AsksPermission)]
+    [InlineData(InboxMark.Snoozed)]
+    [InlineData(InboxMark.Closed)]
+    [InlineData(InboxMark.Finished)]
+    [InlineData(InboxMark.Idle)]
+    [InlineData(InboxMark.WaitsForMerge)]
+    [InlineData(InboxMark.UsageLimit)]
+    public void Other_marks_show_no_working_chip(InboxMark mark) =>
+        Assert.False(InboxTabs.WorksBehindMark(mark, sessionWorking: true, turnUnderWay: true));
+
     // Task 573d3323 (Petre: "working session shows the chip for done, when it should say working immediately"): he wrote on
     // a finished task whose session had ended, and while Deskbar compacted the cold conversation and resumed it with his
     // message, no session was live and the page kept the done tick. The busy test counts a session Deskbar is taking a

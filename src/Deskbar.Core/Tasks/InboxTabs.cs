@@ -567,6 +567,26 @@ public static class InboxTabs
     public static InboxMark WithTurnUnderWay(InboxMark mark, bool turnUnderWay) =>
         turnUnderWay && mark is InboxMark.Finished or InboxMark.FinishedNotRunning or InboxMark.DeployUnchecked ? InboxMark.Working : mark;
 
+    // A WORKING CHIP BESIDE A MARK THAT OUTRANKS WORKING (Deskbar task 01ef5f52, Petre: "task working should have a working
+    // chip, maybe on top of the pr sign"). His screenshot: a task page saying "Waits for your merge" under the merge glyph,
+    // while its session was rebasing and force-pushing the pull request, the chat's working line turning at the bottom. The
+    // mark is right to stay: the merge is still his to do (MarkOf puts a question, a merge or a deploy wait before Working,
+    // and WithTurnUnderWay leaves them alone for that reason). What was missing is that Claude is busy meanwhile, so a merge
+    // pressed now would land a commit the session is about to replace. So the page keeps the mark and adds a Working chip
+    // (TasksWindow.InboxPage, PageTop), and a small turning badge over the tile's glyph.
+    // These are the marks that can hide a session at work: the ones MarkOf decides before Working for a task with a live
+    // session. Not AsksPermission (the session is held on his yes, not working), not Snoozed or Closed (he put it away),
+    // and not the finished marks, which WithTurnUnderWay already turns into Working itself.
+    public static bool HidesWork(InboxMark mark) =>
+        mark is InboxMark.Asks or InboxMark.ReadyToMerge or InboxMark.WaitsForDeploy or InboxMark.WentQuiet;
+
+    /// <summary>
+    /// Whether a task's page shows the Working chip beside its mark: the mark is one that hides a session at work
+    /// (HidesWork), and a session on the task works now (the session list) or the chat the page follows shows a turn.
+    /// </summary>
+    public static bool WorksBehindMark(InboxMark mark, bool sessionWorking, bool turnUnderWay) =>
+        (sessionWorking || turnUnderWay) && HidesWork(mark);
+
     /// <summary>
     /// When the state a mark shows began, for the line's time: since it asked (WaitingSince, else Raised), since it was
     /// handed back, since it finished (Raised, which becoming Done sets; UpdatedAt moves with every comment), since its
