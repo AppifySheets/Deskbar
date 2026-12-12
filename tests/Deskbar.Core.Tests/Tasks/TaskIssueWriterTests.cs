@@ -111,14 +111,14 @@ public sealed class TaskIssueWriterTests
         public List<string> Traces { get; } = [];
         public TaskIssueWriter Writer { get; }
 
-        public Rig(TaskBoard board, IssueRepoSwitches? switches = null, Hub? hub = null)
+        public Rig(TaskBoard board, IssueRepoSwitches? switches = null, Hub? hub = null, Func<string, Maybe<string>>? originOf = null)
         {
             Clock.AdvanceTo(Made.UtcTicks);
             GitHub = hub ?? new Hub();
             Switches = switches ?? IssueRepoSwitches.None;
             Tasks = new TaskService(new MemoryStore { Stored = board }, () => Clock.Now);
             Tasks.Load();
-            Writer = new TaskIssueWriter(Tasks, GitHub.Ports, OriginOf, () => Switches, Clock, Scheduler.Immediate, Traces.Add);
+            Writer = new TaskIssueWriter(Tasks, GitHub.Ports, originOf ?? OriginOf, () => Switches, Clock, Scheduler.Immediate, Traces.Add);
         }
 
         // The first tick runs at once; this lets it (and what it scheduled) happen.
@@ -178,6 +178,29 @@ public sealed class TaskIssueWriterTests
         rig.Switches = RepoSwitch("octo-me/shop", false);
         Assert.False(rig.Writer.EffectiveOn("octo-me/shop").Value);
     }
+
+    [Fact]
+    public void Listing_the_open_repositories_reads_each_folder_once_and_never_keeps_a_miss()
+    {
+        var (board, _) = Board(Shop, Scratch);
+        var reads = new List<string>();
+        var rig = new Rig(board, originOf: f => { reads.Add(f); return OriginOf(f); });
+        using var _ = rig;
+
+        rig.Writer.OpenTaskRepos();
+        rig.Writer.OpenTaskRepos();
+
+        Assert.Equal(1, reads.Count(f => f == Shop));
+        Assert.Equal(2, reads.Count(f => f == Scratch));
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData(true, false)]
+    [InlineData(false, null)]
+    public void A_click_cycles_none_on_off_none(bool? stored, bool? next) =>
+        Assert.Equal(next is { } n ? Maybe.From(n) : Maybe<bool>.None,
+            TaskIssueRepos.NextSwitch(stored is { } s ? Maybe.From(s) : Maybe<bool>.None));
 
     [Fact]
     public void An_open_task_in_my_private_repository_gets_one_issue()
