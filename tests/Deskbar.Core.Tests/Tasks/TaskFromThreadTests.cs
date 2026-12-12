@@ -29,6 +29,8 @@ public sealed class TaskFromThreadTests
         public int Reads { get; private set; }
         public List<string> Placed { get; } = [];
         public Result<ThreadFacts> Answer { get; set; } = Result.Success(Facts());
+        // When set, a read waits for it (a gh call still out); the test completes it.
+        public TaskCompletionSource? Gate { get; set; }
         public InboxPlace Place { get; set; } = new(Workspace, @"C:\repos\briefs");
         public TaskService Tasks { get; }
         public TaskFromThread From { get; }
@@ -38,10 +40,11 @@ public sealed class TaskFromThreadTests
             Tasks = new TaskService(new MemoryStore { Stored = arrange?.Invoke(TaskBoard.Empty) ?? TaskBoard.Empty }, () => Now);
             Tasks.Load();
             From = new TaskFromThread(Tasks,
-                _ =>
+                async _ =>
                 {
                     Reads++;
-                    return Task.FromResult(Answer);
+                    if (Gate is { } gate) await gate.Task;
+                    return Answer;
                 },
                 () => Me,
                 repo =>
@@ -176,5 +179,92 @@ public sealed class TaskFromThreadTests
         var made = await click.From.Open(Thread);
 
         Assert.False(click.Tasks.Board.Tasks.Single(t => t.Id == made.Value).Unclaimed);
+    }
+
+    [Fact]
+    public async Task A_claude_issue_assigned_only_to_me_is_unclaimed()
+    {
+        var click = new Click();
+        click.Answer = Result.Success(Facts(labels: ["claude"], assignees: [Me]));
+
+        var made = await click.From.Open(Thread);
+
+        Assert.True(click.Tasks.Board.Tasks.Single(t => t.Id == made.Value).Unclaimed);
+    }
+
+    [Fact]
+    public async Task A_claude_issue_assigned_to_me_and_someone_else_is_not_unclaimed()
+    {
+        var click = new Click();
+        click.Answer = Result.Success(Facts(labels: ["claude"], assignees: [Me, "someone-else"]));
+
+        var made = await click.From.Open(Thread);
+
+        Assert.False(click.Tasks.Board.Tasks.Single(t => t.Id == made.Value).Unclaimed);
+    }
+
+    [Fact]
+    public async Task An_unassigned_claude_pull_request_is_not_unclaimed()
+    {
+        var click = new Click();
+        click.Answer = Result.Success(Facts(labels: ["claude"]));
+
+        var made = await click.From.Open(Pull);
+
+        Assert.False(click.Tasks.Board.Tasks.Single(t => t.Id == made.Value).Unclaimed);
+    }
+
+    [Theory]
+    [InlineData(IssueSide.Author)]
+    [InlineData(IssueSide.Asked)]
+    public async Task An_author_or_asked_holder_does_not_count(IssueSide side)
+    {
+        var click = new Click(Holding(Thread, side, Guid.NewGuid()));
+
+        var made = await click.From.Open(Thread);
+
+        Assert.Equal(1, click.Reads);
+        Assert.Equal(2, click.Tasks.Board.Tasks.Count);
+        Assert.Contains(click.Tasks.Board.Tasks, t => t.Id == made.Value && t.Issues.Any(i => i.Side == IssueSide.Picked));
+    }
+
+    [Fact]
+    public async Task The_newest_holder_wins()
+    {
+        var older = Guid.NewGuid();
+        var newer = Guid.NewGuid();
+        var click = new Click(board => Holding(Thread, IssueSide.Picked, newer, Now.AddHours(1))(Holding(Thread, IssueSide.Briefing, older, Now)(board)));
+
+        Assert.Equal(newer, (await click.From.Open(Thread)).Value);
+    }
+
+    [Fact]
+    public async Task Two_clicks_while_the_read_is_out_make_one_task()
+    {
+        var click = new Click { Gate = new TaskCompletionSource() };
+
+        var first = click.From.Open(Thread);
+        var second = click.From.Open(Thread);
+        click.Gate.SetResult();
+
+        var ids = await Task.WhenAll(first, second);
+        Assert.Equal(ids[0].Value, ids[1].Value);
+        Assert.Single(click.Tasks.Board.Tasks);
+        Assert.Equal(1, click.Reads);
+    }
+
+    [Fact]
+    public async Task A_holder_that_appears_while_the_read_is_out_is_returned_without_a_take()
+    {
+        var click = new Click { Gate = new TaskCompletionSource() };
+
+        var open = click.From.Open(Thread);
+        // The inbox took the thread meanwhile.
+        click.Tasks.TakeThread(new InboxThread(Thread, "Taken", "", "dana", "MEMBER", Now, false), "dana", new InboxPlace(Maybe<Guid>.None, Maybe<string>.None), Maybe<Guid>.None);
+        var taken = click.Tasks.Board.Tasks.Single();
+        click.Gate.SetResult();
+
+        Assert.Equal(taken.Id, (await open).Value);
+        Assert.Single(click.Tasks.Board.Tasks);
     }
 }

@@ -635,7 +635,7 @@ public sealed record TaskItem(
     /// <summary>
     /// Whether the GitHub thread this task was made from (the "Start a Deskbar task" button, TaskFromThread; spec
     /// docs/superpowers/specs/2026-12-10-task-issue-design.md, "The button") was still free for Claude to take when the
-    /// click made the task: it carried the label `claude` and nobody else was assigned. Start reads it to know it must claim
+    /// click made the task: it carried the label `claude` and either nobody was assigned (an issue) or this login was the only assignee. Start reads it to know it must claim
     /// the thread (assign this login) before the session starts, and clears it once it has (TaskService.Claimed).
     /// An init property like the flags, stored as an optional `unclaimed` written only when true.
     /// </summary>

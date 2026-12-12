@@ -407,6 +407,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
             relatedTo, Maybe<DateTimeOffset>.None, unclaimed,
             $"Made from a click on [{thread.Link.Repo} #{thread.Link.Number}]({thread.Link.Url}); press Start to start Claude on it.");
 
+    /// <summary>The service's clock, for callers that stamp what they hand in (TaskFromThread's thread) as the board is stamped.</summary>
+    public DateTimeOffset CurrentTime() => now();
+
     /// <summary>
     /// Start claimed the thread of an unclaimed task (spec "The button", "Start"): the mark goes. Clearing what is already
     /// clear changes nothing and saves nothing.
