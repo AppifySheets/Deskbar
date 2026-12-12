@@ -972,7 +972,11 @@ public partial class FloatingBar
             // The box's border, padding and the caret's own two DIP, so the placeholder sits where typing starts.
             Margin = new Thickness(7, 0, 6, 0),
         };
-        var box = new Grid { Children = { taskAddBox, taskAddPlaceholder } };
+        // VOICE NOTES (FloatingBar.TaskVoice.cs): the microphone sits at the box's right end, in a column of its own, so
+        // the text never runs under it.
+        var box = new Grid { Children = { taskAddBox, taskAddPlaceholder, TaskAddMicButton(taskAddBox) } };
+        box.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        box.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         // The chips, wrapping onto a second line on a narrow bar instead of clipping (Petre's 320 px screenshot had
         // them cut off). Always shown (Ruling 12, Petre: "present always"): a row that came and went with the keyboard
@@ -1076,7 +1080,10 @@ public partial class FloatingBar
         Grid.SetColumn(taskMoreButton, 1);
         Grid.SetColumn(taskManagerButton, 2);
         // The pictures pasted or dropped on the box wait between it and the chips (FloatingBar.TaskPictures.cs).
-        var addRow = new StackPanel { Margin = new Thickness(0, 0, 0, 3), Children = { box, TaskAddPicturesRow(taskAddBox), chipRow } };
+        // The voice note's line (listening, writing, the download question, a problem) right under the box, and its kept
+        // recordings beside the pictures (FloatingBar.TaskVoice.cs).
+        var (voiceLine, voiceChips) = TaskAddVoiceRows();
+        var addRow = new StackPanel { Margin = new Thickness(0, 0, 0, 3), Children = { box, voiceLine, TaskAddPicturesRow(taskAddBox), voiceChips, chipRow } };
         addRow.SizeChanged += (_, _) => ApplyMoreText();
         taskAddChips.SizeChanged += (_, _) => ApplyMoreText();
 
@@ -2341,8 +2348,11 @@ public partial class FloatingBar
             taskAddFlags = (false, false);
             // A subtask's parent is for that one add (subtasks spec): the next note is a plain one again.
             taskAddParent = Maybe<Guid>.None;
-            // The pasted pictures go with the text (FloatingBar.TaskPictures.cs).
+            // The pasted pictures go with the text (FloatingBar.TaskPictures.cs), and so does a voice note: a recording
+            // being made is thrown away, words still being made are dropped, and waiting recordings go (an add has
+            // already copied them under the task).
             ClearTaskAddPictures();
+            taskAddVoice?.Reset();
             PaintAddFlags();
             PaintTaskChips();
             if (handBack) GiveTaskKeyboardBack();
@@ -2447,6 +2457,13 @@ public partial class FloatingBar
 
     void OnTaskAddKey(object sender, KeyEventArgs e)
     {
+        // The microphone first (VoiceNote's KEYS FIRST): Ctrl+M, and while listening Enter stops and Esc throws away,
+        // instead of adding the task or emptying the box.
+        if (taskAddVoice?.Key(e.Key, Keyboard.Modifiers) == true)
+        {
+            e.Handled = true;
+            return;
+        }
         // Shift+Enter is a line break, left to the box (AcceptsReturn); the tasks panel's comment and description boxes
         // read the two keys the same way.
         if (e.Key == Key.Enter && Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) return;

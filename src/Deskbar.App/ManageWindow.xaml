@@ -294,6 +294,27 @@
                         <!-- "Open a started task in its own window" (task bf20f870) stood here until task bb7c200c: an add
                              box's start now opens nothing, and the bar's "running · pending" chip lists the task. -->
 
+                        <!-- VOICE NOTES (docs/superpowers/specs/2026-12-12-voice-notes-design.md, "Settings"): the microphone
+                             beside the task boxes. Language is AppState.VoiceLanguage (Detect lets Whisper choose between
+                             English and Georgian for each note; pinning one skips that pass), Keep recordings is
+                             AppState.VoiceKeepRecordings. Both apply to the next note. Their pipe twins are `voice-language`
+                             and `voice-keep`. The Gemini route and its line are pull request 2's. -->
+                        <TextBlock Text="Voice notes" FontSize="15" FontWeight="SemiBold" Margin="0,20,0,6"/>
+                        <TextBlock TextWrapping="Wrap" Opacity="0.75"
+                                   Text="The microphone beside a task box, or Ctrl+M in it, records a note and writes its words at the caret. The words are made on this PC by Whisper, from the Windows default microphone; the first use downloads its speech model (190 MB)."/>
+                        <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                            <TextBlock Text="Language" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <ComboBox x:Name="VoiceLanguageBox" MinWidth="140" SelectionChanged="OnVoiceLanguageChanged">
+                                <ComboBoxItem Content="Detect" Tag="detect"/>
+                                <ComboBoxItem Content="English" Tag="english"/>
+                                <ComboBoxItem Content="Georgian" Tag="georgian"/>
+                            </ComboBox>
+                        </StackPanel>
+                        <CheckBox x:Name="VoiceKeepBox" Margin="0,6,0,0" Content="Keep recordings with the task"
+                                  Checked="OnVoiceKeepToggled" Unchecked="OnVoiceKeepToggled"/>
+                        <TextBlock TextWrapping="Wrap" Margin="20,2,0,0" Opacity="0.75"
+                                   Text="A recording is saved with its task or comment and plays from a chip in the thread. Off, it is deleted as soon as its words are in the box."/>
+
                         <!-- SECTION 2: THE BAR. -->
                         <TextBlock Text="The bar" FontSize="15" FontWeight="SemiBold" Margin="0,20,0,6"/>
                         <!-- Docking the bar as an app bar (AppState.DockBar). Off by default; Petre: "make this a config

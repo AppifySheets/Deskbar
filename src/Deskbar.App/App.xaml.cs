@@ -2087,6 +2087,10 @@ public partial class App : Application
             // by session, which only covers the first moment of startup.
             sessionWorkspace: shortId => tasks is { } board ? board.Board.WorkspaceOfSession(shortId) : Maybe<Guid>.None);
 
+        // Voice notes (docs/superpowers/specs/2026-12-12-voice-notes-design.md) read Manage's two settings at the moment a
+        // note is turned into words, so a change in Manage applies to the next note without anything being rebuilt.
+        Voice.VoiceNotes.Settings = () => (manager.State.VoiceLanguage, manager.State.VoiceKeepRecordings);
+
         // Time tracking (#53). Its own file beside state.json, because this is the one thing the
         // app stores that grows without bound -- one row per workspace per day, forever -- and
         // mixing it into state.json would mean rewriting all of that on every workspace rename.

@@ -99,23 +99,37 @@ public partial class TasksWindow
 
     // Posting: the pending pictures are written first, then the comment goes with their lines after the text. A refusal
     // deletes the files again and keeps text and pictures in the box.
+    // A kept voice note waiting under the box (TasksWindow.Voice.cs) is copied under the task the same way, its line after
+    // the pictures', and its copy is among the written files a refusal deletes again.
     (string Markdown, IReadOnlyList<string> Written)? CommentWithPictures(Guid id, string text)
     {
         var pictures = PendingImages(id);
-        if (pictures.Count == 0) return (text, []);
+        var recordings = PendingRecordings(id);
+        if (pictures.Count == 0 && recordings.Count == 0) return (text, []);
         var saved = TaskImageFiles.Save(StateDir, id, pictures, Now());
         if (saved.IsFailure)
         {
             ClickTrace.Write($"tasks window: a comment's pictures were not saved: {saved.Error}");
             return null;
         }
-        return (TaskImages.Join(text, saved.Value), saved.Value);
+        var heard = Voice.VoiceNotes.Save(StateDir, id, recordings, Now());
+        if (heard.IsFailure)
+        {
+            ClickTrace.Write($"tasks window: a comment's recordings were not saved: {heard.Error}");
+            ForgetWritten(saved.Value);
+            return null;
+        }
+        return (TaskAudio.Join(TaskImages.Join(text, saved.Value), heard.Value), [.. saved.Value, .. heard.Value.Select(r => r.Path)]);
     }
+
+    // The recordings waiting under a task's comment box (none before its microphone was first used).
+    IReadOnlyList<Voice.PendingRecording> PendingRecordings(Guid id) => CommentVoice(id)?.Pending ?? [];
 
     void Posted(Guid id)
     {
         pendingImages.Remove(id);
         RefreshPending(id);
+        CommentVoice(id)?.Posted();
     }
 
     // --- the description editor ----------------------------------------------------------------------------------------
@@ -224,21 +238,27 @@ public partial class TasksWindow
     // pending pictures saved under the new task's id. A copy of the list, so a paste landing mid-add cannot change what
     // is written. A window's `shot` (the camera button, task 494d34ee) adds its line after the typed lines and its picture
     // after the pending ones.
+    // A kept voice note waiting under the box (TasksWindow.Voice.cs) is saved the same way, its line after the pictures'.
     Func<Guid, Result<string>>? AddDescription(string body, WindowShot.Shot? shot = null)
     {
         var text = shot is null ? body : WindowShot.WithCaption(body, shot.Caption);
         TaskImageFiles.Pending[] pictures = shot is null ? [.. addImages] : [.. addImages, shot.Picture];
-        if (pictures.Length == 0 && text.Length == 0) return null;
-        if (pictures.Length == 0) return _ => Result.Success(text);
-        return id => TaskImageFiles.Save(StateDir, id, pictures, Now()).Map(saved => TaskImages.Join(text, saved));
+        Voice.PendingRecording[] recordings = [.. addVoice?.Pending ?? []];
+        if (pictures.Length == 0 && recordings.Length == 0 && text.Length == 0) return null;
+        if (pictures.Length == 0 && recordings.Length == 0) return _ => Result.Success(text);
+        return id => TaskImageFiles.Save(StateDir, id, pictures, Now())
+            .Map(saved => TaskImages.Join(text, saved))
+            .Bind(described => Voice.VoiceNotes.Attach(StateDir, id, described, recordings, Now()));
     }
 
     // --- shared --------------------------------------------------------------------------------------------------------
 
     // Pictures written for a post or an edit that was then refused: deleted again, so a refusal leaves nothing behind. A
     // file that will not go (a viewer holding it) is left; it is harmless and goes with its task.
+    // A voice note's copied recording (task-audio, TaskAudio) is forgotten the same way.
     void ForgetWritten(IReadOnlyList<string> written) =>
-        written.Select(relative => TaskImages.Resolve(relative, StateDir)).Where(path => path.HasValue).ToList()
+        written.Select(relative => TaskImages.Resolve(relative, StateDir).Or(() => TaskAudio.Resolve(relative, StateDir)))
+            .Where(path => path.HasValue).ToList()
             .ForEach(path => Result.Try(() => File.Delete(path.Value)));
 
     // A WAITING PICTURE IS A CLICK TARGET (task f8325b75): `Open` is what a click on its thumbnail does, null for one that has

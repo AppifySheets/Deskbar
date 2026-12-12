@@ -1151,7 +1151,9 @@ public partial class TasksWindow
         // The description in full, its pictures under it (TextOf's parts for an open line, uncut: the page has the room).
         if (row.Description.Length > 0)
         {
-            var parts = TaskImages.Split(row.Description);
+            // Voice notes: a kept recording's line (TaskAudio) out first, drawn as a play chip after the pictures.
+            var heard = TaskAudio.Split(row.Description);
+            var parts = TaskImages.Split(heard.Text);
             if (parts.Text.Length > 0)
             {
                 var description = DescriptionBlock(row);
@@ -1172,6 +1174,7 @@ public partial class TasksWindow
                 body.Children.Add(FullText(description, "description:" + row.Id, 13));
             }
             if (TaskImageRow.Of(StateDir, parts.Images, OpenImage) is { } pictures) body.Children.Add(pictures);
+            if (Voice.VoicePlayChip.Row(StateDir, heard.Recordings, PanelVoiceLook) is { } recordings) body.Children.Add(recordings);
         }
         // THE SESSION'S BRIEF (final review F10, spec docs/superpowers/specs/2026-12-10-task-issue-design.md): what the task's
         // session wrote with `task brief`, its context and decisions, which also goes into the task's GitHub issue. Drawn

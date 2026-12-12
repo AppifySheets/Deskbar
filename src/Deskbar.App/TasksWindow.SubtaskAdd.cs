@@ -120,6 +120,8 @@ public partial class TasksWindow
     /// <summary>Closes the box (Esc, or the subtask added) and redraws with the "Add subtask" button back.</summary>
     internal void EndSubtaskAdd()
     {
+        // The box's voice note goes with it (TasksWindow.Voice.cs): a recording thrown away, waiting recordings gone.
+        subtaskVoice?.Reset();
         ClearSubtaskBox();
         if (latest is not null) Present(latest);
     }
@@ -152,6 +154,7 @@ public partial class TasksWindow
     {
         if (subtaskUnder is not null && subtaskBox is null)
         {
+            subtaskVoice?.Reset();
             ClearSubtaskBox();
             return;
         }
@@ -204,21 +207,31 @@ public partial class TasksWindow
         var pictures = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
         subtaskPictures = pictures;
         RefreshSubtaskPictures();
+        var edge = new Border
+        {
+            CornerRadius = new CornerRadius(4),
+            Background = Frozen(0xFF, 0x15, 0x16, 0x1A),
+            BorderBrush = ThreadEdge,
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(6, 3, 6, 3),
+        };
+        // VOICE NOTES (TasksWindow.Voice.cs): the microphone in a second column at the box's right end; the note outlives
+        // this box across redraws, its line goes under the box and its recordings after the pictures.
+        var mic = SubtaskMic(box, edge);
+        Grid.SetColumn(mic, 1);
+        var inside = new Grid { Children = { box, placeholder, mic } };
+        inside.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        inside.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        edge.Child = inside;
         return new StackPanel
         {
             Margin = new Thickness(0, 0, 0, 8),
             Children =
             {
-                new Border
-                {
-                    CornerRadius = new CornerRadius(4),
-                    Background = Frozen(0xFF, 0x15, 0x16, 0x1A),
-                    BorderBrush = ThreadEdge,
-                    BorderThickness = new Thickness(1),
-                    Padding = new Thickness(6, 3, 6, 3),
-                    Child = new Grid { Children = { box, placeholder } },
-                },
+                edge,
+                subtaskVoice!.Line(PanelVoiceLook),
                 pictures,
+                subtaskVoice.Chips(PanelVoiceLook),
             },
         };
     }
@@ -255,14 +268,23 @@ public partial class TasksWindow
         if (Actions?.AddSubtaskHere is not { } add) return false;
         var text = subtaskTyped;
         var pictures = subtaskImages.ToArray();
+        // A kept voice note (TasksWindow.Voice.cs) is saved with the description like a picture, its line after theirs.
+        Voice.PendingRecording[] recordings = [.. subtaskVoice?.Pending ?? []];
         var (title, body) = TaskNote.Split(text, pictures.Length);
         Func<Guid, Result<string>>? describe =
-            pictures.Length == 0 && body.Length == 0 ? null
-            : pictures.Length == 0 ? _ => Result.Success(body)
-            : id => TaskImageFiles.Save(StateDir, id, pictures, Now()).Map(saved => TaskImages.Join(body, saved));
+            pictures.Length == 0 && recordings.Length == 0 && body.Length == 0 ? null
+            : pictures.Length == 0 && recordings.Length == 0 ? _ => Result.Success(body)
+            : id => TaskImageFiles.Save(StateDir, id, pictures, Now())
+                .Map(saved => TaskImages.Join(body, saved))
+                .Bind(described => Voice.VoiceNotes.Attach(StateDir, id, described, recordings, Now()));
         ClearSubtaskBox();
-        // On an Inbox page the page and its tab stay (TasksWindow.InboxPage.cs, task 740a2231).
-        if (WithInboxPageKept(() => add(lineId, title, describe, InParentThread(lineId)))) return true;
+        // On an Inbox page the page and its tab stay (TasksWindow.InboxPage.cs, task 740a2231). Added: the recordings'
+        // temp files go (their copies are under the new task); refused: they stay waiting with the text and pictures.
+        if (WithInboxPageKept(() => add(lineId, title, describe, InParentThread(lineId))))
+        {
+            subtaskVoice?.Posted();
+            return true;
+        }
         subtaskUnder = lineId;
         subtaskTyped = text;
         subtaskImages.AddRange(pictures);
