@@ -1078,6 +1078,13 @@ public partial class TasksBoardTests
 
         Assert.Equal("expanded", AutomationProperties.GetItemStatus(Caption("Sparrow")));
         Assert.True(Drawn(first) && Drawn(last));
+        // At the caption's left edge, not centred in it (task 86b4716c): the name starts within the chevron's and the dot's
+        // room of the button's left, however wide the panel is.
+        t.Window.UpdateLayout();
+        var sparrow = Caption("Sparrow");
+        var label = Inside(sparrow).OfType<TextBlock>().First(b => b.Text == "Sparrow");
+        Assert.InRange(label.TranslatePoint(new Point(0, 0), sparrow).X, 0, 40);
+        Assert.True(sparrow.ActualWidth > 200, $"the caption spans the panel, {sparrow.ActualWidth} DIP");
 
         Click(Caption("Sparrow"));
         Assert.Equal("collapsed", AutomationProperties.GetItemStatus(Caption("Sparrow")));
