@@ -235,6 +235,10 @@
                               Focusable="False">
                     <StackPanel x:Name="Rows" Margin="0,0,0,8"/>
                 </local:FastScrollViewer>
+                <!-- The Inbox's sticky workspace caption (task be3a861f, TasksWindow.StickyCaption.cs): a copy of the caption
+                     of the workspace the list is scrolled into, held at the top of the list while its own caption is
+                     scrolled away. Over the List only: the page, the keys card and the rest below are drawn over it. -->
+                <Border x:Name="StickyCaption" VerticalAlignment="Top" HorizontalAlignment="Left" Visibility="Collapsed"/>
                 <Grid x:Name="MatrixGrid" Margin="6,4,8,8" Visibility="Collapsed" Background="Transparent"/>
                 <!-- The Stats view (task 521d2b07, TasksWindow.Stats.cs): the four numbers, the open-tasks line, the added
                      and finished bars, and the picked day's tasks, each a link to its task. Shown by the toolbar's Stats
