@@ -36,7 +36,7 @@ public sealed class TaskIssueBodyTests
         Assert.Contains($"<!-- deskbar:task {task.Id} -->", body);
         Assert.DoesNotContain("deskbar:repo", body);
         Assert.Contains(TaskLink.Markdown(task.Id), body);
-        Assert.Contains("Owner: @petre", body);
+        Assert.Contains("Owner: petre", body);
     }
 
     [Fact]
@@ -126,6 +126,78 @@ public sealed class TaskIssueBodyTests
         // Only the Brief is cut: the state and the hidden line after it stay whole.
         Assert.Contains($"<!-- deskbar:task {task.Id} -->", body);
         Assert.Contains("## State", body);
+    }
+
+    [Fact]
+    public void A_huge_description_leaves_the_context_whole()
+    {
+        var task = NewTask("Huge", new string('x', 100_000)) with { Brief = new TaskBrief("We chose SQLite.", T0) };
+
+        var body = Render(task);
+
+        Assert.Contains("## Context and decisions\n\nWe chose SQLite.\n\n_2026-12-11 09:30 UTC_", body);
+    }
+
+    [Fact]
+    public void Local_paths_in_free_text_do_not_survive()
+    {
+        var task = NewTask("Paths", "![a](C:\\x\\a (1).png) and <img src=\"C:\\y\\b.png\"> and [x](file:///C:/z/c.txt) and \\\\srv\\share\\d.txt")
+            with
+            {
+                StatusLine = "see C:\\work\\log.txt",
+                Brief = new TaskBrief("kept in D:\\notes\\n.md", T0),
+                Deployed = [new DeployedPullRequest("o/r#1", T0, "from C:\\ci\\out")],
+            };
+
+        var body = Render(task);
+
+        Assert.DoesNotContain(":\\", body);
+        Assert.DoesNotContain("file://", body);
+        Assert.DoesNotContain("srv", body);
+        Assert.DoesNotContain(".png", body);
+        Assert.Contains("(local file)", body);
+    }
+
+    [Fact]
+    public void A_two_line_question_stays_one_list_item()
+    {
+        var task = NewTask("Ask") with { Question = "first\n# Forged\n- also" };
+
+        var body = Render(task);
+
+        Assert.Contains("- Open question: first # Forged - also\n", body);
+    }
+
+    [Fact]
+    public void Mentions_are_neutralised_and_the_owner_is_not_pinged()
+    {
+        var task = NewTask("Ping") with { Question = "ask @someone", Description = "cc @other" };
+
+        var body = Render(task);
+
+        Assert.DoesNotContain("@someone", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("@other", body, StringComparison.Ordinal);
+        Assert.Contains("@\u200Bsomeone", body);
+        Assert.DoesNotContain("@petre", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_huge_question_is_capped_and_the_body_fits()
+    {
+        var task = NewTask("Ask") with { Question = new string('q', 5_000) };
+
+        var body = Render(task);
+
+        Assert.True(body.Length < 5_000);
+        Assert.Contains("…", body);
+    }
+
+    [Fact]
+    public void A_deployment_without_a_note_has_no_trailing_comma()
+    {
+        var task = NewTask("Dep") with { Deployed = [new DeployedPullRequest("o/r#1", T0, "")] };
+
+        Assert.Contains("- Deployed: o/r#1\n", Render(task));
     }
 
     [Fact]
