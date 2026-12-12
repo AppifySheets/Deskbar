@@ -3,8 +3,8 @@ using Deskbar.Core.Tasks;
 
 namespace Deskbar.Core.Tests.Tasks;
 
-// MisfiledTasks and its offer (Deskbar task bfa53bb3): which tasks look filed in the wrong workspace, where they belong,
-// and what answering the offer does. The board here mirrors the case that started it: a Gepha task filed in Deskbar
+// MisfiledTasks and its move (Deskbar tasks bfa53bb3 and 19b09bce): which tasks look filed in the wrong workspace, where
+// they belong, the move Deskbar makes, and what the two buttons under its line do. The board here mirrors the case that started it: a Gepha task filed in Deskbar
 // because its session ran in the Deskbar checkout, with pull requests in gepha-geo repositories.
 public class MisfiledTasksTests
 {
@@ -60,7 +60,7 @@ public class MisfiledTasksTests
     static PullRequestLink PullRequest(string repo, int number) =>
         repo.Split('/') is [var owner, var name] ? new PullRequestLink(owner, name, number) : throw new ArgumentException(repo);
 
-    IReadOnlyList<MoveOffer> Offers() => MisfiledTasks.Offers(tasks.Board, Workspaces);
+    IReadOnlyList<MisfiledMove> Moves() => MisfiledTasks.Moves(tasks.Board, Workspaces);
 
     // The board the Cartu task met: core-apis and stock work filed in GPH and core-api, Deskbar's own in Deskbar.
     void GephaHistory()
@@ -74,26 +74,28 @@ public class MisfiledTasksTests
     }
 
     [Fact]
-    public void A_task_whose_pull_requests_live_in_another_group_is_offered_a_move_there()
+    public void A_task_whose_pull_requests_live_in_another_group_is_moved_there()
     {
         GephaHistory();
         var cartu = Worked("Cartu ProductList 500", Deskbar, DeskbarCheckout, "gepha-geo/core-apis", "gepha-geo/stock");
 
-        var offer = Assert.Single(Offers());
+        var offer = Assert.Single(Moves());
 
         Assert.Equal(cartu.Id, offer.TaskId);
+        Assert.Equal(Deskbar, offer.From);
         Assert.Equal(CoreApi, offer.To);
+        Assert.StartsWith("Moved here from **Deskbar**", offer.Markdown);
         Assert.Contains("**core-api**", offer.Markdown);
         Assert.Contains("[gepha-geo/core-apis](https://github.com/gepha-geo/core-apis)", offer.Markdown);
     }
 
     [Fact]
-    public void A_move_inside_the_same_group_is_never_offered()
+    public void A_move_inside_the_same_group_is_never_made()
     {
         GephaHistory();
         Worked("Gepha work at the group's head", Gph, CoreApisCheckout, "gepha-geo/core-apis");
 
-        Assert.Empty(Offers());
+        Assert.Empty(Moves());
     }
 
     [Fact]
@@ -102,7 +104,7 @@ public class MisfiledTasksTests
         GephaHistory();
         Worked("Mixed", Meta, DeskbarCheckout, "gepha-geo/core-apis", "AppifySheets/Deskbar");
 
-        Assert.Empty(Offers());
+        Assert.Empty(Moves());
     }
 
     [Fact]
@@ -111,7 +113,7 @@ public class MisfiledTasksTests
         Worked("The only other one", CoreApi, CoreApisCheckout, "gepha-geo/core-apis");
         Worked("Filed in Deskbar", Deskbar, DeskbarCheckout, "gepha-geo/core-apis");
 
-        Assert.Empty(Offers());
+        Assert.Empty(Moves());
     }
 
     [Fact]
@@ -124,7 +126,7 @@ public class MisfiledTasksTests
         Worked("Filed in Deskbar", Deskbar, DeskbarCheckout, "gepha-geo/core-apis");
 
         // Two of four other tasks in GPH is under two thirds.
-        Assert.Empty(Offers());
+        Assert.Empty(Moves());
     }
 
     [Fact]
@@ -134,10 +136,10 @@ public class MisfiledTasksTests
         Enumerable.Range(0, 8).ToList().ForEach(i => Worked($"Brief {i}", Deskbar, DeskbarCheckout, "gepha-geo/ecom-briefs"));
         var brief = Worked("New brief", Deskbar, DeskbarCheckout, "gepha-geo/ecom-briefs");
 
-        var offers = MisfiledTasks.Offers(tasks.Board, Workspaces);
+        var offers = MisfiledTasks.Moves(tasks.Board, Workspaces);
         Assert.Contains(offers, o => o.TaskId == brief.Id && o.To == EcomBriefs);
         // Without the Folder, the vote says Deskbar and nothing is offered.
-        Assert.Empty(MisfiledTasks.Offers(tasks.Board, Homes(Maybe<string>.None)));
+        Assert.Empty(MisfiledTasks.Moves(tasks.Board, Homes(Maybe<string>.None)));
     }
 
     [Fact]
@@ -149,18 +151,18 @@ public class MisfiledTasksTests
         var ask = Worked("Ask to move misfiled tasks", Deskbar, DeskbarCheckout);
         Assert.True(tasks.Relate(ask.Id, cartu.Id).IsSuccess);
 
-        Assert.DoesNotContain(Offers(), o => o.TaskId == ask.Id);
+        Assert.DoesNotContain(Moves(), o => o.TaskId == ask.Id);
     }
 
     [Fact]
-    public void Without_pull_requests_a_related_task_and_the_folder_that_agree_make_an_offer()
+    public void Without_pull_requests_a_related_task_and_the_folder_that_agree_make_a_move()
     {
         GephaHistory();
         var note = Worked("Temo's email", Gph, CoreApisCheckout);
         var misfiled = Worked("Cartu, before any pull request", Deskbar, CoreApisCheckout);
         Assert.True(tasks.Relate(misfiled.Id, note.Id).IsSuccess);
 
-        var offer = Assert.Single(Offers(), o => o.TaskId == misfiled.Id);
+        var offer = Assert.Single(Moves(), o => o.TaskId == misfiled.Id);
 
         // The folder's home, the most specific: core-apis work is filed in core-api most.
         Assert.Equal(CoreApi, offer.To);
@@ -168,77 +170,149 @@ public class MisfiledTasksTests
     }
 
     [Fact]
-    public void Closed_tasks_subtasks_free_tasks_and_ones_already_offered_are_left_alone()
+    public void Closed_tasks_free_tasks_and_ones_already_moved_are_left_alone()
     {
         GephaHistory();
         var closed = Worked("Closed", Deskbar, DeskbarCheckout, "gepha-geo/core-apis");
         // Its session still runs, which Close refuses unless it stops Claude too.
         Assert.True(tasks.Close(closed.Id, stoppingClaude: true).IsSuccess);
         Worked("Free", Maybe<Guid>.None, DeskbarCheckout, "gepha-geo/core-apis");
-        var offered = Worked("Offered", Deskbar, DeskbarCheckout, "gepha-geo/core-apis");
-        Assert.True(tasks.OfferMoves(Workspaces).IsSuccess);
+        var offered = Worked("Moved once", Deskbar, DeskbarCheckout, "gepha-geo/core-apis");
+        Assert.True(tasks.MoveMisfiled(Workspaces).IsSuccess);
 
-        Assert.Empty(Offers());
+        Assert.Empty(Moves());
         Assert.True(tasks.Board.Tasks.Single(t => t.Id == offered.Id).MoveOffered);
     }
 
     [Fact]
-    public void An_offer_is_a_Deskbar_line_with_the_workspace_and_changes_nothing_else()
+    public void A_misfiled_task_is_moved_with_a_Deskbar_line_and_nothing_else_changes()
     {
         GephaHistory();
         var cartu = Worked("Cartu", Deskbar, DeskbarCheckout, "gepha-geo/core-apis");
         var before = tasks.Board.Tasks.Single(t => t.Id == cartu.Id);
 
-        Assert.True(tasks.OfferMoves(Workspaces).IsSuccess);
+        Assert.True(tasks.MoveMisfiled(Workspaces).IsSuccess);
 
         var after = tasks.Board.Tasks.Single(t => t.Id == cartu.Id);
         var line = after.Comments.Last();
+        Assert.Equal(CoreApi, after.WorkspaceId.Value);
+        Assert.True(after.MoveOffered);
         Assert.True(line.ByDeskbar);
         Assert.False(line.Asks);
-        Assert.Equal(CoreApi, line.OffersMove.Value);
+        // The line names where it came from, for "Move back to Deskbar".
+        Assert.True(line.MovedHere);
+        Assert.Equal(Deskbar, line.OffersMove.Value);
+        Assert.False(line.Settled.HasValue);
         Assert.Equal(before.Status, after.Status);
         Assert.Equal(before.Assignee, after.Assignee);
         Assert.Equal(before.Question, after.Question);
-        Assert.Equal(Deskbar, after.WorkspaceId.Value);
-        // A second sweep offers nothing more.
-        Assert.True(tasks.OfferMoves(Workspaces).IsSuccess);
+        // A second sweep moves nothing more.
+        Assert.True(tasks.MoveMisfiled(Workspaces).IsSuccess);
         Assert.Single(tasks.Board.Tasks.Single(t => t.Id == cartu.Id).Comments, c => c.OffersMove.HasValue);
     }
 
     [Fact]
-    public void Move_moves_the_task_and_settles_the_offer_with_a_folded_line()
+    public void Move_back_returns_the_task_and_it_is_never_moved_again()
     {
         GephaHistory();
         var cartu = Worked("Cartu", Deskbar, DeskbarCheckout, "gepha-geo/core-apis");
-        Assert.True(tasks.OfferMoves(Workspaces).IsSuccess);
-        var offer = tasks.Board.Tasks.Single(t => t.Id == cartu.Id).Comments.Single(c => c.OffersMove.HasValue);
+        Assert.True(tasks.MoveMisfiled(Workspaces).IsSuccess);
+        var line = tasks.Board.Tasks.Single(t => t.Id == cartu.Id).Comments.Single(c => c.OffersMove.HasValue);
 
-        Assert.True(tasks.AnswerMoveOffer(offer.Id, true, "core-api").IsSuccess);
+        Assert.True(tasks.AnswerMoveOffer(line.Id, true, "Deskbar").IsSuccess);
 
-        var moved = tasks.Board.Tasks.Single(t => t.Id == cartu.Id);
-        Assert.Equal(CoreApi, moved.WorkspaceId.Value);
-        Assert.True(moved.Comments.Single(c => c.Id == offer.Id).Settled.HasValue);
-        Assert.Equal("Moved to **core-api**.", moved.Comments.Last().Markdown);
-        Assert.True(moved.Comments.Last().Settled.HasValue);
-        // A second click finds the offer answered and changes nothing.
-        Assert.True(tasks.AnswerMoveOffer(offer.Id, false, "core-api").IsFailure);
-        Assert.Equal(CoreApi, tasks.Board.Tasks.Single(t => t.Id == cartu.Id).WorkspaceId.Value);
+        var back = tasks.Board.Tasks.Single(t => t.Id == cartu.Id);
+        Assert.Equal(Deskbar, back.WorkspaceId.Value);
+        Assert.True(back.Comments.Single(c => c.Id == line.Id).Settled.HasValue);
+        Assert.Equal("Moved back to **Deskbar**.", back.Comments.Last().Markdown);
+        Assert.True(back.Comments.Last().Settled.HasValue);
+        // The evidence still points at core-api, and the sweep leaves it alone.
+        Assert.Empty(Moves());
+        Assert.True(tasks.MoveMisfiled(Workspaces).IsSuccess);
+        Assert.Equal(Deskbar, tasks.Board.Tasks.Single(t => t.Id == cartu.Id).WorkspaceId.Value);
+        // A second click finds the line answered and changes nothing.
+        Assert.True(tasks.AnswerMoveOffer(line.Id, false, "Deskbar").IsFailure);
     }
 
     [Fact]
-    public void Keep_it_here_leaves_the_task_and_the_offer_never_returns()
+    public void Keep_it_here_leaves_the_task_where_it_was_moved()
     {
         GephaHistory();
         var cartu = Worked("Cartu", Deskbar, DeskbarCheckout, "gepha-geo/core-apis");
-        Assert.True(tasks.OfferMoves(Workspaces).IsSuccess);
-        var offer = tasks.Board.Tasks.Single(t => t.Id == cartu.Id).Comments.Single(c => c.OffersMove.HasValue);
+        Assert.True(tasks.MoveMisfiled(Workspaces).IsSuccess);
+        var line = tasks.Board.Tasks.Single(t => t.Id == cartu.Id).Comments.Single(c => c.OffersMove.HasValue);
 
-        Assert.True(tasks.AnswerMoveOffer(offer.Id, false, "core-api").IsSuccess);
+        Assert.True(tasks.AnswerMoveOffer(line.Id, false, "Deskbar").IsSuccess);
 
         var kept = tasks.Board.Tasks.Single(t => t.Id == cartu.Id);
-        Assert.Equal(Deskbar, kept.WorkspaceId.Value);
-        Assert.True(kept.Comments.Single(c => c.Id == offer.Id).Settled.HasValue);
-        Assert.Empty(Offers());
+        Assert.Equal(CoreApi, kept.WorkspaceId.Value);
+        Assert.True(kept.Comments.Single(c => c.Id == line.Id).Settled.HasValue);
+        Assert.Equal("Kept in this workspace.", kept.Comments.Last().Markdown);
+        Assert.Empty(Moves());
+    }
+
+    // An older build's offer as it was written: a Deskbar line naming the target, the task marked, nothing moved.
+    TaskBoard WithOldOffer(Guid task, Guid target, Guid offerId) =>
+        new(tasks.Board.Tasks.Select(t => t.Id == task
+            ? t with
+            {
+                MoveOffered = true,
+                Comments = [.. t.Comments, new TaskComment(offerId, TaskComment.DeskbarAuthor, clock, "This task's work looks like **Deskbar**'s") { OffersMove = target }],
+            }
+            : t).ToArray());
+
+    // The task that started 19b09bce: an older build offered to move it to Deskbar, nobody clicked, and it sat in GPH.
+    [Fact]
+    public void An_offer_an_older_build_left_unanswered_is_carried_out_and_settled()
+    {
+        GephaHistory();
+        var nudge = Worked("Deskbar nudges a session when its CI finishes", Gph, CoreApisCheckout, "AppifySheets/Deskbar");
+        var offerId = Guid.NewGuid();
+        var board = WithOldOffer(nudge.Id, Deskbar, offerId);
+
+        var move = Assert.Single(MisfiledTasks.Moves(board, Workspaces));
+        Assert.Equal((Gph, Deskbar, offerId), (move.From, move.To, move.Offer.Value));
+        // The user moved it by hand between the look and the move: refused.
+        Assert.True(board.MoveMisfiled(move with { From = CoreApi }, clock, Guid.NewGuid()).IsFailure);
+
+        var moved = board.MoveMisfiled(move, clock, Guid.NewGuid()).Value;
+
+        var after = moved.Tasks.Single(t => t.Id == nudge.Id);
+        Assert.Equal(Deskbar, after.WorkspaceId.Value);
+        Assert.True(after.Comments.Single(c => c.Id == offerId).Settled.HasValue);
+        var line = after.Comments.Last();
+        Assert.True(line.MovedHere);
+        Assert.Equal(Gph, line.OffersMove.Value);
+        Assert.StartsWith("Moved here from **GPH**", line.Markdown);
+        Assert.Empty(MisfiledTasks.Moves(moved, Workspaces));
+    }
+
+    // Review finding 1: the old line never said where the task was, so its target alone must not move a task the user has
+    // placed since; today's evidence decides.
+    [Fact]
+    public void An_old_offer_whose_evidence_no_longer_holds_moves_nothing()
+    {
+        GephaHistory();
+        var placed = Worked("Placed in Deskbar by hand", Deskbar, DeskbarCheckout, "AppifySheets/Deskbar");
+
+        Assert.Empty(MisfiledTasks.Moves(WithOldOffer(placed.Id, CoreApi, Guid.NewGuid()), Workspaces));
+    }
+
+    // Review findings 1 and 2: a hand move answers every open move line, so the sweep never takes the task back and no
+    // stale "Move back to …" stays under the line.
+    [Fact]
+    public void A_hand_move_settles_the_open_move_line()
+    {
+        GephaHistory();
+        var cartu = Worked("Cartu", Deskbar, DeskbarCheckout, "gepha-geo/core-apis");
+        Assert.True(tasks.MoveMisfiled(Workspaces).IsSuccess);
+        var line = tasks.Board.Tasks.Single(t => t.Id == cartu.Id).Comments.Single(c => c.OffersMove.HasValue);
+
+        Assert.True(tasks.MoveTo(cartu.Id, Deskbar).IsSuccess);
+
+        Assert.True(tasks.Board.Tasks.Single(t => t.Id == cartu.Id).Comments.Single(c => c.Id == line.Id).Settled.HasValue);
+        Assert.True(tasks.AnswerMoveOffer(line.Id, true, "Deskbar").IsFailure);
+        Assert.Empty(Moves());
     }
 
     [Fact]
@@ -254,25 +328,27 @@ public class MisfiledTasksTests
         subtasks.ToList().ForEach(s => Assert.True(tasks.SetParent(s.Id, parent.Id).IsSuccess));
 
         // Counted with the subtasks, three of five votes is under two thirds; without them it is three of three.
-        var offer = Assert.Single(Offers());
+        var offer = Assert.Single(Moves());
         Assert.Equal(parent.Id, offer.TaskId);
 
-        Assert.True(tasks.OfferMoves(Workspaces).IsSuccess);
-        var line = tasks.Board.Tasks.Single(t => t.Id == parent.Id).Comments.Single(c => c.OffersMove.HasValue);
-        Assert.True(tasks.AnswerMoveOffer(line.Id, true, "core-api").IsSuccess);
-
+        Assert.True(tasks.MoveMisfiled(Workspaces).IsSuccess);
         Assert.All(subtasks, s => Assert.Equal(CoreApi, tasks.Board.Tasks.Single(t => t.Id == s.Id).WorkspaceId.Value));
+
+        // Move back takes them back too.
+        var line = tasks.Board.Tasks.Single(t => t.Id == parent.Id).Comments.Single(c => c.OffersMove.HasValue);
+        Assert.True(tasks.AnswerMoveOffer(line.Id, true, "Deskbar").IsSuccess);
+        Assert.All(subtasks, s => Assert.Equal(Deskbar, tasks.Board.Tasks.Single(t => t.Id == s.Id).WorkspaceId.Value));
     }
 
     [Fact]
-    public void An_offer_leaves_the_task_s_last_change_where_it_was()
+    public void A_move_leaves_the_task_s_last_change_where_it_was()
     {
         GephaHistory();
         var cartu = Worked("Cartu", Deskbar, DeskbarCheckout, "gepha-geo/core-apis");
         var before = tasks.Board.Tasks.Single(t => t.Id == cartu.Id).UpdatedAt;
         clock = clock.AddHours(1);
 
-        Assert.True(tasks.OfferMoves(Workspaces).IsSuccess);
+        Assert.True(tasks.MoveMisfiled(Workspaces).IsSuccess);
 
         Assert.Equal(before, tasks.Board.Tasks.Single(t => t.Id == cartu.Id).UpdatedAt);
     }

@@ -5,9 +5,10 @@ using CSharpFunctionalExtensions;
 
 namespace Deskbar.App;
 
-// THE TWO BUTTONS UNDER DESKBAR'S MOVE OFFER (Deskbar task bfa53bb3). When a task's work looks like another workspace's
-// (MisfiledTasks in Core), Deskbar writes one line into the task's chat saying where and why, and this draws "Move to …"
-// and "Keep it here" under it while it is unsettled. A click answers the offer (TasksBoard.AnswerMoveOffer): Move moves
+// THE TWO BUTTONS UNDER DESKBAR'S MOVE LINE (Deskbar tasks bfa53bb3 and 19b09bce). When a task's work looks like another
+// workspace's (MisfiledTasks in Core), Deskbar moves it there and writes one line into the task's chat saying from where
+// and why, and this draws "Move back to …" and "Keep it here" under it while it is unsettled. A line an older build wrote
+// only offered the move, and draws "Move to …" instead until the sweep carries it out. A click answers the offer (TasksBoard.AnswerMoveOffer): Move moves
 // the task, either one settles the offer and records the answer as a folded Deskbar line, and the offer never comes back
 // (TaskItem.MoveOffered). It is no question: nothing about the task's status, assignee, session or open question changes.
 //
@@ -17,14 +18,22 @@ public partial class TasksWindow
 {
     internal const string MoveOfferButtonsTag = "move-offer-buttons";
 
-    FrameworkElement MoveOfferButtons(Guid commentId, string toName)
+    FrameworkElement MoveOfferButtons(Guid commentId, string toName, bool back)
     {
         var buttons = new WrapPanel { Tag = MoveOfferButtonsTag, Margin = new Thickness(0, 8, 0, 0) };
         AutomationProperties.SetName(buttons, "Move offer");
-        buttons.Children.Add(MoveOfferButton($"Move to {toName}", $"Move this task to the {toName} workspace", () => AnswerMoveOffer(commentId, true)));
-        buttons.Children.Add(MoveOfferButton("Keep it here", "Leave the task where it is. Deskbar will not offer this again.", () => AnswerMoveOffer(commentId, false)));
+        buttons.Children.Add(MoveOfferButton(MoveLabel(toName, back), MoveTip(toName, back), () => AnswerMoveOffer(commentId, true)));
+        buttons.Children.Add(MoveOfferButton("Keep it here", KeepTip, () => AnswerMoveOffer(commentId, false)));
         return buttons;
     }
+
+    // The words on the two buttons, shared with the task's own window (TaskDetailWindow), so the two cannot drift.
+    internal static string MoveLabel(string toName, bool back) => back ? $"Move back to {toName}" : $"Move to {toName}";
+
+    internal static string MoveTip(string toName, bool back) =>
+        back ? $"Move this task back to the {toName} workspace" : $"Move this task to the {toName} workspace";
+
+    internal const string KeepTip = "Leave the task where it is. Deskbar will not move it again.";
 
     Button MoveOfferButton(string label, string tip, Action click)
     {

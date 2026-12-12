@@ -440,14 +440,17 @@ public sealed class JsonTaskStoreTests : IDisposable
         var store = new JsonTaskStore(dir);
         var target = Guid.NewGuid();
         var offer = new TaskComment(Guid.NewGuid(), TaskComment.DeskbarAuthor, DateTimeOffset.UtcNow, "Looks like core-api's") { OffersMove = target };
+        // Deskbar task 19b09bce: a line saying Deskbar moved the task, naming where it came from.
+        var moved = new TaskComment(Guid.NewGuid(), TaskComment.DeskbarAuthor, DateTimeOffset.UtcNow, "Moved here from GPH") { OffersMove = target, MovedHere = true };
         var board = Sample();
-        board = new TaskBoard(board.Tasks.Select((t, i) => i == 1 ? t with { MoveOffered = true, Comments = [offer] } : t).ToArray());
+        board = new TaskBoard(board.Tasks.Select((t, i) => i == 1 ? t with { MoveOffered = true, Comments = [offer, moved] } : t).ToArray());
 
         Assert.True(store.Save(board).IsSuccess);
         var loaded = store.Load().Value;
 
         Assert.Equal([false, true, false], loaded.Tasks.Select(t => t.MoveOffered));
-        Assert.Equal(target, loaded.Tasks[1].Comments.Single().OffersMove.Value);
+        Assert.Equal(target, loaded.Tasks[1].Comments[0].OffersMove.Value);
+        Assert.Equal([false, true], loaded.Tasks[1].Comments.Select(c => c.MovedHere));
 
         File.WriteAllText(TasksPath, Version2(status: "\"Backlog\""));
         Assert.False(new JsonTaskStore(dir).Load().Value.Tasks.Single().MoveOffered);

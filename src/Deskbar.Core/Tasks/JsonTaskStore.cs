@@ -137,6 +137,9 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
         // unless set and read tolerantly, so a value that is no GUID reads as no offer; an older build drops it and keeps the
         // comment as a plain Deskbar line with no buttons.
         [property: JsonConverter(typeof(TolerantGuidConverter)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? OffersMove = null,
+        // MovedHere: TaskComment.MovedHere (Deskbar task 19b09bce), Deskbar moved the task itself and OffersMove names where
+        // it came from. Left out unless set; an older build drops it and draws the line as an offer to move back there.
+        [property: JsonConverter(typeof(TolerantFlagConverter)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? MovedHere = null,
         // Mark and MarkAt: TaskComment.Delivery (Deskbar task 3fa342e8), "held", "sent" or "read" and when. Left out unless
         // set and read tolerantly: a word that is none of the three, or a mark with no time, reads as no mark. An older build
         // drops both and draws the comment with no mark, as it always did.
@@ -484,6 +487,7 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             t.Comments.Select(c => new CommentDto(c.Id, c.SessionId.HasValue ? c.SessionId.Value : null,
                 c.At.ToUniversalTime(), c.Markdown, c.Settled.HasValue ? c.Settled.Value.ToUniversalTime() : null, c.Asks ? true : null, c.FromClaude ? true : null,
                 c.OffersMove.HasValue ? c.OffersMove.Value : null,
+                c.MovedHere ? true : null,
                 c.Delivery.HasValue ? c.Delivery.Value.Mark.ToString().ToLowerInvariant() : null,
                 c.Delivery.HasValue ? c.Delivery.Value.At.ToUniversalTime() : null)).ToArray(),
             t.Important, t.Urgent, t.Rank,
@@ -591,6 +595,7 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             (d.Comments ?? []).Select(c => new TaskComment(c.Id, Maybe.From(c.SessionId), c.At.ToUniversalTime(), c.Markdown ?? "")
             { Settled = c.Settled is { } settled ? settled.ToUniversalTime() : Maybe<DateTimeOffset>.None, Asks = c.Asks ?? false, FromClaude = c.FromClaude ?? false,
               OffersMove = c.OffersMove is { } offered ? offered : Maybe<Guid>.None,
+              MovedHere = c.MovedHere ?? false,
               Delivery = DeliveryOf(c.Mark, c.MarkAt) }
             // Deskbar's own lines saved before they had an author of their own (TaskComment.DeskbarAuthor).
             .Attributed()).ToArray())

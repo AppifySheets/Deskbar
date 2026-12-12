@@ -712,33 +712,39 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     public Result MoveTo(Guid id, Maybe<Guid> workspace) => Apply(Board.MoveTo(id, workspace, now()));
 
     /// <summary>
-    /// The misfiled-task sweep (Deskbar task bfa53bb3): offers every move MisfiledTasks finds, each as a Deskbar line with
-    /// two buttons in the task's own chat. Written straight onto the board, not through <see cref="Comment"/>, so no session
-    /// is told of it: the offer is the user's to answer, and the task's work goes on as it was. Nothing is saved when there
-    /// is nothing to offer, which is every sweep but the rare one that finds a task.
+    /// The misfiled-task sweep (Deskbar tasks bfa53bb3 and 19b09bce): makes every move MisfiledTasks finds, each with a
+    /// Deskbar line in the task's own chat saying from where and why, and "Move back to …" and "Keep it here" under it.
+    /// Written straight onto the board, not through <see cref="Comment"/>, so no session is told of it: the task's work
+    /// goes on as it was, only filed elsewhere. Nothing is saved when there is nothing to move, which is every sweep but
+    /// the rare one that finds a task.
     /// </summary>
-    // All of one sweep's offers are one change and one save (review finding 4): the first sweep after this shipped finds
-    // every misfiled task on the board at once, and a save and redraw per offer would stall the UI thread.
-    public Result OfferMoves(IReadOnlyList<WorkspaceHome> workspaces) =>
-        MisfiledTasks.Offers(Board, workspaces) is { Count: > 0 } offers
-            ? Apply(offers.Aggregate(Result.Success(Board), (board, offer) =>
-                board.Bind(b => b.OfferMove(offer.TaskId, offer.To, offer.Markdown, now(), makeId()))))
+    // All of one sweep's moves are one change and one save (review finding 4 of bfa53bb3): the first sweep after this
+    // shipped carries out every offer still unanswered at once, and a save and redraw per move would stall the UI thread.
+    // A move the board refuses (the user moved the task between the look and the move) is skipped, not fatal: the others
+    // still land, and the refused one is not found again once the task is where the user put it or marked.
+    public Result MoveMisfiled(IReadOnlyList<WorkspaceHome> workspaces) =>
+        MisfiledTasks.Moves(Board, workspaces) is { Count: > 0 } moves
+            ? Apply(Result.Success(moves.Aggregate(Board, (board, move) =>
+                board.MoveMisfiled(move, now(), makeId()).GetValueOrDefault(board))))
             : Result.Success();
 
     /// <summary>
-    /// The user's answer to a move offer (TaskComment.OffersMove): <paramref name="move"/> moves the task to the workspace
-    /// the offer names, called <paramref name="toName"/> in the line that records it; otherwise it stays where it is. Either
-    /// way the offer is settled, so its buttons go, and a settled Deskbar line under it says what was decided. "Keep it here"
-    /// needs nothing more: TaskItem.MoveOffered already keeps the offer from coming back. Refused for an offer already
-    /// answered (a second page, a stale click), which then changes nothing.
+    /// The user's answer to the line under a move (TaskComment.OffersMove): <paramref name="move"/> moves the task to the
+    /// workspace the line names, called <paramref name="toName"/> in the line that records it; otherwise it stays where it
+    /// is. The line names where the task came from when Deskbar has already moved it (TaskComment.MovedHere, "Move back
+    /// to …"), or where it should go on an older build's offer ("Move to …"). Either way the line is settled, so its
+    /// buttons go, and a settled Deskbar line under it says what was decided. "Keep it here" needs nothing more:
+    /// TaskItem.MoveOffered already keeps the sweep from moving it again. Refused for a line already answered (a second
+    /// page, a stale click), which then changes nothing.
     /// </summary>
     public Result AnswerMoveOffer(Guid commentId, bool move, string toName) =>
         Board.OpenMoveOffer(commentId).Bind(open =>
         {
             var at = now();
             var noteId = makeId();
+            var back = open.Task.Comments.Any(c => c.Id == commentId && c.MovedHere);
             // Its open subtasks move with it (review finding 1): they took its workspace only because they were made under
-            // it, and they are never offered a move of their own.
+            // it, and they are never moved on their own.
             var family = Board.Tasks.Where(t => t.IsOpen && t.ParentId.HasValue && t.ParentId.Value == open.Task.Id)
                 .Select(t => t.Id).Prepend(open.Task.Id).ToArray();
             return Apply((move
@@ -746,7 +752,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
                     : Result.Success(Board))
                 .Bind(board => board.SettleComment(commentId, true, null, at))
                 .Bind(board => board.Comment(open.Task.Id, TaskComment.DeskbarAuthor,
-                    move ? $"Moved to **{toName}**." : "Kept in this workspace.", at, noteId))
+                    move ? back ? $"Moved back to **{toName}**." : $"Moved to **{toName}**." : "Kept in this workspace.", at, noteId))
                 .Bind(board => board.SettleComment(noteId, true, TaskComment.DeskbarAuthor, at)));
         });
 

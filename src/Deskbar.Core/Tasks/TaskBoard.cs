@@ -1223,29 +1223,48 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
                 && !string.Equals(t.Title, clean, StringComparison.Ordinal) ? t.Title : t.FirstWords,
         }));
 
+    // A move to another workspace settles every open move line on the task (Deskbar task 19b09bce, MisfiledTasks): the
+    // user has put it where he wants it, so neither an older build's "Move to …" nor Deskbar's own "Move back to …" may
+    // act on it afterwards, and their buttons go. A "move" to where it already is settles nothing.
     public Result<TaskBoard> MoveTo(Guid id, Maybe<Guid> workspace, DateTimeOffset now) =>
-        Change(id, t => t with { WorkspaceId = workspace, UpdatedAt = now, Adopted = false });
+        Change(id, t => t with
+        {
+            WorkspaceId = workspace, UpdatedAt = now, Adopted = false,
+            Comments = t.WorkspaceId.Equals(workspace)
+                ? t.Comments
+                : t.Comments.Select(c => c is { OffersMove.HasValue: true, Settled.HasValue: false } ? c with { Settled = now } : c).ToArray(),
+        });
 
     /// <summary>
-    /// Deskbar's offer to move a task to <paramref name="workspace"/> (Deskbar task bfa53bb3, MisfiledTasks): a Deskbar line
-    /// in its chat carrying the workspace (TaskComment.OffersMove), and the mark that it was offered (TaskItem.MoveOffered),
-    /// so it is never offered again. Nothing else changes: no status, no assignee, no question, no session woken. Refused
-    /// for a task already offered, so two sweeps that race cannot write two offers.
+    /// Deskbar moves a task filed in the wrong workspace (Deskbar task 19b09bce, MisfiledTasks): the task and its open
+    /// subtasks go to <c>move.To</c>, and a Deskbar line in its chat says from where and why, carrying the workspace it came
+    /// from (TaskComment.OffersMove, with TaskComment.MovedHere) so the page offers "Move back to …". The task is marked
+    /// (TaskItem.MoveOffered), so it is never moved again, and an older build's unanswered offer it carries out
+    /// (<c>move.Offer</c>) is settled. Nothing else changes: no status, no assignee, no question, no session woken, and the
+    /// task's last change stays what it was (the went-quiet check and the start queue read UpdatedAt, and a move is not work
+    /// on the task). Refused when the task has left <c>move.From</c> since the sweep looked (the user moved it), or was
+    /// already moved or offered with no offer left to carry out, so two sweeps that race cannot move it twice.
     /// </summary>
-    public Result<TaskBoard> OfferMove(Guid id, Guid workspace, string markdown, DateTimeOffset now, Guid newId) =>
-        Tasks.TryFirst(t => t.Id == id) is { HasValue: true, Value.MoveOffered: true }
-            ? Result.Failure<TaskBoard>("A move was already offered on this task")
-            : Tasks.TryFirst(t => t.Id == id) is { HasValue: true } before
-                ? Comment(id, TaskComment.DeskbarAuthor, markdown, now, newId)
-                    .Bind(board => board.Change(id, t => t with
-                    {
-                        MoveOffered = true,
-                        Comments = t.Comments.Select(c => c.Id == newId ? c with { OffersMove = workspace } : c).ToArray(),
-                        // The task's last change stays what it was (review finding 7): the went-quiet check and the start
-                        // queue read UpdatedAt, and an offer is not work on the task.
-                        UpdatedAt = before.Value.UpdatedAt,
-                    }))
-                : Result.Failure<TaskBoard>($"No task with id {id}");
+    public Result<TaskBoard> MoveMisfiled(MisfiledMove move, DateTimeOffset now, Guid newId) =>
+        Lookup(move.TaskId)
+            .Ensure(t => t.WorkspaceId.HasValue && t.WorkspaceId.Value == move.From, "The task is no longer where the move found it")
+            .Ensure(t => move.Offer.HasValue || !t.MoveOffered, "This task was already moved or offered a move")
+            .Bind(before => (move.Offer.HasValue
+                    ? SettleComment(move.Offer.Value, true, TaskComment.DeskbarAuthor, now)
+                    : Result.Success(this))
+                .Bind(board => board.Comment(move.TaskId, TaskComment.DeskbarAuthor, move.Markdown, now, newId))
+                .Bind(board => board.Change(move.TaskId, t => t with
+                {
+                    WorkspaceId = move.To,
+                    MoveOffered = true,
+                    Comments = t.Comments.Select(c => c.Id == newId ? c with { OffersMove = move.From, MovedHere = true } : c).ToArray(),
+                    UpdatedAt = before.UpdatedAt,
+                }))
+                // Its open subtasks go with it: they took its workspace only because they were made under it, and they are
+                // never moved on their own (MisfiledTasks leaves subtasks alone). Their own last change stays as it was.
+                .Bind(board => board.Tasks.Where(t => t.IsOpen && t.ParentId.HasValue && t.ParentId.Value == move.TaskId)
+                    .Select(t => t.Id).ToArray()
+                    .Aggregate(Result.Success(board), (moved, id) => moved.Bind(b => b.Change(id, t => t with { WorkspaceId = move.To })))));
 
     /// <summary>
     /// The offer in comment <paramref name="commentId"/>, while it is unsettled: the task it is on and the workspace it

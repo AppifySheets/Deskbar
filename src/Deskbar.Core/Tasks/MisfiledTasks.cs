@@ -9,7 +9,16 @@ namespace Deskbar.Core.Tasks;
 // the Deskbar checkout; every pull request it opened was in gepha-geo repositories, and the user noticed only at the end.
 //
 // This decides, from the board alone, which tasks look filed in the wrong workspace and where they belong. The sweep
-// (TaskService.OfferMoves) writes an offer into each such task's chat, once per task (TaskItem.MoveOffered).
+// (TaskService.MoveMisfiled) MOVES each such task there and writes one line into its chat saying from where and why, with
+// "Move back to …" and "Keep it here" under it; once per task (TaskItem.MoveOffered), so a task moved back stays put.
+//
+// IT USED TO ASK FIRST (Deskbar task 19b09bce). The first build only offered the move, with "Move to …" under the line, and
+// the task stayed where it was until somebody clicked. On 2026-12-12 the user found the pull-request nudge task, all of
+// whose pull requests are in AppifySheets/Deskbar, still in GPH a day after its offer: "it should have been automatically
+// moved". The evidence needed for a move is unchanged and strict (below), so the move is made and the user can undo it. An
+// offer an older build wrote and nobody answered is weighed again like a task never looked at, and a move it leads to
+// settles that offer (OpenOffer). Moving a task by hand settles every open move line on it (TaskBoard.MoveTo), so a task
+// the user placed himself is never taken back by an offer he did not click.
 //
 // THE SIGNALS, AS THE USER PICKED THEM (the task's design question, 2026-12-07):
 //   * PULL REQUESTS DECIDE when the task has any. Each repository has a home: the workspace whose Folder is a checkout of
@@ -28,18 +37,19 @@ namespace Deskbar.Core.Tasks;
 //     workspaces of one group, so a move inside a group is the user's taste and never offered. The offer names the
 //     workspace, though: the one most of the evidence points at within that group.
 //
-// WHAT IS LEFT ALONE: closed tasks (the offer is about work still on the board), tasks with no workspace, subtasks (they
-// live where their parent does), and any task already offered once.
+// WHAT IS LEFT ALONE: closed tasks (the move is about work still on the board), tasks with no workspace, subtasks (they
+// live where their parent does, and move with it), and any task already moved or offered once.
 public static class MisfiledTasks
 {
     /// <summary>The fewest other tasks that must have worked in a repository before their workspaces make its home.</summary>
     public const int MinVotes = 2;
 
     /// <summary>
-    /// Every move worth offering now: one per open, unoffered task whose work belongs in another group of workspaces.
-    /// <paramref name="workspaces"/> is every workspace that exists, with its group and what its Folder says.
+    /// Every move to make now: one per open, never-moved task whose work belongs in another group of workspaces, and one
+    /// per open offer an older build wrote and nobody answered. <paramref name="workspaces"/> is every workspace that
+    /// exists, with its group and what its Folder says.
     /// </summary>
-    public static IReadOnlyList<MoveOffer> Offers(TaskBoard board, IReadOnlyList<WorkspaceHome> workspaces)
+    public static IReadOnlyList<MisfiledMove> Moves(TaskBoard board, IReadOnlyList<WorkspaceHome> workspaces)
     {
         var byId = workspaces.GroupBy(w => w.Id).ToDictionary(g => g.Key, g => g.First());
         // A workspace in no group is a group of its own: its id stands for the group.
@@ -57,12 +67,21 @@ public static class MisfiledTasks
         // An adopted task is a placeholder for a session that may yet join its real task; a comment on it would keep it
         // from being cleaned up then (TaskBoard.OnlyAdoptedFor needs it commentless), so it is left alone.
         return placed
-            .Where(t => t.IsOpen && !t.MoveOffered && t.ParentId.HasNoValue && !t.Adopted)
-            .Select(t => OfferFor(t, context))
-            .Where(offer => offer.HasValue)
-            .Select(offer => offer.Value)
+            .Where(t => t.IsOpen && t.ParentId.HasNoValue && !t.Adopted && (!t.MoveOffered || OpenOffer(t).HasValue))
+            .Select(t => MoveFor(t, context).Map(move => move with { Offer = OpenOffer(t) }))
+            .Where(move => move.HasValue)
+            .Select(move => move.Value)
             .ToArray();
     }
+
+    // AN OFFER NOBODY ANSWERED (Deskbar task 19b09bce): a build before this one only offered the move, as a Deskbar line
+    // naming the target (TaskComment.OffersMove) with "Move to …" under it. While that line is unsettled, the task is
+    // weighed again with today's evidence, like one never looked at, and a move settles the offer. The offer's own target
+    // is not trusted as it stands: the line never recorded where the task was when it was written, so it cannot tell a
+    // task still misfiled from one the user has placed since (review finding 1 of 19b09bce). A hand move under this build
+    // settles the line (TaskBoard.MoveTo); one made under the older build is caught by the evidence alone.
+    static Maybe<Guid> OpenOffer(TaskItem task) =>
+        task.Comments.TryFirst(c => c is { OffersMove.HasValue: true, MovedHere: false, Settled.HasValue: false }).Map(c => c.Id);
 
     /// <summary>A repository as the vote and the Folder fix spell it: "owner/repo", lower case.</summary>
     public static string RepoOf(PullRequestLink link) => $"{link.Owner}/{link.Repo}".ToLowerInvariant();
@@ -83,7 +102,7 @@ public static class MisfiledTasks
     static IEnumerable<string> FoldersOf(TaskItem task) =>
         task.Sessions.Where(s => s.Folder.Trim().Length > 0).Select(s => FolderKey(s.Folder)).Distinct(StringComparer.OrdinalIgnoreCase);
 
-    static Maybe<MoveOffer> OfferFor(TaskItem task, Context context)
+    static Maybe<MisfiledMove> MoveFor(TaskItem task, Context context)
     {
         var here = context.GroupOf(task.WorkspaceId.Value);
         var repos = task.PullRequests.Select(RepoOf).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
@@ -94,54 +113,56 @@ public static class MisfiledTasks
         return repos.Length > 0 ? ByPullRequests(task, repos, here, own, context) : ByRelatedAndFolder(task, here, own, context);
     }
 
-    // Pull requests decide (see the top of the file). The offer names the workspace most of the repositories call home.
-    static Maybe<MoveOffer> ByPullRequests(TaskItem task, IReadOnlyList<string> repos, Guid here, IReadOnlySet<Guid> own, Context context)
+    // Pull requests decide (see the top of the file). The move goes to the workspace most of the repositories call home.
+    static Maybe<MisfiledMove> ByPullRequests(TaskItem task, IReadOnlyList<string> repos, Guid here, IReadOnlySet<Guid> own, Context context)
     {
         var homes = repos
             .Select(repo => Home(own, context.PullVotes[repo],
                 context.Workspaces.Values.Where(w => w.FolderRepo.Map(r => r.Equals(repo, StringComparison.OrdinalIgnoreCase)).GetValueOrDefault(false)),
                 context.GroupOf))
             .ToArray();
-        if (homes.Any(h => h.HasNoValue)) return Maybe<MoveOffer>.None;
+        if (homes.Any(h => h.HasNoValue)) return Maybe<MisfiledMove>.None;
         var groups = homes.Select(h => context.GroupOf(h.Value)).Distinct().ToArray();
-        if (groups.Length != 1 || groups[0] == here) return Maybe<MoveOffer>.None;
+        if (groups.Length != 1 || groups[0] == here) return Maybe<MisfiledMove>.None;
         var target = MostNamed(homes.Select(h => h.Value));
         var name = context.Workspaces[target].Name;
         var listed = Listed(repos.Select(repo => $"[{repo}](https://github.com/{repo})").ToArray());
+        var from = context.Workspaces[task.WorkspaceId.Value].Name;
         var markdown = repos.Count == 1
-            ? $"This task's work looks like **{name}**'s: its pull requests are in {listed}, and that repository's work is filed there."
-            : $"This task's work looks like **{name}**'s: its pull requests are in {listed}, and those repositories' work is filed there.";
-        return new MoveOffer(task.Id, target, markdown);
+            ? $"Moved here from **{from}**: its pull requests are in {listed}, and that repository's work is filed in **{name}**."
+            : $"Moved here from **{from}**: its pull requests are in {listed}, and those repositories' work is filed in **{name}**.";
+        return new MisfiledMove(task.Id, task.WorkspaceId.Value, target, markdown, Maybe<Guid>.None);
     }
 
     // No pull requests: the related tasks and the session's folders must agree on one group (see the top of the file).
-    static Maybe<MoveOffer> ByRelatedAndFolder(TaskItem task, Guid here, IReadOnlySet<Guid> own, Context context)
+    static Maybe<MisfiledMove> ByRelatedAndFolder(TaskItem task, Guid here, IReadOnlySet<Guid> own, Context context)
     {
         // The cheap tests first: this runs for every open task without pull requests on every sweep, and the board's
         // RelatedOf sorts the whole board (TaskBoard.Listed), so the links are read straight off the tasks instead.
         var folders = FoldersOf(task).ToArray();
-        if (folders.Length == 0) return Maybe<MoveOffer>.None;
+        if (folders.Length == 0) return Maybe<MisfiledMove>.None;
         var related = context.Board.Tasks
             .Where(t => t.Id != task.Id && (task.Related.Contains(t.Id) || t.Related.Contains(task.Id)))
             .Where(r => r.WorkspaceId.HasValue && context.Workspaces.ContainsKey(r.WorkspaceId.Value))
             .ToArray();
-        if (related.Length == 0) return Maybe<MoveOffer>.None;
+        if (related.Length == 0) return Maybe<MisfiledMove>.None;
         var relatedGroups = related.Select(r => context.GroupOf(r.WorkspaceId.Value)).Distinct().ToArray();
-        if (relatedGroups.Length != 1 || relatedGroups[0] == here) return Maybe<MoveOffer>.None;
+        if (relatedGroups.Length != 1 || relatedGroups[0] == here) return Maybe<MisfiledMove>.None;
         var homes = folders
             .Select(folder => Home(own, context.FolderVotes[folder],
                 context.Workspaces.Values.Where(w => w.FolderRoot.Map(r => r.Equals(folder, StringComparison.OrdinalIgnoreCase)).GetValueOrDefault(false)),
                 context.GroupOf))
             .ToArray();
-        if (homes.Any(h => h.HasNoValue) || homes.Any(h => context.GroupOf(h.Value) != relatedGroups[0])) return Maybe<MoveOffer>.None;
+        if (homes.Any(h => h.HasNoValue) || homes.Any(h => context.GroupOf(h.Value) != relatedGroups[0])) return Maybe<MisfiledMove>.None;
         // The folder's home is the more specific of the two: a related note can sit at the group's head workspace while
         // the work is filed in one of its members.
         var target = MostNamed(homes.Select(h => h.Value));
         var name = context.Workspaces[target].Name;
         var titles = Listed(related.Select(r => $"\"{FirstLine(r.Title)}\"").ToArray());
-        var markdown = $"This task's work looks like **{name}**'s: it is related to {titles}, and its session works in "
-                       + $"{Listed(folders.Select(f => $"`{f}`").ToArray())}, whose work is filed there.";
-        return new MoveOffer(task.Id, target, markdown);
+        var from = context.Workspaces[task.WorkspaceId.Value].Name;
+        var markdown = $"Moved here from **{from}**: it is related to {titles}, and its session works in "
+                       + $"{Listed(folders.Select(f => $"`{f}`").ToArray())}, whose work is filed in **{name}**.";
+        return new MisfiledMove(task.Id, task.WorkspaceId.Value, target, markdown, Maybe<Guid>.None);
     }
 
     // Where a repository's work lives, or none when that is not clear. A workspace whose Folder is that repository wins
@@ -176,5 +197,8 @@ public static class MisfiledTasks
 /// </summary>
 public sealed record WorkspaceHome(Guid Id, string Name, Maybe<Guid> GroupId, Maybe<string> FolderRepo, Maybe<string> FolderRoot);
 
-/// <summary>An offer to move a task to <paramref name="To"/>, with the chat line that says why.</summary>
-public sealed record MoveOffer(Guid TaskId, Guid To, string Markdown);
+/// <summary>
+/// A move of a task from workspace <paramref name="From"/> to <paramref name="To"/> (Deskbar task 19b09bce), with the chat
+/// line that says why. <paramref name="Offer"/> is an older build's unanswered offer this move carries out, which it settles.
+/// </summary>
+public sealed record MisfiledMove(Guid TaskId, Guid From, Guid To, string Markdown, Maybe<Guid> Offer);

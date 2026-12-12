@@ -327,6 +327,15 @@ public sealed record TaskComment(Guid Id, Maybe<string> SessionId, DateTimeOffse
     public Maybe<Guid> OffersMove { get; init; }
 
     /// <summary>
+    /// Deskbar has already moved the task and this line says so (Deskbar task 19b09bce): <see cref="OffersMove"/> then
+    /// names the workspace the task came FROM, and the page's buttons read "Move back to …" and "Keep it here". The first
+    /// build asked before moving, and the user, seeing a pull-request nudge task sit in GPH with its offer unanswered, said
+    /// it "should have been automatically moved". An init property like <see cref="Asks"/>: a comment saved before it
+    /// existed is a plain offer, which the sweep then carries out (MisfiledTasks.Moves).
+    /// </summary>
+    public bool MovedHere { get; init; }
+
+    /// <summary>
     /// Where the user's own comment stands on its way to the session (Deskbar task 3fa342e8): held, sent or read, with when.
     /// Only his comments get one, and only once Deskbar acted on it: a comment on a task no session works on, one written
     /// before marks existed, and every comment of a session's, the manager's or Deskbar's has none, and the page draws no
