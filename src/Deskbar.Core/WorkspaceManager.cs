@@ -266,6 +266,8 @@ public sealed partial class WorkspaceManager(
                 // rewrites them ("VSC"), and the folder each window has open is unreadable from then on
                 // (#132).
                 monitor.Snapshot().ToList().ForEach(w => { Know(w); NoteContainer(w); });
+                // The clock a restored throwaway waits on for its windows (task e8344117, MayRemoveEmptied).
+                startedAt = now();
                 // The windows a previous run watched open, checked against what is actually open now.
                 // Needs the list just built, and has to happen before the first sweep can learn anything.
                 ForgetOpeningsThatAreGone();

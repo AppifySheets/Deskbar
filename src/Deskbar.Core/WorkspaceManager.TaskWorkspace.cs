@@ -117,9 +117,31 @@ public sealed partial class WorkspaceManager
         });
     }
 
-    // Whether an emptied throwaway may go (RemoveEmptiedBreakOuts): it held a window this run, or it was made for a task
-    // page and its grace period is over (see WHY A GRACE PERIOD above).
+    // Whether an emptied throwaway may go (RemoveEmptiedBreakOuts): it held a window this run; or it was made this run
+    // for a task page or a chat link and its grace period is over (see WHY A GRACE PERIOD above); or it was marked by an
+    // earlier run and this run has been going for AfterStartGrace (see THROWAWAYS FROM AN EARLIER RUN below).
+    //
+    // Every throwaway made this run is in heldAWindow (a break-out, marked only once its windows are in) or in
+    // throwawayGraceUntil (MarkThrowaway), so one in neither was marked before this run started.
     bool MayRemoveEmptied(Guid workspaceId) =>
         heldAWindow.Contains(workspaceId)
-        || throwawayGraceUntil.TryGetValue(workspaceId, out var until) && now() >= until;
+        || (throwawayGraceUntil.TryGetValue(workspaceId, out var until)
+            ? now() >= until
+            : startedAt is { } started && now() >= started + AfterStartGrace);
+
+    // THROWAWAYS FROM AN EARLIER RUN (Deskbar task e8344117). Petre: "throwaway workspaces that are still there after
+    // deskbar restart may not be deleted". heldAWindow is live-only, so a throwaway restored from state.json used to be
+    // removable only once it had been seen holding a window in this run. One whose windows closed while Deskbar was not
+    // running (a restart of Deskbar, a reboot after which the app was not opened again) never held one again, and stayed
+    // on the bar, empty, until deleted by hand.
+    //
+    // So a restored throwaway still waits for its windows, but only for this long after Start: long enough for a reboot's
+    // sign-in to bring back the apps that restore their windows on their own (a browser, an editor), and for the window
+    // list to settle. Past it, an empty one goes at the next sweep (the 5s RepairWindowList) through the same guards as
+    // any emptied throwaway: its desktop must be in Windows' list and no window may be waiting to be adopted. A window of
+    // its app that comes back later finds the workspace gone and opens where it opens, which for a throwaway is fine.
+    static readonly TimeSpan AfterStartGrace = TimeSpan.FromMinutes(3);
+
+    // When Start ran, on this manager's clock. Null before it, so nothing restored can go before the state is loaded.
+    DateTimeOffset? startedAt;
 }

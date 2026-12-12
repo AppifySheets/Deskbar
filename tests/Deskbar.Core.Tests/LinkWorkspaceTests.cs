@@ -168,6 +168,27 @@ public class LinkWorkspaceTests
         Assert.Equal(made.Value.DesktopId, desktops.Switches.Last());
     }
 
+    // A link's workspace is a throwaway (task e8344117): marked at once, and gone once the windows in it have closed.
+    [Fact]
+    public void The_links_workspace_is_a_throwaway_that_goes_with_its_last_window()
+    {
+        var manager = Started();
+        manager.AddWorkspace("Deskbar");
+        StandOn(manager, "Deskbar");
+        Appear(manager, TaskWindowInfo, "Deskbar");
+
+        var made = manager.OpenLinkInNewWorkspace(Open("Fix the login page", TaskWindow));
+
+        Assert.True(made.IsSuccess, made.IsFailure ? made.Error : "");
+        Assert.True(manager.State.Workspaces.Single(w => w.Id == made.Value.Id).BrokenOut);
+
+        monitor.Dead.Add(TaskWindow);
+        desktops.WindowPlacements.Remove(TaskWindow);
+        monitor.Subject.OnNext(new WindowEvent(WindowEventKind.Disappeared, TaskWindowInfo));
+
+        Assert.DoesNotContain(manager.State.Workspaces, w => w.Id == made.Value.Id);
+    }
+
     // A task window that closed in the meantime does not stop the link: a plain switch into the new workspace.
     [Fact]
     public void A_companion_that_is_gone_still_opens_the_link_in_the_new_workspace()

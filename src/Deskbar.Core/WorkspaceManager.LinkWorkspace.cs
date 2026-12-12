@@ -56,7 +56,10 @@ public sealed partial class WorkspaceManager
         var (index, group, _) = BesideCurrent();
         var name = BreakOutName.For(open.Name, "Link", State.Workspaces.Select(w => w.Name));
         trace?.Invoke($"link workspace: '{name}' for {open.Link.Host}, companion {open.Companion.Map(c => $"0x{c.Value:X}").GetValueOrDefault("none")}");
-        return InsertWorkspace(name, index, group).Bind(workspace =>
+        // Marked a throwaway at once, as a task page's workspace is (MarkThrowaway, task e8344117): Petre counts it as one
+        // ("throwaway workspaces ... claude-to-claude questions.. is such"), so it goes once both windows have closed or
+        // moved out, and renaming it keeps it. The 30s grace covers a link whose window has not arrived yet.
+        return InsertWorkspace(name, index, group).Map(MarkThrowaway).Bind(workspace =>
             GoInto(workspace, open.Companion)
                 .Bind(() => StartLink(workspace, open))
                 .Map(() => workspace));

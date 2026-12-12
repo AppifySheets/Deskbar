@@ -244,6 +244,66 @@ public class BreakOutThrowawayTests
         Assert.Contains(manager.State.Workspaces, w => w.Id == restored.Id);
     }
 
+    // Task e8344117, Petre: "throwaway workspaces that are still there after deskbar restart may not be deleted". A
+    // restored throwaway whose windows never came back goes once the run is a few minutes old, at the next sweep.
+    [Fact]
+    public void A_restored_throwaway_that_stays_empty_goes_a_few_minutes_after_the_start()
+    {
+        var restored = new Workspace(Guid.NewGuid(), "Claude-to-Claude questions", Guid.NewGuid()) { BrokenOut = true };
+        desktops.Desktops.Add(new DesktopInfo(restored.DesktopId!.Value, restored.Name));
+        Started((code, Here), (edge, Here));
+        store.Stored = store.Stored with { Workspaces = [.. store.Stored.Workspaces, restored] };
+        var manager = new WorkspaceManager(desktops, monitor, new FakeTitles(), store,
+            clock: () => time, ownProcessId: OwnPid, activator: activator, screenLayout: screen);
+        Assert.True(manager.Start().IsSuccess);
+
+        // Still inside the grace: its windows may yet come back.
+        time += TimeSpan.FromMinutes(1);
+        manager.RepairWindowList();
+        Assert.Contains(manager.State.Workspaces, w => w.Id == restored.Id);
+
+        time += TimeSpan.FromMinutes(3);
+        manager.RepairWindowList();
+        Assert.DoesNotContain(manager.State.Workspaces, w => w.Id == restored.Id);
+    }
+
+    // The grace is only a wait: a restored throwaway whose window did come back stays while it has it.
+    [Fact]
+    public void A_restored_throwaway_with_its_window_back_stays_past_the_grace()
+    {
+        var restored = new Workspace(Guid.NewGuid(), "TaskSpaces", Guid.NewGuid()) { BrokenOut = true };
+        desktops.Desktops.Add(new DesktopInfo(restored.DesktopId!.Value, restored.Name));
+        Started((code, Here), (edge, Here));
+        store.Stored = store.Stored with { Workspaces = [.. store.Stored.Workspaces, restored] };
+        desktops.WindowPlacements[code.Handle] = restored.DesktopId!.Value;
+        var manager = new WorkspaceManager(desktops, monitor, new FakeTitles(), store,
+            clock: () => time, ownProcessId: OwnPid, activator: activator, screenLayout: screen);
+        Assert.True(manager.Start().IsSuccess);
+
+        time += TimeSpan.FromMinutes(10);
+        manager.RepairWindowList();
+
+        Assert.Contains(manager.State.Workspaces, w => w.Id == restored.Id);
+    }
+
+    // A renamed one is not a throwaway any more, restored or not.
+    [Fact]
+    public void A_restored_workspace_without_the_mark_stays_empty_past_the_grace()
+    {
+        var kept = new Workspace(Guid.NewGuid(), "Named by hand", Guid.NewGuid());
+        desktops.Desktops.Add(new DesktopInfo(kept.DesktopId!.Value, kept.Name));
+        Started((code, Here), (edge, Here));
+        store.Stored = store.Stored with { Workspaces = [.. store.Stored.Workspaces, kept] };
+        var manager = new WorkspaceManager(desktops, monitor, new FakeTitles(), store,
+            clock: () => time, ownProcessId: OwnPid, activator: activator, screenLayout: screen);
+        Assert.True(manager.Start().IsSuccess);
+
+        time += TimeSpan.FromMinutes(10);
+        manager.RepairWindowList();
+
+        Assert.Contains(manager.State.Workspaces, w => w.Id == kept.Id);
+    }
+
     [Fact]
     public void A_state_without_the_mark_loads_with_every_workspace_kept() =>
         Assert.False(new Workspace(Guid.NewGuid(), "Old break-out", Guid.NewGuid()).BrokenOut);
