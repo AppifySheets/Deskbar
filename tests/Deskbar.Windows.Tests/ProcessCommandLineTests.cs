@@ -48,25 +48,29 @@ public class ProcessCommandLineTests
     [Fact]
     public void It_reads_another_process_including_its_arguments()
     {
-        // cmd.exe rather than a .NET child: it starts in milliseconds, needs no SDK, and /c waits
-        // for a command that never comes, so it sits still until it is killed.
-        using var child = Process.Start(new ProcessStartInfo("cmd.exe", "/c pause")
+        // cmd.exe rather than a .NET child: it starts in milliseconds and needs no SDK. It runs
+        // ping for about a minute, so it is still alive whenever the read happens and is killed in
+        // the finally. It used to run "/c pause", which only sits still while it has console input
+        // to wait on: on a CI runner it returned at once, the spin-wait below saw the command line
+        // and a second read a moment later found the process gone (Deskbar-reports #69).
+        using var child = Process.Start(new ProcessStartInfo("cmd.exe", "/c ping -n 60 127.0.0.1 >nul")
         {
             CreateNoWindow = true,
-            RedirectStandardInput = true,
+            // ping's output goes to nul inside cmd, so no pipe can fill up and stall it.
         })!;
         try
         {
             // The command line lives in the PEB before the process runs a single instruction of its
             // own code, but the process still has to BE there -- Start returns as soon as the
-            // kernel has an object, so a slow machine can otherwise lose this race.
-            Assert.True(SpinWait.SpinUntil(() => ProcessCommandLine.TryRead((uint)child.Id) is not null, TimeSpan.FromSeconds(5)),
+            // kernel has an object, so a slow machine can otherwise lose this race. The answer the
+            // wait sees is the one asserted on: reading a second time would reopen the race with
+            // the child's exit that the long-lived command above already closes.
+            string? read = null;
+            Assert.True(SpinWait.SpinUntil(() => (read = ProcessCommandLine.TryRead((uint)child.Id)) is not null, TimeSpan.FromSeconds(5)),
                 "the child's command line never became readable");
 
-            var read = ProcessCommandLine.TryRead((uint)child.Id);
-
             Assert.Contains("cmd.exe", read, StringComparison.OrdinalIgnoreCase);
-            Assert.Contains("/c pause", read, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("/c ping -n 60 127.0.0.1", read, StringComparison.OrdinalIgnoreCase);
         }
         finally
         {

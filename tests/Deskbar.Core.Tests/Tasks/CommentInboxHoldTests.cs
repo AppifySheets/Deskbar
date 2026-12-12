@@ -195,6 +195,12 @@ public sealed class CommentInboxHoldTests : IDisposable
 
     // A Deskbar starting while the copy before it, or a waiter script's append, holds the mark waits its turn, however
     // long that takes (second review of the branch), and says so now and then.
+    //
+    // It waits for the trace line itself, not for a fixed time. MarkRunning traces every tenth failed try, about 4.5 s
+    // in on an idle machine; the test used to wait 7 s and then expect the line, and on a loaded CI runner, where each
+    // retry's continuation queues for a thread, ten tries did not fit. The assertion failed, the mark opened a moment
+    // later with nobody to close it, and Dispose could not delete the folder ("deskbar.running ... being used by another
+    // process"), which hid the real failure behind a second one. Now the mark is closed in the finally whatever happens.
     [Fact]
     public async Task Marking_waits_for_whoever_holds_the_mark()
     {
@@ -202,15 +208,29 @@ public sealed class CommentInboxHoldTests : IDisposable
         var path = Path.Combine(folder, CommentInbox.DeskbarMarkName);
         var writer = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
         var traced = new List<string>();
-        var marking = Inbox().MarkRunning(new ClaudeProcess(1, 2), line => { lock (traced) traced.Add(line); }, Within(TimeSpan.FromSeconds(30)));
-        await Task.Delay(TimeSpan.FromSeconds(7));
-        Assert.False(marking.IsCompleted);
+        bool Traced() { lock (traced) return traced.Count > 0; }
+        using var stop = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        var marking = Inbox().MarkRunning(new ClaudeProcess(1, 2), line => { lock (traced) traced.Add(line); }, stop.Token);
+        try
+        {
+            // An async poll rather than SpinWait.SpinUntil, which would block a thread-pool thread and slow the very
+            // retries it is waiting for.
+            var waited = System.Diagnostics.Stopwatch.StartNew();
+            while (!Traced() && waited.Elapsed < TimeSpan.FromSeconds(90)) await Task.Delay(50);
+            Assert.True(Traced(), "MarkRunning never said it was still waiting for the mark");
+            Assert.False(marking.IsCompleted);
 
-        writer.Dispose();
-        var mark = await marking.WaitAsync(TimeSpan.FromSeconds(5));
-
-        Assert.NotEmpty(traced);
-        mark.Dispose();
+            writer.Dispose();
+            await marking.WaitAsync(TimeSpan.FromSeconds(30));
+        }
+        finally
+        {
+            // Whatever failed above: release the writer, stop the retries, and close a mark that did open, so Dispose
+            // can delete the folder and the first failure is the one reported.
+            writer.Dispose();
+            stop.Cancel();
+            await marking.ContinueWith(t => { if (t.IsCompletedSuccessfully) t.Result.Dispose(); }, TaskScheduler.Default);
+        }
     }
 
     // A claim of this generation left behind (its client killed before the words were out) is handed over before the

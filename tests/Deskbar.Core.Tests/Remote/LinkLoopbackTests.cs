@@ -19,13 +19,20 @@ public class LinkLoopbackTests
         TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(400),
         TimeSpan.FromMilliseconds(50), TimeSpan.FromMilliseconds(200), TimeSpan.FromMinutes(10));
 
+    // For the tests about app messages rather than heartbeats. Fast's 400 ms silence limit is what
+    // the heartbeat tests measure, but on a loaded CI runner (50 sends queued on the thread pool at
+    // once) a heartbeat can arrive late, the link is dropped as silent, and the sends after it fail
+    // with "not connected" (Deskbar-reports #67). A minute of allowed silence takes that drop out of
+    // the tests that never meant to test it; the heartbeat itself still goes every 100 ms.
+    static readonly LinkTimings Steady = Fast with { SilenceLimit = TimeSpan.FromMinutes(1) };
+
     static readonly TimeSpan Ceiling = TimeSpan.FromSeconds(5);
 
     static readonly LinkIdentity ServerMe = new(Guid.NewGuid(), "BIGBOX", "2.6.200");
     static readonly LinkIdentity ClientMe = new(Guid.NewGuid(), "LAPTOP", "2.6.201");
 
-    static LinkServer StartServer(ISecretStore secrets, int port = 0) =>
-        LinkServer.Start(IPAddress.Loopback, port, ServerMe, secrets, Fast).Value;
+    static LinkServer StartServer(ISecretStore secrets, int port = 0, LinkTimings? timings = null) =>
+        LinkServer.Start(IPAddress.Loopback, port, ServerMe, secrets, timings ?? Fast).Value;
 
     static LinkEndpoint EndpointOf(LinkServer server) => new("127.0.0.1", server.Port);
 
@@ -33,9 +40,9 @@ public class LinkLoopbackTests
         status.FirstAsync(wanted).Timeout(Ceiling).ToTask();
 
     // Pairs a fresh client with the server and waits until both see the link up.
-    static async Task<LinkClient> PairedClient(LinkServer server, ISecretStore clientSecrets)
+    static async Task<LinkClient> PairedClient(LinkServer server, ISecretStore clientSecrets, LinkTimings? timings = null)
     {
-        var client = new LinkClient(ClientMe, clientSecrets, Fast);
+        var client = new LinkClient(ClientMe, clientSecrets, timings ?? Fast);
         var (code, _) = server.NewPairingCode(DateTimeOffset.UtcNow);
         var paired = await client.Pair(EndpointOf(server), code);
         Assert.True(paired.IsSuccess, paired.IsFailure ? paired.Error : "");
@@ -528,8 +535,8 @@ public class LinkLoopbackTests
     [Fact]
     public async Task App_messages_cross_in_both_directions()
     {
-        await using var server = StartServer(new MemorySecretStore());
-        await using var client = await PairedClient(server, new MemorySecretStore());
+        await using var server = StartServer(new MemorySecretStore(), timings: Steady);
+        await using var client = await PairedClient(server, new MemorySecretStore(), Steady);
 
         var atServer = Next(server.Received);
         Assert.True((await client.Send(new Refused("to the server", 0, "X"))).IsSuccess);
@@ -545,8 +552,8 @@ public class LinkLoopbackTests
     [Fact]
     public async Task Many_sends_at_once_all_arrive()
     {
-        await using var server = StartServer(new MemorySecretStore());
-        await using var client = await PairedClient(server, new MemorySecretStore());
+        await using var server = StartServer(new MemorySecretStore(), timings: Steady);
+        await using var client = await PairedClient(server, new MemorySecretStore(), Steady);
 
         var all = server.Received.Take(50).ToList().Timeout(Ceiling).ToTask();
         var sends = await Task.WhenAll(Enumerable.Range(0, 50).Select(i => Task.Run(() => client.Send(new Refused($"m{i}", i, "X")))));
@@ -561,8 +568,8 @@ public class LinkLoopbackTests
     [Fact]
     public async Task A_large_message_after_welcome_arrives()
     {
-        await using var server = StartServer(new MemorySecretStore());
-        await using var client = await PairedClient(server, new MemorySecretStore());
+        await using var server = StartServer(new MemorySecretStore(), timings: Steady);
+        await using var client = await PairedClient(server, new MemorySecretStore(), Steady);
         var big = new string('x', 300 * 1024);
 
         var atServer = Next(server.Received);
