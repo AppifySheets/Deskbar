@@ -2876,7 +2876,9 @@ public partial class App : Application
             sessionMemory: SampleSessionMemory,
             // And refuses a start once this PC has its cap of Claude sessions in a turn, its own and hosted ones (server-first
             // placement PR 2), counted as the local cap counts them.
-            sessionsInTurn: () => claudeSessions.SessionsInTurn());
+            sessionsInTurn: () => claudeSessions.SessionsInTurn(),
+            // And reads, for each of them, what this PC's keep-warm judges by (part B: the client decides, ClaudeSessions.Hosted.cs).
+            warmth: claudeSessions.WarmthOf);
         // And relays a hosted session's permission questions to the client's task page, applying the clicks that come back.
         hostedQuestionRelay = new Deskbar.Hosting.HostedQuestionRelay(PermissionDesk, remoteLink!, remoteHosting.TaskOfSession,
             manager.StateChanged.StartWith(System.Reactive.Unit.Default).Select(_ => manager.State.ClaudePermissionsInEffect),
@@ -2899,6 +2901,11 @@ public partial class App : Application
             ClickTrace.Write);
         // End on a hosted session crosses the link too.
         claudeSessions.EndHosted = hostedActs.End;
+        // And keep-warm, judged here from the facts the server sends, its rounds carried out there (part B, "this PC decides").
+        claudeSessions.HostedWarmthOf = session => session.Host.HasValue && hostedStarts is { } known
+            ? known.WarmthOf(session.Host.Value, session.Id) : Maybe<Core.Remote.HostedWarmth>.None;
+        claudeSessions.CanAskHosted = hostedActs.CanAsk;
+        claudeSessions.AskHosted = hostedActs.Ask;
         // And shows the questions those sessions ask as cards on their tasks' pages (copies of the server's), sending the
         // clicks back. RemoteControl decides which copies a card would show.
         hostedQuestionMirror = new Remote.HostedQuestionMirror(PermissionDesk, tasks!, remoteLink!, control.HostedQuestions,

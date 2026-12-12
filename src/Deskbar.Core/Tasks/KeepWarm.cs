@@ -132,7 +132,8 @@ public static class KeepWarm
     /// seen held, <paramref name="heldSince"/>). A task that is both counts as asked.
     /// </summary>
     public static IReadOnlyList<KeepWarmCandidate> Candidates(TaskBoard board, IReadOnlyDictionary<string, DateTimeOffset> heldSince,
-        IReadOnlyCollection<ClaudeAgent>? listed = null, Func<TaskSession, bool>? unbegun = null, DateTimeOffset now = default) =>
+        IReadOnlyCollection<ClaudeAgent>? listed = null, Func<TaskSession, bool>? unbegun = null, DateTimeOffset now = default,
+        Func<TaskSession, bool>? hostedWarmable = null) =>
         board.Tasks
             .Where(task => task.IsOpen && task.Status != TaskStatus.Done && task.IsClaudes)
             // NOR A TASK WHOSE SESSION WAITS ON A QUESTION AT ITS START (Deskbar-reports #32, WaitingAtStart's header): a round
@@ -144,8 +145,11 @@ public static class KeepWarm
             // latest by Joined would have warmed the copy. With nothing listed it is the latest by Joined, as before.
             .Select(task => (Task: task, Latest: ReserveStop.SessionToStop(task.Sessions, listed ?? [])))
             // Nor one the user ended with End (TaskSession.EndedByUser, Deskbar-reports #32): warming it would wake it.
-            // Nor one on the paired server (TaskSession.Hosted, remote sessions step 3): keep-warm there is step 5's.
-            .Where(pair => pair.Latest is { HasValue: true, Value.Replaced: false, Value.EndedByUser: false, Value.Moved: false, Value.Hosted: false })
+            // One on the paired server (TaskSession.Hosted) only when `hostedWarmable` says its server can take a round and
+            // has sent the facts to judge it by (remote sessions step 5, part B: this PC decides, the server carries it out).
+            // Left out, no hosted session is a candidate, as before step 5.
+            .Where(pair => pair.Latest is { HasValue: true, Value.Replaced: false, Value.EndedByUser: false, Value.Moved: false }
+                && (!pair.Latest.Value.Hosted || hostedWarmable?.Invoke(pair.Latest.Value) == true))
             .Select(pair => (pair.Task, Session: pair.Latest.Value,
                 Since: pair.Task is { Status: TaskStatus.WaitingOnYou, Question.HasValue: true }
                     ? Maybe.From((At: pair.Task.WaitingSince.GetValueOrDefault(pair.Task.Raised), Asked: true))

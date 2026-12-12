@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.IO;
 using System.Reactive.Concurrency;
 using System.Reactive.Disposables;
@@ -132,8 +133,47 @@ public sealed class HostedActSender : IDisposable
     bool Connected(Guid server) =>
         link.Servers.FirstOrDefault(s => s.Id == server) is { } found && found.Offers(LinkFeatures.HostedActs);
 
+    // ---- keep-warm rounds (part B): asked and answered, never queued ----
+
+    // A round that waits for a sleeping server is no round: the cache it would keep is gone by then. So a keep-warm act goes
+    // only to a connected server, is not saved, and its answer completes the caller's task directly. UI thread only.
+    ImmutableDictionary<Guid, TaskCompletionSource<Result<HostedActDone>>> asked =
+        ImmutableDictionary<Guid, TaskCompletionSource<Result<HostedActDone>>>.Empty;
+
+    /// <summary>Whether a keep-warm round can go to this hosted session's server now: connected, and offering acts.</summary>
+    public bool CanAsk(TaskSession session) => session.Host.HasValue && Connected(session.Host.Value);
+
+    /// <summary>
+    /// A keep-warm act (HostedActKind.KeepWarm or KeepWarmEnd) for a hosted session, answered by its server within
+    /// <paramref name="within"/>, or a failure. Completes on the UI thread.
+    /// </summary>
+    public Task<Result<HostedActDone>> Ask(Guid taskId, TaskSession session, string kind, string text, TimeSpan within)
+    {
+        if (!CanAsk(session)) return Task.FromResult(Result.Failure<HostedActDone>("the other PC is not connected"));
+        var act = new HostedAct(Guid.NewGuid(), taskId, session.Id, kind, text);
+        var answer = new TaskCompletionSource<Result<HostedActDone>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        asked = asked.SetItem(act.Id, answer);
+        _ = link.ToServer(session.Host.Value, act).ContinueWith(sent =>
+        {
+            if (sent.Result.IsFailure) answer.TrySetResult(Result.Failure<HostedActDone>($"not sent: {sent.Result.Error}"));
+        }, TaskScheduler.Default);
+        // Unanswered in time: failed, and forgotten. A late answer then finds nothing waiting and is dropped.
+        Observable.Timer(within, ui).Subscribe(_ =>
+        {
+            asked = asked.Remove(act.Id);
+            answer.TrySetResult(Result.Failure<HostedActDone>($"no answer from the other PC within {within.TotalSeconds:0} seconds"));
+        });
+        return answer.Task;
+    }
+
     void Answered(Guid server, HostedActDone done)
     {
+        if (asked.TryGetValue(done.Id, out var waiting))
+        {
+            asked = asked.Remove(done.Id);
+            waiting.TrySetResult(done.Error is { } refused ? Result.Failure<HostedActDone>(refused) : Result.Success(done));
+            return;
+        }
         var (rest, act) = queue.Answered(done.Id);
         if (act.HasNoValue)
         {

@@ -1,4 +1,6 @@
 using System.Collections.Immutable;
+using System.Reactive.Concurrency;
+using System.Reactive.Threading.Tasks;
 using CSharpFunctionalExtensions;
 using Deskbar.Core.Remote;
 using Deskbar.Core.Tasks;
@@ -22,11 +24,18 @@ namespace Deskbar.App.Remote;
 // killed; the client marks its task's entry ended by the user, so nothing on either PC brings it back on its own (the
 // keeper here never adopts a hosted session anyway, RemoteHosting.IsHosted).
 //
-// What is not here yet, and is part B's: the usage pace, the machine-busy hold and keep-warm for hosted sessions. A comment
-// goes at once, as the user's own comment does on the client.
+// KEEP-WARM ROUNDS (part B; Petre's pick B, "this PC decides"). The client judges a hosted session from the facts on its
+// row (ClaudeSessions.WarmthOf), budgets the round and sends it here as KeepWarm; this PC only carries it out, the way its
+// own keep-warm does (ClaudeSessions.KeepWarm.cs, step 2): KeepWarm.RoadOf against a fresh list, this PC's waiter and inbox.
+// When the round's Stop hook has reached the client (or the round timed out) it sends KeepWarmEnd: an unread round message is
+// taken back, the reply's call is read here, and a session resumed for the round is stopped again, so a round never holds a
+// process, unless real work reached it meanwhile (the client says so, or a message waits in its inbox, or a comment came).
+//
+// What is not here: the machine-busy pause (its own PR) and the reserve stop (Petre: not for hosted sessions).
 //
 // Threads: every call comes from the pool (RemoteHosting.Act) and runs on the UI thread (`ui`), where ClaudeSessions lives.
-public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbox, Func<Func<Task<Result<string>>>, Task<Result<string>>> ui,
+public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbox,
+    Func<Func<Task<Result<HostedActOutcome>>>, Task<Result<HostedActOutcome>>> ui,
     Func<string, Maybe<int>, int> endProcesses, Action<string> trace)
 {
     // A SESSION THIS SERVER WOKE MOMENTS AGO TAKES THE NEXT MESSAGE IN ITS INBOX (as CommentWaker's `handed` does on the
@@ -42,14 +51,74 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
     void Touch(string sessionId) =>
         touched = touched.Where(pair => DateTimeOffset.UtcNow - pair.Value < Settle).ToImmutableDictionary().SetItem(sessionId, DateTimeOffset.UtcNow);
 
-    public Task<Result<string>> Carry(HostedActRequest request) =>
+    public Task<Result<HostedActOutcome>> Carry(HostedActRequest request) =>
         ui(() => request.Kind switch
         {
-            HostedActKind.Comment => Comment(request),
-            HostedActKind.Stop => Stop(request),
-            HostedActKind.End => End(request),
-            var other => Task.FromResult(Result.Failure<string>($"unknown act {other}")),
+            HostedActKind.Comment => Road(Comment(request)),
+            HostedActKind.Stop => Road(Stop(request)),
+            HostedActKind.End => Road(End(request)),
+            HostedActKind.KeepWarm => Road(KeepWarmRound(request)),
+            HostedActKind.KeepWarmEnd => KeepWarmEnd(request),
+            var other => Task.FromResult(Result.Failure<HostedActOutcome>($"unknown act {other}")),
         });
+
+    static async Task<Result<HostedActOutcome>> Road(Task<Result<string>> work) => (await work).Map(road => new HostedActOutcome(road));
+
+    // ---- keep-warm rounds (part B, see the header) ----
+
+    // The rounds under way here, by session: when the round went (this PC's clock, for the reply's read) and whether the
+    // session was resumed for it. UI thread only.
+    ImmutableDictionary<string, (DateTimeOffset At, bool Resumed)> rounds = ImmutableDictionary<string, (DateTimeOffset, bool)>.Empty;
+
+    async Task<Result<string>> KeepWarmRound(HostedActRequest request)
+    {
+        var id = request.SessionId;
+        if (rounds.ContainsKey(id)) return Result.Failure<string>("a round is already under way on it");
+        var listed = await Listed();
+        var road = KeepWarm.RoadOf(listed.TryFirst(agent => agent.SessionId == id), () => !inbox.Lapsed(id), () => !inbox.Waiting(id));
+        if (road.IsFailure) return Result.Failure<string>(road.Error);
+        // Before any await below: a comment that comes during the round goes to the inbox (see Settle), and is seen as real
+        // work at the round's end (Touched after the round began).
+        Touch(id);
+        var at = DateTimeOffset.UtcNow;
+        rounds = rounds.SetItem(id, (at, road.Value != KeepWarmRoad.Inbox));
+        trace($"hosted acts: keep-warm of {id} by {road.Value}");
+        var sent = road.Value switch
+        {
+            KeepWarmRoad.Inbox => inbox.Deliver(id, request.Text).Map(() => HostedActRoad.Inbox),
+            KeepWarmRoad.Resume => await ResumedWith(request, HostedActRoad.Resumed),
+            _ => await StopFirst(ShortIdOf(request, listed)) is { IsFailure: true } notStopped
+                ? Result.Failure<string>($"its stop failed: {notStopped.Error}")
+                : await ResumedWith(request, HostedActRoad.Restarted),
+        };
+        // Nothing went: no round to end.
+        if (sent.IsFailure) rounds = rounds.Remove(id);
+        return sent;
+    }
+
+    async Task<Result<HostedActOutcome>> KeepWarmEnd(HostedActRequest request)
+    {
+        var id = request.SessionId;
+        if (!rounds.TryGetValue(id, out var round)) return Result.Failure<HostedActOutcome>("no keep-warm round is under way on it here");
+        rounds = rounds.Remove(id);
+        // Unread still (the round timed out before the waiter handed it over): taken back, so it never rides a real wake.
+        var tookBack = inbox.TakeKeepWarm(id);
+        // Read on the pool, more than once: the Stop hook can come before the reply's line is in the file (KeepWarm.ReplyOf).
+        var reply = tookBack
+            ? Maybe<UsageCall>.None
+            : await KeepWarm.ReplyOf(() => sessions.CallAfter(id, request.Folder, round.At), TaskPoolScheduler.Default).ToTask();
+        var realWork = request.Text == HostedActKind.KeepRunning || inbox.Waiting(id)
+            || touched.TryGetValue(id, out var touchedAt) && touchedAt > round.At;
+        if (round.Resumed && !realWork)
+        {
+            var listed = await Listed();
+            var stopped = await sessions.StopNow(ShortIdOf(request, listed));
+            stopped.TapError(e => trace($"hosted acts: keep-warm stop of {id} failed: {e}"));
+        }
+        trace($"hosted acts: keep-warm of {id} ended ({(tookBack ? "taken back unread" : reply.HasValue ? $"wrote {reply.Value.Written}" : "no reply found")}"
+            + $"{(round.Resumed ? realWork ? ", left running for real work" : ", stopped again" : "")})");
+        return new HostedActOutcome(HostedActRoad.RoundEnded, reply.GetValueOrDefault());
+    }
 
     async Task<Result<string>> Comment(HostedActRequest request)
     {
