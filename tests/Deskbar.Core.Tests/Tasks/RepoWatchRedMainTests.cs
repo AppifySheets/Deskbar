@@ -104,30 +104,84 @@ public sealed class RepoWatchRedMainTests
         Assert.Contains("fix it and push", text);
     }
 
-    // Checks that had already failed when main went red: the session is told at once to leave main's failure alone, and
-    // when main is green again it hears so, with the command that reruns its checks on the fixed main.
+    // Checks that had already failed when main went red, with no merge to blame (a person merged): the first such task
+    // owns the fix (review finding: telling them all to wait left nobody fixing main), the other is told at once to leave
+    // main's failure alone. When main is green again both hear it, the waiting one with the command that reruns its checks.
     [Fact]
-    public void AlreadyFailingTasksWaitAndHearWhenMainIsGreen()
+    public void AlreadyFailingTasksOwnOrWaitAndHearWhenMainIsGreen()
     {
-        var (board, ids) = Board(Pr1);
-        var failing = Poll(RepoWatchState.Empty, board, Open(Pr1, HeadChecks.Failure, GreenMain));
+        var (board, ids) = Board(Pr1, Pr2);
+        var failing = Poll(RepoWatchState.Empty, board, Open(Pr1, HeadChecks.Failure, GreenMain), Open(Pr2, HeadChecks.Failure, GreenMain));
         Assert.Empty(failing.Nudges);
 
-        var red = Poll(failing.State, board, Open(Pr1, HeadChecks.Failure, RedMain));
+        var red = Poll(failing.State, board, Open(Pr1, HeadChecks.Failure, RedMain), Open(Pr2, HeadChecks.Failure, RedMain));
 
-        var wait = Assert.Single(red.Nudges);
-        Assert.Equal(ids[0], wait.TaskId);
-        Assert.Contains("Main is red: build failed on main at bad0000", wait.Text);
-        Assert.Contains("one task owns its fix", wait.Text);
-        Assert.Contains("The checks on Deskbar #1 failed earlier", wait.Text);
-        Assert.Empty(Poll(red.State, board, Open(Pr1, HeadChecks.Failure, RedMain)).Nudges);
+        var owner = Assert.Single(red.Nudges, n => n.TaskId == ids[0]).Text;
+        Assert.Contains("Main is red: build failed on main at bad0000", owner);
+        Assert.Contains("no task owned its fix yet, so you do", owner);
+        var wait = Assert.Single(red.Nudges, n => n.TaskId == ids[1]).Text;
+        Assert.Contains($"task {ids[0].ToString()[..8]} \"Task for 1\" owns its fix", wait);
+        Assert.Contains("The checks on Deskbar #2 failed earlier", wait);
+        Assert.Empty(Poll(red.State, board, Open(Pr1, HeadChecks.Failure, RedMain), Open(Pr2, HeadChecks.Failure, RedMain)).Nudges);
 
-        var green = Poll(red.State, board, Open(Pr1, HeadChecks.Failure, GreenMain));
+        var green = Poll(red.State, board, Open(Pr1, HeadChecks.Failure, GreenMain), Open(Pr2, HeadChecks.Failure, GreenMain));
 
-        var text = Assert.Single(green.Nudges).Text;
+        Assert.Contains("You owned its fix", Assert.Single(green.Nudges, n => n.TaskId == ids[0]).Text);
+        var text = Assert.Single(green.Nudges, n => n.TaskId == ids[1]).Text;
         Assert.Contains("Main is green again: build passed on main at good000.", text);
-        Assert.Contains("gh pr update-branch 1 --repo AppifySheets/Deskbar --rebase", text);
+        Assert.Contains("gh pr update-branch 2 --repo AppifySheets/Deskbar --rebase", text);
         Assert.Empty(green.State.RedMains);
+    }
+
+    // The owner leaves flight while a task waits: the waiting task takes the fix and hears so (review finding: told to
+    // push nothing, it would never fail afresh and pick the fix up that way).
+    [Fact]
+    public void AWaitingTaskInheritsTheFixWhenTheOwnerLeaves()
+    {
+        var (board, ids) = Board(Pr1, Pr2);
+        var failing = Poll(RepoWatchState.Empty, board, Open(Pr1, HeadChecks.Failure, GreenMain), Open(Pr2, HeadChecks.Failure, GreenMain));
+        var red = Poll(failing.State, board, Open(Pr1, HeadChecks.Failure, RedMain), Open(Pr2, HeadChecks.Failure, RedMain));
+        var done = board.SetStatus(ids[0], TaskStatus.Done, Now).Value;
+
+        var step = Poll(red.State, done, Open(Pr2, HeadChecks.Failure, RedMain));
+
+        Assert.Contains("no task owns its fix any more, so you do now", Assert.Single(step.Nudges, n => n.TaskId == ids[1]).Text);
+        Assert.Equal(ids[1], step.State.RedMains[Repository].Owner.Value);
+        Assert.Empty(step.State.RedMains[Repository].Told);
+    }
+
+    // A red main left from a repository nobody polled for a while is not carried (review finding): its waiters are long
+    // gone, so a main green by now tells nobody, and a main still red starts afresh with its owner.
+    [Fact]
+    public void AStaleRedMainIsNotCarried()
+    {
+        var (board, ids) = Board(Pr1);
+        var red = Poll(RepoWatchState.Empty, board, Open(Pr1, HeadChecks.Pending, RedMain));
+        var stale = red.State with
+        {
+            LastSuccess = new Dictionary<string, DateTimeOffset> { [Repository] = Now.AddHours(-12) },
+            RedMains = new Dictionary<string, RedMain> { [Repository] = red.State.RedMains[Repository] with { Told = [new StoodDown(ids[0], Pr1)] } },
+        };
+
+        var green = Poll(stale, board, Open(Pr1, HeadChecks.Pending, GreenMain));
+
+        Assert.Empty(green.Nudges);
+        Assert.Empty(green.State.RedMains);
+    }
+
+    // A breaker whose failure never showed on main (main seen passing since) does not own a later, unrelated red.
+    [Fact]
+    public void APassingMainClearsTheBreaker()
+    {
+        var (board, ids) = Board(Pr1, Pr2);
+        var merge = new FollowedMerge(ids[0], Pr1, "merge1", Now.AddMinutes(-20)) { Base = "main" };
+        var follow = RepoWatch.Follow(RepoWatchState.Empty with { Following = [merge] }, merge,
+            [new RunFacts("Release", "https://run/9", true, "failure")], Now, board: board);
+
+        var passed = Poll(follow.State, board, Open(Pr2, HeadChecks.Pending, GreenMain));
+
+        Assert.Empty(passed.State.Breakers);
+        Assert.Empty(Poll(passed.State, board, Open(Pr2, HeadChecks.Pending, RedMain)).Nudges);
     }
 
     // A merge that skipped the build (docs only) passes its other checks, but the test that broke has not run: main stays red.
@@ -173,7 +227,7 @@ public sealed class RepoWatchRedMainTests
         var followed = RepoWatchState.Empty with { Following = [merge] };
 
         var follow = RepoWatch.Follow(followed, merge, [new RunFacts("Release", "https://run/9", true, "failure")], Now, board: board);
-        Assert.Equal(ids[0], follow.State.Breakers[Repository].TaskId);
+        Assert.Equal(ids[0], follow.State.Breakers[$"{Repository}|main"].TaskId);
 
         var red = Poll(follow.State, board, Open(Pr2, HeadChecks.Pending, RedMain));
 

@@ -867,8 +867,9 @@ public sealed record RepoWatchState(
     public IReadOnlyDictionary<string, RedMain> RedMains { get; init; } = new Dictionary<string, RedMain>();
 
     /// <summary>
-    /// Per "owner/repo" lower case, the last followed merge whose run failed before the poll saw main red (task fdf06e82):
-    /// it owns the fix once the poll does, within an hour. Taken when a red main starts.
+    /// Per "owner/repo|branch" (repository lower case), the last followed merge into that branch whose run failed before
+    /// the poll saw main red (task fdf06e82): it owns the fix once the poll does, within an hour. Taken when a red main
+    /// starts, cleared when main is seen passing.
     /// </summary>
     public IReadOnlyDictionary<string, Breaker> Breakers { get; init; } = new Dictionary<string, Breaker>();
 

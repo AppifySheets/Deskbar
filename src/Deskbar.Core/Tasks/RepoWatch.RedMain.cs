@@ -22,8 +22,10 @@ namespace Deskbar.Core.Tasks;
 //     on 2a15de1c and 36656eb8 on 2026-12-12), nor is a skipped one. So the rollup state is not used, only the runs.
 //   * THE OWNER is the task whose merge's runs went red (the merge follow sees it, RepoWatch.Follow), since it has the
 //     context; when main went red without a followed merge (a person merged, or the follow had ended), the first task
-//     whose own pull request then fails takes it. An owner that leaves flight (closed, Done) gives it up, and the next
-//     failing task takes it. The owner is told to fix main in a pull request of its own off main, so the fix can merge
+//     whose own pull request had already failed, or else fails next, takes it. An owner that leaves flight (closed, Done)
+//     gives it up to the first task told to wait. Known gap, accepted: in one tick the poll runs before the follow, so a
+//     pull request failing in the very poll that first sees main red can take the fix before the breaking merge's run is
+//     read; that merge's task is then told who owns it. One owner either way, which is what matters. The owner is told to fix main in a pull request of its own off main, so the fix can merge
 //     before everybody else's work.
 //   * EVERY OTHER TASK whose pull request on main fails while main is red is told that main is red, which task owns the
 //     fix, and to leave main's failure alone if its failure is the same one (only its session can compare the two; a
@@ -34,8 +36,9 @@ namespace Deskbar.Core.Tasks;
 //     it once, and the waiting ones are told how to rerun their checks on the fixed main (gh pr update-branch --rebase,
 //     which GitHub does on its side, so the session needs no local rebase).
 //
-// In memory only, like the rest of the watch: after a restart a main still red is seen afresh, the tasks failing at that
-// moment are told again, and the owner is found again by the first failure. While main is red, no release ships, so the
+// In memory only, like the rest of the watch: after a restart a main still red is seen afresh, the first task failing at
+// that moment owns it and the others are told again to wait. A red check that never runs on main again (a renamed
+// workflow) keeps main red until that restart, since green needs the same check to pass. While main is red, no release ships, so the
 // auto-update does not restart Deskbar in the middle of one.
 public static partial class RepoWatch
 {
@@ -86,16 +89,25 @@ public static partial class RepoWatch
     static RedMainStep MainStep(RepoWatchState state, TaskBoard board, string repository, Maybe<MainFacts> main,
         IReadOnlyList<(TaskItem Task, PullRequestLink Link)> flying, IReadOnlyList<PullFacts> facts, Func<PullFacts, bool> toldNow, DateTimeOffset now)
     {
-        var was = state.RedMains.TryGetValue(repository, out var known) ? Maybe.From(known) : Maybe<RedMain>.None;
+        // A red main is only carried while the repository was polled lately (review finding): a repository is polled only
+        // while a task there is in flight, so an entry left from yesterday would tell "green again" to long-gone waiters,
+        // or carry a new, different red without its owner and its already-failing nudges. Older than that, start afresh.
+        var fresh = state.LastSuccess.TryGetValue(repository, out var last) && now - last <= RedMainFresh;
+        var was = fresh && state.RedMains.TryGetValue(repository, out var known) ? Maybe.From(known) : Maybe<RedMain>.None;
         if (main.HasNoValue) return new(was, [], state.Breakers);
         var head = main.Value;
         var failed = FailedOn(head);
+        // A main seen passing with nothing failing clears its branch's breaker (review finding): a merge whose run failed
+        // while main's head had moved on, and whose failure never showed on main, must not own an unrelated red an hour later.
+        var breakers = failed.Count == 0 && head.Checks.Any(c => c.State == CheckState.Passed)
+            ? state.Breakers.Where(kv => kv.Key != BreakerKey(repository, head.Branch)).ToDictionary()
+            : state.Breakers;
 
         if (was.HasValue)
         {
             var red = was.Value;
-            if (red.Branch != head.Branch) return new(was, [], state.Breakers);
-            if (GreenFor(red, head)) return new(Maybe<RedMain>.None, GreenNudges(board, red, head), state.Breakers);
+            if (red.Branch != head.Branch) return new(was, [], breakers);
+            if (GreenFor(red, head)) return new(Maybe<RedMain>.None, GreenNudges(board, red, head), breakers);
             var carried = red with
             {
                 // A newer red head: the latest failure is the one to look at. The checks add up, so main is green only once
@@ -103,46 +115,67 @@ public static partial class RepoWatch
                 Head = failed.Count > 0 ? head.Head : red.Head,
                 Url = failed.Count > 0 ? failed[0].Url : red.Url,
                 Checks = red.Checks.Concat(failed.Select(c => c.Name)).Distinct().ToValueList(),
-                // An owner that left flight (closed, Done, between runs) can no longer fix anything: the next failing task takes it.
-                Owner = red.Owner.HasValue && IsFlying(board, red.Owner.Value) ? red.Owner : Maybe<Guid>.None,
             };
-            return new(carried, [], state.Breakers);
+            if (carried.Owner.HasValue && IsFlying(board, carried.Owner.Value)) return new(carried, [], breakers);
+            // The owner left flight (closed, Done, between runs), or nobody owned it: a task already told to wait takes the
+            // fix (review finding: the waiting ones were told to push nothing, so no fresh failure would ever hand it on).
+            var heir = carried.Told.FirstOrDefault(s => CanOwn(board, s.TaskId));
+            if (heir is null) return new(carried with { Owner = Maybe<Guid>.None }, [], breakers);
+            var inherited = carried with { Owner = heir.TaskId, Told = carried.Told.Where(s => s.TaskId != heir.TaskId).ToValueList() };
+            return new(inherited,
+                [new WatchNudge(heir.TaskId, $"Main is still red: {RedWords(inherited)}, and no task owns its fix any more, so you do now. {OwnerDuty(head.Branch)}")],
+                breakers);
         }
 
-        if (failed.Count == 0) return new(was, [], state.Breakers);
+        if (failed.Count == 0) return new(was, [], breakers);
 
         // Main just went red. A merge whose run failed a little earlier (the follow saw it before this poll saw main) owns it.
-        var breaker = state.Breakers.TryGetValue(repository, out var b) && b.Base == head.Branch && now - b.At <= BreakerFor && CanOwn(board, b.TaskId)
-            ? Maybe.From(b)
-            : Maybe<Breaker>.None;
+        var breaker = breakers.TryGetValue(BreakerKey(repository, head.Branch), out var b) && now - b.At <= BreakerFor && CanOwn(board, b.TaskId)
+            ? Maybe.From(b.TaskId)
+            : Maybe<Guid>.None;
+        // The tasks whose own pull request on this branch had already failed, and is not being told of a failure in this
+        // same poll (Poll's failure text covers those).
+        var alreadyFailing = facts
+            .Where(f => f.State == PullRequestState.Open && f.BaseRef == head.Branch && f.Checks == HeadChecks.Failure && !toldNow(f))
+            .SelectMany(f => flying.Where(x => x.Link.Key == f.Link.Key && !IsDeployOf(x.Task, f.Link) && !x.Task.IsSnoozed))
+            .DistinctBy(x => (x.Task.Id, x.Link.Key))
+            .ToArray();
+        // Without a breaker (a person merged, or Deskbar restarted while main was red), the first of them takes the fix
+        // (review finding: telling them all to wait left main with nobody fixing it).
+        var firstFailing = alreadyFailing.Select(x => x.Task.Id).Where(id => CanOwn(board, id)).Select(id => Maybe.From(id)).FirstOrDefault();
+        var owner = breaker.HasValue ? breaker : firstFailing;
+        var waiting = alreadyFailing.Where(x => x.Task.Id != owner.GetValueOrDefault()).ToArray();
         var started = new RedMain(head.Branch, head.Head, failed.Select(c => c.Name).Distinct().ToValueList(), failed[0].Url, now)
         {
             Head = head.Head,
-            Owner = breaker.Map(x => x.TaskId),
+            Owner = owner,
+            Told = waiting.Select(x => new StoodDown(x.Task.Id, x.Link)).ToValueList(),
         };
-        // The tasks whose own pull request on this branch had already failed, and is not being told of a failure in this
-        // same poll (Poll's failure text covers those): told to leave main's failure alone, and remembered for green.
-        var alreadyFailing = facts
-            .Where(f => f.State == PullRequestState.Open && f.BaseRef == head.Branch && f.Checks == HeadChecks.Failure && !toldNow(f))
-            .SelectMany(f => flying.Where(x => x.Link.Key == f.Link.Key && !IsDeployOf(x.Task, f.Link) && !x.Task.IsSnoozed
-                && x.Task.Id != started.Owner.GetValueOrDefault()))
-            .DistinctBy(x => (x.Task.Id, x.Link.Key))
-            .ToArray();
-        var told = started with { Told = alreadyFailing.Select(x => new StoodDown(x.Task.Id, x.Link)).ToValueList() };
-        var ownerNudge = breaker
-            .Map(x => new WatchNudge(x.TaskId, $"Main is red: {RedWords(told)}, the failure your merge's run found. You own its fix. {OwnerDuty(head.Branch)}"))
+        var ownerNudge = owner
+            .Map(id => new WatchNudge(id, breaker.HasValue
+                ? $"Main is red: {RedWords(started)}, the failure your merge's run found. You own its fix. {OwnerDuty(head.Branch)}"
+                : $"Main is red: {RedWords(started)}, and no task owned its fix yet, so you do; your pull request's checks failed earlier, "
+                  + $"maybe on the same failure. {OwnerDuty(head.Branch)}"))
             .ToList();
-        var waitNudges = alreadyFailing
+        var waitNudges = waiting
             .GroupBy(x => x.Task.Id)
             .Select(g => new WatchNudge(g.Key,
-                $"Main is red: {RedWords(told)}, and {OwnerWords(board, told)} owns its fix. The checks on {Joined(g.Select(x => x.Link.Label).Distinct().ToArray())} "
+                $"Main is red: {RedWords(started)}, and {OwnerWords(board, started)} owns its fix. The checks on {Joined(g.Select(x => x.Link.Label).Distinct().ToArray())} "
                 + "failed earlier: if that failure is main's, leave it alone and start no watch; Deskbar tells you when main is green again. "
                 + "A failure of your own you still fix as usual.")
             {
                 PullRequests = g.Select(x => x.Link.Key).Distinct().Order(StringComparer.Ordinal).ToValueList(),
             });
-        return new(told, [.. ownerNudge, .. waitNudges], state.Breakers.Where(kv => kv.Key != repository).ToDictionary());
+        return new(started, [.. ownerNudge, .. waitNudges], breakers.Where(kv => kv.Key != BreakerKey(repository, head.Branch)).ToDictionary());
     }
+
+    // How recent the repository's last poll must be for its red main to be carried (see MainStep): polls come each minute,
+    // so half an hour rides out gh trouble and still drops what an idle night left behind.
+    static readonly TimeSpan RedMainFresh = TimeSpan.FromMinutes(30);
+
+    // The key of a breaker: per repository AND branch, so a stacked pull request's red run (its base a feature branch)
+    // cannot overwrite main's breaker (review finding).
+    static string BreakerKey(string repository, string branch) => $"{repository}|{branch}";
 
     // Main is green again: everyone told to wait, and the owner, hears it once. Only tasks still in flight.
     static IReadOnlyList<WatchNudge> GreenNudges(TaskBoard board, RedMain red, MainFacts head)
@@ -221,7 +254,8 @@ public static partial class RepoWatch
         var repository = RepositoryOf(merge.Link);
         if (state.RedMains.TryGetValue(repository, out var red) && red.Branch == merge.Base)
         {
-            if (red.Owner.HasNoValue || red.Owner.Value == merge.TaskId)
+            // Review finding: a snoozed or closed task cannot own the fix; it waits like any other, and an heir is found later.
+            if (red.Owner.HasNoValue && (board is null || CanOwn(board, merge.TaskId)) || red.Owner.HasValue && red.Owner.Value == merge.TaskId)
                 return (state with { RedMains = Updated(state.RedMains, [KeyValuePair.Create(repository, red with { Owner = merge.TaskId })]) },
                     $" Main is red with it ({RedWords(red)}) and you own its fix. {OwnerDuty(red.Branch)}");
             var stood = new StoodDown(merge.TaskId, merge.Link);
@@ -232,7 +266,7 @@ public static partial class RepoWatch
         }
         return merge.Base.Length == 0
             ? (state, "")
-            : (state with { Breakers = Updated(state.Breakers, [KeyValuePair.Create(repository, new Breaker(merge.TaskId, merge.Base, now))]) }, "");
+            : (state with { Breakers = Updated(state.Breakers, [KeyValuePair.Create(BreakerKey(repository, merge.Base), new Breaker(merge.TaskId, merge.Base, now))]) }, "");
     }
 
     // ------------------------------------------------------------------------------------------------------------------
