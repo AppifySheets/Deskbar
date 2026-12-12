@@ -209,6 +209,7 @@ public static class ControlUsage
                 + "      the title, a few words of at most 80 characters (a longer one is refused); the brief goes below a\n"
                 + "      blank line and becomes the description. later and subtask take their text the same way"),
             new("task", "status-line <text>|- --session <session>", "the short line a session keeps current on its task"),
+            new("task", "brief <markdown>|- --session <session>", "replace your task's context and decisions, shown in its\n      GitHub issue; at most 4,000 characters"),
             new("task", "ask <question>|- --session <session>",
                 "the session's task waits on you with the question, and its workspace blinks as attention does. With -,\n"
                 + "      the text may end in a line `--options` and then up to 4 answers, one per line (each at most 40\n"

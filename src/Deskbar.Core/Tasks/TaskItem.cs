@@ -602,6 +602,13 @@ public sealed record TaskItem(
     public bool FiledBySession { get; init; }
 
     /// <summary>
+    /// The task's context and decisions as its own session last wrote them with `task brief` (spec
+    /// `docs/superpowers/specs/2026-12-10-task-issue-design.md`), or none. Each write replaces the last; it is rendered
+    /// into the task's own GitHub issue by a later step. Stored as an optional `brief` written only when set.
+    /// </summary>
+    public Maybe<TaskBrief> Brief { get; init; }
+
+    /// <summary>
     /// Whether Petre made this a priority task (Deskbar task 861bbb5a, "ability to prioritize tasks, even if they're
     /// waiting on free resources or ai limits"): the "Priority" checkbox at the top of the task's page, the line menu's
     /// item and `task priority id on|off`, which a session runs only on his word. While set, the task's session starts,

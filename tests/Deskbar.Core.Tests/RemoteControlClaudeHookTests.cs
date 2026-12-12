@@ -301,6 +301,23 @@ public class RemoteControlClaudeHookTests
         Assert.Equal(text, Titled("Tasks board").StatusLine);
     }
 
+    // `task brief - --session s1` (spec docs/superpowers/specs/2026-12-10-task-issue-design.md): the brief rides stdin like
+    // every free text, quotes and cmd operators intact, and lands on the session's own task.
+    [Fact]
+    public void The_session_sets_its_brief_from_stdin()
+    {
+        var manager = Started();
+        Editor(manager, 0x10, "TaskSpaces", "Deskbar");
+        const string text = "Chose \"A\" & not B | because > C";
+        Said(manager, "s1", Repo, "new", "Tasks board");
+
+        var args = ControlArguments.WithInput(["task", "brief", "-", "--session", "s1", "--from", Repo], () => text + "\n");
+        var reply = Ran(manager, [.. args]);
+
+        Assert.Equal(ControlReply.Ok, reply.ExitCode);
+        Assert.Equal(text, Titled("Tasks board").Brief.Value.Text);
+    }
+
     // Review of PR B, M-4: a session's words are traced as their length; a comment's task id stays.
     [Fact]
     public void A_tasks_text_is_traced_as_its_length()

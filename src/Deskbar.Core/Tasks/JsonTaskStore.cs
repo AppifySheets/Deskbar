@@ -318,7 +318,14 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
         // told about. Left out of the file while empty and read tolerantly like DeployPullRequestsEnded. Still version 2:
         // an older build drops it on its next save, which costs at most one more deploy notice per pull request, never a task.
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantStringListConverter))]
-        IReadOnlyList<string>? DeployNoticed = null);
+        IReadOnlyList<string>? DeployNoticed = null,
+        // TaskItem.Brief (task-issue design spec): the session's context and decisions text and when it was set. Written
+        // only when set. Still version 2: an older build drops it on its next save, which costs the text and never a task.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        BriefDto? Brief = null);
+
+    // TaskItem.Brief as stored.
+    sealed record BriefDto(string? Text, DateTimeOffset At);
 
     // TaskItem.Issues as stored (see the field above).
     // Since: when a picked-up issue was picked up (TaskIssue.Since), until its first look counts what came after it.
@@ -533,7 +540,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             t.FixedBy.HasValue ? t.FixedBy.Value : null,
             t.FiledBySession ? true : null,
             t.Priority ? true : null,
-            t.DeployNoticed.Count > 0 ? t.DeployNoticed : null);
+            t.DeployNoticed.Count > 0 ? t.DeployNoticed : null,
+            t.Brief.HasValue ? new BriefDto(t.Brief.Value.Text, t.Brief.Value.At.ToUniversalTime()) : null);
 
     // A recipe as stored: its state by name, with the time and note of a match or a drop.
     static DeployRecipeDto RecipeDtoOf(DeployRecipe r) =>
@@ -679,6 +687,10 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             Priority = d.Priority == true,
             // The told keys kept as written, lower case, like DeployPullRequestsEnded (Deskbar task c5629563).
             DeployNoticed = (d.DeployNoticed ?? []).Where(k => !string.IsNullOrWhiteSpace(k)).Select(k => k.ToLowerInvariant()).Distinct().ToArray(),
+            // Task-issue design spec: a brief with no text reads as none.
+            Brief = d.Brief is { Text: { } briefText, At: var briefAt } && !string.IsNullOrWhiteSpace(briefText)
+                ? new TaskBrief(briefText, briefAt.ToUniversalTime())
+                : Maybe<TaskBrief>.None,
         };
 
     // A stored repeat as a TaskRepeat, or none (task 0b78269e). It needs a schedule that parses (so a minute-level hand edit

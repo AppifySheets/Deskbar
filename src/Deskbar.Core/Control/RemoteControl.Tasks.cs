@@ -772,7 +772,9 @@ public sealed partial class RemoteControl
         // "claude" covers a session's `task comment` by id too (TaskComment.ByClaude, Deskbar task 3615a3f9): it is stored with
         // no session id, and listed as "you" it read to the task's own session as Petre's words.
         description = Expanded(task.Description),
-        thread = task.Comments.Select(c => withText(c)
+        // The session's context and decisions (`task brief`, TaskItem.Brief): the text, or null for none.
+        brief = task.Brief.HasValue ? task.Brief.Value.Text : null,
+        thread =task.Comments.Select(c => withText(c)
             ? (object)new
             {
                 id = c.Id,

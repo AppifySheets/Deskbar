@@ -313,7 +313,7 @@ public static class ControlArguments
     // `deployed` (task 8470d176, phase 2): a deploy's note is a version and where it was seen, free text like the rest.
     // `deploy-check` (Deskbar task 30a1e404, review finding): its pages are URLs, and a URL with `&` in its query went
     // through deskbar.cmd's %* and cmd split the command there, so the pages go on stdin too, whitespace or line separated.
-    static readonly string[] TextVerbs = ["status-line", "ask", "comment", "new", "later", "add", "describe", "comment-edit", "subtask", "rename", "deployed", DeployCheckVerb];
+    static readonly string[] TextVerbs = ["status-line", "ask", "comment", "new", "later", "add", "describe", "comment-edit", "subtask", "rename", "deployed", "brief", DeployCheckVerb];
 
     static readonly string[] GoalTextVerbs = ["add", "rename"];
 
