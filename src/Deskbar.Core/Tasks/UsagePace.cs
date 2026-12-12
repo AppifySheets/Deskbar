@@ -513,7 +513,7 @@ public static class UsagePace
             .GetValueOrDefault("");
         return decision.Mode switch
         {
-            PaceMode.Held => "usage held" + heldFor.Map(signals => $" ({signals})").GetValueOrDefault("") + At("until {0}"),
+            PaceMode.Held => AlarmWords + heldFor.Map(signals => $" ({signals})").GetValueOrDefault("") + At("until {0}"),
             PaceMode.Reserve => "usage reserve" + At("until the {0} reset"),
             PaceMode.WeekReserve => "week reserve" + At("until {0}"),
             // The machine-busy hold (task c454d19a): no time, it ends when the load does.
@@ -528,7 +528,26 @@ public static class UsagePace
     // own sum. Not "machine busy" (BusyPause's hold, about the PC, not the usage), nor the cap's words, which are
     // ClaudeSessions' own ("10 task sessions are running"), nor the reload spread's ("cold reloads took ..."), a pause of
     // minutes between cold resumes rather than a wait for the usage to come back.
-    static readonly IReadOnlyList<string> UsageReasonStarts = ["usage held", "usage reserve", "week reserve", "usage pace"];
+    static readonly IReadOnlyList<string> UsageReasonStarts = [AlarmWords, LegacyAlarmWords, "usage reserve", "week reserve", "usage pace"];
+
+    // THE ALARM'S HOLD SAYS "USAGE ALARM" (Deskbar task 45dfd9b3, Petre on 2026-12-12: "why the limit?"). Three tasks sat
+    // under the red usage-limit count on the Claude card at 56% of the window: the alarm held them for a reload storm, not
+    // the limit. The line read "usage held (reload-storm)", which said neither. It now reads "usage alarm (reload-storm)
+    // until 17:40", and the card's tooltip counts these apart (HeldByAlarm). "usage held" is still read, since lines
+    // written by older builds stay on tasks until the poll takes them back.
+    const string AlarmWords = "usage alarm";
+    const string LegacyAlarmWords = "usage held";
+
+    /// <summary>
+    /// Whether a task's status line says the usage alarm's hold keeps it back: a queued start or resume ("Waits to start:
+    /// usage alarm (reload-storm) until 17:40") or a carry-on held by it (CarryOnWait's ", waits: usage alarm ..."), rather
+    /// than the limit, the reserve or the pace's sum.
+    /// </summary>
+    public static bool HeldByAlarm(string? line) =>
+        (line is null ? Maybe<string>.None : WaitReason(line))
+            .Or(CarryOnWait.ReasonOf(line))
+            .Map(reason => reason.StartsWith(AlarmWords, StringComparison.Ordinal) || reason.StartsWith(LegacyAlarmWords, StringComparison.Ordinal))
+            .GetValueOrDefault(false);
 
     /// <summary>
     /// Whether a "Waits to start: " or "Waits to resume: " reason (what follows those words on a task's status line) is one

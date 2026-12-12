@@ -682,8 +682,8 @@ public static class ControlUsage
                 + "      one's value, what it trips at (or off) and whether it is tripped. A signal that trips hands the last\n"
                 + "      half hour to the usage investigator, once until it clears"),
             new("usage-alarm", "<signal> <value>|off|default",
-                "set what a signal trips at: fast-burn (points in 15 minutes, 15), reload-storm (cold reloads in 10\n"
-                + "      minutes, 5), runaway (one session's points in 15 minutes, 6), empty-wakes (Deskbar's wakes in 30\n"
+                "set what a signal trips at: fast-burn (points in 15 minutes, 15), reload-storm (cold reloads of\n"
+                + "      Deskbar's own wakes in 10 minutes, 5), runaway (one session's points in 15 minutes, 6), empty-wakes (Deskbar's wakes in 30\n"
                 + "      minutes that ended within 7 calls, 3), early-limit (% used with over 90 minutes to the reset, 95),\n"
                 + "      spent-elsewhere (points between two readings this computer does not explain, 10)"),
             new("usage-alarm", "test <signal>",
