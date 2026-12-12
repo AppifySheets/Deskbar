@@ -2137,12 +2137,12 @@ public partial class App : Application
             {
                 recurringRunner?.RunDue();
                 tasks?.WakeDue();
-                // A TASK FILED IN THE WRONG WORKSPACE (Deskbar task bfa53bb3, MisfiledTasks): on the same sweep, offer once
-                // to move each task whose work belongs in another group of workspaces. A sweep that finds nothing saves
-                // and redraws nothing, like WakeDue.
+                // A TASK FILED IN THE WRONG WORKSPACE (Deskbar tasks bfa53bb3 and 19b09bce, MisfiledTasks): on the same
+                // sweep, move each task whose work belongs in another group of workspaces, once, with a line saying why
+                // and a Move back button. A sweep that finds nothing saves and redraws nothing, like WakeDue.
                 if (manager is { } workspaces)
-                    tasks?.OfferMoves(MoveOfferHomes(workspaces.State.Workspaces))
-                        .TapError(err => ClickTrace.Write($"move offer not written: {err}"));
+                    tasks?.MoveMisfiled(MoveOfferHomes(workspaces.State.Workspaces))
+                        .TapError(err => ClickTrace.Write($"misfiled task not moved: {err}"));
             });
 
         // The goals (goals spec, "Calls made": a file of their own, goals.json, so an older build that drops what it

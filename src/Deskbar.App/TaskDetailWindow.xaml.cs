@@ -752,10 +752,10 @@ public partial class TaskDetailWindow : Window
                 Margin = new Thickness(0, 6, 0, 0),
                 Children =
                 {
-                    Flat($"Move to {toName}", "Move offer: move", () => Actions?.AnswerMoveOffer?.Invoke(comment.Id, true),
-                        tip: $"Move this task to the {toName} workspace"),
+                    Flat(TasksWindow.MoveLabel(toName, comment.MoveBack), "Move offer: move", () => Actions?.AnswerMoveOffer?.Invoke(comment.Id, true),
+                        tip: TasksWindow.MoveTip(toName, comment.MoveBack)),
                     Flat("Keep it here", "Move offer: keep", () => Actions?.AnswerMoveOffer?.Invoke(comment.Id, false),
-                        tip: "Leave the task where it is. Deskbar will not offer this again."),
+                        tip: TasksWindow.KeepTip),
                 },
             });
         var placed = isEvent ? ChatThread.Event(comment, parts, timeInBody, actions)

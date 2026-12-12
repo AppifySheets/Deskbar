@@ -709,13 +709,13 @@ or Resolves (or in a list under a "Fixes:" line), with the task's deskbar.app li
 is not touched. By hand: `deskbar.cmd task fixed-by <id> <by-id>`, and `task unfix <id>` or the cross on the "Fixed
 by" line in the thread removes it.
 
-A task whose work turns out to be another workspace's gets an offer, once, in its own chat. Deskbar looks at where the
-task's pull requests' repositories are worked on: a workspace whose folder is a checkout of that repository, or else the
+A task whose work turns out to be another workspace's moves there by itself, once. Deskbar looks at where the task's
+pull requests' repositories are worked on: a workspace whose folder is a checkout of that repository, or else the
 workspace most of the repository's other tasks sit in. When they all point to one group of workspaces that is not the
-task's own, a line from Deskbar says where and why, with **Move to …** and **Keep it here** under it. A task with no pull
-requests gets the offer only when its related tasks and its session's folder agree on another group. A move between
-workspaces of the same group is never offered. The offer changes nothing else about the task, wakes no session, and
-never comes back once answered.
+task's own, Deskbar moves the task and a line in its chat says from where and why, with **Move back to …** and **Keep it
+here** under it. A task with no pull requests is moved only when its related tasks and its session's folder agree on
+another group. Deskbar never moves a task between workspaces of the same group. The move changes nothing else about the
+task and wakes no session, and a task you move back stays where you put it.
 
 A task you cannot do anything about yet can be snoozed. In the tasks panel, the moon beside a line's two toggles
 (or "Snooze" on its menu) hides it for 1 hour, 3 hours, until 09:00 tomorrow or until 09:00 next Monday. A snoozed

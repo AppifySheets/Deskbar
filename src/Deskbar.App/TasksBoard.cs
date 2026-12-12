@@ -2883,6 +2883,9 @@ public sealed partial class TasksBoard : IDisposable
             MoveOffer = comment.OffersMove.HasValue && manager.State.Workspaces.Any(w => w.Id == comment.OffersMove.Value)
                 ? NameOf(comment.OffersMove)
                 : null,
+            // Deskbar already moved the task (Deskbar task 19b09bce): the named workspace is where it came from, so the
+            // button reads "Move back to …".
+            MoveBack = comment.MovedHere,
             // His comment's held, sent or read mark (Deskbar task 3fa342e8).
             Mark = comment.Delivery.HasValue ? comment.Delivery.Value : null,
         };
@@ -3035,6 +3038,12 @@ internal sealed record TaskCommentView(Guid Id, string Author, bool ByClaude, st
     /// "Keep it here" under it.
     /// </summary>
     public string? MoveOffer { get; init; }
+
+    /// <summary>
+    /// Deskbar has already moved the task (Deskbar task 19b09bce, TaskComment.MovedHere), and <see cref="MoveOffer"/> names
+    /// the workspace it came from: the button reads "Move back to …" rather than "Move to …".
+    /// </summary>
+    public bool MoveBack { get; init; }
 
     /// <summary>
     /// Where his own comment stands on its way to the session (Deskbar task 3fa342e8, TaskComment.Delivery): held, sent or

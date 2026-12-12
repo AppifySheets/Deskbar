@@ -3182,7 +3182,7 @@ public partial class TasksWindow : Window
             parts.Children.Insert(0, askCaption);
         }
         // Deskbar's offer to move the task, while unanswered (TasksWindow.MoveOffer.cs).
-        if (comment is { MoveOffer: { } toName, Settled: false }) parts.Children.Add(MoveOfferButtons(comment.Id, toName));
+        if (comment is { MoveOffer: { } toName, Settled: false }) parts.Children.Add(MoveOfferButtons(comment.Id, toName, comment.MoveBack));
         var placed = isEvent ? ChatThread.Event(comment, parts, timeInBody, actions)
             : ChatThread.Message(comment, parts, actions, askCaption is null ? null : cardTag,
                 // Send now beside his held comment's mark (Deskbar task 3fa342e8).
