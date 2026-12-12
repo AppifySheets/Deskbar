@@ -98,9 +98,7 @@ public sealed class RemoteHosting : IDisposable
         Func<HostedActRequest, Task<Result<HostedActOutcome>>>? act = null,
         Func<IReadOnlyDictionary<string, long>>? sessionMemory = null,
         Func<int>? sessionsInTurn = null, Func<string, string, Maybe<HostedWarmth>>? warmth = null,
-        Func<HostedLoad>? load = null,
-        
-Func<string, string, Maybe<string>>? transcriptOf = null)
+        Func<HostedLoad>? load = null, Func<string, string, Maybe<string>>? transcriptOf = null)
     {
         this.sessionsInTurn = sessionsInTurn ?? (() => 0);
         // Part B: this PC's machine-busy state, sent on every set of rows so the client pauses hosted sessions while this PC
