@@ -771,8 +771,8 @@ static class ClaudeSkill
           user: not while a pull request of yours waits to be merged. A change that merges finishes in one order:
           merged, released, deployed, done. Once the user has merged it, run `deskbar.cmd task answered --session
           <id>` and carry on down the order. Released: if the repository has a release step (a release workflow, an
-          image build), wait for it. Deployed: the running app's own evidence (its logs, health page or deploy output)
-          shows the version carrying the change; report it with `deskbar.cmd task deployed - --session <id>`, the
+          image build), wait for its run to go green; no command records it. Deployed: the running app's own
+          evidence (its logs, health page or deploy output) shows the version carrying the change; report it with `deskbar.cmd task deployed - --session <id>`, the
           evidence on stdin ("2026.11.25.39-3749d21 in the portal logs"). A change nothing runs (docs, a skill, a
           library with no host) reports "nothing to deploy: library" instead. In Deskbar's own repository Deskbar
           checks the running build itself, so done follows the release there. When a person makes the deploy (presses

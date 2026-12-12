@@ -234,7 +234,7 @@ public sealed class SessionBriefingTests
     {
         var text = SessionBriefing.Start(Start(), Task("Tasks board"), []);
 
-        Assert.Contains("After the merge, finish in this order: released (if the repository has a release step), deployed, done.", text);
+        Assert.Contains("After the merge, finish in this order: released (if the repository has a release step: its run is green; no command records it), deployed, done.", text);
         Assert.Contains("Never mark done before deployed.", text);
         Assert.Contains("\"nothing to deploy\" for a change nothing runs", text);
         Assert.Contains("When a person deploys: task ask - --deploy (\"Redeploy X\"); Deskbar wakes you to check.", text);
@@ -253,7 +253,7 @@ public sealed class SessionBriefingTests
         Assert.DoesNotContain("the task is done", text);
         Assert.DoesNotContain("Another app's change", text);
         Assert.DoesNotContain("the task is done", SessionBriefing.ParkedNudge);
-        Assert.Contains("finish in order: released, deployed", SessionBriefing.ParkedNudge);
+        Assert.Contains("finish in order: released (its release run is green; no command records it), deployed", SessionBriefing.ParkedNudge);
         Assert.Contains("finished and deployed", SessionBriefing.SetAsideNudge("Merge it"));
         Assert.Contains("the work is finished and deployed (or has nothing to deploy)", SessionBriefing.StalledNudge(Task("Tasks board")));
         Assert.Contains("not reported deployed", SessionBriefing.Reevaluate(Task("Tasks board")));

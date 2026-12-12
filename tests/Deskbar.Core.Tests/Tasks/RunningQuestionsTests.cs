@@ -314,6 +314,20 @@ public sealed class RunningQuestionsTests
         Assert.Equal(TaskStatus.WaitingOnYou, Task(s, id).Status);
     }
 
+    // Deskbar-reports #50: the settled line named a pull request that was closed without a merge.
+    [Fact]
+    public void The_settled_line_names_only_the_pull_requests_the_running_build_carries()
+    {
+        var (s, _, _) = Waiting(Update, deploy: true, options: null, Pr697, Pr698);
+        var facts = Facts((Pr697, Running), (Pr698, new PullRequestArrival(PullRequestState.Closed, false)));
+
+        var settled = Assert.Single(RunningQuestions.Settlements(s.Board, Build, facts, clock.AddHours(1)));
+
+        Assert.Contains("/pull/697", settled.Note);
+        Assert.DoesNotContain("/pull/698", settled.Note);
+        Assert.DoesNotContain("/pull/698", settled.Wake);
+    }
+
     // "Merge #698 next" is about #698, which the task does not record: its own watch settles it, not the running build.
     [Fact]
     public void A_question_linking_a_pull_request_the_task_does_not_record_is_left_alone()
