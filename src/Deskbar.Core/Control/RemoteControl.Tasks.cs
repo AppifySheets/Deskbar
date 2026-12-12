@@ -344,6 +344,14 @@ public sealed partial class RemoteControl
             // The task in a window of its own (task dca4ebeb), as "Open in window" on a line's menu does. The task is found
             // first, so an unknown id refuses before any window opens; the reply is the task.
             ["open", var id] => TaskChange(service, id, task => openTaskWindow is { } open ? open(task) : Result.Failure(TaskWindowUnavailable)),
+            // The "Start a Deskbar task" button (Deskbar task 05f05836): the url is checked here, at once, so a bad one is
+            // refused before anything runs (TaskLink.ThreadOf accepts only a github.com issue or pull request); the canonical
+            // thread goes to the app, which makes or finds the task in the background and opens its window.
+            ["new-from", var url] => TaskLink.ThreadOf(url).Match(
+                thread => openThreadTask is { } open
+                    ? open(thread).Match(() => Said($"Opening a task for {thread.Label}."), ControlReply.Fail)
+                    : ControlReply.Fail(NewFromUnavailable),
+                () => ControlReply.Fail($"{url} is not a GitHub issue or pull request link.")),
             // The same in a new throwaway workspace below the one in front (Deskbar task fdbc8832), as "Open in a new
             // workspace" on a line's menu does.
             ["open", var id, "--new-workspace"] => TaskInNewWorkspace(service, id),
@@ -1158,6 +1166,9 @@ public sealed partial class RemoteControl
     // `task open <id> --new-workspace`, the flag on either side of the id (Deskbar task fdbc8832).
     ControlReply TaskInNewWorkspace(TaskService service, string id) =>
         TaskChange(service, id, task => openTaskInNewWorkspace is { } open ? open(task) : Result.Failure(TaskWindowUnavailable));
+
+    /// <summary>Why `task new-from` refuses in a copy of Deskbar with no task windows (no openThreadTask handed in).</summary>
+    public const string NewFromUnavailable = "Making a task from a GitHub thread is not available in this copy of Deskbar";
 
     /// <summary>Why `task open` refuses in a copy of Deskbar with no task windows (no openTaskWindow handed in).</summary>
     public const string TaskWindowUnavailable = "Task windows are not available in this copy of Deskbar";

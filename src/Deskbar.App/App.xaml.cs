@@ -2378,6 +2378,8 @@ public partial class App : Application
             // `task open <id> --new-workspace` (Deskbar task fdbc8832), the twin of the line menus' "Open in a new workspace"
             // (TasksBoard.OpenInNewWorkspace), read at the command for the same reason.
             openTaskInNewWorkspace: task => tasksBoard?.OpenInNewWorkspace(task.Id) ?? Result.Failure(RemoteControl.TaskWindowUnavailable),
+            // `task new-from <url>` (the "Start a Deskbar task" button, App.TaskIssues.cs): started in the background.
+            openThreadTask: OpenThreadTask,
             // `goal ...` and `task goal`, the planner's pipe twins (RemoteControl.Goals.cs).
             goals: goals,
             // `voice-microphone` (Deskbar task 7387962b): the microphones Windows has, listed when the command arrives.
@@ -2886,6 +2888,8 @@ public partial class App : Application
         // reopens it with the task. Silent while ClaudeTasksInEffect is off, and without gh it calls nothing else.
         StartTaskIssues(manager, tasks!,
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)));
+        // The "Start a Deskbar task" button's task maker (App.TaskIssues.cs, control command `task new-from`).
+        StartTaskFromThread(manager, tasks!);
 
         commentWaker = new CommentWaker(tasks!, () => manager.State.ClaudeTasksInEffect, claudeSessions.Live, claudeSessions.Resumable, claudeSessions.EndedOnApiError, commentInbox,
             claudeSessions.ResumeWith, claudeSessions.StopForResume, ClickTrace.On ? ClickTrace.Write : null,

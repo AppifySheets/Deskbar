@@ -1513,6 +1513,14 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
                     .GetValueOrDefault(kept));
     }
 
+    /// <summary>
+    /// Sets or clears <see cref="TaskItem.Unclaimed"/> (task-issue button spec, "The button"). Setting what is already set
+    /// returns this same board, so nothing is saved. UpdatedAt is left alone: the mark says something about GitHub, not
+    /// about the work.
+    /// </summary>
+    public Result<TaskBoard> SetUnclaimed(Guid id, bool on) =>
+        Lookup(id).Map(task => task.Unclaimed == on ? this : Replaced(task with { Unclaimed = on }));
+
     // --- recurring tasks (spec docs/superpowers/specs/2026-11-26-recurring-tasks-design.md, task 0b78269e, Task 3) ----------
     // A repeating task sleeps (snoozed) between runs and wakes by the same WakeDue timer as any snooze; NextRun is the
     // occurrence it sleeps until. Every NextRun is worked out from NOW, never caught up. Each rule that moves the status

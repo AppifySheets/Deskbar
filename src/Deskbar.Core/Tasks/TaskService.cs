@@ -387,18 +387,48 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// The board is saved once, then the first thread line (InboxRules.TakenLine) is written as a Deskbar line, which
     /// wakes nobody.
     /// </summary>
-    public Result<TaskItem> TakeThread(InboxThread thread, string assigner, InboxPlace place, Maybe<Guid> relatedTo, Maybe<DateTimeOffset> since = default)
+    public Result<TaskItem> TakeThread(InboxThread thread, string assigner, InboxPlace place, Maybe<Guid> relatedTo, Maybe<DateTimeOffset> since = default) =>
+        Take(thread, InboxRules.TakenDescription(thread, assigner), place.Workspace, place.Folder.HasValue ? Assignee.Claude : Assignee.Me,
+            relatedTo, since, unclaimed: false, InboxRules.TakenLine(thread.Link, assigner));
+
+    /// <summary>
+    /// A click on the "Start a Deskbar task" button made this task (TaskFromThread, spec
+    /// docs/superpowers/specs/2026-12-10-task-issue-design.md, "The button" step 3). The same take as <see cref="TakeThread"/>
+    /// (one code path, <see cref="Take"/>), with three differences that all come from nobody having assigned the thread to
+    /// Claude: the task is always the person's (<see cref="Assignee.Me"/>, even when the placement found a clone, because a
+    /// Claude assignee is something the session start or the stall rules could pick up, and a click starts nothing: only
+    /// Start, pressed in Deskbar, may claim the thread and start a session); the description is the link and the body, with
+    /// no "assigned to your Claude by" sentence; and the first line says the task came from a click.
+    /// <paramref name="unclaimed"/> sets <see cref="TaskItem.Unclaimed"/>: the thread was free for Claude to take (it carries
+    /// the label and nobody else is assigned), which is what lets Start claim it later.
+    /// </summary>
+    public Result<TaskItem> TakeClicked(InboxThread thread, InboxPlace place, Maybe<Guid> relatedTo, bool unclaimed) =>
+        Take(thread, string.Join("\n\n", new[] { thread.Link.Url, thread.Body.Trim() }.Where(part => part.Length > 0)), place.Workspace, Assignee.Me,
+            relatedTo, Maybe<DateTimeOffset>.None, unclaimed,
+            $"Made from a click on [{thread.Link.Repo} #{thread.Link.Number}]({thread.Link.Url}); press Start to start Claude on it.");
+
+    /// <summary>
+    /// Start claimed the thread of an unclaimed task (spec "The button", "Start"): the mark goes. Clearing what is already
+    /// clear changes nothing and saves nothing.
+    /// </summary>
+    public Result Claimed(Guid id) => ApplyIfChanged(Board.SetUnclaimed(id, on: false));
+
+    // The one take behind TakeThread and TakeClicked: a new task titled as the thread, described as given, on the workspace,
+    // with the thread on it as picked up, assigned, related when it was taken before, and its first thread line.
+    Result<TaskItem> Take(InboxThread thread, string description, Maybe<Guid> workspace, Assignee assignee, Maybe<Guid> relatedTo,
+        Maybe<DateTimeOffset> since, bool unclaimed, string line)
     {
         var at = now();
         // A thread with no title still gets a task: its label ("briefs#3") stands in, since a blank title is refused.
         var title = string.IsNullOrWhiteSpace(thread.Title) ? thread.Link.Label : thread.Title;
-        return Board.AddNote(title, place.Workspace, at, makeId())
-            .Bind(made => made.Board.Describe(made.Task.Id, InboxRules.TakenDescription(thread, assigner), at).Map(board => (Board: board, Id: made.Task.Id)))
+        return Board.AddNote(title, workspace, at, makeId())
+            .Bind(made => made.Board.Describe(made.Task.Id, description, at).Map(board => (Board: board, Id: made.Task.Id)))
             .Bind(x => x.Board.AddIssue(x.Id, thread.Link, IssueSide.Picked, at, since.HasValue ? since.Value : null).Map(board => x with { Board = board }))
-            .Bind(x => x.Board.Assign(x.Id, place.Folder.HasValue ? Assignee.Claude : Assignee.Me, at).Map(board => x with { Board = board }))
+            .Bind(x => x.Board.Assign(x.Id, assignee, at).Map(board => x with { Board = board }))
             .Bind(x => relatedTo.HasValue ? x.Board.Relate(x.Id, relatedTo.Value, at).Map(board => x with { Board = board }) : Result.Success(x))
+            .Bind(x => unclaimed ? x.Board.SetUnclaimed(x.Id, on: true).Map(board => x with { Board = board }) : Result.Success(x))
             .Tap(x => Commit(x.Board))
-            .Tap(x => Note(x.Id, InboxRules.TakenLine(thread.Link, assigner)))
+            .Tap(x => Note(x.Id, line))
             .Map(x => Board.Tasks.Single(t => t.Id == x.Id));
     }
 
