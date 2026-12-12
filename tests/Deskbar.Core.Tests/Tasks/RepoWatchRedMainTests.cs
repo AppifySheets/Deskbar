@@ -1,0 +1,258 @@
+using CSharpFunctionalExtensions;
+using Deskbar.Core.Domain;
+using Deskbar.Core.Tasks;
+using Xunit;
+using TaskStatus = Deskbar.Core.Tasks.TaskStatus;
+
+namespace Deskbar.Core.Tests.Tasks;
+
+// One task fixes a red main, the others wait for it (Deskbar task fdf06e82, RepoWatch.RedMain.cs). Pure rules over a
+// board, the watch's memory and what gh said, as in RepoWatchTests.
+public sealed class RepoWatchRedMainTests
+{
+    static readonly DateTimeOffset Now = new(2026, 12, 12, 10, 0, 0, TimeSpan.Zero);
+    const string Repository = "appifysheets/deskbar";
+
+    static readonly PullRequestLink Pr1 = new("AppifySheets", "Deskbar", 1);
+    static readonly PullRequestLink Pr2 = new("AppifySheets", "Deskbar", 2);
+    static readonly PullRequestLink Pr3 = new("AppifySheets", "Deskbar", 3);
+
+    // A board of tasks, one per pull request given, each with a session and In progress (as RepoWatchTests builds it).
+    static (TaskBoard Board, IReadOnlyList<Guid> Ids) Board(params PullRequestLink[] links)
+    {
+        var board = TaskBoard.Empty;
+        var ids = new List<Guid>();
+        foreach (var link in links)
+        {
+            var made = board.Create($"Task for {link.Number}", Maybe<Guid>.None, new TaskSession($"s{link.Number}", @"C:\x", Now, Maybe<DateTimeOffset>.None), Now, Guid.NewGuid()).Value;
+            board = made.Board.AddPullRequest(made.Task.Id, link, Now).Value;
+            ids.Add(made.Task.Id);
+        }
+        return (board, ids);
+    }
+
+    // Main's head with the given checks, by name and state.
+    static MainFacts MainAt(string head, params (string Name, CheckState State)[] checks) =>
+        new("main", head, checks.Select(c => new MainCheck(c.Name, $"https://github.com/AppifySheets/Deskbar/actions/runs/1/job/{c.Name}", c.State)).ToValueList());
+
+    static readonly MainFacts RedMain = MainAt("bad0000001", ("plan", CheckState.Passed), ("build", CheckState.Failed));
+    static readonly MainFacts GreenMain = MainAt("good000001", ("plan", CheckState.Passed), ("build", CheckState.Passed));
+
+    // An open pull request on main with its head's checks, and main's head as the same answer saw it.
+    static PullFacts Open(PullRequestLink link, HeadChecks checks, Maybe<MainFacts> main, string head = "head000001") =>
+        new PullFacts(link, PullRequestState.Open, Mergeable.Mergeable, "main", "base1", Maybe<string>.None)
+        {
+            HeadCommit = head,
+            Checks = checks,
+            Main = main,
+        };
+
+    static RepoWatchStep Poll(RepoWatchState state, TaskBoard board, params PullFacts[] facts) =>
+        RepoWatch.Poll(state, board, Repository, facts, Now);
+
+    // A cancelled run is not red: release.yml cancels an older build when a newer merge lands, and GitHub's rollup then
+    // says FAILURE for a commit nothing is wrong with (measured on main's 2a15de1c, 2026-12-12).
+    [Fact]
+    public void CancelledOrSkippedChecksAreNotARedMain()
+    {
+        var (board, _) = Board(Pr1);
+        var cancelled = MainAt("c1", ("plan", CheckState.Other), ("build", CheckState.Other));
+
+        var step = Poll(RepoWatchState.Empty, board, Open(Pr1, HeadChecks.Pending, cancelled));
+
+        Assert.Empty(step.State.RedMains);
+        Assert.Empty(step.Nudges);
+    }
+
+    // Main red, nobody owns the fix: of two pull requests failing in one poll, the first task takes the fix, the second is
+    // told the owner by name and to compare its failure with main's.
+    [Fact]
+    public void FirstFailingTaskOwnsTheFixAndTheOthersWait()
+    {
+        var (board, ids) = Board(Pr1, Pr2);
+        var running = Poll(RepoWatchState.Empty, board, Open(Pr1, HeadChecks.Pending, RedMain), Open(Pr2, HeadChecks.Pending, RedMain));
+        Assert.Empty(running.Nudges);
+        Assert.True(running.State.RedMains[Repository].Owner.HasNoValue);
+
+        var failed = Poll(running.State, board, Open(Pr1, HeadChecks.Failure, RedMain), Open(Pr2, HeadChecks.Failure, RedMain));
+
+        var owner = Assert.Single(failed.Nudges, n => n.TaskId == ids[0]).Text;
+        Assert.Contains("Main is red too: build failed on main at bad0000 (https://github.com/AppifySheets/Deskbar/actions/runs/1/job/build)", owner);
+        Assert.Contains("no task owned its fix yet, so you do", owner);
+        Assert.Contains("in a pull request of its own off main", owner);
+
+        var waiter = Assert.Single(failed.Nudges, n => n.TaskId == ids[1]).Text;
+        Assert.Contains($"task {ids[0].ToString()[..8]} \"Task for 1\" owns that fix", waiter);
+        Assert.Contains("if it is the same failure, leave it alone", waiter);
+        Assert.Contains("If it is a different failure, fix it and push as usual", waiter);
+
+        var red = failed.State.RedMains[Repository];
+        Assert.Equal(ids[0], red.Owner.Value);
+        Assert.Equal([new StoodDown(ids[1], Pr2)], red.Told);
+    }
+
+    // Main not red: a failure gets the usual "fix it and push".
+    [Fact]
+    public void AFailureOnAGreenMainIsTheUsualText()
+    {
+        var (board, _) = Board(Pr1);
+        var running = Poll(RepoWatchState.Empty, board, Open(Pr1, HeadChecks.Pending, GreenMain));
+
+        var text = Assert.Single(Poll(running.State, board, Open(Pr1, HeadChecks.Failure, GreenMain)).Nudges).Text;
+
+        Assert.DoesNotContain("Main is red", text);
+        Assert.Contains("fix it and push", text);
+    }
+
+    // Checks that had already failed when main went red: the session is told at once to leave main's failure alone, and
+    // when main is green again it hears so, with the command that reruns its checks on the fixed main.
+    [Fact]
+    public void AlreadyFailingTasksWaitAndHearWhenMainIsGreen()
+    {
+        var (board, ids) = Board(Pr1);
+        var failing = Poll(RepoWatchState.Empty, board, Open(Pr1, HeadChecks.Failure, GreenMain));
+        Assert.Empty(failing.Nudges);
+
+        var red = Poll(failing.State, board, Open(Pr1, HeadChecks.Failure, RedMain));
+
+        var wait = Assert.Single(red.Nudges);
+        Assert.Equal(ids[0], wait.TaskId);
+        Assert.Contains("Main is red: build failed on main at bad0000", wait.Text);
+        Assert.Contains("one task owns its fix", wait.Text);
+        Assert.Contains("The checks on Deskbar #1 failed earlier", wait.Text);
+        Assert.Empty(Poll(red.State, board, Open(Pr1, HeadChecks.Failure, RedMain)).Nudges);
+
+        var green = Poll(red.State, board, Open(Pr1, HeadChecks.Failure, GreenMain));
+
+        var text = Assert.Single(green.Nudges).Text;
+        Assert.Contains("Main is green again: build passed on main at good000.", text);
+        Assert.Contains("gh pr update-branch 1 --repo AppifySheets/Deskbar --rebase", text);
+        Assert.Empty(green.State.RedMains);
+    }
+
+    // A merge that skipped the build (docs only) passes its other checks, but the test that broke has not run: main stays red.
+    [Fact]
+    public void AHeadThatSkippedTheFailedCheckLeavesMainRed()
+    {
+        var (board, _) = Board(Pr1);
+        var red = Poll(RepoWatchState.Empty, board, Open(Pr1, HeadChecks.Pending, RedMain));
+        var docsOnly = MainAt("docs000001", ("plan", CheckState.Passed), ("build", CheckState.Other));
+
+        var step = Poll(red.State, board, Open(Pr1, HeadChecks.Pending, docsOnly));
+
+        Assert.True(step.State.RedMains.ContainsKey(Repository));
+        Assert.Empty(step.Nudges);
+    }
+
+    // The owner hears that main is green again too, and an owner that left flight gives the fix to the next failing task.
+    [Fact]
+    public void OwnerHearsGreenAndAClosedOwnerHandsTheFixOn()
+    {
+        var (board, ids) = Board(Pr1, Pr2);
+        var running = Poll(RepoWatchState.Empty, board, Open(Pr1, HeadChecks.Pending, RedMain));
+        var owned = Poll(running.State, board, Open(Pr1, HeadChecks.Failure, RedMain));
+        Assert.Equal(ids[0], owned.State.RedMains[Repository].Owner.Value);
+
+        var green = Poll(owned.State, board, Open(Pr1, HeadChecks.Failure, GreenMain));
+        Assert.Contains("You owned its fix", Assert.Single(green.Nudges, n => n.TaskId == ids[0]).Text);
+
+        var closed = board.SetStatus(ids[0], TaskStatus.Done, Now).Value;
+        var pending2 = Poll(owned.State, closed, Open(Pr2, HeadChecks.Pending, RedMain));
+        Assert.True(pending2.State.RedMains[Repository].Owner.HasNoValue);
+        var failed2 = Poll(pending2.State, closed, Open(Pr2, HeadChecks.Failure, RedMain));
+        Assert.Contains("no task owned its fix yet, so you do", Assert.Single(failed2.Nudges).Text);
+    }
+
+    // A merge whose run fails before the poll sees main red is kept as the breaker; when main goes red it owns the fix
+    // and hears so, and the next failing task waits for it.
+    [Fact]
+    public void TheBreakerOwnsTheFixOnceMainIsSeenRed()
+    {
+        var (board, ids) = Board(Pr1, Pr2);
+        var merge = new FollowedMerge(ids[0], Pr1, "merge1", Now.AddMinutes(-20)) { Base = "main" };
+        var followed = RepoWatchState.Empty with { Following = [merge] };
+
+        var follow = RepoWatch.Follow(followed, merge, [new RunFacts("Release", "https://run/9", true, "failure")], Now, board: board);
+        Assert.Equal(ids[0], follow.State.Breakers[Repository].TaskId);
+
+        var red = Poll(follow.State, board, Open(Pr2, HeadChecks.Pending, RedMain));
+
+        var nudge = Assert.Single(red.Nudges);
+        Assert.Equal(ids[0], nudge.TaskId);
+        Assert.Contains("the failure your merge's run found. You own its fix.", nudge.Text);
+        Assert.Empty(red.State.Breakers);
+
+        var failed = Poll(red.State, board, Open(Pr2, HeadChecks.Failure, RedMain));
+        Assert.Contains($"task {ids[0].ToString()[..8]} \"Task for 1\" owns that fix", Assert.Single(failed.Nudges).Text);
+    }
+
+    // Main already red and owned: a merge whose run fails too is told the owner and remembered for green; with no owner
+    // it takes the fix.
+    [Fact]
+    public void ARedRunOnARedMainOwnsOrWaits()
+    {
+        var (board, ids) = Board(Pr1, Pr2, Pr3);
+        var running = Poll(RepoWatchState.Empty, board, Open(Pr1, HeadChecks.Pending, RedMain));
+        var merge = new FollowedMerge(ids[2], Pr3, "merge3", Now.AddMinutes(-20)) { Base = "main" };
+        var red = new RunFacts("Release", "https://run/9", true, "failure");
+
+        var unowned = RepoWatch.Follow(running.State with { Following = [merge] }, merge, [red], Now, board: board);
+        Assert.Contains("Main is red with it", Assert.Single(unowned.Nudges).Text);
+        Assert.Equal(ids[2], unowned.State.RedMains[Repository].Owner.Value);
+
+        var owned = running.State with
+        {
+            Following = [merge],
+            RedMains = new Dictionary<string, RedMain> { [Repository] = running.State.RedMains[Repository] with { Owner = ids[1] } },
+        };
+        var waits = RepoWatch.Follow(owned, merge, [red], Now, board: board);
+        Assert.Contains($"task {ids[1].ToString()[..8]} \"Task for 2\" owns its fix", Assert.Single(waits.Nudges).Text);
+        Assert.Equal([new StoodDown(ids[2], Pr3)], waits.State.RedMains[Repository].Told);
+    }
+
+    // --- THE GH ANSWER ---------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public void QueryAsksForMainsHeadChecks() =>
+        Assert.Contains("defaultBranchRef { name target { oid ... on Commit { statusCheckRollup { contexts(first: 50)", RepoWatch.Query([Pr1]));
+
+    // The shape measured from GitHub on 2026-12-12 (main's head while its build ran), plus a failure, a cancel and a status.
+    [Fact]
+    public void ParsesMainsHeadOntoEveryFact()
+    {
+        const string json = """
+            {"data":{"repository":{"p1":{"state":"OPEN","mergeable":"MERGEABLE","baseRefName":"main","baseRef":{"target":{"oid":"abc"}},"mergeCommit":null},
+            "p2":{"state":"OPEN","mergeable":"MERGEABLE","baseRefName":"main","baseRef":{"target":{"oid":"abc"}},"mergeCommit":null},
+            "defaultBranchRef":{"name":"main","target":{"oid":"72424ce4","statusCheckRollup":{"contexts":{"nodes":[
+            {"__typename":"CheckRun","name":"plan","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://x/plan"},
+            {"__typename":"CheckRun","name":"guard","status":"COMPLETED","conclusion":"SKIPPED","detailsUrl":"https://x/guard"},
+            {"__typename":"CheckRun","name":"build","status":"IN_PROGRESS","conclusion":null,"detailsUrl":"https://x/build"},
+            {"__typename":"CheckRun","name":"tests","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://x/tests"},
+            {"__typename":"CheckRun","name":"old","status":"COMPLETED","conclusion":"CANCELLED","detailsUrl":"https://x/old"},
+            {"__typename":"StatusContext","context":"ci/legacy","state":"ERROR","targetUrl":"https://x/legacy"}]}}}}}}}
+            """;
+
+        var facts = RepoWatch.ParseRepository([Pr1, Pr2], json).Value;
+
+        var main = facts[0].Main.Value;
+        Assert.Equal(main, facts[1].Main.Value);
+        Assert.Equal("main", main.Branch);
+        Assert.Equal("72424ce4", main.Head);
+        Assert.Equal(
+            [CheckState.Passed, CheckState.Other, CheckState.Running, CheckState.Failed, CheckState.Other, CheckState.Failed],
+            main.Checks.Select(c => c.State));
+        Assert.Equal("https://x/tests", main.Checks[3].Url);
+        Assert.Equal("ci/legacy", main.Checks[5].Name);
+    }
+
+    // An answer without defaultBranchRef (an older shape, an empty repository) has no main: nothing can be red.
+    [Fact]
+    public void AnAnswerWithoutMainHasNone()
+    {
+        const string json = """
+            {"data":{"repository":{"p1":{"state":"OPEN","mergeable":"MERGEABLE","baseRefName":"main","baseRef":{"target":{"oid":"abc"}},"mergeCommit":null}}}}
+            """;
+
+        Assert.True(RepoWatch.ParseRepository([Pr1], json).Value.Single().Main.HasNoValue);
+    }
+}
