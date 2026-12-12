@@ -280,7 +280,11 @@ public sealed class TaskPullRequestsTests : IDisposable
         return manager;
     }
 
-    ControlReply Ran(WorkspaceManager manager, params string[] args) => new RemoteControl(manager, tasks: tasks).Execute(args);
+    // Each pull request the button was told about (RemoteControl's pullRequestRecorded), in order.
+    readonly List<string> recorded = [];
+
+    ControlReply Ran(WorkspaceManager manager, params string[] args) =>
+        new RemoteControl(manager, tasks: tasks, pullRequestRecorded: (link, _) => recorded.Add(link.Key)).Execute(args);
 
     ControlReply Hooked(WorkspaceManager manager, string json) =>
         Ran(manager, "claude-hook", "--entry", "claude-vscode", "--attended", "1", "--from", @"C:\repos\TaskSpaces", "--json", json);
@@ -319,6 +323,69 @@ public sealed class TaskPullRequestsTests : IDisposable
         Assert.Equal("", reply.Output);
         Assert.Equal([Pr(523)], tasks.Board.Tasks.Single().PullRequests);
     }
+
+    // THE FIRE-ONCE CONTRACT of pullRequestRecorded (spec docs/superpowers/specs/2026-12-10-task-issue-design.md, "The
+    // button"): the button is told about a pull request when it is NEW on the task. The hook sees the `gh pr create`, then
+    // `task pr` of the same URL repeats it: that is not announced again. A new URL is, and a deploy pull request (`--deploy`)
+    // is not a pull request of the task's own, so it is never announced.
+    [Fact]
+    public void A_pull_request_is_announced_to_the_button_once_however_it_is_added()
+    {
+        var manager = Started();
+        Ran(manager, "task", "new", "Tasks search", "--session", "s1", "--from", @"C:\repos\TaskSpaces");
+
+        Hooked(manager, PostToolUse("s1", "gh pr create --fill", Url523 + "\n"));
+        Assert.Equal(["appifysheets/deskbar#523"], recorded);
+
+        Ran(manager, "task", "pr", Url523, "--session", "s1");
+        Assert.Equal(["appifysheets/deskbar#523"], recorded);
+
+        Ran(manager, "task", "pr", "https://github.com/AppifySheets/Deskbar/pull/530", "--session", "s1");
+        Assert.Equal(["appifysheets/deskbar#523", "appifysheets/deskbar#530"], recorded);
+
+        Ran(manager, "task", "pr", "https://github.com/AppifySheets/Deskbar/pull/540", "--deploy", "--session", "s1");
+        Assert.Equal(2, recorded.Count);
+    }
+
+    // THE BUTTON SURVIVES A REWRITE: a session that rewrites its pull request's description with `gh pr edit --body` drops
+    // the button, so the hook announces a pull request the task LISTS again (PullRequestButtons re-adds a dropped button and
+    // leaves one that is there alone). One the task does not list is none of the button's business.
+    [Fact]
+    public void A_gh_pr_edit_of_a_listed_pull_request_is_announced_again_and_of_an_unlisted_one_is_not()
+    {
+        var manager = Started();
+        Ran(manager, "task", "new", "Tasks search", "--session", "s1", "--from", @"C:\repos\TaskSpaces");
+        Hooked(manager, PostToolUse("s1", "gh pr create --fill", Url523 + "\n"));
+        Assert.Single(recorded);
+
+        Hooked(manager, PostToolUse("s1", "gh pr edit " + Url523 + " --body x", Url523 + "\n"));
+        Assert.Equal(["appifysheets/deskbar#523", "appifysheets/deskbar#523"], recorded);
+
+        Hooked(manager, PostToolUse("s1", "gh pr edit https://github.com/AppifySheets/Deskbar/pull/999 --body x", "https://github.com/AppifySheets/Deskbar/pull/999\n"));
+        Assert.Equal(2, recorded.Count);
+        // An edit changes no list: nothing was added to the task.
+        Assert.Equal([Pr(523)], tasks.Board.Tasks.Single().PullRequests);
+    }
+
+    // The same line that opens and edits is announced once, by the add (the edit does not repeat it).
+    [Fact]
+    public void A_command_that_opens_and_edits_announces_once()
+    {
+        var manager = Started();
+        Ran(manager, "task", "new", "Tasks search", "--session", "s1", "--from", @"C:\repos\TaskSpaces");
+
+        Hooked(manager, PostToolUse("s1", "gh pr create --fill && gh pr edit --body x", Url523 + "\n" + Url523 + "\n"));
+
+        Assert.Single(recorded);
+    }
+
+    [Theory]
+    [InlineData("gh pr edit 523 --body x", true)]
+    [InlineData("cd E:/repos/x && gh pr edit --body-file b.md", true)]
+    [InlineData("echo gh pr edit", false)]
+    [InlineData("gh pr view 523", false)]
+    public void Only_gh_pr_edit_counts_as_an_edit(string command, bool counts) =>
+        Assert.Equal(counts ? 1 : 0, TaskPullRequests.Edited(command, Url523 + "\n").Count);
 
     // Another session's command, or one that is no gh pr create, changes nothing.
     [Fact]

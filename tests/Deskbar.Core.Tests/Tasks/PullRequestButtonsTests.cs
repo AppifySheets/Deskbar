@@ -20,6 +20,8 @@ public sealed class PullRequestButtonsTests
         public int Reads { get; private set; }
         public List<string> Edits { get; } = [];
         public Result EditAnswer { get; set; } = Result.Success();
+        // The second read of a call (the one right before the write) fails.
+        public bool SecondReadFails { get; set; }
         public List<string> Traces { get; } = [];
 
         public Fake(params string[] bodies) => bodies.ToList().ForEach(Bodies.Enqueue);
@@ -29,6 +31,7 @@ public sealed class PullRequestButtonsTests
             _ =>
             {
                 Reads++;
+                if (SecondReadFails && Reads % 2 == 0) return Task.FromResult(Result.Failure<PullRequestBody>("HTTP 502"));
                 return Task.FromResult(Result.Success(new PullRequestBody(Bodies.Count > 1 ? Bodies.Dequeue() : Bodies.Peek(), Author)));
             },
             (_, body) =>
@@ -133,5 +136,46 @@ public sealed class PullRequestButtonsTests
         buttons.Recorded(Pull, Maybe<IssueLink>.None);
 
         Assert.Equal([$"{Marker}\r\n{Button}\r\n\r\nLine one\r\nLine two"], fake.Edits);
+    }
+
+    // The write replaces the whole description, so a failed second read (the one that guards against a person's edit in
+    // between) means nothing is written.
+    [Fact]
+    public void A_failed_second_read_writes_nothing()
+    {
+        var fake = new Fake("Text") { SecondReadFails = true };
+        using var buttons = fake.Make();
+
+        buttons.Recorded(Pull, Maybe<IssueLink>.None);
+
+        Assert.Equal(2, fake.Reads);
+        Assert.Empty(fake.Edits);
+        Assert.Contains(fake.Traces, t => t.Contains("again") && t.Contains("502"));
+    }
+
+    // A person (or the session) added the button between the two reads: the write would double it, so it is left alone.
+    [Fact]
+    public void A_button_added_between_reads_is_left_alone()
+    {
+        var fake = new Fake("Text", $"{Marker}\n{Button}\n\nText");
+        using var buttons = fake.Make();
+
+        buttons.Recorded(Pull, Maybe<IssueLink>.None);
+
+        Assert.Equal(2, fake.Reads);
+        Assert.Empty(fake.Edits);
+    }
+
+    // The task issue is linked only from the pull request's own repository (a private companion would show its name in a
+    // public pull request); owner and repository compare without case.
+    [Fact]
+    public void The_task_issue_is_linked_only_from_the_same_repository()
+    {
+        var same = new IssueLink("Octo-Me", "SHOP", 12);
+        var companion = new IssueLink("octo-me", "shop-tasks", 3);
+
+        Assert.Equal(same, PullRequestButtons.TaskIssueFor(Pull, same).Value);
+        Assert.False(PullRequestButtons.TaskIssueFor(Pull, companion).HasValue);
+        Assert.False(PullRequestButtons.TaskIssueFor(Pull, Maybe<IssueLink>.None).HasValue);
     }
 }

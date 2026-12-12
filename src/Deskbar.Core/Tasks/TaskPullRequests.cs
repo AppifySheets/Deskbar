@@ -28,6 +28,9 @@ public static class TaskPullRequests
     // newline, an opening parenthesis or brace). "echo gh pr create" and "gh pr view" do not count.
     static readonly Regex CreateCommand = new(@"(^|[;&|(){}\n]\s*)gh\s+pr\s+create\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    // `gh pr edit` as a command of its own, found the same way (THE BUTTON SURVIVES A REWRITE, see Edited).
+    static readonly Regex EditCommand = new(@"(^|[;&|(){}\n]\s*)gh\s+pr\s+edit\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     // What the search box reads as a pull request (see Query), nothing else on the line: "pr" or "pull" (glued to the
     // number or not), or a repository word starting with a letter followed by a space or a '#', then an optional '#' and
     // the number. A word must end before the number, so "1234" is the number 1234 and never the word "123" and 4.
@@ -42,6 +45,16 @@ public static class TaskPullRequests
     /// </summary>
     public static IReadOnlyList<PullRequestLink> Created(Maybe<string> command, string output) =>
         command.HasValue && CreateCommand.IsMatch(command.Value) ? AskedPullRequests.In(output) : [];
+
+    /// <summary>
+    /// The pull requests a session's `gh pr edit` printed (the URL, which gh prints on success; a failed PostToolUse never
+    /// reaches the hook), none for any other command. THE BUTTON SURVIVES A REWRITE (spec
+    /// docs/superpowers/specs/2026-12-10-task-issue-design.md, "The button"): a session that rewrites its pull request's
+    /// description with `--body` or `--body-file` drops the button above its text, so the hook offers each of these to
+    /// PullRequestButtons again, which re-adds a dropped button and leaves one that is there alone.
+    /// </summary>
+    public static IReadOnlyList<PullRequestLink> Edited(Maybe<string> command, string output) =>
+        command.HasValue && EditCommand.IsMatch(command.Value) ? AskedPullRequests.In(output) : [];
 
     /// <summary>
     /// Every pull request the search counts as the task's (see the header): the recorded ones, then the ones its texts
