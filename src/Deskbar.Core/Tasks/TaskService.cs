@@ -1851,6 +1851,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // a restart forgets an ask, and the session is simply asked again after its next 15 quiet minutes.
     ImmutableDictionary<Guid, DateTimeOffset> nudged = ImmutableDictionary<Guid, DateTimeOffset>.Empty;
     ImmutableDictionary<Guid, DateTimeOffset> statusLinesHeard = ImmutableDictionary<Guid, DateTimeOffset>.Empty;
+    // Each Claude task's run of asks answered back to back (Deskbar task ac886ef1, StalledTasks' header): its next ask waits
+    // twice as long as the last, up to StalledTasks.MaxAfter. In memory only: a restart starts every run over.
+    ImmutableDictionary<Guid, AskStreak> askStreaks = ImmutableDictionary<Guid, AskStreak>.Empty;
     readonly Subject<Guid> stalledNudges = new();
 
     /// <summary>
@@ -2133,8 +2136,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
             .Where(t => t is { IsOpen: true, Status: TaskStatus.InProgress } && t.Assignee.IsClaude && MergePermissions.Awaits(t, StateOf, CanMerge))
             .Select(t => t.Id).ToHashSet();
         var step = StalledTasks.Step(Board, busy, working, lastBusy, now(), nudged, statusLinesHeard,
-            Watch.Following.Select(m => m.TaskId).ToHashSet(), limitHeld, holdAsks, askInTurn, turnHeld, slotted, waitingOnOwnJob, othersMerge);
+            Watch.Following.Select(m => m.TaskId).ToHashSet(), limitHeld, holdAsks, askInTurn, turnHeld, slotted, waitingOnOwnJob, othersMerge, askStreaks);
         lastBusy = step.LastBusy;
+        askStreaks = step.Streaks;
         // A task whose session is asked to write its set-aside question afresh is not ALSO asked whether it is stalled
         // (review of task 0cac3082): after a Deskbar restart the quiet clock starts from UpdatedAt, so a task set aside long
         // ago would get both requests in one poll. The regenerate request has its own fallback (RegenerateGrace).
@@ -2146,7 +2150,10 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         step.Nudge.Select(id => step.OnOwnJob.Contains(id)
                 // Deskbar task 8a915875: its session ended its turn and only waits on a job of its own, so it had the hour.
                 ? $"tasks: asked the session of {Line(step.Board, id)} whether it waits on you, its session ended its turn and waited on a job of its own for {StalledTasks.AfterOwnJob.TotalMinutes:0} minutes"
-                : $"tasks: asked the session of {Line(step.Board, id)} whether it waits on you, no session worked on it for {StalledTasks.After.TotalMinutes:0} minutes")
+                // Deskbar task ac886ef1: the wait doubles with each ask answered in a row, so the trace names the one it had.
+                : step.Streaks.TryGetValue(id, out var run) && run.Count > 1
+                    ? $"tasks: asked the session of {Line(step.Board, id)} whether it waits on you, no session worked on it for {StalledTasks.Backoff(run.Count - 1).TotalMinutes:0} minutes, ask {run.Count} in a row"
+                    : $"tasks: asked the session of {Line(step.Board, id)} whether it waits on you, no session worked on it for {StalledTasks.After.TotalMinutes:0} minutes")
             // Since Deskbar task bb52a87a every hand-back here follows an ask that went unanswered.
             .Concat(step.HandedBack.Select(id => $"tasks: handed back {Line(step.Board, id)}, its session did not answer the ask in {StalledTasks.Answer.TotalMinutes:0} minutes"))
             .Concat(step.TakenBack.Select(id => $"tasks: taken back {Line(step.Board, id)}, its session works on it again"))

@@ -501,10 +501,105 @@ public sealed class StalledTasksTests
         Assert.Equal(Assignee.Claude, Get(step.Board, id1).Assignee);
         Assert.False(step.Nudged.ContainsKey(id1));
 
-        // Quiet for another 15 minutes after the answer: asked again, not handed back.
-        var again = StalledTasks.Step(step.Board, Nobody, Nobody, step.LastBusy, At(31), step.Nudged);
+        // Quiet after the answer: asked again, not handed back. Since Deskbar task ac886ef1 the second ask in a row waits 30
+        // minutes from the answer rather than 15 (StalledTasks.Backoff).
+        var early = StalledTasks.Step(step.Board, Nobody, Nobody, step.LastBusy, At(31), step.Nudged, streaks: asked.Streaks);
+        Assert.Empty(early.Nudge);
+        var again = StalledTasks.Step(early.Board, Nobody, Nobody, early.LastBusy, At(46), early.Nudged, streaks: early.Streaks);
         Assert.Equal([id1], again.Nudge);
         Assert.Equal(Assignee.Claude, Get(again.Board, id1).Assignee);
+    }
+
+    // DESKBAR TASK AC886EF1 (reports #51, #54, #64, #66, #75 in Deskbar-reports): a session that answers each ask with its
+    // status line, as the ask tells it to, was woken every 15 minutes until its wait was over. Each answered ask in a row now
+    // doubles the wait before the next, up to StalledTasks.MaxAfter.
+    [Fact]
+    public void Each_answered_ask_in_a_row_doubles_the_wait_before_the_next_up_to_four_hours()
+    {
+        var board = Claudes(TaskBoard.Empty, id1);
+        var step = StalledTasks.Step(board, Nobody, Nobody, NoneBusy, At(15));
+        Assert.Equal([id1], step.Nudge);
+        var asks = new List<DateTimeOffset> { At(15) };
+        var now = At(15);
+        // The session answers a minute after each ask with the same status line; Deskbar polls every minute after that.
+        while (asks.Count < 8)
+        {
+            now = now.AddMinutes(1);
+            board = step.Board.SetStatusLine(id1, $"Waiting on the morning data check at 07:00 (answer {asks.Count})", now).Value;
+            step = StalledTasks.Step(board, Nobody, Nobody, step.LastBusy, now, step.Nudged, streaks: step.Streaks);
+            while (step.Nudge.Count == 0)
+            {
+                now = now.AddMinutes(1);
+                step = StalledTasks.Step(step.Board, Nobody, Nobody, step.LastBusy, now, step.Nudged, streaks: step.Streaks);
+            }
+            asks.Add(now);
+        }
+
+        // Minutes from each answer (a minute after the ask) to the next ask: 30, 60, 120, then four hours each time.
+        var waits = asks.Zip(asks.Skip(1), (a, b) => (b - a).TotalMinutes - 1).ToArray();
+        Assert.Equal([30d, 60d, 120d, 240d, 240d, 240d, 240d], waits);
+        Assert.Equal(Assignee.Claude, Get(step.Board, id1).Assignee);
+        Assert.Equal(8, step.Streaks[id1].Count);
+    }
+
+    // A session that went back to work long enough to push its next ask past the streak's window is asked after the
+    // plain 15 minutes again once it goes quiet: the back-off is for answers in a row, not for a task that once waited.
+    [Fact]
+    public void Real_work_between_asks_starts_the_streak_over()
+    {
+        var asked = StalledTasks.Step(Claudes(TaskBoard.Empty, id1), Nobody, Nobody, NoneBusy, At(15));
+        var answered = asked.Board.SetStatusLine(id1, "Waiting on CI", At(16)).Value;
+        var first = StalledTasks.Step(answered, Nobody, Nobody, asked.LastBusy, At(16), asked.Nudged, streaks: asked.Streaks);
+        // The session works from minute 20 to minute 80, then goes quiet.
+        var worked = StalledTasks.Step(first.Board, S1Works, S1Works, first.LastBusy, At(80), first.Nudged, streaks: first.Streaks);
+        Assert.Empty(worked.Nudge);
+
+        var quiet = StalledTasks.Step(worked.Board, Nobody, Nobody, worked.LastBusy, At(95), worked.Nudged, streaks: worked.Streaks);
+
+        Assert.Equal([id1], quiet.Nudge);
+        Assert.Equal(1, quiet.Streaks[id1].Count);
+    }
+
+    // A handed-back task starts over: taken back and quiet again, it is asked after 15 minutes.
+    [Fact]
+    public void A_hand_back_ends_the_streak()
+    {
+        var asked = StalledTasks.Step(Claudes(TaskBoard.Empty, id1), Nobody, Nobody, NoneBusy, At(15));
+        var handed = StalledTasks.Step(asked.Board, Nobody, Nobody, asked.LastBusy, At(20), asked.Nudged, streaks: asked.Streaks);
+
+        Assert.Equal([id1], handed.HandedBack);
+        Assert.False(handed.Streaks.ContainsKey(id1));
+    }
+
+    // Report #75: a task snoozed for a week was still asked every 15 minutes. A snoozed task is neither asked nor handed
+    // back, and once the snooze ends (TaskBoard.WakeDue stamps UpdatedAt) it gets a full 15 minutes from then.
+    [Fact]
+    public void A_snoozed_task_is_neither_asked_nor_handed_back_until_its_snooze_ends()
+    {
+        var snoozed = Claudes(TaskBoard.Empty, id1).Snooze(id1, At(24 * 60), At(1)).Value;
+
+        var quiet = StalledTasks.Step(snoozed, Nobody, Nobody, NoneBusy, At(60));
+        Assert.Empty(quiet.Nudge);
+        Assert.Same(snoozed, quiet.Board);
+
+        // An ask that stood before the snooze is not handed back while it lasts.
+        var asked = StalledTasks.Step(Claudes(TaskBoard.Empty, id1), Nobody, Nobody, NoneBusy, At(15));
+        var putOff = asked.Board.Snooze(id1, At(24 * 60), At(15)).Value;
+        var later = StalledTasks.Step(putOff, Nobody, Nobody, asked.LastBusy, At(30), asked.Nudged);
+        Assert.Empty(later.HandedBack);
+
+        var woken = snoozed.WakeDue(At(24 * 60));
+        Assert.Empty(StalledTasks.Step(woken, Nobody, Nobody, quiet.LastBusy, At(24 * 60 + 14)).Nudge);
+        Assert.Equal([id1], StalledTasks.Step(woken, Nobody, Nobody, quiet.LastBusy, At(24 * 60 + 15)).Nudge);
+    }
+
+    // A snooze whose end has passed counts as over even if the app's timer has not cleared it yet.
+    [Fact]
+    public void A_snooze_past_its_end_no_longer_holds_the_ask()
+    {
+        var snoozed = Claudes(TaskBoard.Empty, id1).Snooze(id1, At(10), At(1)).Value;
+
+        Assert.Equal([id1], StalledTasks.Step(snoozed, Nobody, Nobody, NoneBusy, At(30)).Nudge);
     }
 
     [Fact]
