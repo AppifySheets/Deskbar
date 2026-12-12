@@ -431,6 +431,52 @@ public sealed class TaskServiceTests
         Assert.Equal(["B"], s.RedRuns.Select(r => r.Name));
     }
 
+    // Task 425d78cb: the followed merges outlive a restart. A change to the list is announced (the app saves it), the
+    // minute's looks that leave it as it was are not, and a restart takes the saved list back for tasks still on the board.
+    [Fact]
+    public void Follows_are_announced_on_change_and_restored_after_a_restart()
+    {
+        var s = NewService();
+        var task = s.Create("Release wait", ws, Session("s1", clock)).Value;
+        var merge = new FollowedMerge(task.Id, new PullRequestLink("O", "R", 1131), "779e025", clock) { Base = "main" };
+        var gone = merge with { TaskId = Guid.NewGuid() };
+        var heard = new List<IReadOnlyList<FollowedMerge>>();
+        using var _ = s.FollowsChanged.Subscribe(heard.Add);
+
+        var following = RepoWatchState.Empty with { Following = [merge] };
+        s.Followed(new FollowStep(following, [], []));
+        s.Followed(new FollowStep(following with { LastSuccess = new Dictionary<string, DateTimeOffset> { ["o/r"] = clock } }, [], []));
+        Assert.Equal([merge], Assert.Single(heard));
+
+        // The file round trip keeps every field, Base included.
+        var saved = FollowsFile.Parse(FollowsFile.Serialize([merge, gone]));
+        Assert.Equal([merge, gone], saved);
+
+        var restarted = NewService();
+        restarted.Load();
+        restarted.RestoreFollows(saved);
+        restarted.RestoreFollows(saved);    // twice is once
+        Assert.Equal([merge], restarted.Watch.Following);
+        Assert.True(restarted.RunWait(task.Id).HasValue);
+    }
+
+    [Fact]
+    public void A_missing_or_broken_follows_file_restores_nothing()
+    {
+        var dir = Directory.CreateTempSubdirectory("deskbar-follows-").FullName;
+        try
+        {
+            var path = Path.Combine(dir, FollowsFile.FileName);
+            Assert.Empty(FollowsFile.Read(path));
+            File.WriteAllText(path, "{ not json");
+            Assert.Empty(FollowsFile.Read(path));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
     // Task 43765c61: a deploy reported reaches the task waiting on the same repository's deploy, with a Deskbar line in
     // its thread, and the reporter itself is not told.
     [Fact]

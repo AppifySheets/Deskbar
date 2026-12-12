@@ -884,7 +884,8 @@ public sealed record FollowedMerge(Guid TaskId, PullRequestLink Link, string Mer
 
 /// <summary>
 /// The watch's memory, in memory only (a restart starts from <see cref="Empty"/>: a pull request GitHub still cannot
-/// land is told again, and a merge in the middle of being followed is left to its session, see the spec).
+/// land is told again). <see cref="Following"/> is the exception: TaskService saves it to follows.json and takes it back at
+/// start (FollowsFile, task 425d78cb), so a restart in the middle of a follow still wakes the session when the runs end.
 /// <see cref="Seen"/>: the last state seen per pull request (link key). <see cref="ConflictNudged"/>: per link key, the
 /// base head at which GitHub last said it cannot land the pull request (RepoWatch.CannotLand: a conflict, commits it
 /// cannot rebase, or behind where the repository requires up to date); a clear removes the entry, so it also says which

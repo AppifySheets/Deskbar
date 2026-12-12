@@ -1955,15 +1955,37 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
 
     // DESKBAR WATCHES THE PULL REQUESTS (Deskbar task c8e6967d, spec docs/superpowers/specs/2026-11-27-repo-watcher-design.md,
     // rules in RepoWatch). The watch's memory lives here, IN MEMORY ONLY and never saved: a restart starts from
-    // RepoWatchState.Empty, so a pull request GitHub still cannot land is told again, a merge in the middle of being followed is
-    // left to its session, and with it the StalledTasks exception lapses (the stalled ask then reaches the session within
-    // 15 minutes). RepoWatchPoll feeds Watched and Followed with the pure rules' answers; CommentWaker delivers WatchNudges.
+    // RepoWatchState.Empty, so a pull request GitHub still cannot land is told again. The one exception is the list of
+    // followed merges, saved to follows.json and taken back at start (RestoreFollows below, task 425d78cb): a merge in the
+    // middle of being followed used to be left to its session, which had been told not to wait and so waited for nothing. RepoWatchPoll feeds Watched and Followed with the pure rules' answers; CommentWaker delivers WatchNudges.
     RepoWatchState watch = RepoWatchState.Empty;
     readonly Subject<WatchNudge> watchNudges = new();
     IReadOnlyList<RedRun> redRuns = [];
 
     /// <summary>The watch's memory: what it saw, which merges it follows and when each repository last answered.</summary>
     public RepoWatchState Watch => watch;
+
+    // THE FOLLOWS OUTLIVE A RESTART (task 425d78cb, FollowsFile): the rest of the watch's memory stays in memory only, as
+    // above, but a follow lost to a restart leaves its session waiting for a nudge nothing will send. In Deskbar's own
+    // repository that is the common case: the merge's Release run publishes a release and Deskbar updates itself into it.
+    readonly Subject<IReadOnlyList<FollowedMerge>> followsChanged = new();
+
+    /// <summary>The followed merges each time the list changes (a merge followed, a follow ended): the app saves them.</summary>
+    public IObservable<IReadOnlyList<FollowedMerge>> FollowsChanged => followsChanged;
+
+    /// <summary>
+    /// Takes back the follows saved before a restart (task 425d78cb): each one not already followed and whose task is on
+    /// the board joins Following, so the next poll looks at its runs and wakes its session as if Deskbar had never stopped.
+    /// A task gone or finished since is dropped by that poll (RepoWatch.Drop), and the three-hour limit counts from the merge.
+    /// </summary>
+    public void RestoreFollows(IReadOnlyList<FollowedMerge> follows) =>
+        StoreWatch(watch with
+        {
+            Following = [.. watch.Following, .. follows
+                .Where(m => Board.Tasks.Any(t => t.Id == m.TaskId))
+                .Where(m => !watch.Following.Any(o => o.TaskId == m.TaskId && o.Link.Key == m.Link.Key))
+                .DistinctBy(m => (m.TaskId, m.Link.Key))],
+        });
 
     /// <summary>The messages the watch sends to sessions. They leave no thread line, delivered or not.</summary>
     public IObservable<WatchNudge> WatchNudges => watchNudges;
@@ -2006,6 +2028,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     {
         var before = watch;
         watch = next;
+        // The follows are saved apart from the rest of the memory (FollowsFile, task 425d78cb): told only when the list
+        // itself changed, a merge followed or a follow ended, so the minute's looks write nothing.
+        if (!before.Following.SequenceEqual(next.Following)) followsChanged.OnNext(next.Following);
         var changedWait = before.Following.Concat(next.Following)
             .Select(m => m.TaskId)
             .Distinct()
