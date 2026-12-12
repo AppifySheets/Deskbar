@@ -223,19 +223,21 @@ internal sealed class StatsStrip : UniformGrid
             lastLine,
         }.Where(line => line.Length > 0));
 
-    // Each cell's width, then each value's natural width against the room its shrink-only box was given, so a
-    // value that had to shrink shows up as box < value. The part of the bar's stats trace that is about the cells
-    // (FloatingBar.TraceStatsGeometry).
-    internal string CellWidths
-    {
-        get
-        {
-            var widths = string.Join(",", Children.OfType<FrameworkElement>().Select(c => $"{c.ActualWidth:0}"));
-            var values = string.Join(" ", cells.Select(c =>
-                $"{c.Label}='{c.Value.Text}' value={c.Value.ActualWidth:0.0} box={c.Box.ActualWidth:0.0}"));
-            return $"{widths} names={(namesBeside ? "beside" : "inside")} values=[{values}]";
-        }
-    }
+    // Each cell's width and where the names sit: the part of the bar's stats trace about the cells' LAYOUT
+    // (FloatingBar.TraceStatsGeometry). It is the trace's change key, so it must hold nothing that moves with the
+    // readings. Report #65 in Deskbar-reports found a key that held the values themselves: every sample made a new
+    // line and the trace log reached 873 MB. The values are in CellValues instead.
+    internal string CellWidths =>
+        $"{string.Join(",", Children.OfType<FrameworkElement>().Select(c => $"{c.ActualWidth:0}"))} " +
+        $"names={(namesBeside ? "beside" : "inside")}";
+
+    // Each value's text and natural width against the room its shrink-only box was given, so a value that had to
+    // shrink shows up as box < value. Both widths follow the text (the box is right-aligned and sizes to what it
+    // holds), so all of this changes with nearly every sample: the trace appends it to a line the layout let
+    // through, never puts it in the key that decides whether there is a line.
+    internal string CellValues =>
+        string.Join(" ", cells.Select(c =>
+            $"{c.Label}='{c.Value.Text}' value={c.Value.ActualWidth:0.0} box={c.Box.ActualWidth:0.0}"));
 
     void Record(StatCell cell, double value)
     {

@@ -144,17 +144,23 @@ public partial class FloatingBar
 
     // The line's widths, written to the trace only when they change (like FloatingBar.DumpRowGeometry), so it can
     // say what width the cells were actually given on the seam and off it.
+    //
+    // ONLY THE LAYOUT IS THE CHANGE KEY. The readings (CPU, MEM, DISK, GPU) and the value widths that follow them
+    // change on nearly every sample, and while they were in the key the line was written every second: report #65
+    // in Deskbar-reports found the trace log at 873 MB. So the key is the widths, the columns and where the names
+    // sit, and the values are appended only to a line the key let through, as a snapshot of that moment.
+    // NowPlayingLine's width stays in the key: it moves with the track title, which is a real and rare change.
     string? lastStatsGeometry;
 
     void TraceStatsGeometry()
     {
         if (!ClickTrace.On || statsButton is null || statsStrip is null) return;
-        var line = $"stats geometry: seam={AcrossSeam} footer={((FrameworkElement)StatsLine.Parent).ActualWidth:0} line={StatsLine.ActualWidth:0} " +
-                   $"button={statsButton.ActualWidth:0} grid={statsStrip.ActualWidth:0} cols={statsStrip.Columns} cells={statsStrip.CellWidths} " +
-                   $"nowplaying={NowPlayingLine.ActualWidth:0} pins={PinLine.ActualWidth:0}";
-        if (line == lastStatsGeometry) return;
-        lastStatsGeometry = line;
-        ClickTrace.Write(line);
+        var geometry = $"stats geometry: seam={AcrossSeam} footer={((FrameworkElement)StatsLine.Parent).ActualWidth:0} line={StatsLine.ActualWidth:0} " +
+                       $"button={statsButton.ActualWidth:0} grid={statsStrip.ActualWidth:0} cols={statsStrip.Columns} cells={statsStrip.CellWidths} " +
+                       $"nowplaying={NowPlayingLine.ActualWidth:0} pins={PinLine.ActualWidth:0}";
+        if (geometry == lastStatsGeometry) return;
+        lastStatsGeometry = geometry;
+        ClickTrace.Write($"{geometry} values=[{statsStrip.CellValues}]");
     }
 
     // BareStretchButton's stretch plus the strip buttons' faint hover, since the line is one big button and
