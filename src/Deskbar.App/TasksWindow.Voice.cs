@@ -77,7 +77,13 @@ public partial class TasksWindow
     // Once, from the constructor, after the add box's other wiring.
     void WireAddVoice()
     {
-        addVoice = new VoiceNote();
+        // Screenshots taken while speaking (VoiceNote's SCREENSHOTS) wait with the box's pasted pictures; so in the two
+        // boxes below.
+        addVoice = new VoiceNote(takePictures: taken =>
+        {
+            addImages.AddRange(taken);
+            RefreshAddPictures();
+        });
         BindVoice(addVoice, AddBox, listening => AddBoxEdge.BorderBrush = listening ? VoiceNotes.Red : AddEdge);
         var mic = MicButton(addVoice);
         Grid.SetColumn(mic, 1);
@@ -92,7 +98,11 @@ public partial class TasksWindow
     // The subtask box's microphone, for a box SubtaskBox just built; `edge` is the box's border.
     Button SubtaskMic(TextBox box, Border edge)
     {
-        subtaskVoice ??= new VoiceNote();
+        subtaskVoice ??= new VoiceNote(takePictures: taken =>
+        {
+            subtaskImages.AddRange(taken);
+            RefreshSubtaskPictures();
+        });
         BindVoice(subtaskVoice, box, listening => edge.BorderBrush = listening ? VoiceNotes.Red : ThreadEdge);
         return MicButton(subtaskVoice);
     }
@@ -102,7 +112,13 @@ public partial class TasksWindow
     // The note of a task's comment box, made on first use and kept across redraws (see the header).
     VoiceNote CommentVoiceFor(Guid id)
     {
-        if (!commentVoices.TryGetValue(id, out var voice)) commentVoices[id] = voice = new VoiceNote();
+        if (!commentVoices.TryGetValue(id, out var voice))
+            commentVoices[id] = voice = new VoiceNote(takePictures: taken =>
+            {
+                if (!pendingImages.TryGetValue(id, out var list)) pendingImages[id] = list = [];
+                list.AddRange(taken);
+                RefreshPending(id);
+            });
         return voice;
     }
 

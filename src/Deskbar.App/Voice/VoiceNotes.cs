@@ -37,6 +37,12 @@ static class VoiceNotes
     /// </summary>
     internal static Func<Microphone?> Microphone { get; set; } = () => null;
 
+    /// <summary>
+    /// Whether a note also keeps pictures of the screens (AppState.VoiceScreenshots, ScreenWatch), read when a note starts.
+    /// Off for the tests and until the App wires it.
+    /// </summary>
+    internal static Func<bool> Screenshots { get; set; } = () => false;
+
     /// <summary>Picks the microphone from the microphone's right-click menu (WorkspaceManager.SetVoiceMicrophone in the App).</summary>
     internal static Func<Microphone?, Result> SetMicrophone { get; set; } = _ => Result.Success();
 

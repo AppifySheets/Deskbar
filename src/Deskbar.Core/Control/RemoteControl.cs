@@ -335,6 +335,8 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
         ("voice-language", [var voiceLanguage]) => VoiceLanguageCommand(voiceLanguage),
         ("voice-keep", []) => VoiceKeepCommand("status"),
         ("voice-keep", [var voiceKeep]) => VoiceKeepCommand(voiceKeep),
+        ("voice-screens", []) => VoiceScreensCommand("status"),
+        ("voice-screens", [var voiceScreens]) => VoiceScreensCommand(voiceScreens),
         ("voice-microphone", []) => VoiceMicrophoneCommand("status"),
         ("voice-microphone", [var voiceMicrophone]) => VoiceMicrophoneCommand(voiceMicrophone),
         ("voice-gemini", []) => VoiceGeminiCommand("status"),

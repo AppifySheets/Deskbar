@@ -2437,6 +2437,13 @@ public sealed partial class WorkspaceManager(
             ? Result.Success()
             : Result.Success().Tap(() => Persist(State with { VoiceGemini = gemini }));
 
+    // Voice notes' "Take screenshots while I speak" (AppState.VoiceScreenshots, Manage and `voice-screens`). A no-op when
+    // unchanged, as above.
+    public Result SetVoiceScreenshots(bool on) =>
+        State.VoiceScreenshots == on
+            ? Result.Success()
+            : Result.Success().Tap(() => Persist(State with { VoiceScreenshots = on }));
+
     // The automatic update check showed an offer of `version`, or started its clock with no offer (version null,
     // which keeps the last offered version). AppState.LastUpdateOffer and LastUpdateOfferVersion, UpdateCadence.
     public void StampUpdateOffer(DateTimeOffset when, string? version) =>
