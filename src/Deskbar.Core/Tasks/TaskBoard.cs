@@ -767,6 +767,10 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     /// <summary>
     /// The session ended: it is marked ended on every task it is live on, and those tasks keep their status (a task
     /// whose sessions all ended stays open). No live session with that id returns this same board.
+    /// A task still flagged <see cref="TaskItem.SortingOut"/> loses the flag here (sort-out session design, step 9): its
+    /// sort-out session ended without handing it off (a hand-off clears the flag and detaches the session first, so its
+    /// later end finds nothing live). The task stays free and open, triage sees it again, and the user can sort it out
+    /// again. Left flagged, triage would skip it for good, waiting on a session that is gone.
     /// </summary>
     public TaskBoard SessionEnded(string sessionId, DateTimeOffset now) =>
         Tasks.Any(t => LiveOn(t, sessionId))
@@ -775,9 +779,49 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
                 {
                     Sessions = t.Sessions.Select(s => s.Id == sessionId && s.IsLive ? s with { Ended = now } : s).ToArray(),
                     UpdatedAt = now,
+                    SortingOut = false,
                 }
                 : t).ToArray())
             : this;
+
+    /// <summary>
+    /// The sort-out session files its task (sort-out session design, step 7; `task hand-off`): the task the session is
+    /// live on, which must be flagged <see cref="TaskItem.SortingOut"/>, goes to <paramref name="workspace"/>, loses the
+    /// flag, and the session's entry is ended and marked moved (<see cref="TaskSession.MovedAt"/>), the same mark a join
+    /// elsewhere leaves (<see cref="WithoutSessionElsewhere"/>): history, no longer a session of the task.
+    /// WHY DETACH IT: the sort-out session is still running when it calls this (it ends after the verb returns). Left live,
+    /// it would be the task's holder (<see cref="Holder"/>), so TaskStart and ClaudeSessions.Start would refuse the repo
+    /// session as "already held", and the repo session would stand down at its own join (TaskService.JoinOrHandOver).
+    /// Refused, with nothing changed, for a session live on no open task, or on one not being sorted out: only a sort-out
+    /// session may hand a task off, so an ordinary session cannot use the verb to move its task and end itself.
+    /// The move goes through <see cref="MoveTo"/>, so it settles open move lines as a user's move does.
+    /// </summary>
+    public Result<TaskBoard> HandOff(string sessionId, Guid workspace, DateTimeOffset now) =>
+        HandingOff(sessionId).Bind(t => MoveTo(t.Id, workspace, now).Map(moved => moved.SortedOut(t.Id, sessionId, now)));
+
+    /// <summary>
+    /// The task <see cref="HandOff"/> would hand off for this session, or its refusal: the open task flagged SortingOut
+    /// that the session is live on. A session live on open tasks but none being sorted out is told so by the first of
+    /// them; one live on none is told it has nothing to hand off.
+    /// </summary>
+    public Result<TaskItem> HandingOff(string sessionId) =>
+        Tasks.TryFirst(t => t.IsOpen && LiveOn(t, sessionId))
+            .ToResult($"Session {sessionId} is not live on any open task, so there is nothing to hand off.")
+            .Map(any => Tasks.TryFirst(t => t.IsOpen && t.SortingOut && LiveOn(t, sessionId)).GetValueOrDefault(any))
+            .Ensure(t => t.SortingOut, t => $"Task {t.Id.ToString()[..8]} is not being sorted out; only its sort-out session hands a task off. Use task move to move a task.");
+
+    // The second half of HandOff, on the board the move made: the flag goes and the sort-out session's live entry is
+    // ended and marked moved.
+    TaskBoard SortedOut(Guid taskId, string sessionId, DateTimeOffset now) =>
+        Replaced(SortedOut(Tasks.First(t => t.Id == taskId), sessionId, now));
+
+    static TaskItem SortedOut(TaskItem task, string sessionId, DateTimeOffset now) =>
+        task with
+        {
+            SortingOut = false,
+            Sessions = task.Sessions.Select(s => s.Id == sessionId && s.IsLive ? s with { Ended = now, MovedAt = now } : s).ToArray(),
+            UpdatedAt = now,
+        };
 
     /// <summary>
     /// A removed worktree's sessions move to <paramref name="toFolder"/> (the repo): every session whose recorded Folder
@@ -803,6 +847,8 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     /// nothing brings it back on its own (the mark's comment says what honours it). The task keeps its status. Only that
     /// task's entry: the same session on another task is that task's business. An unknown task or session is a failure;
     /// one already marked returns this same board.
+    /// A task flagged <see cref="TaskItem.SortingOut"/> loses the flag, as in <see cref="SessionEnded"/>: the user stopped
+    /// its sort-out session, so nothing is sorting it out any more (sort-out session design, step 9).
     /// </summary>
     public Result<TaskBoard> EndedByUser(Guid taskId, string sessionId, DateTimeOffset now) =>
         Lookup(taskId)
@@ -814,6 +860,7 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
                         ? s with { Ended = s.Ended.HasValue ? s.Ended : now, EndedByUserAt = now }
                         : s).ToArray(),
                     UpdatedAt = now,
+                    SortingOut = false,
                 })
                 : this);
 
@@ -903,9 +950,17 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
                 // session has no entry on the task it works for, so the one it left would be its newest and come back live.
                 ? (latest.Contains((t.Id, s.Id)) && s.Ended.HasValue && !s.EndedByUser && !s.Moved ? s with { Ended = Maybe<DateTimeOffset>.None } : s)
                 : (s.IsLive ? s with { Ended = now } : s)).ToArray())).ToArray();
+        // A task flagged SortingOut whose live session this sweep ended loses the flag (sort-out session design, step 9),
+        // as SessionEnded clears it. WHY HERE: the sort-out session runs in the background, and a background session's
+        // own SessionEnd hook is skipped (RemoteControl.Ended), so this sweep, not SessionEnded, is where its end reaches
+        // the board. Without this the task would stay flagged, and skipped by triage, after its sort-out session was gone.
         return reconciled.All(x => x.Sessions.SequenceEqual(x.Old.Sessions))
             ? this
-            : new TaskBoard(reconciled.Select(x => x.Sessions.SequenceEqual(x.Old.Sessions) ? x.Old : x.Old with { Sessions = x.Sessions, UpdatedAt = now }).ToArray());
+            : new TaskBoard(reconciled.Select(x => x.Sessions.SequenceEqual(x.Old.Sessions) ? x.Old : x.Old with
+            {
+                Sessions = x.Sessions, UpdatedAt = now,
+                SortingOut = x.Old.SortingOut && !x.Old.Sessions.Zip(x.Sessions).Any(p => p.First.IsLive && !p.Second.IsLive),
+            }).ToArray());
     }
 
     /// <summary>

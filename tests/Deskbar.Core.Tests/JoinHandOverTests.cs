@@ -270,6 +270,168 @@ public class JoinHandOverTests
         if (!starts) Assert.Contains("already has a running Claude session (s1)", reply.Output);
     }
 
+    // --- the sort-out session hands its task off (sort-out session design, steps 7 and 9) ---------------------------
+
+    const string SortOutFolder = @"C:\Users\me\AppData\Roaming\Deskbar\sort-out";
+
+    // A task added to be sorted out, with its sort-out session "so1" joined from the sort-out folder.
+    (WorkspaceManager Manager, TaskItem Task) SortingOut()
+    {
+        var manager = Started();
+        var task = tasks.AddSortOut("Fix the tray icon").Value;
+        Assert.Equal(ControlReply.Ok, Ran(manager, "task", "join", task.Id.ToString(), "--session", "so1", "--from", SortOutFolder).ExitCode);
+        return (manager, Task(task.Id));
+    }
+
+    // Commands that record each start, with every folder existing unless told otherwise.
+    static TaskSessionCommands Recording(List<(Guid Task, string Folder, Maybe<string> Model)> started, Func<string, bool>? exists = null) =>
+        new(_ => Result.Success(), _ => [], (t, folder, model) => { started.Add((t.Id, folder, model)); return Result.Success(); }, (_, _) => Result.Success())
+        {
+            FolderExists = exists ?? (_ => true),
+            // The sort-out session still runs while it hands off: the hand-off must not leave it holding the task.
+            Running = _ => true,
+        };
+
+    ControlReply HandedOff(WorkspaceManager manager, TaskSessionCommands commands, string session, string workspace, string folder) =>
+        new RemoteControl(manager, tasks: tasks, taskSessions: commands)
+            .Execute(["task", "hand-off", workspace, "--folder", folder, "--session", session, "--from", SortOutFolder]);
+
+    static Guid WorkspaceIdOf(WorkspaceManager manager, string name) => manager.State.Workspaces.Single(w => w.Name == name).Id;
+
+    [Fact]
+    public void Hand_off_moves_the_task_clears_sorting_out_and_detaches_the_session()
+    {
+        var (manager, task) = SortingOut();
+        var started = new List<(Guid Task, string Folder, Maybe<string> Model)>();
+
+        var reply = HandedOff(manager, Recording(started), "so1", "Deskbar", Repo);
+
+        Assert.Equal(ControlReply.Ok, reply.ExitCode);
+        var after = Task(task.Id);
+        Assert.Equal(WorkspaceIdOf(manager, "Deskbar"), after.WorkspaceId.Value);
+        Assert.False(after.SortingOut);
+        var session = after.Sessions.Single(s => s.Id == "so1");
+        Assert.False(session.IsLive);
+        Assert.True(session.Moved);
+        // The repo session starts in the folder given, on the default model (none named).
+        var start = Assert.Single(started);
+        Assert.Equal((task.Id, Repo), (start.Task, start.Folder));
+        Assert.True(start.Model.HasNoValue);
+        Assert.Contains(task.Id.ToString(), reply.Output);
+    }
+
+    [Fact]
+    public void Hand_off_from_a_session_of_an_ordinary_task_is_refused()
+    {
+        var (manager, task) = Held();
+        var before = tasks.Board;
+        var started = new List<(Guid Task, string Folder, Maybe<string> Model)>();
+
+        var reply = HandedOff(manager, Recording(started), "s1", "Deskbar", Repo);
+
+        Assert.Equal(ControlReply.Failed, reply.ExitCode);
+        Assert.Same(before, tasks.Board);
+        Assert.Empty(started);
+        Assert.True(Task(task.Id).Sessions.Single(s => s.Id == "s1").IsLive);
+    }
+
+    [Fact]
+    public void Hand_off_to_an_unknown_workspace_changes_nothing()
+    {
+        var (manager, _) = SortingOut();
+        var before = tasks.Board;
+        var started = new List<(Guid Task, string Folder, Maybe<string> Model)>();
+
+        var reply = HandedOff(manager, Recording(started), "so1", "Nowhere", Repo);
+
+        Assert.Equal(ControlReply.Failed, reply.ExitCode);
+        Assert.Same(before, tasks.Board);
+        Assert.Empty(started);
+    }
+
+    [Fact]
+    public void Hand_off_to_a_missing_folder_changes_nothing()
+    {
+        var (manager, _) = SortingOut();
+        var before = tasks.Board;
+        var started = new List<(Guid Task, string Folder, Maybe<string> Model)>();
+
+        var reply = HandedOff(manager, Recording(started, exists: _ => false), "so1", "Deskbar", @"C:\repos\Gone");
+
+        Assert.Equal(ControlReply.Failed, reply.ExitCode);
+        Assert.Contains("does not exist", reply.Output);
+        Assert.Same(before, tasks.Board);
+        Assert.Empty(started);
+    }
+
+    // The sort-out session is still running when it hands off; TaskStart's "a running session holds this task" check
+    // (HeldBySessionRefusal) must not see it as the holder, or the repo session would never start.
+    [Fact]
+    public void After_a_hand_off_a_start_is_not_refused_as_held()
+    {
+        var (manager, task) = SortingOut();
+        var started = new List<(Guid Task, string Folder, Maybe<string> Model)>();
+        var commands = Recording(started);
+        Assert.Equal(ControlReply.Ok, HandedOff(manager, commands, "so1", "Deskbar", Repo).ExitCode);
+
+        var reply = new RemoteControl(manager, tasks: tasks, taskSessions: commands)
+            .Execute(["task", "start", task.Id.ToString()[..8], "--folder", Repo]);
+
+        Assert.Equal(ControlReply.Ok, reply.ExitCode);
+        Assert.DoesNotContain("already has a running Claude session", reply.Output);
+        Assert.Equal(2, started.Count);
+    }
+
+    [Fact]
+    public void A_sort_out_session_ending_clears_the_flag()
+    {
+        var (_, task) = SortingOut();
+
+        tasks.SessionEnded("so1");
+
+        var after = Task(task.Id);
+        Assert.False(after.SortingOut);
+        Assert.True(after.WorkspaceId.HasNoValue);
+        Assert.True(after.IsOpen);
+    }
+
+    // A background sort-out session (started with `claude --bg`) never reaches SessionEnded: its SessionEnd hook is skipped
+    // and the poll ends it once `claude agents` stops listing it (TaskBoard.Reconcile). That end clears the flag too.
+    [Fact]
+    public void A_background_sort_out_session_gone_from_the_list_clears_the_flag()
+    {
+        var (_, task) = SortingOut();
+
+        tasks.Reconcile(Array.Empty<ClaudeAgent>());
+
+        var after = Task(task.Id);
+        Assert.False(after.Sessions.Single(s => s.Id == "so1").IsLive);
+        Assert.False(after.SortingOut);
+    }
+
+    [Fact]
+    public void A_sort_out_session_still_listed_keeps_the_flag()
+    {
+        var (_, task) = SortingOut();
+
+        tasks.Reconcile([new ClaudeAgent("so1", Maybe<string>.None, SortOutFolder, Background: true, Busy: true, Name: "")]);
+
+        Assert.True(Task(task.Id).SortingOut);
+    }
+
+    [Fact]
+    public void A_sort_out_session_ended_by_the_user_clears_the_flag()
+    {
+        var (_, task) = SortingOut();
+
+        Assert.True(tasks.EndedByUser(task.Id, "so1").IsSuccess);
+
+        var after = Task(task.Id);
+        Assert.False(after.SortingOut);
+        Assert.True(after.WorkspaceId.HasNoValue);
+        Assert.True(after.IsOpen);
+    }
+
     [Fact]
     public void Words_given_before_the_session_made_its_own_task_stay_with_that_task()
     {

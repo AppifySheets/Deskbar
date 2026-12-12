@@ -734,6 +734,17 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     public Result MoveTo(Guid id, Maybe<Guid> workspace) => Apply(Board.MoveTo(id, workspace, now()));
 
     /// <summary>
+    /// The sort-out session hands its task off (`task hand-off`, TaskBoard.HandOff): moved to <paramref name="workspace"/>,
+    /// the SortingOut flag cleared and the session detached, in one save. The task as it is now, or the board's refusal
+    /// with nothing saved. Starting the repo session is the caller's next step (RemoteControl's hand-off arm).
+    /// </summary>
+    public Result<TaskItem> HandOff(string sessionId, Guid workspace) =>
+        // The task is named before the change (TaskBoard.HandingOff, the one HandOff acts on): once handed off, the session
+        // is no longer live on it, so the session could not find it afterwards.
+        Board.HandingOff(sessionId)
+            .Bind(task => Board.HandOff(sessionId, workspace, now()).Tap(Commit).Map(board => board.Tasks.First(t => t.Id == task.Id)));
+
+    /// <summary>
     /// The misfiled-task sweep (Deskbar tasks bfa53bb3 and 19b09bce): makes every move MisfiledTasks finds, each with a
     /// Deskbar line in the task's own chat saying from where and why, and "Move back to …" and "Keep it here" under it.
     /// Written straight onto the board, not through <see cref="Comment"/>, so no session is told of it: the task's work
