@@ -13,14 +13,13 @@ public class CommandRunTests
     static readonly RunTools NoBash = new("powershell.exe", Maybe<string>.None);
 
     [Theory]
-    [InlineData("```", CommandShell.GitBash)]
     [InlineData("```bash", CommandShell.GitBash)]
     [InlineData("```sh", CommandShell.GitBash)]
     [InlineData("```pwsh", CommandShell.PowerShell)]
     [InlineData("```PowerShell", CommandShell.PowerShell)]
     [InlineData("```cmd", CommandShell.Cmd)]
     [InlineData("  ```bat", CommandShell.Cmd)]
-    public void A_fence_in_a_shell_s_language_or_none_is_a_command(string opening, CommandShell shell)
+    public void A_fence_in_a_shell_s_language_is_a_command(string opening, CommandShell shell)
     {
         var run = CommandRun.OfFence(opening, ["gh run list", "  --limit 3"]);
         Assert.Equal(new CommandToRun("gh run list\n  --limit 3", shell), run.Value);
@@ -33,39 +32,26 @@ public class CommandRunTests
     public void A_fence_in_any_other_language_is_not(string opening) =>
         Assert.True(CommandRun.OfFence(opening, ["{ \"a\": 1 }"]).HasNoValue);
 
-    // Deskbar task 27797551: a bare fence holding a message to paste elsewhere got a Run button. Its first word tells.
-    [Theory]
-    [InlineData("Thank you, that helps. A few follow-ups:")]
-    [InlineData("Thanks,")]
-    [InlineData("Hi team")]
-    [InlineData("1. Please confirm the address")]
-    [InlineData("2) Second point")]
-    [InlineData("1.\tPlease confirm")]
-    [InlineData("გამარჯობა, რამდენიმე კითხვა")]
-    [InlineData("I confirm the address")]
-    [InlineData("A few follow-ups:")]
-    [InlineData("Here's the reply")]
-    [InlineData("Don’t forget")]
-    [InlineData("OK, done")]
-    [InlineData("Hello... again")]
-    [InlineData("- Please confirm")]
-    [InlineData("**Update** below")]
-    public void A_bare_fence_that_opens_as_prose_is_not_a_command(string first) =>
-        Assert.True(CommandRun.OfFence("```", ["", first, "", "git status"]).HasNoValue);
-
+    // Deskbar-reports #57 and #73: a fence with no language word never gets the Run button, whatever it holds. A
+    // command (the first rows) included: only a shell word the session wrote makes a block runnable. The rest are the
+    // blocks that ran: a drafted message (#57), a layout sketch in Georgian (#73), and the openings the earlier
+    // first-word guess (commit 62f1cdac) let through or caught.
     [Theory]
     [InlineData("git status")]
     [InlineData("Get-ChildItem -Recurse")]
-    [InlineData("# Build first")]
-    [InlineData("C:\\tools\\x.exe --help")]
-    [InlineData("$env:X = 1")]
     [InlineData("./build.sh")]
-    [InlineData("MSBuild Deskbar.sln")]
-    [InlineData("FOO=1 npm test")]
-    [InlineData("~/bin/x")]
-    [InlineData("\"C:\\Program Files\\x.exe\" /q")]
-    public void A_bare_fence_that_opens_as_a_command_still_is(string first) =>
-        Assert.True(CommandRun.OfFence("```", [first]).HasValue);
+    [InlineData("rm -rf build")]
+    [InlineData("Thank you, that helps. A few follow-ups:")]
+    [InlineData("1. Please confirm the address")]
+    [InlineData("გამარჯობა, რამდენიმე კითხვა")]
+    [InlineData("+---------+----------+")]
+    [InlineData("header  | ლოგო | მენიუ")]
+    [InlineData("[ Search ]   [ Filters ]")]
+    public void A_fence_with_no_language_is_never_a_command(string first)
+    {
+        Assert.True(CommandRun.OfFence("```", [first]).HasNoValue);
+        Assert.True(CommandRun.OfFence("  ``` ", ["", first, "", "git status"]).HasNoValue);
+    }
 
     [Fact]
     public void A_shell_word_keeps_the_button_whatever_the_first_word() =>

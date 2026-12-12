@@ -75,12 +75,15 @@ public static class CommandRun
     /// <summary>The most characters a reply carries, for output of a few very long lines.</summary>
     public const int MostCharacters = 30_000;
 
-    // A fence's language word names the shell (choice 2, A). No word at all is a command too, read as bash, the shell a
-    // session's commands are written for, unless its first word reads as prose (OpensAsProse). Any other word (json,
-    // csharp, xml, text...) is not a command: no button.
+    // A fence's language word names the shell (choice 2, A). Any other word (json, csharp, xml, text...) is not a command:
+    // no button. Nor is a fence with NO word (Deskbar-reports #57 and #73). It used to be read as bash, the shell a
+    // session's commands are written for, with a guess at prose by its first word (commit 62f1cdac) to keep letters and
+    // drafts out. The guess kept missing: a drafted support message ran as bash ("Thank: command not found"), and a text
+    // sketch of a page layout ran and failed on its Georgian. A bare fence is how a session hands over anything to read or
+    // paste, so the button is now only where the session named a shell. Sessions are told to write the word for a command
+    // they mean the user to run (ClaudeSkill, SessionBriefing), and a bare block still copies on a click.
     static readonly IReadOnlyDictionary<string, CommandShell> FenceShells = new Dictionary<string, CommandShell>(StringComparer.OrdinalIgnoreCase)
     {
-        [""] = CommandShell.GitBash,
         ["bash"] = CommandShell.GitBash,
         ["sh"] = CommandShell.GitBash,
         ["shell"] = CommandShell.GitBash,
@@ -97,40 +100,16 @@ public static class CommandRun
 
     /// <summary>
     /// The command a fenced block holds, from its opening line (```bash) and its lines: None when the language word is
-    /// not a shell's (```json), or when the block holds nothing but blank lines.
+    /// not a shell's (```json) or missing (```), or when the block holds nothing but blank lines.
     /// </summary>
     public static Maybe<CommandToRun> OfFence(string openingLine, IReadOnlyList<string> lines)
     {
         var word = openingLine.Trim().TrimStart('`').Trim().Split(' ', 2)[0];
         var command = string.Join("\n", lines).Trim('\n');
-        return FenceShells.TryGetValue(word, out var shell) && command.Trim().Length > 0 && !(word.Length == 0 && OpensAsProse(lines))
+        return FenceShells.TryGetValue(word, out var shell) && command.Trim().Length > 0
             ? new CommandToRun(command, shell)
             : Maybe<CommandToRun>.None;
     }
-
-    // A fence with no language word is ALSO how a session hands over text to paste somewhere else: a message to send, an
-    // email, a reply for another chat (Deskbar task 27797551, Petre's screenshot: a "Thank you, that helps. A few
-    // follow-ups: 1. Please confirm ..." block with a Run button on its last line, which would have run the letter as
-    // bash). Such a block is told apart by its first word, the one a shell would take for the program to start:
-    //   - a list number ("1.", "2)"), a bullet ("-", "*", "•") or bold markdown ("**Update**");
-    //   - a word that starts with a letter outside ASCII: Georgian, which has no capitals (Mkhedruli letters are all
-    //     lowercase to Unicode), Cyrillic, CJK and the rest. A program's name in a command is ASCII;
-    //   - a capitalised word ("Thank", "Hi", "I", "A") or an all-capitals one ("OK", "FYI"), perhaps with a contraction
-    //     ("Here's", "I'm", "Don’t") and any punctuation after it ("Thanks,", "Hello...", "PS:").
-    // A command almost never opens so: programs are lowercase (git, dotnet, cd), PowerShell's cmdlets carry a hyphen
-    // between two capitals (Get-ChildItem), mixed-case names keep the button (MSBuild), and paths, variables and comments
-    // start with a slash, dot, letter-colon, $ or #. What it costs: a program typed with one capital (Rscript, Notepad)
-    // loses the button; sessions rarely write one so. The other way of telling, reading the whole block for sentences, was
-    // weighed and left: a command's echo or commit message reads as a sentence too. A miss costs little either way: the
-    // block still copies on a click; only the button is left out.
-    static readonly Regex ProseOpening = new(
-        @"^(?:\d+[.)]|[-*•]|\*\*\S*|[\p{L}-[\x00-\x7F]]\S*|\p{Lu}(?:\p{Ll}*|\p{Lu}+)(?:['’]\p{L}+)?\p{P}*)$",
-        RegexOptions.Compiled);
-
-    // The first word of the first line that is not blank, split on any white space (a tab after "1." included).
-    static bool OpensAsProse(IEnumerable<string> lines) =>
-        lines.Select(line => line.Trim()).FirstOrDefault(line => line.Length > 0) is { } first
-        && ProseOpening.IsMatch(first.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries)[0]);
 
     /// <summary>
     /// The command of a line written for Claude Code's prompt, "! cd x &amp;&amp; dotnet test": what follows the "! ",
@@ -311,8 +290,8 @@ public static class CommandRun
         // A fence longer than any run of backticks in the output, so no line of it can close the block.
         var longest = Regex.Matches(body, "`+").Select(m => m.Length).DefaultIfEmpty(0).Max();
         var fence = new string('`', Math.Max(3, longest + 1));
-        // "text", not no word: a block with no language word is a command (OfFence), and the reply, shown on the task,
-        // would get a Run button of its own that ran the output as bash (code review).
+        // "text", so the block can never be read as a command: once a block with no word was one (OfFence), and the
+        // reply, shown on the task, got a Run button of its own that ran the output as bash (code review).
         return $"{fence}text\n{body}\n{fence}";
     }
 
