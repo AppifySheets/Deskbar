@@ -63,6 +63,8 @@ public sealed class TaskIssueWriterTests
         public Result EditAnswer { get; set; } = Result.Success();
         public Result StateAnswer { get; set; } = Result.Success();
         public List<FoundIssue> Issues { get; } = [];
+        // Every edit's issue and body, to read what the follow-up edit wrote.
+        public List<(IssueLink Link, string Body)> Edits { get; } = [];
 
         public IReadOnlyList<string> Of(string verb) => Calls.Where(c => c.StartsWith(verb + " ", StringComparison.Ordinal) || c == verb).ToArray();
 
@@ -95,6 +97,7 @@ public sealed class TaskIssueWriterTests
             Edit: (link, title, body) =>
             {
                 Calls.Add($"edit {link.Key} {title}");
+                Edits.Add((link, body));
                 return Task.FromResult(EditAnswer);
             },
             SetState: (link, closed, completed) =>
@@ -233,8 +236,28 @@ public sealed class TaskIssueWriterTests
         Assert.True(task.BriefingSync.HasValue);
         Assert.Equal("Task 1", task.BriefingSync.Value.Title);
         Assert.False(task.BriefingSync.Value.Finished);
-        Assert.Empty(rig.GitHub.Of("edit"));
+        // The one edit is the button's, right after the create (A_new_issue_gets_its_button_in_the_edit_right_after_creation).
+        Assert.Equal(["edit octo-me/shop#1 Task 1"], rig.GitHub.Of("edit"));
         Assert.Empty(rig.Lines(ids[0]));
+    }
+
+    // THE BUTTON (task issue button): a new issue has no address when it is created, so the edit right after creation
+    // writes the body with its own button; once that edit has landed its hash is the stored one and nothing repeats.
+    [Fact]
+    public void A_new_issue_gets_its_button_in_the_edit_right_after_creation()
+    {
+        var (board, ids) = Board(Shop);
+        using var rig = new Rig(board);
+
+        rig.First();
+        rig.Next(3);
+        rig.Clock.AdvanceBy(TimeSpan.FromMinutes(30).Ticks);
+
+        var self = new IssueLink("octo-me", "shop", 1);
+        var edit = Assert.Single(rig.GitHub.Edits);
+        Assert.Equal(self, edit.Link);
+        Assert.Contains(TaskLink.StartButton(self), edit.Body);
+        Assert.Equal(TaskIssueBody.Hash("Task 1\n" + edit.Body.Replace("\r\n", "\n")), rig.Task(ids[0]).BriefingSync.Value.Hash);
     }
 
     [Fact]
@@ -330,16 +353,19 @@ public sealed class TaskIssueWriterTests
         rig.First();
         Assert.True(rig.Tasks.Describe(ids[0], "The shop's front page loads slowly.").IsSuccess);
 
+        // The first edit is the button's, made right after the create; the clock for the next body edit starts there.
+        Assert.Equal(["edit octo-me/shop#1 Task 1"], rig.GitHub.Of("edit"));
+
         rig.Next(9);
-        Assert.Empty(rig.GitHub.Of("edit"));
+        Assert.Single(rig.GitHub.Of("edit"));
 
         rig.Next();
-        Assert.Equal(["edit octo-me/shop#1 Task 1"], rig.GitHub.Of("edit"));
+        Assert.Equal(["edit octo-me/shop#1 Task 1", "edit octo-me/shop#1 Task 1"], rig.GitHub.Of("edit"));
         // Stamped when the edit landed: the tick at ten minutes, give or take the scheduler's hops.
         Assert.InRange(rig.Task(ids[0]).BriefingSync.Value.At, Made.AddMinutes(10), Made.AddMinutes(10).AddSeconds(1));
 
         rig.Next(12);
-        Assert.Single(rig.GitHub.Of("edit"));
+        Assert.Equal(2, rig.GitHub.Of("edit").Count);
     }
 
     [Fact]
@@ -352,7 +378,8 @@ public sealed class TaskIssueWriterTests
         Assert.True(rig.Tasks.Rename(ids[0], "Speed up the shop").IsSuccess);
         rig.Next();
 
-        Assert.Equal(["edit octo-me/shop#1 Speed up the shop"], rig.GitHub.Of("edit"));
+        // The button's edit came with the create; the rename is the second.
+        Assert.Equal(["edit octo-me/shop#1 Task 1", "edit octo-me/shop#1 Speed up the shop"], rig.GitHub.Of("edit"));
         Assert.Equal("Speed up the shop", rig.Task(ids[0]).BriefingSync.Value.Title);
     }
 
@@ -474,7 +501,8 @@ public sealed class TaskIssueWriterTests
         Assert.True(rig.Tasks.MarkDone(ids[0]).IsSuccess);
         rig.Next(15);
 
-        Assert.Empty(rig.GitHub.Of("edit"));
+        // Only the button's edit, made before the switch went off.
+        Assert.Single(rig.GitHub.Of("edit"));
         Assert.Empty(rig.GitHub.Of("state"));
         // Nothing is ever deleted: the issue stays on the task.
         Assert.Single(rig.Task(ids[0]).Issues, i => i.Side == IssueSide.Briefing);
@@ -490,11 +518,12 @@ public sealed class TaskIssueWriterTests
 
         Assert.True(rig.Tasks.Rename(ids[0], "Speed up the shop").IsSuccess);
         rig.Next(3);
-        Assert.Single(rig.GitHub.Of("edit"));
+        // The first edit is the failed button (traced, no line on the task); the rename is the second and is told once.
+        Assert.Equal(2, rig.GitHub.Of("edit").Count);
 
         Assert.True(rig.Tasks.Rename(ids[0], "Speed up the shop's front page").IsSuccess);
         rig.Next(3);
-        Assert.Equal(2, rig.GitHub.Of("edit").Count);
+        Assert.Equal(3, rig.GitHub.Of("edit").Count);
 
         Assert.Equal(["Could not update the GitHub issue [shop#1](https://github.com/octo-me/shop/issues/1): HTTP 502"], rig.Lines(ids[0]));
         Assert.Equal("Task 1", rig.Task(ids[0]).BriefingSync.Value.Title);
@@ -590,10 +619,11 @@ public sealed class TaskIssueWriterTests
         Assert.Equal([new IssueLink("octo-me", "shop", 1)], task.Issues.Where(i => i.Side == IssueSide.Briefing).Select(i => i.Link));
         Assert.Equal("Task 1", task.BriefingSync.Value.Title);
 
-        // The adopted issue holds what this task renders, so nothing more is written.
+        // The adopted issue holds a body without the button, so the normal hash-changed edit gives it its button, once.
         rig.Next(12);
         Assert.Single(rig.GitHub.Of("create"));
-        Assert.Empty(rig.GitHub.Of("edit"));
+        var edit = Assert.Single(rig.GitHub.Edits);
+        Assert.Contains(TaskLink.StartButton(edit.Link), edit.Body);
     }
 
     // FINAL REVIEW F4: the same, across a restart, with the issue's body as GitHub would hold it after the task changed.
@@ -738,7 +768,8 @@ public sealed class TaskIssueWriterTests
         Assert.Equal(256, title.Length);
         Assert.DoesNotContain("second", title);
         Assert.Equal(title, rig.Task(ids[0]).BriefingSync.Value.Title);
-        Assert.Empty(rig.GitHub.Of("edit"));
+        // Only the button's edit: the cut title is not read as a rename.
+        Assert.Single(rig.GitHub.Of("edit"));
     }
 
     // FINAL REVIEW F8: states, renames, the opening, then body edits. With the budget nearly spent by edits that are due,
@@ -758,6 +789,7 @@ public sealed class TaskIssueWriterTests
         rig.First();
 
         Assert.Equal(["create octo-me/shop Task 61"], rig.GitHub.Of("create"));
+        // 58 body edits, the create and the new issue's own button edit are the 60 writes.
         Assert.Equal(59, rig.GitHub.Of("edit").Count);
         Assert.Equal("create octo-me/shop Task 61", rig.GitHub.Calls.First(c => c.StartsWith("create ") || c.StartsWith("edit ")));
     }
@@ -776,11 +808,12 @@ public sealed class TaskIssueWriterTests
 
         Assert.True(rig.Tasks.Describe(ids[0], "Written after it was done.").IsSuccess);
         rig.Next(15);
-        Assert.Empty(rig.GitHub.Of("edit"));
+        // Only the button's edit, from before it was done.
+        Assert.Single(rig.GitHub.Of("edit"));
 
         Assert.True(rig.Tasks.Rename(ids[0], "Speed up the shop").IsSuccess);
         rig.Next();
-        Assert.Equal(["edit octo-me/shop#1 Speed up the shop"], rig.GitHub.Of("edit"));
+        Assert.Equal(["edit octo-me/shop#1 Task 1", "edit octo-me/shop#1 Speed up the shop"], rig.GitHub.Of("edit"));
     }
 
     // Final review, minors: a companion's grants are writes too, charged against the hour's budget.

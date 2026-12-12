@@ -20,6 +20,7 @@ namespace Deskbar.App;
 public partial class App
 {
     Core.Tasks.TaskIssueWriter? taskIssueWriter;
+    Core.Tasks.PullRequestButtons? pullRequestButtons;
 
     // Called once at start-up, right after the Claude inbox is built, on the UI thread. Disposed with the issue watch.
     void StartTaskIssues(WorkspaceManager workspaces, TaskService taskService, System.Reactive.Concurrency.IScheduler uiScheduler) =>
@@ -84,5 +85,44 @@ public partial class App
             ClickTrace.Write($"task new-from {thread.Label}: {e}");
             await Dispatcher.InvokeAsync(() => MessageBox.Show($"Could not open a task for {thread.Label}: {e.Message}", "Deskbar", MessageBoxButton.OK, MessageBoxImage.Warning));
         }
+    }
+
+    // THE BUTTON ATOP A RECORDED PULL REQUEST (spec "The button"; PullRequestButtons in Core). Built beside the writer.
+    // gh's reads and its edit run on the thread pool (the `background` scheduler), the login is the one the thread button
+    // learnt (ghLogin, so only pull requests this login opened are touched, never a colleague's), and nothing is
+    // marshalled to the board. ghLogin may still be unknown early on; the button then leaves the pull request alone and
+    // traces it, and it is learnt first here to make that rare.
+    void StartPullRequestButtons(System.Reactive.Concurrency.IScheduler uiScheduler) =>
+        pullRequestButtons = new Core.Tasks.PullRequestButtons(
+            GitHubCli.ReadBody, GitHubCli.EditBody,
+            () => ghLogin is { Length: > 0 } login ? login : Maybe<string>.None,
+            uiScheduler, System.Reactive.Concurrency.TaskPoolScheduler.Default,
+            ClickTrace.On ? ClickTrace.Write : null);
+
+    // Called by the control pipe for each pull request newly put on a task (RemoteControl's pullRequestRecorded). Learns the
+    // login first when it is not known yet (a gh call, off the UI thread inside the button), and links the task's own
+    // Briefing issue beside the button only when it lives in the pull request's own repository: an issue in a private
+    // companion would show the companion's name in a public pull request (spec "The button").
+    void PullRequestRecorded(Core.Tasks.IssueLink pullRequest, Guid taskId)
+    {
+        if (pullRequestButtons is not { } buttons) return;
+        var issue = tasks?.Board.Tasks.FirstOrDefault(t => t.Id == taskId)?.Issues
+            .Where(i => i.Side == Core.Tasks.IssueSide.Briefing && i.Link.Key.Split('#')[0] == pullRequest.Key.Split('#')[0])
+            .Select(i => Maybe.From(i.Link))
+            .FirstOrDefault(Maybe<Core.Tasks.IssueLink>.None) ?? Maybe<Core.Tasks.IssueLink>.None;
+        _ = LearnLoginThen(() => buttons.Recorded(pullRequest, issue));
+    }
+
+    async Task LearnLoginThen(Action then)
+    {
+        try
+        {
+            if (ghLogin is null) (await GitHubCli.Login()).Tap(login => ghLogin = login.ToLowerInvariant());
+        }
+        catch (Exception e)
+        {
+            ClickTrace.Write($"pull request button: could not learn the gh login: {e.Message}");
+        }
+        then();
     }
 }
