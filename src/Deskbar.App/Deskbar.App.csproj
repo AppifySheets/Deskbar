@@ -3,6 +3,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Deskbar.Core\Deskbar.Core.csproj" />
     <ProjectReference Include="..\Deskbar.Windows\Deskbar.Windows.csproj" />
+    <ProjectReference Include="..\Deskbar.Hosting\Deskbar.Hosting.csproj" />
   </ItemGroup>
 
   <!-- The bar's press-routing helpers are internal rather than private so they can be tested
@@ -27,6 +28,10 @@
        warning. Verified SystemIcons.Application (App.xaml.cs) still resolves without it. -->
   <ItemGroup>
     <PackageReference Include="H.NotifyIcon.Wpf" Version="2.4.1" />
+    <!-- Windows' own SQLite for the task store (SqliteTaskStore in Core, which no longer picks one itself so that Core stays
+         free of Windows). winsqlite3.dll is in System32 on every Windows 10 and 11, so nothing native is shipped or
+         extracted. Initialised explicitly at the top of App.OnStartup. -->
+    <PackageReference Include="SQLitePCLRaw.bundle_winsqlite3" Version="2.1.11" />
   </ItemGroup>
 
   <ItemGroup>

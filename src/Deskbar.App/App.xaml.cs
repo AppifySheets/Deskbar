@@ -58,14 +58,14 @@ public partial class App : Application
     }
     // Sessions this PC runs for the paired client (remote sessions step 3, RemoteHosting). Built after claudeSessions,
     // which it reads; the hooks, the pipe and the keeper ask it through lambdas, so it may still be null when they first run.
-    Remote.RemoteHosting? remoteHosting;
+    Deskbar.Hosting.RemoteHosting? remoteHosting;
     // Starts this PC sends to the paired server (remote sessions step 3, HostedStarts); built after claudeSessions, asked
     // through a lambda from ClaudeSessions.Start.
     Remote.HostedStarts? hostedStarts;
     Remote.HostedCallRunner? hostedCalls;
     // A hosted session's permission questions (plan docs/superpowers/plans/2026-12-11-hosted-permission-cards.md): relayed
     // from this PC when it runs sessions for the paired client, and shown here as copies when this PC is the client.
-    Remote.HostedQuestionRelay? hostedQuestionRelay;
+    Deskbar.Hosting.HostedQuestionRelay? hostedQuestionRelay;
     Remote.HostedQuestionMirror? hostedQuestionMirror;
     // Whether this machine's Claude Code runs the permission hook as measured (ClaudeVersion.SupportsPermissionHook), read
     // once `claude --version` answers: with the setting, whether a hosted session's questions register here (RelaysCards).
@@ -1740,6 +1740,11 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
+        // Windows' own SQLite (winsqlite3.dll) for the task store, chosen here and not in Core, which stays free of
+        // Windows for the Linux host (Deskbar.Core.csproj says why). Explicit, so the store does not depend on
+        // Microsoft.Data.Sqlite finding the bundle by reflection; it ran as SqliteTaskStore's static constructor before.
+        SQLitePCL.Batteries_V2.Init();
+
         // Before anything can start a process: whatever Deskbar starts (a pin, Task Manager, an update) gets
         // the environment of a normal desktop start, not one leaked into Deskbar by whatever started IT.
         LaunchEnvironment.Clean();
@@ -2829,13 +2834,16 @@ public partial class App : Application
 
         // THIS PC RUNS SESSIONS FOR THE PAIRED CLIENT when the client asks (remote sessions step 3, RemoteHosting): it
         // takes the link's StartHosted, and after each poll of claudeSessions sends the client its records.
-        remoteHosting = new Remote.RemoteHosting(manager, remoteLink!, new Deskbar.Windows.Claude.ClaudeCli(),
+        // The server role lives in Deskbar.Hosting, shared with the Linux host (design 2026-12-12-linux-session-host): it reads
+        // this app's settings through WorkspaceHostSettings and compares folders by Windows' rules (HostPaths.Windows).
+        remoteHosting = new Deskbar.Hosting.RemoteHosting(new Remote.WorkspaceHostSettings(manager),
+            Deskbar.Core.Control.HostPaths.Windows(Deskbar.Windows.Control.LongPath.Of), remoteLink!, new Deskbar.Windows.Claude.ClaudeCli(),
             new Deskbar.Windows.Claude.GitCli(), Path.Combine(AppPaths.NewStateDir, "remote"), claudeSessions.Live,
             claudeSessions.BusyHold, ClickTrace.Write,
             // Its rows say whether its permission card is in effect, so the client knows a hosted dialog's card will come.
             relaysCards: () => manager.State.ClaudePermissionsInEffect && permissionHookSupported);
         // And relays a hosted session's permission questions to the client's task page, applying the clicks that come back.
-        hostedQuestionRelay = new Remote.HostedQuestionRelay(PermissionDesk, remoteLink!, remoteHosting.TaskOfSession,
+        hostedQuestionRelay = new Deskbar.Hosting.HostedQuestionRelay(PermissionDesk, remoteLink!, remoteHosting.TaskOfSession,
             manager.StateChanged.StartWith(System.Reactive.Unit.Default).Select(_ => manager.State.ClaudePermissionsInEffect),
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
             ClickTrace.Write);
@@ -3076,7 +3084,7 @@ public partial class App : Application
                 GoPastReserve = GoPastReserve,
                 PickFolder = PickClaudeFolder,
                 // A workspace's chosen folder is trusted in Claude Code's own file (task 50b61120).
-                TrustFolder = folder => ClaudeTrustFile.Accept(ClaudeTrustFile.DefaultPath, folder),
+                TrustFolder = folder => Deskbar.Hosting.ClaudeTrustFile.Accept(Deskbar.Hosting.ClaudeTrustFile.DefaultPath, folder),
                 // The folder the workspace was given in the New workspace dialog (task 6edcc65a), read at each start so
                 // a folder set a moment ago counts; the one in front for a free task, as for the editors above.
                 WorkspaceFolder = workspace => workspace.Or(manager.CurrentWorkspaceId)

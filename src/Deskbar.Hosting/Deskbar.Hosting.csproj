@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- THE SERVER ROLE, FOR EVERY HOST (docs/superpowers/specs/2026-12-12-linux-session-host-design.md, decision 1 and
+       order of work step 2). What a PC or a VPS does when it runs Claude sessions for the paired client: RemoteHosting
+       (clone, worktree, trust, the background start of claude, rows, proxying hooks), HostedQuestionRelay and the trust file. Plain
+       net10.0 and free of Windows on purpose: the WPF app uses it today, and the Linux host program (step 5) will use the
+       same code, so a change to the server role is made once. Settings reach it through IHostSettings, never the whole
+       WorkspaceManager, and paths through HostPaths (Core). CI builds and tests it on Linux too (ci.yml, the linux job), so
+       a Windows-only call that slips in here fails a pull request instead of a VPS. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Deskbar.Core\Deskbar.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CSharpFunctionalExtensions" Version="3.7.0" />
+    <PackageReference Include="System.Reactive" Version="7.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Deskbar.Hosting.Tests" />
+  </ItemGroup>
+
+</Project>

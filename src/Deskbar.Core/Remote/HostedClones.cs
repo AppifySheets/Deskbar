@@ -1,4 +1,5 @@
 using CSharpFunctionalExtensions;
+using Deskbar.Core.Control;
 using Deskbar.Core.Tasks;
 
 namespace Deskbar.Core.Remote;
@@ -24,8 +25,9 @@ public static class HostedClones
 
     // The rule, in order: the same relative path under the root when the clone there is this repo; else any clone under
     // the root of this repo; else clone into the relative path when nothing is there; else, and for a folder outside the
-    // client's root, <root>\<owner>\<repo>.
-    public static Result<Plan> Resolve(string root, HostedFolder folder, IReadOnlyCollection<Clone> clones, Func<string, bool> taken)
+    // client's root, <root>\<owner>\<repo>. `paths` is the SERVER's rule for comparing its own folders (HostPaths): ignoring
+    // case on Windows, ordinal on Linux, where two clones whose paths differ only in case are two clones.
+    public static Result<Plan> Resolve(string root, HostedFolder folder, IReadOnlyCollection<Clone> clones, Func<string, bool> taken, HostPaths paths)
     {
         var repo = GitOrigin.RepoOfUrl(folder.Origin);
         if (repo.HasNoValue) return Result.Failure<Plan>($"Only GitHub repos can run on the server for now, and {folder.Origin} is not one.");
@@ -37,13 +39,14 @@ public static class HostedClones
         if (relative.IsFailure) return Result.Failure<Plan>(relative.Error);
 
         var ownerAndName = repo.Value.Split('/');
+        // A repo NAME is GitHub's, which ignores case on every OS; only the folders follow the server's rule.
         var sameRepo = clones.Where(c => string.Equals(c.Repo, repo.Value, StringComparison.OrdinalIgnoreCase)).ToList();
         var atRelative = relative.Value.Map(r => Path.GetFullPath(Path.Combine(root, r)));
         var byOwner = Path.GetFullPath(Path.Combine(root, ownerAndName[0], ownerAndName[1]));
 
         Result<(string Folder, bool CloneFirst)> chosen =
-            atRelative.TryGetValue(out var here) && sameRepo.FirstOrDefault(c => SamePath(c.Folder, here)) is { } exact ? (exact.Folder, false)
-            : sameRepo.OrderBy(c => c.Folder, StringComparer.OrdinalIgnoreCase).FirstOrDefault() is { } any ? (any.Folder, false)
+            atRelative.TryGetValue(out var here) && sameRepo.FirstOrDefault(c => paths.SameFull(c.Folder, here)) is { } exact ? (exact.Folder, false)
+            : sameRepo.OrderBy(c => c.Folder, paths.Comparer).FirstOrDefault() is { } any ? (any.Folder, false)
             : atRelative.TryGetValue(out var fresh) && !taken(fresh) ? (fresh, true)
             : !taken(byOwner) ? (byOwner, true)
             : Result.Failure<(string, bool)>($"{byOwner} is taken by something that is not a clone of {repo.Value}.");
@@ -60,13 +63,17 @@ public static class HostedClones
         Path.Combine(clone, ".claude", "worktrees", "remote-" + branch.Replace('/', '+'));
 
     // A path under the root: relative, no drive, no "..", no "." segment, no character Windows refuses in a file name.
+    // Split on both separators and checked against WINDOWS' rules on every OS: the relative path comes from the client, a
+    // Windows PC, so a Linux server holds it to the same rules (Path.GetInvalidFileNameChars on Linux names only NUL and /,
+    // and Path.IsPathRooted there does not see C:\ or \\server as rooted; the ':' and leading-separator checks catch those).
     public static Result<string> SafeRelative(string relative)
     {
         var parts = relative.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
         return parts.Length == 0
                || Path.IsPathRooted(relative)
+               || relative.StartsWith('\\') || relative.StartsWith('/')
                || relative.Contains(':')
-               || parts.Any(p => p is "." or ".." || p.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || p.EndsWith('.') || p.EndsWith(' '))
+               || parts.Any(p => p is "." or ".." || p.IndexOfAny(WindowsInvalidNameChars) >= 0 || p.EndsWith('.') || p.EndsWith(' '))
             ? Result.Failure<string>($"The folder {relative} is not a plain path under the root.")
             : Path.Combine(parts);
     }
@@ -81,6 +88,7 @@ public static class HostedClones
             ? branch
             : Result.Failure<string>($"The branch name {branch} is not one the server will use.");
 
-    static bool SamePath(string a, string b) =>
-        string.Equals(Path.GetFullPath(a).TrimEnd('\\', '/'), Path.GetFullPath(b).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
+    // What Path.GetInvalidFileNameChars answers on Windows (the separators aside, which SafeRelative splits on): the
+    // control characters, NUL included, and " < > | : * ?. Fixed here so the answer does not depend on the server's OS.
+    static readonly char[] WindowsInvalidNameChars = [.. Enumerable.Range(0, 32).Select(c => (char)c), '"', '<', '>', '|', ':', '*', '?'];
 }

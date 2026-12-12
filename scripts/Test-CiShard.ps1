@@ -17,7 +17,7 @@
 
   NO TEST CAN FALL THROUGH THE SPLIT. Shards 1 and up run the classes dealt to them, by name. Shard 0 runs
   everything NOT dealt to another shard, so a test whose class cannot be read off its listed name, or a
-  class added between the listing and the run, still runs there. Shard 0 also runs Deskbar.Core.Tests
+  class added between the listing and the run, still runs there. Shard 0 also runs Deskbar.Core.Tests and Deskbar.Hosting.Tests
   (about 10 s), and with one shard it runs the whole suite.
 
   Category=Integration is excluded in every shard: those tests create, switch and delete real virtual
@@ -40,6 +40,8 @@ if ($Of -lt 1 -or $Shard -lt 0 -or $Shard -ge $Of) { throw "Shard $Shard of $Of 
 
 $base = 'Category!=Integration'
 $core = 'tests/Deskbar.Core.Tests/Deskbar.Core.Tests.csproj'
+# The server role's tests (Deskbar.Hosting, shared with the Linux host). Small, so shard 0 runs them whole, beside Core's.
+$hosting = 'tests/Deskbar.Hosting.Tests/Deskbar.Hosting.Tests.csproj'
 $win = 'tests/Deskbar.Windows.Tests/Deskbar.Windows.Tests.csproj'
 
 # Runs `dotnet test` on one project with one filter, and stops the script if a test failed.
@@ -74,6 +76,7 @@ $classes | ForEach-Object {
 # The trailing dot keeps a class from matching another whose name starts with it (Foo against FooBar).
 if ($Shard -eq 0) {
   Invoke-Tests $core $base
+  Invoke-Tests $hosting $base
   # (A PowerShell range counts down when its end is lower, so 1..0 would be 1, 0: hence the guard.)
   $others = if ($Of -gt 1) { 1..($Of - 1) | ForEach-Object { $shards[$_].Classes } | ForEach-Object { "FullyQualifiedName!~$_." } }
   Invoke-Tests $win ((@($base) + $others) -join '&')

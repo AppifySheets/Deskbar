@@ -12,10 +12,8 @@ using Deskbar.Core.Domain;
 using Deskbar.Core.Persistence;
 using Deskbar.Core.Remote;
 using Deskbar.Core.Tasks;
-using Deskbar.Windows.Claude;
-using Deskbar.Windows.Control;
 
-namespace Deskbar.App.Remote;
+namespace Deskbar.Hosting;
 
 // THE SERVER RUNS SESSIONS FOR THE PAIRED CLIENT (remote sessions step 3, plan
 // docs/superpowers/plans/2026-12-10-remote-sessions-step3.md, PR B; design docs/superpowers/specs/2026-12-07-remote-sessions-design.md).
@@ -48,7 +46,8 @@ public sealed class RemoteHosting : IDisposable
     // How deep under the work root clones are looked for: <root>\<owner>\<repo> is two, a client path may add one.
     const int ScanDepth = 3;
 
-    readonly WorkspaceManager manager;
+    readonly IHostSettings settings;
+    readonly HostPaths paths;
     readonly IRemoteLink link;
     readonly IClaudeCli claude;
     readonly IGit git;
@@ -56,6 +55,8 @@ public sealed class RemoteHosting : IDisposable
     readonly Action<string> trace;
     readonly string path;
     readonly object gate = new();
+    // Keyed by the repo's GitHub name (owner/repo), which ignores case on every OS, so this stays OrdinalIgnoreCase on a
+    // Linux host too: it is not a path (HostPaths does not apply).
     readonly ConcurrentDictionary<string, SemaphoreSlim> repoLocks = new(StringComparer.OrdinalIgnoreCase);
     readonly CompositeDisposable subscriptions = new();
     HostedBook book;
@@ -67,16 +68,19 @@ public sealed class RemoteHosting : IDisposable
     // The folders a `claude --bg` is running in now, by task (under gate). See Hosted.
     System.Collections.Immutable.ImmutableDictionary<Guid, string> launching = System.Collections.Immutable.ImmutableDictionary<Guid, string>.Empty;
 
+    /// <param name="settings">The host's settings this reads at each start (the role switch, the work root, Claude tasks).</param>
+    /// <param name="paths">This host's path rules (HostPaths): how its own folders are compared.</param>
     /// <param name="stateFolder">The remote state folder (…\Deskbar\remote); the records are kept in hosted.json there.</param>
     /// <param name="live">Each successful poll of `claude agents` on this PC (ClaudeSessions.Live).</param>
     /// <param name="busyHold">The machine-busy hold's reason while it holds (ClaudeSessions.BusyHold).</param>
     /// <param name="relaysCards">Whether this PC's permission card is in effect (its setting on and its Claude Code able to
     /// run the hook), so a hosted session's questions register here and are relayed (HostedRows.RelaysCards).</param>
-    public RemoteHosting(WorkspaceManager manager, IRemoteLink link, IClaudeCli claude, IGit git, string stateFolder,
+    public RemoteHosting(IHostSettings settings, HostPaths paths, IRemoteLink link, IClaudeCli claude, IGit git, string stateFolder,
         IObservable<IReadOnlyCollection<ClaudeAgent>> live, Func<Maybe<string>> busyHold, Action<string> trace, Func<bool>? relaysCards = null)
     {
         this.relaysCards = relaysCards ?? (() => false);
-        this.manager = manager;
+        this.settings = settings;
+        this.paths = paths;
         this.link = link;
         this.claude = claude;
         this.git = git;
@@ -175,7 +179,7 @@ public sealed class RemoteHosting : IDisposable
             // Only a hook is held on its folder (PR B): a task command comes after the session's first turn began, when the
             // launch has long printed its id, so one from a launching folder is the person's own session's and runs here.
             else if (caller.Hook && caller.Folder is { } folder
-                     && launching.FirstOrDefault(l => FolderPath.Same(l.Value, folder, LongPath.Of)) is { Value: not null } launch)
+                     && launching.FirstOrDefault(l => paths.Same(l.Value, folder)) is { Value: not null } launch)
                 (taskId, held) = (launch.Key, launch.Value);
             else
                 return Maybe<ControlReply>.None;
@@ -389,10 +393,10 @@ public sealed class RemoteHosting : IDisposable
     }
 
     Maybe<string> Refusal(StartHosted start) =>
-        !manager.State.RemoteServer ? "This PC no longer runs sessions for another PC."
-        : string.IsNullOrWhiteSpace(manager.State.RemoteWorkRoot) ? "This PC has no folder for repos set (remote work-root)."
-        : !Directory.Exists(manager.State.RemoteWorkRoot) ? $"The folder for repos, {manager.State.RemoteWorkRoot}, does not exist on this PC."
-        : !manager.State.ClaudeTasksInEffect ? "Claude tasks are off on this PC."
+        !settings.RemoteServer ? "This PC no longer runs sessions for another PC."
+        : string.IsNullOrWhiteSpace(settings.RemoteWorkRoot) ? "This PC has no folder for repos set (remote work-root)."
+        : !Directory.Exists(settings.RemoteWorkRoot) ? $"The folder for repos, {settings.RemoteWorkRoot}, does not exist on this PC."
+        : !settings.ClaudeTasksInEffect ? "Claude tasks are off on this PC."
         // A background start is what this runs; its short id is read from what `claude --bg` prints.
         : start.Arguments.FirstOrDefault() != "--bg" ? "The start is not a background session start."
         : busyHold().Map(reason => $"This PC is busy now ({reason}); the start is tried again later.");
@@ -401,7 +405,7 @@ public sealed class RemoteHosting : IDisposable
 
     async Task<Result<Ran>> Run(StartHosted start, DateTimeOffset attempt)
     {
-        var root = Path.GetFullPath(manager.State.RemoteWorkRoot!);
+        var root = Path.GetFullPath(settings.RemoteWorkRoot!);
         // One lock per repo (plan, R2; review finding 3): whatever relative path two starts name, they share a clone.
         var repoLock = repoLocks.GetOrAdd(GitOrigin.RepoOfUrl(start.Folder.Origin).GetValueOrDefault(start.Folder.Origin), _ => new SemaphoreSlim(1, 1));
         await repoLock.WaitAsync().ConfigureAwait(false);
@@ -409,7 +413,7 @@ public sealed class RemoteHosting : IDisposable
         try
         {
             // Resolved inside the lock, so a clone the start before this one just made is found as a clone.
-            folder = await HostedClones.Resolve(root, start.Folder, Clones(root), p => Directory.Exists(p) || File.Exists(p))
+            folder = await HostedClones.Resolve(root, start.Folder, Clones(root), p => Directory.Exists(p) || File.Exists(p), paths)
                 .Bind(plan => Prepare(plan, start.TaskId))
                 .ConfigureAwait(false);
             // The folder goes on the record before the lock is let go, so the next start's "in use" check sees it
@@ -455,7 +459,7 @@ public sealed class RemoteHosting : IDisposable
             lock (gate)
             {
                 launching = launching.Remove(start.TaskId);
-                if (!launching.Values.Any(f => FolderPath.Same(f, folder.Value, LongPath.Of))) calls.Unconfirmed(folder.Value);
+                if (!launching.Values.Any(f => paths.Same(f, folder.Value))) calls.Unconfirmed(folder.Value);
             }
         }
     }
@@ -526,7 +530,7 @@ public sealed class RemoteHosting : IDisposable
         bool inUse;
         lock (gate)
             inUse = book.Sessions.Any(s => s.TaskId != taskId && s.State is HostedState.Starting or HostedState.Running
-                && string.Equals(s.Folder, folder, StringComparison.OrdinalIgnoreCase));
+                && string.Equals(s.Folder, folder, paths.Comparison));
         if (inUse) return Result.Failure<string>($"{folder} is in use by another hosted session.");
         if (!File.Exists(Path.Combine(folder, ".git")))
             return Result.Failure<string>($"{folder} is there but is not a git worktree; remove it on this PC first.");
