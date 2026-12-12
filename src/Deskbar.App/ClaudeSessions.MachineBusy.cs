@@ -92,8 +92,19 @@ public sealed partial class ClaudeSessions
     // averages over its window, none before the first reading, and the sessions in a turn as this PC's own cap counts them,
     // plus the local starts still waiting for a slot (review finding 7): those will run here too, so one placement pass
     // cannot move every waiting start into the local queue past the overflow cap.
+    // WouldWait is StartHere's own gate for a start nobody clicked for (second review, finding 4): the overflow line counts
+    // sessions against the configured cap, but StartHere launches only on a free slot under the PACE (Cap), with nothing
+    // queued and no reserve or login hold, so a start placed here past those would sit in "Waits to start" while a server
+    // freed up. Placement waits on it instead.
     internal Core.Remote.ThisPcLoad PlacementLoad() =>
-        new(load.Cpu, load.Memory, SessionsInTurn() + pendingStarts.Count());
+        new(load.Cpu, load.Memory, SessionsInTurn() + pendingStarts.Count())
+        {
+            WouldWait = !pendingStarts.IsEmpty ? "other starts wait their turn here"
+                : FreeSlots() <= 0 ? $"no free slot, {Running()} of {Cap} running"
+                : ReserveHoldsStarts() ? "the usage reserve holds starts"
+                : LoginHoldsStarts() ? "the Claude login is not working"
+                : Maybe<string>.None,
+        };
 
     // The pace's Calm input (PaceInputNow): the last few seconds' load is under the release thresholds, so the climb out
     // of a busy spell may step faster (Deskbar task b4030bec, MachineLoad.Calm).

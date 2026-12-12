@@ -419,6 +419,8 @@ public sealed partial class ClaudeSessions : IDisposable
     // is what keeps the first two minutes after a start free of resumes. A failed read changes neither: it says
     // nothing about who is listed.
     DateTimeOffset watchingSince;
+    // When this run's first list read succeeded (SettledForStarts); none before it.
+    DateTimeOffset? firstGoodRead;
     ImmutableDictionary<string, DateTimeOffset> goneSince = ImmutableDictionary<string, DateTimeOffset>.Empty;
 
     // Job 5: since when each listed session has been idle in every good read; one seen busy, or gone from the list, is
@@ -733,10 +735,48 @@ public sealed partial class ClaudeSessions : IDisposable
         {
             // HIS CLICK SENT TO A SERVER TAKES A WAITING LOCAL START'S PLACE (review finding 6), as StartHere does: left in
             // the queue, the local start would launch a second session once a slot freed. Its caller hears how this went.
-            if (!capped) TakeOutWaitingStart(task.Id, sent.Value);
+            if (!capped)
+            {
+                TakeOutWaitingStart(task.Id, sent.Value);
+                // His start lifts his hold (second review, finding 3), as Launch does for a start here: the hold line
+                // would otherwise outlive the start he made, and a later check would read it as "held".
+                EndHold(task.Id);
+            }
             return sent.Value;
         }
         return StartHere(task, folder, model, capped, reason);
+    }
+
+    /// <summary>
+    /// Whether this run's first good list read has settled (SessionKeeper.Settle after it): from then on the running count
+    /// and the load are known. HostedStarts asks its restored starts again only then (second review, finding 1).
+    /// </summary>
+    public bool SettledForStarts() => firstGoodRead is { } at && scheduler.Now - at >= SessionKeeper.Settle;
+
+    /// <summary>
+    /// A start that waited for a server when the app closed, asked for again (HostedStarts' restore): placed afresh through
+    /// Start, as his click if it was one. A failure is said in the task's thread, as RequeueStart's restored starts do
+    /// (second review, finding 6): nobody else is listening for it.
+    /// </summary>
+    public void RestartSaved(TaskItem task, string folder, bool clicked) =>
+        Start(task, folder, capped: !clicked).ToObservable()
+            .ObserveOn(scheduler)
+            .TakeUntil(stopping)
+            .Subscribe(went => went.TapError(error => Say(task.Id, $"The start that waited for a server since before Deskbar restarted failed: {error}")));
+
+    /// <summary>
+    /// This PC's road for a start sent to a server before a restart, when placement later puts it here (HostedStarts'
+    /// HereAgain): StartHere as its first start went, capped unless it was his click. A failure is said in the thread.
+    /// </summary>
+    public Task<Result<string>> StartSavedHere(TaskItem task, string folder, bool clicked)
+    {
+        var went = StartHere(task, folder, Maybe<string>.None, capped: !clicked,
+            !clicked ? task.Repeat.HasValue ? WakeReason.Recurring : WakeReason.QueuedStart : WakeReason.UserStart);
+        went.ToObservable()
+            .ObserveOn(scheduler)
+            .TakeUntil(stopping)
+            .Subscribe(result => result.TapError(error => Say(task.Id, $"The start that was sent to a server before Deskbar restarted did not start here: {error}")));
+        return went;
     }
 
     // A waiting local start of the task leaves the queue for a start that went another way (a server), and its caller, if
@@ -2156,6 +2196,7 @@ public sealed partial class ClaudeSessions : IDisposable
 
         if (unreadable) trace?.Invoke("claude sessions: list read again");
         unreadable = false;
+        firstGoodRead ??= scheduler.Now;
         listProblem.OnNext(Maybe<string>.None);
         // The usage probe's own session is never one of ours to count, keep, adopt or stop (WithoutProbes).
         // Nor is a keep-warm round's (task c7626c04, KeepWarmView): it takes no slot, keeps no task busy and is not adopted.
