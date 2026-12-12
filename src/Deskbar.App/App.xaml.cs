@@ -3462,6 +3462,9 @@ public partial class App : Application
                 StartClaudeInBackgroundAndOpen = (id, opened) => claudeActions?.OfferInBackgroundAndOpen(id, opened),
                 // Whether a plain Enter in the add box starts Claude (task 64c9eb8f): sessions on and a folder to start in.
                 EnterStartsClaude = (workspace, parent) => claudeActions?.EnterStartsClaude(workspace, parent) == true,
+                // The add chip's "Sort it out" and the line menu's "Sort it out again" (sort-out session design): the short
+                // sort-out session in Deskbar's own folder.
+                StartSortOut = id => claudeActions?.StartSortOut(id) ?? Task.FromResult(Result.Failure(ClaudeActionsNotReady)),
                 // The row menu's "Folder…" and the New workspace dialog's folder (task 50b61120): store and trust, and a
                 // terminal running claude there only when the trust could not be written (task e143f762).
                 ChooseClaudeFolder = id => claudeActions?.ChooseWorkspaceFolder(id),
@@ -3954,6 +3957,8 @@ public partial class App : Application
                 // Whether a plain Enter in the add box starts Claude (task 64c9eb8f), as the bar's; the panel's add box adds
                 // no subtasks, so no parent.
                 enterStartsClaude: workspace => claudeActions?.EnterStartsClaude(workspace, Maybe<Guid>.None) == true,
+                // The add chip's "Sort it out" (sort-out session design): the short sort-out session on the note just added.
+                startSortOut: id => claudeActions?.StartSortOut(id) ?? Task.FromResult(Result.Failure(ClaudeActionsNotReady)),
                 // The add box's camera (task 494d34ee): the window Petre was in before Deskbar, which only the bar's
                 // foreground hook knows (a click in the panel makes the panel the window in front). Read at the press.
                 shootWindow: () => WindowShot.Of(floatingBar?.WindowBeforeDeskbar ?? 0),

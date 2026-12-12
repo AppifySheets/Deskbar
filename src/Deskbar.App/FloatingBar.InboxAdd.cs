@@ -244,7 +244,8 @@ public partial class FloatingBar
         inboxChipArrow.FontSize = Text(7.5);
         inboxChipDot.Fill = accent ?? InboxLook.Ink2;
         inboxChipDot.Visibility = target.HasValue ? Visibility.Visible : Visibility.Collapsed;
-        taskAddChip.Button.ToolTip = target.HasValue ? $"Adds to {taskAddChip.Label.Text}: choose another workspace" : "Adds to no workspace: choose one";
+        taskAddChip.Button.ToolTip = taskAddSortOut ? "Claude sorts out where it goes: choose a workspace instead"
+            : target.HasValue ? $"Adds to {taskAddChip.Label.Text}: choose another workspace" : "Adds to no workspace: choose one";
     }
 
     Border InboxParentFace()

@@ -599,6 +599,17 @@ public partial class FloatingBar
     // workspace it opened on. A choice made by hand still stays put across a desktop switch, as Ruling 9 intends.
     bool taskAddTargetPicked;
 
+    // THE "SORT IT OUT" TARGET (sort-out session design, docs/superpowers/specs/2026-12-12-intake-session-design.md). True
+    // only when the chip's menu's "Sort it out" was picked: the note goes to no workspace (taskAddTarget is none) and Enter
+    // adds it flagged SortingOut and starts the short sort-out session on it (CommitTaskNote). It is a pick by hand, so it
+    // sets taskAddTargetPicked too and following the workspace in front leaves it alone; picking a workspace or "none"
+    // (ChooseTaskTarget), the box emptying after Enter or Esc (EndTyping), a dropped pick (ForgetPickOnEmptyBox) and a
+    // subtask's parent (BeginSubtaskAdd) all clear it.
+    bool taskAddSortOut;
+
+    /// <summary>For the tests: whether the add box's target is "Sort it out".</summary>
+    internal bool TaskAddSortOut => taskAddSortOut;
+
     // Whether the box has the keyboard: from a click in it (BeginTyping) until Enter, Esc or the bar losing the
     // foreground (EndTyping). The bar stays at full strength while it is set, not merely while the box holds text. And
     // the window to hand the keyboard back to after Enter or Esc.
@@ -700,6 +711,10 @@ public partial class FloatingBar
             RepeatLabel = t.Repeat.Map(r => r.Schedule.Label).GetValueOrDefault(),
             NextRun = t.NextRun.Map(next => (DateTimeOffset?)next).GetValueOrDefault(),
             RepeatModel = t.Repeat.Map(r => r.Model).GetValueOrDefault(),
+            // The sort-out session's facts (sort-out session design): the chip says "sorting out" while it is at work, and
+            // the line menu offers "Sort it out again" only where SortOutSession.CanSortOutAgain allows it.
+            SortingOut = t.SortingOut,
+            SortsOutAgain = SortOutSession.CanSortOutAgain(t),
         }).ToArray();
 
     // SUBTASKS UNDER THEIR PARENT (follow-up to the subtasks spec; Petre's screenshot of "↳ test1" four lines above its
@@ -888,6 +903,10 @@ public partial class FloatingBar
     // What the empty box says: where a note typed now would go.
     internal static string PlaceholderFor(Maybe<string> workspace) =>
         workspace.HasValue ? $"Add to {workspace.Value}…" : "Add…";
+
+    // What the empty box says while its target is "Sort it out" (sort-out session design, step 1). The tasks panel's add
+    // box says the same.
+    internal const string SortOutPlaceholder = "Add, and Claude sorts out where…";
 
     // THE FAILED-LOAD LINE, which must be true about the file (kept from the abandoned task window, commit 78ff230,
     // TaskPanel.LoadProblemLine). JsonTaskStore.Load moves an unreadable tasks.json (and its previous copy) aside as
@@ -1557,6 +1576,8 @@ public partial class FloatingBar
         $"{line.Id}|{line.Status}|{line.Title}|{line.Detail}|{line.Claudes}|{line.OpensSession}|{line.WorkspaceName}|" +
         $"{(line.Colour as SolidColorBrush)?.Color}|{line.Window.Match(w => w.ToString(), () => "")}|{line.Closing}|" +
         $"{line.Important}|{line.Urgent}|{line.Priority}|{line.StartsGroup}|{line.GoalTitle}|{line.Assignee.Id}|" +
+        // The sort-out flag changes the chip's words, and the menu reads the line it was drawn from.
+        $"{line.SortingOut}|{line.SortsOutAgain}|" +
         // Subtasks: the parent's title (the arrow's tooltip), the count, and where the line is drawn. A count can change
         // with no line of the bar changing (a subtask assigned to Claude is not on the bar), so it must be in the shape.
         $"{line.ParentTitle}|{line.SubtaskCount}|{line.ShownIn}|" +
@@ -2048,13 +2069,21 @@ public partial class FloatingBar
         VerticalAlignment = VerticalAlignment.Center,
         Child = new TextBlock
         {
-            Text = line.WorkspaceName ?? "none",
+            // "sorting out" while a sort-out session is filing the task (sort-out session design, step 2): it is on no
+            // workspace only until that session hands it off.
+            Text = line.WorkspaceName ?? (line.SortingOut ? SortingOutText : "none"),
             FontSize = Text(7.5),
             Foreground = line.WorkspaceName is null ? TaskNoneInk : TaskInk,
             MaxWidth = ChipTextCeiling,
             TextTrimming = TextTrimming.CharacterEllipsis,
         },
     };
+
+    /// <summary>A sort-out task's workspace chip (sort-out session design): its words while the session files it.</summary>
+    internal const string SortingOutText = "sorting out";
+
+    /// <summary>The line menu's item that starts the sort-out session again (SortOutSession.CanSortOutAgain says where).</summary>
+    internal const string SortItOutAgainText = "Sort it out again";
 
     Brush ChipFill(Brush? accent)
     {
@@ -2074,7 +2103,7 @@ public partial class FloatingBar
             line.Delivery.Note,
             line.Detail,
             line.Quadrant == Quadrant.IV ? "" : $"{line.Quadrant.Numeral()}: {line.Quadrant.Words()}",
-            line.WorkspaceName is { } name ? $"On {name}" : "On no workspace",
+            line.WorkspaceName is { } name ? $"On {name}" : line.SortingOut ? "Claude is sorting out where it goes" : "On no workspace",
             // When it was made: the bar's line shows no age since 2026-11-24 (the tasks panel does), so this is where it is.
             line.Created == default ? "" : $"Created {line.Created.ToLocalTime():dddd d MMMM yyyy, HH:mm}",
             line.GoalTitle is { } goal ? $"Goal: {goal}" : "",
@@ -2348,6 +2377,7 @@ public partial class FloatingBar
             taskAddTarget = taskAddHere;
             // The next note starts from the workspace in front again, not from this one's pick (task 701c71a8).
             taskAddTargetPicked = false;
+            taskAddSortOut = false;
             // The toggles are off again after an add (and after Esc): each note says its own flags (Ruling 37).
             taskAddFlags = (false, false);
             // A subtask's parent is for that one add (subtasks spec): the next note is a plain one again.
@@ -2410,7 +2440,12 @@ public partial class FloatingBar
     // note any more, so the pick is dropped and the target goes back to following the workspace in front.
     void ForgetPickOnEmptyBox()
     {
-        if (taskAddBox?.Text.Length is null or 0 && taskAddImages.Count == 0 && taskAddParent.HasNoValue) taskAddTargetPicked = false;
+        if (taskAddBox?.Text.Length is null or 0 && taskAddImages.Count == 0 && taskAddParent.HasNoValue)
+        {
+            taskAddTargetPicked = false;
+            // "Sort it out" is a pick like any other (taskAddSortOut), so it goes with the note it was made for.
+            taskAddSortOut = false;
+        }
     }
 
     // The window noted when the box opened gets the foreground back, the way the language switcher hands it back
@@ -2518,7 +2553,7 @@ public partial class FloatingBar
         if (TaskAddTargetFollowsFront) taskAddTarget = manager.CurrentWorkspaceId;
         PaintTaskChips();
         var picked = false;
-        var menu = WorkspaceChipMenu.Build(WorkspaceChipMenu.Entries(manager.State, withNone: true, tasks: taskService?.Board.Tasks), taskAddTarget, target =>
+        var menu = WorkspaceChipMenu.Build(WorkspaceChipMenu.Entries(manager.State, withNone: true, tasks: taskService?.Board.Tasks), AddMenuCurrent, target =>
             {
                 picked = true;
                 TaskAddPickMenu = null;
@@ -2526,7 +2561,17 @@ public partial class FloatingBar
                 // Judged after the pick, on the workspace the note now goes to, not the one the menu opened on.
                 CommitTaskNote(startClaude: !onlyAdd && EnterStartsClaudeHere());
             },
-            taskAddChip.Button, ChipMenuWidth);
+            taskAddChip.Button, ChipMenuWidth,
+            // "Sort it out" picked here adds at once too. It counts as "Enter starts Claude" with no folder to judge
+            // (controller ruling 1 of the sort-out build): the sort-out session runs in Deskbar's own folder, so
+            // EnterStartsClaude, which asks about a workspace's folders, cannot speak for it. Ctrl+Enter still only adds.
+            SortItOutExtra(() =>
+            {
+                picked = true;
+                TaskAddPickMenu = null;
+                ChooseSortOut();
+                CommitTaskNote(startClaude: !onlyAdd);
+            }));
         // Closed comes late: the popup hides at once but raises Closed from its destroy timer (up to 150 ms with the
         // menu fade on, measured in WPF's Popup.HideWindow), so for a pick it runs after the note was added. Only a menu
         // closed without one (Esc, a click away) puts the keyboard back in the box, and only while no newer menu is
@@ -2574,12 +2619,36 @@ public partial class FloatingBar
         // The workspace is settled at Enter, not when the box opened (task 701c71a8): unless Petre picked one by hand,
         // the note goes to the workspace in front now, even if no repaint has caught a desktop switch made since.
         if (TaskAddTargetFollowsFront) taskAddTarget = manager.CurrentWorkspaceId;
+        // "SORT IT OUT" (sort-out session design): a start asked for (Enter, the play button, the camera, open-in-window)
+        // adds the note free and flagged (TaskService.AddSortOut) and starts the sort-out session on it (StartSortOut, the
+        // App's ClaudeTaskActions.StartSortOut). Without a start asked for (Ctrl+Enter, "Add as a note") or without the
+        // App's seam (the tests), it is a plain note on no workspace instead: a flag with no session coming would only
+        // keep triage away from it.
+        if (taskAddSortOut && taskAddParent.HasNoValue && startClaude && StartSortOut is { } sortOut)
+        {
+            var describeIt = TaskAddDescription(body, shot);
+            (describeIt is not null ? taskService.AddSortOut(title, quadrant, describeIt) : taskService.AddSortOut(title, quadrant))
+                .Tap(task =>
+                {
+                    // Nothing opens for a sort-out session (it runs in the background and asks through the task), so the
+                    // keyboard goes straight back to where Petre was typing.
+                    EndTyping(clear: true);
+                    Dispatcher.BeginInvoke(() => sortOut(task.Id).ContinueWith(
+                        started => { if (started.Result.IsFailure) ClickTrace.Write($"task list: sort-out not started: {started.Result.Error}"); },
+                        TaskContinuationOptions.OnlyOnRanToCompletion), DispatcherPriority.Input);
+                    RepaintAfterStart();
+                })
+                .TapError(err => ClickTrace.Write($"task list: sort-out note not added: {err}"));
+            return;
+        }
         (TaskAddDescription(body, shot) is { } describe
                 ? taskService.AddNote(title, taskAddTarget, quadrant, taskAddParent, describe)
                 : taskService.AddNote(title, taskAddTarget, quadrant, taskAddParent))
             .Tap(task =>
             {
-                var starts = startClaude && AddedTaskStarter is not null;
+                // A "Sort it out" note that got here has no sort-out start (see above): it is never handed to an ordinary
+                // start either, whose folder pick list would ask where the note goes, the very thing it was not told.
+                var starts = startClaude && AddedTaskStarter is not null && !taskAddSortOut;
                 EndTyping(clear: true, handBack: !starts);
                 // A note handed to Claude is not selected or scrolled to (task 7b17a573, Petre: "don't even take me away
                 // from my current thread"): the selection is shared with the tasks panel, and moving it would scroll the
@@ -2825,9 +2894,39 @@ public partial class FloatingBar
         taskAddTarget = target;
         // A pick by hand stays put across a desktop switch until the note is added or dropped (task 701c71a8).
         taskAddTargetPicked = true;
+        // A workspace, or "none", is not "Sort it out".
+        taskAddSortOut = false;
         PaintTaskChips();
         taskAddBox?.Focus();
     }
+
+    // "Sort it out" picked from the chip's menu (sort-out session design, step 1): no workspace, and the sort-out flag. A
+    // pick by hand like ChooseTaskTarget's, taking the keyboard first the same way, so it survives a desktop switch.
+    void ChooseSortOut()
+    {
+        if (!taskTyping) BeginTyping();
+        taskAddTarget = Maybe<Guid>.None;
+        taskAddTargetPicked = true;
+        taskAddSortOut = true;
+        PaintTaskChips();
+        taskAddBox?.Focus();
+    }
+
+    // The add chip's menus' "Sort it out" chip, right after "none", outlined while it is the choice; `pick` is what
+    // choosing it does (just the choice from the chip, the choice and the add from Enter's menu). Offered only while the
+    // App can start a sort-out session (StartSortOut): without one the target could never do what it says.
+    IReadOnlyList<WorkspaceChipMenu.Extra>? SortItOutExtra(Action pick) =>
+        StartSortOut is null ? null : [new WorkspaceChipMenu.Extra(WorkspaceChipMenu.SortItOutText, taskAddSortOut, pick, AfterNone: true)];
+
+    // What the add chip's menus outline: the target, or with "Sort it out" chosen an id no chip has, so the "none" chip
+    // (whose workspace is also none) is not outlined beside it.
+    Maybe<Guid> AddMenuCurrent => taskAddSortOut ? Maybe.From(Guid.Empty) : taskAddTarget;
+
+    /// <summary>
+    /// The add box's "Sort it out" start (sort-out session design): the App's ClaudeTaskActions.StartSortOut, run on the
+    /// note just added. Unset (most tests), the chip's menus offer no "Sort it out".
+    /// </summary>
+    internal Func<Guid, Task<Result>>? StartSortOut { get; init; }
 
     // FLAGS WHEN ADDING (Ruling 37; Petre: "i should be able to say urgent or important or both when adding"). The note
     // about to be added has the two flags a task line has, as toggles at the end of the chip row: neither, either or
@@ -2878,8 +2977,8 @@ public partial class FloatingBar
     internal ContextMenu? OpenAddTargetMenu()
     {
         if (taskAddChip is null) return null;
-        var menu = WorkspaceChipMenu.Build(WorkspaceChipMenu.Entries(manager.State, withNone: true, tasks: taskService?.Board.Tasks), taskAddTarget, ChooseTaskTarget,
-            taskAddChip.Button, ChipMenuWidth);
+        var menu = WorkspaceChipMenu.Build(WorkspaceChipMenu.Entries(manager.State, withNone: true, tasks: taskService?.Board.Tasks), AddMenuCurrent, ChooseTaskTarget,
+            taskAddChip.Button, ChipMenuWidth, SortItOutExtra(ChooseSortOut));
         HoldFadeWhileOpen(menu);
         TaskAddMenu = menu;
         menu.IsOpen = true;
@@ -2899,7 +2998,8 @@ public partial class FloatingBar
         var target = taskAddTarget;
         var accent = target.HasValue ? workspaceAccents.GetValueOrDefault(target.Value) : null;
         var fill = accent is null ? TaskButtonFill : ChipFill(accent);
-        taskAddChip.Label.Text = target.HasValue ? WorkspaceName(target.Value).GetValueOrDefault("this workspace") : "none";
+        taskAddChip.Label.Text = taskAddSortOut ? WorkspaceChipMenu.SortItOutText
+            : target.HasValue ? WorkspaceName(target.Value).GetValueOrDefault("this workspace") : "none";
         taskAddChip.Label.Foreground = TaskInk;
         taskAddChip.Face.Background = fill;
         taskAddChip.Face.BorderBrush = fill;
@@ -2922,7 +3022,9 @@ public partial class FloatingBar
     void PaintPlaceholder()
     {
         if (taskAddPlaceholder is not null)
-            taskAddPlaceholder.Text = taskAddParent.HasValue ? SubtaskPlaceholder : PlaceholderFor(taskAddTarget.Bind(WorkspaceName));
+            taskAddPlaceholder.Text = taskAddParent.HasValue ? SubtaskPlaceholder
+                : taskAddSortOut ? SortOutPlaceholder
+                : PlaceholderFor(taskAddTarget.Bind(WorkspaceName));
     }
 
     // --- adding a subtask (docs/superpowers/specs/2026-11-24-subtasks-design.md, "Making subtasks", Petre's pick A) ---
@@ -2952,6 +3054,8 @@ public partial class FloatingBar
         if (!taskTyping) BeginTyping();
         taskAddParent = parent.Value.Id;
         taskAddTarget = parent.Value.WorkspaceId;
+        // A subtask lands with its parent; it is never sorted out on its own.
+        taskAddSortOut = false;
         PaintTaskChips();
         taskAddBox.Focus();
     }
@@ -3144,6 +3248,18 @@ internal sealed record TaskLine(Guid Id, string Title, string Detail, TaskStatus
 
     /// <summary>The model the repeat's runs use, or null: in the repeat mark's tooltip.</summary>
     public string? RepeatModel { get; init; }
+
+    /// <summary>
+    /// Whether a sort-out session is filing the task (TaskItem.SortingOut, sort-out session design): its workspace chip
+    /// reads "sorting out" in place of "none", and its tooltip says so in place of "On no workspace".
+    /// </summary>
+    public bool SortingOut { get; init; }
+
+    /// <summary>
+    /// Whether the line menu offers "Sort it out again" (Core's SortOutSession.CanSortOutAgain): a free, open task with no
+    /// live session other than its own sort-out session.
+    /// </summary>
+    public bool SortsOutAgain { get; init; }
 
     /// <summary>
     /// Whether a Done task's change runs in this Deskbar yet (task 8470d176, RunningChanges): Shipping draws the hollow
