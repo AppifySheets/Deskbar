@@ -1012,7 +1012,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// <summary>
     /// Applies a triage's answer to the task it was asked about, re-checked against the board as it is NOW (the call
     /// took seconds, and the user or a session may have moved either task meanwhile):
-    ///   * nothing when the answer is "none", or either task is gone, finished or closed, or the task got a parent;
+    ///   * nothing when the answer is "none", or either task is gone, the new task is finished or closed, the other is a
+    ///     closed duplicate, or the new task got a parent;
+    ///   * the other task is finished: whatever the verdict, the two are only linked as related;
     ///   * a session joined the task meanwhile: the answer goes to that session as a suggestion and nothing changes;
     ///   * a duplicate: the task is closed as one (its words reach the other task's session while that task is being
     ///     built, as a session's own `task duplicate-of` does);
@@ -1030,7 +1032,8 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         if (verdict.Kind == TriageKind.None || task.HasNoValue || target.HasNoValue) return Maybe<TriageDecision>.None;
         var fresh = task.Value;
         var other = target.Value;
-        if (other.Id == fresh.Id || !TaskTriage.CanTake(other) || !fresh.IsOpen || fresh.Status == TaskStatus.Done
+        // A finished target is fine (TaskTriage, "TASKS FINISHED LATELY ARE SHOWN TOO"): it can take a link, nothing more.
+        if (other.Id == fresh.Id || (!TaskTriage.CanTake(other) && !TaskTriage.IsFinished(other)) || !fresh.IsOpen || fresh.Status == TaskStatus.Done
             || fresh.ParentId.HasValue || fresh.DuplicateOf.HasValue
             // A session's join makes the task Claude's and moves UpdatedAt, but that case is not dropped: its session gets
             // the answer as a suggestion below. Without a session, a task handed to Claude or changed since is dropped.
@@ -1043,8 +1046,11 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         // A subtask goes one level deep (TaskBoard.SetParent): under a task that is a subtask itself it becomes a link. And
         // a task that has had sessions but is not being built now gets a link, never the new task's words, which nobody
         // would read (TaskTriage, "A TASK BEING WAITED ON IS LINKED, NOT FOLDED").
+        // A finished task only ever takes a link (TaskTriage, "TASKS FINISHED LATELY ARE SHOWN TOO"): the prompt says so,
+        // and this holds should the answer say otherwise, or should an open target have been finished while the call ran.
         var kind = verdict.Kind switch
         {
+            TriageKind.Duplicate or TriageKind.Subtask when !TaskTriage.CanTake(other) => TriageKind.Related,
             TriageKind.Subtask when other.ParentId.HasValue => TriageKind.Related,
             TriageKind.Duplicate or TriageKind.Subtask when other.IsClaudes && !Building(other) => TriageKind.Related,
             var k => k,
@@ -1072,7 +1078,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         }
         trace?.Invoke($"tasks: the triage made {Line(Board, fresh.Id)} {TaskTriage.Phrase(kind)} {Line(Board, other.Id)}");
         Note(fresh.Id, TaskTriage.NoteOnTask(kind, other, verdict.Reason));
-        Note(other.Id, TaskTriage.NoteOnTarget(kind, fresh, verdict.Reason));
+        // No line in a finished task's chat: the link shows on its page anyway, and a new comment would only stir a task
+        // the user has put away (TaskTriage, "TASKS FINISHED LATELY ARE SHOWN TOO").
+        if (TaskTriage.CanTake(other)) Note(other.Id, TaskTriage.NoteOnTarget(kind, fresh, verdict.Reason));
         return Keep(new TriageDecision(fresh.Id, kind, other.Id, verdict.Reason, Applied: true, now()));
     }
 

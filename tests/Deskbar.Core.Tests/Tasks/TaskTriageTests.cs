@@ -242,17 +242,121 @@ public sealed class TaskTriageTests
         Assert.Contains($"task duplicate-of {target.Id.ToString()[..8]}", nudge.Text);
     }
 
+    // Since Deskbar task 64782c01 a finished task can take a link: a duplicate of a target closed while the call ran is
+    // no longer dropped but becomes a related link, and the new task stays open.
     [Fact]
-    public void An_answer_about_a_target_closed_meanwhile_is_dropped()
+    public void A_duplicate_of_a_target_closed_meanwhile_becomes_a_link()
     {
         var s = NewService();
         var target = s.AddNote("Bar blinks on switch", ws).Value;
         var fresh = s.AddNote("Bar flickers", ws).Value;
         s.Close(target.Id);
 
-        Assert.True(s.ApplyTriage(fresh.Id, new TriageVerdict(TriageKind.Duplicate, Maybe.From(target.Id), "same")).HasNoValue);
+        var decision = s.ApplyTriage(fresh.Id, new TriageVerdict(TriageKind.Duplicate, Maybe.From(target.Id), "same"));
+
+        Assert.Equal(TriageKind.Related, decision.Value.Kind);
         Assert.True(s.Board.Tasks.Single(t => t.Id == fresh.Id).IsOpen);
-        Assert.Empty(s.Triaged);
+        Assert.Contains(target.Id, s.Board.Tasks.Single(t => t.Id == fresh.Id).Related);
+    }
+
+    // A closed duplicate is never a target: the task it was folded into is the one to link.
+    [Fact]
+    public void An_answer_naming_a_closed_duplicate_is_dropped()
+    {
+        var s = NewService();
+        var original = s.AddNote("Bar blinks on switch", ws).Value;
+        var folded = s.AddNote("Bar blinks", ws).Value;
+        s.MarkDuplicate(folded.Id, original.Id);
+        var fresh = s.AddNote("Bar flickers", ws).Value;
+
+        Assert.True(s.ApplyTriage(fresh.Id, new TriageVerdict(TriageKind.Related, Maybe.From(folded.Id), "same")).HasNoValue);
+        Assert.Empty(s.Board.Tasks.Single(t => t.Id == fresh.Id).Related);
+    }
+
+    // --- tasks finished lately (Deskbar task 64782c01, TaskTriage's "TASKS FINISHED LATELY ARE SHOWN TOO") -----------
+
+    [Fact]
+    public void Finished_are_the_done_and_closed_tasks_of_the_workspace_from_the_last_30_days()
+    {
+        var s = NewService();
+        var old = s.AddNote("Finished long ago", ws).Value;
+        s.MarkDone(old.Id);
+        clock = clock.AddDays(31);
+        var open = s.AddNote("Still open", ws).Value;
+        var done = s.AddNote("Done lately", ws).Value;
+        s.MarkDone(done.Id);
+        var closed = s.AddNote("Closed lately", ws).Value;
+        s.Close(closed.Id);
+        var folded = s.AddNote("Folded lately", ws).Value;
+        s.MarkDuplicate(folded.Id, done.Id);
+        var elsewhere = s.AddNote("Another repo's task", Maybe.From(Guid.NewGuid())).Value;
+        s.MarkDone(elsewhere.Id);
+        var fresh = s.AddNote("Bar flickers", ws).Value;
+
+        var finished = TaskTriage.Finished(s.Board, s.Board.Tasks.Single(t => t.Id == fresh.Id), clock);
+
+        Assert.Equal([closed.Id, done.Id].Order(), finished.Select(t => t.Id).Order());
+    }
+
+    [Fact]
+    public void The_prompt_lists_the_finished_tasks_apart_for_a_link_only()
+    {
+        var s = NewService();
+        var done = s.AddNote("Online create 500", ws).Value;
+        s.MarkDone(done.Id);
+        var fresh = s.AddNote("Online create rollback 500", ws).Value;
+        var board = s.Board;
+        var task = board.Tasks.Single(t => t.Id == fresh.Id);
+
+        var prompt = TaskTriage.Prompt(task, TaskTriage.Candidates(board, task), TaskTriage.Finished(board, task, clock));
+
+        Assert.Contains("Tasks finished in the last 30 days (only \"related\" may name one of these", prompt);
+        Assert.Contains($"- {done.Id.ToString()[..8]} [done] \"Online create 500\"", prompt);
+        Assert.Contains("follows up one finished task", prompt);
+    }
+
+    [Fact]
+    public void Without_finished_tasks_the_prompt_has_no_finished_list()
+    {
+        var s = NewService();
+        s.AddNote("Bar blinks on switch", ws);
+        var fresh = s.AddNote("Bar flickers", ws).Value;
+        var board = s.Board;
+        var task = board.Tasks.Single(t => t.Id == fresh.Id);
+
+        Assert.DoesNotContain("Tasks finished", TaskTriage.Prompt(task, TaskTriage.Candidates(board, task), []));
+    }
+
+    [Fact]
+    public void A_duplicate_of_a_finished_task_becomes_a_link_with_no_line_on_the_finished_one()
+    {
+        var s = NewService();
+        var done = s.AddNote("Online create 500", ws).Value;
+        s.MarkDone(done.Id);
+        var before = s.Board.Tasks.Single(t => t.Id == done.Id).Comments.Count;
+        var fresh = s.AddNote("Online create rollback 500", ws).Value;
+
+        var decision = s.ApplyTriage(fresh.Id, new TriageVerdict(TriageKind.Duplicate, Maybe.From(done.Id), "the same 500 again"));
+
+        Assert.Equal(TriageKind.Related, decision.Value.Kind);
+        Assert.True(decision.Value.Applied);
+        var linked = s.Board.Tasks.Single(t => t.Id == fresh.Id);
+        Assert.True(linked.IsOpen);
+        Assert.Contains(done.Id, linked.Related);
+        Assert.Contains(linked.Comments, c => c.ByDeskbar && c.Markdown.Contains("related to the finished task"));
+        Assert.Equal(before, s.Board.Tasks.Single(t => t.Id == done.Id).Comments.Count);
+        Assert.Equal(TaskStatus.Done, s.Board.Tasks.Single(t => t.Id == done.Id).Status);
+    }
+
+    [Fact]
+    public void An_answer_naming_a_finished_task_it_was_shown_reads()
+    {
+        var open = TaskOf("Bar blinks");
+        var finished = TaskOf("Online create 500");
+
+        var verdict = TaskTriage.Parse(Answer("related", finished.Id), [open, finished]);
+
+        Assert.Equal(finished.Id, verdict.Value.Target.Value);
     }
 
     // Review of this change: a follow-up a session left (`task later`) is Claude's from birth and made on purpose.
