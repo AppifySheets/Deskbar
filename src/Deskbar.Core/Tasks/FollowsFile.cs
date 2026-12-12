@@ -16,8 +16,12 @@ namespace Deskbar.Core.Tasks;
 //
 // Only the follows are kept, nothing else of the watch's memory: the rest is rebuilt by the next poll, and keeping it
 // would change the restart behaviour other rules rely on (a pull request that still cannot land is told again, see
-// RepoWatchState). A restored follow is looked at by the next poll like any other, its three-hour limit still counts
-// from the merge (FollowedMerge.Since), and one whose task is gone or finished is dropped by the poll (RepoWatch.Drop).
+// RepoWatchState). A restored follow is looked at by the next poll like any other, one whose task is gone or finished is
+// dropped by the poll (RepoWatch.Drop), and one past its three-hour limit, counted from the merge (FollowedMerge.Since),
+// ends before its look with the "check them yourself" nudge (RepoWatchPoll.Merges), never with stale run news.
+//
+// Not covered: a nudge the follow already sent that still waits in CommentWaker's queue (a slot or the usage pace) when
+// Deskbar restarts. That queue is in memory too; it is the follow-up task filed from 425d78cb.
 public static class FollowsFile
 {
     public const string FileName = "follows.json";

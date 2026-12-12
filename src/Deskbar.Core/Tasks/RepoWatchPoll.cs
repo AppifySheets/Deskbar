@@ -132,6 +132,10 @@ public sealed class RepoWatchPoll : IDisposable
         Observable.Defer(() =>
         {
             Following().Where(m => !IsLive(m.TaskId)).ToList().ForEach(m => tasks.Followed(RepoWatch.Drop(tasks.Watch, m)));
+            // A follow already past its three-hour limit ends BEFORE its look (task 425d78cb review): one taken back from
+            // follows.json after Deskbar was off overnight would otherwise wake its session with day-old "finished" news, or
+            // record a day-old failure as a fresh red run. RepoWatch.GiveUp changes nothing for a follow inside its limit.
+            Following().ToList().ForEach(m => tasks.Followed(RepoWatch.GiveUp(tasks.Watch, m, scheduler.Now)));
             return Following().ToObservable()
                 .Select(merge => Looked(merge.Link.Key, () => LookMerge(merge))
                     .Select(answer => (Merge: merge, Answer: answer)))
