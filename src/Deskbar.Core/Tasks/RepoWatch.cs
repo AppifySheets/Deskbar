@@ -569,7 +569,11 @@ public static partial class RepoWatch
     public static string Query(IReadOnlyList<PullRequestLink> links) =>
         $"{{ repository(owner: \"{links[0].Owner}\", name: \"{links[0].Repo}\") {{ "
         + string.Join(" ", links.Select(l =>
-            $"{Alias(l)}: pullRequest(number: {l.Number}) {{ state mergeable canBeRebased mergeStateStatus baseRefName baseRef {{ target {{ oid }} }} mergeCommit {{ oid }} "
+            // mergedAt and the merge commit's check runs (report #70, RepoWatch.RedMain.cs's Breaking): which tracked merge
+            // broke main, when no merge follow is left to say so. GitHub gives a merge commit only once merged, so an open
+            // pull request adds nothing but the null.
+            $"{Alias(l)}: pullRequest(number: {l.Number}) {{ state mergeable canBeRebased mergeStateStatus baseRefName baseRef {{ target {{ oid }} }} "
+            + $"mergedAt mergeCommit {{ oid {ChecksFragment} }} "
             + "commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } } }"))
         // Main's head and its checks, once per repository (task fdf06e82, RepoWatch.RedMain.cs).
         + " " + MainQuery
@@ -667,6 +671,15 @@ public static partial class RepoWatch
                 Behind = Text(pull, "mergeStateStatus").Equals("BEHIND", StringComparison.OrdinalIgnoreCase),
                 HeadCommit = HeadCommitOf(pull).Match(commit => Text(commit, "oid"), () => ""),
                 Checks = HeadCommitOf(pull).Match(ChecksOf, () => HeadChecks.None),
+                // The merge commit's runs and when it merged (report #70): read only for a merged pull request, so
+                // GitHub's test merge of an open one can never look like a merge that broke main.
+                MergedAt = state.Value == PullRequestState.Merged
+                    && DateTimeOffset.TryParse(Text(pull, "mergedAt"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var mergedAt)
+                        ? mergedAt
+                        : null,
+                MergeChecks = state.Value == PullRequestState.Merged && pull.TryGetProperty("mergeCommit", out var merge) && merge.ValueKind == JsonValueKind.Object
+                    ? ChecksOn(merge)
+                    : [],
             }
             : Result.Failure<PullFacts>($"gh gave an unknown state for {link.Label}: {Text(pull, "state")}");
 
@@ -725,6 +738,15 @@ public sealed record PullFacts(PullRequestLink Link, PullRequestState State, Mer
 
     /// <summary>The head commit's check rollup (statusCheckRollup.state), None when it has no checks (yet).</summary>
     public HeadChecks Checks { get; init; } = HeadChecks.None;
+
+    /// <summary>When it merged; null while open or closed, or when gh did not say (report #70).</summary>
+    public DateTimeOffset? MergedAt { get; init; }
+
+    /// <summary>
+    /// The merge commit's check runs and statuses, folded as main's are (report #70): empty unless merged. The red main
+    /// reads them to find the tracked merge that broke main when no merge follow is left to say so.
+    /// </summary>
+    public ValueList<MainCheck> MergeChecks { get; init; } = [];
 
     /// <summary>
     /// The repository's default branch as the same answer saw it (task fdf06e82): the same on every fact of one poll, read
