@@ -515,6 +515,29 @@ public partial class TasksBoardTests
         Assert.Equal([k.Done, k.Asking, k.Idle, k.Working, k.Note], t.Window.Keys);
     });
 
+    // DESKBAR TASK 7f5f1401 (Petre: "i added the task and it's missing in recent"). He added a task from the bar while at
+    // the panel's Recent tab, and the line hold (TasksBoard.LineHold.cs) kept it out: a thread opened in the List earlier
+    // was still in the board's open set, the Inbox list draws no threads, so nothing was open on screen, yet the list held
+    // still for as long as he kept touching the panel. In the Inbox only an open page holds the list now.
+    [Fact]
+    public void A_task_added_elsewhere_shows_in_recent_at_once_with_no_page_open() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var k = InboxTasks(t);
+        t.Controller.Show();
+        // A thread opened in the List, then the Inbox: the id stays open on the board, with no page on show.
+        t.Controller.Pick(k.Note);
+        ChooseInbox(t);
+        t.Window.ChooseInboxTab(InboxTab.Recent);
+        Assert.Null(t.Window.InboxPageShown);
+        TouchPanel(t.Window);
+
+        // The bar's add box goes to the service, not through the panel, so nothing in the panel picks the new task.
+        var added = t.Tasks.AddNote("why the limit?", Maybe<Guid>.None).Value.Id;
+
+        Assert.Equal(added, DrawnInboxLines(t)[0]);
+    });
+
     // On All every line is on show, so a task shown from outside opens its page without leaving All, and a note added
     // from the panel glows there too.
     [Fact]
