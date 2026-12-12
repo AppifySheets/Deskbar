@@ -788,6 +788,12 @@ public partial class TasksWindow
             });
         var key = InboxWorkspaceGroups.FoldKey(run.Workspace);
         var button = InboxButton(line, name, () => Actions?.FoldWorkspace?.Invoke(key, !folded), new Thickness(0, 2, 6, 2), Brushes.Transparent, 5);
+        // AT THE LEFT EDGE (task 86b4716c, "align groups to the left"): Flat's FlatButton template centres its content and
+        // ignores HorizontalContentAlignment, so each caption sat in the middle of the panel by its own width, a folded one
+        // with a long summary further left than a short one. LinkButton is that template with the content stretched, as the
+        // page's parent band and subtask links use; its hover fills the button's background, transparent here, so the
+        // whole caption row lights up under the mouse, which says it is a button.
+        button.Template = (ControlTemplate)FindResource("LinkButton");
         // Stretched to the panel's width, so the summary has a width to be cut against; the content stays at the left.
         button.HorizontalAlignment = HorizontalAlignment.Stretch;
         button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
