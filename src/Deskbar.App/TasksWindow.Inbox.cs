@@ -334,15 +334,24 @@ public partial class TasksWindow
     {
         var button = InboxButton(Row(Text(chip.Name, 12, chip.On ? InboxLook.Ink : InboxLook.Ink2),
                 Text(chip.Count.ToString(), 12, InboxLook.Ink, FontWeights.SemiBold, new Thickness(5, 0, 0, 0))),
-            MachineChipName(chip.Name), () => Actions?.FilterMachine?.Invoke(chip.Machine), new Thickness(8, 3, 8, 3),
+            MachineChipName(chip.Name), () => PickMachine(chip), new Thickness(8, 3, 8, 3),
             chip.On ? InboxLook.Raised : Brushes.Transparent, 9, InboxLook.StrongLine);
-        button.Margin = new Thickness(6, 0, 0, 0);
+        // Spaced on both sides vertically too: wrapped under the switch, a chip must not touch it.
+        button.Margin = new Thickness(6, 2, 0, 2);
         button.VerticalAlignment = VerticalAlignment.Center;
         button.ToolTip = chip.On
             ? $"Showing only the tasks running on {chip.Name}. Click to show every task."
             : $"{chip.Count} {(chip.Count == 1 ? "task runs" : "tasks run")} on {chip.Name}. Click to list only those.";
         AutomationProperties.SetItemStatus(button, chip.On ? "checked" : "unchecked");
         return button;
+    }
+
+    // A machine chip's click (see MachineChipButton). Turning one on also turns to All: its number counts the machine's tasks
+    // on every tab (review of task 5602b339), and on Needs you or Notes the click would show only part of them.
+    void PickMachine(MachineChip chip)
+    {
+        Actions?.FilterMachine?.Invoke(chip.Machine);
+        if (!chip.On && inboxTab != InboxTab.All) ChooseInboxTab(InboxTab.All);
     }
 
     UIElement InboxHeaderOf(TasksView view, InboxView inbox)
@@ -422,7 +431,11 @@ public partial class TasksWindow
             $"The tasks of every workspace in {group}, the group of the workspace you are on, following you when you switch desktops", "This group")));
         two.Children.Add(Segment("Everywhere", view.Where.Any, () => Actions?.FilterWorkspace(TaskWorkspaceFilter.All),
             "The tasks of every workspace"));
-        scope.Children.Add(new Border
+        // The workspace switch and, after it, the machine chips share one WrapPanel that fills what Sort and Filter leave
+        // (the row's last child, LastChildFill): at the panel's narrow widths the chips wrap under the switch instead of
+        // being clipped by the DockPanel (review of task 5602b339: at 360 DIP about 50 DIP were left for two ~80 DIP chips).
+        var left = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        left.Children.Add(new Border
         {
             Background = InboxLook.Surface, BorderBrush = InboxLook.Hairline, BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(9), Padding = new Thickness(2), Child = two,
@@ -431,9 +444,11 @@ public partial class TasksWindow
         // inbox, tasks running on different boxes", and he picked option B of
         // https://claude.ai/artifact/1XjhT92txtWb32pmSBy4y9, in this row): this PC and each paired server, outlined like a
         // line's server chip, with how many tasks run there under the other filters. A click lists only that machine's
-        // tasks (TasksBoard.FilterMachine), again lists every task; the one in force is filled. None while no server is
-        // paired, so the row stays as it was. Short names keep the row from crowding Sort and Filter at 360 DIP.
-        view.Machines.ToList().ForEach(m => scope.Children.Add(MachineChipButton(m)));
+        // tasks (TasksBoard.FilterMachine) on the All tab, where the count holds, and again lists every task; the one in
+        // force is filled. None while no server is paired, so the row stays as it was.
+        view.Machines.ToList().ForEach(m => left.Children.Add(MachineChipButton(m)));
+        scope.LastChildFill = true;
+        scope.Children.Add(left);
         header.Children.Add(scope);
 
         // 4. WHAT HIDES TASKS, while the sheet is folded (task e11a8854, InboxTabs.Hiding has the why): "Only" and a chip per
