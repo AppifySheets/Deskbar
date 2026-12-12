@@ -8426,7 +8426,7 @@ public partial class FloatingBar : Window
         restore.Click += (_, _) => Report(manager.RestoreTitle(row.Window.Handle));
         menu.Items.Add(restore);
 
-        // "Split <app> windows last" and "Don't split this tile" (FloatingBar.Tiling.cs): the last items before the
+        // "Split <app> windows last" and "Pin here" / "Unpin" (FloatingBar.Tiling.cs): the last items before the
         // closing group. The first is about the app and is offered on any of its windows, except Deskbar's own (never
         // tiles) and a Store app's shared frame, where the process is every Store app at once, as for "Rename all";
         // the second is about this tile and shows only while the window is one.

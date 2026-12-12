@@ -161,14 +161,16 @@ public sealed partial class RemoteControl
             _ => ControlReply.Fail(ControlUsage.LineFor("split-last")),
         };
 
-    // The icon menu's "Don't split this tile" (Tiler.Lock.cs): a locked tile is never the one a new window halves.
-    // The Tiler refuses a window that is not a tile, and that refusal is the reply.
-    ControlReply LockTile(string hwnd, string onOff) =>
+    // The icon menu's "Pin here" / "Unpin" (Tiler.Lock.cs): a pinned tile keeps its exact rectangle while the other
+    // tiles of its screen are laid out around it. `command` is the name it came in by (`pin-tile`, or its old name
+    // `lock-tile`), so a wrong argument is answered with that command's own usage line. The Tiler refuses a window that
+    // is not a tile, and that refusal is the reply.
+    ControlReply LockTile(string hwnd, string onOff, string command) =>
         onOff.ToLowerInvariant() switch
         {
             "on" or "true" or "yes" => OnWindow(hwnd, w => SetTileLocked(w.Handle, true)),
             "off" or "false" or "no" => OnWindow(hwnd, w => SetTileLocked(w.Handle, false)),
-            _ => ControlReply.Fail(ControlUsage.LineFor("lock-tile")),
+            _ => ControlReply.Fail(ControlUsage.LineFor(command)),
         };
 
     Result SetTileLocked(WindowHandle window, bool on) =>

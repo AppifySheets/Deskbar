@@ -324,7 +324,7 @@ public class FloatingBarRebuildTests
         var menu = FloatingBar.MenuOf(IconButtons(bar.Rows).First());
 
         Assert.NotNull(menu);
-        // VISIBLE items: "Don't split this tile" is on every icon menu but collapsed unless the window is a tile
+        // VISIBLE items: "Pin here" is on every icon menu but collapsed unless the window is a tile
         // (FloatingBar.Tiling.cs, FloatingBarTileLockMenuTests), and the harness has no Tiler.
         Assert.Equal(
             ["Rename this window…", "Rename by title pattern…", "Rename all rdm windows…", "Remember rdm's workspace", "Break out to a new workspace", "Restore title",

@@ -134,7 +134,25 @@ public sealed partial class Tiler
     //
     // It has side effects (it takes the pending leaver, and may store), so a caller asks it once per layout and
     // passes the answer on rather than asking again (see OnSettled).
-    TileLayout LayoutOn(Workspace workspace, TileScreen screen, int count)
+    //
+    // PINNED TILES (Tiler.Lock.cs): the fit is then held, every pinned tile among `windows` brought back to its span
+    // (PinsHeld, TilePin.Held), and a held layout that differs from the fit is stored as well (not in a returning
+    // screen's grace period, as above), so whatever reads the stored layout later (a drop, an arrival, a minimized
+    // tile's spot) reads what the screen shows. `windows` is the screen's order, which says which leaf is whose.
+    TileLayout LayoutOn(Workspace workspace, TileScreen screen, IReadOnlyList<WindowHandle> windows)
+    {
+        var fitted = FittedOn(workspace, screen, windows.Count);
+        var held = PinsHeld(fitted, windows);
+        if (held.Near(fitted)) return fitted;
+        if (!InGrace(KeyOf(screen)))
+            StoreLayout(workspace, KeyOf(screen), held)
+                .Tap(() => trace?.Invoke($"tile: {workspace.Name} screen {screen.Number}: pinned tiles held, sizes {Show(held)}"))
+                .TapError(error => trace?.Invoke($"tile: {workspace.Name} screen {screen.Number}: storing the held pins failed: {error}"));
+        return held;
+    }
+
+    // LayoutOn before the pins are held: the stored layout fitted to `count` windows, with the side effects above.
+    TileLayout FittedOn(Workspace workspace, TileScreen screen, int count)
     {
         if (count == 0) return TileLayout.Automatic(0);
 
@@ -275,7 +293,7 @@ public sealed partial class Tiler
         leavers.Keys.Where(k => k.Workspace == workspace.Id).Select(k => k.Screen).ToList()
             .Where(n => screens.ContainsKey(n) && stayed.On(n).Count > 0)
             .ToList()
-            .ForEach(n => LayoutOn(workspace, screens[n], stayed.On(n).Count));
+            .ForEach(n => LayoutOn(workspace, screens[n], stayed.On(n)));
     }
 
     // A screen whose last tile just left keeps no opening (review finding on change 3; the design: "the last tile on

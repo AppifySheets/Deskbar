@@ -423,7 +423,7 @@ public sealed partial class Tiler(WorkspaceManager manager, IVirtualDesktopServi
             putBacks.Remove(e.Window.Handle);
             leftAlone.Remove(e.Window.Handle);
             ForgetUsed(e.Window.Handle);
-            // Its lock too (Tiler.Lock.cs): a recycled handle must not come back locked.
+            // Its pin too (Tiler.Lock.cs): a recycled handle must not come back pinned.
             ForgetLock(e.Window.Handle);
             // And whether it floats (Tiler.Float.cs), for the same reason.
             ForgetFloating(e.Window.Handle);
@@ -631,7 +631,7 @@ public sealed partial class Tiler(WorkspaceManager manager, IVirtualDesktopServi
         // takes the screen's pending leaver and may store), so the same fit lays out the slots here and is handed
         // to MovedASplit, which moves a split on exactly the layout these slots describe.
         var layout = screens.TryGetValue(screenNow, out var screen)
-            ? Maybe.From(LayoutOn(workspace, screen, onScreen.Count))
+            ? Maybe.From(LayoutOn(workspace, screen, onScreen))
             : Maybe<TileLayout>.None;
         var slots = layout.Map(fitted => SlotsOf(screens[screenNow], onScreen, fitted))
             .GetValueOrDefault(new Dictionary<WindowHandle, WindowRect>());
@@ -651,9 +651,17 @@ public sealed partial class Tiler(WorkspaceManager manager, IVirtualDesktopServi
             return;
         }
 
+        // A PINNED window moved or resized by hand ITSELF (Tiler.Lock.cs): its pin comes off for this Settled, so the
+        // re-tiles below do not push it back, and goes back on afterwards where the window ended up (Repinned). The
+        // early returns above are no move by hand (our own Place's echo, an un-maximize) and keep the pin as it is.
+        var pin = TakePin(window);
+
         // Step 6. A resize by hand is handled there in full; anything else goes on to the move rules unchanged.
         if (MovedASplit(workspace, window, frame, screenNow, screens, board, slots, layout, echo))
+        {
+            Repinned(window, pin);
             return;
+        }
 
         // A drop by hand is judged where the pointer let go (SettledMove.DecideAt has the reason), on the screen the
         // pointer is on; anything else (a keyboard snap, an app moving itself) by the window's centre, as before.
@@ -691,14 +699,25 @@ public sealed partial class Tiler(WorkspaceManager manager, IVirtualDesktopServi
             outcome = SettledMove.Decide(window, frame, screenNow, board, slots);
 
         Drop(workspace, board, screens, window, frame, Checked(outcome), decidedOn, decidedSlots);
+        Repinned(window, pin);
     }
 
     // An IntoHalf is for a screen that holds no tile (SettledMove.Across reads "no tile" off the slots it was handed).
     // The one way the slots can be empty while the board is not is a grid too small for its work area (SlotsOf), and
     // halving such a screen would throw its windows' layout away, so the drop joins it instead, as it did before the
     // halves. Applied to the outcome by the drop and by the preview alike (Tiler.Drag.cs), so the two never disagree.
+    //
+    // A PINNED tile is no drop target (Tiler.Lock.cs): a swap with it would move it, and a drop on its edge would halve
+    // it, so either goes back to its slot instead. Only the TARGET is checked, so a pinned window dragged by hand
+    // itself still swaps and lands like any other (and is pinned again where it lands, Repinned).
     MoveOutcome Checked(MoveOutcome outcome) =>
-        outcome is MoveOutcome.IntoHalf half && Board.On(half.Screen).Count > 0 ? new MoveOutcome.JoinScreen(half.Screen) : outcome;
+        outcome switch
+        {
+            MoveOutcome.IntoHalf half when Board.On(half.Screen).Count > 0 => new MoveOutcome.JoinScreen(half.Screen),
+            MoveOutcome.Swap swap when IsPinned(swap.With) => new MoveOutcome.BackToSlot(),
+            MoveOutcome.Beside beside when IsPinned(beside.Target) => new MoveOutcome.BackToSlot(),
+            _ => outcome
+        };
 
     // Carries out a drop's outcome for `window`, let go at `frame`: a tile of `board` (OnSettled), or a floated window
     // docking (Tiler.Float.cs, DockFloating), which is on no screen of the board and so is handled like a tile dragged
@@ -1212,7 +1231,7 @@ public sealed partial class Tiler(WorkspaceManager manager, IVirtualDesktopServi
     // is the layout stored for this screen (LayoutOn: the automatic layout when there is none, which is the equal grid
     // exactly), fitted to this many windows, the windows taking its leaves in slot order around any opening.
     IReadOnlyDictionary<WindowHandle, WindowRect> SlotsOf(Workspace workspace, TileScreen screen, IReadOnlyList<WindowHandle> windows) =>
-        SlotsOf(screen, windows, LayoutOn(workspace, screen, windows.Count));
+        SlotsOf(screen, windows, LayoutOn(workspace, screen, windows));
 
     // The same, with a layout the caller already fitted (OnSettled, which also hands it to MovedASplit). Every slot a
     // window is given or judged against comes from here, with the windows' learned minimums (Tiler.Minimums.cs), so a

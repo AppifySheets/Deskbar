@@ -2343,7 +2343,7 @@ public partial class App : Application
             // is honoured.
             isPro: () => Core.Tiling.TilingGate.Allowed(Entitlement.Current.IsPro),
             tasks: tasks,
-            // `lock-tile`, the icon menu's "Don't split this tile" (Tiler.Lock.cs). `tiler` is read when the command
+            // `pin-tile` (and its old name `lock-tile`), the icon menu's "Pin here" / "Unpin" (Tiler.Lock.cs). `tiler` is read when the command
             // arrives: requests run on the UI thread after startup, and a copy with no Tiler refuses.
             setTileLocked: (window, on) => tiler?.SetTileLocked(window, on) ?? Result.Failure("Tiling is not running."),
             // `float`, the icon menu's "Float this window" and the arrival label's Undo (Tiler.Float.cs), read the same way.
@@ -3316,7 +3316,7 @@ public partial class App : Application
                 SessionFolders = () => tasks is { } board
                     ? board.Board.Tasks.SelectMany(t => t.Sessions).Select(s => s.Folder).Where(f => f != "").ToList()
                     : [],
-                // The icon menu's "Don't split this tile" (FloatingBar.Tiling.cs, Tiler.Lock.cs), read the same way.
+                // The icon menu's "Pin here" / "Unpin" (FloatingBar.Tiling.cs, Tiler.Lock.cs), read the same way.
                 TileLockOf = handle => tiler?.TileLockOf(handle) ?? Maybe<bool>.None,
                 SetTileLocked = (handle, on) => tiler?.SetTileLocked(handle, on) ?? Result.Failure("Tiling is not running."),
                 // "Float this window" and the arrival label's Undo (FloatingBar.ArrivalFlash.cs, Tiler.Float.cs), the same way.

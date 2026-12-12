@@ -33,9 +33,9 @@ On that screen it takes the whole screen if it is empty, or a space kept open th
 - If you work in the right-hand column, they stack in the left-hand one instead.
 - With one window, or one stack running the full width, the first new window opens a column on the right, a third of the screen wide. Your window narrows once, to two thirds, and later windows stack in the new column.
 
-A column holding a locked tile, or one of the three latest windows of an app you split last, is passed over the same way as the column you work in. With both edge columns passed over, a new third-wide column opens at the right edge and the others narrow evenly.
+A column holding a pinned tile, or one of the three latest windows of an app you split last, is passed over the same way as the column you work in. With both edge columns passed over, a new third-wide column opens at the right edge and the others narrow evenly.
 
-To lock a tile, right-click its icon on the bar and tick **Don't split this tile**. The lock lasts until the window closes or Deskbar restarts. To keep every window of an app out of the landing column's way, right-click one of its icons and tick **Split <app> windows last** (for VS Code, **Split Code windows last**). It covers the app's three latest windows and is kept across restarts.
+To keep a tile exactly where it is and at its size, right-click its icon on the bar and choose **Pin here**. New windows, closing windows and separators you drag are laid out around it in the rest of its screen, and a separator dragged against it stops at its edge. A window dropped on a pinned tile goes back where it was. Moving or resizing the pinned window yourself pins it again in its new place. If a pinned tile is left with nothing beside it on one side, it grows to that edge of the screen until another window lands there. **Unpin** lets it move again. The pin lasts until the window closes or Deskbar restarts. To keep every window of an app out of the landing column's way, right-click one of its icons and tick **Split <app> windows last** (for VS Code, **Split Code windows last**). It covers the app's three latest windows and is kept across restarts.
 
 ### Seeing what a new window did
 
@@ -53,7 +53,7 @@ The gap between tiled windows is in the Windows on the desktop section of Manage
 
 ## From a script
 
-`deskbar.cmd split-last <hwnd> on` does what **Split <app> windows last** does, for the app owning that window. `deskbar.cmd lock-tile <hwnd> on` does what **Don't split this tile** does. `deskbar.cmd float <hwnd> on` does what **Float this window** and Undo do, and `off` tiles the window again. The window handle comes from `deskbar.cmd windows`.
+`deskbar.cmd split-last <hwnd> on` does what **Split <app> windows last** does, for the app owning that window. `deskbar.cmd pin-tile <hwnd> on` does what **Pin here** does, and `off` does what **Unpin** does (`lock-tile` is the old name and still works). `deskbar.cmd float <hwnd> on` does what **Float this window** and Undo do, and `off` tiles the window again. The window handle comes from `deskbar.cmd windows`.
 
 ## Related
 

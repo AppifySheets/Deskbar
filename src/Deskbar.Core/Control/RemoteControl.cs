@@ -59,9 +59,9 @@ namespace Deskbar.Core.Control;
 //
 // `tasks` is the task service for `task` (RemoteControl.Tasks.cs). Left null, every `task` command refuses.
 //
-// `setTileLocked` locks or unlocks a tile (`lock-tile <hwnd> on|off`, the twin of the icon menu's "Don't split this
-// tile"; Tiler.Lock.cs). The lock is the Tiler's, which lives in the app, so the app hands in how; left null,
-// `lock-tile` refuses.
+// `setTileLocked` pins or unpins a tile (`pin-tile <hwnd> on|off`, the twin of the icon menu's "Pin here" / "Unpin";
+// Tiler.Lock.cs; `lock-tile` is its old name and does the same). The pin is the Tiler's, which lives in the app, so the
+// app hands in how; left null, both refuse.
 //
 // `setFloating` floats a window out of tiling or tiles it again (`float <hwnd> on|off`, the twin of the icon menu's
 // "Float this window" and of Undo on the arrival label; Tiler.Float.cs). Left null, `float` refuses.
@@ -277,7 +277,8 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
         ("split-last", [var hwnd, var onOff]) => SplitLast(hwnd, onOff),
         ("restore-title", [var hwnd]) => RestoreTitle(hwnd),
         ("break-out", [var hwnd]) => BreakOut(hwnd),
-        ("lock-tile", [var hwnd, var onOff]) => LockTile(hwnd, onOff),
+        ("pin-tile", [var hwnd, var onOff]) => LockTile(hwnd, onOff, "pin-tile"),
+        ("lock-tile", [var hwnd, var onOff]) => LockTile(hwnd, onOff, "lock-tile"),
         ("float", [var hwnd, var onOff]) => Float(hwnd, onOff),
         ("keep-clear", []) => KeepClearList(),
         ("keep-clear", [var screen, var onOff]) => KeepClear(screen, onOff),
