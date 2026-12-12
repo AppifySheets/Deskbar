@@ -484,6 +484,16 @@ public class RemoteControlTaskTests
         Assert.Null(manager.State.Manager);
     }
 
+    // The sort-out session's hand-off hands off the session's own task, so without --session there is nothing it can mean.
+    [Fact]
+    public void A_hand_off_without_its_session_is_refused()
+    {
+        var reply = Run(Started(), "task", "hand-off", "Deskbar", "--folder", @"C:\repos\TaskSpaces");
+
+        Assert.Equal(ControlReply.Failed, reply.ExitCode);
+        Assert.Contains("task hand-off is a session's form and needs --session <id>", reply.Output);
+    }
+
     [Fact]
     public void A_non_manager_ask_without_its_session_is_still_refused()
     {
@@ -1554,7 +1564,10 @@ public class RemoteControlTaskTests
              "brief <markdown>|- --session <session>",
              "ask <question>|- --session <session>", "ask <text>|- --deploy --session <session>", "ask --again --session <session>", "answered --session <session>",
              "ask <question>|- [--task <id>]   (the manager session, from its folder)", "answered   (the manager session, from its folder)",
-             "done --session <session>", "comment <markdown>|- --session <session>",
+             "done --session <session>",
+             // The sort-out session design: a sort-out session files its task and starts the repo session.
+             "hand-off <workspace> --folder <path> --session <session>",
+             "comment <markdown>|- --session <session>",
              "later <title>|- --session <session>",
              // Subtasks: a session splits its work and reads its family.
              "subtask <title>|- [--no-start] [--model <model>] --session <session>", "batch [--off] --session <session>",

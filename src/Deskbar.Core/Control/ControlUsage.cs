@@ -233,6 +233,7 @@ public static class ControlUsage
             new("task", "answered   (the manager session, from its folder)",
                 "the manager's question is settled and its line goes; the user's reply to the manager clears it too"),
             new("task", "done --session <session>", "a session marks its own task done; only you close it"),
+            new("task", "hand-off <workspace> --folder <path> --session <session>", "a sort-out session files its task in a workspace and starts its session in that folder"),
             new("task", "comment <markdown>|- --session <session>", "a comment on the session's own task, signed by the session"),
             new("task", "later <title>|- --session <session>",
                 "a backlog note on the caller's workspace, a follow-up for later, linked as related to the session's\n"

@@ -168,7 +168,9 @@ public sealed partial class RemoteControl
             ["done"] or ["answered"] or ["join", _] or ["new", _] or ["status-line", _] or ["ask", _] or ["ask", _, "--deploy"] or ["ask", "--deploy", _] or ["later", _] or ["subtask", ..] or ["pr", _] or ["pr", _, "--deploy"]
                 or ["issue", _] or ["issue", _, "--filed"] or ["duplicate-of", _] or ["relate", _] or ["unrelate", _] or ["deployed", _]
                 or ["fixes", _] or ["fixed-by", _]
-                or ["batch"] or ["batch", "--off"] =>
+                or ["batch"] or ["batch", "--off"]
+                // The sort-out session's hand-off (SessionHandOff) is only ever a session's: it hands off the session's task.
+                or ["hand-off", ..] =>
                 ControlReply.Fail($"task {args[0]} is a session's form and needs --session <id>"),
             // In the bar's order, the Done tasks' full discs before their hollow rings (task a1debf34, TaskBoard.Pinned).
             ["list"] => Success(service.Board.Pile(t => service.DeliveryOf(t).Shipping).Select(Listed).ToArray()),
@@ -1098,6 +1100,11 @@ public sealed partial class RemoteControl
     // asks it) gets no second one, and the refusal names it. Two starts quicker than
     // the first session's join still both go; the second then stands down at its own join (TaskService.JoinOrHandOver).
     ControlReply TaskStart(TaskService service, TaskSessionCommands commands, string id, Maybe<string> given, Maybe<string> model) =>
+        TaskStarted(service, commands, id, given, model).Match(task => Success(Describe(task)), ControlReply.Fail);
+
+    // TaskStart's checks and start, answering with the task read back, so `task hand-off` (SessionHandOff) starts its repo
+    // session down the very same road: closed, held by hand and held by a running session are all refused the same way.
+    Result<TaskItem> TaskStarted(TaskService service, TaskSessionCommands commands, string id, Maybe<string> given, Maybe<string> model) =>
         service.Board.Find(id)
             .Ensure(task => task.IsOpen, ClosedTaskRefusal)
             // Either kind of his hold (ReserveStop.HeldByHand): one until the limits are back is his "not now" too.
@@ -1112,8 +1119,41 @@ public sealed partial class RemoteControl
                 .Bind(named => given.Or(() => commands.Folders(task) is [var only] ? only : Maybe<string>.None)
                     .ToResult(FolderRefusal(commands.Folders(task)))
                     .Bind(folder => (commands.StartQuietly ?? commands.Start)(task, folder, named)))
-                .Map(() => service.Board.Tasks.First(t => t.Id == task.Id)))
-            .Match(task => Success(Describe(task)), ControlReply.Fail);
+                .Map(() => service.Board.Tasks.First(t => t.Id == task.Id)));
+
+    // `task hand-off <workspace> --folder <path> --session <id>` (sort-out session design, step 7): the sort-out session
+    // files its task and starts the session that does the work.
+    //
+    // ALL OR NOTHING UP TO THE START. Everything that can be refused is checked before the board changes: that the session
+    // is the live sort-out session of a task flagged SortingOut (TaskBoard.HandingOff), that the workspace exists (`none`
+    // is refused: a hand-off files the task somewhere), and that the folder exists. Any refusal exits non-zero and leaves
+    // the board as it was. Then one save moves the task, clears the flag and detaches the session (TaskService.HandOff),
+    // and the repo session starts through TaskStarted, the capped quiet start `task start` uses, on the default model:
+    // the sort-out session runs on Sonnet, the work does not. The detach is what keeps that start from being refused as
+    // held by the sort-out session, which is still running while it waits for this reply.
+    //
+    // A START REFUSED AFTER THE HAND-OFF (Petre's hold, a closed task, `claude` failing to launch) keeps the hand-off: the
+    // task is filed where it belongs, and the failing reply says so and gives the `task start` that finishes the job. The
+    // sort-out session cannot hand off again (it is detached), so the reply is its one chance to tell the user.
+    ControlReply SessionHandOff(TaskService service, TaskSessionCommands commands, string session, string workspace, string path) =>
+        service.Board.HandingOff(session)
+            .Bind(_ => ResolveWorkspace(service, workspace, null))
+            .Bind(w => w.ToResult("task hand-off files the task in a workspace, and none is not one: name the workspace"))
+            .Bind(w => (Folder(path) ?? path) is var folder && commands.FolderExists(folder)
+                ? Result.Success((Workspace: w, Folder: folder))
+                : Result.Failure<(Guid Workspace, string Folder)>($"The folder {folder} does not exist; pass --folder with the repo the work belongs in. Nothing was handed off."))
+            .Bind(to => service.HandOff(session, to.Workspace).Map(task => (Task: task, to.Folder)))
+            .Match(handed => TaskStarted(service, commands, handed.Task.Id.ToString(), handed.Folder, Maybe<string>.None).Match(
+                    started =>
+                    {
+                        var reply = System.Text.Json.JsonSerializer.SerializeToNode(Describe(started), Json)!.AsObject();
+                        reply["outcome"] = $"Handed off to {WorkspaceNameOf(started.WorkspaceId) ?? workspace}; a Claude session is starting in {handed.Folder}. "
+                            + "This session is done with the task: end your turn.";
+                        return Success(reply);
+                    },
+                    error => ControlReply.Fail($"Handed off to {workspace}, but its session did not start: {error}. "
+                        + $"Start it with task start {handed.Task.Id.ToString()[..8]} --folder \"{handed.Folder}\".")),
+                ControlReply.Fail);
 
     // The refusal of a start on a task a running session holds (TaskStart, Deskbar-reports #29): one line, naming it.
     static string HeldBySessionRefusal(TaskItem task, TaskSession holder) =>

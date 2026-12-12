@@ -1298,6 +1298,9 @@ public sealed partial class RemoteControl
     //   task duplicate-of <id> --session <sid>  the session's own task closes as a duplicate of <id> (task links spec)
     //   task relate <id> --session <sid>        links the session's own task to <id> as related
     //   task unrelate <id> --session <sid>      removes that link
+    //   task hand-off <workspace> --folder <path> --session <sid>
+    //                                           a sort-out session files its task in the workspace, leaves it and starts its
+    //                                           session in the folder (sort-out session design, step 7; SessionHandOff)
     //
     // Everything but join, new, later and add acts on the session's OWN task (TaskBoard.TaskOf), which is the spec's rule that
     // a session only settles tasks it is working on: there is no id to point at someone else's. A session with no open
@@ -1422,6 +1425,13 @@ public sealed partial class RemoteControl
             ["new", var title] => Changed(TaskText.ForSession(title)
                 .Bind(text => service.Create(text.Title, Here(), service.NewSession(session, folder ?? ""), text.Description))),
             ["status-line", var text] => Changed(Own().Bind(t => service.SetStatusLine(t.Id, text).Map(() => t))),
+            // THE SORT-OUT SESSION HANDS ITS TASK OFF (sort-out session design, step 7; SessionHandOff in
+            // RemoteControl.Tasks.cs): files the task in the workspace, detaches this session and starts the repo session in
+            // the folder. Refused, changing nothing, for any session but the live sort-out session of a task being sorted out.
+            // The flag may come either side of the workspace.
+            ["hand-off", var workspace, "--folder", var path] => WithSessions(c => SessionHandOff(service, c, session, workspace, path)),
+            ["hand-off", "--folder", var path, var workspace] => WithSessions(c => SessionHandOff(service, c, session, workspace, path)),
+            ["hand-off", ..] => ControlReply.Fail($"task hand-off <workspace> --folder <path> --session {session}"),
             // `task brief <text>|-` (spec docs/superpowers/specs/2026-12-10-task-issue-design.md): the session rewrites its
             // task's "Context and decisions", a short current summary that replaces the last one. Own task only. Free text,
             // so it goes on stdin (ControlArguments.TextVerbs). Empty and over-long text are refused by the board.
