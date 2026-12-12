@@ -783,7 +783,25 @@ public sealed class RemoteHosting : IDisposable
 
     readonly Func<string, string, Maybe<HostedWarmth>> warmth;
 
+    // ONE SEND AT A TIME (review of the branch): the rows are taken, then the transcripts read for their warmth, which takes
+    // a varying while; two polls close together could otherwise send their rows out of order, and the client would hold the
+    // older ones until the next poll. Each send takes its rows only once the one before it has gone.
+    readonly SemaphoreSlim sending = new(1, 1);
+
     async Task SendRows()
+    {
+        await sending.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            await SendRowsInTurn().ConfigureAwait(false);
+        }
+        finally
+        {
+            sending.Release();
+        }
+    }
+
+    async Task SendRowsInTurn()
     {
         if (link.Server.State != LinkState.Connected) return;
         HostedRows rows;

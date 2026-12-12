@@ -93,8 +93,20 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         };
         // Nothing went: no round to end.
         if (sent.IsFailure) rounds = rounds.Remove(id);
+        // A ROUND THE CLIENT NEVER ENDS ENDS ITSELF (review of the branch): the client's end can be lost (its question timed
+        // out while a restart was under way, the link dropped, it restarted mid-round). Left standing, the round would refuse
+        // every later one for this session and leave a session resumed for it running. So once the client's own limit
+        // (KeepWarm.ReplyWithin) and a margin have passed, this round is ended here as the client would have ended it.
+        else
+            _ = Task.Delay(KeepWarm.ReplyWithin + RoundMargin).ContinueWith(_ => ui(() =>
+                rounds.TryGetValue(id, out var still) && still.At == at
+                    ? KeepWarmEnd(request with { Kind = HostedActKind.KeepWarmEnd, Text = "" })
+                    : Task.FromResult(Result.Success(new HostedActOutcome(HostedActRoad.None)))), TaskScheduler.Default);
         return sent;
     }
+
+    // How long past the client's own limit a round waits for the client's end before ending itself.
+    static readonly TimeSpan RoundMargin = TimeSpan.FromMinutes(2);
 
     async Task<Result<HostedActOutcome>> KeepWarmEnd(HostedActRequest request)
     {
