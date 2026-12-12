@@ -399,7 +399,7 @@ public sealed partial class Tiler
             .Concat(ProtectedAmong(board).Where(order.Contains))
             .Concat(lastUsed.HasValue ? [lastUsed.Value] : Array.Empty<WindowHandle>())
             .ToHashSet();
-        var (next, landed, where) = TileLanding.Land(order, layout, window, keep);
+        var (next, landed, where) = TileLanding.Land(order, layout, window, keep, LockedAmong(order));
         var into = board.Into(number, next);
         // Into hands the board back unchanged when the order does not fit; the window must never be lost from the board
         // for that, so it joins the end instead.
@@ -420,6 +420,7 @@ public sealed partial class Tiler
         {
             TileLanding.Where.RightColumn => "the right-hand column",
             TileLanding.Where.LeftColumn => "the left-hand column, the right-hand one holds a tile to keep",
+            TileLanding.Where.NewLeftColumn => "a new column at the left edge, the right-hand column holds a pinned tile",
             _ => "a new column at the right edge"
         };
 }

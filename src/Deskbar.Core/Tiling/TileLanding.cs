@@ -25,6 +25,11 @@ namespace Deskbar.Core.Tiling;
 //   3. When both edge columns hold one, or there is only one column, a NEW column opens at the right edge, a third of
 //      the screen wide (ColumnShare), and every other column narrows in proportion. With one window that is the
 //      mockup's first picture: the window you work in goes to two thirds, once; later newcomers stack in the new column.
+//      EXCEPT beside a PINNED tile (Tiler.Lock.cs, task 124d6d06): when the right-hand column holds a pinned tile and
+//      the left-hand one does not, the new column opens at the LEFT edge instead. A new column beyond a pinned tile at
+//      the right edge would leave the Tiler's hold no way to keep that tile's rectangle (the newcomer would sit between
+//      it and the screen's edge), so the pinned tile shrank anyway; at the left edge, the hold gives it its width back
+//      and the other columns make the room.
 //
 // No floor: a column keeps stacking past four rows (the mockup says so), and the Tiler's own minimum-size handling
 // (Tiler.Minimums.cs) still keeps a window that will not shrink from overlapping its neighbours.
@@ -36,14 +41,16 @@ public static class TileLanding
     public const double ColumnShare = 1.0 / 3;
 
     // Which rule placed the newcomer, for the trace and the tests.
-    public enum Where { RightColumn, LeftColumn, NewColumn }
+    public enum Where { RightColumn, LeftColumn, NewColumn, NewLeftColumn }
 
     // `newcomer` placed on a screen holding `order` (at least one window), laid out as `layout`. An opening the layout
     // keeps for these windows is closed first: the Tiler fills a kept opening BEFORE it gets here, so one still present
     // means nothing wanted it. A layout that does not describe these windows is read as the automatic one for the
     // count, as TileArrival did. Returns the new order (the newcomer at its leaf's slot), the new layout, and the rule.
+    // `pinned` are the pinned tiles among `keep` (rule 3's exception); none when left out.
     public static (IReadOnlyList<WindowHandle> Order, TileLayout Layout, Where Where) Land(
-        IReadOnlyList<WindowHandle> order, TileLayout layout, WindowHandle newcomer, IReadOnlySet<WindowHandle> keep)
+        IReadOnlyList<WindowHandle> order, TileLayout layout, WindowHandle newcomer, IReadOnlySet<WindowHandle> keep,
+        IReadOnlySet<WindowHandle>? pinned = null)
     {
         if (order.Count == 0) throw new ArgumentException("A landing needs a screen with at least one window.", nameof(order));
         var open = layout.HasOpeningFor(order.Count) ? TileArrange.Closed(layout) : layout;
@@ -52,10 +59,13 @@ public static class TileLanding
         var columns = ColumnsOf(read);
         bool Holds((int First, int Leaves) column) =>
             order.Skip(column.First).Take(column.Leaves).Any(keep.Contains);
+        bool HoldsPinned((int First, int Leaves) column) =>
+            pinned is not null && order.Skip(column.First).Take(column.Leaves).Any(pinned.Contains);
 
         var (layoutAfter, leaf, where) = columns.Count >= 2 && !Holds(columns[^1]) ? Stack(read, columns[^1], Where.RightColumn)
             : columns.Count >= 2 && !Holds(columns[0]) ? Stack(read, columns[0], Where.LeftColumn)
-            : NewColumn(read);
+            : columns.Count >= 2 && HoldsPinned(columns[^1]) && !HoldsPinned(columns[0]) ? NewColumn(read, TileArrange.Zone.Left)
+            : NewColumn(read, TileArrange.Zone.Right);
 
         var next = order.ToList();
         next.Insert(leaf, newcomer);
@@ -89,11 +99,12 @@ public static class TileLanding
         return (next, leaf, where);
     }
 
-    // Rule 3: a new right-hand column of ColumnShare beside the whole layout. Wrapping the root and letting Normal merge
-    // an Across root into it scales every old column by 1 - ColumnShare.
-    static (TileLayout Layout, int Leaf, Where Where) NewColumn(TileLayout layout)
+    // Rule 3: a new column of ColumnShare beside the whole layout, on `side` (Right, or Left beside a pinned right-hand
+    // column). Wrapping the root and letting Normal merge an Across root into it scales every old column by
+    // 1 - ColumnShare.
+    static (TileLayout Layout, int Leaf, Where Where) NewColumn(TileLayout layout, TileArrange.Zone side)
     {
-        var (next, leaf) = layout.InsertBeside(0, layout.Count, TileArrange.Zone.Right, ColumnShare);
-        return (next, leaf, Where.NewColumn);
+        var (next, leaf) = layout.InsertBeside(0, layout.Count, side, ColumnShare);
+        return (next, leaf, side == TileArrange.Zone.Left ? Where.NewLeftColumn : Where.NewColumn);
     }
 }

@@ -85,6 +85,27 @@ public sealed class TileLandingTests
         Assert.Equal([W(1), W(2), New], order);
     }
 
+    // Both edge columns kept, the right-hand one holding a PINNED tile (task 124d6d06): the new column opens at the LEFT
+    // edge, so the Tiler's hold can give the pinned tile its width back (a column beyond it would sit between it and the
+    // screen's edge).
+    [Fact]
+    public void Beside_a_pinned_right_hand_column_the_new_column_opens_at_the_left_edge()
+    {
+        var (order, layout, where) = TileLanding.Land([W(1), W(2)], Tree(Across(C(L, .5), C(L, .5))), New, Keep(1, 2), Keep(2));
+        Assert.Equal(TileLanding.Where.NewLeftColumn, where);
+        Assert.Equal("A[L 0.333333, L 0.333333, L 0.333333]", Text(layout));
+        Assert.Equal([New, W(1), W(2)], order);
+    }
+
+    // Both edge columns pinned: nothing to gain from the left edge, so the new column opens at the right as before.
+    [Fact]
+    public void With_both_edge_columns_pinned_the_new_column_stays_at_the_right_edge()
+    {
+        var (order, _, where) = TileLanding.Land([W(1), W(2)], Tree(Across(C(L, .5), C(L, .5))), New, Keep(1, 2), Keep(1, 2));
+        Assert.Equal(TileLanding.Where.NewColumn, where);
+        Assert.Equal([W(1), W(2), New], order);
+    }
+
     // A full-width stack is one column: the newcomer opens a column beside the whole stack.
     [Fact]
     public void A_full_width_stack_gets_a_column_beside_it()

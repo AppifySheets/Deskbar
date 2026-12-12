@@ -130,4 +130,26 @@ public sealed partial class TilerTests
         Assert.Equal(Maybe.From(false), tiler.TileLockOf(W(1)));
         Assert.NotEqual(Grid(2)[0], surface.Frames[W(1)]);
     }
+
+    // A pinned window put in a half from the tile options pill goes there, and is pinned there: the pill's move is the
+    // user moving it, as a drag is, so the hold does not push it back to where it was pinned. The newcomer after it
+    // lands in a new column at the LEFT edge (TileLanding, rule 3's exception), so the pinned right half keeps its width.
+    [Fact]
+    public void A_pinned_window_moved_from_the_pill_is_pinned_where_it_lands()
+    {
+        new[] { 1, 2, 3 }.ToList().ForEach(n => Exists(W(n), alpha));
+        Start();
+        Assert.True(tiler.SetTileLocked(W(2), true).IsSuccess);
+
+        tiler.PlaceTile(W(2), TilePlace.Right);
+
+        Assert.Equal(TilePlace.Right, tiler.PlaceOf(W(2)));
+        Assert.Equal(Maybe.From(true), tiler.TileLockOf(W(2)));
+        var pinnedAt = surface.Frames[W(2)];
+        Uses(W(1));
+
+        Opens(W(4), alpha);
+
+        Assert.Equal(pinnedAt, surface.Frames[W(2)]);
+    }
 }

@@ -1065,6 +1065,12 @@ P5. Drag the pinned tile itself onto another tile: they swap, and the pin follow
     pinned again at ...`). Resize the pinned tile by its own edge: it keeps the new size from then on.
 P6. Minimize the pinned tile and restore it: it comes back to the same rectangle, still pinned.
 P7. Unpin it, open a new window from it: the new window halves it as before.
+P8. Rest the pointer on a tile's title bar: the pill shows "Pin here" between the screen buttons and Break out.
+    Click it; open the pill again: it reads "Unpin", lit. The icon menu says "Unpin" too.
+P9. Pin a tile, then click "Right half" on its pill: it moves to the right half and stays pinned there (`moved by
+    hand, pinned again at 50%-100% across`). Click into the left-hand tile and open a new window: it opens a new
+    column at the LEFT edge (`a new column at the left edge, the right-hand column holds a pinned tile`), and the
+    pinned right half keeps its width.
 
 ## Recent windows of an app split last
 
