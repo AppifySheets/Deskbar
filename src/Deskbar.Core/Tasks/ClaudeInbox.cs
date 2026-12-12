@@ -394,6 +394,13 @@ public sealed class ClaudeInbox : IDisposable
             {
                 Settled(link.Key);
                 assigners.Remove(link.Key);
+                // NO "ASSIGNED AGAIN" WAKE FOR THE CLAIM'S OWN ASSIGNMENT (review of Task 5, finding 1). An intake issue
+                // won here was assigned to this login by the claim itself, so the next tick finds it in the assigned list,
+                // where no earlier answer had it: it would count as an ARRIVAL (Sorted), Decide would answer Wake (Start
+                // clears the Unclaimed mark), and a StartsNew nudge could start a second session beside the start still
+                // queued. The thread is counted as already seen by the assigned source instead. A source with no memory
+                // yet needs nothing: its first answer primes and wakes nothing anyway.
+                if (seen.TryGetValue(AssignedSource, out var keys)) keys.Add(link.Key);
                 trace?.Invoke($"claude inbox: Start claimed {link.Key} for task {taskId:N}");
             });
 

@@ -193,7 +193,8 @@ public sealed class ClaudeTaskActions : IDisposable
 
     /// <summary>The pipe's three verbs (RemoteControl.Tasks.cs), answered by the methods the clicks use.</summary>
     // A resume they cause is the pipe's in the wake ledger (pipe-go), not the user's click.
-    public TaskSessionCommands Commands => new(task => Go(task, WakeReason.PipeGo), Folders, (task, folder, model) => Start(task, folder, model),
+    // The pipe's starts write an Unclaimed task's refusal on the task too (SaidOnTask): their reply reaches only the caller.
+    public TaskSessionCommands Commands => new(task => Go(task, WakeReason.PipeGo), Folders, (task, folder, model) => SaidOnTask(task.Id, Start(task, folder, model)),
         (task, session) => OpenSession(task, session, WakeReason.PipeGo))
     {
         StopAndClose = StopAndClose,
@@ -203,9 +204,9 @@ public sealed class ClaudeTaskActions : IDisposable
         SwitchMode = SwitchModeOf,
         // A session's `task subtask` (task fa056b2f) and the pipe's `task start` (task 43833985): the start nobody
         // clicked for, with no window and no message.
-        StartQuietly = (task, folder, model) => Start(task, folder, model, quiet: true),
+        StartQuietly = (task, folder, model) => SaidOnTask(task.Id, Start(task, folder, model, quiet: true)),
         // `task start <id> --anyway` and `task hold <id>` (task baf83d68), the line menu's Start anyway and Hold.
-        StartAnyway = StartAnyway,
+        StartAnyway = (task, folder) => SaidOnTask(task.Id, StartAnyway(task, folder)),
         Hold = (task, untilLimits) => Hold(task, untilLimits),
     };
 
@@ -225,6 +226,12 @@ public sealed class ClaudeTaskActions : IDisposable
     public Result<string> StartAnyway(TaskItem task, Maybe<string> folder = default) =>
         !manager.State.ClaudeTasksInEffect
             ? Result.Failure<string>(FeatureOff)
+            // A click-made task waiting for Start (TaskItem.Unclaimed) is refused BEFORE seams.StartAnyway, which lifts the
+            // task's holds: they must not go for a start that will not happen (review of Task 5, finding 2). Start anyway is
+            // not the press that claims (see Start); the line menu shows this refusal on the line, the pipe's twin writes it
+            // on the task (SaidOnTask).
+            : Current(task.Id).GetValueOrDefault(task).Unclaimed
+                ? Result.Failure<string>(UnclaimedRefusal)
             : seams.StartAnyway(task.Id).Bind(went => went switch
             {
                 StartedAnyway.NothingToBringBack => folder.Or(() => Folders(task) is [var only] ? only : Maybe<string>.None).Match(
@@ -1184,6 +1191,23 @@ public sealed class ClaudeTaskActions : IDisposable
     public const string UnclaimedRefusal =
         "This task waits for Start: pressing Start in Deskbar claims its GitHub thread first, so nothing else starts it.";
 
+    /// <summary>
+    /// <paramref name="started"/> as it is, with an <see cref="UnclaimedRefusal"/> also written on the task: for the pipe's
+    /// starts (`task start`, `task start --anyway`, a session's `task subtask`), whose reply reaches only the agent that
+    /// asked, so without it the person never learns why nothing started (review of Task 5, finding 2). Not for the paths
+    /// that already show a refusal where the person looks (the line menu, ClearSession, the recurring runner, CommentWaker),
+    /// so a refusal is never written twice.
+    /// </summary>
+    public Result SaidOnTask(Guid taskId, Result started) => started.TapError(error => SayUnclaimed(taskId, error));
+
+    /// <inheritdoc cref="SaidOnTask(Guid, Result)"/>
+    public Result<T> SaidOnTask<T>(Guid taskId, Result<T> started) => started.TapError(error => SayUnclaimed(taskId, error));
+
+    void SayUnclaimed(Guid taskId, string error)
+    {
+        if (error == UnclaimedRefusal) Note(taskId, $"Not started. {UnclaimedRefusal}");
+    }
+
     // Click-made tasks whose claim is out (ClaimThenStart), touched on the UI thread only: a second press while the gh calls
     // run joins the first instead of claiming twice, and the first one's start is the one that goes.
     readonly HashSet<Guid> claiming = [];
@@ -1198,13 +1222,16 @@ public sealed class ClaudeTaskActions : IDisposable
         if (thread.HasNoValue) return tasks.Claimed(task.Id).Bind(start);
         if (!claiming.Add(task.Id)) return Result.Success();
         trace?.Invoke($"claude actions: task {task.Id} claims {thread.Value.Key} before its start");
+        // Said at once (review of Task 5, finding 6): the gh calls take seconds, and without a line the press looked like
+        // nothing. A second press while the claim is out returns above and writes nothing more.
+        Note(task.Id, $"Claiming {thread.Value.Label} before the start.");
         Observable.FromAsync(() => seams.ClaimForStart(task.Id, thread.Value))
             .ObserveOn(scheduler)
             .Subscribe(
                 outcome =>
                 {
                     claiming.Remove(task.Id);
-                    Claimed(task.Id, thread.Value, outcome, start)
+                    AfterClaim(task.Id, thread.Value, outcome, start)
                         .TapError(e => trace?.Invoke($"claude actions: task {task.Id} after its claim: {e}"));
                 },
                 error =>
@@ -1218,7 +1245,7 @@ public sealed class ClaudeTaskActions : IDisposable
     // What a claim's outcome does to the task (task issue spec, "The button" step 4). The copy is the plan's (Task 5 brief).
     // A start refused after a won claim (the task closed meanwhile, the feature turned off) is said on the task too: the
     // press that led here has long returned, so nobody else would see it.
-    Result Claimed(Guid id, IssueLink thread, ClaimOutcome outcome, Func<Result> start) =>
+    Result AfterClaim(Guid id, IssueLink thread, ClaimOutcome outcome, Func<Result> start) =>
         outcome switch
         {
             ClaimOutcome.Won => tasks.Claimed(id).Bind(start).TapError(e => Note(id, $"Not started: {e}")),

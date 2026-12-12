@@ -2391,7 +2391,8 @@ public partial class App : Application
                 // `go` and `open-session` record pipe-go in the wake ledger when they resume a session (WakeLedger).
                 Go: task => claudeActions?.Go(task, Core.Tasks.WakeReason.PipeGo) ?? GoToTask(task),
                 Folders: task => claudeActions?.Folders(task) ?? [],
-                Start: (task, folder, model) => claudeActions?.Start(task, folder, model) ?? Result.Failure(ClaudeActionsNotReady),
+                // A refusal for a click-made task waiting for Start is also written on the task (SaidOnTask), here and in the two below.
+                Start: (task, folder, model) => claudeActions is { } starting ? starting.SaidOnTask(task.Id, starting.Start(task, folder, model)) : Result.Failure(ClaudeActionsNotReady),
                 OpenSession: (task, session) => claudeActions?.OpenSession(task, session, Core.Tasks.WakeReason.PipeGo) ?? Result.Failure(ClaudeActionsNotReady))
             {
                 // `task close --stop-claude` (task 37cd7081), the twin of the ticks' "Stop Claude and close".
@@ -2403,12 +2404,12 @@ public partial class App : Application
                 EndSessions = (task, session) => claudeActions?.EndSessions(task, session) ?? Result.Failure<int>(ClaudeActionsNotReady),
                 // `task start <id> --anyway` and `task hold <id>` (task baf83d68), the line menu's Start anyway and Hold.
                 // Its reply says what went (a new session, a waiting start, already working, or queued N behind).
-                StartAnyway = (task, folder) => claudeActions?.StartAnyway(task, folder) ?? Result.Failure<string>(ClaudeActionsNotReady),
+                StartAnyway = (task, folder) => claudeActions is { } starting ? starting.SaidOnTask(task.Id, starting.StartAnyway(task, folder)) : Result.Failure<string>(ClaudeActionsNotReady),
                 Hold = (task, untilLimits) => claudeActions?.Hold(task, untilLimits) ?? Result.Failure(ClaudeActionsNotReady),
                 // A session's `task subtask` starting the subtask's session (task fa056b2f), and `task start` itself (task
                 // 43833985: another session or the manager starting a task put a terminal on Petre's screen): no window,
                 // no message box.
-                StartQuietly = (task, folder, model) => claudeActions?.Start(task, folder, model, quiet: true) ?? Result.Failure(ClaudeActionsNotReady),
+                StartQuietly = (task, folder, model) => claudeActions is { } starting ? starting.SaidOnTask(task.Id, starting.Start(task, folder, model, quiet: true)) : Result.Failure(ClaudeActionsNotReady),
                 // The manager session's folder, so a call from it is refused close, delete and done (manager session design).
                 ManagerFolder = Core.Tasks.ManagerSession.FolderIn(AppPaths.NewStateDir),
                 // The usage investigator's folder, so its SessionStart gets its own line (usage watch step 2), and the
