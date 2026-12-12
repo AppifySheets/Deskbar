@@ -1465,6 +1465,17 @@ public sealed partial class RemoteControl
                 "That title is one of Deskbar's own messages, not the name of your work. Do not create a task for it: "
                 + SessionBriefing.TaskNamedIn(title).Map(id => $"join the task it names with task join {id} --session {session}.")
                     .GetValueOrDefault($"join the task you continue with task join <id> --session {session}, an id from task list.")),
+            // THE PLACEHOLDER DESKBAR MADE BECOMES THE TASK (Deskbar-reports #42). The hooks told a taskless session to create
+            // its task, and by the time it knew its work the keeper had adopted it (SessionKeeper, TaskItem.Adopted) as a task
+            // named after the workspace with an empty description; `task new` was then refused as a second task, and the
+            // session had to find `task rename` and `task describe` on its own. An adopted task nobody has touched since
+            // (every edit clears Adopted) is no task of the session's choosing, so `task new` names it instead: the same split
+            // and the same title limit as a new task, the title by rename, the brief by describe, which clears the mark.
+            ["new", var title] when service.Board.TaskOf(session) is { HasValue: true, Value.Adopted: true } adopted
+                && adopted.Value.Status is TaskStatus.Backlog or TaskStatus.InProgress or TaskStatus.WaitingOnYou => Changed(TaskText.ForSession(title)
+                    .Bind(text => service.Rename(adopted.Value.Id, text.Title)
+                        .Bind(() => text.Description.Length > 0 ? service.Describe(adopted.Value.Id, text.Description) : Result.Success()))
+                    .Map(() => adopted.Value)),
             // Only while that task is still under way (Backlog, In progress, Waiting on you): a session whose task is Done
             // may go on to new work, and its new task is how it says so.
             ["new", _] when service.Board.TaskOf(session) is { HasValue: true } current

@@ -51,6 +51,30 @@ public sealed record TaskText(string Title, string Description)
             ? Result.Failure<TaskText>(TooLong(split.Title.Length))
             : Result.Success(split);
 
+    /// <summary>
+    /// THE TITLE `task rename` TAKES THROUGH THE PIPE (Deskbar-reports #74). Rename kept everything on stdin as the title,
+    /// so a session that wrote a title, a blank line and a brief, as the briefing tells it to for `task new`, got all of
+    /// it, newlines included, as a 700-character title. Rename does not split the brief off into the description the way
+    /// `task new` does, because it would overwrite a description already there without being asked to. It refuses
+    /// instead, changing nothing, and says where the rest goes: `task describe`, which is the form that replaces a
+    /// description on purpose. A one-line title over <see cref="SessionTitleLimit"/> is refused as `task new` refuses it.
+    /// The tasks panel's own rename box does not come through here and keeps its own rules.
+    /// </summary>
+    public static Result<string> ForRename(string text, string id) =>
+        Parse(text) switch
+        {
+            { Description.Length: > 0 } split => Result.Failure<string>(
+                $"task rename takes a title only, one line, and this text has lines below its first. Rename with the first line (\"{Shortened(split.Title)}\"), "
+                + $"and put the rest in with task describe {id} - (it replaces the task's description)."),
+            { Title.Length: > SessionTitleLimit } split => Result.Failure<string>(
+                $"A task's title is at most {SessionTitleLimit} characters, and this one is {split.Title.Length}. "
+                + $"Rename with a few words naming the work, and put the detail in with task describe {id} -."),
+            var split => Result.Success(split.Title),
+        };
+
+    // The refusal quotes the first line so the session sees what it would rename to; a long one is cut, not echoed whole.
+    static string Shortened(string title) => title.Length > SessionTitleLimit ? title[..SessionTitleLimit] + "..." : title;
+
     /// <summary>The refusal of a long session title, its length named so the session can see how far over it is.</summary>
     public static string TooLong(int length) =>
         $"A task's title from a session is at most {SessionTitleLimit} characters, and this one is {length}. "

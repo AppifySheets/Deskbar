@@ -19,6 +19,15 @@ public static class ControlClient
     // no answer is that Deskbar is not running, and an agent should hear that quickly.
     static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(2);
 
+    // HOW LONG AN ORDINARY COMMAND WAITS FOR A BUSY PIPE (Deskbar-reports #43). ConnectTimeout's 2 s dates from before
+    // PipeExistsAsync, when a connect that timed out was how a client learnt Deskbar was down. A missing pipe is now
+    // answered in 100 ms before any connect, so a connect that times out means the pipe IS there and another caller's
+    // command holds its one instance. Two seconds of that told a `start` twice that Deskbar was not running while
+    // `workspaces` in between answered normally. A command typed by a person or a session can wait for its turn, so it
+    // waits up to 10 s, then says the pipe was busy. The hooks keep their half second (HookConnectTimeout), and the comment
+    // waiter keeps ConnectTimeout with its own retries.
+    static readonly TimeSpan CommandConnectTimeout = TimeSpan.FromSeconds(10);
+
     // How long to wait for the reply once connected. Generous, because a move runs on the app's UI thread
     // and can sit behind a bar rebuild or a COM call to the shell.
     static readonly TimeSpan ReplyTimeout = TimeSpan.FromSeconds(30);
@@ -83,7 +92,7 @@ public static class ControlClient
 
         var deadline = DateTime.UtcNow + wait;
         var hook = ControlArguments.IsClaudeHook(forwarded);
-        var (connectTimeout, replyTimeout) = hook ? (HookConnectTimeout, HookReplyTimeout) : (ConnectTimeout, ReplyTimeout);
+        var (connectTimeout, replyTimeout) = hook ? (HookConnectTimeout, HookReplyTimeout) : (CommandConnectTimeout, ReplyTimeout);
         var reply = await Answered(pipeName, hook, await SendAsync(pipeName, forwarded, connectTimeout, replyTimeout).ConfigureAwait(false)).ConfigureAwait(false);
         while (reply.ExitCode == ControlReply.NothingMatched && DateTime.UtcNow + RetryInterval < deadline)
         {
@@ -180,6 +189,14 @@ public static class ControlClient
     static readonly ControlReply NotRunning = new(ControlReply.NotRunning,
         "Deskbar is not running (nothing answered on its control pipe). Start it and try again.");
 
+    static ControlReply Busy(TimeSpan waited) => new(ControlReply.NotRunning,
+        $"Deskbar is running, but its control pipe stayed busy for {Wording(waited)} (another command held it, or Deskbar is stuck). "
+        + "Nothing was sent; try again in a moment.");
+
+    static readonly ControlReply ClosedWithoutReply = ControlReply.Fail(
+        "Deskbar took the command but closed the connection without an answer, so it may have gone through: check with `task show` "
+        + "(or `windows`, `workspaces`) before repeating it.");
+
     // One request, one reply. Every way of not getting an answer becomes a ControlReply rather than an
     // exception, so the caller has exactly one thing to print and one exit code to return. `replyTimeout`
     // defaults to ReplyTimeout.
@@ -201,9 +218,13 @@ public static class ControlClient
         {
             await pipe.ConnectAsync((int)connectTimeout.TotalMilliseconds).ConfigureAwait(false);
         }
+        // The pipe exists (PipeExistsAsync said so) but was not free in time: Deskbar is running and busy with another
+        // caller's command, or its UI thread is stuck. Said as that rather than "not running" (Deskbar-reports #43, where
+        // a `start` was told twice that Deskbar was down while `workspaces` between the two answered normally). The exit
+        // code stays NotRunning, because the hooks' silence and the comment waiter's retry key off it.
         catch (TimeoutException)
         {
-            return NotRunning;
+            return Busy(connectTimeout);
         }
         // An unexpected answer about the pipe is a refusal with a reason, never an unhandled exception: a hook's client
         // that threw died with exit 127 under Git Bash and said nothing in the session. Access denied is what a
@@ -257,6 +278,11 @@ public static class ControlClient
 
             await writer.WriteLineAsync(ControlWire.EncodeRequest(args).AsMemory(), timeout.Token).ConfigureAwait(false);
             var line = await reader.ReadLineAsync(timeout.Token).ConfigureAwait(false);
+            // END OF STREAM IS NOT A REPLY THAT COULD NOT BE READ (Deskbar-reports #68). Deskbar read the request and then
+            // closed the connection without an answer, which happens AFTER the command ran (the server cancelled its own
+            // write, or failed writing). "could not be read: empty message" made a session think its status line had not
+            // been saved when it had, so this says the change may well have gone through and how to check.
+            if (line is null) return ClosedWithoutReply;
             return ControlWire.DecodeReply(line).Match(
                 reply => reply,
                 error => ControlReply.Fail($"Deskbar sent a reply that could not be read: {error}"));

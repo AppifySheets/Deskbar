@@ -129,7 +129,8 @@ public static class ControlUsage
             new("task", "reopen <id>", "reopen a closed task: in progress while a session is live on it, else backlog"),
             new("task", "status <id> <backlog|in-progress|waiting|done>",
                 "set a task's status by hand (waiting is waiting on you); close closes"),
-            new("task", "rename <id> <title>|-", "rename a task; - reads the title from stdin"),
+            new("task", "rename <id> <title>|-", "rename a task; - reads the title from stdin; one line of at most 80 characters (a text with\n"
+                + "      lines below its title is refused: the brief goes in with task describe <id> -)"),
             new("task", "move <id> <workspace>|none", "move a task to a workspace, or to none"),
             new("task", "comment <id> <markdown>|-", "add a comment to a task's thread, as you; - reads the markdown from stdin"),
             new("task", "delete <id>", "delete a task; the reply is the task as it was"),
@@ -264,7 +265,8 @@ public static class ControlUsage
                 + "      them. Build them all in your one pull request; --off makes it a plain parent again"),
             new("task", "pr <url> --session <session>",
                 "a pull request the session opened, on its own task, so the tasks panel's search finds the task by its\n"
-                + "      number. A `gh pr create` is recorded by itself; this is for one opened another way"),
+                + "      number. A `gh pr create` is recorded by itself; this is for one opened another way. - in the url's\n"
+                + "      place reads it from stdin, for a shell whose guard refuses a command line that names GitHub"),
             // Task 1565789d: a deploy pull request, one the session did not open, watched for its merge (TaskItem.DeployPullRequests).
             new("task", "pr <url> --deploy --session <session>",
                 "a pull request you ask the user to merge but did not open (a release's pull request in a stacks\n"
