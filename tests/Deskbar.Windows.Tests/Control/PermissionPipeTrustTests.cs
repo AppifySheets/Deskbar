@@ -1,7 +1,9 @@
 using System.IO;
 using CSharpFunctionalExtensions;
 using Deskbar.Core.Control;
+using Deskbar.Hosting.Control;
 using Deskbar.Windows.Control;
+using Deskbar.Windows.Monitoring;
 
 namespace Deskbar.Windows.Tests.Control;
 
@@ -65,7 +67,7 @@ public class PermissionPipeTrustTests
 
         var exit = ControlConsole.Run(Call, pipe,
             (name, args) => ControlClient.SendAsync(name, args, Patience, serverImage: _ => image is null ? Result.Failure<string>("access denied") : image, ownImage: Own),
-            stdout, stderr, callerFolder: @"C:\repos\x");
+            stdout, stderr, new ProcessTree(), callerFolder: @"C:\repos\x");
 
         Assert.Equal("", stdout.ToString());
         Assert.NotEqual(ControlReply.Ok, exit);

@@ -1,9 +1,10 @@
 using System.Reflection;
 using System.Text;
+using Deskbar.Core.Abstractions;
 using Deskbar.Core.Control;
 using Deskbar.Core.Tasks;
 
-namespace Deskbar.Windows.Control;
+namespace Deskbar.Hosting.Control;
 
 // The console half of the remote control: what the Store package's `deskbar` alias runs.
 //
@@ -33,6 +34,8 @@ public static class ControlConsole
         Func<string, IReadOnlyList<string>, Task<ControlReply>> send,
         TextWriter stdout,
         TextWriter stderr,
+        // The machine's processes, for a comment waiter's hold (WaiterHold.Run); ProcessTree in Deskbar.Windows on Windows.
+        IProcessTree tree,
         string? callerFolder = null,
         TextReader? stdin = null)
     {
@@ -41,7 +44,7 @@ public static class ControlConsole
         // the user's comment in the console's code page.
         if (WaiterHold.Wants(args) is { HasValue: true } hold)
             return WaiterHold.Run(hold.Value, rest => Asked(rest, pipeName, send, callerFolder, stdin).Reply,
-                Console.OpenStandardOutput, Console.OpenStandardError);
+                Console.OpenStandardOutput, Console.OpenStandardError, tree);
         var (forwarded, reply) = Asked(args, pipeName, send, callerFolder, stdin);
         if (!Silent(forwarded, reply))
             (reply.ExitCode == ControlReply.Ok ? stdout : stderr).WriteLine(reply.Output);

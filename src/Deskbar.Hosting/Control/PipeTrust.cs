@@ -4,7 +4,7 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using CSharpFunctionalExtensions;
 
-namespace Deskbar.Windows.Control;
+namespace Deskbar.Hosting.Control;
 
 // WHETHER THE CONTROL CLIENT TRUSTS THE PIPE THAT ANSWERED. Since Claude Code's hooks send a session's prompt over the
 // pipe and print its reply into the session's context, a pipe of Deskbar's name made by anything else must neither
@@ -45,6 +45,7 @@ public static class PipeTrust
     static bool Same(string a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
     // The decision for a connected client handle: its owner and label read from Windows, this process's identity.
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     public static Result Check(NamedPipeClientStream pipe) =>
         LabelOf(pipe.SafePipeHandle).Bind(label =>
         {
@@ -61,6 +62,7 @@ public static class PipeTrust
     // The pipe's mandatory label as an integrity SID (S-1-16-...), or none when it has no label (Medium). Read with
     // GetSecurityInfo(LABEL_SECURITY_INFORMATION) on the client's handle; the label is the SACL's mandatory label ACE
     // (type 0x11), whose body is a mask and then the SID. What GetSecurityInfo allocates is freed here.
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     public static Result<Maybe<string>> LabelOf(SafeHandle handle)
     {
         var error = GetSecurityInfo(handle, KernelObject, LabelInformation, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, out var sacl, out var descriptor);
@@ -121,6 +123,7 @@ public static class PipeTrust
                 : "Something other than Deskbar serves its control pipe; nothing was sent.");
 
     /// <summary>The full path of the process serving the pipe the handle is connected to.</summary>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     public static Result<string> ServerImageOf(SafeHandle pipe)
     {
         if (!GetNamedPipeServerProcessId(pipe, out var pid))

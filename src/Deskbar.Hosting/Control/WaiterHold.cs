@@ -6,9 +6,10 @@ using System.Reactive.Linq;
 using System.Runtime.InteropServices;
 using CSharpFunctionalExtensions;
 using Deskbar.Core.Control;
+using Deskbar.Core.Abstractions;
 using Deskbar.Core.Tasks;
 
-namespace Deskbar.Windows.Control;
+namespace Deskbar.Hosting.Control;
 
 // `claude-hold`: THE COMMENT WAITER WAITS IN THIS PROCESS (task 10b92dfd). CommentInbox.Hold has the why and the loop; this
 // is the client's half, shared by the GUI exe's `ctl` (ControlCommandLine) and the Store build's console client
@@ -92,8 +93,11 @@ public static class WaiterHold
     // the watch's nudge, the stalled ask and the manager's comment all went into an inbox nobody read for an hour, and no
     // log said whether the client ended quietly, stepped aside or never held at all. The GUI exe's `ctl` passes
     // ClickTrace.Write (so the line lands in the same trace log, only while tracing is on); the Store console passes none.
+    // `tree` reads the machine's processes (IProcessTree: ProcessTree in Deskbar.Windows on Windows; the Linux host brings its
+    // own), handed in since this client moved to Deskbar.Hosting (design docs/superpowers/specs/2026-12-12-linux-session-host-
+    // design.md, step 2).
     public static int Run(Request request, Func<IReadOnlyList<string>, ControlReply> register, Func<Stream> stdout, Func<Stream> stderr,
-        Func<bool>? claudeRuns = null, Func<bool>? deskbarRuns = null, TimeSpan? tick = null, Action<string>? trace = null)
+        IProcessTree tree, Func<bool>? claudeRuns = null, Func<bool>? deskbarRuns = null, TimeSpan? tick = null, Action<string>? trace = null)
     {
         var waiter = request.Held.HasValue ? request.Held : Registered(register(request.Rest), trace);
         if (waiter.HasNoValue) return 0;
@@ -105,7 +109,6 @@ public static class WaiterHold
         Written(stdout, System.Text.Encoding.ASCII.GetBytes($"{sessionId} {generation.ToString(CultureInfo.InvariantCulture)}\n"));
 
         var inbox = new CommentInbox(request.Folder, () => DateTimeOffset.UtcNow);
-        var tree = new Monitoring.ProcessTree();
         // Which of the two process checks said no, for the trace line: the hold itself only knows that one did.
         var gone = "";
         var runs = claudeRuns ?? Both(Named(ClaudeRuns(tree), () => gone = "its Claude process"), Named(ScriptRuns(tree), () => gone = "its waiter script"));
@@ -180,7 +183,7 @@ public static class WaiterHold
 
     // Whether the session's Claude process still runs. A waiter with none found above it (an older Claude Code, a hand-run
     // claude-hold) is held as the script held it: until a newer waiter or Deskbar's retire ends it.
-    static Func<bool> ClaudeRuns(Monitoring.ProcessTree tree)
+    static Func<bool> ClaudeRuns(IProcessTree tree)
     {
         var claude = ClaudeProcess.Above(tree, Environment.ProcessId);
         return () => claude.Map(process => process.RunsIn(tree)).GetValueOrDefault(true);
@@ -189,7 +192,7 @@ public static class WaiterHold
     // Whether the Deskbar marked as running still runs, read again at every look, since a Deskbar that started meanwhile
     // writes its own mark. No mark that reads (a folder Deskbar could not write): it counts as running, and the client
     // holds as the script did, never stepping aside.
-    static bool DeskbarRuns(CommentInbox inbox, Monitoring.ProcessTree tree) =>
+    static bool DeskbarRuns(CommentInbox inbox, IProcessTree tree) =>
         inbox.RunningDeskbar().Map(deskbar => deskbar.RunsIn(tree)).GetValueOrDefault(true);
 
     // Whether the script that started this client still runs: its process, the cmd that runs the script and `call`s the
@@ -197,7 +200,7 @@ public static class WaiterHold
     // its children running (second review of the branch), so an orphaned client would claim the next message for a script
     // that can no longer pass it on. A parent that cannot be read (the Store build's alias may start the client through
     // a launcher of its own) counts as running, and the Claude process check still ends the wait in time.
-    static Func<bool> ScriptRuns(Monitoring.ProcessTree tree)
+    static Func<bool> ScriptRuns(IProcessTree tree)
     {
         var script = tree.Of(Environment.ProcessId)
             .Bind(self => tree.Of(self.ParentProcessId))
@@ -239,6 +242,9 @@ public static class WaiterHold
     {
         GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
         GC.WaitForPendingFinalizers();
+        // Handing the working set back is a Windows call; elsewhere the collection alone is what this does (the Linux host's
+        // waiters are measured in step 5 of the Linux host design).
+        if (!OperatingSystem.IsWindows()) return;
         using var self = Process.GetCurrentProcess();
         SetProcessWorkingSetSize(self.Handle, -1, -1);
     }

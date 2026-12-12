@@ -4,8 +4,9 @@ using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Text;
 using Deskbar.Core.Control;
+using Deskbar.Core.Abstractions;
 
-namespace Deskbar.Windows.Control;
+namespace Deskbar.Hosting.Control;
 
 // The asking end of the remote control: what `Deskbar.exe ctl ...` does instead of starting the app.
 //
@@ -78,17 +79,18 @@ public static class ControlClient
 
     // The whole `ctl` command: strip --wait, then ask, re-asking on "nothing matched" until the wait runs
     // out. The last answer is the one returned, so a wait that expires reports what still did not match.
-    // Two parameters exactly, because Deskbar.Cli passes it as a method group to a two-argument Func.
-    public static Task<ControlReply> RunAsync(string pipeName, IReadOnlyList<string> args) => RunAsync(pipeName, args, WaiterPatience);
+    // `tree` reads the machine's processes, for claude-wait's --claude (RegisterWaiterAsync): ProcessTree in Deskbar.Windows on
+    // Windows, handed in since this client moved to Deskbar.Hosting, where nothing knows how to read processes on its own.
+    public static Task<ControlReply> RunAsync(string pipeName, IReadOnlyList<string> args, IProcessTree tree) => RunAsync(pipeName, args, tree, WaiterPatience);
 
     // `waiterPatience` is a seam for the tests: how long claude-wait keeps asking a Deskbar that does not answer.
-    public static async Task<ControlReply> RunAsync(string pipeName, IReadOnlyList<string> args, TimeSpan waiterPatience)
+    public static async Task<ControlReply> RunAsync(string pipeName, IReadOnlyList<string> args, IProcessTree tree, TimeSpan waiterPatience)
     {
         var split = ControlArguments.SplitWait(args);
         if (split.IsFailure) return ControlReply.Fail(split.Error);
 
         var (forwarded, wait) = split.Value;
-        if (ControlArguments.IsClaudeWait(forwarded)) return await RegisterWaiterAsync(pipeName, forwarded, waiterPatience).ConfigureAwait(false);
+        if (ControlArguments.IsClaudeWait(forwarded)) return await RegisterWaiterAsync(pipeName, forwarded, tree, waiterPatience).ConfigureAwait(false);
 
         var deadline = DateTime.UtcNow + wait;
         var hook = ControlArguments.IsClaudeHook(forwarded);
@@ -166,10 +168,10 @@ public static class ControlClient
     // this client, the waiter script's cmd, Git Bash twice, then the session's claude.exe), so Deskbar can retire the
     // waiter once that process is gone (CommentInbox.Orphans). Read here, because only this end of the pipe is in that
     // process tree. Left off when no Claude is found, and an older Deskbar skips it as it skips any option it does not know.
-    static async Task<ControlReply> RegisterWaiterAsync(string pipeName, IReadOnlyList<string> args, TimeSpan patience)
+    static async Task<ControlReply> RegisterWaiterAsync(string pipeName, IReadOnlyList<string> args, IProcessTree tree, TimeSpan patience)
     {
         IReadOnlyList<string> forwarded = [.. args, "--asked", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString(System.Globalization.CultureInfo.InvariantCulture),
-            .. Core.Tasks.ClaudeProcess.Above(new Monitoring.ProcessTree(), Environment.ProcessId)
+            .. Core.Tasks.ClaudeProcess.Above(tree, Environment.ProcessId)
                 .Map(claude => (IReadOnlyList<string>)["--claude", claude.Text])
                 .GetValueOrDefault([])];
         var deadline = DateTime.UtcNow + patience;
@@ -213,7 +215,11 @@ public static class ControlClient
         // squatting on the name can neither hear the request nor answer in Deskbar's place (PipeTrust: the owner and the
         // mandatory label). Checked by hand rather than with PipeOptions.CurrentUserOnly, whose owner check failed a real
         // Deskbar (PR #423's CI) and knows nothing of labels (a Low-integrity squatter passed it).
-        await using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+        // Off Windows (the Linux host, design docs/superpowers/specs/2026-12-12-linux-session-host-design.md) the pipe is a Unix
+        // domain socket and PipeOptions.CurrentUserOnly makes .NET refuse a server of another user at connect time, which
+        // is the owner check there; Windows keeps the hand-made check below.
+        await using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut,
+            OperatingSystem.IsWindows() ? PipeOptions.Asynchronous : PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         try
         {
             await pipe.ConnectAsync((int)connectTimeout.TotalMilliseconds).ConfigureAwait(false);
@@ -244,7 +250,7 @@ public static class ControlClient
         Result trusted;
         try
         {
-            trusted = PipeTrust.Check(pipe);
+            trusted = OperatingSystem.IsWindows() ? PipeTrust.Check(pipe) : Result.Success();
         }
         catch (Exception e)
         {
@@ -260,7 +266,13 @@ public static class ControlClient
             Result real;
             try
             {
-                real = PipeTrust.CheckServerImage((serverImage ?? PipeTrust.ServerImageOf)(pipe.SafePipeHandle), ownImage ?? Environment.ProcessPath);
+                // Off Windows nothing reads the server's image yet, so the check fails closed and the terminal asks (the Linux
+                // host brings its own reading, by the socket's peer credentials, in step 5 of its design).
+                real = PipeTrust.CheckServerImage(
+                    serverImage is not null ? serverImage(pipe.SafePipeHandle)
+                    : OperatingSystem.IsWindows() ? PipeTrust.ServerImageOf(pipe.SafePipeHandle)
+                    : Result.Failure<string>("the server's program is not read on this OS yet"),
+                    ownImage ?? Environment.ProcessPath);
             }
             catch (Exception e)
             {
@@ -327,8 +339,15 @@ public static class ControlClient
     //
     // Declared CharSet.Unicode with the W name: without it the call would be marshalled as ANSI and could ask about a
     // different name, the trap CLAUDE.md records for FindWindowW.
+    //
+    // OFF WINDOWS there is no WaitNamedPipeW. .NET serves a pipe name there as a Unix domain socket, at the name itself when it
+    // is a full path and at <temp>/CoreFxPipe_<name> otherwise, so the socket file is what is asked about (the Linux host
+    // measures this in step 5 of its design; an absent file is not asked about again, since nothing there recreates it
+    // between replies).
     static async Task<bool> PipeExistsAsync(string pipeName)
     {
+        if (!OperatingSystem.IsWindows())
+            return File.Exists(Path.IsPathRooted(pipeName) ? pipeName : Path.Combine(Path.GetTempPath(), "CoreFxPipe_" + pipeName));
         var path = $@"\\.\pipe\{pipeName}";
         var clock = System.Diagnostics.Stopwatch.StartNew();
         while (true)
