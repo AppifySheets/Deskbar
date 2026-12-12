@@ -3006,6 +3006,10 @@ public partial class App : Application
             {
                 // The user's own click starts at once, whatever the cap (C3 of the limit-resume fix).
                 StartUncapped = (task, folder, model) => claudeSessions.Start(task, folder, model, capped: false),
+                // Start's claim on a click-made task's thread (task issue spec, "The button" step 4): the Claude inbox's own
+                // claim steps (App.Inbox.cs). Read when a Start presses it, long after start-up built the inbox.
+                ClaimForStart = (id, thread) => claudeInbox?.ClaimForStart(id, thread)
+                    ?? Task.FromResult<Core.Tasks.ClaimOutcome>(new Core.Tasks.ClaimOutcome.Failed("Deskbar is still starting up")),
                 // The pipe's `task go` and `task open-session` wait for the usage pace (usage pacing step 3, section 4).
                 ResumeHeld = claudeSessions.ResumeHeld,
                 // A session Deskbar is taking a message to counts as working from the comment on (task 573d3323).

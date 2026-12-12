@@ -2,6 +2,7 @@ using System.Reactive;
 using System.Reactive.Concurrency;
 using System.Reactive.Disposables;
 using System.Reactive.Linq;
+using System.Reactive.Threading.Tasks;
 using CSharpFunctionalExtensions;
 
 namespace Deskbar.Core.Tasks;
@@ -74,6 +75,12 @@ namespace Deskbar.Core.Tasks;
 // close reuses this PC's earlier claim on the thread (found by machine id): no new claim is posted.
 // The wake carries no comment text (plan ledger, ruling 3): no look per wake, and the comment watch delivers the text.
 //
+// START'S CLAIM (task issue spec docs/superpowers/specs/2026-12-10-task-issue-design.md, "The button" step 4). A task made
+// by the Start a Deskbar task button on a thread the inbox could hand to another PC carries TaskItem.Unclaimed, and the
+// ticks leave its thread alone (InboxRules.Decide). Pressing Start on it runs ClaimForStart: the same claim steps as a take
+// (Claiming, shared, so the two can never drift), with the person's press in place of the gate, and nothing made, taken
+// or started on a win. Start (ClaudeTaskActions in the app) clears the mark and starts the task itself.
+//
 // Threads: `scheduler` is where the board is read, this object's memory kept, TaskService told and the delegates the
 // app hands in called (the UI thread in the app, a TestScheduler in the tests); `background` is where the gh calls start
 // (the thread pool unless a test says otherwise). A tick is skipped while the last one is still out (`looking`), so a
@@ -108,6 +115,7 @@ public sealed class ClaudeInbox : IDisposable
     readonly IScheduler background;
     readonly Action<string>? trace;
     readonly Func<bool> enabled;
+    readonly Func<IssueLink, Task<Result<ThreadFacts>>>? read;
     readonly SerialDisposable lookCall = new();
     readonly CompositeDisposable subscriptions = new();
 
@@ -158,6 +166,8 @@ public sealed class ClaudeInbox : IDisposable
     /// <param name="leaveAlone">Adds a thread key to that set.</param>
     /// <param name="start">Starts the capped session of a task the inbox made, in the folder the placement found.</param>
     /// <param name="enabled">Whether sessions keep their tasks at all (AppState.ClaudeTasksInEffect): a tick asks nothing while it is false.</param>
+    /// <param name="read">What GitHub says about one thread's labels and assignees (GitHubCli.Thread), for Start's claim
+    /// (<see cref="ClaimForStart"/>); without it that claim fails and starts nothing.</param>
     public ClaudeInbox(TaskService tasks, Func<Task<Result<IReadOnlyList<InboxThread>>>> assigned,
         Func<string, string, Task<Result<IReadOnlyList<InboxThread>>>> intake, Func<IssueLink, string, Task<Result<Maybe<string>>>> assignedBy,
         Func<IssueLink, Task<Result<IssueFacts>>> look, Func<IssueLink, string, Task<Result<long>>> post,
@@ -165,7 +175,7 @@ public sealed class ClaudeInbox : IDisposable
         Func<IssueLink, string, Task<Result>> unassignSelf, Func<Task<Result<string>>> login, Guid machineId, string machine,
         Func<IReadOnlyList<string>> intakeRepos, Func<string, InboxPlace> place, Func<IReadOnlySet<string>> leftAlone,
         Action<string> leaveAlone, Action<TaskItem, string> start, IScheduler scheduler, IScheduler? background = null,
-        Action<string>? trace = null, Func<bool>? enabled = null)
+        Action<string>? trace = null, Func<bool>? enabled = null, Func<IssueLink, Task<Result<ThreadFacts>>>? read = null)
     {
         this.tasks = tasks;
         this.assigned = assigned;
@@ -188,6 +198,7 @@ public sealed class ClaudeInbox : IDisposable
         this.background = background ?? TaskPoolScheduler.Default;
         this.trace = trace;
         this.enabled = enabled ?? (() => true);
+        this.read = read;
         subscriptions.Add(Observable.Interval(Every, scheduler).StartWith(scheduler, 0L).Subscribe(_ => Look()));
         subscriptions.Add(lookCall);
     }
@@ -333,48 +344,123 @@ public sealed class ClaudeInbox : IDisposable
         return false;
     }
 
-    // Steps 2 and 3: the look before posting, and what it says. A TakeAgain goes on only when this look shows a new
-    // question since its task closed (the header's TakeAgain); otherwise it is refused at the thread's updated_at, with no
-    // claim posted, so the same move costs no call on the next tick. The check is here, not in the gate, because the
-    // look is a call the claim path makes anyway.
+    // Steps 2 and 3 for the inbox's take: the shared claim steps (Claiming), with a TakeAgain candidate's check on the look
+    // before posting, and the task made and started when this PC wins (Won). The outcome is only Start's business
+    // (ClaimForStart): the tick goes on to its next thread whatever it was.
     IObservable<Unit> Claim(InboxThread thread, Maybe<InboxStep.TakeAgain> again, string who) =>
+        Claiming(thread, again, who, posts: true, won: facts => Won(thread, facts, again, who)).Select(_ => Unit.Default);
+
+    /// <summary>
+    /// Start's claim on a click-made task's thread (task issue spec docs/superpowers/specs/2026-12-10-task-issue-design.md,
+    /// "The button" step 4): the inbox's own claim steps (the look, the self-assignment on an intake issue, the claim, the
+    /// look again, the earliest claim decides), without making, taking or starting anything. Won: Start may start the task
+    /// it already has. Lost: another PC's Claude took the thread first; this PC leaves it and withdraws as the inbox's loss
+    /// does. Pending: this PC's claim is posted but does not decide yet. Failed: nothing to go on, with why.
+    /// </summary>
+    /// <param name="taskId">The click-made task the claim is for (traced only: the board is Start's to change).</param>
+    /// <param name="thread">The thread the task holds as Picked.</param>
+    //
+    // WHY THE THREAD IS READ AGAIN FIRST: the click decided the task was Unclaimed from what the thread said then; by the
+    // press it may be assigned to someone else, or have lost its label. ThreadFacts.FreeForClaude, the click's own rule,
+    // says whether it is still the inbox's to give, and IsIntake whether the claim assigns this login first (an issue
+    // nobody is assigned to) or only posts (assigned to this login). A thread no longer the inbox's to give is claimed by
+    // nobody (`posts` false in Claiming), but a claim another PC made meanwhile still stops the start.
+    // On `scheduler`, as every other step of the inbox, since the claim shares its memory (claimed, selfAssigned): the
+    // login comes from the same cache the ticks use, and every answer is observed back on the scheduler before it is used.
+    // Always exactly one outcome; a fault the delegates did not turn into a Result is a Failed one.
+    public Task<ClaimOutcome> ClaimForStart(Guid taskId, IssueLink thread) =>
+        Me()
+            .ObserveOn(scheduler)
+            .SelectMany(who => who.HasNoValue
+                ? Observable.Return<ClaimOutcome>(new ClaimOutcome.Failed("this PC's GitHub login is not known (is gh signed in?)"))
+                : read is null
+                    ? Observable.Return<ClaimOutcome>(new ClaimOutcome.Failed("this Deskbar cannot read GitHub threads"))
+                    : Looked($"what {thread.Key} says", () => read(thread))
+                        .ObserveOn(scheduler)
+                        .SelectMany(facts => facts.IsFailure
+                            ? Observable.Return<ClaimOutcome>(new ClaimOutcome.Failed($"cannot read {thread.Key}: {facts.Error}"))
+                            : ClaimingForStart(taskId, thread, facts.Value, who.Value)))
+            .Catch<ClaimOutcome, Exception>(e => Observable.Return<ClaimOutcome>(new ClaimOutcome.Failed(e.Message)))
+            .DefaultIfEmpty(new ClaimOutcome.Failed("the claim ended without an answer"))
+            .Take(1)
+            .ToTask();
+
+    // The thread as the claim steps need it, from the read; its updated_at is unknown here and only matters to a refusal
+    // remembered for the ticks, which then never matches a real one and costs nothing. Winning settles this PC's memory of
+    // the thread and nothing else: the task exists, and Start starts it.
+    IObservable<ClaimOutcome> ClaimingForStart(Guid taskId, IssueLink link, ThreadFacts facts, string who) =>
+        Claiming(new InboxThread(link, facts.Title, facts.Body, facts.Author, facts.Association, tasks.CurrentTime(), facts.IsIntake(link)),
+            Maybe<InboxStep.TakeAgain>.None, who, posts: facts.FreeForClaude(link, who), won: _ =>
+            {
+                Settled(link.Key);
+                assigners.Remove(link.Key);
+                trace?.Invoke($"claude inbox: Start claimed {link.Key} for task {taskId:N}");
+            });
+
+    // THE CLAIM STEPS, ONE PATH FOR THE INBOX'S TAKE AND FOR START'S CLAIM (task issue spec, "The button" step 4: "runs the
+    // inbox's own claim step first"). The look before posting, what it says (a TakeAgain goes on only when it shows a new
+    // question since its task closed, the header's TakeAgain; otherwise it is refused at the thread's updated_at, with no
+    // claim posted, so the same move costs no call on the next tick; the check is here, not in the gate, because the look
+    // is a call the claim path makes anyway), then for a thread nobody has claimed the self-assignment (intake issues only),
+    // the claim and the look after it, and the earliest claim decides. The ONLY difference between the two callers is
+    // `won`, what happens on this PC winning: the inbox makes and starts the task (Won), Start's claim only settles this
+    // PC's memory of the thread and lets Start start the task it already has (ClaimForStart).
+    // `posts` false is Start's claim on a thread that is no longer the inbox's to give (ThreadFacts.FreeForClaude: assigned
+    // to someone else since the click, or its label gone): nobody claims such a thread, so nothing is posted and nobody is
+    // assigned, but a claim another PC already made still decides, and the task does not start over it.
+    // Every path ends in exactly one outcome; the inbox ignores it, Start says it on the task.
+    IObservable<ClaimOutcome> Claiming(InboxThread thread, Maybe<InboxStep.TakeAgain> again, string who, bool posts, Action<IssueFacts> won) =>
         Looked($"the comments on {thread.Link.Key}", () => look(thread.Link))
             .ObserveOn(scheduler)
             .SelectMany(before => before.IsFailure
                 ? Stop(thread.Link.Key, $"cannot read {thread.Link.Key}: {before.Error}")
                 : again.HasValue && !InboxRules.AskedSince(before.Value.Comments, who, again.Value.ClosedAt)
                     ? Refuse(thread, "its task is closed and nothing new was asked on it since (the move was a bot, a label, a commit or others talking)")
-                    : Settle(thread, before.Value, again, who,
-                        whenNobody: () => SelfAssigned(thread, who).SelectMany(ok => ok ? Posted(thread, again, who) : Observable.Empty<Unit>())));
+                    : Settle(thread, before.Value, who, won,
+                        whenNobody: posts
+                            ? () => SelfAssigned(thread, who).SelectMany(assigned => assigned.IsSuccess
+                                ? Posted(thread, who, won)
+                                : Observable.Return<ClaimOutcome>(new ClaimOutcome.Failed(assigned.Error)))
+                            : () => Wins(before.Value, won)));
 
-    IObservable<Unit> Refuse(InboxThread thread, string why)
+    IObservable<ClaimOutcome> Refuse(InboxThread thread, string why)
     {
         Admitted(thread, false, why);
         assigners.Remove(thread.Link.Key);
-        return Observable.Empty<Unit>();
+        return Observable.Return<ClaimOutcome>(new ClaimOutcome.Failed(why));
     }
 
     // An intake issue is assigned to this login before it is claimed (spec step 6), so the assignment shows the team who
     // took it; an assigned thread needs nothing here. A REFUSAL (gh's "HTTP 403", "HTTP 404" or "HTTP 422": a login without
     // triage access, a thread it cannot see, one it cannot be assigned to) is remembered as refused at the thread's
     // updated_at (final branch review, finding 5): otherwise every minute paid a look and a POST that fail the same way.
-    // Any other failure (offline, a timeout, a 5xx) is transient and is tried again next tick.
-    IObservable<bool> SelfAssigned(InboxThread thread, string who) =>
+    // Any other failure (offline, a timeout, a 5xx) is transient and is tried again next tick. Either failure answers a
+    // failed Result naming gh's error, which Start's claim says on the task.
+    IObservable<Result> SelfAssigned(InboxThread thread, string who) =>
         thread.Intake
             ? Called($"assigning {thread.Link.Key} to this login", () => assignSelf(thread.Link, who))
                 .ObserveOn(scheduler)
-                .Select(answer => answer.IsSuccess
-                    ? selfAssigned.Add(thread.Link.Key) || true
-                    : IsRefusal(answer.Error)
+                .Select(answer =>
+                {
+                    if (answer.IsSuccess)
+                    {
+                        selfAssigned.Add(thread.Link.Key);
+                        return answer;
+                    }
+                    _ = IsRefusal(answer.Error)
                         ? Admitted(thread, false, $"this login cannot be assigned to it, asked again once it moves: {answer.Error}")
-                        : Failed(thread.Link.Key, $"cannot assign {thread.Link.Key} to this login, trying again next minute: {answer.Error}"))
-            : Observable.Return(true);
+                        : Failed(thread.Link.Key, $"cannot assign {thread.Link.Key} to this login, trying again next minute: {answer.Error}");
+                    return Result.Failure($"cannot assign {thread.Link.Key} to this login: {answer.Error}");
+                })
+            : Observable.Return(Result.Success());
 
     // gh's error text for a refusal that repeats until the thread changes.
     static bool IsRefusal(string error) => new[] { "HTTP 403", "HTTP 404", "HTTP 422" }.Any(code => error.Contains(code, StringComparison.Ordinal));
 
-    // The claim posted, then the look that tells whether it is the earliest.
-    IObservable<Unit> Posted(InboxThread thread, Maybe<InboxStep.TakeAgain> again, string who) =>
+    // The claim posted, then the look that tells whether it is the earliest. Once the claim is posted, a look that fails or
+    // does not show it yet is Pending, not Failed: the claim stands on GitHub and is remembered (`claimed`), so the next
+    // try (the next tick, or Start pressed again) looks without posting a second one.
+    IObservable<ClaimOutcome> Posted(InboxThread thread, string who, Action<IssueFacts> won) =>
         Looked($"the claim on {thread.Link.Key}", () => post(thread.Link, InboxRules.ClaimBody(machineId, who, machine)))
             .ObserveOn(scheduler)
             .SelectMany(posted => posted.Tap(id => claimed[thread.Link.Key] = id).IsFailure
@@ -382,20 +468,26 @@ public sealed class ClaudeInbox : IDisposable
                 : Looked($"the comments on {thread.Link.Key}", () => look(thread.Link))
                     .ObserveOn(scheduler)
                     .SelectMany(after => after.IsFailure
-                        ? Stop(thread.Link.Key, $"cannot read {thread.Link.Key} after claiming it; looking again next minute: {after.Error}")
-                        : Settle(thread, after.Value, again, who,
-                            whenNobody: () => Stop(thread.Link.Key, $"this PC's claim on {thread.Link.Key} does not show yet; looking again next minute"))));
+                        ? Stop(thread.Link.Key, $"cannot read {thread.Link.Key} after claiming it; looking again next minute: {after.Error}", pending: true)
+                        : Settle(thread, after.Value, who, won,
+                            whenNobody: () => Stop(thread.Link.Key, $"this PC's claim on {thread.Link.Key} does not show yet; looking again next minute", pending: true))));
 
     // What a look's claims mean for this PC. `whenNobody` is what happens on a thread nobody has claimed: post (the look
     // before posting) or wait (the look after, which should have shown this PC's claim).
-    IObservable<Unit> Settle(InboxThread thread, IssueFacts facts, Maybe<InboxStep.TakeAgain> again, string who, Func<IObservable<Unit>> whenNobody) =>
+    IObservable<ClaimOutcome> Settle(InboxThread thread, IssueFacts facts, string who, Action<IssueFacts> won, Func<IObservable<ClaimOutcome>> whenNobody) =>
         StandingOf(thread, facts, who) switch
         {
-            Standing.Mine => Won(thread, facts, again, who),
+            Standing.Mine => Wins(facts, won),
             Standing.Another => Lost(thread, facts, who),
-            Standing.Unseen => Stop(thread.Link.Key, $"this PC's claim on {thread.Link.Key} does not count yet; looking again next minute"),
+            Standing.Unseen => Stop(thread.Link.Key, $"this PC's claim on {thread.Link.Key} does not count yet; looking again next minute", pending: true),
             _ => whenNobody(),
         };
+
+    static IObservable<ClaimOutcome> Wins(IssueFacts facts, Action<IssueFacts> won)
+    {
+        won(facts);
+        return Observable.Return<ClaimOutcome>(new ClaimOutcome.Won());
+    }
 
     // The earliest claim that counts decides (InboxRules.EarliestClaim: trusted, or written under this login): this PC's
     // means mine. Another PC's earliest claim beats this PC only when it is lower than every claim of this PC's (seen, or
@@ -431,13 +523,11 @@ public sealed class ClaudeInbox : IDisposable
     // This PC's claim is the earliest: the task is made, and its session started when there is a clone to start it in. A
     // TakeAgain's task is related to the closed one and its thread's comment watch starts from the close (TakeThread's
     // `since`), so the question that brought it back reaches the new session.
-    IObservable<Unit> Won(InboxThread thread, IssueFacts facts, Maybe<InboxStep.TakeAgain> again, string who)
+    void Won(InboxThread thread, IssueFacts facts, Maybe<InboxStep.TakeAgain> again, string who)
     {
         var key = thread.Link.Key;
         var wasIntake = thread.Intake || selfAssigned.Contains(key);
-        claimed.Remove(key);
-        selfAssigned.Remove(key);
-        failing.Remove(key);
+        Settled(key);
         var asked = Asked(thread, facts, who, wasIntake);
         // An assigned thread names the person who assigned it, from the event. An intake issue was never assigned by a
         // person (this login assigned itself), so its requester, the issue's author, is the asker.
@@ -448,7 +538,15 @@ public sealed class ClaudeInbox : IDisposable
             .Tap(task => trace?.Invoke($"claude inbox: took {key} as task {task.Id:N}" + (where.Folder.HasValue ? "" : " (no local clone: it waits for its person)")))
             .Tap(task => where.Folder.Tap(folder => start(task, folder)))
             .TapError(error => trace?.Invoke($"claude inbox: claimed {key} but could not make its task: {error}"));
-        return Observable.Return(Unit.Default);
+    }
+
+    // A won claim is settled: this PC's posted claim, its intake self-assignment and its run of failures on the thread are
+    // no longer waiting on anything, so they are forgotten (both Won and ClaimForStart's win).
+    void Settled(string key)
+    {
+        claimed.Remove(key);
+        selfAssigned.Remove(key);
+        failing.Remove(key);
     }
 
     // What the asker asks (the task's description, spec step 8), and the asker for an intake issue (its author, the
@@ -475,15 +573,17 @@ public sealed class ClaudeInbox : IDisposable
 
     // Another PC claimed first: this PC leaves the thread for good (first, so a failure below never retakes it), deletes
     // its own claims and takes back its intake assignment. A failed delete is traced and left: the other PC's claim is the
-    // earliest either way, so the leftover only shows on GitHub.
-    IObservable<Unit> Lost(InboxThread thread, IssueFacts facts, string who)
+    // earliest either way, so the leftover only shows on GitHub. The outcome names the login the winning claim is written
+    // under, for Start's "Not started: <winner>'s Claude took this thread first." line; it comes once the withdrawal ran.
+    IObservable<ClaimOutcome> Lost(InboxThread thread, IssueFacts facts, string who)
     {
         var key = thread.Link.Key;
         var mine = MyClaims(thread, facts);
+        var winner = InboxRules.EarliestClaim(facts.Comments, who);
         // Two PCs on ONE login share the assignee: when the winning claim is written under this very login, the
         // assignment is the winner's too, so the loser keeps its hands off it. Only a rival login's win takes it back.
         var unassign = selfAssigned.Remove(key)
-            && !InboxRules.EarliestClaim(facts.Comments, who).Where(c => string.Equals(c.Login, who, StringComparison.OrdinalIgnoreCase)).HasValue;
+            && !winner.Where(c => string.Equals(c.Login, who, StringComparison.OrdinalIgnoreCase)).HasValue;
         claimed.Remove(key);
         failing.Remove(key);
         leaveAlone(key);
@@ -492,11 +592,9 @@ public sealed class ClaudeInbox : IDisposable
             .Concat(unassign ? [Called($"taking this login off {key}", () => unassignSelf(thread.Link, who))] : Array.Empty<IObservable<Result>>())
             .Concat()
             .ObserveOn(scheduler)
-            .Select(answer =>
-            {
-                answer.TapError(error => trace?.Invoke($"claude inbox: withdrawing from {key} failed: {error}"));
-                return Unit.Default;
-            });
+            .Do(answer => answer.TapError(error => trace?.Invoke($"claude inbox: withdrawing from {key} failed: {error}")))
+            .ToList()
+            .Select(_ => (ClaimOutcome)new ClaimOutcome.Lost(winner.Map(c => c.Login).GetValueOrDefault("another PC")));
     }
 
     // A failed call traced once per run of failures of its source or thread; false, so a gate reads it as "not now".
@@ -506,10 +604,12 @@ public sealed class ClaudeInbox : IDisposable
         return false;
     }
 
-    IObservable<Unit> Stop(string key, string message)
+    // A claim that stops here: traced (once per run of failures), and answered as Failed, naming why, or as Pending when this
+    // PC's claim is posted but does not decide yet (a later look settles it). The inbox ignores the outcome; Start says it.
+    IObservable<ClaimOutcome> Stop(string key, string message, bool pending = false)
     {
         Failed(key, message);
-        return Observable.Empty<Unit>();
+        return Observable.Return<ClaimOutcome>(pending ? new ClaimOutcome.Pending() : new ClaimOutcome.Failed(message));
     }
 
     // The own login, asked only while it is not known yet; a failure leaves it unknown for the next tick.
@@ -550,3 +650,22 @@ public sealed class ClaudeInbox : IDisposable
 /// clone its session starts in. No folder means no session: the task is the person's (spec "The flow" step 9).
 /// </summary>
 public sealed record InboxPlace(Maybe<Guid> Workspace, Maybe<string> Folder);
+
+/// <summary>
+/// What Start's claim on a click-made task's thread came to (<see cref="ClaudeInbox.ClaimForStart"/>; task issue spec
+/// docs/superpowers/specs/2026-12-10-task-issue-design.md, "The button" step 4).
+/// </summary>
+public abstract record ClaimOutcome
+{
+    /// <summary>This PC's claim is the earliest (or nobody claims a thread no longer the inbox's to give): Start goes ahead.</summary>
+    public sealed record Won : ClaimOutcome;
+
+    /// <summary>Another PC claimed first, under <see cref="Winner"/>'s login; this PC left the thread and withdrew.</summary>
+    public sealed record Lost(string Winner) : ClaimOutcome;
+
+    /// <summary>This PC's claim is posted but does not decide yet (GitHub's list lags): pressing Start again looks again.</summary>
+    public sealed record Pending : ClaimOutcome;
+
+    /// <summary>The claim could not be made, for the reason given; nothing was decided.</summary>
+    public sealed record Failed(string Why) : ClaimOutcome;
+}

@@ -144,7 +144,8 @@ public static class InboxRules
     /// <summary>
     /// What the inbox does with one thread it sees, in this order: leave it when it is in <paramref name="leftAlone"/>
     /// (a claim this PC lost, or one the person dismissed); wake the open task that holds it on the receiving side
-    /// (Author or Picked); skip it when the holding task is closed and nothing moved on the thread since the close; offer
+    /// (Author, Picked or Briefing) and has been claimed; skip it while a click-made task waits for Start on it
+    /// (<see cref="TaskItem.Unclaimed"/>); skip it when the holding task is closed and nothing moved on the thread since the close; offer
     /// to take it again (<see cref="InboxStep.TakeAgain"/>) when it moved after the close; take it otherwise.
     /// </summary>
     //
@@ -156,12 +157,25 @@ public static class InboxRules
     // TakeAgain is only the cheap first filter (no call): updated_at moves on anything (a bot's comment, a label, review
     // talk between others, a commit), so the inbox's look before it claims decides whether the move was a new question
     // (AskedSince); anything else is remembered as refused at that updated_at and costs no call until the thread moves.
+    //
+    // A CLICK-MADE TASK NOT YET STARTED (task issue spec docs/superpowers/specs/2026-12-10-task-issue-design.md, "A click-made
+    // task not yet started"): the Start a Deskbar task button makes a task holding the thread as Picked, marked Unclaimed
+    // when the thread is the inbox's to give, and starts nothing. Such a holder neither wakes (StartsNew would start the
+    // session the link must not start) nor lets the thread be taken (a second task beside the one the click made). So an
+    // Unclaimed holder is set aside when deciding, and the thread is skipped when it was the only kind of holder, or when
+    // one is open and no claimed holder is: a closed, claimed task from long ago must not turn the waiting click-made task
+    // into a TakeAgain. An open claimed holder still wakes as before. Start claims (ClaudeInbox.ClaimForStart) and clears the
+    // mark (TaskService.Claimed), after which the task is an ordinary holder.
     public static InboxStep Decide(InboxThread thread, TaskBoard board, IReadOnlySet<string> leftAlone)
     {
         if (leftAlone.Contains(thread.Link.Key)) return new InboxStep.Skip("left alone on this PC");
-        var holders = board.Tasks.Where(t => t.Issues.Any(i => i.Link.Key == thread.Link.Key && i.Side is IssueSide.Author or IssueSide.Picked or IssueSide.Briefing)).ToArray();
+        var all = board.Tasks.Where(t => t.Issues.Any(i => i.Link.Key == thread.Link.Key && i.Side is IssueSide.Author or IssueSide.Picked or IssueSide.Briefing)).ToArray();
+        var holders = all.Where(t => !t.Unclaimed).ToArray();
+        var waiting = all.Any(t => t.Unclaimed && (t.IsOpen || holders.Length == 0));
         return holders.Where(t => t.IsOpen).OrderByDescending(t => t.UpdatedAt).TryFirst() is { HasValue: true } open
             ? new InboxStep.Wake(open.Value.Id)
+            : waiting
+                ? new InboxStep.Skip("a click-made task waits for Start")
             : holders.Select(t => (Task: t, ClosedAt: ClosedAt(t))).OrderByDescending(x => x.ClosedAt).TryFirst() is { HasValue: true } closed
                 ? thread.UpdatedAt > closed.Value.ClosedAt
                     ? new InboxStep.TakeAgain(closed.Value.Task.Id, closed.Value.ClosedAt)

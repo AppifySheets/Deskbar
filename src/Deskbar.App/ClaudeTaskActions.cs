@@ -268,7 +268,9 @@ public sealed class ClaudeTaskActions : IDisposable
 
     Result StartInOnlyFolder(TaskItem task, bool clicked) =>
         Folders(task) is [var only]
-            ? Start(task, only, quiet: true, clicked: clicked)
+            // Only a comment of his own (clicked, StartForComment) may claim an unclaimed task's thread; a GitHub reply
+            // (StartForReply) never does, and is refused for such a task (Start, UnclaimedRefusal).
+            ? Start(task, only, quiet: true, clicked: clicked, claim: clicked)
             : Result.Failure("Deskbar does not know which folder to start it in. Start Claude on the task from its menu to pick one.");
 
     /// <summary>
@@ -1178,6 +1180,54 @@ public sealed class ClaudeTaskActions : IDisposable
 
     static string Thousands(long tokens) => $"{Math.Round(tokens / 1000.0):0}K";
 
+    /// <summary>The refusal of a start nobody pressed, on a task whose thread waits for Start's claim (see Start).</summary>
+    public const string UnclaimedRefusal =
+        "This task waits for Start: pressing Start in Deskbar claims its GitHub thread first, so nothing else starts it.";
+
+    // Click-made tasks whose claim is out (ClaimThenStart), touched on the UI thread only: a second press while the gh calls
+    // run joins the first instead of claiming twice, and the first one's start is the one that goes.
+    readonly HashSet<Guid> claiming = [];
+
+    // Start's claim for an Unclaimed task (see Start): ClaudeInbox.ClaimForStart on the thread the task holds as Picked, then
+    // on Won the mark cleared (TaskService.Claimed) and `start` run, which is Start again with the same arguments, now
+    // past the claim. Lost, Pending and Failed start nothing and leave the mark, so pressing Start again tries again; each
+    // writes a Deskbar line on the task. A task with no Picked thread has nothing to claim: its mark is cleared and it starts.
+    Result ClaimThenStart(TaskItem task, Func<Result> start)
+    {
+        var thread = task.Issues.Where(i => i.Side == IssueSide.Picked).Select(i => i.Link).TryFirst();
+        if (thread.HasNoValue) return tasks.Claimed(task.Id).Bind(start);
+        if (!claiming.Add(task.Id)) return Result.Success();
+        trace?.Invoke($"claude actions: task {task.Id} claims {thread.Value.Key} before its start");
+        Observable.FromAsync(() => seams.ClaimForStart(task.Id, thread.Value))
+            .ObserveOn(scheduler)
+            .Subscribe(
+                outcome =>
+                {
+                    claiming.Remove(task.Id);
+                    Claimed(task.Id, thread.Value, outcome, start)
+                        .TapError(e => trace?.Invoke($"claude actions: task {task.Id} after its claim: {e}"));
+                },
+                error =>
+                {
+                    claiming.Remove(task.Id);
+                    Note(task.Id, $"Not started: the claim on {thread.Value.Label} failed: {error.Message}");
+                });
+        return Result.Success();
+    }
+
+    // What a claim's outcome does to the task (task issue spec, "The button" step 4). The copy is the plan's (Task 5 brief).
+    // A start refused after a won claim (the task closed meanwhile, the feature turned off) is said on the task too: the
+    // press that led here has long returned, so nobody else would see it.
+    Result Claimed(Guid id, IssueLink thread, ClaimOutcome outcome, Func<Result> start) =>
+        outcome switch
+        {
+            ClaimOutcome.Won => tasks.Claimed(id).Bind(start).TapError(e => Note(id, $"Not started: {e}")),
+            ClaimOutcome.Lost lost => tasks.Note(id, $"Not started: {lost.Winner}'s Claude took this thread first."),
+            ClaimOutcome.Pending => tasks.Note(id, "Claim posted; press Start again in a minute once GitHub shows it."),
+            ClaimOutcome.Failed failed => tasks.Note(id, $"Not started: the claim on {thread.Label} failed: {failed.Why}"),
+            _ => Result.Failure($"an unknown claim outcome {outcome}"),
+        };
+
     void Note(Guid taskId, string markdown) =>
         tasks.Note(taskId, markdown).TapError(e => trace?.Invoke($"claude sessions: no comment on {taskId}: {e}"));
 
@@ -1293,7 +1343,7 @@ public sealed class ClaudeTaskActions : IDisposable
             {
                 if (!fromAddBox) return;
                 trace?.Invoke($"claude actions: task {task.Id} added past the reserve, the user said no, so it waits for the usage in {folder}");
-                Told(Start(now, folder, quiet: true, failed: error => QueuedStartFailed(task.Id, folder, error), trust: picked));
+                Told(Start(now, folder, quiet: true, failed: error => QueuedStartFailed(task.Id, folder, error), trust: picked, claim: true));
                 // The panel still comes forward on it (task b120db86): an answer to a box he is looking at, and the task's
                 // line there now shows its "Waits to start" reason.
                 seams.ShowHeldTask(task.Id);
@@ -1321,7 +1371,7 @@ public sealed class ClaudeTaskActions : IDisposable
             // the task's page does, as every add-box start's window did from task 2d3ccb8d until task bb7c200c. A start
             // that then fails is told as any start's failure is, with the window there to look at.
             // `opened` is told first, so the add row knows the keyboard is the window's before its activation runs.
-            Told(Start(task, folder, background: true, clicked: true, trust: picked, launched: openWindow
+            Told(Start(task, folder, background: true, clicked: true, trust: picked, claim: true, launched: openWindow
                 ? () =>
                 {
                     opened?.Invoke();
@@ -1376,7 +1426,7 @@ public sealed class ClaudeTaskActions : IDisposable
         {
             trace?.Invoke($"claude actions: task {task.Id} starts in {folder} when there is room");
             Told(Start(Current(task.Id).GetValueOrDefault(task), folder, quiet: true, failed: error => QueuedStartFailed(task.Id, folder, error),
-                trust: picked));
+                trust: picked, claim: true));
         });
     }
 
@@ -1529,7 +1579,7 @@ public sealed class ClaudeTaskActions : IDisposable
     // `launched` (Deskbar task 567c28f9, Offer's open-in-window start) runs once the start has really gone off, past the
     // refusals and the setup offer, and before Claude has answered.
     public Result Start(TaskItem task, string folder, Maybe<string> model = default, bool quiet = false, Action<string>? failed = null,
-        bool background = false, bool clicked = false, bool trust = false, Action? launched = null)
+        bool background = false, bool clicked = false, bool trust = false, Action? launched = null, bool claim = false)
     {
         if (!manager.State.ClaudeTasksInEffect) return Result.Failure(FeatureOff);
         // A closed task takes no session (TaskBoard refuses the join), so `claude --bg` would run for nothing (final
@@ -1540,6 +1590,19 @@ public sealed class ClaudeTaskActions : IDisposable
         // fresh start, a recurring run), so one refusal covers them; the board refuses the join as well (TaskBoard.Join).
         if (tasks.Board.BatchOf(task.Id) is { HasValue: true } batch)
             return Result.Failure(TaskBoard.BatchSubtaskRefusal(task.Id, batch.Value));
+        // A CLICK-MADE TASK CLAIMS ITS THREAD FIRST (task issue spec docs/superpowers/specs/2026-12-10-task-issue-design.md,
+        // "The button" step 4, and "A click-made task not yet started"). The Start a Deskbar task button made this task on a
+        // thread the Claude inbox could hand to another PC, and started nothing (TaskItem.Unclaimed). Only Start pressed in
+        // Deskbar may claim it: the entry points that pass `claim` (Offer, OfferInBackground, OfferInBackgroundAndOpen and
+        // the reserve's No inside it, OfferWhenRoom, StartForComment). Every other way in (the pipe's `task start`, a GitHub
+        // reply's StartForReply, a session's subtask start, a recurring run, a cleared session's fresh start, the inbox) is
+        // refused for such a task: none of them is the person's press, and a link someone else wrote must never start a
+        // session. The claim is asynchronous (gh calls), so this returns at once and ClaimThenStart runs this very start
+        // again once the claim is won and the mark cleared; Lost, Pending and Failed write a line on the task instead.
+        if (Current(task.Id).GetValueOrDefault(task) is { Unclaimed: true } unclaimed)
+            return claim
+                ? ClaimThenStart(unclaimed, () => Start(unclaimed, folder, model, quiet, failed, background, clicked, trust, launched))
+                : Result.Failure(UnclaimedRefusal);
         // A start someone asked for, on a machine missing Git or GitHub CLI: the setup is offered first (task eb28fb28), and
         // on Yes its window becomes this task's session, so nothing starts here.
         if (!quiet && OfferSetupFirst(task, folder)) return Result.Success();
@@ -2076,6 +2139,14 @@ public sealed record ClaudeTaskSeams(
     /// other, which is what the tests that do not care see.
     /// </summary>
     public Func<TaskItem, string, Maybe<string>, Task<Result<string>>>? StartUncapped { get; init; }
+
+    /// <summary>
+    /// Start's claim on a click-made task's thread (ClaudeInbox.ClaimForStart; task issue spec, "The button" step 4). The
+    /// app hands in the inbox's; by default the claim fails and nothing starts, which no test that does not care reaches,
+    /// since only an Unclaimed task claims.
+    /// </summary>
+    public Func<Guid, IssueLink, Task<ClaimOutcome>> ClaimForStart { get; init; } =
+        (_, _) => Task.FromResult<ClaimOutcome>(new ClaimOutcome.Failed("this Deskbar has no Claude inbox to claim with"));
 
     /// <summary>A Yes/No question (the second session's); no means no.</summary>
     public Func<string, bool> Confirm { get; init; } = _ => false;
