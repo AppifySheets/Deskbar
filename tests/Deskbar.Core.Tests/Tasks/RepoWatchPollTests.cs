@@ -194,6 +194,26 @@ public sealed class RepoWatchPollTests
         Assert.Contains("after 3 hours", poll.Nudges[^1].Text);
     }
 
+    // Task 425d78cb review: a follow taken back from follows.json after Deskbar was off for longer than the limit ends with
+    // "check them yourself" before any look, never with the day-old news that its runs finished.
+    [Fact]
+    public void ARestoredFollowPastTheLimitGivesUpWithoutLooking()
+    {
+        using var poll = new Poll
+        {
+            Answer = links => Open(links, "h1"),
+            RunAnswer = Result.Success<IReadOnlyList<RunFacts>>([new RunFacts("Release", "https://x/1", true, "success")]),
+        };
+        var taskId = poll.Tasks.Board.Tasks.Single().Id;
+        poll.Tasks.RestoreFollows([new FollowedMerge(taskId, Pr1, "merge1", poll.Clock.Now - TimeSpan.FromHours(4)) { Base = "main" }]);
+
+        poll.Clock.AdvanceBy(TimeSpan.FromSeconds(1).Ticks);
+
+        Assert.Empty(poll.Tasks.Watch.Following);
+        Assert.Empty(poll.Runs);
+        Assert.Contains("after 3 hours", Assert.Single(poll.Nudges).Text);
+    }
+
     // Review finding on task c8e6967d: a poll that throws for one repository must not skip the rest of the tick.
     [Fact]
     public void ARepositoryWhoseApplyThrowsDoesNotSkipTheOthers()
