@@ -102,6 +102,8 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
     readonly PairingStore pairings;
     volatile ImmutableList<Dialer>? dialers;
     volatile string? pairingsProblem;
+    // Pairing attempts still running, each on a client of its own (guarded by clientGate), so disposal can stop them.
+    ImmutableList<LinkClient> trials = [];
 
     // Written only while holding `applying` (running, applied) or from a status event; read from anywhere.
     volatile Running? running;
@@ -272,6 +274,15 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
     {
         PairAttempt attempt;
         var trial = new LinkClient(identity, pairings, Maybe<Pairing>.None, LinkTimings.Default);
+        var tracked = false;
+        lock (clientGate)
+            if (Volatile.Read(ref disposed) == 0)
+            {
+                trials = trials.Add(trial);
+                tracked = true;
+            }
+        // Disposed before the attempt began: the trial is closed at once, so Pair answers "The link is closed."
+        if (!tracked) await trial.DisposeAsync().ConfigureAwait(false);
         try
         {
             var paired = await trial.Pair(endpoint, code).ConfigureAwait(false);
@@ -286,45 +297,73 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
             await trial.DisposeAsync().ConfigureAwait(false);
             attempt = new PairAttempt(endpoint.ToString(), false, e.Message, DateTimeOffset.UtcNow);
         }
+        finally
+        {
+            lock (clientGate) trials = trials.Remove(trial);
+        }
         lock (pairGate) lastPair = attempt;
         Publish();
     }
 
-    // A newly paired server's client joins the list: in place of the client for the same server (pairing the same
-    // machine again), which is stopped, else at the end. Disposed meanwhile: the client is stopped instead.
+    // A newly paired server's client joins the list, in place of every client its pairing supersedes (the same server
+    // paired again, or a reset server back on the same address, PairingList.Supersedes; the store already dropped their
+    // entries in LinkClient.Keep). The first of them keeps its place and they are all stopped; with none it goes at the
+    // end. Disposed meanwhile: the new client is stopped instead.
     void Adopt(Dialer d)
     {
         Watched(d);
-        Dialer? replaced = null;
+        var replaced = ImmutableList<Dialer>.Empty;
         var kept = false;
         lock (clientGate)
             if (Volatile.Read(ref disposed) == 0 && dialers is { } list)
             {
-                replaced = list.FirstOrDefault(x => x.Id == d.Id);
-                dialers = replaced is null ? list.Add(d) : list.Replace(replaced, d);
+                replaced = list.Where(x => PairingList.Supersedes(d.Pairing, x.Pairing)).ToImmutableList();
+                var at = replaced.IsEmpty ? list.Count : list.IndexOf(replaced[0]);
+                dialers = list.RemoveRange(replaced).Insert(at, d);
                 kept = true;
             }
         if (!kept) Close(d);
-        if (replaced is not null) Close(replaced);
+        replaced.ForEach(Close);
         Publish();
     }
 
-    // Drops one server's pairing: its client removes its own stored entry and stops dialing, then leaves the list. See
+    // Drops one server's pairing: its client leaves the list, removes its own stored entry and stops dialing. See
     // ServerLinks.ToUnpair for which server `server` means; nothing paired and no name asked for is a success.
     public Result Unpair(string server) =>
         DialersOrReason().Bind(list => ServerLinks.ToUnpair(list.Select(d => d.Link).ToList(), server)
-            .Bind(chosen => chosen.Match(
-                link => UnpairOne(list.First(d => d.Id == link.Id)),
-                () => Result.Success())));
+            .Bind(chosen => chosen.Match(link => UnpairOne(link.Id), () => Result.Success())));
 
-    Result UnpairOne(Dialer d) => d.Client.Unpair().Tap(() => Drop(d));
-
-    void Drop(Dialer d)
+    // The lookup and the removal happen together under clientGate, against the list as it is now rather than the snapshot
+    // the choice was made from: a pairing that finished meanwhile (Adopt) may have replaced the client, and the client
+    // that was chosen must not then be the one acted on. The client's own Unpair runs outside the gate (it publishes its
+    // status, see StartClients) and removes only its exact pairing (PairingList.Without(Pairing)). If the store cannot
+    // be written the client goes back on the list, unless something took its place meanwhile.
+    Result UnpairOne(Guid id)
     {
+        Dialer? d;
         lock (clientGate)
-            if (dialers is { } list) dialers = list.Remove(d);
-        Close(d);
+        {
+            d = dialers?.FirstOrDefault(x => x.Id == id);
+            if (d is not null) dialers = dialers!.Remove(d);
+        }
+        if (d is null) return Result.Failure("That server's pairing changed just now. Look at the list again and retry.");
         Publish();
+        var unpaired = d.Client.Unpair();
+        if (unpaired.IsSuccess)
+            Close(d);
+        else
+        {
+            var back = false;
+            lock (clientGate)
+                if (Volatile.Read(ref disposed) == 0 && dialers is { } list && list.All(x => x.Id != id))
+                {
+                    dialers = list.Add(d);
+                    back = true;
+                }
+            if (!back) Close(d);
+        }
+        Publish();
+        return unpaired;
     }
 
     // ---- the server side ----
@@ -531,13 +570,18 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
         await applying.WaitAsync().ConfigureAwait(false);
         await StopServer().ConfigureAwait(false);
         ImmutableList<Dialer> toClose;
+        ImmutableList<LinkClient> attempts;
         lock (clientGate)
         {
             toClose = dialers ?? [];
             dialers = [];
+            attempts = trials;
+            trials = [];
         }
         toClose.ForEach(d => d.Watch.Dispose());
-        await Task.WhenAll(toClose.Select(d => d.Client.DisposeAsync().AsTask())).ConfigureAwait(false);
+        // A pairing still running is cancelled with its client (its Pair then fails, and Adopt finds the host disposed).
+        await Task.WhenAll(toClose.Select(d => d.Client.DisposeAsync().AsTask())
+            .Concat(attempts.Select(t => t.DisposeAsync().AsTask()))).ConfigureAwait(false);
         changed.OnCompleted();
         fromClient.OnCompleted();
         fromServer.OnCompleted();

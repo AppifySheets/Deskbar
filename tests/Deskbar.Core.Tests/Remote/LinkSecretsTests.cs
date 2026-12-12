@@ -91,6 +91,45 @@ public class LinkSecretsTests
         Assert.Equal([again, b], new PairingList([a, b]).With(again).Items);
     }
 
+    // A reset server comes back with a new machine id on its old address: its old entry, which could only be refused,
+    // gives way to the new pairing, in its place.
+    [Fact]
+    public void With_replaces_an_entry_at_the_same_address()
+    {
+        var old = Paired("A", endpoint: "100.64.0.1:47821");
+        var b = Paired("B", endpoint: "100.64.0.2:47821");
+        var reset = Paired("A", endpoint: "100.64.0.1:47821");
+
+        Assert.Equal([reset, b], new PairingList([old, b]).With(reset).Items);
+    }
+
+    // A client removes only its exact pairing: a newer pairing of the same server (a new key) stays.
+    [Fact]
+    public void Without_a_pairing_keeps_a_newer_pairing_of_the_same_server()
+    {
+        var id = Guid.NewGuid();
+        var older = Paired("A", id);
+        var newer = older with { ClientKey = Convert.ToBase64String(K1) };
+
+        Assert.Equal([newer], new PairingList([newer]).Without(older).Items);
+        Assert.Empty(new PairingList([newer]).Without(newer).Items);
+    }
+
+    // The store's read or write failing (a file another program holds) is a failure, never a throw.
+    [Fact]
+    public void A_change_the_store_cannot_make_is_a_failure()
+    {
+        var store = new PairingStore(new ThrowingStore());
+        Assert.True(store.Change(list => list.With(Paired("A"))).IsFailure);
+    }
+
+    sealed class ThrowingStore : ISecretStore
+    {
+        public CSharpFunctionalExtensions.Result Save(string name, byte[] bytes) => throw new IOException("in use");
+        public CSharpFunctionalExtensions.Maybe<byte[]> Load(string name) => throw new IOException("in use");
+        public CSharpFunctionalExtensions.Result Delete(string name) => throw new IOException("in use");
+    }
+
     [Fact]
     public void Without_removes_by_id_and_ignores_an_unknown_one()
     {

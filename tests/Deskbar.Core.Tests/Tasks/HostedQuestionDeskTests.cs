@@ -174,7 +174,7 @@ public sealed class HostedQuestionDeskTests : IDisposable
         var gone = Guid.NewGuid();
         var desk = Desk();
         desk.Mirror(Other, [CopyOf(Bash("b"))]);
-        desk.Mirror(gone, [CopyOf(Bash("c"))]);
+        desk.Mirror(gone, [CopyOf(Bash("c"))], host => host == Other);
 
         desk.Mirror(Server, [CopyOf(Bash("a"))], host => host == Other);
 
