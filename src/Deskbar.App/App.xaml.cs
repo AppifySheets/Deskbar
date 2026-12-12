@@ -60,6 +60,8 @@ public partial class App : Application
     // through a lambda from ClaudeSessions.Start.
     Remote.HostedStarts? hostedStarts;
     Remote.HostedCallRunner? hostedCalls;
+    // Comments, stops and ends for sessions the paired server runs (remote sessions step 5, part A).
+    Remote.HostedActSender? hostedActs;
     // A hosted session's permission questions (plan docs/superpowers/plans/2026-12-11-hosted-permission-cards.md): relayed
     // from this PC when it runs sessions for the paired client, and shown here as copies when this PC is the client.
     Deskbar.Hosting.HostedQuestionRelay? hostedQuestionRelay;
@@ -2844,7 +2846,11 @@ public partial class App : Application
             new Deskbar.Windows.Claude.GitCli(), Path.Combine(AppPaths.NewStateDir, "remote"), claudeSessions.Live,
             claudeSessions.BusyHold, ClickTrace.Write,
             // Its rows say whether its permission card is in effect, so the client knows a hosted dialog's card will come.
-            relaysCards: () => manager.State.ClaudePermissionsInEffect && permissionHookSupported);
+            relaysCards: () => manager.State.ClaudePermissionsInEffect && permissionHookSupported,
+            // And carries out the client's comments, stops and ends for those sessions (remote sessions step 5, part A),
+            // on the UI thread where ClaudeSessions lives (HostedSessionActs).
+            act: new Remote.HostedSessionActs(claudeSessions, commentInbox,
+                work => Dispatcher.InvokeAsync(work).Task.Unwrap(), SessionProcesses.End, ClickTrace.Write).Carry);
         // And relays a hosted session's permission questions to the client's task page, applying the clicks that come back.
         hostedQuestionRelay = new Deskbar.Hosting.HostedQuestionRelay(PermissionDesk, remoteLink!, remoteHosting.TaskOfSession,
             manager.StateChanged.StartWith(System.Reactive.Unit.Default).Select(_ => manager.State.ClaudePermissionsInEffect),
@@ -2861,6 +2867,12 @@ public partial class App : Application
         hostedCalls = new Remote.HostedCallRunner(tasks!, remoteLink!, hostedStarts, RunControl, Path.Combine(AppPaths.NewStateDir, "remote"),
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
             ClickTrace.Write);
+        // And sends them this PC's comments, Stop and End (remote sessions step 5, part A), queued while the server is away.
+        hostedActs = new Remote.HostedActSender(tasks!, remoteLink!, hostedStarts, Path.Combine(AppPaths.NewStateDir, "remote"),
+            new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
+            ClickTrace.Write);
+        // End on a hosted session crosses the link too.
+        claudeSessions.EndHosted = hostedActs.End;
         // And shows the questions those sessions ask as cards on their tasks' pages (copies of the server's), sending the
         // clicks back. RemoteControl decides which copies a card would show.
         hostedQuestionMirror = new Remote.HostedQuestionMirror(PermissionDesk, tasks!, remoteLink!, control.HostedQuestions,
@@ -3016,6 +3028,10 @@ public partial class App : Application
             // Deskbar task 2d7d202f: while a session started for the task moments ago is not listed yet, a comment starts and
             // resumes nothing beside it and the thread says so once (WakePlan.NotListedYet, LateListing's header).
             Unlisted = claudeSessions.Unlisted,
+            // Remote sessions step 5, part A: a comment for a session the paired server runs crosses the link (WakePlan.Server)
+            // instead of the old "comments do not reach it there yet".
+            ToServerTakes = session => hostedActs?.Takes(session) ?? false,
+            ToServer = (taskId, session, message, comments) => hostedActs?.Comment(taskId, session, message, comments),
         };
         // The bar's "4 wait" counts the deliveries the waker holds for a slot (usage pacing step 3).
         claudeSessions.HeldDeliveries = () => commentWaker?.HeldCount ?? 0;
@@ -3074,6 +3090,8 @@ public partial class App : Application
                 // A session on the paired server is working by the server's rows (Deskbar task 5602b339). Read late:
                 // hostedStarts is built after this.
                 HostedBusy = sessionId => hostedStarts?.Busy(sessionId) ?? false,
+                // And the Stop button stops such a session's turn on the server (remote sessions step 5, part A).
+                HostedStop = (taskId, session) => hostedActs?.Stop(taskId, session) ?? Result.Failure("Deskbar is still starting up"),
                 TakingMessageChanged = claudeSessions.TakingMessageChanged,
                 // And what Deskbar is doing to it meanwhile, for the chat's working line (Deskbar task 05ff383d).
                 WakeStep = claudeSessions.WakeStepOf,
@@ -4896,6 +4914,8 @@ public partial class App : Application
         remoteHosting = null;
         hostedCalls?.Dispose();
         hostedCalls = null;
+        hostedActs?.Dispose();
+        hostedActs = null;
         hostedQuestionRelay?.Dispose();
         hostedQuestionRelay = null;
         hostedQuestionMirror?.Dispose();

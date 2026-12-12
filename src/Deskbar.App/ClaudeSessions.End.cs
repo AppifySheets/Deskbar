@@ -51,16 +51,27 @@ public sealed partial class ClaudeSessions
     public Func<string, Maybe<int>, int> EndProcesses { get; init; } = (_, _) => 0;
 
     /// <summary>
+    /// Ends a session the paired server runs (remote sessions step 5, part A: HostedActSender.End): the end crosses the
+    /// link, and the task's entry is marked once the server answers. Set after construction, because the sender is built
+    /// after this; until then, and on a PC with no server, a hosted session cannot be ended from here.
+    /// </summary>
+    public Func<Guid, TaskSession, Result> EndHosted { get; set; } =
+        (_, _) => Result.Failure("This session runs on the other PC, and Deskbar cannot end it from here.");
+
+    /// <summary>
     /// Ends <paramref name="session"/> of task <paramref name="taskId"/> for the user (see the header). The answer is a line
     /// for the thread, which this also writes there; a failure is said in the thread too. Called on the UI thread; the
     /// returned task completes there.
     /// </summary>
     public Task<Result<string>> EndSession(Guid taskId, TaskSession session)
     {
-        // A session on the paired server (remote sessions step 3) has no process here to stop or kill; ending it across the
-        // link is step 5's.
+        // A session on the paired server (remote sessions step 3) has no process here to stop or kill: the end crosses the
+        // link (step 5, part A), and the thread says so now and again once the server has answered (HostedActSender).
         if (session.Hosted)
-            return Task.FromResult(Result.Failure<string>("This session runs on the other PC, and Deskbar cannot end it from here yet."));
+            return Task.FromResult(EndHosted(taskId, session)
+                .Map(() => $"Ending session {session.Id[..Math.Min(8, session.Id.Length)]} on the other PC…")
+                .Tap(line => Say(taskId, line))
+                .TapError(error => Say(taskId, error)));
         var row = lastLive.TryFirst(agent => agent.SessionId == session.Id);
         var shortId = row.Bind(agent => agent.ShortId).GetValueOrDefault(session.Id[..Math.Min(8, session.Id.Length)]);
         // An interactive session (VS Code, a terminal) is not the daemon's: `claude stop` cannot reach it, the kill does.

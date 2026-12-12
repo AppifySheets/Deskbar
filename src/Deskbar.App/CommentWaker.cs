@@ -270,7 +270,9 @@ sealed class CommentWaker : IDisposable
         tasks.Board.Tasks.TryFirst(t => t.Id == taskId)
             .Map(task => task.Comments.Where(c => c.Delivery is { HasValue: true } d && d.Value.Mark == CommentMark.Sent).Select(c => c.Id).ToArray())
             .Where(sent => sent.Length > 0)
-            .Where(_ => !ReadersOf(taskId).Any(session => inbox.Waiting(session.Id)))
+            // A hosted session's inbox is on the server, never here (step 5, part A): its comments stay Sent, as the server
+            // answered, instead of turning Read for an inbox this PC cannot see.
+            .Where(_ => !ReadersOf(taskId).Any(session => session is { Hosted: true, IsLive: true } || inbox.Waiting(session.Id)))
             .Tap(sent => tasks.MarkComments(sent, CommentMark.Read));
 
     // The sessions whose inboxes a task's comments can wait in: its own, and its batch's when it is a batch's subtask (review
@@ -301,6 +303,19 @@ sealed class CommentWaker : IDisposable
     /// CommentWake.Plan answers NotListedYet and nothing is started or resumed beside it. None by default, as before.
     /// </summary>
     public Func<Guid, Maybe<string>>? Unlisted { get; init; }
+
+    /// <summary>
+    /// Whether the paired server can take a message for this hosted session (HostedActSender.Takes, remote sessions step 5,
+    /// part A): CommentWake.Plan then answers WakePlan.Server, and <see cref="ToServer"/> carries it. None, never: a hosted
+    /// session's comment gets CommentWake.HostedNote, as before step 5.
+    /// </summary>
+    public Func<TaskSession, bool>? ToServerTakes { get; init; }
+
+    /// <summary>
+    /// Sends a message to a hosted session's server (HostedActSender.Comment): the task, the session, the message as
+    /// composed here, and the user's comments it carries (marked once the server answers where they went).
+    /// </summary>
+    public Action<Guid, TaskSession, string, IReadOnlyCollection<Guid>>? ToServer { get; init; }
 
     // When the thread was last told each session waits at its start (WakePlan.WaitsAtStart), so a run of comments, or
     // Deskbar's own messages, does not write the same line each time. It is said again for a comment that arrives at least
@@ -986,7 +1001,7 @@ sealed class CommentWaker : IDisposable
         // Unbegun (Deskbar-reports #32): a session of the task waiting on a question at its start makes the plan WaitsAtStart.
         // Unlisted (task 2d7d202f): a session started moments ago and not listed yet makes the plan NotListedYet.
         var planned = Restrained(CommentWake.Plan(task, listed.ToList(), hasTranscript, Lapsed, ToInbox, delivery.Chrome || typed.HasValue, compactFirst, startsNew, Unbegun, tasks.Now,
-                Unlisted?.Invoke(task.Id) ?? Maybe<string>.None),
+                Unlisted?.Invoke(task.Id) ?? Maybe<string>.None, ToServerTakes),
             delivery, Lapsed, typed.HasValue);
         // STOP AND SEND (task 060f6502): only a plan StopAndSend itself turned takes its road below, never one CommentWake
         // made a StopThenResume already (a lapsed waiter, a row with no process, @browser, compact first): those are not
@@ -1215,6 +1230,15 @@ sealed class CommentWaker : IDisposable
                 // and the session counts as lapsed, so a refused comment is retried (Strand, Retry).
                 if (stopped.IsSuccess) inbox.Retire(session.Id);
                 SayResumed(taskId, delivery, await Resumed(taskId, session, message, delivery, typed.HasValue));
+                break;
+            // REMOTE SESSIONS STEP 5, PART A: the session runs on the paired server (or ran there last, and the server still
+            // keeps it). The message crosses the link, and the server picks the road with these same rules against its own
+            // list (HostedSessionActs). HostedActSender marks the comment Sent or Read once the server says where it went,
+            // and writes a refusal on the task. The usage pace and keep-warm for such sessions are the server's (part B),
+            // so nothing is held here (StartsTurn says no for this plan).
+            case WakePlan.Server(var hostedSession):
+                trace?.Invoke($"comment waker: {delivery.What} on {taskId} goes to the server for {hostedSession.Id}");
+                ToServer?.Invoke(taskId, hostedSession, message, CommentOf(delivery));
                 break;
             case WakePlan.Nothing(var why):
                 delivery.Undelivered?.Invoke();

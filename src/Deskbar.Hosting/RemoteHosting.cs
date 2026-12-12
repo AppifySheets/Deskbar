@@ -36,6 +36,11 @@ namespace Deskbar.Hosting;
 // Threads: StartHosted arrives on the link's pool thread and is handed to the pool at once (IRemoteLink.FromClient).
 // The book is guarded by gate; git and claude run outside it. Git work is serialised per repo, and the plan of where the
 // clone is is made inside that lock, so two starts of a repo with no clone yet do not both try to clone it.
+// One act the client asked for on a hosted session (remote sessions step 5, part A), as RemoteHosting hands it to the app
+// that carries it out: Kind is one of HostedActKind, SessionId the session's full id, ShortId the one `claude --bg` printed
+// (none when the record never learned it), Folder the server's own folder it runs in, Text the message of a comment.
+public sealed record HostedActRequest(string Kind, string SessionId, Maybe<string> ShortId, string Folder, string Text);
+
 public sealed class RemoteHosting : IDisposable
 {
     // A first clone of a big repo over a slow link honestly takes minutes; fetch and the rest are quicker.
@@ -76,9 +81,13 @@ public sealed class RemoteHosting : IDisposable
     /// <param name="relaysCards">Whether this PC's permission card is in effect (its setting on and its Claude Code able to
     /// run the hook), so a hosted session's questions register here and are relayed (HostedRows.RelaysCards).</param>
     public RemoteHosting(IHostSettings settings, HostPaths paths, IRemoteLink link, IClaudeCli claude, IGit git, string stateFolder,
-        IObservable<IReadOnlyCollection<ClaudeAgent>> live, Func<Maybe<string>> busyHold, Action<string> trace, Func<bool>? relaysCards = null)
+        IObservable<IReadOnlyCollection<ClaudeAgent>> live, Func<Maybe<string>> busyHold, Action<string> trace, Func<bool>? relaysCards = null,
+        Func<HostedActRequest, Task<Result<string>>>? act = null)
     {
         this.relaysCards = relaysCards ?? (() => false);
+        // Step 5, part A: without a way to carry an act out (a rig, a host that has none yet), every act is refused with
+        // the reason, so the client says it on the task instead of waiting.
+        this.act = act ?? (_ => Task.FromResult(Result.Failure<string>("this server's Deskbar cannot act on its sessions")));
         this.settings = settings;
         this.paths = paths;
         this.link = link;
@@ -99,6 +108,10 @@ public sealed class RemoteHosting : IDisposable
                 if (!calls.Replied(reply)) trace($"remote hosting: a late or unknown answer {reply.Id:N} dropped");
             }));
         subscriptions.Add(live.Subscribe(Polled));
+        // The client's comments, stops and ends for hosted sessions (step 5, part A). Carried out on the pool: the app's
+        // own work (a resume, a stop) takes seconds and must not hold the link's receive loop.
+        subscriptions.Add(link.FromClient.OfType<HostedAct>()
+            .Subscribe(request => _ = Task.Run(() => Act(request))));
 
         // Part B: the outbox and the mirror, kept beside hosted.json.
         outbox = new HostedOutbox(stateFolder, () => DateTimeOffset.Now, trace);
@@ -335,6 +348,64 @@ public sealed class RemoteHosting : IDisposable
                 calls.Failed(call.Id);
             }
         });
+
+    // ---- the client's acts (step 5, part A) ----
+
+    readonly Func<HostedActRequest, Task<Result<string>>> act;
+    readonly HostedActLedger acts = new();
+
+    // One act from the client: checked against the book (the session must be one this PC hosts FOR THAT TASK, so a client
+    // cannot make the server act on the person's own sessions or another task's), carried out once (the ledger answers a
+    // repeat), and answered. The answer is sent even when the act was refused, so the client stops resending it.
+    async Task Act(HostedAct request)
+    {
+        switch (acts.Begin(request.Id))
+        {
+            case ActSeen.Running:
+                trace($"remote hosting: act {request.Id:N} is a repeat of one under way, not run again");
+                return;
+            case ActSeen.Done(var answer):
+                trace($"remote hosting: act {request.Id:N} is a repeat, its answer sent again");
+                await Answer(answer).ConfigureAwait(false);
+                return;
+        }
+        var known = Known(request.TaskId, request.SessionId);
+        var done = known.HasNoValue
+            ? Result.Failure<string>("the server has no record of this session any more")
+            : request.Kind is HostedActKind.Comment or HostedActKind.Stop or HostedActKind.End
+                ? await Carry(new HostedActRequest(request.Kind, known.Value.SessionId ?? request.SessionId,
+                    known.Value.ShortId.AsMaybe(), known.Value.Folder, request.Text)).ConfigureAwait(false)
+                : Result.Failure<string>($"this server does not know the act {request.Kind}");
+        trace($"remote hosting: {request.Kind} {request.Id:N} for {request.SessionId} of task {request.TaskId}: {(done.IsSuccess ? done.Value : done.Error)}");
+        var reply = done.IsSuccess
+            ? new HostedActDone(request.Id, done.Value, null)
+            : new HostedActDone(request.Id, HostedActRoad.None, done.Error);
+        acts.Finish(reply);
+        await Answer(reply).ConfigureAwait(false);
+    }
+
+    // The app's work, its faults turned into a refusal: an act must always be answered.
+    async Task<Result<string>> Carry(HostedActRequest request)
+    {
+        try { return await act(request).ConfigureAwait(false); }
+        catch (Exception e) { return Result.Failure<string>(e.Message); }
+    }
+
+    async Task Answer(HostedActDone answer)
+    {
+        var sent = await link.ToClient(answer).ConfigureAwait(false);
+        // Not sent (the link dropped): the client sends the act again, and the ledger answers it then.
+        if (sent.IsFailure) trace($"remote hosting: answer to act {answer.Id:N} not sent: {sent.Error}");
+    }
+
+    // The record of the task's session with this id (or whose short id it starts with), in any state but refused: an
+    // ended one is resumed by a comment. None for any other session.
+    Maybe<HostedSession> Known(Guid taskId, string sessionId)
+    {
+        lock (gate)
+            return book.Of(taskId).Where(s => s.State != HostedState.Refused
+                && (s.SessionId == sessionId || s.ShortId is { Length: > 0 } sid && sessionId.StartsWith(sid, StringComparison.OrdinalIgnoreCase)));
+    }
 
     /// <summary>Whether a listed session is one this PC hosts (the keeper's adoption exclusion).</summary>
     public bool IsHosted(ClaudeAgent agent)

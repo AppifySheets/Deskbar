@@ -1006,6 +1006,17 @@ public sealed class ClaudeTaskActions : IDisposable
     /// </summary>
     public Result StopTurn(TaskItem task)
     {
+        // A hosted session working on the task (by the server's rows, seams.HostedBusy) is stopped on the server (step 5,
+        // part A). Held for StopHold as a local stop is, so the button does not offer it again before the rows catch up.
+        var hosted = HostedStoppable(task).ToList();
+        if (hosted.Count > 0)
+        {
+            var now = scheduler.Now;
+            hosted.ForEach(session => stoppedAt = stoppedAt.SetItem(session.Id, now));
+            return hosted.Select(session => seams.HostedStop(task.Id, session))
+                .Aggregate(Result.Success(), (all, one) => Result.Combine(all, one))
+                .Tap(() => Note(task.Id, "Stopping Claude's turn on the other PC…"));
+        }
         if (Latest.GetValueOrDefault() is not { } list)
             return Result.Failure("Deskbar cannot read Claude Code's list of sessions right now, so it cannot tell what to stop.");
         var working = Stoppable(task, list).ToList();
@@ -1023,7 +1034,11 @@ public sealed class ClaudeTaskActions : IDisposable
     /// Whether the Stop button has something to stop on this task (<see cref="StopTurn"/>): a live background session of it
     /// that the list says is working. Asked by the lines and the thread to show the button only then.
     /// </summary>
-    public bool CanStopTurn(TaskItem task) => Latest.GetValueOrDefault() is { } list && Stoppable(task, list).Any();
+    public bool CanStopTurn(TaskItem task) => HostedStoppable(task).Any() || Latest.GetValueOrDefault() is { } list && Stoppable(task, list).Any();
+
+    // The task's live hosted sessions the server's rows say are working, and that the button did not just stop.
+    IEnumerable<TaskSession> HostedStoppable(TaskItem task) =>
+        task.Sessions.Where(s => s is { Hosted: true, IsLive: true } && seams.HostedBusy(s.Id) && !JustStopped(s.Id));
 
     // ---- THE SESSION'S PERMISSION MODE ON THE TASK'S PAGE (Deskbar task 423db406) ----------------------------------------
     //
@@ -2264,6 +2279,14 @@ public sealed record ClaudeTaskSeams(
     /// PC with no server, show a live hosted session idle.
     /// </summary>
     public Func<string, bool> HostedBusy { get; init; } = _ => false;
+
+    /// <summary>
+    /// The Stop button for a session the paired server runs (HostedActSender.Stop, remote sessions step 5, part A): the stop
+    /// crosses the link and the server stops the turn there. Refused by default: a test that does not hand one in, and a
+    /// PC with no server, cannot stop a hosted session.
+    /// </summary>
+    public Func<Guid, TaskSession, Result> HostedStop { get; init; } =
+        (_, _) => Result.Failure("Claude runs on the other PC for this task, and Deskbar cannot stop it from here.");
 
     /// <summary>
     /// What Deskbar is doing to a session that cannot run yet (ClaudeSessions.WakeStepOf, Deskbar task 05ff383d): compacting

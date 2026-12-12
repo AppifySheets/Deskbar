@@ -644,4 +644,33 @@ public sealed class CommentWakeTests
         Assert.Equal(new WakePlan.StartNew(), CommentWake.Plan(task, [], Everyone, NeverLapsed, startsNew: true));
         Assert.Equal(new WakePlan.Nothing(CommentWake.HostedEndedNote), CommentWake.Plan(task, [], Everyone, NeverLapsed));
     }
+
+    // remote sessions step 5, part A: a comment for a live hosted session goes to its server when the server can take it,
+    // and the server picks the road. Without that (an older server), the old note.
+    [Fact]
+    public void A_live_hosted_session_takes_the_comment_through_its_server()
+    {
+        var hosted = Session("aaaaaaaa-1", 0) with { Host = Guid.NewGuid() };
+        var task = Task(TaskStatus.InProgress, hosted);
+
+        Assert.Equal(new WakePlan.Server(hosted), CommentWake.Plan(task, [], Everyone, NeverLapsed, toServer: _ => true));
+        Assert.Equal(new WakePlan.Nothing(CommentWake.HostedNote), CommentWake.Plan(task, [], Everyone, NeverLapsed, toServer: _ => false));
+    }
+
+    // step 5, part A: the newest session ended on the server, which still keeps it: the comment goes there and resumes it,
+    // ahead of a new start, but never for a session the user ended.
+    [Fact]
+    public void An_ended_hosted_session_its_server_still_keeps_is_resumed_there()
+    {
+        var older = Session("aaaaaaaa-1", 0, live: false);
+        var hosted = Session("aaaaaaaa-2", 20, live: false) with { Host = Guid.NewGuid() };
+        var ended = hosted with { EndedByUserAt = DateTimeOffset.UnixEpoch };
+
+        Assert.Equal(new WakePlan.Server(hosted),
+            CommentWake.Plan(Task(TaskStatus.InProgress, older, hosted), [], Everyone, NeverLapsed, startsNew: true, toServer: _ => true));
+        Assert.Equal(new WakePlan.StartNew(),
+            CommentWake.Plan(Task(TaskStatus.InProgress, older, ended), [], Everyone, NeverLapsed, startsNew: true, toServer: _ => true));
+        Assert.Equal(new WakePlan.Nothing(CommentWake.HostedEndedNote),
+            CommentWake.Plan(Task(TaskStatus.InProgress, older, hosted), [], Everyone, NeverLapsed, toServer: _ => false));
+    }
 }

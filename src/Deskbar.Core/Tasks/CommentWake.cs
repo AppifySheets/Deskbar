@@ -48,6 +48,13 @@ public abstract record WakePlan
     /// a comment in that gap started yet another session, which was listed late in its turn.
     /// </summary>
     public sealed record NotListedYet(string ShortId) : WakePlan;
+
+    /// <summary>
+    /// The session runs on the paired server, or ran there last (TaskSession.Hosted), and that server can take the message
+    /// (remote sessions step 5, part A; `toServer` in Plan): it crosses the link as a HostedAct, and the server picks the
+    /// road (inbox, resume, stop then resume) with these same rules against its own list of sessions.
+    /// </summary>
+    public sealed record Server(TaskSession Session) : WakePlan;
 }
 
 // A COMMENT WAKES ITS SESSION. Design: docs/superpowers/specs/2026-11-24-task-images-design.md, "PR 2: a comment wakes its
@@ -143,11 +150,12 @@ public static class CommentWake
         "You ended this task's Claude sessions, so the comment was not sent to Claude. Open one of them, or Start Claude on this, to pick the task up again.";
 
     /// <summary>
-    /// What the thread says when the task's session runs on the paired server (TaskSession.Hosted, remote sessions step 3):
-    /// comments cross the link from step 5 on, so for now the comment waits here.
+    /// What the thread says when the task's session runs on the paired server (TaskSession.Hosted, remote sessions step 3)
+    /// and that server cannot take the comment: its Deskbar is older than step 5, or it was unpaired. A server that can
+    /// take it gets the comment instead (WakePlan.Server, `toServer`).
     /// </summary>
     public const string HostedNote =
-        "This task's Claude session runs on the other PC, and comments do not reach it there yet, so this one was not sent.";
+        "This task's Claude session runs on the other PC, whose Deskbar cannot take comments yet (update it there), so this one was not sent.";
 
     /// <summary>What the thread says when the task's newest session ran on the paired server and ended, and nothing may start.</summary>
     public const string HostedEndedNote =
@@ -155,14 +163,19 @@ public static class CommentWake
 
     public static WakePlan Plan(TaskItem task, IReadOnlyList<ClaudeAgent> listed, Func<TaskSession, bool> hasTranscript, Func<string, bool> waiterLapsed,
         Func<TaskSession, bool>? toInbox = null, bool chrome = false, Func<TaskSession, bool>? compactFirst = null, bool startsNew = false,
-        Func<TaskSession, bool>? unbegun = null, DateTimeOffset now = default, Maybe<string> unlisted = default) =>
-        // A live session on the paired server holds the task (see HostedNote): nothing is resumed or started here beside it.
-        task.Sessions.Any(session => session is { Hosted: true, IsLive: true })
-            ? new WakePlan.Nothing(HostedNote)
+        Func<TaskSession, bool>? unbegun = null, DateTimeOffset now = default, Maybe<string> unlisted = default,
+        Func<TaskSession, bool>? toServer = null) =>
+        // A live session on the paired server holds the task: nothing is resumed or started here beside it. The message goes
+        // to the server when it can take it (step 5, part A: `toServer`, HostedActs in the app), and the server picks the road.
+        task.Sessions.FirstOrDefault(session => session is { Hosted: true, IsLive: true }) is { } live
+            ? toServer?.Invoke(live) == true ? new WakePlan.Server(live) : new WakePlan.Nothing(HostedNote)
         // The newest session ran on the server and ended: the work since lives there, so an older session of this PC is not
-        // the one to wake (review of PR C, finding 6). A new start goes the setting's way (HostedStarts) where one may.
-        : task.Sessions.MaxBy(session => session.Joined) is { Hosted: true }
-            ? startsNew && task.IsOpen ? new WakePlan.StartNew() : new WakePlan.Nothing(HostedEndedNote)
+        // the one to wake (review of PR C, finding 6). While the server still keeps its record, it resumes the session with
+        // the message there (step 5: `toServer` says so only for a session its rows still name, not one the user ended);
+        // otherwise a new start goes the setting's way (HostedStarts) where one may.
+        : task.Sessions.MaxBy(session => session.Joined) is { Hosted: true } newest
+            ? !newest.EndedByUser && toServer?.Invoke(newest) == true ? new WakePlan.Server(newest)
+                : startsNew && task.IsOpen ? new WakePlan.StartNew() : new WakePlan.Nothing(HostedEndedNote)
         : task.IsBetweenRuns && !task.Sessions.Any(session => listed.Any(agent => agent.SessionId == session.Id))
             ? new WakePlan.FreshRun()
             // A session waiting on a question at its start, and none running (see the header, Deskbar-reports #32).
