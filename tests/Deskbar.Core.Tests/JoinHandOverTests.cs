@@ -23,7 +23,12 @@ public class JoinHandOverTests
 
     const string Repo = @"C:\repos\TaskSpaces";
 
-    public JoinHandOverTests() => tasks = new TaskService(new MemoryTaskStore(), () => clock);
+    public JoinHandOverTests()
+    {
+        tasks = new TaskService(new MemoryTaskStore(), () => clock);
+        // As the app sets it: a session's folder is the sort-out folder (final review, I1).
+        tasks.InSortOutFolder = folder => SortOutSession.InFolder(SortOutFolder, folder);
+    }
 
     sealed class MemoryTaskStore : ITaskStore
     {
@@ -288,6 +293,7 @@ public class JoinHandOverTests
         new(_ => Result.Success(), _ => [], (t, folder, model) => { started.Add((t.Id, folder, model)); return Result.Success(); }, (_, _) => Result.Success())
         {
             FolderExists = exists ?? (_ => true),
+            SortOutFolder = SortOutFolder,
             // The sort-out session still runs while it hands off: the hand-off must not leave it holding the task.
             Running = _ => true,
         };
@@ -437,7 +443,10 @@ public class JoinHandOverTests
     public void A_start_refused_after_the_hand_off_keeps_it_and_says_how_to_start()
     {
         var (manager, task) = SortingOut();
-        var commands = new TaskSessionCommands(_ => Result.Success(), _ => [], (_, _, _) => Result.Failure("claude is not installed"), (_, _) => Result.Success());
+        var commands = new TaskSessionCommands(_ => Result.Success(), _ => [], (_, _, _) => Result.Failure("claude is not installed"), (_, _) => Result.Success())
+        {
+            SortOutFolder = SortOutFolder,
+        };
 
         var reply = HandedOff(manager, commands, "so1", "deskbar", Repo);
 
@@ -529,6 +538,162 @@ public class JoinHandOverTests
         Assert.True(tasks.SortOut(task.Id).IsSuccess);
         Assert.True(tasks.SortOutFailed(task.Id).IsSuccess);
         Assert.False(Task(task.Id).SortingOut);
+    }
+
+    // --- final review fixes ---------------------------------------------------------------------------------------
+
+    // I1. A reboot: the sort-out session waits on a question, two polls without it clear the flag but leave its entry
+    // unmarked, and the user's answer resumes that very session. Once listed again it is revived, the task is flagged
+    // again by its folder, and its hand-off goes through.
+    [Fact]
+    public void A_sort_out_session_revived_after_its_flag_was_cleared_flags_the_task_again_and_can_hand_off()
+    {
+        var (manager, task) = SortingOut();
+        tasks.Reconcile(Array.Empty<ClaudeAgent>());
+        tasks.Reconcile(Array.Empty<ClaudeAgent>());
+        Assert.False(Task(task.Id).SortingOut);
+
+        tasks.Reconcile([Listed("so1")]);
+
+        Assert.True(Task(task.Id).Sessions.Single(s => s.Id == "so1").IsLive);
+        Assert.True(Task(task.Id).SortingOut);
+        var started = new List<(Guid Task, string Folder, Maybe<string> Model)>();
+        Assert.Equal(ControlReply.Ok, HandedOff(manager, Recording(started), "so1", "Deskbar", Repo).ExitCode);
+        Assert.Single(started);
+    }
+
+    // I1. The folder is the identity: a sort-out-folder session on a free task may hand off even with the flag down (the
+    // board here has no folder predicate, so nothing flags it again).
+    [Fact]
+    public void Hand_off_is_allowed_by_the_sessions_folder_whatever_the_flag()
+    {
+        var at = clock;
+        var free = TaskBoard.Empty.AddNote("Fix the tray icon", Maybe<Guid>.None, at, Guid.NewGuid()).Value.Task;
+        var board = new TaskBoard([free with { Sessions = [new TaskSession("so1", SortOutFolder, at, Maybe<DateTimeOffset>.None)] }]);
+
+        Assert.True(board.HandingOff("so1", folder => SortOutSession.InFolder(SortOutFolder, folder)).IsSuccess);
+        Assert.True(board.HandingOff("so1", _ => false).IsFailure);
+    }
+
+    // I1. An ordinary session never hands off, even on a task flagged to be sorted out.
+    [Fact]
+    public void Hand_off_from_an_ordinary_session_on_a_flagged_task_is_refused()
+    {
+        var manager = Started();
+        var task = tasks.AddSortOut("Fix the tray icon").Value;
+        Assert.Equal(ControlReply.Ok, Said(manager, "s1", "join", task.Id.ToString()).ExitCode);
+        var before = tasks.Board;
+        var started = new List<(Guid Task, string Folder, Maybe<string> Model)>();
+
+        var reply = new RemoteControl(manager, tasks: tasks, taskSessions: Recording(started))
+            .Execute(["task", "hand-off", "Deskbar", "--folder", Repo, "--session", "s1", "--from", Repo]);
+
+        Assert.Equal(ControlReply.Failed, reply.ExitCode);
+        Assert.Contains("sort-out folder", reply.Output);
+        Assert.Same(before, tasks.Board);
+        Assert.Empty(started);
+    }
+
+    // I1. A session from the sort-out folder joining a free task flags it; one joining a filed task does not.
+    [Fact]
+    public void A_session_from_the_sort_out_folder_joining_a_free_task_flags_it()
+    {
+        var manager = Started();
+        var free = tasks.AddNote("Fix the tray icon", Maybe<Guid>.None).Value;
+        var filed = tasks.AddNote("Fix the strip", WorkspaceIdOf(manager, "Deskbar")).Value;
+
+        Ran(manager, "task", "join", free.Id.ToString(), "--session", "so1", "--from", SortOutFolder);
+        Ran(manager, "task", "join", filed.Id.ToString(), "--session", "so2", "--from", SortOutFolder);
+
+        Assert.True(Task(free.Id).SortingOut);
+        Assert.False(Task(filed.Id).SortingOut);
+    }
+
+    // The one-poll window: right after a first miss the session is not live, and the refusal says to retry.
+    [Fact]
+    public void Hand_off_in_the_one_poll_window_says_to_try_again_in_a_minute()
+    {
+        var (manager, _) = SortingOut();
+        tasks.Reconcile(Array.Empty<ClaudeAgent>());
+        var started = new List<(Guid Task, string Folder, Maybe<string> Model)>();
+
+        var reply = HandedOff(manager, Recording(started), "so1", "Deskbar", Repo);
+
+        Assert.Equal(ControlReply.Failed, reply.ExitCode);
+        Assert.Contains("try again in a minute", reply.Output);
+    }
+
+    // I2. Closed as a duplicate while being sorted out: the flag goes and the sort-out session's entry is history, so a
+    // later poll that still lists it brings nothing back.
+    [Fact]
+    public void A_sort_out_task_closed_as_a_duplicate_loses_the_flag_and_retires_its_session()
+    {
+        var (manager, task) = SortingOut();
+        var original = tasks.AddNote("Tray icon", WorkspaceIdOf(manager, "Deskbar")).Value;
+
+        Assert.Equal(ControlReply.Ok, Ran(manager, "task", "duplicate-of", original.Id.ToString(), "--session", "so1", "--from", SortOutFolder).ExitCode);
+        tasks.Reconcile([Listed("so1")]);
+
+        var after = Task(task.Id);
+        Assert.False(after.SortingOut);
+        var session = after.Sessions.Single(s => s.Id == "so1");
+        Assert.True(session.Moved);
+        Assert.False(session.IsLive);
+    }
+
+    // I2. Made a subtask while being sorted out: the same, and the subtask is not flagged again by a later poll.
+    [Fact]
+    public void A_sort_out_task_made_a_subtask_loses_the_flag_and_retires_its_session()
+    {
+        var (manager, task) = SortingOut();
+        var parent = tasks.AddNote("Tray work", WorkspaceIdOf(manager, "Deskbar")).Value;
+
+        Assert.Equal(ControlReply.Ok, Ran(manager, "task", "parent", task.Id.ToString(), parent.Id.ToString()).ExitCode);
+        tasks.Reconcile([Listed("so1")]);
+
+        var after = Task(task.Id);
+        Assert.Equal(parent.Id, after.ParentId.Value);
+        Assert.False(after.SortingOut);
+        var session = after.Sessions.Single(s => s.Id == "so1");
+        Assert.True(session.Moved);
+        Assert.False(session.IsLive);
+    }
+
+    // M3. A hand-off while the sort-out session's own start is still being found: no repo start is asked for (it would
+    // get the sort-out session back), the hand-off stands, and the reply gives the task start that finishes the job.
+    [Fact]
+    public void A_hand_off_while_the_sort_out_start_is_in_flight_starts_nothing_and_says_how_to_start()
+    {
+        var (manager, task) = SortingOut();
+        var started = new List<(Guid Task, string Folder, Maybe<string> Model)>();
+        var commands = Recording(started) with { Starting = id => id == task.Id };
+
+        var reply = HandedOff(manager, commands, "so1", "Deskbar", Repo);
+
+        Assert.Equal(ControlReply.Failed, reply.ExitCode);
+        Assert.Contains("Handed off to Deskbar,", reply.Output);
+        Assert.Contains($"task start {task.Id.ToString()[..8]} --folder \"{Repo}\"", reply.Output);
+        Assert.Empty(started);
+        Assert.Equal(WorkspaceIdOf(manager, "Deskbar"), Task(task.Id).WorkspaceId.Value);
+    }
+
+    // M4. The folder must be a full path, and never the sort-out folder itself.
+    [Theory]
+    [InlineData(@"repos\TaskSpaces")]
+    [InlineData(@"\repos\TaskSpaces")]
+    [InlineData(SortOutFolder)]
+    public void Hand_off_to_a_relative_path_or_the_sort_out_folder_changes_nothing(string folder)
+    {
+        var (manager, _) = SortingOut();
+        var before = tasks.Board;
+        var started = new List<(Guid Task, string Folder, Maybe<string> Model)>();
+
+        var reply = HandedOff(manager, Recording(started), "so1", "Deskbar", folder);
+
+        Assert.Equal(ControlReply.Failed, reply.ExitCode);
+        Assert.Contains("Nothing was handed off", reply.Output);
+        Assert.Same(before, tasks.Board);
+        Assert.Empty(started);
     }
 
     [Fact]

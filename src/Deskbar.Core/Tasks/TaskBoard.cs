@@ -785,30 +785,79 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             : this;
 
     /// <summary>
-    /// The sort-out session files its task (sort-out session design, step 7; `task hand-off`): the task the session is
-    /// live on, which must be flagged <see cref="TaskItem.SortingOut"/>, goes to <paramref name="workspace"/>, loses the
-    /// flag, and the session's entry is ended and marked moved (<see cref="TaskSession.MovedAt"/>), the same mark a join
-    /// elsewhere leaves (<see cref="WithoutSessionElsewhere"/>): history, no longer a session of the task.
+    /// The sort-out session files its task (sort-out session design, step 7; `task hand-off`): the free task the session
+    /// is live on goes to <paramref name="workspace"/>, loses the <see cref="TaskItem.SortingOut"/> flag, and the
+    /// session's entry is ended and marked moved (<see cref="TaskSession.MovedAt"/>), the same mark a join elsewhere
+    /// leaves (<see cref="WithoutSessionElsewhere"/>): history, no longer a session of the task.
     /// WHY DETACH IT: the sort-out session is still running when it calls this (it ends after the verb returns). Left live,
     /// it would be the task's holder (<see cref="Holder"/>), so TaskStart and ClaudeSessions.Start would refuse the repo
     /// session as "already held", and the repo session would stand down at its own join (TaskService.JoinOrHandOver).
-    /// Refused, with nothing changed, for a session live on no open task, or on one not being sorted out: only a sort-out
-    /// session may hand a task off, so an ordinary session cannot use the verb to move its task and end itself.
-    /// The move goes through <see cref="MoveTo"/>, so it settles open move lines as a user's move does.
+    /// Who may hand off is <see cref="HandingOff"/>'s rule. The move goes through <see cref="MoveTo"/>, so it settles open
+    /// move lines as a user's move does.
     /// </summary>
-    public Result<TaskBoard> HandOff(string sessionId, Guid workspace, DateTimeOffset now) =>
-        HandingOff(sessionId).Bind(t => MoveTo(t.Id, workspace, now).Map(moved => moved.SortedOut(t.Id, sessionId, now)));
+    public Result<TaskBoard> HandOff(string sessionId, Func<string, bool> inSortOutFolder, Guid workspace, DateTimeOffset now) =>
+        HandingOff(sessionId, inSortOutFolder).Bind(t => MoveTo(t.Id, workspace, now).Map(moved => moved.SortedOut(t.Id, sessionId, now)));
 
     /// <summary>
-    /// The task <see cref="HandOff"/> would hand off for this session, or its refusal: the open task flagged SortingOut
-    /// that the session is live on. A session live on open tasks but none being sorted out is told so by the first of
-    /// them; one live on none is told it has nothing to hand off.
+    /// The task <see cref="HandOff"/> would hand off for this session, or its refusal.
+    /// THE FOLDER IS THE IDENTITY, THE FLAG IS THE BOARD'S VIEW OF IT (final review, I1). A sort-out session is the
+    /// session Deskbar started in the sort-out folder (SortOutSession.FolderIn), and <paramref name="inSortOutFolder"/>
+    /// tells that folder by the session's recorded <see cref="TaskSession.Folder"/> (the board does not know the state
+    /// directory). So the hand-off is allowed for a session live on an open task with NO workspace whose entry was made
+    /// from the sort-out folder, whether or not the flag is still set: a reboot's two missed polls clear the flag while the
+    /// session waits on the user's answer, and the session the answer resumes must still be able to finish. And it is
+    /// refused for every other session, even on a flagged task: an ordinary session can never move its task and detach
+    /// itself through this verb.
+    /// A session live on no open task is told it has nothing to hand off, and to retry in a minute: right after a resume
+    /// the poll may have ended its entry once before it is listed again (Reconcile's flicker), and the next poll revives it.
     /// </summary>
-    public Result<TaskItem> HandingOff(string sessionId) =>
+    public Result<TaskItem> HandingOff(string sessionId, Func<string, bool> inSortOutFolder) =>
         Tasks.TryFirst(t => t.IsOpen && LiveOn(t, sessionId))
-            .ToResult($"Session {sessionId} is not live on any open task, so there is nothing to hand off.")
-            .Map(any => Tasks.TryFirst(t => t.IsOpen && t.SortingOut && LiveOn(t, sessionId)).GetValueOrDefault(any))
-            .Ensure(t => t.SortingOut, t => $"Task {t.Id.ToString()[..8]} is not being sorted out; only its sort-out session hands a task off. Use task move to move a task.");
+            .ToResult($"Session {sessionId} is not live on any open task, so there is nothing to hand off. If it was only just started or resumed, Deskbar may not have seen it running yet: try again in a minute.")
+            .Map(any => Tasks.TryFirst(t => t.IsOpen && SortedOutBy(t, sessionId, inSortOutFolder)).GetValueOrDefault(any))
+            .Ensure(t => SortedOutBy(t, sessionId, inSortOutFolder),
+                t => t.WorkspaceId.HasValue && t.Sessions.Any(s => s.Id == sessionId && s.IsLive && inSortOutFolder(s.Folder))
+                    ? $"Task {t.Id.ToString()[..8]} is on a workspace already, so it has been filed; use task move to move a task."
+                    : $"Task {t.Id.ToString()[..8]} is not being sorted out by this session; only the session Deskbar started in its sort-out folder hands a task off. Use task move to move a task.");
+
+    // Whether the session is the sort-out session of this task (HandingOff): live on it from the sort-out folder, and the
+    // task on no workspace yet. A hosted entry never ran here, so it is never this PC's sort-out session.
+    static bool SortedOutBy(TaskItem task, string sessionId, Func<string, bool> inSortOutFolder) =>
+        task.WorkspaceId.HasNoValue && task.Sessions.Any(s => s.Id == sessionId && s.IsLive && !s.Hosted && inSortOutFolder(s.Folder));
+
+    /// <summary>
+    /// Every open task on no workspace with a live session from the sort-out folder is flagged
+    /// <see cref="TaskItem.SortingOut"/> again (final review, I1: the folder is the session's identity, the flag the
+    /// board's view of it). Called by TaskService after a join, a rejoin and a poll's Reconcile, because those are where a
+    /// sort-out session comes (back) onto its task: a reboot's two missed polls clear the flag (<see cref="Reconcile"/>)
+    /// while the session waits on a question, and the answer resumes that very session. Without this the resumed session
+    /// would be briefed as an ordinary one, triage would take the task, and nothing would mark it as being sorted out.
+    /// A finished task (Done) is left alone, and so are entries already marked (moved, replaced, ended by the user), which
+    /// are never live anyway. Nothing to flag returns this same board.
+    /// </summary>
+    public TaskBoard WithSortOutSessionsFlagged(Func<string, bool> inSortOutFolder, DateTimeOffset now) =>
+        Tasks.Where(t => t.IsOpen && !t.SortingOut && t.Status != TaskStatus.Done && t.WorkspaceId.HasNoValue
+                && t.Sessions.Any(s => s.IsLive && !s.Hosted && inSortOutFolder(s.Folder)))
+            .Select(t => t.Id).ToHashSet() is { Count: > 0 } flagged
+            ? new TaskBoard(Tasks.Select(t => flagged.Contains(t.Id) ? t with { SortingOut = true, UpdatedAt = now } : t).ToArray())
+            : this;
+
+    // THE SORT-OUT ENDS WITH A LINK (final review, I2). A task being sorted out that is closed as a duplicate, or made a
+    // subtask, has been dealt with by that link, and its sort-out session stops. Its flag goes, and every entry of its own
+    // that is live or not yet marked (the sort-out session's, and any earlier ended one) is ended and marked moved, as a
+    // hand-off leaves the sort-out session's: history, never picked to resume, wake, keep warm or revive, so a comment on
+    // the task later starts a fresh session, which is briefed as any task's, never as a sort-out session. A task not
+    // flagged is returned as it is.
+    static TaskItem WithSortOutSettled(TaskItem task, DateTimeOffset now) =>
+        !task.SortingOut ? task : task with
+        {
+            SortingOut = false,
+            Sessions = task.Sessions.Select(s =>
+                s.IsLive && !s.Hosted ? s with { Ended = now, MovedAt = now }
+                : StaleForSortOut(s) ? s with { MovedAt = now }
+                : s).ToArray(),
+            UpdatedAt = now,
+        };
 
     /// <summary>
     /// The task is to be sorted out (sort-out session design; ClaudeTaskActions.StartSortOut, the add boxes' "Sort it out"
@@ -2003,7 +2052,8 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             // A batch builds subtasks of its own (TaskItem.Batch, task efab8102), so even one with none yet is no subtask.
             : parent.HasValue && task.Batch
                 ? Result.Failure<TaskBoard>($"Task {Short(id)} is a batch, so it cannot become a subtask; task batch {Short(id)} --off first")
-            : ParentFor(parent).Map((Maybe<TaskItem> _) => Replaced(task with { ParentId = parent, UpdatedAt = now, Adopted = false }))
+            // Made a subtask while it is being sorted out: that link was the sort-out's answer (WithSortOutSettled).
+            : ParentFor(parent).Map((Maybe<TaskItem> _) => Replaced((parent.HasValue ? WithSortOutSettled(task, now) : task) with { ParentId = parent, UpdatedAt = now, Adopted = false }))
                 .Bind(board => board.WithParentReopened(id, now))
                 // Under a batch the task's sessions stand down for the batch's session (TaskItem.Batch, task efab8102).
                 .Map(board => parent.HasValue ? board.WithBatchSessionsStoodDown(parent.Value, now) : board));
@@ -2240,7 +2290,8 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             // `anyway`: marking a duplicate is a deliberate close, never the slip of a tick that the not-finished refusal
             // guards against (task 579f2e4c), and neither the panel's "Duplicate of" nor `task duplicate` has a way past it.
             : (task.IsOpen ? Close(id, now, stoppingClaude, anyway: true) : Result.Success(this))
-                .Map(closed => closed.Replaced(closed.Tasks.First(t => t.Id == id) with { DuplicateOf = original.Id, UpdatedAt = now }))));
+                // Closed as a duplicate while it is being sorted out: that was the sort-out's answer (WithSortOutSettled).
+                .Map(closed => closed.Replaced(WithSortOutSettled(closed.Tasks.First(t => t.Id == id), now) with { DuplicateOf = original.Id, UpdatedAt = now }))));
 
     // The task a duplicate chain ends at: the target itself when it duplicates nothing that still exists.
     Result<TaskItem> OriginalOf(TaskItem target) =>

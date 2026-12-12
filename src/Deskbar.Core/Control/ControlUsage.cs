@@ -119,8 +119,8 @@ public static class ControlUsage
                 + "      the text's first line is the title and the lines below it the description (with --session\n"
                 + "      the title is at most 80 characters, as task new's);\n"
                 + "      --important and --urgent set its flags, and it goes to the top of the quadrant they give;\n"
-                + "      --sort-out makes a free task flagged to be sorted out (a session files it into the right\n"
-                + "      workspace and repo), and takes no --workspace or --parent"),
+                + "      --sort-out makes a free task flagged to be sorted out and starts its short sort-out session\n"
+                + "      (it files the task into the right workspace and repo), and takes no --workspace, --parent or --session"),
             new("task", "close <id> [--stop-claude|--anyway]", "close a task: it leaves the bar and the window's open tasks; one Claude is still working on needs --stop-claude, which stops its background sessions; one that still asks something or has a live session, and whose work is not merged, needs --anyway"),
             new("task", "stop-claude <id>", "stop the turn Claude is on for a task, as Esc does in a terminal: its background sessions end the turn and stay idle with their conversation, and the task stays open"),
             new("task", "mode <id> manual|acceptEdits|plan|auto|bypass", "switch the permission mode of the task's running background session, as Shift+Tab does in its terminal (the mode menu under a task page's comment box); refused while a Deskbar terminal window is open on it or a question waits in it"),
@@ -162,6 +162,11 @@ public static class ControlUsage
                 + "      you held is refused at once (use --anyway); without\n"
                 + "      --folder it starts where exactly one folder is known and otherwise names them;\n"
                 + "      --model names the model for this one session, otherwise it is the one claude-model holds"),
+            // The twin of the line menus' "Sort it out" and "Sort it out again" (sort-out session design, final review I3).
+            new("task", "sort-out <id>",
+                "start the short sort-out session on a task on no workspace: it asks you through the task where it\n"
+                + "      belongs, then hands it off to a fresh session in the right workspace and repo; refused for a task on\n"
+                + "      a workspace, a finished one, or one an ordinary Claude session is working on"),
             // Task baf83d68: the twins of a line menu's Start anyway and Hold (ClaudeSessions.Hold.cs).
             new("task", "start <id> --anyway [--folder <path>]",
                 "start or resume the task now, past the usage pace, the 85% reserve, the usage alarm's hold and a hold\n"

@@ -22,8 +22,15 @@ public static class SortOutSession
     // Compared by ClaudeStart.FolderKey (slashes and trailing separators trimmed) and without regard to case, so the folder
     // a hook or the pipe reports matches however Windows or the client spelled it. Forward slashes are folded to
     // backslashes first, because FolderKey only trims them.
-    public static bool IsSortOutFolder(string stateDir, string folder) =>
-        string.Equals(Key(FolderIn(stateDir)), Key(folder), StringComparison.OrdinalIgnoreCase);
+    public static bool IsSortOutFolder(string stateDir, string folder) => InFolder(FolderIn(stateDir), folder);
+
+    /// <summary>
+    /// The same test against the sort-out folder itself, as the pipe knows it (TaskSessionCommands.SortOutFolder). An empty
+    /// <paramref name="sortOutFolder"/> means no sort-out folder is known and matches nothing, and so does an empty folder.
+    /// </summary>
+    public static bool InFolder(string sortOutFolder, string? folder) =>
+        sortOutFolder.Length > 0 && !string.IsNullOrEmpty(folder)
+        && string.Equals(Key(sortOutFolder), Key(folder), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Whether a failed sort-out start takes the task's SortingOut flag back (ClaudeTaskActions.StartSortOut). Yes for a

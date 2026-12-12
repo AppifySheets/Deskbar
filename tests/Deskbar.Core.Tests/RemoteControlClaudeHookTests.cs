@@ -3105,6 +3105,28 @@ public class RemoteControlClaudeHookTests
         Assert.DoesNotContain("Keep working on it", briefing);
     }
 
+    // Final review, I1: the folder is the sort-out session's identity. A session from the sort-out folder on a free task
+    // whose flag is down (cleared by a reboot's two missed polls, say) still reads the sort-out briefing when it comes back.
+    [Fact]
+    public void A_session_from_the_sort_out_folder_on_a_free_task_gets_the_sort_out_briefing_with_the_flag_down()
+    {
+        var manager = Started();
+        var task = tasks.AddNote("Fix the tray icon", Maybe<Guid>.None).Value;
+        Assert.Equal(ControlReply.Ok, Said(manager, "s1", SortOutFolder, "join", task.Id.ToString()).ExitCode);
+        Assert.False(tasks.Board.Tasks.Single(t => t.Id == task.Id).SortingOut);
+        var commands = new TaskSessionCommands(_ => Result.Success(), _ => [], (_, _, _) => Result.Success(), (_, _) => Result.Success())
+        {
+            SortOutFolder = SortOutFolder,
+        };
+
+        var reply = new RemoteControl(manager, tasks: tasks, longPath: LongPath, taskSessions: commands)
+            .Execute(["claude-hook", "--entry", "claude-vscode", "--attended", "1", "--from", SortOutFolder, "--json", HookOf("SessionStart", "s1", "resume")]);
+
+        Assert.Equal(ControlReply.Ok, reply.ExitCode);
+        Assert.Contains("task hand-off", reply.Output);
+        Assert.DoesNotContain("Keep working on it", reply.Output);
+    }
+
     [Fact]
     public void An_ordinary_task_keeps_the_start_briefing()
     {

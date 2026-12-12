@@ -1074,6 +1074,11 @@ public sealed partial class RemoteControl
         return StartBriefing(service, hook, folder, reopened);
     }
 
+    // Whether the session's live entry on its free task was made from the sort-out folder (StartBriefing, final review I1).
+    bool OwnSortOutSession(TaskItem task, string sessionId) =>
+        task.WorkspaceId.HasNoValue
+        && task.Sessions.Any(s => s.Id == sessionId && s.IsLive && SortOutSession.InFolder(taskSessions?.SortOutFolder ?? "", s.Folder));
+
     // What SessionStarted answers a session that is not left out: its own task, or the tasks it is offered and how to join
     // one or create its own (SessionBriefing.Start). Also the briefing a session Deskbar opened in a terminal gets with its
     // first prompt, having been left out at its SessionStart (PromptReply). Start reads only the hook's session id, so it
@@ -1083,10 +1088,14 @@ public sealed partial class RemoteControl
         var own = service.Board.TaskOf(hook.SessionId);
         // A SORT-OUT SESSION ON ITS TASK (sort-out session design, step 6) reads the sort-out briefing instead: the start
         // briefing says "Keep working on it", and this session must never do the work, only file the task and hand it off.
-        // Keyed on the task's flag rather than on the folder, so the folder needs no knowing here, and a task whose flag a
-        // hand-off already cleared briefs its next session as any task's. A fresh sort-out session is not on its task yet
-        // at SessionStart; its first prompt briefs it (SortOutStart).
-        if (own is { HasValue: true, Value.SortingOut: true }) return SessionBriefing.SortOut(hook, own.Value, expand: service.ExpandImages);
+        // Given when the task is flagged, AND when this session's own entry was made from the sort-out folder on a task with
+        // no workspace (final review, I1: the folder is a sort-out session's identity, the flag only the board's view of it).
+        // The second is the sort-out session resumed by the user's answer after a reboot's two missed polls cleared the
+        // flag: it must still be told to file the task, not to work on it. A task the hand-off filed has a workspace, so its
+        // next session is briefed as any task's. A fresh sort-out session is not on its task yet at SessionStart; its first
+        // prompt briefs it (SortOutStart).
+        if (own.HasValue && (own.Value.SortingOut || OwnSortOutSession(own.Value, hook.SessionId)))
+            return SessionBriefing.SortOut(hook, own.Value, expand: service.ExpandImages);
         // The workspace whose tasks are offered is found the way `task new` finds one (SessionWorkspace): the VS Code
         // window showing the folder, else the workspace of the latest task worked on in the session's repo. The window
         // alone left a session started in a terminal (no VS Code window on its folder) offered only the free Claude

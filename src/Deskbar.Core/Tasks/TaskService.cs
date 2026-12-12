@@ -202,7 +202,21 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     public Result<TaskItem> Create(string title, Maybe<Guid> workspace, TaskSession session, string description = "") =>
         Made(at => Board.Create(title, workspace, session, at, makeId()), description).Tap(_ => Forget(session.Id));
 
-    public Result Join(Guid id, TaskSession session) => Apply(Board.Join(id, session, now())).Tap(() => Forget(session.Id));
+    // A sort-out session joining its task flags it again if the flag was lost (SortOutsFlagged).
+    public Result Join(Guid id, TaskSession session) => Apply(Board.Join(id, session, now()).Map(SortOutsFlagged)).Tap(() => Forget(session.Id));
+
+    /// <summary>
+    /// Whether a session's recorded folder is the sort-out session's (SortOutSession.FolderIn under the state directory;
+    /// final review, I1). The app sets it once at start; the board itself does not know the state directory. The default
+    /// knows no sort-out folder, so tests and copies without one never flag a task by its session's folder.
+    /// </summary>
+    public Func<string, bool> InSortOutFolder { private get; set; } = _ => false;
+
+    // THE FOLDER IS THE SORT-OUT SESSION'S IDENTITY, THE FLAG THE BOARD'S VIEW OF IT (final review, I1). After a join, a
+    // rejoin and every poll's Reconcile, a free open task with a live session from the sort-out folder is flagged again
+    // (TaskBoard.WithSortOutSessionsFlagged), so a sort-out session that comes back after its flag was cleared (a reboot's
+    // two missed polls, then the user's answer resuming it) is briefed and allowed its hand-off as it was before.
+    TaskBoard SortOutsFlagged(TaskBoard board) => board.WithSortOutSessionsFlagged(InSortOutFolder, now());
 
     // --- a join onto a task another live session holds (Deskbar task dc117467) ------------------------------------------
     //
@@ -311,7 +325,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     void Forget(string sessionId) => ImmutableInterlocked.Update(ref said, map => map.Remove(sessionId));
 
     /// <summary>A session back on its own task, the task's status kept (TaskBoard.Rejoin, Ruling 34).</summary>
-    public Result Rejoin(Guid id, TaskSession session) => Apply(Board.Rejoin(id, session, now()));
+    public Result Rejoin(Guid id, TaskSession session) => Apply(Board.Rejoin(id, session, now()).Map(SortOutsFlagged));
 
     /// <summary>
     /// A live session joining now, for the control pipe, which has no clock of its own: the Claude hooks and the
@@ -760,12 +774,14 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// The sort-out session hands its task off (`task hand-off`, TaskBoard.HandOff): moved to <paramref name="workspace"/>,
     /// the SortingOut flag cleared and the session detached, in one save. The task as it is now, or the board's refusal
     /// with nothing saved. Starting the repo session is the caller's next step (RemoteControl's hand-off arm).
+    /// <paramref name="inSortOutFolder"/> tells the sort-out folder (TaskSessionCommands.SortOutFolder): only a session
+    /// started there may hand off (TaskBoard.HandingOff).
     /// </summary>
-    public Result<TaskItem> HandOff(string sessionId, Guid workspace) =>
+    public Result<TaskItem> HandOff(string sessionId, Func<string, bool> inSortOutFolder, Guid workspace) =>
         // The task is named before the change (TaskBoard.HandingOff, the one HandOff acts on): once handed off, the session
         // is no longer live on it, so the session could not find it afterwards.
-        Board.HandingOff(sessionId)
-            .Bind(task => Board.HandOff(sessionId, workspace, now()).Tap(Commit).Map(board => board.Tasks.First(t => t.Id == task.Id)));
+        Board.HandingOff(sessionId, inSortOutFolder)
+            .Bind(task => Board.HandOff(sessionId, inSortOutFolder, workspace, now()).Tap(Commit).Map(board => board.Tasks.First(t => t.Id == task.Id)));
 
     /// <summary>
     /// The misfiled-task sweep (Deskbar tasks bfa53bb3 and 19b09bce): makes every move MisfiledTasks finds, each with a
@@ -1591,7 +1607,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// The board follows Claude Code's list of live sessions (TaskBoard.Reconcile). Called on every poll, nearly always
     /// with nothing to change, so it saves and pulses only when a session really changed.
     /// </summary>
-    public void Reconcile(IReadOnlyCollection<ClaudeAgent> live) => Automatically(null, () => CommitIfChanged(Board.Reconcile(live, now())));
+    public void Reconcile(IReadOnlyCollection<ClaudeAgent> live) => Automatically(null, () => CommitIfChanged(SortOutsFlagged(Board.Reconcile(live, now()))));
 
     // When each session last had a prompt submitted (its UserPromptSubmit hook), for RepliedTasks (task 8bd18246): a prompt
     // after a task began waiting is Petre replying in the terminal. In memory only, like the attended set above; a session

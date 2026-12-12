@@ -744,9 +744,10 @@ public static class SessionBriefing
     /// <summary>
     /// What a sort-out session reads in place of <see cref="Start"/> (sort-out session design, step 4): the session
     /// Deskbar starts in the sort-out folder for a task flagged <see cref="TaskItem.SortingOut"/>. It finds where the ask
-    /// belongs, asks the user only when it cannot tell, writes what it learned into the brief, and then either links the
-    /// task to the one it duplicates or belongs under, or hands it off (`task hand-off`) to a fresh session in the right
-    /// repo, and ends. Start would tell it "Keep working on it", which for this session is exactly wrong: it never does the
+    /// belongs, asks the user only when it cannot tell, writes what it learned into the brief, and then either closes the
+    /// task as a duplicate or makes it a subtask and stops (both clear the flag and retire the session's entry,
+    /// TaskBoard.WithSortOutSettled), or hands it off (`task hand-off`) to a fresh session in the right repo, and ends. A
+    /// merely related task is linked and still handed off (final review, I2). Start would tell it "Keep working on it", which for this session is exactly wrong: it never does the
     /// work, not even a small part (Petre: "File it, then hand off").
     /// </summary>
     /// <remarks>
@@ -775,8 +776,8 @@ public static class SessionBriefing
             $"2. List the workspaces with {shim} workspaces, then the open tasks with {shim} task list, and look through those on the likely workspaces for one this ask duplicates or belongs under.",
             $"3. Only when the workspace, the repo or the ask itself is unclear, ask the user with {shim} task ask - {session}, the question on stdin; when the choices have names, end the text with a line --options and then one answer per line. Then end your turn and wait for the answer.",
             $"4. Write what you learned (the workspace, the repo, what the user meant and anything they told you) with {shim} task brief - {session}, the text on stdin, so the next session starts informed.",
-            $"5. If the ask duplicates another task, run {shim} task duplicate-of <id> {session}. If it belongs with another task, run {shim} task relate <id> {session}, or make it a subtask with {shim} task parent {id} <parent-id>. Then stop: start nothing.",
-            $"6. Otherwise run {shim} task hand-off <workspace> --folder <repo> {session}. It moves the task, starts a fresh session in that repo and takes you off the task. Then end.",
+            $"5. If the ask duplicates another task, run {shim} task duplicate-of <id> {session} and stop. If it belongs under another task, make it that task's subtask with {shim} task parent {id} <parent-id> and stop. Either way start nothing. If it is merely related to another task, run {shim} task relate <id> {session} and carry on to step 6.",
+            $"6. Otherwise run {shim} task hand-off <workspace> --folder <repo> {session}, with the repo's full path. It moves the task, starts a fresh session in that repo and takes you off the task. Then end.",
             "You never edit files, never run git and never build, whatever the task asks: the session the hand-off starts does all of that.",
         ]);
     }

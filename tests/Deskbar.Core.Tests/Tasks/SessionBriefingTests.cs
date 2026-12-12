@@ -708,6 +708,10 @@ public sealed class SessionBriefingTests
         Assert.Contains($"task brief - --session {Sid}", text);
         Assert.Contains("task duplicate-of", text);
         Assert.Contains("task relate", text);
+        // Final review, I2: a duplicate or a subtask stops; a merely related ask is linked and still handed off.
+        Assert.Contains($"task duplicate-of <id> --session {Sid} and stop", text);
+        Assert.Contains($"task parent {task.Id.ToString()[..8]} <parent-id> and stop", text);
+        Assert.Contains($"task relate <id> --session {Sid} and carry on to step 6", text);
         Assert.Contains("Fix the tray icon", text);
         Assert.DoesNotContain("Keep working on it", text);
         Assert.DoesNotContain(Dashes, text.Contains);
