@@ -946,7 +946,10 @@ public partial class TaskDetailWindow : Window
     {
         var line = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
         var live = session.State is SessionState.Working or SessionState.Idle;
-        if (Actions?.OpenSession is { } open && session.State != SessionState.Expired)
+        // A session on a paired server (Deskbar task 5602b339) gets none of Open, Clear and Compact, as on the panel's page
+        // (TasksWindow.SessionLine): each acts on this PC's sessions.
+        var here = session.Host.HasNoValue;
+        if (here && Actions?.OpenSession is { } open && session.State != SessionState.Expired)
         {
             var button = Flat("Open", "Open session", () => open(taskId, session.Id), new Thickness(8, 2, 8, 2), tip: "Go to this session's window");
             DockPanel.SetDock(button, Dock.Right);
@@ -954,7 +957,7 @@ public partial class TaskDetailWindow : Window
         }
         // Clear and Compact (task 3cd6deba), as the panel's session line has them (TasksWindow.SessionLine): left of Open,
         // only on a session that is idle or ended, and Clear only on the task's newest session.
-        if (session.State is SessionState.Idle or SessionState.Ended)
+        if (here && session.State is SessionState.Idle or SessionState.Ended)
             new[]
                 {
                     (Action: clears ? Actions?.ClearSession : null, Text: TasksWindow.ClearSessionText, Tip: TasksWindow.ClearSessionTip),
