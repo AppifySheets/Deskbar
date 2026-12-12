@@ -435,6 +435,9 @@ public partial class App : Application
         // the UI thread during the evaluate; the bar is read when it arrives, so a bar not built yet, or none at all in
         // compatibility mode, shows nothing. Disposed with the Tiler, whose Dispose completes the stream.
         tiler.Arrivals.Subscribe(notice => floatingBar?.ShowArrival(notice));
+        // The tile options pill (task 44994962, FloatingBar.TileOptions.cs): rest the pointer on a tile's title bar and
+        // Whole screen, the four halves and Break out drop in below it. Watched from now on; it shows only for tiles.
+        floatingBar?.WatchTileTitleBars();
         // Held until the task windows left open at the last exit are back in their places (Tiler's HELD AT START, Deskbar
         // task 848f34a0): ReleaseTilingAfterRestore lets go once TasksBoard.RestoreWindows has reopened them, or, if that
         // never comes (it throws, or this start takes another path), the limit below does, so tiling cannot stay off.
@@ -3322,6 +3325,10 @@ public partial class App : Application
                 // "Float this window" and the arrival label's Undo (FloatingBar.ArrivalFlash.cs, Tiler.Float.cs), the same way.
                 FloatOf = handle => tiler?.FloatOf(handle) ?? Maybe<bool>.None,
                 SetFloating = (handle, on) => tiler?.SetFloating(handle, on) ?? Result.Failure("Tiling is not running."),
+                // The tile options pill (FloatingBar.TileOptions.cs, Tiler.Options.cs), read the same way.
+                IsTileHere = handle => tiler?.Board.ScreenOf(handle).HasValue ?? false,
+                PlaceOfTile = handle => tiler?.PlaceOf(handle) ?? Maybe<Core.Tiling.TilePlace>.None,
+                PlaceTile = (handle, where) => tiler?.PlaceTile(handle, where) ?? Result.Failure<Core.Tiling.TilePlaced>("Tiling is not running."),
                 Volume = new Windows.Audio.SystemVolume(),
                 // ...and the device list its click opens (FloatingBar.Volume.cs).
                 AudioOutputs = new Windows.Audio.AudioDevices(),

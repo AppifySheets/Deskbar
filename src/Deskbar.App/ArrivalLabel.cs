@@ -176,7 +176,7 @@ sealed class ArrivalLabel : Window
     }
 
     // A rounded button with no hover chrome from the theme: the fill is the workspace colour, slightly lifted on hover.
-    static ControlTemplate PillButton()
+    internal static ControlTemplate PillButton()
     {
         var border = new FrameworkElementFactory(typeof(Border));
         border.SetValue(Border.CornerRadiusProperty, new CornerRadius(13));

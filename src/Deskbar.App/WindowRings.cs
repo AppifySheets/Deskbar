@@ -346,7 +346,7 @@ sealed class WindowRings : IDisposable
     // which is where Windows draws its own border. GetWindowRect would be wrong by the invisible resize borders, 7 px or
     // more round most windows (FullScreenCover's measurements), and the dashes would float off the window's edge. Null
     // for a minimized or cloaked window, for FullFrame's reasons.
-    static NativeMethods.RECT? VisibleFrame(nint window)
+    internal static NativeMethods.RECT? VisibleFrame(nint window)
     {
         if (NativeMethods.IsIconic(window)) return null;
         if (NativeMethods.DwmGetWindowAttribute(window, NativeMethods.DWMWA_CLOAKED, out var cloaked, sizeof(int)) == 0 && cloaked != 0) return null;
