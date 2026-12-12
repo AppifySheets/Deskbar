@@ -31,7 +31,9 @@ public sealed record Captured(float[] Samples, byte[] Pcm16)
     /// a USB capture interface that was Windows' default delivered a peak of 1 in 32768 for three seconds, while a live
     /// microphone's room noise alone peaked near 1%).
     /// </summary>
-    public float Peak => Samples.Length == 0 ? 0f : Samples.Max(Math.Abs);
+    public float Peak => peak ??= Samples.Length == 0 ? 0f : Samples.Max(Math.Abs);
+
+    float? peak;
 
     /// <summary>A peak below this is a dead input rather than a quiet room (about -50 dBFS; see <see cref="Peak"/>).</summary>
     public const float Silence = 0.001f;
@@ -154,7 +156,16 @@ public sealed class Recorder : IDisposable
                     return Result.Failure<Recorder, MicrophoneProblem>(new MicrophoneProblem(
                         $"The microphone {deviceName ?? "picked in Manage"} is not connected. Plug it in, or pick another one: right-click the microphone.",
                         PrivacySwitch: false));
-                started = new Recorder(opened.Value);
+                // The device is the recorder's to dispose once built; a build that throws leaves it to us.
+                try
+                {
+                    started = new Recorder(opened.Value);
+                }
+                catch
+                {
+                    opened.Value.Dispose();
+                    throw;
+                }
                 started.recorder.StartRecording();
                 return Result.Success<Recorder, MicrophoneProblem>(started);
             }

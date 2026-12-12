@@ -36,7 +36,15 @@ public partial class FloatingBar
         });
         // The box's edge goes red while listening; PaintInboxAdd paints the edge for both looks and knows to.
         taskAddVoice.Bind(box, _ => PaintInboxAdd());
-        var button = TaskButton("Speak a note", taskAddVoice.MicFace(TaskVoiceLook()), () => taskAddVoice.Toggle(),
+        // Its right-click picker is a bar menu like the others: the bar as its target, for the bar's screen scaling, and
+        // the fade held while it is open (HoldFadeWhileOpen), or the bar would fade out from under it.
+        var face = taskAddVoice.MicFace(TaskVoiceLook(), () =>
+        {
+            var menu = OwnMenus.AtPointer(this);
+            HoldFadeWhileOpen(menu);
+            return menu;
+        });
+        var button = TaskButton("Speak a note", face, () => taskAddVoice.Toggle(),
             VoiceNote.Tooltip, DoubleClickIgnored);
         button.Tag = TaskAddMicTag;
         button.Margin = new Thickness(3, 0, 0, 0);

@@ -361,7 +361,8 @@ sealed class VoiceNote
         }
         // A dead input (the wrong microphone, Deskbar task 7387962b) is named as such, with the way out, instead of
         // spending a Whisper pass to report "No words were heard" about a recording of nothing.
-        if (captured.Peak < Captured.Silence)
+        // Measured on the pool: a five-minute note is 4.8 million samples (Peak keeps the answer).
+        if (await Task.Run(() => captured.Peak) < Captured.Silence)
         {
             ClickTrace.Write($"voice: silence from {heardFrom} (peak {captured.Peak:0.00000})");
             said = ($"Only silence came from {heardFrom ?? "the microphone"}. Right-click the microphone to pick another one.", true, false);
@@ -436,7 +437,9 @@ sealed class VoiceNote
     // --- the pieces ---------------------------------------------------------------------------------------------------
 
     /// <summary>The microphone's face for the box's own button: a round outline with the glyph, red while listening.</summary>
-    public FrameworkElement MicFace(VoiceLook look)
+    /// <param name="newMenu">Makes the empty menu the right-click picker fills; the bar passes one that holds its fade
+    /// while open. Left null, a menu at the pointer for the face's own window (OwnMenus.AtPointer).</param>
+    public FrameworkElement MicFace(VoiceLook look, Func<ContextMenu>? newMenu = null)
     {
         var glyph = new Path
         {
@@ -467,10 +470,17 @@ sealed class VoiceNote
             ring.BorderBrush = hot ? VoiceNotes.Red : look.Edge;
         });
         // The microphone picker, built afresh on each opening because a microphone plugged in a minute ago belongs on
-        // it. A ContextMenu on the face rather than on the box's button: the four boxes wrap the face in four kinds of
-        // button, and a right-click on the face reaches this menu in every one of them.
-        ring.ContextMenu = new ContextMenu();
-        ring.ContextMenuOpening += (_, _) => FillMicrophoneMenu(ring.ContextMenu);
+        // it. Opened by hand on the right button's release, handled, rather than as the face's ContextMenu: the bar's
+        // task list handles every ContextMenuOpening that reaches it (so the bar's own menu never opens there), and WPF
+        // opens a ContextMenu only when that event comes back unhandled, so the face's menu never showed on the bar. The
+        // four boxes wrap the face in four kinds of button; none of them uses the right button.
+        ring.PreviewMouseRightButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            var menu = newMenu?.Invoke() ?? OwnMenus.AtPointer(Window.GetWindow(ring));
+            FillMicrophoneMenu(menu);
+            menu.IsOpen = true;
+        };
         return ring;
     }
 
