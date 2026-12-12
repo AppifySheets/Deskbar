@@ -555,6 +555,41 @@ public sealed partial class ClaudeSessions : IDisposable
     public bool TakingMessage(string sessionId) =>
         takingMessage.TryGetValue(sessionId, out var held) && (held.InFlight > 0 || held.TailUntil > scheduler.Now);
 
+    // THE SESSIONS BEING COMPACTED BEFORE A WAKE (Deskbar task 05ff383d, ClaudeWakeStep): per session how many compactions
+    // run (a click's and a message's can overlap) and when the first began, for the working line's clock. Set and cleared
+    // by CompactBeforeWake on `scheduler`, as takingMessage; each change pulses TakingMessageChanged, so the page redraws.
+    ImmutableDictionary<string, (int Running, DateTimeOffset Since)> compactingSessions =
+        ImmutableDictionary<string, (int Running, DateTimeOffset Since)>.Empty;
+
+    /// <summary>
+    /// What Deskbar is doing to this session while it cannot run yet (Deskbar task 05ff383d): compacting its conversation
+    /// before a resume, or waking it (a click's, a message's or the keeper's resume in flight, and a message's tail after
+    /// it); none otherwise. The chat's working line says it, since the session's own transcript cannot until it runs.
+    /// </summary>
+    public Maybe<ClaudeWakeStep> WakeStepOf(string sessionId) =>
+        compactingSessions.TryGetValue(sessionId, out var compacting)
+            ? Maybe.From(new ClaudeWakeStep(ClaudeWakeStep.CompactingWords, Maybe.From(compacting.Since)))
+            : Waking(sessionId) || TakingMessage(sessionId)
+                ? Maybe.From(new ClaudeWakeStep(ClaudeWakeStep.WakingWords, Maybe<DateTimeOffset>.None))
+                : Maybe<ClaudeWakeStep>.None;
+
+    // One compaction of the session began or ended (see compactingSessions).
+    void CompactingStarts(string sessionId)
+    {
+        var held = compactingSessions.TryGetValue(sessionId, out var running) ? running : (Running: 0, Since: scheduler.Now);
+        compactingSessions = compactingSessions.SetItem(sessionId, (held.Running + 1, held.Since));
+        Pulse();
+    }
+
+    void CompactingEnds(string sessionId)
+    {
+        if (!compactingSessions.TryGetValue(sessionId, out var running)) return;
+        compactingSessions = running.Running > 1
+            ? compactingSessions.SetItem(sessionId, (running.Running - 1, running.Since))
+            : compactingSessions.Remove(sessionId);
+        Pulse();
+    }
+
     /// <summary>
     /// Pulses when a session starts or stops taking a message, so the marks redraw (see takingMessage), and when a task's
     /// start goes in flight or ends (Starting, task ef2b68c9), so its window's Start button comes and goes. Always from a
@@ -1869,8 +1904,15 @@ public sealed partial class ClaudeSessions : IDisposable
         // And on the task's line for as long as it runs (task a19a4516): the thread is seen only with the page open, the
         // line wherever the task shows. Taken back however the compaction ends, on `scheduler` (OffThread observes there).
         ShowCompacting(taskId);
+        // And on the task's page, as its working line (Deskbar task 05ff383d, WakeStepOf): the session is not live meanwhile,
+        // so its transcript cannot say that anything is at work.
+        CompactingStarts(session.Id);
         return OffThread(() => RunCompaction(session, at, prompt, new WakeEntry(at, session.Id, Maybe.From(taskId), reason)))
-            .Finally(() => EndCompacting(taskId))
+            .Finally(() =>
+            {
+                EndCompacting(taskId);
+                CompactingEnds(session.Id);
+            })
             .SelectMany(compaction =>
             {
                 trace?.Invoke($"claude sessions: {session.Id} {compaction.Trace}");

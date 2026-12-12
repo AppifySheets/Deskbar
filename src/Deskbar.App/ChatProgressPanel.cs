@@ -60,7 +60,12 @@ internal sealed class ChatProgressPanel : StackPanel
     readonly StackPanel jobRows = new();
     readonly TextBlock jobsTitle = new() { FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = InboxLook.Ink3, Margin = new Thickness(0, 0, 0, 3) };
     readonly DispatcherTimer tick;
-    (ChatProgress Progress, ChatStep? Running) shown = (ChatProgress.None, null);
+    // Waking: what Deskbar is doing to the session while it cannot run yet (Deskbar task 05ff383d), said in place of a turn.
+    // Live: whether the session runs, without which neither the turn nor the background card is believed (see the header).
+    (ChatProgress Progress, ChatStep? Running, ClaudeWakeStep? Waking, bool Live) shown = (ChatProgress.None, null, null, false);
+
+    // A turn under way in a live session: what the working line says when there is one, ahead of any wake step.
+    bool Turn => shown.Live && shown.Progress.Working;
 
     public ChatProgressPanel(Func<DateTimeOffset> now)
     {
@@ -135,25 +140,30 @@ internal sealed class ChatProgressPanel : StackPanel
     /// <summary>
     /// Takes the poll's latest: the progress, the items (whose newest unfinished step is what "running" names) and whether
     /// the session is live. Shows nothing for a session that is not live, or that is neither in a turn nor running anything in
-    /// the background.
+    /// the background, unless Deskbar is compacting or waking it (`waking`, Deskbar task 05ff383d): then the working line
+    /// says that, so the minute or two before a cold session runs again does not look like nothing at work.
     /// </summary>
-    public void Show(ChatProgress? progress, IReadOnlyList<ChatItem> items, bool live)
+    public void Show(ChatProgress? progress, IReadOnlyList<ChatItem> items, bool live, ClaudeWakeStep? waking = null)
     {
         var p = progress ?? ChatProgress.None;
-        var on = live && (p.Working || Running(p.Background, now()).Any());
+        // WHILE DESKBAR WAKES THE SESSION (Deskbar task 05ff383d): the compaction before a resume and the resume itself,
+        // when the session is not live, or live with no turn yet (the resume went, the transcript has not shown its turn).
+        // A turn already under way says what it does itself, so the wake step gives way to it.
+        var wake = live && p.Working ? null : waking;
+        var on = live && (p.Working || Running(p.Background, now()).Any()) || wake is not null;
         Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         if (!on)
         {
             tick.Stop();
             return;
         }
-        working.Visibility = p.Working ? Visibility.Visible : Visibility.Collapsed;
+        working.Visibility = live && p.Working || wake is not null ? Visibility.Visible : Visibility.Collapsed;
         // The step under way: the newest run's last step with no result, Deskbar's own housekeeping left out as the chat
         // leaves it out (ClaudeChatStream).
         var running = items.LastOrDefault() is ChatSteps run && run.Steps.LastOrDefault(s => !s.Housekeeping) is { Done: false } step ? step : null;
-        shown = (p, running);
-        // The plan is the turn's: once the turn is over, the card left is the background one.
-        Plan(p.Working ? p.Plan : []);
+        shown = (p, running, wake, live);
+        // The plan is the turn's: once the turn is over, the card left is the background one. A wake step has no plan.
+        Plan(Turn ? p.Plan : []);
         Words();
         Clock();
     }
@@ -166,8 +176,18 @@ internal sealed class ChatProgressPanel : StackPanel
 
     void Words()
     {
-        var (p, running) = shown;
+        var (p, running, waking, live) = shown;
         var at = now();
+        // A wake step (Deskbar task 05ff383d) says what Deskbar does and for how long, and nothing of the transcript's last
+        // turn, which is over: "Working · compacting the conversation before resuming · 42 s".
+        if (!Turn && waking is { } wake)
+        {
+            doing.Text = " · " + wake.Words + (wake.Since.HasValue ? " · " + ChatStepResults.Duration(Positive(at - wake.Since.Value)) : "");
+            clock.Text = "";
+            AutomationProperties.SetHelpText(working, doing.Text.TrimStart(' ', '·'));
+            Jobs(live ? p.Background : [], at);
+            return;
+        }
         doing.Text = running is { } step
             ? " · running " + ChatStepIcons.TextOf(step) + (step.At.HasValue ? " · " + ChatStepResults.Duration(Positive(at - step.At.Value)) : "")
             : " · thinking";
@@ -196,7 +216,7 @@ internal sealed class ChatProgressPanel : StackPanel
         var list = Running(all, at).ToList();
         jobs.Visibility = list.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         // The last Monitor timed out between two polls and no turn is under way: nothing is left to show.
-        if (list.Count == 0 && !shown.Progress.Working)
+        if (list.Count == 0 && !Turn && shown.Waking is null)
         {
             Visibility = Visibility.Collapsed;
             tick.Stop();
