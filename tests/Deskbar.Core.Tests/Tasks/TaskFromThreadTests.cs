@@ -331,26 +331,40 @@ public sealed class TaskFromThreadTests
         Assert.Equal(TaskIssues.ExecutorMarker, TaskIssues.OwnMarker(issue));
     }
 
-    // Final review of PR 2, M12: the person's Start anyway on an Unclaimed task writes the line, then clears the mark, so the
-    // start that follows makes no claim. A task that is not Unclaimed is refused and nothing is written.
+    // Final review of PR 2, M12, and re-review R3: the person's Start anyway on an Unclaimed task clears the mark while its
+    // start runs, so that start makes no claim, and writes the line only once the start went. A refused start puts the mark
+    // back and writes nothing; a task that is not Unclaimed is refused without running the start.
     [Fact]
-    public async Task Starting_without_a_claim_writes_the_line_and_clears_the_mark()
+    public async Task Starting_without_a_claim_writes_the_line_only_once_the_start_went()
     {
         var click = new Click { Answer = Result.Success(Facts(labels: ["claude"])) };
         var made = await click.From.Open(Thread);
+        var comments = click.Tasks.Board.Tasks.Single().Comments.Count;
+
+        // Refused (no single folder, say): the mark is back and nothing new is written.
+        var markDuringStart = true;
+        var refused = click.Tasks.StartWithoutClaim(made.Value, () =>
+        {
+            markDuringStart = click.Tasks.Board.Tasks.Single().Unclaimed;
+            return Result.Failure<string>("pick a folder");
+        });
+        Assert.Equal("pick a folder", refused.Error);
+        Assert.False(markDuringStart);
         Assert.True(click.Tasks.Board.Tasks.Single().Unclaimed);
+        Assert.Equal(comments, click.Tasks.Board.Tasks.Single().Comments.Count);
 
-        Assert.True(click.Tasks.StartedWithoutClaim(made.Value).IsSuccess);
-
+        // Went: the mark is gone and the line is the last one written.
+        Assert.Equal("started", click.Tasks.StartWithoutClaim(made.Value, () => Result.Success("started")).Value);
         var task = click.Tasks.Board.Tasks.Single();
         Assert.False(task.Unclaimed);
         Assert.Equal(TaskService.StartedWithoutClaimLine, task.Comments[^1].Markdown);
         Assert.Equal("Started without a claim: another Claude may be working on this thread.", TaskService.StartedWithoutClaimLine);
 
-        var comments = task.Comments.Count;
-        Assert.True(click.Tasks.StartedWithoutClaim(made.Value).IsFailure);
-        Assert.Equal(comments, click.Tasks.Board.Tasks.Single().Comments.Count);
-        Assert.True(click.Tasks.StartedWithoutClaim(Guid.NewGuid()).IsFailure);
+        // Not Unclaimed now, or not on the board: refused, and the start never runs.
+        var ran = false;
+        Assert.True(click.Tasks.StartWithoutClaim(made.Value, () => { ran = true; return Result.Success(""); }).IsFailure);
+        Assert.True(click.Tasks.StartWithoutClaim(Guid.NewGuid(), () => { ran = true; return Result.Success(""); }).IsFailure);
+        Assert.False(ran);
     }
 
     // Final review of PR 2, M1: the clicker sees another PC's claim on the thread as a line before pressing Start; the
@@ -363,8 +377,15 @@ public sealed class TaskFromThreadTests
         var claim = new IssueComment(5, "bob", InboxRules.ClaimBody(Guid.NewGuid(), "bob", "PC1"),
             "https://github.com/octo-org/briefs/issues/3#issuecomment-5", Now.AddMinutes(1), "MEMBER");
 
-        click.Tasks.IssueLooked(made.Value, Thread, new IssueFacts(false, "", [claim]), Me);
+        // Re-review R4: this PC's own claim (its machine id) is no news to it and makes no line.
+        var thisPc = Guid.NewGuid();
+        var own = new IssueComment(4, Me, InboxRules.ClaimBody(thisPc, Me, "THIS-PC"),
+            "https://github.com/octo-org/briefs/issues/3#issuecomment-4", Now.AddMinutes(1), "MEMBER");
 
-        Assert.Contains(click.Tasks.Board.Tasks.Single().Comments, c => c.Markdown.StartsWith("Taken on GitHub: Taken by bob's Claude on PC1.", StringComparison.Ordinal));
+        click.Tasks.IssueLooked(made.Value, Thread, new IssueFacts(false, "", [own, claim]), Me, thisPc);
+
+        var comments = click.Tasks.Board.Tasks.Single().Comments;
+        Assert.Contains(comments, c => c.Markdown.StartsWith("Taken on GitHub: Taken by bob's Claude on PC1.", StringComparison.Ordinal));
+        Assert.DoesNotContain(comments, c => c.Markdown.Contains("THIS-PC", StringComparison.Ordinal));
     }
 }

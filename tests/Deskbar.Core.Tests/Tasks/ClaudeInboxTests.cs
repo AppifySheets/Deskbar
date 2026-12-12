@@ -826,6 +826,25 @@ public sealed class ClaudeInboxTests
         Assert.Single(inbox.GitHub.On(Issue3));
     }
 
+    // Re-review R1: a Start claim won on the posts-false road (the thread assigned to a colleague since the click) touched
+    // nothing on GitHub, so it must not mark the thread as seen: a later genuine assignment to this login wakes the task.
+    [Fact]
+    public void A_won_claim_for_start_on_a_colleagues_thread_still_hears_a_later_assignment()
+    {
+        using var inbox = new Inbox(ClickMade(), h => h.Facts = h.Facts with { Assignees = [Colleague] });
+        inbox.First();
+        Assert.IsType<ClaimOutcome.Won>(ClaimForStart(inbox));
+        Assert.Empty(inbox.GitHub.On(Issue3));
+        Assert.True(inbox.Tasks.Claimed(inbox.Tasks.Board.Tasks.Single().Id).IsSuccess);
+        inbox.Next();
+        // Later a person assigns the thread to this login.
+        inbox.GitHub.Assigned = Threads(Thread(Issue3, Made.AddMinutes(5)));
+        inbox.Next();
+
+        var nudge = Assert.Single(inbox.Nudges);
+        Assert.Equal(inbox.Tasks.Board.Tasks.Single().Id, nudge.TaskId);
+    }
+
     // Final review of PR 2, M6: a click on the button lands while the inbox's claim is out (between the look and the claim
     // winning). The inbox looks the holder up again before its take, so the click's task is the only one, and nothing is
     // started; the claim it won stays on the thread for Start to find.

@@ -226,9 +226,11 @@ public sealed class ClaudeTaskActions : IDisposable
     //
     // <paramref name="byPerson"/>: the line menu's own Start anyway, the person's click (final review of PR 2, M12). On an
     // Unclaimed task (click-made, waiting for Start) it is the way out of a Start whose claim lost: TaskService.
-    // StartedWithoutClaim writes "Started without a claim: another Claude may be working on this thread." and clears the
-    // mark, and the start goes on without claiming. The pipe's twin (`task start <id> --anyway`) passes false and keeps
-    // refusing: a session must not override a claim another PC won.
+    // StartWithoutClaim clears the mark, the start goes on without claiming, and only once it went is "Started without a
+    // claim: another Claude may be working on this thread." written (a refused start puts the mark back, re-review R3).
+    // The pipe's twin (`task start <id> --anyway`) passes false and keeps refusing: a session must not override a claim
+    // another PC won. Re-review R2: while Start's own claim is still out (ClaimingNow) it is refused too, or the claim's
+    // Won would start a second session beside this one, or its Lost write "Not started" on a started task.
     public Result<string> StartAnyway(TaskItem task, Maybe<string> folder = default, bool byPerson = false) =>
         !manager.State.ClaudeTasksInEffect
             ? Result.Failure<string>(FeatureOff)
@@ -237,9 +239,11 @@ public sealed class ClaudeTaskActions : IDisposable
             // not the press that claims (see Start); the line menu shows this refusal on the line, the pipe's twin writes it
             // on the task (SaidOnTask). The person's own click goes past the claim instead (byPerson, above).
             : Current(task.Id).GetValueOrDefault(task).Unclaimed
-                ? byPerson
-                    ? tasks.StartedWithoutClaim(task.Id).Bind(() => GoAnyway(task, folder))
-                    : Result.Failure<string>(UnclaimedRefusal)
+                ? !byPerson
+                    ? Result.Failure<string>(UnclaimedRefusal)
+                    : ClaimingNow(task.Id)
+                        ? Result.Failure<string>(ClaimStillOutRefusal)
+                        : tasks.StartWithoutClaim(task.Id, () => GoAnyway(task, folder))
             : GoAnyway(task, folder);
 
     // The roads Start anyway takes once nothing refuses it (task baf83d68): ClaudeSessions.StartAnyway's answer, and for a
@@ -1224,6 +1228,15 @@ public sealed class ClaudeTaskActions : IDisposable
     // Click-made tasks whose claim is out (ClaimThenStart), touched on the UI thread only: a second press while the gh calls
     // run joins the first instead of claiming twice, and the first one's start is the one that goes.
     readonly HashSet<Guid> claiming = [];
+
+    /// <summary>
+    /// Whether Start's claim for the task is still out (re-review R2 of the task issue button): the line menu leaves Start
+    /// anyway out meanwhile, and StartAnyway refuses with <see cref="ClaimStillOutRefusal"/>.
+    /// </summary>
+    public bool ClaimingNow(Guid taskId) => claiming.Contains(taskId);
+
+    /// <summary>Why Start anyway is refused while Start's claim on the task's thread is still out.</summary>
+    public const string ClaimStillOutRefusal = "Start's claim on this task's GitHub thread is still out: wait for its line, then press Start or Start anyway again.";
 
     // Start's claim for an Unclaimed task (see Start): ClaudeInbox.ClaimForStart on the thread the task holds as Picked, then
     // on Won the mark cleared (TaskService.Claimed) and `start` run, which is Start again with the same arguments, now

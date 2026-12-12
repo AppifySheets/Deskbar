@@ -416,25 +416,31 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// </summary>
     public Result Claimed(Guid id) => ApplyIfChanged(Board.SetUnclaimed(id, on: false));
 
-    /// <summary>The line a start without a claim leaves on the task (<see cref="StartedWithoutClaim"/>).</summary>
+    /// <summary>The line a start without a claim leaves on the task (<see cref="StartWithoutClaim{T}"/>).</summary>
     public const string StartedWithoutClaimLine = "Started without a claim: another Claude may be working on this thread.";
 
     /// <summary>
-    /// The person chose "Start anyway" on an Unclaimed task (final review of PR 2, M12): the line
-    /// <see cref="StartedWithoutClaimLine"/> is written, then the mark goes, so the start that follows makes no claim.
-    /// A task that is not Unclaimed is refused, and so is one not on the board.
+    /// The person chose "Start anyway" on an Unclaimed task (final review of PR 2, M12): the mark goes, so
+    /// <paramref name="start"/> makes no claim, and once that start went the line <see cref="StartedWithoutClaimLine"/> is
+    /// written. A start that is refused puts the mark back and writes nothing (its refusal is the caller's to show). A task
+    /// that is not Unclaimed is refused, and so is one not on the board; neither runs <paramref name="start"/>.
     /// </summary>
     // WHY THERE IS A WAY PAST THE CLAIM (controller ruling M12; spec docs/superpowers/specs/2026-12-10-task-issue-design.md,
     // "The button"): a Start whose claim LOST leaves the task Unclaimed, and every later Start loses the same way, so the
     // task had no way out. The person's own click on the line menu's Start anyway is that way out, said on the task so the
     // risk is on record. Only the App's line menu calls this: the pipe's `task start --anyway` keeps refusing an Unclaimed
     // task, since a session must not override a claim another PC won.
-    public Result StartedWithoutClaim(Guid id) =>
+    // WHY THE MARK GOES FIRST AND THE LINE LAST (re-review R3): every start refuses an Unclaimed task, so the mark has to be
+    // off while `start` runs; but a start can still be refused (no single folder, the feature off), and then the task must
+    // stay as it was, still waiting for its claim, with no line claiming a start that never happened.
+    public Result<T> StartWithoutClaim<T>(Guid id, Func<Result<T>> start) =>
         Board.Tasks.TryFirst(t => t.Id == id)
             .ToResult($"No task with id {id}")
             .Ensure(task => task.Unclaimed, $"Task {TaskLink.Short(id)} is not waiting for a claim")
-            .Bind(_ => Note(id, StartedWithoutClaimLine))
-            .Bind(() => ApplyIfChanged(Board.SetUnclaimed(id, on: false)));
+            .Bind(_ => ApplyIfChanged(Board.SetUnclaimed(id, on: false)))
+            .Bind(() => start()
+                .TapError(_ => ApplyIfChanged(Board.SetUnclaimed(id, on: true)))
+                .Tap(_ => Note(id, StartedWithoutClaimLine)));
 
     // The one take behind TakeThread and TakeClicked: a new task titled as the thread, described as given, on the workspace,
     // with the thread on it as picked up, assigned, related when it was taken before, and its first thread line.
@@ -466,13 +472,15 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     //
     // Task a0b3ec76: the comments this task's own sessions posted on the thread (CommentsPosted) go into the step, so an
     // unmarked one under the shared login is not told back to them; those the look has now passed are forgotten.
-    public void IssueLooked(Guid taskId, IssueLink link, IssueFacts facts, string me)
+    // `machine` is this PC's id (WorkspaceManager.MachineId), so an Unclaimed task's look leaves this PC's own claims out
+    // (TaskIssues.Step, re-review R4).
+    public void IssueLooked(Guid taskId, IssueLink link, IssueFacts facts, string me, Guid? machine = null)
     {
         if (Board.Tasks.FirstOrDefault(t => t.Id == taskId)?.Issues.FirstOrDefault(i => i.Link.Key == link.Key) is not { } issue) return;
         var key = PostedKey(taskId, link);
         // Final review of PR 2, M1: an Unclaimed task (click-made, waiting for Start) hears claims on its Picked thread.
         var unclaimed = Board.Tasks.First(t => t.Id == taskId).Unclaimed;
-        var step = TaskIssues.Step(issue, facts, me, posted.TryGetValue(key, out var ids) ? ids : null, now(), unclaimed);
+        var step = TaskIssues.Step(issue, facts, me, posted.TryGetValue(key, out var ids) ? ids : null, now(), unclaimed, machine);
         ForgetPosted(key, step.Issue.LastComment ?? 0);
         ApplyIfChanged(Board.RememberIssue(taskId, step.Issue));
         // Claude inbox (spec "The flow" step 6): a claim comment, the line another PC (or this one's inbox) posts when it

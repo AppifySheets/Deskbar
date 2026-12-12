@@ -453,6 +453,25 @@ public sealed class SessionBriefingTests
         Assert.DoesNotContain("colleague's request", filed);
     }
 
+
+    // Re-review R6 of the task issue button: a pull request the user clicked the button on (TaskIssue.Clicked) is a
+    // question to its owner, so the session is told it asks there, with the asker marker; a clicked issue keeps the
+    // colleague's-request words.
+    [Fact]
+    public void A_clicked_pull_request_is_told_as_a_question_to_its_owner()
+    {
+        var pull = new IssueLink("octo-org", "briefs", 3, IssueKind.PullRequest);
+        var issue = new IssueLink("octo-org", "briefs", 4);
+        var task = Task("Shop task");
+        var clickedPull = SessionBriefing.Prompt(Sid, task with { Issues = [new TaskIssue(pull, IssueSide.Picked, 5, false, Clicked: true)] }, Maybe<TaskItem>.None);
+        var clickedIssue = SessionBriefing.Prompt(Sid, task with { Issues = [new TaskIssue(issue, IssueSide.Picked, 5, false, Clicked: true)] }, Maybe<TaskItem>.None);
+
+        Assert.Contains("briefs#3 is a pull request your user clicked to ask its owner about: put your questions on the thread, and ask your user with task ask before changing code, pushing, closing or merging.", clickedPull);
+        Assert.Contains($"start your comments with `{TaskIssues.AskerMarker}`", clickedPull);
+        Assert.DoesNotContain("colleague's request", clickedPull);
+        Assert.Contains("briefs#4 is a colleague's request, not your user's", clickedIssue);
+    }
+
     // THE BRIEFING OF A COLLEAGUE'S TASK (spec docs/superpowers/specs/2026-12-10-task-issue-design.md, "Asking on another
     // task's issue"): a picked thread whose body carries a deskbar:task marker is another Deskbar task's own issue, so the
     // session is told that questions go there as comments starting with the Picked marker, where the owner's session is woken.

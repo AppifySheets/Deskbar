@@ -278,9 +278,12 @@ public static class TaskIssues
     // issue-design.md, "A click-made task not yet started"): a click-made task waiting for Start has not claimed its Picked
     // thread, so a claim on it is another PC's Claude taking the thread, which the clicker should see before pressing Start
     // (Start would then lose). Such a task hears claims as an asking task does; once Start has claimed, it is an ordinary
-    // receiving task again and hears none.
+    // receiving task again and hears none. Re-review R4: on that road this PC's own claim (found by `machine`, this PC's
+    // id, as ClaudeInbox finds its claims) is left out: it is the claim Start itself, or this PC's inbox, posted, and a
+    // "Taken on GitHub" line naming this PC would tell the clicker nothing true about a rival. An asking task keeps
+    // hearing this PC's own claims, as before: there the line says whose Claude took the question, this one's included.
     public static IssueStep Step(TaskIssue issue, IssueFacts facts, string me, IReadOnlySet<long>? posted = null, DateTimeOffset? now = null,
-        bool unclaimed = false)
+        bool unclaimed = false, Guid? machine = null)
     {
         var tells = issue.LastComment is not null || issue.Since is not null;
         var heldFrom = tells && now is { } at
@@ -297,9 +300,11 @@ public static class TaskIssues
                 ? visible.Where(c => c.Created > since).OrderBy(c => c.Id).ToArray()
                 : [];
         var fresh = window.Where(c => FromOtherSide(c, issue.Side, me, issue.Link.Kind, posted, issue.Clicked)).ToArray();
-        var claims = issue.Side is IssueSide.Filed or IssueSide.Asked or IssueSide.Briefing || (issue.Side == IssueSide.Picked && unclaimed)
+        var claims = issue.Side is IssueSide.Filed or IssueSide.Asked or IssueSide.Briefing
             ? window.Where(c => Trusted(c) && InboxRules.ClaimOf(c.Body).HasValue).ToArray()
-            : [];
+            : issue.Side == IssueSide.Picked && unclaimed
+                ? window.Where(c => Trusted(c) && InboxRules.ClaimOf(c.Body) is { HasValue: true } pc && pc.Value != machine).ToArray()
+                : [];
         // A task's own Briefing issue is opened, closed and reopened by Deskbar itself (TaskIssueWriter) following the task,
         // so its state on GitHub is an echo of what the task already did: telling it would write "was closed" on a task
         // its user just marked done and nudge its session for nothing (spec docs/superpowers/specs/2026-12-10-task-issue-design.md,

@@ -431,6 +431,14 @@ public sealed class TaskIssuesTests
         Assert.False(waiting.Tells);
 
         Assert.Empty(TaskIssues.Step(thread, facts, "jane").Claims);
+
+        // Re-review R4: this PC's own claim (found by its machine id) makes no line on that road; an asking task still
+        // hears it, since there the line says whose Claude took the question.
+        var thisPc = Guid.NewGuid();
+        var own = Comment(3, "jane", InboxRules.ClaimBody(thisPc, "jane", "THIS-PC"));
+        var both = new IssueFacts(false, "", [claim, own]);
+        Assert.Equal([claim], TaskIssues.Step(thread, both, "jane", unclaimed: true, machine: thisPc).Claims);
+        Assert.Equal([claim, own], TaskIssues.Step(new TaskIssue(Issue3, IssueSide.Asked, 1, false), both, "jane", machine: thisPc).Claims);
     }
 
     // Claude inbox (spec "The flow" step 6): the PC that takes a thread posts a claim comment on it. On the asking task it

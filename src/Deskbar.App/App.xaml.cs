@@ -2878,7 +2878,9 @@ public partial class App : Application
             Deskbar.Windows.Claude.GitHubCli.Changed, Deskbar.Windows.Claude.GitHubCli.Login,
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
             trace: ClickTrace.On ? ClickTrace.Write : null,
-            enabled: () => manager.State.ClaudeTasksInEffect);
+            enabled: () => manager.State.ClaudeTasksInEffect,
+            // This PC's own claims are no news to a click-made task waiting for Start (TaskIssues.Step, re-review R4).
+            machineId: manager.MachineId());
 
         // The Claude inbox (PR comment watch part 2, App.Inbox.cs): once a minute it asks GitHub for the threads assigned to
         // this gh login with the label `claude` and for the team intake's unassigned ones, claims each it takes, makes its
@@ -4006,7 +4008,9 @@ public partial class App : Application
                 // `task hold <id>`, each offered only where it would act.
                 // Also on an open Unclaimed task (final review of PR 2, M12): a click-made task whose Start lost its claim
                 // keeps the mark, and every later Start loses the same way, so the person's Start anyway is its way out.
-                startsAnyway: task => (task.IsOpen && task.Unclaimed) || (claudeSessions?.WaitsToGo(task) ?? false),
+                // Left out while Start's own claim is out (re-review R2): the claim's outcome is the start then.
+                startsAnyway: task => (task.IsOpen && task.Unclaimed && !(claudeActions?.ClaimingNow(task.Id) ?? false))
+                    || (claudeSessions?.WaitsToGo(task) ?? false),
                 // The menu shows a refusal only; what went is the verb's reply, and the line itself shows it here.
                 // byPerson: this is the person's own click, which may start an Unclaimed task without a claim
                 // (ClaudeTaskActions.StartAnyway writes that on the task first); the pipe's twin may not.
