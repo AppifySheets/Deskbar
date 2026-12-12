@@ -109,7 +109,10 @@ public partial class TasksWindow
         dockedBox = null;
         if (area.Children.Count == 0) return;
         DockPanel.SetDock(area, Dock.Bottom);
-        dock.Children.Insert(dock.Children.IndexOf(scroller), area);
+        // The dock's filling child is the Grid that lays the scroll-to-end button over the scroller (WithScrollToEnd), so
+        // the area goes before that Grid; a bare scroller is still found as itself.
+        var fill = scroller.Parent is UIElement holder && dock.Children.Contains(holder) ? holder : scroller;
+        dock.Children.Insert(dock.Children.IndexOf(fill), area);
 
         // A third of the page, then the box scrolls inside itself.
         if (text is not null)

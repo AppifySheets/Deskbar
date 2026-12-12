@@ -216,7 +216,8 @@ public partial class TasksWindow
             DockPanel.SetDock(area, Dock.Bottom);
             dock.Children.Add(area);
         }
-        dock.Children.Add(pageScroller);
+        // With its scroll-to-end button laid over it, as a task's page has (TasksWindow.ScrollToEnd.cs, task 6230c46b).
+        dock.Children.Add(WithScrollToEnd(pageScroller));
         InboxPage.Child = dock;
         SettlePageScroll(pageScroller, id, hold);
     }
