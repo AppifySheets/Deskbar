@@ -707,6 +707,10 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // `task brief`: the session's context and decisions for the task's issue; the same text saves and pulses nothing.
     public Result SetBrief(Guid id, string text) => ApplyIfChanged(Board.SetBrief(id, text, now()));
 
+    // TaskIssueWriter: what it last wrote to the task's own issue. No UpdatedAt, no thread line (TaskBoard.BriefingWritten);
+    // the same record saves and pulses nothing.
+    public Result BriefingWritten(Guid id, BriefingSync sync) => ApplyIfChanged(Board.BriefingWritten(id, sync));
+
     public Result EditComment(Guid commentId, string markdown) => ApplyIfChanged(Board.EditComment(commentId, CompactImages(markdown), now()));
 
     // Ruling 62: a session settles its own comment (bySession), Petre any (null). The state it has saves and pulses nothing.

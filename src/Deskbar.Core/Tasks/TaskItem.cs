@@ -609,6 +609,15 @@ public sealed record TaskItem(
     public Maybe<TaskBrief> Brief { get; init; }
 
     /// <summary>
+    /// What Deskbar last wrote to the task's own GitHub issue (its Briefing thread), or none before the first write (spec
+    /// `docs/superpowers/specs/2026-12-10-task-issue-design.md`, "Keeping it current"). TaskIssueWriter compares the task
+    /// against it to tell whether the issue needs an edit, a rename or a close, and it survives a restart so an unchanged
+    /// task is not written again. Only the writer sets it (TaskService.BriefingWritten), never moving UpdatedAt: a write
+    /// to GitHub is not a change of the task's own. Stored as an optional `briefingSync` written only when set.
+    /// </summary>
+    public Maybe<BriefingSync> BriefingSync { get; init; }
+
+    /// <summary>
     /// Whether Petre made this a priority task (Deskbar task 861bbb5a, "ability to prioritize tasks, even if they're
     /// waiting on free resources or ai limits"): the "Priority" checkbox at the top of the task's page, the line menu's
     /// item and `task priority id on|off`, which a session runs only on his word. While set, the task's session starts,

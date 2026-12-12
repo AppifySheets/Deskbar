@@ -342,6 +342,18 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             ? this
             : Replaced(task with { Issues = task.Issues.Select(i => i.Link.Key == issue.Link.Key ? issue : i).ToArray() }));
 
+
+    /// <summary>
+    /// What TaskIssueWriter last wrote to the task's own GitHub issue (TaskItem.BriefingSync, spec
+    /// docs/superpowers/specs/2026-12-10-task-issue-design.md, "Keeping it current"). The same record returns this same
+    /// board, and UpdatedAt is left alone: a write to GitHub is not a change of the task's own, and moving it would reorder
+    /// nothing but would make every write look like news to whatever compares copies.
+    /// </summary>
+    public Result<TaskBoard> BriefingWritten(Guid id, BriefingSync sync) =>
+        Lookup(id).Map(task => task.BriefingSync.HasValue && task.BriefingSync.Value == sync
+            ? this
+            : Replaced(task with { BriefingSync = sync }));
+
     /// <summary>
     /// A deploy pull request for this task (task 1565789d, TaskItem.DeployPullRequests): appended once, so the same link
     /// again returns this same board. One the task already records as its own work (PullRequests) moves over: the session
