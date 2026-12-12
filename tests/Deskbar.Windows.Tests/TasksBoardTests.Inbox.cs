@@ -1424,6 +1424,8 @@ public partial class TasksBoardTests
         var hosted = t.Tasks.Create("Runs on the server", t.Gepha, Session("s-hosted") with { Host = server }).Value.Id;
         t.Controller.Show();
         ChooseInbox(t);
+        // The Inbox draws only the shown tab's lines, and a task with a live session sits on Claude.
+        t.Window.ChooseInboxTab(InboxTab.Claude);
         const string clear = "Clear filter: tasks running on the server";
         Assert.Contains(k.Idle, t.Window.InboxShown!.Lines.Select(l => l.Id));
 
