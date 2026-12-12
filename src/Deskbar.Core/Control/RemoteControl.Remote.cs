@@ -6,11 +6,12 @@ namespace Deskbar.Core.Control;
 // THE `remote` COMMANDS (remote sessions link, docs/superpowers/specs/2026-12-07-remote-sessions-design.md, plan
 // docs/superpowers/plans/2026-12-07-remote-sessions-link.md task 6): the remote twin of Manage's remote link section.
 //
-//   remote [status]               both sides' status as JSON
+//   remote [status]               both sides' status as JSON, the client side as one entry per paired server
 //   remote server on|off          the role switch, "Run Claude sessions for another PC"
 //   remote code                   a one-use pairing code for the other PC, and where it dials
-//   remote pair <endpoint> <code> start pairing with a server; the outcome shows in `remote status`
-//   remote unpair                 client: drop the pairing
+//   remote pair <endpoint> <code> start pairing with a server, beside any already paired (the same server again replaces
+//                                 its pairing); the outcome shows in `remote status`
+//   remote unpair [<server>]      client: drop the pairing with that server (machine name or id), or with the only one
 //   remote forget                 server: forget the paired client
 //   remote root <path>|clear      server: "Root folder for remote work"
 //   remote repos <path>|clear     client: "Root folder for my repos" (AppState.ReposFolder)
@@ -33,7 +34,8 @@ public sealed partial class RemoteControl
         ["pair", var endpoint, var code] => WithLink(link => link.BeginPair(endpoint, code).Match(
             () => new ControlReply(ControlReply.Ok, $"Pairing with {endpoint}…"),
             ControlReply.Fail)),
-        ["unpair"] => WithLink(link => Done(link.Unpair())),
+        ["unpair"] => WithLink(link => Done(link.Unpair(""))),
+        ["unpair", var server] => WithLink(link => Done(link.Unpair(server))),
         ["forget"] => WithLink(link => Done(link.Forget())),
         ["root", var path] => Done(manager.SetRemoteWorkRoot(ClearOrPath(path))),
         ["repos", var path] => Done(manager.SetReposFolder(ClearOrPath(path))),
@@ -71,12 +73,28 @@ public sealed partial class RemoteControl
         text = LinkStatusText.Describe(status, now),
     };
 
+    // One paired server: its id and the machine name it gave at pairing, then the same fields as a side.
+    static object DescribeServer(ServerLink link, DateTimeOffset now) => new
+    {
+        id = link.Id,
+        machine = link.Machine,
+        state = char.ToLowerInvariant(link.Status.State.ToString()[0]) + link.Status.State.ToString()[1..],
+        endpoint = link.Status.Endpoint,
+        peer = link.Status.PeerMachine,
+        peerVersion = link.Status.PeerVersion,
+        lastSeen = link.Status.LastSeen,
+        text = LinkStatusText.Describe(link.Status, now),
+    };
+
     static object DescribeRemote(IRemoteLink link) => new
     {
         server = DescribeSide(link.Server, DateTimeOffset.Now),
-        client = DescribeSide(link.Client, DateTimeOffset.Now),
-        // How the last pairing attempt ended, or null before one has finished. Apart from `client`, because a failed
-        // pairing leaves the client's own status as it was.
+        // Every paired server (several servers, docs/superpowers/specs/2026-12-12-server-first-placement-design.md), in the
+        // order they were paired; empty when none is. `pairingsProblem` says why the list could not be read, else null.
+        servers = link.Servers.Select(s => DescribeServer(s, DateTimeOffset.Now)).ToList(),
+        pairingsProblem = link.PairingsProblem.GetValueOrDefault(),
+        // How the last pairing attempt ended, or null before one has finished. Apart from `servers`, because a failed
+        // pairing leaves every server's status as it was.
         lastPair = link.LastPair.TryGetValue(out var p)
             ? (object?)new { endpoint = p.Endpoint, succeeded = p.Succeeded, text = p.Text, at = p.At }
             : null,

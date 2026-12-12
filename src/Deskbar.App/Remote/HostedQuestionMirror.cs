@@ -22,6 +22,11 @@ namespace Deskbar.App.Remote;
 // The link going down leaves the copies as they are: a click then says the server is not connected and the card stays,
 // and the next connection's set corrects whatever changed meanwhile.
 //
+// Several servers (docs/superpowers/specs/2026-12-12-server-first-placement-design.md, PR 1): every set, row and refusal
+// names the server it came from, and the order, the "settled" mark and the rows' relay flag are kept per server. A
+// session's questions belong to the server that runs it (TaskService.HostOf), and a click on a copy goes to the server the
+// copy came from (its Host on the desk).
+//
 // Threads: the desk, the board and this class's state live on the UI thread (`ui`); a click's send runs on the pool, and a
 // failed one puts the copy back on the UI thread.
 public sealed class HostedQuestionMirror : IDisposable
@@ -32,15 +37,17 @@ public sealed class HostedQuestionMirror : IDisposable
     readonly IScheduler ui;
     readonly Action<string> trace;
     readonly CompositeDisposable subscriptions = new();
-    // UI thread only: the last set's number on this connection (-1: none yet), whether the server's latest rows say it
-    // relays cards (None until the first rows), and the task each answer sent was for, so a refusal can be noted there.
-    long lastSeq = -1;
-    Maybe<bool> rowsRelay = Maybe<bool>.None;
+    // UI thread only, each by server id: the last set's number on the server's current connection (absent: none yet),
+    // whether its latest rows say it relays cards (absent until its first rows), and the task each answer sent was for, so
+    // a refusal can be noted there.
+    ImmutableDictionary<Guid, long> lastSeq = ImmutableDictionary<Guid, long>.Empty;
+    ImmutableDictionary<Guid, bool> rowsRelay = ImmutableDictionary<Guid, bool>.Empty;
     // Each answer's task and when it was sent (pruned after RememberAnswers), and the questions answered here that the
     // server's sets still list: a set made just before the answer reached the server would otherwise put the card back
     // for a moment, and a second click would then be refused (the review of the code).
     ImmutableDictionary<Guid, (Guid Task, DateTimeOffset At)> answered = ImmutableDictionary<Guid, (Guid, DateTimeOffset)>.Empty;
-    ImmutableHashSet<Guid> inFlight = ImmutableHashSet<Guid>.Empty;
+    // By question id, the server it was answered to: a server's set clears only its own.
+    ImmutableDictionary<Guid, Guid> inFlight = ImmutableDictionary<Guid, Guid>.Empty;
     static readonly TimeSpan RememberAnswers = TimeSpan.FromHours(1);
 
     /// <param name="apply">RemoteControl.HostedQuestions: the server's id and its set, on the UI thread.</param>
@@ -53,23 +60,28 @@ public sealed class HostedQuestionMirror : IDisposable
         this.ui = ui;
         this.trace = trace;
 
-        // A new connection: its sets count from scratch, and the copies are unsettled until its first set.
+        // A new connection to a server: its sets count from scratch, and its copies are unsettled until its first set. The
+        // set of connected servers against the one before, so each server that has just connected counts once.
         subscriptions.Add(link.Changed.StartWith(Unit.Default)
-            .Select(_ => link.Client.State == LinkState.Connected)
-            .DistinctUntilChanged()
-            .Where(up => up)
+            .Select(_ => link.Servers.Where(s => s.Status.State == LinkState.Connected).Select(s => s.Id).ToImmutableHashSet())
+            .Scan((Before: ImmutableHashSet<Guid>.Empty, Now: ImmutableHashSet<Guid>.Empty), (seen, now) => (seen.Now, now))
+            .Select(seen => seen.Now.Except(seen.Before))
+            .Where(arrived => arrived.Count > 0)
             .ObserveOn(ui)
-            .Subscribe(_ => lastSeq = -1));
-        subscriptions.Add(link.FromServer.OfType<HostedRows>().ObserveOn(ui).Subscribe(rows => rowsRelay = rows.RelaysCards));
-        subscriptions.Add(link.FromServer.OfType<HostedQuestions>().ObserveOn(ui).Subscribe(set =>
+            .Subscribe(arrived => lastSeq = lastSeq.RemoveRange(arrived)));
+        subscriptions.Add(link.FromServer.Of<HostedRows>().ObserveOn(ui)
+            .Subscribe(m => rowsRelay = rowsRelay.SetItem(m.Server, m.Message.RelaysCards)));
+        subscriptions.Add(link.FromServer.Of<HostedQuestions>().ObserveOn(ui).Subscribe(m =>
         {
-            if (set.Seq <= lastSeq || link.Client.PeerId is not { } server) return;
-            lastSeq = set.Seq;
-            // An answered question stays off until a set no longer lists it.
-            inFlight = inFlight.Intersect(set.Questions.Select(q => q.Id));
+            var (server, set) = m;
+            if (lastSeq.TryGetValue(server, out var last) && set.Seq <= last) return;
+            lastSeq = lastSeq.SetItem(server, set.Seq);
+            // An answered question stays off until a set of its server no longer lists it.
+            var listed = set.Questions.Select(q => q.Id).ToHashSet();
+            inFlight = inFlight.RemoveRange(inFlight.Where(f => f.Value == server && !listed.Contains(f.Key)).Select(f => f.Key));
             try
             {
-                apply(server, set.Questions.Where(q => !inFlight.Contains(q.Id)).ToList());
+                apply(server, set.Questions.Where(q => !inFlight.ContainsKey(q.Id)).ToList());
             }
             catch (Exception e)
             {
@@ -77,29 +89,33 @@ public sealed class HostedQuestionMirror : IDisposable
                 trace($"hosted questions: a set could not be applied: {e.GetType().Name}");
             }
         }));
-        subscriptions.Add(link.FromServer.OfType<HostedAnswered>().ObserveOn(ui).Subscribe(refused =>
+        subscriptions.Add(link.FromServer.Of<HostedAnswered>().ObserveOn(ui).Subscribe(m =>
         {
+            var (server, refused) = m;
             if (!answered.TryGetValue(refused.Id, out var sent)) return;
             var task = sent.Task;
-            var machine = link.Client.PeerMachine ?? "the server";
+            var machine = link.Servers.Find(server).Match(s => s.Status.PeerMachine ?? "the server", () => "the server");
             tasks.Note(task, $"Your answer on this PC did not reach the session on {machine}: {refused.Error}")
                 .TapError(e => trace($"hosted questions: no note on {task}: {e}"));
         }));
     }
 
-    // Whether the paired server is connected and takes this PC's answers.
-    bool Connected => link.Client.State == LinkState.Connected && link.Client.PeerFeatures.Contains(LinkFeatures.HostedPermission);
+    // Whether the server is connected and takes this PC's answers.
+    static bool Connected(ServerLink server) => server.Offers(LinkFeatures.HostedPermission);
 
-    // Whether the session runs on the paired server (its entries carry that server's id).
-    bool OnPairedServer(string sessionId) =>
-        link.Client.PeerId is { } server && tasks.HostOf(sessionId).Map(h => h == server).GetValueOrDefault(false);
+    // The paired server the session runs on (its entries carry that server's id), while that server's status carries its
+    // id. The id is known from the pairing even while the server is away, but before several servers it came only from a
+    // live Welcome, so a session counted as on the paired server only while connected; PeerId keeps exactly that.
+    Maybe<ServerLink> ServerOf(string sessionId) =>
+        tasks.HostOf(sessionId).Bind(host => link.Servers.Find(host)).Where(s => s.Status.PeerId == s.Id);
 
     /// <summary>
     /// Whether a hosted session's server relays its permission questions now, so its dialog's question may lead to the
     /// task's page (TaskSessionCommands.CardsRelayed): the server is connected, takes answers, and its latest rows say its
     /// permission card is in effect. UI thread.
     /// </summary>
-    public bool CardsRelayed(string sessionId) => Connected && rowsRelay.GetValueOrDefault(false) && OnPairedServer(sessionId);
+    public bool CardsRelayed(string sessionId) =>
+        ServerOf(sessionId).Match(s => Connected(s) && rowsRelay.GetValueOrDefault(s.Id, false), () => false);
 
     /// <summary>
     /// Whether a hosted session's card may still be on its way (TaskSessionCommands.CardsUnsettled, R4): its server is not
@@ -109,11 +125,12 @@ public sealed class HostedQuestionMirror : IDisposable
     // Only a session still live on an open task (TaskBoard.TaskOf): HostOf also knows sessions long ended, and a task that
     // once had one must not keep an orphaned question page-led while the server stays away (the review of the code).
     public bool CardsUnsettled(string sessionId) =>
-        OnPairedServer(sessionId)
-        && tasks.Board.TaskOf(sessionId).HasValue
-        && rowsRelay.GetValueOrDefault(true)
-        && (link.Client.State != LinkState.Connected || link.Client.PeerFeatures.Contains(LinkFeatures.HostedPermission))
-        && (lastSeq < 0 || link.Client.State != LinkState.Connected);
+        ServerOf(sessionId).Match(
+            s => tasks.Board.TaskOf(sessionId).HasValue
+                && rowsRelay.GetValueOrDefault(s.Id, true)
+                && (s.Status.State != LinkState.Connected || s.Status.PeerFeatures.Contains(LinkFeatures.HostedPermission))
+                && (!lastSeq.ContainsKey(s.Id) || s.Status.State != LinkState.Connected),
+            () => false);
 
     /// <summary>
     /// A click on a copy (TasksBoard's answer methods): refused with the card left when the server is not connected or
@@ -122,8 +139,12 @@ public sealed class HostedQuestionMirror : IDisposable
     /// </summary>
     public Result Answer(string slot, Func<PermissionRequest, Result> check, bool onCard, Func<Guid, HostedAnswer> answer)
     {
-        if (!Connected)
-            return Result.Failure($"{link.Client.PeerMachine ?? "The server"} that runs this session is not connected; the question waits for it.");
+        // The copy's server: the one whose set put it on the desk. A slot that holds no copy goes on to TakeCopy, which
+        // says the question has ended.
+        var host = desk.All.FirstOrDefault(p => p.Slot == slot && p.IsCopy)?.Host;
+        var server = host is { } id ? link.Servers.Find(id) : Maybe<ServerLink>.None;
+        if (host is not null && !server.Match(Connected, () => false))
+            return Result.Failure($"{(server.HasValue ? server.Value.Status.PeerMachine : null) ?? "The server"} that runs this session is not connected; the question waits for it.");
         return desk.TakeCopy(slot, check, onCard)
             .Tap(copy =>
             {
@@ -131,11 +152,12 @@ public sealed class HostedQuestionMirror : IDisposable
                 var at = DateTimeOffset.UtcNow;
                 answered = answered.RemoveRange(answered.Where(a => at - a.Value.At > RememberAnswers).Select(a => a.Key));
                 tasks.Board.TaskOf(copy.Request.SessionId).Tap(task => answered = answered.SetItem(id, (task.Id, at)));
-                inFlight = inFlight.Add(id);
+                var to = copy.Host!.Value;
+                inFlight = inFlight.SetItem(id, to);
                 var message = answer(id);
                 _ = Task.Run(async () =>
                 {
-                    var sent = await link.ToServer(message).ConfigureAwait(false);
+                    var sent = await link.ToServer(to, message).ConfigureAwait(false);
                     if (sent.IsSuccess) return;
                     trace($"hosted questions: an answer to {id:N} was not sent: {sent.Error}");
                     ui.Schedule(() =>

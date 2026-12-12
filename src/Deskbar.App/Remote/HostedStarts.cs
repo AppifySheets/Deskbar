@@ -31,7 +31,13 @@ namespace Deskbar.App.Remote;
 // since the rows carry every record the server keeps (plan R12). Never its absence from this PC's own list.
 //
 // A waiting start is dropped when it no longer applies: the setting now says this PC, the task closed or got a session
-// of its own here, or this PC is no longer paired.
+// of its own here, or this PC is no longer paired (with any server, or with the one the start was sent to).
+//
+// Several servers (docs/superpowers/specs/2026-12-12-server-first-placement-design.md, PR 1): each entry remembers the
+// server it was first sent to and keeps going to that one, since the start is idempotent only on the server that has it;
+// sending it to a second server could start the task twice. Until placement (PR 3) picks a server, a start not sent yet
+// goes to the first paired server that is connected and offers hosted starts, which with one server is that server. The
+// rows are kept per server, and each server's rows end only the sessions that server runs.
 //
 // Threads: every method runs on the UI thread (the tasks belong to it; ClaudeSessions.Start is only called there). Rows and
 // link changes arrive on pool threads and are moved to `ui` at once; git's awaits come back through the UI's context.
@@ -62,8 +68,10 @@ public sealed class HostedStarts : IDisposable
     enum Phase { Waiting, Starting, Refused }
 
     // One start waiting for the server: what is sent, the local folder (the session joins with it), when to send next, its
-    // phase, and the last status line written (so a line is written once per change).
-    sealed record Entry(StartHosted Start, string Folder, DateTimeOffset NextSend, Phase Phase, DateTimeOffset? Refused, string Line);
+    // phase, the last status line written (so a line is written once per change), and the server it was sent to (null
+    // until the first send).
+    sealed record Entry(StartHosted Start, string Folder, DateTimeOffset NextSend, Phase Phase, DateTimeOffset? Refused, string Line,
+        Guid? Server = null);
 
     public HostedStarts(WorkspaceManager manager, TaskService tasks, IRemoteLink link, IGit git, Func<Maybe<string>> busyHold,
         IScheduler ui, Action<string> trace)
@@ -75,7 +83,7 @@ public sealed class HostedStarts : IDisposable
         this.busyHold = busyHold;
         this.ui = ui;
         this.trace = trace;
-        subscriptions.Add(link.FromServer.OfType<HostedRows>().ObserveOn(ui).Subscribe(Rows));
+        subscriptions.Add(link.FromServer.Of<HostedRows>().ObserveOn(ui).Subscribe(m => Rows(m.Server, m.Message)));
         subscriptions.Add(link.Changed.Select(_ => System.Reactive.Unit.Default)
             .Merge(Observable.Interval(Tick, ui).Select(_ => System.Reactive.Unit.Default))
             .ObserveOn(ui).Subscribe(_ => SendDue()));
@@ -144,11 +152,13 @@ public sealed class HostedStarts : IDisposable
             ahead.IsSuccess && int.TryParse(ahead.Value.Trim(), out var n) ? n : 0);
     }
 
-    // Starts that no longer apply go; every start whose time has come is sent while the link is up.
+    // Starts that no longer apply go; every start whose time has come is sent while the link to its server is up.
     void SendDue()
     {
-        var status = link.Client;
-        if (status.State is LinkState.NotPaired or LinkState.Off)
+        var servers = link.Servers;
+        // No server paired at all. While the stored pairings cannot be read the list is empty too, but nothing was
+        // unpaired, so the starts wait for the read to succeed (as they waited while the one client had a problem).
+        if (servers.Count == 0 && link.PairingsProblem.HasNoValue)
             entries.Keys.ToList().ForEach(id => Drop(id, "this PC is no longer paired with a server", say: true));
         foreach (var entry in entries.Values.ToList())
         {
@@ -158,7 +168,17 @@ public sealed class HostedStarts : IDisposable
                 Drop(entry.Start.TaskId, task is null ? "the task is gone" : !task.IsOpen ? "the task is closed" : "it got a session on this PC");
                 continue;
             }
-            var up = status.State == LinkState.Connected && status.PeerFeatures.Contains(LinkFeatures.HostedStart);
+            var target = Target(entry, servers);
+            if (target.HasNoValue)
+            {
+                // Sent to a server since unpaired (an empty list is handled above). Its rows can no longer come.
+                if (entry.Server is not null && servers.Count > 0)
+                    Drop(entry.Start.TaskId, "this PC is no longer paired with the server it was sent to", say: true);
+                continue;
+            }
+            var server = target.Value;
+            var status = server.Status;
+            var up = server.Offers(LinkFeatures.HostedStart);
             // The waiting line is the waiting phase's only: once the server said starting or refused, its line stands.
             if (entry.Phase == Phase.Waiting)
                 Line(entry.Start.TaskId, !up
@@ -167,54 +187,74 @@ public sealed class HostedStarts : IDisposable
                         : "Waits for the server: not connected."
                     : $"Waits for {status.PeerMachine ?? "the other PC"} to start it.");
             if (!up || entry.NextSend > ui.Now) continue;
-            entries = entries.SetItem(entry.Start.TaskId, Current(entry.Start.TaskId) with { NextSend = ui.Now + Resend });
-            _ = Send(entry.Start);
+            entries = entries.SetItem(entry.Start.TaskId, Current(entry.Start.TaskId) with { NextSend = ui.Now + Resend, Server = server.Id });
+            _ = Send(server.Id, entry.Start);
         }
     }
 
-    async Task Send(StartHosted start)
+    // The server a start goes to: the one it was sent to before, while it is still paired; otherwise the first connected
+    // server that offers hosted starts, else the first paired one (whose state the waiting line then describes). None
+    // when the start's server is no longer paired, or no server is.
+    static Maybe<ServerLink> Target(Entry entry, IReadOnlyList<ServerLink> servers) =>
+        entry.Server is { } sent
+            ? servers.Find(sent)
+            : Maybe.From(servers.FirstOrDefault(s => s.Offers(LinkFeatures.HostedStart)) ?? servers.FirstOrDefault());
+
+    async Task Send(Guid server, StartHosted start)
     {
-        var sent = await link.ToServer(start);
+        var sent = await link.ToServer(server, start);
         if (sent.IsFailure) trace($"hosted starts: {start.TaskId} not sent: {sent.Error}");
     }
 
+    // The words for a server in a status line, as before several servers: its machine as its Welcome gave it, or the
+    // fallback while it is not connected (or not paired).
+    string MachineOf(Guid server, string fallback) =>
+        link.Servers.Find(server).Match(s => s.Status.PeerMachine ?? fallback, () => fallback);
+
     // ---- for the hosted calls (remote sessions step 4, HostedCallRunner) ----
 
-    // The last rows the paired server sent (UI thread). A client restart loses `entries`, which live in memory only, so a
-    // session the server runs for a task can only be told from the rows then (review V11).
-    HostedRows latest = new([]);
+    // The last rows each paired server sent, by server id (UI thread). A client restart loses `entries`, which live in
+    // memory only, so a session the server runs for a task can only be told from the rows then (review V11).
+    ImmutableDictionary<Guid, HostedRows> latest = ImmutableDictionary<Guid, HostedRows>.Empty;
 
-    /// <summary>Whether a start of this task is still waiting for the server here (it has an entry).</summary>
-    public bool Waits(Guid taskId) => entries.ContainsKey(taskId);
+    /// <summary>
+    /// Whether a start of this task is still waiting here (it has an entry) for this server: the one it was sent to, or
+    /// any server while it has not been sent yet.
+    /// </summary>
+    public bool WaitsFor(Guid taskId, Guid server) =>
+        entries.TryGetValue(taskId, out var entry) && (entry.Server is null || entry.Server == server);
 
-    /// <summary>Whether the server's latest rows say it runs this session for this task.</summary>
-    public bool Runs(Guid taskId, string sessionId) =>
-        latest.Rows.Any(r => r.TaskId == taskId && r.SessionId == sessionId && r.State is HostedState.Running or HostedState.Starting);
+    /// <summary>Whether this server's latest rows say it runs this session for this task.</summary>
+    public bool Runs(Guid taskId, string sessionId, Guid server) =>
+        latest.TryGetValue(server, out var rows)
+        && rows.Rows.Any(r => r.TaskId == taskId && r.SessionId == sessionId && r.State is HostedState.Running or HostedState.Starting);
 
     /// <summary>
     /// The session joined to its task now, on its first call, before the rows name it (they do only after the server's
     /// next poll, up to 15 s later, and the session's SessionStart comes first). With the waiting start's folder when there
     /// is one, otherwise (a restart lost it) the folder of the task's last session. A session already on the task is left.
     /// </summary>
-    public void JoinEarly(Guid taskId, string sessionId)
+    public void JoinEarly(Guid taskId, string sessionId, Guid server)
     {
         if (tasks.Board.Tasks.Any(t => t.Id == taskId && t.Sessions.Any(s => s.Id == sessionId))) return;
-        var machine = link.Client.PeerMachine ?? "the other PC";
+        var machine = MachineOf(server, "the other PC");
         var folder = tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId)?.Sessions.MaxBy(s => s.Joined)?.Folder ?? "";
         var entry = entries.TryGetValue(taskId, out var waiting)
             ? waiting
             : new Entry(new StartHosted(taskId, "", new HostedFolder(null, "", null), [], "", ""), folder, ui.Now, Phase.Starting, null, "");
-        Join(entry, sessionId, machine, running: true);
+        Join(entry, sessionId, server, machine, running: true);
     }
 
-    // The server's records: joins, refusals, ends.
-    void Rows(HostedRows rows)
+    // One server's records: joins, refusals, ends. A waiting start is touched only by the rows of the server it was sent
+    // to (or of any server before it was sent, as with one server), and a session only by the rows of the server that runs
+    // it, so one server's records never end another's sessions.
+    void Rows(Guid server, HostedRows rows)
     {
-        latest = rows;
-        var machine = link.Client.PeerMachine ?? "the other PC";
+        latest = latest.SetItem(server, rows);
+        var machine = MachineOf(server, "the other PC");
         foreach (var row in rows.Rows)
         {
-            if (!entries.TryGetValue(row.TaskId, out var entry))
+            if (!entries.TryGetValue(row.TaskId, out var entry) || entry.Server is { } sentTo && sentTo != server)
             {
                 if (row is { State: HostedState.Ended, SessionId: { Length: > 0 } ended } && LiveHosted(row.TaskId, ended))
                 {
@@ -226,7 +266,7 @@ public sealed class HostedStarts : IDisposable
             switch (row.State)
             {
                 case HostedState.Running when row.SessionId is { Length: > 0 } sessionId:
-                    Join(entry, sessionId, machine, running: true);
+                    Join(entry, sessionId, server, machine, running: true);
                     break;
                 case HostedState.Starting when entry.Phase != Phase.Starting:
                     entries = entries.SetItem(row.TaskId, entry with { Phase = Phase.Starting });
@@ -240,7 +280,7 @@ public sealed class HostedStarts : IDisposable
                 // finding 1). Sending again would start the task anew on every pass.
                 case HostedState.Ended when entry.Phase == Phase.Starting:
                     if (row.SessionId is { Length: > 0 } endedId && !tasks.Board.Tasks.Any(t => t.Id == row.TaskId && t.Sessions.Any(s => s.Id == endedId)))
-                        Join(entry, endedId, machine, running: false);
+                        Join(entry, endedId, server, machine, running: false);
                     else
                         Drop(row.TaskId, $"its session on {machine} ended before it was seen running", say: true);
                     break;
@@ -248,7 +288,11 @@ public sealed class HostedStarts : IDisposable
         }
         // The rows carry every record the server keeps (plan R12), so a live hosted session none of them names is over: its
         // record was dropped a day after it ended, or the server lost its file, or this PC paired another server (review
-        // finding 2). Without this the task would hold a live session nothing could ever end.
+        // finding 2). Without this the task would hold a live session nothing could ever end. With several servers that
+        // means this server's sessions, and those of a server no longer paired (finding 2 again: nobody else's rows can
+        // end them); a session of another paired server is that server's rows' business.
+        var paired = link.Servers.Select(s => s.Id).ToHashSet();
+        bool Answers(Guid host) => host == server || !paired.Contains(host);
         var named = rows.Rows.Where(r => r.SessionId is not null).Select(r => r.SessionId!).ToHashSet();
         // A session its first call joined early (JoinEarly) is named by no row until the server's next poll learns its id;
         // a starting or running row of its task without a session id stands for it meanwhile (step 4, plan PR A item 5).
@@ -256,7 +300,8 @@ public sealed class HostedStarts : IDisposable
             .Select(r => r.TaskId).ToHashSet();
         tasks.Board.Tasks
             .Where(t => !unnamed.Contains(t.Id))
-            .SelectMany(t => t.Sessions.Where(s => s is { Hosted: true, IsLive: true } && !named.Contains(s.Id)).Select(s => (Task: t.Id, s.Id)))
+            .SelectMany(t => t.Sessions.Where(s => s is { Hosted: true, IsLive: true } && Answers(s.Host.Value) && !named.Contains(s.Id))
+                .Select(s => (Task: t.Id, s.Id)))
             .ToList()
             .ForEach(gone =>
             {
@@ -268,11 +313,10 @@ public sealed class HostedStarts : IDisposable
     bool LiveHosted(Guid taskId, string sessionId) =>
         tasks.Board.Tasks.Any(t => t.Id == taskId && t.Sessions.Any(s => s is { Hosted: true, IsLive: true } && s.Id == sessionId));
 
-    void Join(Entry entry, string sessionId, string machine, bool running)
+    // The session joins its task marked with the server that runs it (TaskSession.Host), which every local sweep then leaves
+    // alone. The id comes from the pairing, so it is known even before the server's Welcome.
+    void Join(Entry entry, string sessionId, Guid server, string machine, bool running)
     {
-        // Without the server's id the session would join as one of this PC's and the next reconcile would end it for not
-        // being listed here; the row comes again after the next poll, by when the link knows it.
-        if (link.Client.PeerId is not { } server) return;
         entries = entries.Remove(entry.Start.TaskId);
         var session = tasks.NewSession(sessionId, entry.Folder) with { Host = server };
         tasks.Join(entry.Start.TaskId, session)

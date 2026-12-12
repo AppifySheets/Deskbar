@@ -170,7 +170,9 @@ public sealed partial class RemoteControl
             ? questions.Select(q => CopyOf(service, host, q)).Where(c => c.HasValue).Select(c => c.Value).ToList()
             : [];
         var before = desk.All.Where(p => p.Host == host).Select(p => p.Slot).ToHashSet(StringComparer.Ordinal);
-        desk.Mirror(host, copies);
+        // The other servers this PC is paired with keep their copies; without a link (a test) every other host's go.
+        var paired = remote?.Servers.Select(s => s.Id).ToHashSet();
+        desk.Mirror(host, copies, paired is null ? null : new Func<Guid, bool>(paired.Contains));
         copies.Where(c => !before.Contains(PermissionDesk.CopySlot(c.Id)))
             .Where(c => c.Request.IsDialog && prompts.All.All(p => p.Session != c.Request.SessionId))
             .ToList()

@@ -34,6 +34,11 @@ namespace Deskbar.App.Remote;
 //   briefed as the task's session rather than offered a task.
 // - The server's folders become this PC's (HostedCallArgs.Translate).
 //
+// Several servers (docs/superpowers/specs/2026-12-12-server-first-placement-design.md, PR 1): every call carries the server
+// it came from. It is checked against that server (a session is accepted only from the server that runs it), answered to
+// that server, and its outbox position is kept per server (HostedApplied already was). Each server that connects is asked
+// for its outbox and sent the mirror of the tasks its sessions work for.
+//
 // Threads: calls arrive on the link's receive loop and are handled one at a time, in order (Concat), each checked on the
 // UI thread (the board and HostedStarts live there) and run through `run`, which waits its turn at the gate without
 // blocking whatever thread it is entered on and then posts to the dispatcher.
@@ -57,14 +62,15 @@ public sealed class HostedCallRunner : IDisposable
     ImmutableDictionary<Guid, (ControlReply Reply, DateTimeOffset At)> replies = ImmutableDictionary<Guid, (ControlReply, DateTimeOffset)>.Empty;
     // What this PC applied, per server, and the ids of the calls it ran (UI thread only; applied.json).
     HostedApplied applied;
-    // The task records last sent to the server, by task (UI thread only); emptied on every new connection, so all go again.
-    ImmutableDictionary<Guid, string> mirrored = ImmutableDictionary<Guid, string>.Empty;
+    // The task records last sent to each server, by server and task (UI thread only); a server's are emptied on each new
+    // connection to it, so all go again.
+    ImmutableDictionary<(Guid Server, Guid Task), string> mirrored = ImmutableDictionary<(Guid Server, Guid Task), string>.Empty;
 
     // What a prepared call is: run these arguments, answer this at once (a repeat, a refusal), or drop it (too late).
     sealed record Prepared(Maybe<IReadOnlyList<string>> Args, Maybe<ControlReply> Answer);
 
-    // One unit of work, in arrival order: a live call, or a batch of the outbox to replay.
-    sealed record Work(Maybe<(ProxyCall Call, DateTimeOffset Arrived)> Live, Maybe<OutboxEntries> Replay);
+    // One unit of work, in arrival order: a live call, or a batch of the outbox to replay, and the server it came from.
+    sealed record Work(Guid Server, Maybe<(ProxyCall Call, DateTimeOffset Arrived)> Live, Maybe<OutboxEntries> Replay);
 
     public HostedCallRunner(TaskService tasks, IRemoteLink link, HostedStarts starts, Func<IReadOnlyList<string>, Task<ControlReply>> run,
         string stateFolder, IScheduler ui, Action<string> trace)
@@ -81,10 +87,12 @@ public sealed class HostedCallRunner : IDisposable
 
         // Live calls and outbox batches share one queue, so they run in the order they came. The server sends no live call
         // while entries wait for this PC (review V4), so a replay never runs behind a newer live call.
-        subscriptions.Add(link.FromServer.OfType<ProxyCall>()
-            .Select(call => new Work((call, DateTimeOffset.Now), Maybe<OutboxEntries>.None))
-            .Merge(link.FromServer.OfType<OutboxEntries>().Select(batch => new Work(Maybe<(ProxyCall, DateTimeOffset)>.None, batch)))
-            .Select(work => Observable.FromAsync(() => work.Live.HasValue ? Handle(work.Live.Value.Call, work.Live.Value.Arrived) : Replay(work.Replay.Value)))
+        subscriptions.Add(link.FromServer.Of<ProxyCall>()
+            .Select(m => new Work(m.Server, (m.Message, DateTimeOffset.Now), Maybe<OutboxEntries>.None))
+            .Merge(link.FromServer.Of<OutboxEntries>().Select(m => new Work(m.Server, Maybe<(ProxyCall, DateTimeOffset)>.None, m.Message)))
+            .Select(work => Observable.FromAsync(() => work.Live.HasValue
+                ? Handle(work.Server, work.Live.Value.Call, work.Live.Value.Arrived)
+                : Replay(work.Server, work.Replay.Value)))
             .Concat()
             .Subscribe(_ => { }, e => trace($"hosted calls: stopped: {e}")));
 
@@ -92,15 +100,17 @@ public sealed class HostedCallRunner : IDisposable
         // and send every mirrored task again (the server may have restarted without them).
         // StartWith: a connection made before this subscription (the link starts early in App) counts too (review of PR B,
         // finding 2); the server also sends what waits on its own, so a lost ask costs half a minute, not the outbox.
+        // Per server: the set of servers up now against the set up before, so each one that has just come up counts once.
         subscriptions.Add(link.Changed.StartWith(Unit.Default)
-            .Select(_ => link.Client.State == LinkState.Connected && link.Client.PeerFeatures.Contains(LinkFeatures.HostedOutbox))
-            .DistinctUntilChanged()
-            .Where(up => up)
+            .Select(_ => OutboxServers())
+            .Scan((Before: ImmutableHashSet<Guid>.Empty, Now: ImmutableHashSet<Guid>.Empty), (seen, now) => (seen.Now, now))
+            .Select(seen => seen.Now.Except(seen.Before))
+            .Where(arrived => arrived.Count > 0)
             .ObserveOn(ui)
-            .Subscribe(connected =>
+            .Subscribe(arrived =>
             {
-                mirrored = ImmutableDictionary<Guid, string>.Empty;
-                if (link.Client.PeerId is { } server) Ask(applied.SeqOf(server));
+                mirrored = mirrored.RemoveRange(mirrored.Keys.Where(k => arrived.Contains(k.Server)));
+                arrived.ToList().ForEach(server => Ask(server, applied.SeqOf(server)));
                 _ = MirrorTasks();
             }));
         // Sample, not Throttle: a board that changes every second still sends the mirror every MirrorQuiet.
@@ -109,13 +119,21 @@ public sealed class HostedCallRunner : IDisposable
 
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
+    // The servers connected now that keep an outbox (and so take the mirror). Safe from any thread.
+    ImmutableHashSet<Guid> OutboxServers() =>
+        link.Servers.Where(s => s.Offers(LinkFeatures.HostedOutbox)).Select(s => s.Id).ToImmutableHashSet();
+
+    // A server's machine for a message, as before several servers: its Welcome's name, else the fallback.
+    string MachineOf(Guid server, string fallback) =>
+        link.Servers.Find(server).Match(s => s.Status.PeerMachine ?? fallback, () => fallback);
+
     // ---- live calls (part A) ----
 
-    async Task Handle(ProxyCall call, DateTimeOffset arrived)
+    async Task Handle(Guid server, ProxyCall call, DateTimeOffset arrived)
     {
         try
         {
-            var prepared = await Observable.Start(() => Prepare(call, arrived, replay: false), ui);
+            var prepared = await Observable.Start(() => Prepare(server, call, arrived, replay: false), ui);
             var reply = prepared.Answer.HasValue
                 ? prepared.Answer
                 : prepared.Args.HasValue
@@ -127,7 +145,8 @@ public sealed class HostedCallRunner : IDisposable
             // hook's id (one per tool call) would grow applied.json and fsync it on the UI thread for each.
             var late = DateTimeOffset.Now - arrived > call.Budget / 2;
             if (prepared.Args.HasValue) await Observable.Start(() => Ran(call.Id, reply.Value, late), ui);
-            var sent = await link.ToServer(new ProxyReply(call.Id, reply.Value.ExitCode, reply.Value.Output)).ConfigureAwait(false);
+            // The answer goes back to the server the call came from, the one whose session waits for it.
+            var sent = await link.ToServer(server, new ProxyReply(call.Id, reply.Value.ExitCode, reply.Value.Output)).ConfigureAwait(false);
             if (sent.IsFailure) trace($"hosted calls: the answer to {call.Id:N} was not sent: {sent.Error}");
         }
         catch (Exception e)
@@ -139,7 +158,7 @@ public sealed class HostedCallRunner : IDisposable
 
     // On the UI thread: the checks, the hosted context and the translated arguments. A replay has no budget: it is applied
     // whenever this PC gets it, and its answer goes on the task, not to the session.
-    Prepared Prepare(ProxyCall call, DateTimeOffset arrived, bool replay)
+    Prepared Prepare(Guid server, ProxyCall call, DateTimeOffset arrived, bool replay)
     {
         if (!replay && DateTimeOffset.Now > arrived + call.Budget)
         {
@@ -149,18 +168,16 @@ public sealed class HostedCallRunner : IDisposable
         PruneReplies();
         if (replies.TryGetValue(call.Id, out var before)) return new(Maybe<IReadOnlyList<string>>.None, before.Reply);
         if (applied.HasRun(call.Id)) return new(Maybe<IReadOnlyList<string>>.None, replay ? Maybe<ControlReply>.None : ControlReply.Fail("This call already ran."));
-        if (link.Client.PeerId is not { } server)
-            return Refuse("this PC does not know the server's id yet");
 
         var sessions = tasks.Board.Tasks.SelectMany(t => t.Sessions.Select(s => (Task: t.Id, Session: s))).Where(p => p.Session.Id == call.SessionId).ToList();
         var known = sessions.Any(p => p.Session.Host.HasValue && p.Session.Host.Value == server);
-        var listed = starts.Runs(call.TaskId, call.SessionId);
-        var first = starts.Waits(call.TaskId) && sessions.All(p => p.Session.Hosted);
+        var listed = starts.Runs(call.TaskId, call.SessionId, server);
+        var first = starts.WaitsFor(call.TaskId, server) && sessions.All(p => p.Session.Hosted);
         if (!(known || listed || first))
-            return Refuse($"session {call.SessionId} is not one this PC sent to {link.Client.PeerMachine ?? "this server"}");
+            return Refuse($"session {call.SessionId} is not one this PC sent to {MachineOf(server, "this server")}");
 
         tasks.RunsOn(call.SessionId, server);
-        if (!known) starts.JoinEarly(call.TaskId, call.SessionId);
+        if (!known) starts.JoinEarly(call.TaskId, call.SessionId, server);
         var folder = tasks.Board.Tasks.SelectMany(t => t.Sessions).Where(s => s.Id == call.SessionId).MaxBy(s => s.Joined)?.Folder ?? "";
         return new(Maybe.From(HostedCallArgs.Translate(call.Args, folder)), Maybe<ControlReply>.None);
 
@@ -191,16 +208,15 @@ public sealed class HostedCallRunner : IDisposable
     // A batch of what the session reported while this PC was away, applied in seq order through the same checks and
     // handlers as a live call. After each entry the seq (and the call's id) is on disk before the next runs, so a crash
     // between two entries repeats neither (V6). Then the server is told where this PC stands, and sends the next batch.
-    async Task Replay(OutboxEntries batch)
+    async Task Replay(Guid server, OutboxEntries batch)
     {
-        if (link.Client.PeerId is not { } server) return;
         foreach (var entry in batch.Entries.OrderBy(e => e.Seq))
         {
             try
             {
                 var skip = await Observable.Start(() => entry.Seq <= applied.SeqOf(server), ui);
                 if (skip) continue;
-                var prepared = await Observable.Start(() => Prepare(entry.Call, entry.At, replay: true), ui);
+                var prepared = await Observable.Start(() => Prepare(server, entry.Call, entry.At, replay: true), ui);
                 // Run, or the answer it already had: a call that ran live but too late for the server, which queued it, has
                 // its reply remembered, and a refusal there must still reach the task (review of PR B, finding 3); so does
                 // a refusal of the entry itself (a session this PC no longer knows).
@@ -219,7 +235,7 @@ public sealed class HostedCallRunner : IDisposable
                 Save();
             }, ui);
         }
-        await Observable.Start(() => Ask(applied.SeqOf(server)), ui);
+        await Observable.Start(() => Ask(server, applied.SeqOf(server)), ui);
     }
 
     // A refusal of a replayed entry goes on the task, since the session that made the call was told "queued" long ago and
@@ -232,11 +248,11 @@ public sealed class HostedCallRunner : IDisposable
             .TapError(e => trace($"hosted calls: no note on {entry.Call.TaskId}: {e}"));
     }
 
-    // "Applied up to seq; send what follows." On the pool; a failure is traced, and the next Welcome asks again.
-    void Ask(long seq) =>
+    // "Applied up to seq; send what follows", to one server. On the pool; a failure is traced, and the next Welcome asks again.
+    void Ask(Guid server, long seq) =>
         _ = Task.Run(async () =>
         {
-            var sent = await link.ToServer(new OutboxFrom(seq)).ConfigureAwait(false);
+            var sent = await link.ToServer(server, new OutboxFrom(seq)).ConfigureAwait(false);
             if (sent.IsFailure) trace($"hosted calls: outbox position {seq} not sent: {sent.Error}");
         });
 
@@ -256,8 +272,8 @@ public sealed class HostedCallRunner : IDisposable
 
     // ---- the mirror (part B) ----
 
-    // Every task a hosted session of the connected server works for, or a start waits for, sent to the server as `task show`
-    // prints it, when that text changed since it was last sent. The server answers the session's reads and its SessionStart
+    // Every task a hosted session of a connected server works for, or a start waits for, sent to that server as `task show`
+    // prints it, when that text changed since it was last sent to it. The server answers the session's reads and its SessionStart
     // from it while this PC is away. Started on the UI thread; the texts are read through `run`, behind the gate.
     async Task MirrorTasks()
     {
@@ -270,26 +286,27 @@ public sealed class HostedCallRunner : IDisposable
         }
         try
         {
-            if (link.Client.State != LinkState.Connected || !link.Client.PeerFeatures.Contains(LinkFeatures.HostedOutbox)
-                || link.Client.PeerId is not { } server)
-                return;
-            var ids = tasks.Board.Tasks
-                .Where(t => starts.Waits(t.Id) || t.Sessions.Any(s => s.IsLive && s.Host.HasValue && s.Host.Value == server))
-                .Select(t => t.Id)
-                .ToList();
-            foreach (var id in ids)
+            foreach (var server in OutboxServers())
             {
-                var shown = await run(["task", "show", id.ToString("D")]).ConfigureAwait(false);
-                if (shown.ExitCode != ControlReply.Ok) continue;
-                var changed = await Observable.Start(() =>
+                // Read on the UI thread: the board and the waiting starts live there.
+                var ids = await Observable.Start(() => tasks.Board.Tasks
+                    .Where(t => starts.WaitsFor(t.Id, server) || t.Sessions.Any(s => s.IsLive && s.Host.HasValue && s.Host.Value == server))
+                    .Select(t => t.Id)
+                    .ToList(), ui);
+                foreach (var id in ids)
                 {
-                    if (mirrored.TryGetValue(id, out var last) && last == shown.Output) return false;
-                    mirrored = mirrored.SetItem(id, shown.Output);
-                    return true;
-                }, ui);
-                if (!changed) continue;
-                var sent = await link.ToServer(new HostedTask(id, shown.Output)).ConfigureAwait(false);
-                if (sent.IsFailure) trace($"hosted calls: task {id} not mirrored: {sent.Error}");
+                    var shown = await run(["task", "show", id.ToString("D")]).ConfigureAwait(false);
+                    if (shown.ExitCode != ControlReply.Ok) continue;
+                    var changed = await Observable.Start(() =>
+                    {
+                        if (mirrored.TryGetValue((server, id), out var last) && last == shown.Output) return false;
+                        mirrored = mirrored.SetItem((server, id), shown.Output);
+                        return true;
+                    }, ui);
+                    if (!changed) continue;
+                    var sent = await link.ToServer(server, new HostedTask(id, shown.Output)).ConfigureAwait(false);
+                    if (sent.IsFailure) trace($"hosted calls: task {id} not mirrored to {server}: {sent.Error}");
+                }
             }
         }
         catch (Exception e)

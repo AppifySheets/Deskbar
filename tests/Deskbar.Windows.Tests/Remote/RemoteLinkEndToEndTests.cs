@@ -54,6 +54,9 @@ public sealed class RemoteLinkEndToEndTests
         }
     }
 
+    // The client side's one server, or "not paired" before there is one (several servers: IRemoteLink.Servers).
+    static LinkStatus Dialling(Pc pc) => pc.Host.Servers.FirstOrDefault()?.Status ?? new LinkStatus(LinkState.NotPaired);
+
     [Fact]
     public async Task Two_hosts_pair_over_loopback_report_connected_and_the_client_notices_the_server_going_off()
     {
@@ -69,18 +72,20 @@ public sealed class RemoteLinkEndToEndTests
 
         // Pair the client to loopback (not a listen candidate, but a client may dial it), as the Pair button does.
         Assert.True(client.Host.BeginPair($"127.0.0.1:{port}", code).IsSuccess);
-        Eventually(() => client.Host.Client.State == LinkState.Connected && server.Host.Server.State == LinkState.Connected,
+        Eventually(() => Dialling(client).State == LinkState.Connected && server.Host.Server.State == LinkState.Connected,
             "both sides to connect");
 
-        Assert.Equal(LinkState.Connected, client.Host.Client.State);
+        Assert.Equal(LinkState.Connected, Dialling(client).State);
         Assert.Equal(LinkState.Connected, server.Host.Server.State);
-        Assert.StartsWith("Connected to ", LinkStatusText.Describe(client.Host.Client, DateTimeOffset.Now));
+        Assert.StartsWith("Connected to ", LinkStatusText.Describe(Dialling(client), DateTimeOffset.Now));
+        // One server paired, listed under the machine name it gave at pairing.
+        Assert.Equal(Environment.MachineName, Assert.Single(client.Host.Servers).Machine);
         Assert.True(client.Host.LastPair.Value.Succeeded);
 
         // `remote status` must say the same as the properties on both PCs.
         var c = client.Status();
-        Assert.Equal("connected", c.GetProperty("client").GetProperty("state").GetString());
-        Assert.StartsWith("Connected to ", c.GetProperty("client").GetProperty("text").GetString());
+        Assert.Equal("connected", c.GetProperty("servers")[0].GetProperty("state").GetString());
+        Assert.StartsWith("Connected to ", c.GetProperty("servers")[0].GetProperty("text").GetString());
         Assert.True(c.GetProperty("lastPair").GetProperty("succeeded").GetBoolean());
         var s = server.Status();
         Assert.Equal("connected", s.GetProperty("server").GetProperty("state").GetString());
@@ -88,9 +93,9 @@ public sealed class RemoteLinkEndToEndTests
 
         // Turn the role off: the client loses the server, keeps its pairing and goes back to dialling.
         server.Manager.SetRemoteServer(false);
-        Eventually(() => client.Host.Client is { State: LinkState.Connecting, Problem: not null }, "the client to start reconnecting");
-        Assert.Contains("No answer", client.Host.Client.Problem);
-        Assert.Contains("No answer", client.Status().GetProperty("client").GetProperty("text").GetString());
+        Eventually(() => Dialling(client) is { State: LinkState.Connecting, Problem: not null }, "the client to start reconnecting");
+        Assert.Contains("No answer", Dialling(client).Problem);
+        Assert.Contains("No answer", client.Status().GetProperty("servers")[0].GetProperty("text").GetString());
         Assert.Equal(LinkState.Off, server.Host.Server.State);
     }
 }

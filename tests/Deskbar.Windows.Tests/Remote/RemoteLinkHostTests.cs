@@ -276,8 +276,8 @@ public sealed class RemoteLinkHostTests
         Assert.False(attempt.Succeeded);
         Assert.Equal(endpoint, attempt.Endpoint);
         Assert.Contains("No answer from", attempt.Text);
-        // The link's own status was not edited to carry it.
-        Assert.Equal(LinkState.NotPaired, h.Host.Client.State);
+        // The link's own status was not edited to carry it: still no server is paired.
+        Assert.Empty(h.Host.Servers);
     }
 
     // A secret store whose reads fail while `Failing`, like a file an antivirus scan holds.
@@ -296,15 +296,16 @@ public sealed class RemoteLinkHostTests
         var store = new FlakyStore();
         await using var h = new Harness([Lan], store);
 
-        Assert.Equal(LinkState.Problem, h.Host.Client.State);
-        Assert.Contains("in use by another process", h.Host.Client.Problem);
+        Assert.Empty(h.Host.Servers);
+        Assert.Contains("in use by another process", h.Host.PairingsProblem.Value);
         Assert.True(h.Host.BeginPair("127.0.0.1:50000", PairingCode.Format(PairingCode.New())).IsFailure);
-        Assert.True(h.Host.Unpair().IsFailure);
+        Assert.True(h.Host.Unpair("").IsFailure);
 
         store.Failing = false;
         h.Clock.AdvanceBy(RemoteLinkHost.RetryEvery.Ticks);
 
-        Assert.Equal(LinkState.NotPaired, h.Host.Client.State);
+        Assert.True(h.Host.PairingsProblem.HasNoValue);
+        Assert.Empty(h.Host.Servers);
     }
 
     [Fact]

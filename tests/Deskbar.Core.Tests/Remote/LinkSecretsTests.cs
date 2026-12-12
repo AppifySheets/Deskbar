@@ -3,33 +3,174 @@ using Deskbar.Core.Remote;
 
 namespace Deskbar.Core.Tests.Remote;
 
-// What the link keeps between runs: the pairing (client side) and the hashed client keys (server side).
+// What the link keeps between runs: the list of pairings (client side) and the hashed client keys (server side).
 public class LinkSecretsTests
 {
     static readonly byte[] K1 = Enumerable.Range(1, 32).Select(i => (byte)i).ToArray();
     static readonly byte[] K2 = Enumerable.Range(100, 32).Select(i => (byte)i).ToArray();
     static readonly DateTimeOffset At = new(2026, 12, 7, 10, 0, 0, TimeSpan.Zero);
 
+    static Pairing Paired(string machine, Guid? id = null, string endpoint = "100.64.0.1:47821") =>
+        new(endpoint, Convert.ToBase64String(K1), Convert.ToBase64String(K2), id ?? Guid.NewGuid(), machine);
+
+    static readonly System.Text.Json.JsonSerializerOptions Web = new(System.Text.Json.JsonSerializerDefaults.Web);
+
     [Fact]
-    public void A_pairing_survives_the_store()
+    public void The_pairings_survive_the_store_in_their_order()
     {
         var store = new MemorySecretStore();
-        var original = new Pairing("100.64.0.1:47821", Convert.ToBase64String(K1), Convert.ToBase64String(K2), Guid.NewGuid(), "BIGBOX");
+        var original = new PairingList([Paired("BIGBOX"), Paired("LINUXBOX")]);
         Assert.True(original.SaveTo(store).IsSuccess);
-        var read = Pairing.From(store);
-        Assert.True(read.HasValue);
-        Assert.Equal(original, read.Value);
+        Assert.Equal(original.Items, PairingList.From(store).Items);
     }
 
-    [Fact] public void No_pairing_reads_as_none() => Assert.True(Pairing.From(new MemorySecretStore()).HasNoValue);
+    [Fact] public void No_pairings_read_as_empty() => Assert.Empty(PairingList.From(new MemorySecretStore()).Items);
 
     [Fact]
-    public void An_unreadable_pairing_reads_as_none()
+    public void An_unreadable_list_reads_as_empty()
+    {
+        var store = new MemorySecretStore();
+        store.Save(SecretNames.Pairings, Encoding.UTF8.GetBytes("not json"));
+        Assert.Empty(PairingList.From(store).Items);
+    }
+
+    // A PC paired by a Deskbar from before several servers stays paired: its one pairing becomes the list, and the old
+    // blob goes, so it is read only once.
+    [Fact]
+    public void The_single_pairing_of_an_older_Deskbar_moves_into_the_list()
+    {
+        var store = new MemorySecretStore();
+        var old = Paired("BIGBOX");
+        store.Save(SecretNames.Pairing, System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(old, Web));
+
+        Assert.Equal([old], PairingList.From(store).Items);
+        Assert.True(store.Load(SecretNames.Pairing).HasNoValue);
+        Assert.True(store.Load(SecretNames.Pairings).HasValue);
+        Assert.Equal([old], PairingList.From(store).Items);
+    }
+
+    [Fact]
+    public void An_unreadable_old_pairing_moves_in_as_an_empty_list_and_goes()
     {
         var store = new MemorySecretStore();
         store.Save(SecretNames.Pairing, Encoding.UTF8.GetBytes("not json"));
-        Assert.True(Pairing.From(store).HasNoValue);
+
+        Assert.Empty(PairingList.From(store).Items);
+        Assert.True(store.Load(SecretNames.Pairing).HasNoValue);
     }
+
+    // Once the list exists the old blob is not looked at: it can only be a leftover.
+    [Fact]
+    public void The_list_wins_over_an_old_pairing()
+    {
+        var store = new MemorySecretStore();
+        var listed = Paired("LISTED");
+        new PairingList([listed]).SaveTo(store);
+        store.Save(SecretNames.Pairing, System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(Paired("OLD"), Web));
+
+        Assert.Equal([listed], PairingList.From(store).Items);
+    }
+
+    [Fact]
+    public void With_adds_a_new_server_at_the_end()
+    {
+        var a = Paired("A");
+        var b = Paired("B");
+        Assert.Equal([a, b], PairingList.Empty.With(a).With(b).Items);
+    }
+
+    // Pairing the same machine again (same server id) replaces its entry where it was, instead of adding a second.
+    [Fact]
+    public void With_replaces_the_same_server_in_place()
+    {
+        var id = Guid.NewGuid();
+        var a = Paired("A", id);
+        var b = Paired("B");
+        var again = Paired("A", id, "100.64.0.9:47821");
+
+        Assert.Equal([again, b], new PairingList([a, b]).With(again).Items);
+    }
+
+    [Fact]
+    public void Without_removes_by_id_and_ignores_an_unknown_one()
+    {
+        var a = Paired("A");
+        var b = Paired("B");
+        var list = new PairingList([a, b]);
+
+        Assert.Equal([b], list.Without(a.ServerId).Items);
+        Assert.Equal([a, b], list.Without(Guid.NewGuid()).Items);
+    }
+
+    [Fact]
+    public void WithoutMachine_matches_any_case_and_refuses_unknown_or_shared_names()
+    {
+        var a = Paired("BigBox");
+        var b = Paired("Other");
+        var twin = Paired("OTHER");
+
+        Assert.Equal([b], new PairingList([a, b]).WithoutMachine("bigbox").Value.Items);
+        Assert.True(new PairingList([a, b]).WithoutMachine("nobody").IsFailure);
+        Assert.True(new PairingList([a, b, twin]).WithoutMachine("other").IsFailure);
+    }
+
+    // Two clients of one host change the list one after another through the store; neither loses the other's entry.
+    [Fact]
+    public void Changes_through_one_store_keep_each_others_entries()
+    {
+        var store = new PairingStore(new MemorySecretStore());
+        var a = Paired("A");
+        var b = Paired("B");
+
+        Assert.True(store.Change(list => list.With(a)).IsSuccess);
+        Assert.True(store.Change(list => list.With(b)).IsSuccess);
+        Assert.True(store.Change(list => list.Without(a.ServerId)).IsSuccess);
+
+        Assert.Equal([b], store.Read().Items);
+    }
+
+    static ServerLink Linked(string machine) => new(Guid.NewGuid(), machine, new LinkStatus(LinkState.Connected));
+
+    [Fact]
+    public void Unpair_with_no_name_takes_the_only_server()
+    {
+        var only = Linked("BIGBOX");
+        Assert.Equal(only, ServerLinks.ToUnpair([only], "").Value.Value);
+    }
+
+    [Fact]
+    public void Unpair_with_no_name_and_no_server_has_nothing_to_do() =>
+        Assert.True(ServerLinks.ToUnpair([], "").Value.HasNoValue);
+
+    [Fact]
+    public void Unpair_with_no_name_and_several_servers_names_them()
+    {
+        var chosen = ServerLinks.ToUnpair([Linked("BIGBOX"), Linked("LINUXBOX")], " ");
+        Assert.True(chosen.IsFailure);
+        Assert.Contains("BIGBOX, LINUXBOX", chosen.Error);
+    }
+
+    [Fact]
+    public void Unpair_by_name_matches_any_case_and_by_id_matches_the_id()
+    {
+        var a = Linked("BigBox");
+        var b = Linked("LinuxBox");
+        Assert.Equal(b, ServerLinks.ToUnpair([a, b], "linuxbox").Value.Value);
+        Assert.Equal(a, ServerLinks.ToUnpair([a, b], a.Id.ToString()).Value.Value);
+    }
+
+    [Fact]
+    public void Unpair_of_an_unknown_server_fails_and_says_which_there_are()
+    {
+        var unknown = ServerLinks.ToUnpair([Linked("BIGBOX")], "NOBODY");
+        Assert.True(unknown.IsFailure);
+        Assert.Contains("BIGBOX", unknown.Error);
+        Assert.True(ServerLinks.ToUnpair([Linked("BIGBOX")], Guid.NewGuid().ToString()).IsFailure);
+    }
+
+    [Fact]
+    public void Unpair_of_a_name_two_servers_share_asks_for_the_id() =>
+        Assert.True(ServerLinks.ToUnpair([Linked("TWIN"), Linked("twin")], "twin").IsFailure);
 
     [Fact]
     public void Pairing_a_second_client_replaces_the_first()

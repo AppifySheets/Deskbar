@@ -607,15 +607,19 @@ public static class ControlUsage
                 + "      list, or no word, shows both"),
             new("remote", "[status]",
                 "the link to another PC (docs/superpowers/specs/2026-12-07-remote-sessions-design.md): both sides' state, the\n"
-                + "      endpoint, the peer and its Deskbar version, when it was last seen, and the line Manage shows, as JSON"),
+                + "      endpoint, the peer and its Deskbar version, when it was last seen, and the line Manage shows, as JSON.\n"
+                + "      The client side is servers, one entry per paired server with its id and machine name"),
             new("remote", "server on|off",
                 "Manage's \"Run Claude sessions for another PC\": this PC listens, on the private address and port set in\n"
                 + "      Manage, for the other one to dial in. A setting; works without the link running"),
             new("remote", "code",
                 "server: a one-use pairing code (valid ten minutes) and the endpoint the other PC dials, as JSON"),
             new("remote", "pair <endpoint> <code>",
-                "client: pair with the server at <endpoint> using its code. Answers at once; the outcome shows in remote status"),
-            new("remote", "unpair", "client: drop the pairing with the server"),
+                "client: pair with the server at <endpoint> using its code, beside any server already paired; pairing the same\n"
+                + "      server again replaces its pairing. Answers at once; the outcome shows in remote status"),
+            new("remote", "unpair [<server>]",
+                "client: drop the pairing with that server, by machine name or id. With no name, the only paired server;\n"
+                + "      with several, it says which there are"),
             new("remote", "forget", "server: forget the paired client, which must then pair again"),
             new("remote", "root <path>|clear",
                 "Manage's \"Root folder for remote work\": where the server puts the other PC's work. A full path, or clear"),

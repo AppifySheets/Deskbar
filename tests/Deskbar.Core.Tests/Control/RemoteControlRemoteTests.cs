@@ -14,11 +14,12 @@ public sealed class RemoteControlRemoteTests
     sealed class FakeLink : IRemoteLink
     {
         public LinkStatus Server { get; init; } = new(LinkState.Off);
-        public LinkStatus Client { get; init; } = new(LinkState.NotPaired);
+        public IReadOnlyList<ServerLink> Servers { get; init; } = [];
+        public Maybe<string> PairingsProblem { get; init; } = Maybe<string>.None;
         public IObservable<Unit> Changed => Observable.Never<Unit>();
         public Maybe<PairAttempt> LastPair { get; init; } = Maybe<PairAttempt>.None;
         public List<(string Endpoint, string Code)> Pairs { get; } = [];
-        public int Unpairs { get; private set; }
+        public List<string> Unpairs { get; } = [];
         public int Forgets { get; private set; }
 
         public Result<(string Code, string Endpoint, DateTimeOffset Until)> NewPairingCode() =>
@@ -30,9 +31,9 @@ public sealed class RemoteControlRemoteTests
             return Result.Success();
         }
 
-        public Result Unpair()
+        public Result Unpair(string server)
         {
-            Unpairs++;
+            Unpairs.Add(server);
             return Result.Success();
         }
 
@@ -45,8 +46,8 @@ public sealed class RemoteControlRemoteTests
         // The remote commands do not send app messages (yet); these only satisfy the interface.
         public IObservable<LinkMessage> FromClient => Observable.Never<LinkMessage>();
         public Task<Result> ToClient(LinkMessage message) => Task.FromResult(Result.Failure("not connected"));
-        public IObservable<LinkMessage> FromServer => Observable.Never<LinkMessage>();
-        public Task<Result> ToServer(LinkMessage message) => Task.FromResult(Result.Failure("not connected"));
+        public IObservable<ServerMessage> FromServer => Observable.Never<ServerMessage>();
+        public Task<Result> ToServer(Guid server, LinkMessage message) => Task.FromResult(Result.Failure("not connected"));
     }
 
     static WorkspaceManager Manager() => new(new FakeDesktops(), new FakeMonitor(), new FakeTitles(), new FakeStore());
@@ -56,7 +57,7 @@ public sealed class RemoteControlRemoteTests
     [Fact]
     public void Remote_status_reports_both_sides()
     {
-        var link = new FakeLink { Server = new(LinkState.Listening, "100.64.0.1:47821"), Client = new(LinkState.NotPaired) };
+        var link = new FakeLink { Server = new(LinkState.Listening, "100.64.0.1:47821") };
 
         var reply = new RemoteControl(Manager(), remote: link).Execute(["remote", "status"]);
 
@@ -64,7 +65,33 @@ public sealed class RemoteControlRemoteTests
         var json = Json(reply);
         Assert.Equal("listening", json.GetProperty("server").GetProperty("state").GetString());
         Assert.Equal("Listening on 100.64.0.1:47821. No PC paired yet.", json.GetProperty("server").GetProperty("text").GetString());
-        Assert.Equal("Not paired with a server.", json.GetProperty("client").GetProperty("text").GetString());
+        Assert.Equal(0, json.GetProperty("servers").GetArrayLength());
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, json.GetProperty("pairingsProblem").ValueKind);
+    }
+
+    // Several servers (docs/superpowers/specs/2026-12-12-server-first-placement-design.md): one entry per paired server.
+    [Fact]
+    public void Remote_status_lists_every_paired_server()
+    {
+        var id = Guid.NewGuid();
+        var link = new FakeLink
+        {
+            Servers =
+            [
+                new(id, "BIGBOX", new LinkStatus(LinkState.Connected, "100.64.0.1:47821", "BIGBOX", "2.6.300", DateTimeOffset.Now)),
+                new(Guid.NewGuid(), "LINUXBOX", new LinkStatus(LinkState.Connecting, "100.64.0.2:47821")),
+            ],
+        };
+
+        var servers = Json(new RemoteControl(Manager(), remote: link).Execute(["remote", "status"])).GetProperty("servers");
+
+        Assert.Equal(2, servers.GetArrayLength());
+        Assert.Equal(id, servers[0].GetProperty("id").GetGuid());
+        Assert.Equal("BIGBOX", servers[0].GetProperty("machine").GetString());
+        Assert.Equal("connected", servers[0].GetProperty("state").GetString());
+        Assert.StartsWith("Connected to BIGBOX, Deskbar 2.6.300.", servers[0].GetProperty("text").GetString());
+        Assert.Equal("LINUXBOX", servers[1].GetProperty("machine").GetString());
+        Assert.Equal("Connecting to 100.64.0.2:47821…", servers[1].GetProperty("text").GetString());
     }
 
     [Fact]
@@ -119,9 +146,11 @@ public sealed class RemoteControlRemoteTests
         var control = new RemoteControl(Manager(), remote: link);
 
         control.Execute(["remote", "unpair"]);
+        control.Execute(["remote", "unpair", "LINUXBOX"]);
         control.Execute(["remote", "forget"]);
 
-        Assert.Equal(1, link.Unpairs);
+        // No name means "the only server", which the link decides (ServerLinks.ToUnpair).
+        Assert.Equal(["", "LINUXBOX"], link.Unpairs);
         Assert.Equal(1, link.Forgets);
     }
 

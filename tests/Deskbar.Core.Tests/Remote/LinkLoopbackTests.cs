@@ -5,6 +5,7 @@ using System.Net.WebSockets;
 using System.Reactive.Linq;
 using System.Reactive.Threading.Tasks;
 using System.Text;
+using CSharpFunctionalExtensions;
 using Deskbar.Core.Remote;
 
 namespace Deskbar.Core.Tests.Remote;
@@ -83,7 +84,7 @@ public class LinkLoopbackTests
         var paired = await client.Pair(EndpointOf(server), code);
 
         Assert.True(paired.IsSuccess, paired.IsFailure ? paired.Error : "");
-        var stored = Pairing.From(clientSecrets);
+        var stored = PairingList.From(clientSecrets).Items.TryFirst();
         Assert.True(stored.HasValue);
         Assert.Equal(server.Fingerprint, Convert.FromBase64String(stored.Value.Fingerprint));
         Assert.Equal(ServerMe.MachineId, stored.Value.ServerId);
@@ -110,7 +111,7 @@ public class LinkLoopbackTests
 
         Assert.True(paired.IsFailure);
         Assert.Contains("code", paired.Error);
-        Assert.True(Pairing.From(clientSecrets).HasNoValue);
+        Assert.True(PairingList.From(clientSecrets).Items.TryFirst().HasNoValue);
     }
 
     [Fact]
@@ -511,7 +512,7 @@ public class LinkLoopbackTests
 
         Assert.True(client.Unpair().IsSuccess);
 
-        Assert.True(Pairing.From(clientSecrets).HasNoValue);
+        Assert.True(PairingList.From(clientSecrets).Items.TryFirst().HasNoValue);
         await Reach(client.Status, s => s.State == LinkState.NotPaired);
         await Reach(server.Status, s => s.State == LinkState.Listening);
     }
@@ -625,6 +626,6 @@ public class LinkLoopbackTests
             Assert.True((await client.Pair(EndpointOf(server), code)).IsSuccess);
         }
         await Reach(server.Status, s => s.State == LinkState.Listening);
-        return Pairing.From(clientSecrets).Value.ClientKey;
+        return PairingList.From(clientSecrets).Items.TryFirst().Value.ClientKey;
     }
 }
