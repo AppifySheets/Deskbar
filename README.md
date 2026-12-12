@@ -626,7 +626,8 @@ in public. Deskbar opens one issue a minute for the open tasks in the repositori
 what each is in effect; `deskbar.cmd task-issues on|off|clear <owner or owner/repo>` and `task-issues list` do the same
 from a script. A session's `task brief` text, its context and decisions, appears on the issue and on the task's page.
 Switching a repository off stops further edits and deletes nothing.
-Each of those issues, and each pull request a session records on its task, starts with a "Start a Deskbar task" button.
+Each of those issues carries a "Start a Deskbar task" button under its "Kept by Deskbar" line, and each pull request a
+session records on its task starts with one.
 Anyone with Deskbar who clicks it (the button lives on the thread, so a colleague sees it too) gets a task of their own for
 that thread, in the workspace whose folder is a clone of the repository; the click asks the browser to open
 `deskbar://new/<thread address>`, and the task is found if one already holds the thread, never made twice. A click

@@ -78,6 +78,7 @@ public sealed class IssueWatchPoll : IDisposable
 
     bool looking;
     Maybe<string> me = Maybe<string>.None;
+    readonly Guid? machineId;
     // Threads (Watch.Key) and repositories (lower-case "owner/repo") whose last look failed: traced once per run.
     readonly HashSet<string> failing = [];
     readonly HashSet<string> failingRepositories = [];
@@ -91,10 +92,13 @@ public sealed class IssueWatchPoll : IDisposable
     /// <param name="changed">The numbers of a repository's issues and pull requests updated since the given time (GitHubCli.Changed).</param>
     /// <param name="login">This machine's own GitHub login (GitHubCli.Login).</param>
     /// <param name="enabled">Whether sessions keep their tasks at all (AppState.ClaudeTasksInEffect): a tick asks nothing while it is false.</param>
+    /// <param name="machineId">This PC's id (WorkspaceManager.MachineId), so a click-made task waiting for Start is not told
+    /// of this PC's own claim on its thread (TaskIssues.Step, re-review R4 of the task issue button).</param>
     public IssueWatchPoll(TaskService tasks, Func<IssueLink, Task<Result<IssueFacts>>> look,
         Func<string, string, DateTimeOffset, Task<Result<IReadOnlyList<int>>>> changed, Func<Task<Result<string>>> login,
-        IScheduler scheduler, IScheduler? background = null, Action<string>? trace = null, Func<bool>? enabled = null)
+        IScheduler scheduler, IScheduler? background = null, Action<string>? trace = null, Func<bool>? enabled = null, Guid? machineId = null)
     {
+        this.machineId = machineId;
         this.tasks = tasks;
         this.look = look;
         this.changed = changed;
@@ -207,7 +211,7 @@ public sealed class IssueWatchPoll : IDisposable
                 try
                 {
                     x.Answer
-                        .Tap(facts => tasks.IssueLooked(x.Watch.TaskId, x.Watch.Link, facts, who))
+                        .Tap(facts => tasks.IssueLooked(x.Watch.TaskId, x.Watch.Link, facts, who, machineId))
                         .Tap(() => known.Add(x.Watch.Key))
                         .Tap(() => failing.Remove(x.Watch.Link.Key))
                         .TapError(error =>
