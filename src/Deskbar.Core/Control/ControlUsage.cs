@@ -578,6 +578,10 @@ public static class ControlUsage
                 + "      default microphone (the setting until changed); a name picks that one, and any part of a name that\n"
                 + "      matches only one microphone will do. list shows the microphones Windows has; status, or no word,\n"
                 + "      says what is set"),
+            new("voice-screens", "[on|off|status]",
+                "Manage's \"Take screenshots while I speak\": while a voice note records, Deskbar looks at every screen once\n"
+                + "      a second and keeps the pictures that show something new (at most 10), which go with the task like\n"
+                + "      pasted ones (off by default). status, or no word, says what is set"),
             new("manager-keep", "[on|off|status]",
                 "Manage's \"Keep the manager running for the phone app\": once you have used the manager, Deskbar resumes\n"
                 + "      it whenever Claude Code retires it, so it stays in the Claude phone app over remote control. The\n"

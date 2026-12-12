@@ -856,6 +856,11 @@ public sealed record AppState(
     // in every state.json written before this key, is the Windows default capture device, as voice notes always used.
     public Voice.Microphone? VoiceMicrophone { get; init; }
 
+    // VoiceScreenshots: whether a note also keeps pictures of the screens taken while it was spoken (Deskbar task
+    // 7387962b, the App's ScreenWatch), so the session sees what the words were about. Off by default and in every
+    // state.json written before this key: the pictures go to Claude with the task, and that is the user's call to make.
+    public bool VoiceScreenshots { get; init; }
+
     // The version of the build that last saved this file, e.g. "2.1.44". JsonPersistenceStore stamps it on every
     // Save and StateVersionGate.Check refuses to load a file whose stamp is from a newer MAJOR version than the
     // running build. Within a major an older copy (the lagging Microsoft Store build) loads a newer file and
