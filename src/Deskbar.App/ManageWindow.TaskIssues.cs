@@ -103,16 +103,19 @@ public partial class ManageWindow
         ShowTaskIssues();
     }
 
+    // An owner's switch, or its default, covers only its PRIVATE repositories (final review F2): a public repository is on
+    // only by its own switch, so "on" alone would overstate it. The default is on only for the gh login's own account
+    // (final review F1): an organisation with no switch, even one the login administers, is off until switched on.
     string OwnerNote(string owner, IssueRepoSwitches switches) =>
-        switches.Owners.TryGetValue(owner, out var on) ? (on ? "on" : "off")
-        : taskIssues!.OwnerOn(owner) is { HasValue: true } mine ? (mine.Value ? "on for private repositories" : "off")
+        switches.Owners.TryGetValue(owner, out var on) ? (on ? "on for private repositories" : "off")
+        : taskIssues!.OwnerOn(owner) is { HasValue: true } mine ? (mine.Value ? "on for private repositories" : "off until switched on")
         : "not known yet";
 
-    // Unknown facts say "not known yet", except where the owner is known not to be mine: the repository has no switch (an
-    // explicit one would make it known), so it is off unless switched on.
+    // Unknown facts say "not known yet", except where the owner is known to be off: the repository has no switch (an
+    // explicit one would make it known), so it is off until switched on.
     string RepoNote(string repo) =>
         (taskIssues!.EffectiveOn(repo) is { HasValue: true } on ? (on.Value ? "on" : "off")
-            : taskIssues.OwnerOn(repo.Split('/')[0]) is { HasValue: true, Value: false } ? "off unless switched on"
+            : taskIssues.OwnerOn(repo.Split('/')[0]) is { HasValue: true, Value: false } ? "off until switched on"
             : "not known yet")
         + (taskIssues.KnownKind(repo) is { HasValue: true } kind && kind.Value == RepoKind.Public
             ? $", issues go to {TaskIssueRepos.Target(repo, RepoKind.Public)} (private)"

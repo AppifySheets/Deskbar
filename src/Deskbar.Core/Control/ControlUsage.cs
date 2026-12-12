@@ -573,7 +573,8 @@ public static class ControlUsage
                 + "      list, or no word, shows them; add and remove change one (any case; a repository is kept once)"),
             new("task-issues", "[list | on <owner|owner/repo> | off <owner|owner/repo> | clear <owner|owner/repo>]",
                 "which owners and repositories get a GitHub issue of their own for each task. A repository's switch beats its\n"
-                + "      owner's; with none, a private repository of your own is on and the rest off. clear removes a switch.\n"
+                + "      owner's, and an owner's covers only its private repositories: a public one is on only by its own switch.\n"
+                + "      With none, a private repository of your own login is on and the rest off. clear removes a switch.\n"
                 + "      list, or no word, shows both"),
             new("remote", "[status]",
                 "the link to another PC (docs/superpowers/specs/2026-12-07-remote-sessions-design.md): both sides' state, the\n"

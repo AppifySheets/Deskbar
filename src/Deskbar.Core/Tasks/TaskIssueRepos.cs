@@ -6,7 +6,8 @@ namespace Deskbar.Core.Tasks;
 // WHICH REPOSITORY A TASK'S OWN ISSUE GOES TO, AND WHETHER THAT REPOSITORY IS SWITCHED ON (spec
 // docs/superpowers/specs/2026-12-10-task-issue-design.md, "Which repository, and when the issue is opened"). Pure rules:
 // nothing here calls GitHub or reads a disk. The folder's origin comes in as a delegate (GitOrigin.OfFolder in the app) and
-// whether an owner is the user's own comes in as another, which a later task fills with "the gh login or an admin org".
+// whether an owner is the user's own comes in as another: the gh login itself, nothing else (final review F1: an
+// organisation the login administers is not "mine" for the default; it is on only by a switch).
 
 /// <summary>What GitHub says about a repository, as far as these rules care: it is not there, it is private, or it is public.</summary>
 public enum RepoKind { Missing, Private, Public }
@@ -38,16 +39,22 @@ public static class TaskIssueRepos
             .Map(origin => origin.ToLowerInvariant());
 
     /// <summary>
-    /// Whether the feature is on for <paramref name="repo"/> ("owner/repo", any case): its own switch first, then its owner's,
-    /// then the default. The default is on for a private repository whose owner is the user's own and off for everything
-    /// else, so a public repository is never written to without the user saying so (an explicit switch, even on a Missing
-    /// repository, is the user's word and is returned as given).
+    /// Whether the feature is on for <paramref name="repo"/> ("owner/repo", any case): its own switch first; then, for a
+    /// repository that is not public, its owner's switch, then the default. The default is on for a private repository
+    /// whose owner is the user's own (the gh login itself, nothing else) and off for everything else. A public repository
+    /// is on ONLY by its own repository switch: an owner's switch sets the default for that owner's private repositories,
+    /// so ticking an owner never starts writing about public code (final review F2). An explicit repository switch, even
+    /// on a Missing repository, is the user's word and is returned as given.
     /// </summary>
+    // Spec docs/superpowers/specs/2026-12-10-task-issue-design.md, "Which repository, and when the issue is opened". The
+    // owner switch is read for Missing too (the caller treats Missing as off anyway), and for the Private stand-in the
+    // writer passes when it asks "could this be on whatever GitHub says?", which must stay true under an owner switch.
     public static bool IsOn(string repo, RepoKind kind, IssueRepoSwitches switches, Func<string, bool> ownerIsMine)
     {
         var key = repo.ToLowerInvariant();
         var owner = key.Split('/')[0];
         return switches.Repos.TryGetValue(key, out var own) ? own
+            : kind == RepoKind.Public ? false
             : switches.Owners.TryGetValue(owner, out var theirs) ? theirs
             : kind == RepoKind.Private && ownerIsMine(owner);
     }
