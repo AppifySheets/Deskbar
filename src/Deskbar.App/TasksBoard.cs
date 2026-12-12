@@ -532,6 +532,9 @@ public sealed partial class TasksBoard : IDisposable
             AddSortOut = startSortOut is { } sortOut
                 ? (title, quadrant, describe) => AddSortOut(sortOut, title, quadrant, describe)
                 : null,
+            // A line menu's "Sort it out (again)": the same start on an existing task. Its failure is told by the start
+            // itself (the thread and a message box), so nothing waits on it here.
+            SortOut = startSortOut is { } sortOutAgain ? id => sortOutAgain(id) : null,
             // The add box's camera (task 494d34ee, WindowShot): the picture of the window Petre was in before Deskbar. Only
             // with a way to start Claude, since the camera adds and starts in one press. None, the camera is not shown.
             ShootWindow = (startClaudeInBackground ?? startClaude) is null ? null : shootWindow,
@@ -2646,7 +2649,12 @@ public sealed partial class TasksBoard : IDisposable
         SessionsText(task),
         task.Sessions.Count,
         task.Sessions.Count(s => s.IsLive),
-        PlaceOf(task.WorkspaceId),
+        // A task a sort-out session is filing says "sorting out" on its workspace chip in place of "none" (sort-out session
+        // design, step 2), as the bar's line does: while that session runs the task is a Claude task, usually not a line on
+        // the bar, so the panel is where Petre sees it.
+        task.SortingOut && task.WorkspaceId.HasNoValue
+            ? new TaskPlaceChoice(Maybe<Guid>.None, FloatingBar.SortingOutText, null, SortOut: true)
+            : PlaceOf(task.WorkspaceId),
         task.Comments.Count,
         open,
         pendingCloses.ContainsKey(task.Id),
@@ -2714,6 +2722,8 @@ public sealed partial class TasksBoard : IDisposable
         // A start of the task in flight (task ef2b68c9): its Start Claude on this stays out until the session is found.
         // Reads a dictionary in memory, so every line can ask.
         Starting = task.Status != TaskStatus.Closed && starting(task),
+        // The line menu's "Sort it out" or "Sort it out again" (SortOutSession.MenuText), null where it is not offered.
+        SortOutMenuText = SortOutSession.MenuText(task).GetValueOrDefault(),
         // Whether Open Claude can open anything (task 6a57f59b): asked of every Claude task's line, not only an open one,
         // since the line's Claude icon and its menu need it. Its cost is one session's folder and transcript on disk.
         // A closed task has neither Claude button, so it is not asked (its folder and transcript would be looked up for nothing).
@@ -3022,8 +3032,9 @@ public sealed partial class TasksBoard : IDisposable
 internal sealed record TaskFilterChip(TaskFilter Filter, string Label, bool On, bool Asks);
 
 /// <summary>A workspace as a chip or a menu item: its id (none for "none"), its name and its lane colour.</summary>
-// `SortOut`: the add box's "Sort it out" target (sort-out session design), no workspace and the sort-out session started
-// on the note; only the add chip's choice is ever one.
+// `SortOut` (sort-out session design), always with no workspace: on the add chip's choice, the "Sort it out" target, which
+// starts the sort-out session on the note; on a row's place (TasksBoard.RowOf), a task a sort-out session is filing now,
+// whose chip then reads "sorting out".
 internal sealed record TaskPlaceChoice(Maybe<Guid> Workspace, string Name, Brush? Colour, bool SortOut = false);
 
 /// <summary>One comment: "Claude" or "you", its time as shown, and its markdown.</summary>
@@ -3318,6 +3329,14 @@ internal sealed record TaskRowView(Guid Id, string Title, string Detail, TaskSta
     /// not (TasksWindow.OpensClaude, StartsClaude).
     /// </summary>
     public bool OpensSession { get; init; }
+
+    /// <summary>
+    /// The line menu's sort-out item (sort-out session design, step 9; Core's SortOutSession.MenuText): "Sort it out" on a
+    /// free note no session ever joined, "Sort it out again" on one that had a session, null where it is not offered (a
+    /// task on a workspace, a finished one, or one with an ordinary live session, which the flag would brief as a
+    /// sort-out session). Shown only while the panel can start one (TasksWindowActions.SortOut).
+    /// </summary>
+    public string? SortOutMenuText { get; init; }
 
     /// <summary>
     /// Whether the Stop button has something to stop (task e58a63c4, ClaudeTaskActions.CanStopTurn in the app): a background
@@ -3697,6 +3716,12 @@ internal sealed partial record TasksWindowActions(
     /// describe. None, the add chip's menu offers no "Sort it out".
     /// </summary>
     public Func<string, Quadrant, Func<Guid, Result<string>>?, bool>? AddSortOut { get; init; }
+
+    /// <summary>
+    /// A line menu's "Sort it out" or "Sort it out again" (TaskRowView.SortOutMenuText): the App's
+    /// ClaudeTaskActions.StartSortOut on that task. None, the item is not shown.
+    /// </summary>
+    public Action<Guid>? SortOut { get; init; }
 
     /// <summary>
     /// The add box's camera (task 494d34ee): the picture of the window Petre was in before he clicked Deskbar, and the

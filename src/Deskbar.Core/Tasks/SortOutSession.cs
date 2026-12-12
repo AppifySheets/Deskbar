@@ -1,3 +1,5 @@
+using CSharpFunctionalExtensions;
+
 namespace Deskbar.Core.Tasks;
 
 /// <summary>
@@ -43,6 +45,23 @@ public static class SortOutSession
     /// </summary>
     public static bool CanSortOutAgain(TaskItem task) =>
         task.IsOpen && task.Status != TaskStatus.Done && task.WorkspaceId.HasNoValue && (task.SortingOut || !task.HasLiveSession);
+
+    /// <summary>
+    /// The line menus' words for that item (the bar's and the tasks panel's): "Sort it out" on a task no session ever
+    /// joined (a plain note on no workspace, which was never sorted out, so "again" would be untrue), "Sort it out again"
+    /// on one that had a session, typically the sort-out session that ended without a hand-off. None where
+    /// <see cref="CanSortOutAgain"/> does not offer the item at all.
+    /// </summary>
+    public static Maybe<string> MenuText(TaskItem task) =>
+        !CanSortOutAgain(task) ? Maybe<string>.None
+        : task.Sessions.Count == 0 ? SortItOutText
+        : SortItOutAgainText;
+
+    /// <summary>The line menus' item on a task no session ever joined (see <see cref="MenuText"/>).</summary>
+    public const string SortItOutText = "Sort it out";
+
+    /// <summary>The line menus' item on a task that had a session (see <see cref="MenuText"/>).</summary>
+    public const string SortItOutAgainText = "Sort it out again";
 
     static string Key(string folder) => ClaudeStart.FolderKey(folder.Replace('/', '\\'));
 }

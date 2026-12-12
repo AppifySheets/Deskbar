@@ -306,7 +306,8 @@ public partial class TasksWindow
             {
                 Width = 7, Height = 7, Fill = row.Place.Colour ?? InboxLook.Ink3, Margin = new Thickness(0, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center,
             });
-        pill.Children.Add(Text(named ? row.Place.Name : "no workspace", 12, named ? InboxLook.Ink2 : InboxLook.Ink3));
+        // A task a sort-out session is filing says "sorting out" (its Place, TasksBoard.RowOf) rather than "no workspace".
+        pill.Children.Add(Text(named || row.Place.SortOut ? row.Place.Name : "no workspace", 12, named ? InboxLook.Ink2 : InboxLook.Ink3));
         // The chip sits on the row of text under the title (InboxLineOf), centred on it. Its pill has no vertical padding,
         // so it is about as tall as that text (18 DIP against 17.6) and never reaches up over the title's descenders.
         if (row.Closing)

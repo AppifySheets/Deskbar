@@ -1380,8 +1380,10 @@ public partial class FloatingBarTaskListTests
         Assert.Equal(FloatingBar.SortingOutText, ((TextBlock)chip.Child).Text);
         Assert.Equal("sorting out", FloatingBar.SortingOutText);
 
+        // The item's words follow SortOutSession.MenuText: "Sort it out" here, since no session has joined the task yet
+        // ("Sort it out again" once one has, pinned by the Core test MenuText_says_again_only_after_a_session).
         static MenuItem? Again(ContextMenu menu) =>
-            menu.Items.OfType<MenuItem>().SingleOrDefault(i => i.Header is TextBlock { Text: "Sort it out again" });
+            menu.Items.OfType<MenuItem>().SingleOrDefault(i => i.Header is TextBlock { Text: "Sort it out" or "Sort it out again" });
 
         var filedMenu = t.Bar.OpenTaskLineMenu(filed.Id)!;
         Assert.Null(Again(filedMenu));
@@ -1389,6 +1391,7 @@ public partial class FloatingBarTaskListTests
 
         var menu = t.Bar.OpenTaskLineMenu(sorting.Id)!;
         var again = Assert.IsType<MenuItem>(Again(menu));
+        Assert.Equal("Sort it out", ((TextBlock)again.Header).Text);
         again.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         menu.IsOpen = false;
         PumpBar(t);

@@ -189,11 +189,12 @@ public partial class FloatingBar
         }
         // SORT IT OUT AGAIN (sort-out session design, step 9): a free task whose sort-out session ended without a hand-off,
         // or whose start failed, gets the short sort-out session again (StartSortOut, the App's ClaudeTaskActions.StartSortOut).
-        // Only where SortOutSession.CanSortOutAgain allows it (TaskLine.SortsOutAgain): never beside an ordinary live session,
+        // Called "Sort it out" on a note no session ever joined (SortOutSession.MenuText, TaskLine.SortOutMenuText).
+        // Only where SortOutSession.CanSortOutAgain allows it: never beside an ordinary live session,
         // which the flag would brief as a sort-out session on its next prompt (controller ruling 2 of the sort-out build).
         // Run once this menu has closed, as the Claude items above are. A failure is told by StartSortOut itself.
-        if (line.SortsOutAgain && StartSortOut is { } sortOut)
-            menu.Items.Add(TaskMenuItem(SortItOutAgainText, () => Dispatcher.BeginInvoke(() =>
+        if (line.SortOutMenuText is { } sortOutText && StartSortOut is { } sortOut)
+            menu.Items.Add(TaskMenuItem(sortOutText, () => Dispatcher.BeginInvoke(() =>
             {
                 sortOut(id).ContinueWith(started => { if (started.Result.IsFailure) ClickTrace.Write($"task list: sort-out not started again: {started.Result.Error}"); },
                     TaskContinuationOptions.OnlyOnRanToCompletion);

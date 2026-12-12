@@ -712,9 +712,9 @@ public partial class FloatingBar
             NextRun = t.NextRun.Map(next => (DateTimeOffset?)next).GetValueOrDefault(),
             RepeatModel = t.Repeat.Map(r => r.Model).GetValueOrDefault(),
             // The sort-out session's facts (sort-out session design): the chip says "sorting out" while it is at work, and
-            // the line menu offers "Sort it out again" only where SortOutSession.CanSortOutAgain allows it.
+            // the line menu offers "Sort it out" or "Sort it out again" only where SortOutSession.MenuText says so.
             SortingOut = t.SortingOut,
-            SortsOutAgain = SortOutSession.CanSortOutAgain(t),
+            SortOutMenuText = SortOutSession.MenuText(t).GetValueOrDefault(),
         }).ToArray();
 
     // SUBTASKS UNDER THEIR PARENT (follow-up to the subtasks spec; Petre's screenshot of "↳ test1" four lines above its
@@ -1577,7 +1577,7 @@ public partial class FloatingBar
         $"{(line.Colour as SolidColorBrush)?.Color}|{line.Window.Match(w => w.ToString(), () => "")}|{line.Closing}|" +
         $"{line.Important}|{line.Urgent}|{line.Priority}|{line.StartsGroup}|{line.GoalTitle}|{line.Assignee.Id}|" +
         // The sort-out flag changes the chip's words, and the menu reads the line it was drawn from.
-        $"{line.SortingOut}|{line.SortsOutAgain}|" +
+        $"{line.SortingOut}|{line.SortOutMenuText}|" +
         // Subtasks: the parent's title (the arrow's tooltip), the count, and where the line is drawn. A count can change
         // with no line of the bar changing (a subtask assigned to Claude is not on the bar), so it must be in the shape.
         $"{line.ParentTitle}|{line.SubtaskCount}|{line.ShownIn}|" +
@@ -2081,9 +2081,6 @@ public partial class FloatingBar
 
     /// <summary>A sort-out task's workspace chip (sort-out session design): its words while the session files it.</summary>
     internal const string SortingOutText = "sorting out";
-
-    /// <summary>The line menu's item that starts the sort-out session again (SortOutSession.CanSortOutAgain says where).</summary>
-    internal const string SortItOutAgainText = "Sort it out again";
 
     Brush ChipFill(Brush? accent)
     {
@@ -2623,7 +2620,9 @@ public partial class FloatingBar
         // adds the note free and flagged (TaskService.AddSortOut) and starts the sort-out session on it (StartSortOut, the
         // App's ClaudeTaskActions.StartSortOut). Without a start asked for (Ctrl+Enter, "Add as a note") or without the
         // App's seam (the tests), it is a plain note on no workspace instead: a flag with no session coming would only
-        // keep triage away from it.
+        // keep triage away from it. The camera and the open-in-window button with "Sort it out" chosen just sort out: the
+        // camera's picture goes in the description as usual, but `openWindow` is ignored and no task window opens, since
+        // the sort-out session is a short background job that reaches Petre through the task's own question.
         if (taskAddSortOut && taskAddParent.HasNoValue && startClaude && StartSortOut is { } sortOut)
         {
             var describeIt = TaskAddDescription(body, shot);
@@ -3256,10 +3255,11 @@ internal sealed record TaskLine(Guid Id, string Title, string Detail, TaskStatus
     public bool SortingOut { get; init; }
 
     /// <summary>
-    /// Whether the line menu offers "Sort it out again" (Core's SortOutSession.CanSortOutAgain): a free, open task with no
-    /// live session other than its own sort-out session.
+    /// The line menu's sort-out item, or null for none (Core's SortOutSession.MenuText): "Sort it out" on a free note no
+    /// session ever joined, "Sort it out again" on one that had a session, offered only on a free, open task with no live
+    /// session other than its own sort-out session (SortOutSession.CanSortOutAgain).
     /// </summary>
-    public bool SortsOutAgain { get; init; }
+    public string? SortOutMenuText { get; init; }
 
     /// <summary>
     /// Whether a Done task's change runs in this Deskbar yet (task 8470d176, RunningChanges): Shipping draws the hollow
