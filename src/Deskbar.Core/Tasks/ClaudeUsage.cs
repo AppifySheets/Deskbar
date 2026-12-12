@@ -103,6 +103,33 @@ public static class ClaudeUsage
             Number(usage, "cache_read_input_tokens"), Number(usage, "output_tokens"), Text(usage, "speed") == "fast");
     }
 
+    // How a compaction's boundary line marks itself (the same test as BriefingInTranscript's BoundaryTag): the key and
+    // value together, so a user line that only quotes the word, whose quotes are escaped, does not match.
+    const string BoundaryTag = "\"subtype\":\"compact_boundary\"";
+
+    /// <summary>
+    /// The keys of the first call after each compact_boundary in these lines (Deskbar task 55a27e9a). A compaction swaps the
+    /// context for a shorter one, and the call after it writes that whole context to the cache: 114K on 2026-12-12 after an
+    /// auto-compaction of 368K down to 57K. That is the compaction working, not a context gone cold, so the usage alarm's
+    /// reload storm leaves it out. <paramref name="pending"/> says a boundary was read before these lines whose call had not
+    /// been written yet; the Pending returned says the same for the next lines (a transcript is read as it grows).
+    /// </summary>
+    /// <remarks>
+    /// Measured 2026-12-12 (session 6cf38599): the auto-compaction wrote its boundary at 13:09:12 with "precomputed":true and
+    /// no call of its own, then about 140 lines of attachments and the summary, then the first call at 13:09:22. So the
+    /// first billed assistant line after the boundary is the one, however far down it is.
+    /// </remarks>
+    public static (IReadOnlyList<string> Keys, bool Pending) FirstCallsAfterCompaction(IEnumerable<string> lines, bool pending)
+    {
+        var (keys, stillPending) = lines.Aggregate((Keys: System.Collections.Immutable.ImmutableList<string>.Empty, Pending: pending),
+            (state, line) =>
+                line.Contains(BoundaryTag, StringComparison.Ordinal) ? (state.Keys, true)
+                // Only parsed while a boundary waits for its call, so the rest of the transcript costs one flag test a line.
+                : state.Pending && CallOf(line) is { HasValue: true } call ? (state.Keys.Add(call.Value.Key), false)
+                : state);
+        return (keys, stillPending);
+    }
+
     static string? Text(JsonElement element, string name) =>
         element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
