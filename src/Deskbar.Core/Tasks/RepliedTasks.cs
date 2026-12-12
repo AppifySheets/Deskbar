@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using CSharpFunctionalExtensions;
 
 namespace Deskbar.Core.Tasks;
 
@@ -122,8 +123,12 @@ public static class RepliedTasks
     // Nothing clears it: a new ask moves the question's time (AskedAt) past it, and his next comment is later than it.
     /// <param name="turnsStarted">When each session's turn last started (TaskService.TurnsStarted); none: comments only.</param>
     /// <param name="turnsEnded">When each session's turn last ended (TaskService.TurnsEnded); none: comments only.</param>
+    /// <param name="takingMessage">Whether Deskbar is taking a message to one of the task's sessions right now
+    /// (ClaudeTaskActions.TakingMessage), for a recheck whose resume has not begun its turn yet (RecheckUnderWay); none: the
+    /// hooks' turns alone.</param>
     public static bool LastWordIsYours(TaskItem task, IReadOnlyDictionary<string, DateTimeOffset> prompted,
-        IReadOnlyDictionary<string, DateTimeOffset>? turnsStarted = null, IReadOnlyDictionary<string, DateTimeOffset>? turnsEnded = null)
+        IReadOnlyDictionary<string, DateTimeOffset>? turnsStarted = null, IReadOnlyDictionary<string, DateTimeOffset>? turnsEnded = null,
+        Func<TaskItem, bool>? takingMessage = null, DateTimeOffset? now = null)
     {
         if (task is not { IsOpen: true, Status: TaskStatus.WaitingOnYou, Question.HasValue: true } || SessionKeeper.GivenUp(task))
             return false;
@@ -132,9 +137,11 @@ public static class RepliedTasks
         // session id is his only when it is not marked FromClaude (MemoryStops.IsUsersReply, which also counts a reply the
         // manager relayed for him): a session's `task comment <id>` on a task not its own is stored with no session id too
         // (task c45eb527, where another session's "hold off" note drew a question he never answered under "Your reply").
+        // His press of a recheck counts too, but only while Claude is at work on it (RecheckUnderWay says why).
         var prompts = task.Sessions.Where(s => s.IsLive)
             .Select(s => prompted.TryGetValue(s.Id, out var at) ? at : DateTimeOffset.MinValue);
-        var yours = task.Comments.Where(MemoryStops.IsUsersReply).Select(c => c.At).Concat(prompts)
+        var recheck = RecheckUnderWay(task, turnsStarted, turnsEnded, takingMessage, now);
+        var yours = task.Comments.Where(MemoryStops.IsUsersReply).Select(c => c.At).Concat(prompts).Concat(recheck.ToList())
             .Where(at => at > since).DefaultIfEmpty(DateTimeOffset.MinValue).Max();
         // The session's latest word: its comments (Deskbar's and the manager's are not the session talking), and the end of
         // a turn it started after the ask (see THE SESSION'S WORD above).
@@ -155,6 +162,55 @@ public static class RepliedTasks
         // A tie goes to him: a session's word must come after his to answer it.
         return yours > since && yours >= sessions;
     }
+
+    // A RECHECK UNDER WAY SHOWS (Deskbar task d2ad43c0, 2026-12-12). Petre clicked a waiting task's state tile in the Inbox
+    // to have Claude recheck it (task c980f8c0), and nothing on the line changed: "just let me know that the task is being
+    // reevaluated at somewhere, it's doing it silently. change nothing in the design". Measured in the trace the same day:
+    // four presses on one task in ten seconds, each taken by the live session within half a second (a prompt hook at
+    // 14:24:13, a Stop at 14:24:26). The session did the work, but a task waiting on him keeps its "?" bubble or merge glyph
+    // whatever its session does, so the line looked dead. (A task in progress or finished already turns to the working
+    // mark on the hooks' word, ClaudeTaskActions.WorkingCount and InboxTabs.DoneAtWork.)
+    // So a press counts as his word, as a reply does: the line wears the working mark and sits under "Your reply" while the
+    // recheck runs, with no new look. Unlike a reply it counts ONLY WHILE CLAUDE IS AT WORK ON IT: a turn of one of the
+    // task's sessions that began at or after the press and has not ended, or a message Deskbar is still taking to one of
+    // its sessions (a cold resume compacts first and starts no turn for a minute). When that turn ends the press no longer
+    // counts and the question is back among the questions, whether the session asked again, settled it or said nothing.
+    // A press that reached no session (CommentWaker's "not asked" line) starts no turn, so it never hides the question.
+    // The press is TaskService.Reevaluate's line in the thread (ReevaluateNote), the one place every recheck is recorded.
+    /// <summary>
+    /// When the latest recheck press on the task (TaskService.Reevaluate's line) was made, while Claude is at work on it: a
+    /// turn of one of the task's sessions began at or after the press and has not ended, or <paramref name="takingMessage"/>
+    /// says Deskbar is taking a message to one of its sessions. None otherwise, or with no turn maps.
+    /// </summary>
+    // Only THE RECHECK'S OWN TURN counts, never a later one (review of the branch): an old press would otherwise come back to
+    // life with any turn that starts after it (a pull request watch's wake, his prompt in the terminal) or any message
+    // Deskbar takes to the session, and hide a question nobody is rechecking. So:
+    //   * the press must come after the question began to stand (AskedAt) on a waiting task: a press from before the ask
+    //     rechecked something else;
+    //   * the turn must be the first one since the press: no turn of that session has ended since the press, and it began
+    //     within RecheckWindow of it (a cold resume compacts first, which takes a minute or two);
+    //   * a message being taken counts only within RecheckWindow of the press, and only with `now` given.
+    // A press that reached no session starts no turn in the window, so it shows nothing and the question stays.
+    /// <param name="now">The time now, for the window on <paramref name="takingMessage"/>; none: takingMessage is not asked.</param>
+    public static Maybe<DateTimeOffset> RecheckUnderWay(TaskItem task, IReadOnlyDictionary<string, DateTimeOffset>? turnsStarted,
+        IReadOnlyDictionary<string, DateTimeOffset>? turnsEnded, Func<TaskItem, bool>? takingMessage = null, DateTimeOffset? now = null)
+    {
+        if (turnsStarted is null || turnsEnded is null) return Maybe<DateTimeOffset>.None;
+        var pressed = task.Comments.Where(c => c.ByDeskbar && c.Markdown == TaskService.ReevaluateNote).Select(c => c.At)
+            .DefaultIfEmpty(DateTimeOffset.MinValue).Max();
+        if (pressed == DateTimeOffset.MinValue) return Maybe<DateTimeOffset>.None;
+        if (task.Status == TaskStatus.WaitingOnYou && pressed <= AskedAt(task)) return Maybe<DateTimeOffset>.None;
+        // The recheck's own turn: begun at the press or within the window after it, no turn of that session ended since the
+        // press, so this is the first turn since it, and still running.
+        var turnRuns = task.Sessions.Any(s => turnsStarted.TryGetValue(s.Id, out var started)
+            && started >= pressed && started - pressed <= RecheckWindow
+            && !(turnsEnded.TryGetValue(s.Id, out var ended) && ended >= pressed));
+        var taking = now is { } at && at - pressed <= RecheckWindow && takingMessage?.Invoke(task) == true;
+        return turnRuns || taking ? pressed : Maybe<DateTimeOffset>.None;
+    }
+
+    /// <summary>How long after a recheck press its turn may begin and still be the recheck's (RecheckUnderWay).</summary>
+    public static readonly TimeSpan RecheckWindow = TimeSpan.FromMinutes(5);
 
     /// <summary>
     /// How Deskbar's set-aside line opens. TaskComment.IsSetAsideNote finds the line by it, so TaskBoard can fold it once

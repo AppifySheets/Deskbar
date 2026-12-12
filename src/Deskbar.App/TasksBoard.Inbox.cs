@@ -82,7 +82,14 @@ public sealed partial class TasksBoard
     // "when the last message is mine, remove from questions"): the Inbox then draws it under the Claude tab's "Your reply"
     // with a working or idle mark instead of among the questions. A turn the session ran after it and ended is Claude's
     // answer, which puts it back. The prompt and turn times are read at each redraw.
-    bool Replied(TaskItem task) => RepliedTasks.LastWordIsYours(task, tasks.PromptTimes, tasks.TurnsStarted, tasks.TurnsEnded);
+    // A recheck he pressed counts as his word while Claude is at work on it (task d2ad43c0, RepliedTasks.RecheckUnderWay), so
+    // the line shows the working mark then; takingMessage covers a cold resume that has not begun its turn yet.
+    bool Replied(TaskItem task) => RepliedTasks.LastWordIsYours(task, tasks.PromptTimes, tasks.TurnsStarted, tasks.TurnsEnded, takingMessage, now());
+
+    // Claude is at work on a recheck he pressed (task d2ad43c0): a deploy wait wears the working mark meanwhile
+    // (InboxTabs.MarkOf's `rechecking`). Asked only of a waiting task, as the deploy wait is one.
+    bool Rechecking(TaskItem task) =>
+        task.Status == TaskStatus.WaitingOnYou && RepliedTasks.RecheckUnderWay(task, tasks.TurnsStarted, tasks.TurnsEnded, takingMessage, now()).HasValue;
 
     // Whether one of the task's own pull requests is open by what GitHub last said (InboxTabs.HasOpenPullRequest, which
     // says why that answer is RunningChangeWatch's): the Inbox then draws a task with nothing asked and no turn running as
@@ -106,7 +113,7 @@ public sealed partial class TasksBoard
         InboxTabs.MarkOf(task, InboxMarks.WaitsForLimit(knowsActivity()), busy: knowsActivity() ? Busy : null,
             hollow: t => tasks.DeliveryOf(t).Shipping, asksPermission: AsksPermission,
             @unchecked: t => tasks.DeliveryOf(t).Unchecked, replied: Replied, waitsForMerge: WaitsForMerge,
-            waitsForMachine: InboxMarks.WaitsForMachine(knowsActivity()), waitsForSlot: SlotWait());
+            waitsForMachine: InboxMarks.WaitsForMachine(knowsActivity()), waitsForSlot: SlotWait(), rechecking: Rechecking);
 
     // The panel's test for "Waiting for a slot" and the queue mark (InboxMarks.SlotWait, task 0a64f87a): one test for the
     // section, the lines' marks, a subtask's tile and the Claude card's queued count.
@@ -151,7 +158,9 @@ public sealed partial class TasksBoard
                 // An open pull request with nothing asked and no turn running: "Waiting for merge" in the Claude tab.
                 waitsForMerge: WaitsForMerge,
                 // Held by the busy machine (task 635f96d2): its own "Machine busy" section and chip, apart from the limit.
-                waitsForMachine: InboxMarks.WaitsForMachine(knowsActivity()));
+                waitsForMachine: InboxMarks.WaitsForMachine(knowsActivity()),
+                // A recheck under way shows on a deploy wait too (task d2ad43c0).
+                rechecking: Rechecking);
         var inbox = SplitOf(listed, nested, ownKinds);
         // THE FILTERS THAT HIDE TASKS, NAMED (task e11a8854, InboxTabs.Hiding has the why): a chip each under the header
         // while the Filter sheet is folded. And, while any is on and the tabs apply, every tab's count with them all
@@ -262,7 +271,8 @@ public sealed partial class TasksBoard
             busy: knowsActivity() ? Busy : null,
             hollow: t => tasks.DeliveryOf(t).Shipping,
             tabbed: false, asksPermission: AsksPermission, @unchecked: t => tasks.DeliveryOf(t).Unchecked, replied: Replied,
-            waitsForMerge: WaitsForMerge, waitsForMachine: InboxMarks.WaitsForMachine(knowsActivity()), waitsForSlot: SlotWait());
+            waitsForMerge: WaitsForMerge, waitsForMachine: InboxMarks.WaitsForMachine(knowsActivity()), waitsForSlot: SlotWait(),
+            rechecking: Rechecking);
         var page = new TasksView([], "", where, detail.Places, [new TaskGroupView(group.Kind, "", [detail.Row])], "",
             PlaceOf(manager.CurrentWorkspaceId))
         {

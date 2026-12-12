@@ -1865,6 +1865,12 @@ RE9. (Task 4712d013.) Take a Claude task whose open pull request is behind main 
      terminal), and GitHub no longer says the branch is out of date. On a task whose pull request has a failed check,
      the session reads the failed run and pushes a fix. A task whose pull request is green and up to date only gets its
      question checked: nothing is pushed.
+RE10. (Task d2ad43c0.) Click the state mark of a Claude task that waits on you with a question, then of one waiting
+     for your merge, then of one waiting for your deploy, each with a live session. Within a second or two the line's
+     mark turns to the turning arc and the line moves under the Claude tab's Your reply; when the session's turn ends,
+     the line goes back to its question, merge or deploy mark and section (unless the session settled or changed it).
+     On a task whose session has ended, the arc shows from the click while Deskbar resumes it. A click on a task no
+     session can be reached for leaves the question where it is.
 
 ## Results (2026-08-01)
 
