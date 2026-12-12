@@ -56,6 +56,18 @@ public sealed class TaskTriageTests
         Assert.False(TaskTriage.Wanted(s.Board.Tasks.Single(t => t.Id == sub.Id)));
     }
 
+    // A task flagged SortingOut has its own short session deciding where it belongs; the triage must not also guess.
+    [Fact]
+    public void A_task_being_sorted_out_is_not_triaged()
+    {
+        var s = NewService();
+        var note = s.AddNote("Bar flickers", ws).Value;
+        var task = s.Board.Tasks.Single(t => t.Id == note.Id);
+
+        Assert.True(TaskTriage.Wanted(task));
+        Assert.False(TaskTriage.Wanted(task with { SortingOut = true }));
+    }
+
     [Fact]
     public void Candidates_are_the_open_unfinished_tasks_of_the_same_workspace()
     {

@@ -627,11 +627,17 @@ public sealed class ClaudeTaskActions : IDisposable
     /// </summary>
     public IReadOnlyList<string> Folders(TaskItem task) => Folders(task, guessAnyway: false);
 
+    // The sort-out session's folder (SortOutSession) is never a place to start work: tasks it files keep a session there
+    // until they move, and a free task's guesses would otherwise offer it. Added to every hidden list that reaches
+    // ClaudeStart, on top of the workspace's own "Don't offer this" folders.
+    static IReadOnlyCollection<string> WithSortOut(IReadOnlyCollection<string> hidden) =>
+        [.. hidden, SortOutSession.FolderIn(AppPaths.NewStateDir)];
+
     // guessAnyway: the workspace's guesses even while it has a folder of its own (ClaudeStart.NewTaskFolders), for a
     // skill the folder lacks (SkillFolders).
     IReadOnlyList<string> Folders(TaskItem task, bool guessAnyway) =>
         ClaudeStart.Folders(task, tasks.Board, ClaudeStart.EditorRepos(seams.EditorFolderNames(task.WorkspaceId), tasks.Board),
-            seams.WorkspaceFolder(task.WorkspaceId), seams.HiddenFolders(task.WorkspaceId), guessAnyway);
+            seams.WorkspaceFolder(task.WorkspaceId), WithSortOut(seams.HiddenFolders(task.WorkspaceId)), guessAnyway);
 
     /// <summary>
     /// The folders a task not added yet would start in, on <paramref name="workspace"/> under <paramref name="parent"/>
@@ -643,7 +649,7 @@ public sealed class ClaudeTaskActions : IDisposable
             // The guesses even while the workspace has a folder (task fe32c1a1): the add box lists the skills of every
             // repo the workspace knows, and a task titled with one starts where it is (SkillFolders); whether Enter
             // starts Claude (EnterStartsClaude) only asks whether there is any folder, which the guesses do not change.
-            seams.HiddenFolders(workspace), guessAnyway: true);
+            WithSortOut(seams.HiddenFolders(workspace)), guessAnyway: true);
 
     /// <summary>
     /// What the row menu's Folders submenu lists for <paramref name="workspace"/> (Deskbar task fe32c1a1): its own folder
@@ -653,7 +659,7 @@ public sealed class ClaudeTaskActions : IDisposable
     public IReadOnlyList<string> OfferedFolders(Guid workspace) =>
         ClaudeStart.NewTaskFolders(Maybe.From(workspace), Maybe<Guid>.None, tasks.Board,
             ClaudeStart.EditorRepos(seams.EditorFolderNames(Maybe.From(workspace)), tasks.Board),
-            seams.WorkspaceFolder(Maybe.From(workspace)), seams.HiddenFolders(Maybe.From(workspace)), guessAnyway: true);
+            seams.WorkspaceFolder(Maybe.From(workspace)), WithSortOut(seams.HiddenFolders(Maybe.From(workspace))), guessAnyway: true);
 
     /// <summary>
     /// Whether a plain Enter in an add box starts Claude on the note it adds (task 64c9eb8f; Petre: "switch enter vs

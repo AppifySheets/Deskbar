@@ -98,7 +98,9 @@ public static class TaskTriage
     /// </summary>
     public static bool Wanted(TaskItem task) =>
         task.IsOpen && task.Status != TaskStatus.Done && task.ParentId.HasNoValue && task.Repeat.HasNoValue
-        && task.DuplicateOf.HasNoValue && !task.IsClaudes && task.Assignee.IsMe;
+        && task.DuplicateOf.HasNoValue && !task.IsClaudes && task.Assignee.IsMe
+        // A task flagged SortingOut has its own short session deciding its workspace and repo; a triage guess would race it.
+        && !task.SortingOut;
 
     /// <summary>
     /// How long a new task must sit untouched before its triage runs (see "IT WAITS FOR THE TASK TO SETTLE"). Each change
