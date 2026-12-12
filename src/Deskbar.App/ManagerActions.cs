@@ -60,8 +60,8 @@ namespace Deskbar.App;
 //
 //   * ManagerWakes.Plan (Core, pure) decides from the stored record, the board, the list and the time whether to wake the
 //     manager and with what message: a hand-back only (task 6a87df67 dropped the question wakes), at most once per 30
-//     minutes, only today's manager and never while it is busy. While the user is away from the PC, ManagerWakes.Relay
-//     also hands it the questions tasks asked since (task 7290502b), outside that gap, so they reach the phone.
+//     minutes, only today's manager and never while it is busy. ManagerWakes.Relay (hand it the questions tasks asked while
+//     the user was away, task 7290502b) runs only when given an away reading; the app passes none since task c1c79bff.
 //   * The message goes by the roads a comment takes to a task's session (CommentWake.PlanFor): into the manager's inbox
 //     when it runs (its waiter wakes it), a BARE resume with the message when it does not run, stop then resume when its
 //     waiter lapsed. A resume that fails leaves the message in the inbox, where its next waiter finds it.

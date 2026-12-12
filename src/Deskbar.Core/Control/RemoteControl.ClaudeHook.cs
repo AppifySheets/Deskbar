@@ -1065,8 +1065,13 @@ public sealed partial class RemoteControl
         // names the task, and Prompted joins it there (SessionBriefing.Continued). Only "fork": a plain "resume" of a
         // conversation that never had a task (the user's own `claude --resume`) gets the usual choice, as a fresh start does.
         var continued = own.HasNoValue && hook.Source.Map(s => s == "fork").GetValueOrDefault(false);
+        // A plain resume whose conversation still holds this session's earlier briefing, no compaction since, is not sent
+        // the commands again (task c1c79bff, BriefingInTranscript). Only "resume": a compact replaced the conversation, a
+        // /clear emptied it, a fork has a new id, and a start has nothing yet.
+        var held = own.HasValue && !reopened && hook.Source.Map(s => s == "resume").GetValueOrDefault(false)
+            && BriefingInTranscript.StillHeld(hook.Transcript.GetValueOrDefault(), hook.SessionId);
         // The own task's description images are listed with absolute paths (images in tasks, TaskService.ExpandImages).
-        return SessionBriefing.Start(hook, own, offered, service.ExpandImages, family, reopened, continued);
+        return SessionBriefing.Start(hook, own, offered, service.ExpandImages, family, reopened, continued, held);
     }
 
     // A session coming back puts itself back on its task: a resume of a session whose task was closed reopens that task
