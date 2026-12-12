@@ -222,6 +222,8 @@ public partial class TasksWindow
           + $"{string.Join(',', view.HidingFilters.Select(c => c.Label))}|{string.Join(',', (view.InboxTotals ?? new Dictionary<InboxTab, int>()).Select(t => t.Value))}|"
           // The held subtasks with no line (task 75f36dbb): the Claude card's chip can change with no line on show moving.
           + $"{view.FoldedHeld.Limit},{view.FoldedHeld.Machine},{view.FoldedHeld.Queued}|"
+          // The alarm's share of the red count (task 45dfd9b3): a status line's words change the tooltip, not a line's mark.
+          + $"{view.AlarmHeld}|"
           // The folded workspaces (task 3bec9b6d): a caption's click moves no line in the view, only what is drawn.
           + $"{string.Join(',', FoldedFor(view).Folded.Order())}|"
           + string.Join(',', inbox.Lines.Select(l => $"{l.Id}{l.Tab}{l.Section}{l.Mark}{l.Since:O}{l.Nested}{l.Linked}{l.Group}"))
@@ -518,7 +520,10 @@ public partial class TasksWindow
             ? $"{name}: {count}. " + string.Join(", ", new[]
                 {
                     $"{working.Value} working now",
-                    holds.Limit > 0 ? $"{holds.Limit} {Wait(holds.Limit)} for the usage limit" : "",
+                    // The usage alarm's holds apart from the limit's (task 45dfd9b3): the red count is both, and "3 wait
+                    // for the usage limit" at 56% of the window read as a wrong sum when the alarm held all three.
+                    holds.Limit - holds.Alarm > 0 ? $"{holds.Limit - holds.Alarm} {Wait(holds.Limit - holds.Alarm)} for the usage limit" : "",
+                    holds.Alarm > 0 ? $"{holds.Alarm} held by the usage alarm (it holds only Deskbar's own starts, see deskbar.cmd usage-hold)" : "",
                     holds.Machine > 0 ? $"{holds.Machine} {Wait(holds.Machine)} for the machine" : "",
                     holds.Queued > 0 ? $"{holds.Queued} {Wait(holds.Queued)} for a free slot" : "",
                     // Task 75f36dbb: so a count larger than the lines in the held sections says why.
@@ -549,6 +554,9 @@ public partial class TasksWindow
         internal static readonly HeldCounts None = new(0, 0);
         internal bool Any => Limit > 0 || Machine > 0 || Queued > 0;
 
+        /// <summary>How many of <see cref="Limit"/> the usage alarm holds rather than the limit (task 45dfd9b3, TasksView.AlarmHeld).</summary>
+        internal int Alarm { get; init; }
+
         /// <summary>How many of the three counts are subtasks with no line of their own (task 75f36dbb, TasksView.FoldedHeld).</summary>
         internal int Folded { get; private init; }
 
@@ -568,7 +576,7 @@ public partial class TasksWindow
     static HeldCounts ClaudeHeld(TasksView view, InboxView inbox) =>
         new HeldCounts(inbox.Marked(InboxTab.All, InboxMark.UsageLimit), inbox.Marked(InboxTab.All, InboxMark.MachineBusy),
                 inbox.Marked(InboxTab.All, InboxMark.WaitsForSlot))
-            .WithFolded(view.FoldedHeld);
+            .WithFolded(view.FoldedHeld) with { Alarm = view.AlarmHeld };
 
     /// <summary>For the tests: the Claude card's held counts as last drawn, null while the Inbox is not on show.</summary>
     internal HeldCounts? ClaudeHeldShown => latest is { Inbox: { } inbox } shown ? ClaudeHeld(shown, inbox) : null;

@@ -653,8 +653,22 @@ public class UsagePaceTests
     {
         var held = UsagePace.Target(Input(Read(20), Reckoned(null, 5), hold: Maybe.From("the usage alarm holds Deskbar's own work (fast-burn)")));
 
-        Assert.Equal("usage held until 14:41", UsagePace.QueuedReason(held, Maybe.From(T0.AddMinutes(41)), Zone));
+        Assert.Equal("usage alarm until 14:41", UsagePace.QueuedReason(held, Maybe.From(T0.AddMinutes(41)), Zone));
     }
+
+    // Deskbar task 45dfd9b3: the alarm's hold is told apart from the limit's, on a queued line or a carry-on, in today's
+    // words or the "usage held" an older build wrote; the reserve, the pace and a session's own words are not the alarm.
+    [Theory]
+    [InlineData(UsagePace.StartQueuedLine + "usage alarm (reload-storm) until 17:40", true)]
+    [InlineData(UsagePace.ResumeQueuedLine + "usage held (reload-storm) until 17:40", true)]
+    [InlineData(ReserveStop.CarryOnLine + ", waits: usage alarm (reload-storm) until 17:40", true)]
+    [InlineData(UsagePace.StartQueuedLine + "usage reserve until the 14:50 reset", false)]
+    [InlineData(UsagePace.ResumeQueuedLine + "usage pace allows 1 session now, 6 at most", false)]
+    [InlineData("usage alarm tripped, looking into it", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void Only_the_alarms_own_lines_read_as_held_by_the_alarm(string? line, bool alarm) =>
+        Assert.Equal(alarm, UsagePace.HeldByAlarm(line));
 
     // Task 0a64f87a: the reason after either queued prefix, nothing for another line.
     [Fact]
