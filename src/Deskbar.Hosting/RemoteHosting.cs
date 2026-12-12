@@ -112,6 +112,8 @@ Func<string, string, Maybe<string>>? transcriptOf = null)
         // Step 6: where a hosted session's transcript is on this PC, by its session id and the folder it was started in.
         // Without one (a rig, a host that has none yet) every ask is answered with the reason, and the client stops asking.
         this.transcriptOf = transcriptOf;
+        sharedPath = Path.Combine(stateFolder, "shared-transcripts.json");
+        shared = LoadShared(sharedPath, trace);
         this.relaysCards = relaysCards ?? (() => false);
         // Step 5, part A: without a way to carry an act out (a rig, a host that has none yet), every act is refused with
         // the reason, so the client says it on the task instead of waiting.
@@ -517,25 +519,80 @@ Func<string, string, Maybe<string>>? transcriptOf = null)
 
     readonly Func<string, string, Maybe<string>>? transcriptOf;
 
-    // Answers one TranscriptWant: the bytes the client does not have yet, of a session this PC runs for that task. Only a
-    // session on the book, by its FULL id (the file names carry it, and a short id is a prefix that could match another
-    // session's file): the client is trusted with its own tasks' sessions, not with every transcript on this PC.
+    // EVERY SESSION THIS PC HAS HOSTED, by full session id, with the folder it ran in and when it was first seen (under
+    // gate). The book keeps one record per task, so a task's earlier session leaves it when the next one starts, and its
+    // transcript would then be refused to the client (review of step 6, finding 3). Kept KeepShared, as long as the client
+    // keeps its copies; saved as shared-transcripts.json beside hosted.json.
+    static readonly TimeSpan KeepShared = TimeSpan.FromDays(30);
+    readonly string sharedPath;
+    ImmutableDictionary<string, SharedSession> shared;
+
+    sealed record SharedSession(string Folder, DateTimeOffset First);
+
+    // Adds the book's sessions that have a full id to `shared` and drops the old ones; saved only when it changed. Under gate.
+    void Remember()
+    {
+        var now = DateTimeOffset.Now;
+        var next = book.Sessions
+            .Where(s => s.SessionId is { Length: > 0 } && !shared.ContainsKey(s.SessionId))
+            .Aggregate(shared, (all, s) => all.SetItem(s.SessionId!, new SharedSession(s.Folder, now)));
+        next = next.RemoveRange(next.Where(e => now - e.Value.First > KeepShared).Select(e => e.Key));
+        if (next == shared) return;
+        shared = next;
+        try
+        {
+            DurableFile.Write(sharedPath, JsonSerializer.Serialize(shared, Json));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            trace($"remote hosting: {sharedPath} not written: {e.Message}");
+        }
+    }
+
+    static ImmutableDictionary<string, SharedSession> LoadShared(string path, Action<string> trace)
+    {
+        try
+        {
+            return File.Exists(path)
+                ? JsonSerializer.Deserialize<ImmutableDictionary<string, SharedSession>>(File.ReadAllText(path), Json)
+                    ?? ImmutableDictionary<string, SharedSession>.Empty
+                : ImmutableDictionary<string, SharedSession>.Empty;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
+        {
+            trace($"remote hosting: {path} not read, starting empty: {e.Message}");
+            return ImmutableDictionary<string, SharedSession>.Empty;
+        }
+    }
+
+    // The folder a session this PC hosted ran in, by its FULL id (the file names carry it, and a short id is a prefix that
+    // could match another session's file), from the book or the history, whichever task it was for. None for any session
+    // this PC did not host: the client is trusted with its own tasks' sessions, not with every transcript on this PC.
+    Maybe<string> HostedFolder(string sessionId)
+    {
+        lock (gate)
+            return book.Sessions.FirstOrDefault(s => s.SessionId == sessionId) is { } live
+                ? live.Folder
+                : shared.TryGetValue(sessionId, out var old) ? old.Folder : Maybe<string>.None;
+    }
+
+    // Answers one TranscriptWant: the bytes the client does not have yet, of a session this PC hosted.
     async Task Share(TranscriptWant want)
     {
-        TranscriptParts Refused(string why) => new(want.TaskId, want.SessionId, [], false, why);
+        TranscriptParts Refused(string why) => new(want.Ask, want.TaskId, want.SessionId, [], false, why);
         TranscriptParts answer;
         try
         {
-            var known = Known(want.TaskId, want.SessionId).Where(s => s.SessionId == want.SessionId);
-            answer = known.HasNoValue
+            var folder = HostedFolder(want.SessionId);
+            answer = folder.HasNoValue
                 ? Refused("the server has no record of this session")
                 : transcriptOf is not { } find
                     ? Refused("this server's Deskbar cannot share transcripts")
                     // No file yet (a session that has just started writes its first line with its first turn): nothing to
                     // send, and no error, so the client asks again on its next round.
-                    : find(want.SessionId, known.Value.Folder).Match(
+                    : find(want.SessionId, folder.Value).Match(
                         main => TranscriptMirror.Read(want, main),
-                        () => new TranscriptParts(want.TaskId, want.SessionId, [], false, null));
+                        () => new TranscriptParts(want.Ask, want.TaskId, want.SessionId, [], false, null));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -824,6 +881,8 @@ Func<string, string, Maybe<string>>? transcriptOf = null)
                 book = next;
                 Save();
             }
+            // Step 6: a session's full id is learned here, so it joins the history of what this PC may share.
+            Remember();
         }
         // On the pool: the rows read each session's transcript tail for its warmth (part B), never on the poll's thread.
         _ = Task.Run(SendRows);

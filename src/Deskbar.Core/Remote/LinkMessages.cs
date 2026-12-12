@@ -350,16 +350,20 @@ public sealed record HostLoad(
 public sealed record TranscriptHave(string File, long Length);
 
 // Client to server: send me what session SessionId of my task TaskId wrote past Have. A file the client does not list it
-// holds none of. The client keeps one ask per session in flight and asks again at once while the answer says More.
-public sealed record TranscriptWant(Guid TaskId, string SessionId, ValueList<TranscriptHave> Have) : LinkMessage;
+// holds none of. Ask names this ask, and the answer carries it back, so an answer to an older ask that arrives late is not
+// taken for the newer one's (review of step 6, finding 2). The client keeps one ask per session in flight and asks again at
+// once while the answer says More.
+public sealed record TranscriptWant(Guid Ask, Guid TaskId, string SessionId, ValueList<TranscriptHave> Have) : LinkMessage;
 
-// Bytes of one file starting at Offset, as base64. Offset is the length the client said it held, or 0 when the server's file
+// Bytes of one file starting at Offset, as base64url (RFC 4648 section 5: "-" and "_" for "+" and "/"). Not plain base64:
+// the link's JSON writes each "+" as six characters, and a transcript in Georgian, say, made an answer outgrow the frame
+// limit, which drops the link and repeats on every reconnect (review of step 6, finding 1). Offset is the length the client said it held, or 0 when the server's file
 // is shorter than that (the file was replaced): the client then starts the file again.
 public sealed record TranscriptPart(string File, long Offset, string Data);
 
 // Server to client, the answer to one TranscriptWant: the parts (main transcript first), More when the server held some back
 // to keep the message under the frame limit, Error when it would not answer (no record of the session, an unreadable file).
-public sealed record TranscriptParts(Guid TaskId, string SessionId, ValueList<TranscriptPart> Parts, bool More, string? Error) : LinkMessage;
+public sealed record TranscriptParts(Guid Ask, Guid TaskId, string SessionId, ValueList<TranscriptPart> Parts, bool More, string? Error) : LinkMessage;
 
 public static class HostedState
 {

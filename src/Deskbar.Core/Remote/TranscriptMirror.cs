@@ -50,7 +50,22 @@ public static class TranscriptMirror
 
     static bool Plain(string part) =>
         part.Length is > 0 and <= 255 && part is not "." and not ".."
-        && part.IndexOfAny(Forbidden) < 0 && !part.Any(char.IsControl) && part.Trim() == part && !part.EndsWith('.');
+        && part.IndexOfAny(Forbidden) < 0 && !part.Any(char.IsControl) && part.Trim() == part && !part.EndsWith('.')
+        && !Device(part);
+
+    // Windows' reserved device names, with or without an extension ("COM1.jsonl" opens the serial port on Windows 10), so a
+    // server cannot make this PC write to a device (review of step 6, finding 5).
+    static readonly HashSet<string> Devices = new(
+        ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", .. Enumerable.Range(0, 10).SelectMany(n => new[] { $"COM{n}", $"LPT{n}" }),
+            "COM\u00B9", "COM\u00B2", "COM\u00B3", "LPT\u00B9", "LPT\u00B2", "LPT\u00B3"],
+        StringComparer.OrdinalIgnoreCase);
+
+    static bool Device(string part) => Devices.Contains(part.Split('.')[0].TrimEnd());
+
+    // Base64url (see TranscriptPart): plain base64 with "+" and "/" swapped for "-" and "_", padding kept.
+    public static string Encode(ReadOnlySpan<byte> bytes) => Convert.ToBase64String(bytes).Replace('+', '-').Replace('/', '_');
+
+    public static byte[] Decode(string data) => Convert.FromBase64String(data.Replace('-', '+').Replace('_', '/'));
 
     // ---- the server's side ----
 
@@ -99,11 +114,11 @@ public static class TranscriptMirror
             var bytes = new byte[count];
             stream.Seek(from, SeekOrigin.Begin);
             stream.ReadExactly(bytes);
-            parts.Add(new TranscriptPart(file, from, Convert.ToBase64String(bytes)));
+            parts.Add(new TranscriptPart(file, from, Encode(bytes)));
             left -= count;
             more |= from + count < length;
         }
-        return new TranscriptParts(want.TaskId, want.SessionId, parts.ToValueList(), more, null);
+        return new TranscriptParts(want.Ask, want.TaskId, want.SessionId, parts.ToValueList(), more, null);
     }
 
     // ---- the client's side ----
@@ -157,7 +172,7 @@ public static class TranscriptMirror
         byte[] bytes;
         try
         {
-            bytes = Convert.FromBase64String(part.Data);
+            bytes = Decode(part.Data);
         }
         catch (FormatException)
         {
