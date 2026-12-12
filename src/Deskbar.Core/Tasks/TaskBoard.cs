@@ -1141,6 +1141,26 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
                 // Marked, so it can go again if the session joins its own task after all (WithoutSessionElsewhere).
                 .Map(made => (made.Board.Replaced(made.Task with { Adopted = true }), made.Task with { Adopted = true }));
 
+    /// <summary>
+    /// A session another session started with `claude --bg` becomes that session's HELPER (Deskbar task 2cac9192, Core's
+    /// StartedSessions): an In progress Claude subtask of the starter's task, with the started session on it and
+    /// <see cref="TaskItem.StartedBy"/> naming the starter. One level, as `task subtask` makes it: when the starter's task
+    /// is itself a subtask, the helper goes under that task's parent (SubtaskParentFor). It takes the parent's
+    /// workspace and reopens a Done parent, as any new subtask does. Refused when the started session already has a task
+    /// (it joined one itself, or the keeper adopted it first) or the starter's task is no longer open.
+    /// </summary>
+    public Result<(TaskBoard Board, TaskItem Task)> AddHelper(Guid starterTask, string starterSessionId, string title, TaskSession session,
+        DateTimeOffset now, Guid newId) =>
+        Knows(session.Id)
+            ? Result.Failure<(TaskBoard, TaskItem)>($"Session {session.Id} already has a task")
+            : Tasks.TryFirst(t => t.Id == starterTask && t.IsOpen).ToResult($"Task {starterTask} is not open")
+                .Map(own => SubtaskParentFor(own.Id).GetValueOrDefault(own))
+                .Bind(up => Create(title, up.WorkspaceId, session, now, newId)
+                    .Map(made => (made.Task with { ParentId = up.Id, StartedBy = starterSessionId, FiledBySession = true }) is var helper
+                        ? (Board: made.Board.Replaced(helper), Task: helper)
+                        : made))
+                .Bind(added => added.Board.WithParentReopened(added.Task.Id, now).Map(board => (board, added.Task)));
+
     // A name Claude Code cut from one of Deskbar's own prompts (a copy of a resumed session is named after the resume
     // message) is no title (B4 of the limit-resume fix): the folder's name stands in.
     static string AdoptedTitle(ClaudeAgent agent) =>

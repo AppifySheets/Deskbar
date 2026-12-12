@@ -602,6 +602,19 @@ public sealed record TaskItem(
     public bool FiledBySession { get; init; }
 
     /// <summary>
+    /// The session id of the Claude session that started this task's session with `claude --bg`, or none (Deskbar task
+    /// 2cac9192, Core's StartedSessions). Set only on a HELPER: the subtask Deskbar makes for such a started session under
+    /// the starter's task. Deskbar never writes into a helper's session on its own (keep-warm, resume, compaction, the
+    /// stalled ask and hand-back, Stop nudges and prompt lines all skip it), and it closes once its session ends. Set
+    /// once, when the task is made, and never changed. Stored as an optional `startedBy` written only when set; a task
+    /// saved before it existed reads as none.
+    /// </summary>
+    public Maybe<string> StartedBy { get; init; }
+
+    /// <summary>Whether this is a helper task, whose session another session started (<see cref="StartedBy"/>).</summary>
+    public bool IsHelper => StartedBy.HasValue;
+
+    /// <summary>
     /// The task's context and decisions as its own session last wrote them with `task brief` (spec
     /// `docs/superpowers/specs/2026-12-10-task-issue-design.md`), or none. Each write replaces the last; it is rendered
     /// into the task's own GitHub issue by a later step. Stored as an optional `brief` written only when set.

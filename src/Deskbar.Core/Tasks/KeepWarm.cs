@@ -136,6 +136,8 @@ public static class KeepWarm
         Func<TaskSession, bool>? hostedWarmable = null) =>
         board.Tasks
             .Where(task => task.IsOpen && task.Status != TaskStatus.Done && task.IsClaudes)
+            // NOR A HELPER (Deskbar task 2cac9192): its session is its starter's to run, and a round would write into it.
+            .Where(task => !task.IsHelper)
             // NOR A TASK WHOSE SESSION WAITS ON A QUESTION AT ITS START (Deskbar-reports #32, WaitingAtStart's header): a round
             // resumes the session, and a resume in that folder stops at the same question (the project's MCP servers to
             // approve), so warming it would only pile one more waiting resume on the task. Left out, none waits.

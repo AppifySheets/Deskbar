@@ -436,7 +436,8 @@ public static class InboxTabs
 
     // Handed back to the user because its session went quiet, and still the user's (any change of assignee or status
     // clears the mark; TaskBoard.Change).
-    static bool HandedBack(TaskItem task) => task.HandedBack.HasValue && task.Assignee.IsMe && task.IsOpen;
+    // A helper (Deskbar task 2cac9192) is never handed back, so it never shows as Went quiet either.
+    static bool HandedBack(TaskItem task) => task.HandedBack.HasValue && task.Assignee.IsMe && task.IsOpen && !task.IsHelper;
 
     /// <summary>
     /// A task's state mark (spec, "A line"). Waiting on you is the question bubble, or the warning triangle when the

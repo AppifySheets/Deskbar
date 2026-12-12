@@ -458,7 +458,9 @@ public static class SessionKeeper
     /// of a queued resume (ClaudeSessions.StillWanted) applies this same rule instead of a copy of it, and drops a resume
     /// whose task has become one of these since it was queued.
     /// </summary>
-    public static bool LeftAlone(TaskItem task) => task.IsBetweenRuns || RepeatAsked(task);
+    /// A helper too (Deskbar task 2cac9192, TaskItem.IsHelper): its session belongs to the session that started it, so
+    /// the keeper never resumes, restarts, gives up on or wakes it; it closes once its session ends (TaskService.HelpersEnded).
+    public static bool LeftAlone(TaskItem task) => task.IsBetweenRuns || RepeatAsked(task) || task.IsHelper;
 
     /// <summary>
     /// Items in the keeper's order (see the header) by the task each belongs to: Waiting on you, In progress, Backlog;

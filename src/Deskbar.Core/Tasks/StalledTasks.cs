@@ -309,7 +309,9 @@ public static class StalledTasks
             .Union(board.Tasks.Where(t => t.SnoozedUntil.HasValue && t.SnoozedUntil.Value > now).Select(t => t.Id))
             .ToHashSet();
         var said = heard ?? ImmutableDictionary<Guid, DateTimeOffset>.Empty;
-        var watched = board.Tasks.Where(t => t is { IsOpen: true, Status: TaskStatus.InProgress, IsClaudes: true }).ToArray();
+        // Not a helper (Deskbar task 2cac9192, TaskItem.IsHelper): its starter answers for it, so it is never asked or
+        // handed back. A probe sits idle on purpose, and the ask would wake it (the idle probes on 2026-12-12).
+        var watched = board.Tasks.Where(t => t is { IsOpen: true, Status: TaskStatus.InProgress, IsClaudes: true, IsHelper: false }).ToArray();
         // The tasks waiting for the usage limit (see limitHeld): their latest session is held by it.
         var waitingForLimit = watched
             .Where(t => OwnLatest(t) is { } latest && held.Contains(latest.Id))

@@ -2477,6 +2477,12 @@ public sealed partial class ClaudeSessions : IDisposable
             // hooks' word counts for a background session alone, so a session the user opened by hand is not adopted.
             // Not while a keep-warm round resumed a session in that folder (task c7626c04, KeepWarmDesk.HoldsAdoptionIn):
             // a session there may be the round's copy, which joins the round's task instead.
+            // A session another task's session started (Deskbar task 2cac9192, StartedSessions) becomes that task's helper
+            // at once, under the name the list gives it, without the two minutes an ordinary adoption waits: its starter
+            // is known, so there is no task of its own it might still join. Its hooks usually got there first.
+            case KeeperStep.Adopt started when tasks.WasStarted(started.Agent.SessionId) && !hosted(started.Agent):
+                tasks.TakeStarted(started.Agent.SessionId, started.Agent.Folder, started.Agent.Name);
+                break;
             case KeeperStep.Adopt adopt when ListedFor(adopt.Agent.SessionId) >= AdoptAfter
                 && !(keepWarm?.HoldsAdoptionIn(adopt.Agent.Folder, (a, b) => Deskbar.Core.Control.FolderPath.Same(a, b, longPath)) ?? false)
                 && !hosted(adopt.Agent)

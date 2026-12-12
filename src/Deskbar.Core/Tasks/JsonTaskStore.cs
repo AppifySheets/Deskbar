@@ -345,7 +345,12 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
         // only when set. Still version 2: an older build drops it on its next save, which only lets the repo's setting
         // place the task's next session, never costs a task.
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        string? StartOn = null);
+        string? StartOn = null,
+        // TaskItem.StartedBy (Deskbar task 2cac9192): the session id that started a helper task's session. Written only
+        // when set. Still version 2: an older build drops it on its next save, which turns the helper into an ordinary
+        // subtask (Deskbar writes into it again), never costs a task.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        string? StartedBy = null);
 
     // TaskItem.Brief as stored.
     sealed record BriefDto(string? Text, DateTimeOffset At);
@@ -577,7 +582,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
                 : null,
             t.SortingOut ? true : null,
             t.Unclaimed ? true : null,
-            t.StartOn.GetValueOrDefault());
+            t.StartOn.GetValueOrDefault(),
+            t.StartedBy.HasValue ? t.StartedBy.Value : null);
 
     // A recipe as stored: its state by name, with the time and note of a match or a drop.
     static DeployRecipeDto RecipeDtoOf(DeployRecipe r) =>
@@ -741,6 +747,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             Unclaimed = d.Unclaimed == true,
             // Server-first placement PR 3: a blank word reads as none, the repo's setting then places the task.
             StartOn = string.IsNullOrWhiteSpace(d.StartOn) ? Maybe<string>.None : d.StartOn.Trim(),
+            // Deskbar task 2cac9192: absent or blank reads as an ordinary task, no helper.
+            StartedBy = string.IsNullOrWhiteSpace(d.StartedBy) ? Maybe<string>.None : d.StartedBy,
         };
 
     // A stored repeat as a TaskRepeat, or none (task 0b78269e). It needs a schedule that parses (so a minute-level hand edit

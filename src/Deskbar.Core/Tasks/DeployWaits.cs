@@ -127,7 +127,8 @@ public static class DeployWaits
         IReadOnlySet<string>? limitHeld = null, bool atCap = false)
     {
         var held = limitHeld ?? new HashSet<string>();
-        var waiting = board.Tasks.Where(t => WaitsOnDeploy(t, pullRequests, selfChecked)).ToArray();
+        // A helper (Deskbar task 2cac9192) is never woken to check a deploy: Deskbar does not write into its session.
+        var waiting = board.Tasks.Where(t => !t.IsHelper && WaitsOnDeploy(t, pullRequests, selfChecked)).ToArray();
         var due = waiting
             .Where(_ => !atCap)
             .Where(t => !t.Sessions.Any(s => s.IsLive && (busy.Contains(s.Id) || held.Contains(s.Id))))
