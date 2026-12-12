@@ -76,6 +76,22 @@ public sealed class CommentInboxTests : IDisposable
         Assert.Equal($"first\n\n{WakeEcho.Request}\n\nsecond", File.ReadAllText(paths.InboxPath).Trim());
     }
 
+    // Deskbar-reports #72: the same message delivered again before the session took the first (Reevaluate pressed three
+    // times) waits there once, not three times in one wake; a different message, even one that is part of it, still joins.
+    [Fact]
+    public void The_same_message_waits_once()
+    {
+        var inbox = Inbox();
+        var paths = inbox.Register("s1").Value;
+
+        inbox.Deliver("s1", "Deskbar: reevaluate task 4f783e3e");
+        inbox.Deliver("s1", "Deskbar: reevaluate task 4f783e3e");
+        inbox.Deliver("s1", "Deskbar: reevaluate task 4f783e3e\n");
+        inbox.Deliver("s1", "Deskbar");
+
+        Assert.Equal($"Deskbar: reevaluate task 4f783e3e\n\n{WakeEcho.Request}\n\nDeskbar", File.ReadAllText(paths.InboxPath).Trim());
+    }
+
     // The registration is the gen file itself, so a Deskbar restarted since (every merge releases one) still knows a
     // waiter is there, and when it lapses.
     [Fact]

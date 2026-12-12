@@ -84,6 +84,9 @@ public sealed partial class RemoteControl
             .Bind(request => ClaudeHookEvent.Parse(request.Json!, request.Entrypoint, request.Attended, request.Job).Map(hook => (request, hook)))
             // Before the keep-warm split: a new process orphans the old waiter whatever started it (OrphanedWaiterRetired).
             .Tap(found => OrphanedWaiterRetired(found.hook))
+            // Before the keep-warm split too: a round's Stop names the session's scheduled prompts like any other
+            // (ScheduledHeard), and a cron of a session idle under keep-warm must still not pass for the user.
+            .Tap(found => ScheduledHeard(found.hook))
             // A KEEP-WARM ROUND'S HOOK (task c7626c04, KeptWarm below) is answered here, before every rule that follows:
             // none of them may see it, since each would take the round for a turn of work (a reply, a turn begun or
             // ended, a question settled, a nudge, a delivery, a blink).
@@ -373,7 +376,7 @@ public sealed partial class RemoteControl
         // Auto mode refused a call: recorded so its retry asks the user (task 686bc5c6, RemoteControl.Refused.cs).
         "PermissionDenied" => Refused(service, hook, folder),
         "PostToolUse" when hook.ToolName == DialogQuestion.Tool => DialogAnswered(service, hook),
-        "PostToolUse" => ToolRan(service, hook, manager.State.ClaudePlanChoiceInEffect),
+        "PostToolUse" => ToolRanOnce(hook) ? ToolRan(service, hook, manager.State.ClaudePlanChoiceInEffect) : Quiet,
         _ => Quiet,
     };
 
@@ -542,6 +545,31 @@ public sealed partial class RemoteControl
     // `gh pr create` or `gh issue create` opened (PullRequestsOpened), whether the command asked the user (AskEndsTurn),
     // and for a writing-plans load that the session picks the plan's execution method itself (PlanChoice), said together
     // as one additionalContext when more than one applies, and nothing at all when none does.
+    // ONE ANSWER PER TOOL CALL (Deskbar-reports #62). Deskbar registers one PostToolUse entry per command it listens for
+    // (ClaudeHooks.CreatingCommands, each with its own `if` filter), all running the same script. Claude Code runs every
+    // entry whose filter it cannot rule out, and for a command with a heredoc or a $VARIABLE that is every one of them:
+    // measured on 2026-12-12 in this machine's transcripts, a plain `gh pr create ... --body-file "$CLAUDE_JOB_DIR/..."`
+    // ran the script six times for one call (the number of Bash entries then), and other heredoc commands three or four
+    // times, while 522 calls without either ran it once. Each run said "Deskbar now watches ..." again. So the first hook
+    // for a call's tool_use_id is answered and its copies get nothing; what the first did (the pull request put on the
+    // task) is all there is to do. A hook with no tool_use_id is answered as before. The ids of the last ToolCallMemory (ten minutes) are
+    // kept, so the copies (which arrive within a second) are always caught and the list stays small.
+    bool ToolRanOnce(ClaudeHookEvent hook)
+    {
+        if (hook.ToolUseId is not { HasValue: true } id) return true;
+        var now = HookNow;
+        var key = $"{hook.SessionId}\n{id.Value}";
+        var fresh = toolCallsAnswered.Where(seen => now - seen.Value < ToolCallMemory).ToImmutableDictionary();
+        var first = !fresh.ContainsKey(key);
+        toolCallsAnswered = first ? fresh.SetItem(key, now) : fresh;
+        return first;
+    }
+
+    // The tool calls a PostToolUse hook was answered for (ToolRanOnce), by session and tool_use_id, with when.
+    ImmutableDictionary<string, DateTimeOffset> toolCallsAnswered = ImmutableDictionary<string, DateTimeOffset>.Empty;
+
+    static readonly TimeSpan ToolCallMemory = TimeSpan.FromMinutes(10);
+
     ControlReply ToolRan(TaskService service, ClaudeHookEvent hook, bool planChoice) =>
         new[] { PullRequestsOpened(service, hook), AskEndsTurn(service, hook), PlanChoice(hook, planChoice) }
             .Where(text => text.HasValue)
@@ -846,8 +874,35 @@ public sealed partial class RemoteControl
     // Whether a UserPromptSubmit is the user typing to the session: neither Deskbar nor Claude Code delivered it
     // (SessionBriefing.FromTheUser; a hook with no prompt field counts, as it always has), and no subagent fired it
     // (Deskbar-reports #34). Prompted, PromptsSettledBy and QuestionsSettledBy all read a prompt this one way.
-    static bool TheUserTyped(ClaudeHookEvent hook) =>
-        !hook.FromSubagent && hook.Prompt.Map(SessionBriefing.FromTheUser).GetValueOrDefault(true);
+    // A prompt one of the session's own scheduled wake-ups submitted (a cron, ScheduleWakeup, a /loop iteration) is not
+    // the user either (Deskbar-reports #39, #44, #45; ScheduledPrompts has the reasons and the measurement).
+    bool TheUserTyped(ClaudeHookEvent hook) =>
+        !hook.FromSubagent
+        && hook.Prompt.Map(SessionBriefing.FromTheUser).GetValueOrDefault(true)
+        && !Scheduled(hook);
+
+    // Whether this prompt is one the session's last Stop named among its scheduled wake-ups (ScheduledPrompts.Fired).
+    bool Scheduled(ClaudeHookEvent hook) =>
+        hook.Prompt.HasValue
+        && scheduledPrompts.TryGetValue(hook.SessionId, out var scheduled)
+        && ScheduledPrompts.Fired(scheduled, hook.Prompt.Value);
+
+    // EACH SESSION'S SCHEDULED PROMPTS, as its last Stop named them (ClaudeHookEvent.ScheduledPrompts). Every Stop replaces
+    // the list, so a cron the session deleted stops counting at its next turn's end, and a one-shot that fired is still
+    // known while its own turn runs. A subagent's Stop is SubagentStop, never Stop, so it cannot empty the list. A session's
+    // end forgets it. Kept in memory only: a cron that fires after Deskbar restarted and before the session's next Stop
+    // still passes for the user, as every prompt did before. Requests run on the UI thread one at a time, so no lock.
+    ImmutableDictionary<string, IReadOnlyList<string>> scheduledPrompts = ImmutableDictionary<string, IReadOnlyList<string>>.Empty;
+
+    void ScheduledHeard(ClaudeHookEvent hook) =>
+        scheduledPrompts = hook.Event switch
+        {
+            "Stop" when !hook.FromSubagent => hook.ScheduledPrompts.Count > 0
+                ? scheduledPrompts.SetItem(hook.SessionId, hook.ScheduledPrompts)
+                : scheduledPrompts.Remove(hook.SessionId),
+            "SessionEnd" => scheduledPrompts.Remove(hook.SessionId),
+            _ => scheduledPrompts,
+        };
 
     // A KEEP-WARM ROUND (task c7626c04; KeepWarm and KeepWarmDesk in Core have the rules, the design's "Mechanics" the
     // reasons). Deskbar sent the session one tiny turn to keep its prompt cache alive while its task waits, and that turn
@@ -1261,7 +1316,7 @@ public sealed partial class RemoteControl
         // given there are kept. Deskbar's start prompt is not the user's words, nor is anything FromTheUser leaves out, nor a
         // subagent's prompt hook (Deskbar-reports #34).
         if (!hook.FromSubagent && service.Board.TaskOf(sessionId) is not { HasValue: true, Value.Adopted: false })
-            hook.Prompt.Where(p => SessionBriefing.FromTheUser(p) && !ClaudeStart.IsStartPrompt(p)).Tap(p => service.SaidIn(sessionId, p));
+            hook.Prompt.Where(p => SessionBriefing.FromTheUser(p) && !ClaudeStart.IsStartPrompt(p) && !Scheduled(hook)).Tap(p => service.SaidIn(sessionId, p));
         var own = service.Board.TaskOf(sessionId);
         // A session that stood down for a task's holder (Deskbar task dc117467) has no task, and the usual line would ask it
         // to join or create one: likely a duplicate of the very task it left, since the user typically goes on typing about

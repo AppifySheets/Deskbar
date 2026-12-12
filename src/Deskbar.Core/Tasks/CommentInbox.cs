@@ -224,9 +224,24 @@ public sealed partial class CommentInbox(string folder, Func<DateTimeOffset> now
     void ToInbox(string name, string message)
     {
         var path = InboxPath(name);
-        var waiting = File.Exists(path) ? Result.Try(() => File.ReadAllText(path)).GetValueOrDefault("") : "";
+        var waiting = TextOf(path);
+        if (AlreadyWaiting(waiting, message)) return;
         Append(path, WakeEcho.For(message, waiting));
     }
+
+    // ONE COPY OF A MESSAGE PER WAKE (Deskbar-reports #72). Every delivery is appended, so the same message delivered again
+    // before the session took the first (a Reevaluate pressed three times while nothing seemed to happen, a retry of a
+    // delivery that had in fact landed) reached the session as three identical paragraphs in one wake. A message whose
+    // whole text already waits unread is the same request, so it is not added again. Every message Deskbar writes opens
+    // with its own words and the task's id, and the match is on whole lines (the message from the start of a line to the
+    // end of one), so a short message cannot pass for part of a different one. Once the session took the inbox the file
+    // is gone, and the next delivery of the same text is a new wake, as it should be.
+    static bool AlreadyWaiting(string waiting, string message) =>
+        message.Replace("\r\n", "\n").Trim() is { Length: > 0 } text
+        && ("\n" + waiting.Replace("\r\n", "\n") + "\n").Contains("\n" + text + "\n", StringComparison.Ordinal);
+
+    static string TextOf(string path) =>
+        File.Exists(path) ? Result.Try(() => File.ReadAllText(path)).GetValueOrDefault("") : "";
 
     /// <summary>
     /// The message for a session in the middle of a turn (task 7bd78518): into its mid-turn file, which the mail hook hands
@@ -241,7 +256,8 @@ public sealed partial class CommentInbox(string folder, Func<DateTimeOffset> now
             : Result.Try(() =>
             {
                 Directory.CreateDirectory(folder);
-                Append(NowPath(name), message);
+                // The mid-turn file takes one copy of a message too (AlreadyWaiting).
+                if (!AlreadyWaiting(TextOf(NowPath(name)), message)) Append(NowPath(name), message);
             }, e => $"The comment could not be put in the session's inbox: {e.Message}"));
 
     // Each message ends in a newline, so one more makes the blank line between two.
