@@ -49,7 +49,9 @@ public sealed partial class ClaudeSessions
             // Pacing step 4 (ClaudeSessions.Reloads.cs): admitted cold reloads the reckoning has not seen yet.
             ReloadsUnread(),
             // The machine-busy hold (task c454d19a, ClaudeSessions.MachineBusy.cs): 0 while the machine is busy.
-            BusyHold());
+            BusyHold(),
+            // The climb out of a busy spell steps faster while the load stays low (task b4030bec, MachineLoad.Calm).
+            LoadCalm());
 
     /// <summary>
     /// The pace's decision while the window is inside a reserve (UsagePace.Reserve, whatever the alarm's hold or the

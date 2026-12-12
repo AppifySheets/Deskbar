@@ -410,6 +410,54 @@ public class UsagePaceTests
         Assert.Equal("pacing is off, so the cap is the setting", climbed.Why);
     }
 
+    // While the load stays calm (MachineLoad.Calm) the climb out of a busy spell steps every 15 seconds, and drops back to
+    // one a minute the moment it is not (Deskbar task b4030bec: nine minutes from 0 to 10 with the CPU at 26%).
+    [Fact]
+    public void Out_of_a_busy_spell_a_calm_machine_climbs_every_fifteen_seconds()
+    {
+        var off = Five with { On = false };
+        PaceInput At(double seconds, bool calm) => Input(Read(0), settings: off, now: T0.AddMinutes(5).AddSeconds(seconds)) with { Calm = calm };
+        var busy = UsagePace.Next(Maybe<PaceDecision>.None, Input(Read(0), settings: off, busy: "busy"));
+        var first = UsagePace.Next(busy, At(0, calm: true));
+        var second = UsagePace.Next(first, At(15, calm: true));
+        var third = UsagePace.Next(second, At(30, calm: true));
+        var loaded = UsagePace.Next(third, At(45, calm: false));
+        var minute = UsagePace.Next(loaded, At(90, calm: false));
+
+        Assert.Equal((1, PaceMode.Off), Shape(first));
+        Assert.Equal(2, second.Pace);
+        Assert.Equal(3, third.Pace);
+        Assert.EndsWith("rising to it by one every 15 seconds while the load stays low after the machine was busy", third.Why);
+        Assert.Equal(3, loaded.Pace);
+        Assert.EndsWith("rising to it by one a minute after the machine was busy", loaded.Why);
+        Assert.Equal(4, minute.Pace);
+    }
+
+    // With pacing on the climb out of a spell goes through the rise guard, and is just as fast while calm.
+    [Fact]
+    public void With_pacing_on_a_calm_machine_climbs_every_fifteen_seconds_after_a_spell()
+    {
+        var busy = UsagePace.Next(Maybe<PaceDecision>.None, Input(Read(0), busy: "busy"));
+        var first = UsagePace.Next(busy, Input(Read(0), now: T0.AddMinutes(1)) with { Calm = true });
+        var second = UsagePace.Next(first, Input(Read(0), now: T0.AddMinutes(1).AddSeconds(15)) with { Calm = true });
+
+        Assert.Equal(1, first.Pace);
+        Assert.Equal(2, second.Pace);
+        Assert.EndsWith("after the machine was busy", first.Why);
+    }
+
+    // Calm says nothing about the usage: out of the reserve the climb stays one a minute.
+    [Fact]
+    public void Out_of_the_reserve_a_calm_machine_still_climbs_one_a_minute()
+    {
+        var off = Five with { On = false };
+        var reserve = UsagePace.Next(Maybe<PaceDecision>.None, Input(Read(90), settings: off));
+        var first = UsagePace.Next(reserve, Input(Read(10), settings: off, now: T0.AddMinutes(5)) with { Calm = true });
+        var soon = UsagePace.Next(first, Input(Read(10), settings: off, now: T0.AddMinutes(5).AddSeconds(15)) with { Calm = true });
+
+        Assert.Equal(first.Pace, soon.Pace);
+    }
+
     // A stale reading after a busy spell gives 1, not Busy's 0 kept for ever: with every session paused and nothing queued
     // the meter reads nothing, so it would never become fresh (review of the branch).
     [Fact]

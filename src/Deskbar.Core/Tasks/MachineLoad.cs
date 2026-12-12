@@ -171,5 +171,35 @@ public static class MachineLoad
             ? $"machine busy: {state.Why}; Deskbar's own work waits until the CPU is under {settings.CpuRelease}% and memory under {settings.MemoryRelease}%"
             : Inv($"machine busy: over, the CPU averaged {state.Cpu.GetValueOrDefault():0}% and memory {state.Memory.GetValueOrDefault():0}% over the last {Minutes(settings.Minutes)}");
 
+    // CALM ENOUGH TO CLIMB FASTER (Deskbar task b4030bec). Petre, 2026-12-12, with the CPU at 26% and eight sessions told
+    // to carry on still waiting: "when a machine busy signal is sent to claude sessions, it should lift sooner - no machine
+    // load and tasks are stopped". The spell itself ended about a minute after the last paused session stopped (the trace
+    // of 14:12, 14:28 and 14:46 that day); what kept them waiting was the pace's climb back, one slot a minute
+    // (UsagePace.RampAfterBusy), nine minutes from 0 to 10 whatever the load did. The pace now climbs faster
+    // (UsagePace.CalmRiseEvery) while this says the load of the last CalmWindow is under BOTH release thresholds, the
+    // same numbers that end a spell. So the live load gates the climb instead of the clock alone: a carry-on that starts
+    // a build pushes the short average back over the line within seconds, and the climb drops back to one a minute.
+
+    /// <summary>How far back <see cref="Calm"/> looks: short, so it sees the load the carry-ons bring back.</summary>
+    public static readonly TimeSpan CalmWindow = TimeSpan.FromSeconds(20);
+
+    // A reading older than this is no reading of now (the bar stopped sampling, the PC slept): not calm.
+    static readonly TimeSpan CalmFresh = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// Whether the load of the last <see cref="CalmWindow"/> is under both release thresholds while the hold is on and the
+    /// machine is not busy (see the comment above). False without fresh samples covering most of that window, so a gap in
+    /// the readings never speeds anything up.
+    /// </summary>
+    public static bool Calm(MachineLoadState state, BusySettings settings, DateTimeOffset now)
+    {
+        if (!settings.On || state.Busy || state.Samples.IsEmpty || now - state.Samples.Last().At > CalmFresh) return false;
+        var recent = state.Samples.Where(sample => sample.At > now - CalmWindow).ToList();
+        return recent.Count > 0
+            && recent[^1].At - recent[0].At >= CalmWindow * Covered * 0.8
+            && recent.Average(sample => sample.Cpu) < settings.CpuRelease
+            && recent.Average(sample => sample.Memory) < settings.MemoryRelease;
+    }
+
     static string Inv(FormattableString text) => text.ToString(CultureInfo.InvariantCulture);
 }

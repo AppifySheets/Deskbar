@@ -157,4 +157,46 @@ public sealed class MachineLoadTests
 
         Assert.True(state.Measured);
     }
+
+    // --- calm, for the climb out of a spell (Deskbar task b4030bec) ---------------------------------------------------
+
+    // The spell is over and the last 20 seconds sit under both release thresholds: calm, so the pace may climb faster.
+    [Fact]
+    public void Low_load_over_the_last_seconds_after_a_spell_is_calm()
+    {
+        var after = Feed(Feed(MachineLoadState.Empty, 120, cpu: 90), 120, cpu: 30, start: 120);
+
+        Assert.False(after.Busy);
+        Assert.True(MachineLoad.Calm(after, Settings, T0.AddSeconds(239)));
+    }
+
+    // The two-minute average is under the release line, but a carry-on's build is loading the machine again right now:
+    // not calm, so the climb is back to one a minute.
+    [Fact]
+    public void A_load_coming_back_in_the_last_seconds_is_not_calm()
+    {
+        var state = Feed(Feed(Feed(MachineLoadState.Empty, 120, cpu: 90), 100, cpu: 50, start: 120), 20, cpu: 70, start: 220);
+
+        Assert.False(state.Busy);
+        Assert.False(MachineLoad.Calm(state, Settings, T0.AddSeconds(239)));
+    }
+
+    // Memory over its release line is not calm, whatever the CPU says.
+    [Fact]
+    public void Memory_over_its_release_line_is_not_calm() =>
+        Assert.False(MachineLoad.Calm(Feed(MachineLoadState.Empty, 120, cpu: 10, memory: 87), Settings, T0.AddSeconds(119)));
+
+    // Busy, turned off, readings gone quiet, or too few of them: never calm, so nothing is sped up on a guess.
+    [Fact]
+    public void Busy_off_stale_or_unmeasured_is_never_calm()
+    {
+        var calm = Feed(MachineLoadState.Empty, 120, cpu: 10);
+
+        Assert.True(MachineLoad.Calm(calm, Settings, T0.AddSeconds(119)));
+        Assert.False(MachineLoad.Calm(Feed(MachineLoadState.Empty, 120, cpu: 95), Settings, T0.AddSeconds(119)));
+        Assert.False(MachineLoad.Calm(calm, Settings with { On = false }, T0.AddSeconds(119)));
+        Assert.False(MachineLoad.Calm(calm, Settings, T0.AddSeconds(130)));
+        Assert.False(MachineLoad.Calm(Feed(MachineLoadState.Empty, 5, cpu: 10), Settings, T0.AddSeconds(4)));
+        Assert.False(MachineLoad.Calm(MachineLoadState.Empty, Settings, T0));
+    }
 }

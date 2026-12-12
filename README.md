@@ -1159,7 +1159,8 @@ starts, resumes and messages wait. The usage line then reads `· machine busy`, 
 machine busy". Working background sessions get one message per busy spell: finish the step you are on, start no new
 build, test run or subagent, end your turn and wait. Their tasks read "Waiting for the machine to calm down", and
 keep-warm keeps their caches warm meanwhile. Once the CPU falls under 60% and memory under 85%, they are told to carry
-on, one a minute, so they do not all load the machine again at once. Sessions you are typing in, and ones you woke
+on one at a time, so they do not all load the machine again at once: one every 15 seconds while the last few seconds'
+load stays under those same lines, one a minute once it does not. Sessions you are typing in, and ones you woke
 during the spell, are left alone. Set the thresholds and the window beside the box, or with `machine-busy-cpu`,
 `machine-busy-memory` and `machine-busy-minutes`; `deskbar.cmd machine-busy status` shows the averages now, how
 far the CPU fell after the last pause, and which tasks the hold is keeping back and how. `task overview` opens with
