@@ -118,7 +118,10 @@
                 </StackPanel>
             </Border>
 
-        <StackPanel>
+        <!-- The rows area: a StackPanel's layout, except that the rows below get only the height the rest leaves, so on
+             a docked bar taller rows scroll instead of being clipped with no sign (BarRowsPanel.cs, Deskbar task
+             6f2f02d7). -->
+        <app:RowsAreaPanel>
             <!-- The bar's two commands. Petre: "move those buttons down next to the pin icon;
                  remove the pin icon and have those buttons at the right."
                  So they live in the PINNED ROW's caption cell now, and the pin glyph that used to
@@ -180,8 +183,9 @@
             </Grid>
 
             <!-- One horizontal row per group (Pinned first, then every workspace, then
-                 unbound desktops with windows), populated in code-behind (Rebuild). -->
-            <StackPanel x:Name="Rows"/>
+                 unbound desktops with windows), populated in code-behind (Rebuild). A vertical stack whose
+                 rows under the pinned one scroll when they are taller than the bar (BarRowsPanel.cs). -->
+            <app:BarRowsPanel x:Name="Rows"/>
 
             <!-- The current workspace's windows with their titles, below every row (Petre: "same as it
                  is now but at the bottom", "so workspaces don't change sizes every time i click them").
@@ -191,7 +195,7 @@
                  RebuildCore. -->
             <StackPanel x:Name="CurrentList"/>
 
-        </StackPanel>
+        </app:RowsAreaPanel>
         </DockPanel>
         </Grid>
     </Border>

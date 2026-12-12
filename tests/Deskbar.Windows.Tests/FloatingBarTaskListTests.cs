@@ -2149,7 +2149,7 @@ public partial class FloatingBarTaskListTests
     });
 
     // Ruling 23 (Petre: "use entire height when available for tasks"). A bar sized by hand (docked, or across the
-    // seam) shows as many lines as fit in the height its rows leave free, at least three. The pass runs after layout;
+    // seam) shows as many lines as fit in the height its rows leave free, at least one (three until Deskbar task 6f2f02d7). The pass runs after layout;
     // the test runs it the way the dispatcher would, until it settles.
     static void Settle(ListBar t)
     {
@@ -2218,7 +2218,7 @@ public partial class FloatingBarTaskListTests
     });
 
     [Fact]
-    public void Less_free_height_means_fewer_lines_but_never_under_three() => StaThread.Run(() =>
+    public void Less_free_height_means_fewer_lines_but_never_under_one() => StaThread.Run(() =>
     {
         using var t = Build(openWindow: () => { });
         Enumerable.Range(1, 30).ToList().ForEach(i => t.Tasks.AddNote($"Note {i}", t.Gepha));
@@ -2233,10 +2233,12 @@ public partial class FloatingBarTaskListTests
         var withRows = t.Lines.Count;
         Assert.True(withRows < tall, $"{withRows} lines with more rows, {tall} before; rows {((Panel)t.Bar.FindName("Rows")!).Children.Count} workspaces {t.Harness.Manager.State.Workspaces.Count} free {FreeHeight(t)} area {RowsArea(t).ActualHeight}");
 
-        // A bar too short for more than the rows keeps three.
+        // A bar too short for more than the rows keeps one line: the rows win over the list (Deskbar task 6f2f02d7,
+        // "A, with B as the backstop"); past that the rows scroll (BarRowsPanelTests).
         Dock(t, 200);
         Settle(t);
-        Assert.Equal(3, t.Lines.Count);
+        Assert.Equal(1, t.Bar.TaskListSlotCount);
+        Assert.Equal(1, t.Lines.Count);
     });
 
     // Review C-1 of 187cf4a: the pass took one line's height from the FIRST line only. With notes (shorter) above Claude

@@ -124,6 +124,10 @@ public partial class FloatingBar : Window
         LostMouseCapture += OnArrangeLostCapture;  // ...and losing the mouse cancels a row drag (FloatingBar.ArrangeDrag.cs)
         // The surface layers follow the rows after every layout pass (FloatingBar.Surface.cs).
         LayoutUpdated += (_, _) => PlaceSurfaces();
+        // ...and a docked bar whose rows are taller than the screen keeps the row in front in view (BarRowsPanel.cs).
+        // The rows panel counts what is out of sight by the bar's own rows, a group's rows one each.
+        Rows.RowsInside = RowElements;
+        LayoutUpdated += (_, _) => KeepCurrentRowInView();
         // ...and a docked bar's frost follows the wallpaper and the bar's place (FloatingBar.Frost.cs).
         WatchFrost();
         MouseEnter += (_, _) => UpdateFade();
@@ -1760,7 +1764,22 @@ public partial class FloatingBar : Window
     // the pointer touched the very icons it exists to hold still.
     // `Switch` is the row's own switch, for the docked edge strip (see EdgeRowAt): null on a row that has
     // no destination (the pinned row, the titled list at the bottom, Unplaced) and on the current row.
-    sealed record RowTag(string Key, Func<Result>? Switch = null);
+    // `Current`: the row of the workspace you are in, which the rows keep in view when they scroll (BarRowsPanel).
+    sealed record RowTag(string Key, Func<Result>? Switch = null, bool Current = false);
+
+    // After every layout pass: while the rows overflow a docked bar and scroll (BarRowsPanel.cs, Deskbar task 6f2f02d7),
+    // a switch to another workspace, or a change in how much they overflow, scrolls the row in front into view. The walk
+    // for that row runs only while they overflow; otherwise the panel is told so, and the next overflow starts fresh.
+    void KeepCurrentRowInView()
+    {
+        if (Rows.Overflow <= 0)
+        {
+            Rows.KeepInView(null, null);
+            return;
+        }
+        var current = RowElements().FirstOrDefault(row => row.Tag is RowTag { Current: true });
+        Rows.KeepInView(current, (current?.Tag as RowTag)?.Key);
+    }
 
     void EnterRow(string groupKey, Guid? rowKey, IReadOnlyList<WindowRow> displayed)
     {
@@ -4868,7 +4887,7 @@ public partial class FloatingBar : Window
         // The switch rides on the tag for the docked edge strip (see EdgeRowAt), and not for the CURRENT row:
         // switching to where you are goes nowhere, so its strip shows no hand and takes no click, the same rule
         // that keeps the row's own hover dark (see SyncHover).
-        container.Tag = new RowTag(groupKey, switchTo is not null && setHover is not null && !isCurrent ? switchTo : null);
+        container.Tag = new RowTag(groupKey, switchTo is not null && setHover is not null && !isCurrent ? switchTo : null, isCurrent);
 
         // The row's name for anything that cannot read pixels. It was always worth setting and is
         // now load-bearing: the pinned row has NO text of its own any more, so without this it is a
