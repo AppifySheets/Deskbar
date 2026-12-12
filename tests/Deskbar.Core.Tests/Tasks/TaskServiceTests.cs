@@ -616,6 +616,50 @@ public sealed class TaskServiceTests
         Assert.Equal("![image](task-images/t/1.png)", NewService().ExpandImages("![image](task-images/t/1.png)"));
     }
 
+    // `task brief` (spec docs/superpowers/specs/2026-12-10-task-issue-design.md): each brief replaces the last, an empty or
+    // over-long one is refused and changes nothing.
+    [Fact]
+    public void A_brief_replaces_the_last_one()
+    {
+        var s = NewService();
+        var note = s.AddNote("Brief me", ws).Value;
+
+        Assert.True(s.SetBrief(note.Id, "a").IsSuccess);
+        clock = clock.AddMinutes(5);
+        Assert.True(s.SetBrief(note.Id, " b ").IsSuccess);
+
+        var brief = s.Board.Tasks.Single(t => t.Id == note.Id).Brief.Value;
+        Assert.Equal("b", brief.Text);
+        Assert.Equal(clock, brief.At);
+    }
+
+    [Fact]
+    public void A_brief_over_4000_characters_is_refused()
+    {
+        var s = NewService();
+        var note = s.AddNote("Brief me", ws).Value;
+        Assert.True(s.SetBrief(note.Id, "kept").IsSuccess);
+
+        var refused = s.SetBrief(note.Id, new string('x', 4001));
+
+        Assert.True(refused.IsFailure);
+        Assert.Contains("4,000", refused.Error);
+        Assert.Contains("4,001", refused.Error);
+        // The refusal changed nothing; exactly 4,000 is the limit and is accepted.
+        Assert.Equal("kept", s.Board.Tasks.Single(t => t.Id == note.Id).Brief.Value.Text);
+        Assert.True(s.SetBrief(note.Id, new string('x', 4000)).IsSuccess);
+    }
+
+    [Fact]
+    public void An_empty_brief_is_refused()
+    {
+        var s = NewService();
+        var note = s.AddNote("Brief me", ws).Value;
+
+        Assert.True(s.SetBrief(note.Id, "  \n ").IsFailure);
+        Assert.False(s.Board.Tasks.Single(t => t.Id == note.Id).Brief.HasValue);
+    }
+
     // Task 98f5441f: a description, comment, comment edit or question written with the absolute picture path a session
     // was handed is stored relative, so the panel shows it as a thumbnail (TaskService.CompactImages).
     [Fact]

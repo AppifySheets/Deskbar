@@ -1611,6 +1611,23 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             : Replaced(task with { Description = text, UpdatedAt = now, Adopted = false }));
 
     /// <summary>
+    /// The session's "Context and decisions" text for the task (`task brief`, spec
+    /// `docs/superpowers/specs/2026-12-10-task-issue-design.md`): it replaces the last one whole. The text is trimmed;
+    /// empty is refused, and so is more than <see cref="TaskBrief.MaxLength"/> characters (the message names the limit and
+    /// the length). The same text again returns this same board. Only Brief changes, so the line keeps its place.
+    /// </summary>
+    public Result<TaskBoard> SetBrief(Guid id, string text, DateTimeOffset now) =>
+        Lookup(id).Bind(task => (text ?? "").Trim() is var brief
+            ? brief.Length == 0
+                ? Result.Failure<TaskBoard>("A brief cannot be empty")
+                : brief.Length > TaskBrief.MaxLength
+                    ? Result.Failure<TaskBoard>($"A brief is at most {TaskBrief.MaxLength:N0} characters; this one is {brief.Length:N0}")
+                    : task.Brief is { HasValue: true, Value.Text: var current } && current == brief
+                        ? Result.Success(this)
+                        : Result.Success(Replaced(task with { Brief = new TaskBrief(brief, now) }))
+            : Result.Failure<TaskBoard>("A brief cannot be empty"));
+
+    /// <summary>
     /// A comment by full id or by a unique prefix of at least four characters, as <see cref="Find"/> does for tasks:
     /// `task comment-edit` names a comment this way.
     /// </summary>

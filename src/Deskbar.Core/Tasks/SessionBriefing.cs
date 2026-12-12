@@ -849,7 +849,16 @@ public static class SessionBriefing
     //
     // SAY EACH THING ONCE, the line's last sentence (SayOnce, why below).
     static string LinkLine(TaskItem task) =>
-        $"Put your task's link near the top of everything you make for it that the user opens outside Deskbar (pull requests, issues, mockups and other published pages, documents), so a click takes them back to the task in Deskbar: {TaskLink.Markdown(task.Id)} (in a page, an <a> to it). Never mention your task by its id or link it in your replies, asks or comments: they show in its own chat, where the user already is. {SayOnce}";
+        $"Put your task's link near the top of everything you make for it that the user opens outside Deskbar (pull requests, issues, mockups and other published pages, documents), so a click takes them back to the task in Deskbar: {TaskLink.Markdown(task.Id)} (in a page, an <a> to it). Never mention your task by its id or link it in your replies, asks or comments: they show in its own chat, where the user already is. {SayOnce} {BriefSentence(task)}";
+
+    // THE TASK'S BRIEF (spec docs/superpowers/specs/2026-12-10-task-issue-design.md): the session is asked to keep its
+    // task's "Context and decisions" current with `task brief`, which Deskbar renders into the task's own GitHub issue
+    // (the open Briefing issue, when the task has one, is named by its URL so the session knows where colleagues read it).
+    static string BriefSentence(TaskItem task) =>
+        "After a decision or a finding another session would need to pick this work up, rewrite your task's context with "
+        + $"`{Shim} task brief - --session <id>` (a short current summary, not a log). Deskbar puts it into your task's GitHub issue"
+        + task.Issues.Where(i => !i.Closed && i.Side == IssueSide.Briefing).Select(i => $", {i.Link.Url}").FirstOrDefault("")
+        + " for colleagues and other sessions to read.";
 
     // SAY EACH THING ONCE (task 1b07a547, Petre: "make sure comments on this task aren't duplicated", about the page of
     // task 8d3cb8a2). The page draws every text message of the session's transcript as a bubble of its own, beside the

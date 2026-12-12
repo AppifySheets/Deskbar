@@ -1390,6 +1390,10 @@ public sealed partial class RemoteControl
             ["new", var title] => Changed(TaskText.ForSession(title)
                 .Bind(text => service.Create(text.Title, Here(), service.NewSession(session, folder ?? ""), text.Description))),
             ["status-line", var text] => Changed(Own().Bind(t => service.SetStatusLine(t.Id, text).Map(() => t))),
+            // `task brief <text>|-` (spec docs/superpowers/specs/2026-12-10-task-issue-design.md): the session rewrites its
+            // task's "Context and decisions", a short current summary that replaces the last one. Own task only. Free text,
+            // so it goes on stdin (ControlArguments.TextVerbs). Empty and over-long text are refused by the board.
+            ["brief", var text] => Changed(Own().Bind(t => service.SetBrief(t.Id, text).Map(() => t))),
             // The text may end in a `--options` line and the options, one per line (AnswerOptions): split here, checked before
             // the task is looked up, so a bad list refuses the whole ask and stores nothing.
             // The reply is the task as every form answers, plus `endTurn` always and a `hint` field when the ask gave no

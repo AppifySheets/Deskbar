@@ -69,6 +69,25 @@ public sealed class SessionBriefingTests
         Assert.DoesNotContain(Dashes, text.Contains);
     }
 
+    // `task brief` (task-issue design spec): a session on a task is asked to keep its task's context current, and told
+    // which issue shows it when the task holds a Briefing one.
+    [Fact]
+    public void The_briefing_asks_for_a_brief_and_names_the_issue()
+    {
+        var own = Task("Brief me");
+        var issue = new IssueLink("octo-org", "briefs", 3);
+        var withIssue = own with { Issues = [new TaskIssue(issue, IssueSide.Briefing, null, false, At)] };
+
+        var plain = SessionBriefing.Start(Start("resume"), own, []);
+        var named = SessionBriefing.Start(Start("resume"), withIssue, []);
+
+        Assert.Contains("task brief", plain);
+        Assert.DoesNotContain("briefs/issues/3", plain);
+        Assert.Contains("task brief", named);
+        Assert.Contains(issue.Url, named);
+        Assert.DoesNotContain(Dashes, named.Contains);
+    }
+
     // A task the Claude inbox made carries a colleague's text: while its picked thread is open the briefing calls the
     // description "the request", not the user's. A plain task, or one whose picked thread closed, keeps the usual name.
     [Fact]

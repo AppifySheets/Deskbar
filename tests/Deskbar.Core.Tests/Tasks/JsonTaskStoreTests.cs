@@ -538,6 +538,23 @@ public sealed class JsonTaskStoreTests : IDisposable
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(TasksPath), "\"batch\""));
     }
 
+    // TaskItem.Brief (task-issue design spec): the session's brief and its time survive a restart; a task without one
+    // writes no field.
+    [Fact]
+    public void A_brief_reads_back()
+    {
+        var store = new JsonTaskStore(dir);
+        var board = new TaskBoard(Sample().Tasks.Select((t, i) => i == 1 ? t with { Brief = new TaskBrief("Chose **A**", T0.AddHours(1)) } : t).ToArray());
+
+        Assert.True(store.Save(board).IsSuccess);
+        var loaded = store.Load().Value;
+
+        Assert.Equal("Chose **A**", loaded.Tasks[1].Brief.Value.Text);
+        Assert.Equal(T0.AddHours(1), loaded.Tasks[1].Brief.Value.At);
+        Assert.False(loaded.Tasks[0].Brief.HasValue);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(TasksPath), "\"brief\""));
+    }
+
     // Ruling 19: a session /clear replaced keeps the mark across a restart, so the keeper still leaves it alone after a
     // reboot. A session without it writes no field, and a file written before it existed reads as not replaced.
     [Fact]

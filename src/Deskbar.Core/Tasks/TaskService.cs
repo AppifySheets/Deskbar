@@ -704,6 +704,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // Absolute picture paths a session or the manager wrote are stored relative again (CompactImages, task 98f5441f).
     public Result Describe(Guid id, string markdown) => ApplyIfChanged(Board.Describe(id, CompactImages(markdown), now()));
 
+    // `task brief`: the session's context and decisions for the task's issue; the same text saves and pulses nothing.
+    public Result SetBrief(Guid id, string text) => ApplyIfChanged(Board.SetBrief(id, text, now()));
+
     public Result EditComment(Guid commentId, string markdown) => ApplyIfChanged(Board.EditComment(commentId, CompactImages(markdown), now()));
 
     // Ruling 62: a session settles its own comment (bySession), Petre any (null). The state it has saves and pulses nothing.
