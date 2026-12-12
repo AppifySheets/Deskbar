@@ -317,7 +317,8 @@ public partial class FloatingBar
             Visibility = Visibility.Collapsed,
         };
         AutomationProperties.SetName(inboxUsage, "Claude usage");
-        inboxFooterStack = new StackPanel { Children = { inboxUsage, row } };
+        // The line for the sessions this PC runs for another PC (FloatingBar.Hosted.cs, task ee0bf0c4) heads the footer.
+        inboxFooterStack = new StackPanel { Children = { HostedFooterLine(), inboxUsage, row } };
         inboxFooter = new Border
         {
             Tag = InboxFooterTag,
@@ -361,7 +362,8 @@ public partial class FloatingBar
         var managerShown = OpenManager is not null;
         var usage = UsageLine?.Invoke() ?? CSharpFunctionalExtensions.Maybe<Deskbar.Core.Tasks.UsageLine>.None;
         var slots = SessionSlots?.Invoke() ?? CSharpFunctionalExtensions.Maybe<ClaudeSlots>.None;
-        inboxFooter.Visibility = InboxBarOn && (allShown || managerShown || usage.HasValue || slots.HasValue) ? Visibility.Visible : Visibility.Collapsed;
+        var hosted = PaintHosted();
+        inboxFooter.Visibility = InboxBarOn && (allShown || managerShown || usage.HasValue || slots.HasValue || hosted) ? Visibility.Visible : Visibility.Collapsed;
         inboxFooter.Child = InboxBarOn ? inboxFooterStack : null;
         PaintUsage(usage, slots);
         if (inboxFooterButtons is not null)

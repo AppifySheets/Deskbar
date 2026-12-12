@@ -1495,6 +1495,47 @@ public partial class TasksBoardTests
         Assert.Contains(k.Note, t.Window.InboxShown!.Lines.Select(l => l.Id));
     });
 
+    // Deskbar task ee0bf0c4: the sessions this PC runs for another PC come after the owner's own lines, in the Claude and
+    // All tabs only, read-only. The bar's line opens the panel on them (ShowHosted: the Claude tab); a click unfolds a row
+    // into its page, whose Open Claude attaches here and is offered only while the session runs with a short id.
+    [Fact]
+    public void The_sessions_run_for_another_pc_show_after_the_own_lines_in_the_claude_tab() => StaThread.Run(() =>
+    {
+        using var t = Build(workingOf: _ => 0);
+        InboxTasks(t);
+        var at = new DateTimeOffset(2026, 12, 13, 9, 0, 0, TimeSpan.Zero);
+        var (running, ended) = (Guid.NewGuid(), Guid.NewGuid());
+        var view = new Deskbar.Core.Remote.HostedView("DESKTOP-EUMPUNP",
+        [
+            new(running, "Server first", "Writing PR 3", Deskbar.Core.Remote.HostedState.Running, true, "aaaaaaaa", null, @"D:\w\a", "o/r", 2L << 30, null, at),
+            new(ended, "Old one", "", Deskbar.Core.Remote.HostedState.Ended, false, "bbbbbbbb", null, @"D:\w\b", "o/r", null, null, at),
+        ]);
+        t.Controller.HostedSessions = () => view;
+        var attached = new List<Guid>();
+        t.Window.OpenHostedClaude = (line, _) => attached.Add(line.TaskId);
+        t.Controller.Show();
+        ChooseInbox(t);
+
+        t.Window.ChooseInboxTab(InboxTab.NeedsYou);
+        Assert.Empty(t.Window.HostedRowsShown);
+
+        t.Controller.ShowHosted();
+        Assert.Equal([running, ended], t.Window.HostedRowsShown);
+        // Never keys of the list: the arrow keys and F2 cannot land on another PC's task.
+        Assert.DoesNotContain(running, t.Window.Keys);
+
+        // Unfolded, the running one offers Open Claude, which attaches to it; the ended one does not.
+        Border Row(string title) => Inside(t.Window).OfType<Border>()
+            .First(b => Equals(b.Tag, TasksWindow.HostedRowTag) && AutomationProperties.GetName(b).StartsWith(title));
+        void Unfold(string title) => Row(title).RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = UIElement.MouseLeftButtonUpEvent });
+        Unfold("Server first");
+        Click(ButtonNamed(t.Window, TasksWindow.HostedOpenClaudeName));
+        Assert.Equal([running], attached);
+        Unfold("Server first");
+        Unfold("Old one");
+        Assert.False(HasButtonNamed(t.Window, TasksWindow.HostedOpenClaudeName));
+    });
+
     // Folded, the sheet names the chip under the header ("Only tasks waiting for a merge"), the Filter button counts it,
     // and the chip's × turns it off through the very action the sheet's chip calls.
     [Fact]

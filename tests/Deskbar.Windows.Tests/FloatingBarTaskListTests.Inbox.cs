@@ -381,6 +381,32 @@ public partial class FloatingBarTaskListTests
         Assert.Equal("", t.Bar.InboxUsageWords);
     });
 
+    // The line for the sessions this PC runs for another PC (task ee0bf0c4, FloatingBar.Hosted.cs): at the top of the foot
+    // in the Inbox look while one runs, its words the view's summary; gone once none runs, and in the old look.
+    [Fact]
+    public void The_hosted_line_sums_up_what_this_pc_runs_for_another() => StaThread.Run(() =>
+    {
+        var at = new DateTimeOffset(2026, 12, 13, 9, 0, 0, TimeSpan.Zero);
+        var view = Deskbar.Core.Remote.HostedView.Empty;
+        var opened = 0;
+        using var t = Build(hosted: () => view, openHosted: () => opened++);
+        t.Tasks.AddNote("One", t.Gepha);
+        InboxLook(t);
+        Assert.Equal("", t.Bar.HostedLineWords);
+
+        view = new Deskbar.Core.Remote.HostedView("DESKTOP-EUMPUNP",
+        [
+            new(Guid.NewGuid(), "Server first", "Writing PR 3", Deskbar.Core.Remote.HostedState.Running, true, "aaaaaaaa", null, @"D:\w", "o/r", 2L << 30, null, at),
+            new(Guid.NewGuid(), "Cartu stock", "", Deskbar.Core.Remote.HostedState.Running, false, "bbbbbbbb", null, @"D:\w", "o/r", 1L << 30, null, at),
+        ]);
+        t.Bar.RepaintHosted();
+        Assert.Equal("2 sessions for DESKTOP-EUMPUNP · 1 working · 3.0 GB", t.Bar.HostedLineWords);
+
+        view = view with { Lines = [view.Lines[0] with { State = Deskbar.Core.Remote.HostedState.Ended }] };
+        t.Bar.RepaintHosted();
+        Assert.Equal("", t.Bar.HostedLineWords);
+    });
+
     // Option A of task a80cf9fd's mockup: only the five-hour figure is coloured, bold yellow from 70% and bold red from
     // 85%; below that it keeps the line's faint ink at normal weight, and the reset time never changes colour.
     [Fact]
