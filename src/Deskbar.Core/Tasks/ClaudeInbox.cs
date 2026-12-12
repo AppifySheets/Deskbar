@@ -123,6 +123,12 @@ public sealed class ClaudeInbox : IDisposable
     Maybe<string> me = Maybe<string>.None;
     // Per source, the thread keys of its last good answer: what "arrived" is measured against (the wake rule above).
     readonly Dictionary<string, HashSet<string>> seen = [];
+    // Threads Start claimed (ClaimForStart won) that the assigned source has not listed since (final review of PR 2, M7).
+    // Adding the key to `seen` alone was not enough: a tick whose assigned answer was asked before the claim, or a list
+    // that lags behind the claim's self-assignment, overwrote `seen` without it, and the next answer that did list the
+    // thread counted as an arrival and woke the task Start had just started. So every tick counts these as seen, and a
+    // key is dropped once the assigned source lists the thread: from then on `seen` holds it in the ordinary way.
+    readonly HashSet<string> claimedForStart = [];
     // Threads whose person gate FAILED as a call (assignedBy answered with a failed Result, as opposed to Some or None) on
     // the latest gate run: a wake must not be lost to a transient failure, so Waking takes such a key back out of `seen`.
     readonly HashSet<string> gateFailed = [];
@@ -259,8 +265,15 @@ public sealed class ClaudeInbox : IDisposable
         // was off wakes nothing; the comment watch still delivers comments written meanwhile, as it counts from Since.
         var before = seen.Values.SelectMany(keys => keys)
             .Concat(good.Where(a => !seen.ContainsKey(a.Source.Key)).SelectMany(a => a.Threads.Select(t => t.Link.Key)))
+            // A thread Start claimed is no arrival until the assigned source has listed it once (claimedForStart).
+            .Concat(claimedForStart)
             .ToHashSet();
         good.ToList().ForEach(a => seen[a.Source.Key] = a.Threads.Select(t => t.Link.Key).ToHashSet());
+        // Listed by the assigned source now, so `seen` keeps it from here on and the claim's own mark can go.
+        good.Where(a => a.Source.Key == AssignedSource)
+            .SelectMany(a => a.Threads.Select(t => t.Link.Key))
+            .ToList()
+            .ForEach(key => claimedForStart.Remove(key));
         var alone = leftAlone();
         var steps = good.SelectMany(a => a.Threads).DistinctBy(t => t.Link.Key)
             .Select(t => (Thread: t, Step: InboxRules.Decide(t, tasks.Board, alone)))
@@ -400,7 +413,10 @@ public sealed class ClaudeInbox : IDisposable
                 // clears the Unclaimed mark), and a StartsNew nudge could start a second session beside the start still
                 // queued. The thread is counted as already seen by the assigned source instead. A source with no memory
                 // yet needs nothing: its first answer primes and wakes nothing anyway.
+                // Final review of PR 2, M7: `seen` alone is overwritten by a tick in flight or a lagging list, so the key
+                // is also kept in claimedForStart until the assigned source lists the thread.
                 if (seen.TryGetValue(AssignedSource, out var keys)) keys.Add(link.Key);
+                claimedForStart.Add(link.Key);
                 trace?.Invoke($"claude inbox: Start claimed {link.Key} for task {taskId:N}");
             });
 
@@ -530,11 +546,24 @@ public sealed class ClaudeInbox : IDisposable
     // This PC's claim is the earliest: the task is made, and its session started when there is a clone to start it in. A
     // TakeAgain's task is related to the closed one and its thread's comment watch starts from the close (TakeThread's
     // `since`), so the question that brought it back reaches the new session.
+    //
+    // THE HOLDER IS LOOKED UP AGAIN FIRST (final review of PR 2, M6). The tick decided Take from the board as it was when
+    // its answers came back; the claim's calls took seconds since, and a click on the Start a Deskbar task button may have
+    // made a task for this very thread meanwhile (TaskFromThread checks the board before its take, but the inbox had not
+    // made its task yet). Both run on the UI thread, so nothing can slip in between this check and TakeThread. When the
+    // board no longer answers Take or TakeAgain, the claim stays won and nothing is made: the click's task holds the
+    // thread, and Start pressed on it finds this PC's claim the earliest and wins at once (StandingOf).
     void Won(InboxThread thread, IssueFacts facts, Maybe<InboxStep.TakeAgain> again, string who)
     {
         var key = thread.Link.Key;
         var wasIntake = thread.Intake || selfAssigned.Contains(key);
         Settled(key);
+        if (InboxRules.Decide(thread, tasks.Board, leftAlone()) is not (InboxStep.Take or InboxStep.TakeAgain))
+        {
+            assigners.Remove(key);
+            trace?.Invoke($"claude inbox: claimed {key}, but a task on this board took it meanwhile; no second task is made");
+            return;
+        }
         var asked = Asked(thread, facts, who, wasIntake);
         // An assigned thread names the person who assigned it, from the event. An intake issue was never assigned by a
         // person (this login assigned itself), so its requester, the issue's author, is the asker.

@@ -214,12 +214,11 @@ public sealed class TaskFromThreadTests
         Assert.False(click.Tasks.Board.Tasks.Single(t => t.Id == made.Value).Unclaimed);
     }
 
-    [Theory]
-    [InlineData(IssueSide.Author)]
-    [InlineData(IssueSide.Asked)]
-    public async Task An_author_or_asked_holder_does_not_count(IssueSide side)
+    // An Asked holder put a question on the thread; it is not the work the thread asks for, so a click makes that work's task.
+    [Fact]
+    public async Task An_asked_holder_does_not_count()
     {
-        var click = new Click(Holding(Thread, side, Guid.NewGuid()));
+        var click = new Click(Holding(Thread, IssueSide.Asked, Guid.NewGuid()));
 
         var made = await click.From.Open(Thread);
 
@@ -266,5 +265,106 @@ public sealed class TaskFromThreadTests
 
         Assert.Equal(taken.Id, (await open).Value);
         Assert.Single(click.Tasks.Board.Tasks);
+    }
+
+    // Final review of PR 2, I2: the owner clicking the button atop their own pull request (held as Author by the task that
+    // made it) opens that task: nothing is read, nothing is taken, no second task asks the first.
+    [Fact]
+    public async Task A_pull_request_held_as_author_opens_that_task_without_a_read_or_a_take()
+    {
+        var id = Guid.NewGuid();
+        var click = new Click(Holding(Pull, IssueSide.Author, id));
+
+        var opened = await click.From.Open(Pull);
+
+        Assert.Equal(id, opened.Value);
+        Assert.Equal(0, click.Reads);
+        var task = Assert.Single(click.Tasks.Board.Tasks);
+        Assert.Equal(IssueSide.Author, Assert.Single(task.Issues).Side);
+    }
+
+    // Final review of PR 2, M4: a closed thread is nobody's to take, so its click-made task is never Unclaimed, whatever
+    // its labels and assignees say.
+    [Fact]
+    public async Task A_closed_claude_issue_is_not_unclaimed()
+    {
+        var click = new Click { Answer = Result.Success(Facts(labels: ["claude"]) with { Open = false }) };
+
+        var made = await click.From.Open(Thread);
+
+        Assert.False(click.Tasks.Board.Tasks.Single(t => t.Id == made.Value).Unclaimed);
+        Assert.False((Facts(labels: ["claude"]) with { Open = false }).FreeForClaude(Thread, Maybe.From(Me)));
+        Assert.True(Facts(labels: ["claude"]).FreeForClaude(Thread, Maybe.From(Me)));
+    }
+
+    // Final review of PR 2, I1: a click on someone's pull request asks its owner, so its thread is marked as a click's and
+    // writes the asker marker; the same pull request taken by the inbox is answered for its owner, with the author marker.
+    [Fact]
+    public async Task A_clicked_pull_request_asks_and_an_inbox_taken_one_answers()
+    {
+        var click = new Click();
+
+        var made = await click.From.Open(Pull);
+
+        var clicked = Assert.Single(click.Tasks.Board.Tasks.Single(t => t.Id == made.Value).Issues);
+        Assert.True(clicked.Clicked);
+        Assert.Equal(TaskIssues.AskerMarker, TaskIssues.OwnMarker(clicked));
+
+        var inbox = new Click();
+        var taken = inbox.Tasks.TakeThread(new InboxThread(Pull, "Why this way?", "", "dana", "MEMBER", Now, false), "dana",
+            new InboxPlace(Maybe<Guid>.None, Maybe<string>.None), Maybe<Guid>.None).Value;
+        var answered = Assert.Single(taken.Issues);
+        Assert.False(answered.Clicked);
+        Assert.Equal(TaskIssues.AuthorMarker, TaskIssues.OwnMarker(answered));
+    }
+
+    // A clicked issue keeps the executor marker: the clicker works on what the issue asks, as a pick-up does.
+    [Fact]
+    public async Task A_clicked_issue_keeps_the_executor_marker()
+    {
+        var click = new Click();
+
+        var made = await click.From.Open(Thread);
+
+        var issue = Assert.Single(click.Tasks.Board.Tasks.Single(t => t.Id == made.Value).Issues);
+        Assert.True(issue.Clicked);
+        Assert.Equal(TaskIssues.ExecutorMarker, TaskIssues.OwnMarker(issue));
+    }
+
+    // Final review of PR 2, M12: the person's Start anyway on an Unclaimed task writes the line, then clears the mark, so the
+    // start that follows makes no claim. A task that is not Unclaimed is refused and nothing is written.
+    [Fact]
+    public async Task Starting_without_a_claim_writes_the_line_and_clears_the_mark()
+    {
+        var click = new Click { Answer = Result.Success(Facts(labels: ["claude"])) };
+        var made = await click.From.Open(Thread);
+        Assert.True(click.Tasks.Board.Tasks.Single().Unclaimed);
+
+        Assert.True(click.Tasks.StartedWithoutClaim(made.Value).IsSuccess);
+
+        var task = click.Tasks.Board.Tasks.Single();
+        Assert.False(task.Unclaimed);
+        Assert.Equal(TaskService.StartedWithoutClaimLine, task.Comments[^1].Markdown);
+        Assert.Equal("Started without a claim: another Claude may be working on this thread.", TaskService.StartedWithoutClaimLine);
+
+        var comments = task.Comments.Count;
+        Assert.True(click.Tasks.StartedWithoutClaim(made.Value).IsFailure);
+        Assert.Equal(comments, click.Tasks.Board.Tasks.Single().Comments.Count);
+        Assert.True(click.Tasks.StartedWithoutClaim(Guid.NewGuid()).IsFailure);
+    }
+
+    // Final review of PR 2, M1: the clicker sees another PC's claim on the thread as a line before pressing Start; the
+    // comment watch (TaskService.IssueLooked) hands the task's Unclaimed mark to the look.
+    [Fact]
+    public async Task An_unclaimed_task_shows_another_pcs_claim_as_a_line()
+    {
+        var click = new Click { Answer = Result.Success(Facts(labels: ["claude"])) };
+        var made = await click.From.Open(Thread);
+        var claim = new IssueComment(5, "bob", InboxRules.ClaimBody(Guid.NewGuid(), "bob", "PC1"),
+            "https://github.com/octo-org/briefs/issues/3#issuecomment-5", Now.AddMinutes(1), "MEMBER");
+
+        click.Tasks.IssueLooked(made.Value, Thread, new IssueFacts(false, "", [claim]), Me);
+
+        Assert.Contains(click.Tasks.Board.Tasks.Single().Comments, c => c.Markdown.StartsWith("Taken on GitHub: Taken by bob's Claude on PC1.", StringComparison.Ordinal));
     }
 }

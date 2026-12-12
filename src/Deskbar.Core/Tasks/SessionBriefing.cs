@@ -838,8 +838,9 @@ public static class SessionBriefing
     // 0): nearly every task has one, and a thread nobody wrote on would lengthen every prompt line for nothing.
     static string IssuesHint(TaskItem task) =>
         task.Issues.Where(i => !i.Closed && (i.Side != IssueSide.Author || i.LastComment is > 0))
-            // The kind matters for a picked-up pull request (Claude inbox): it writes the author marker, not the executor's.
-            .Select(i => $"{i.Link.Label} (start your comments with `{TaskIssues.OwnMarker(i.Side, i.Link.Kind)}`)")
+            // The kind matters for a picked-up pull request (Claude inbox): it writes the author marker, not the executor's;
+            // one a click on the Start a Deskbar task button put there (TaskIssue.Clicked) asks its owner, with the asker's.
+            .Select(i => $"{i.Link.Label} (start your comments with `{TaskIssues.OwnMarker(i)}`)")
             .ToArray() is { Length: > 0 } open
             ? $" Deskbar watches {string.Join(", ", open)} and wakes you with the other side's new comments: do not poll it yourself, and end your turn while you wait on them.{ColleagueHint(task)}"
             : "";
@@ -856,7 +857,7 @@ public static class SessionBriefing
         string.Concat(task.Issues.Where(i => !i.Closed && i.Side == IssueSide.Picked)
             .Select(i => $" {i.Link.Label} is a colleague's request, not your user's: answer it on the thread from the code and history, and ask your user with task ask before changing code, pushing, closing or merging."
                 + (TaskIssueBody.TaskIdOf(task.Description).HasValue
-                    ? $" {i.Link.Label} is the briefing of a colleague's Deskbar task: put questions about it there as comments, and start them with `{TaskIssues.OwnMarker(i.Side, i.Link.Kind)}`, which wakes the owner's session."
+                    ? $" {i.Link.Label} is the briefing of a colleague's Deskbar task: put questions about it there as comments, and start them with `{TaskIssues.OwnMarker(i)}`, which wakes the owner's session."
                     : "")));
 
     static string Same(string markdown) => markdown;

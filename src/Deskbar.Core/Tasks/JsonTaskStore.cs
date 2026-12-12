@@ -346,7 +346,10 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
 
     // TaskItem.Issues as stored (see the field above).
     // Since: when a picked-up issue was picked up (TaskIssue.Since), until its first look counts what came after it.
-    sealed record IssueDto(string Url, string Side, long? LastComment, bool? Closed, DateTimeOffset? Since = null);
+    // Clicked: TaskIssue.Clicked (final review of PR 2, I1), a click on the Start a Deskbar task button put the thread on
+    // the task. Written only when true and read tolerantly like `closed` (anything but true reads as false). Still
+    // version 2: an older build drops it on its next save, which makes a clicked pull request answer as its author again.
+    sealed record IssueDto(string Url, string Side, long? LastComment, bool? Closed, DateTimeOffset? Since = null, bool? Clicked = null);
 
     // TaskItem.DeployRecipe as stored (see the field above). Every part is nullable: the reader fills what it finds and
     // RecipeOf decides whether that is a recipe.
@@ -546,7 +549,7 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             t.AnsweredInReply.HasValue ? t.AnsweredInReply.Value.ToUniversalTime() : null,
             t.FirstWords.Length > 0 ? t.FirstWords : null,
             t.Issues.Count > 0
-                ? t.Issues.Select(i => new IssueDto(i.Link.Url, i.Side switch { IssueSide.Picked => "picked", IssueSide.Author => "author", IssueSide.Asked => "asked", IssueSide.Briefing => "briefing", _ => "filed" }, i.LastComment, i.Closed ? true : null, i.Since)).ToArray()
+                ? t.Issues.Select(i => new IssueDto(i.Link.Url, i.Side switch { IssueSide.Picked => "picked", IssueSide.Author => "author", IssueSide.Asked => "asked", IssueSide.Briefing => "briefing", _ => "filed" }, i.LastComment, i.Closed ? true : null, i.Since, i.Clicked ? true : null)).ToArray()
                 : null,
             t.WaitsForSubtasks ? true : null,
             t.HandedOver.Count > 0
@@ -686,7 +689,7 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             Issues = (d.Issues ?? [])
                 .SelectMany(i => TaskIssues.Thread(i.Url).Take(1).Select(link => new TaskIssue(link,
                     i.Side switch { "picked" => IssueSide.Picked, "author" => IssueSide.Author, "asked" => IssueSide.Asked, "briefing" => IssueSide.Briefing, _ => IssueSide.Filed },
-                    i.LastComment, i.Closed == true, i.Since)))
+                    i.LastComment, i.Closed == true, i.Since, i.Clicked == true)))
                 .DistinctBy(i => i.Link.Key)
                 .ToArray(),
             // Deskbar task a23a93e4: absent, or anything but true, reads as not waiting.
@@ -870,7 +873,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
                     Part(entry, "side") is { ValueKind: JsonValueKind.String } side ? side.GetString()!.ToLowerInvariant() : "filed",
                     Part(entry, "lastComment") is { ValueKind: JsonValueKind.Number } last && last.TryGetInt64(out var n) ? n : null,
                     Part(entry, "closed") is { ValueKind: JsonValueKind.True } ? true : null,
-                    Part(entry, "since") is { ValueKind: JsonValueKind.String } since && since.TryGetDateTimeOffset(out var at) ? at : null)
+                    Part(entry, "since") is { ValueKind: JsonValueKind.String } since && since.TryGetDateTimeOffset(out var at) ? at : null,
+                    Part(entry, "clicked") is { ValueKind: JsonValueKind.True } ? true : null)
                 : null;
 
         static JsonElement? Part(JsonElement entry, string name) =>
@@ -889,6 +893,7 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
                 if (i.LastComment is { } last) writer.WriteNumber("lastComment", last);
                 if (i.Closed == true) writer.WriteBoolean("closed", true);
                 if (i.Since is { } since) writer.WriteString("since", since);
+                if (i.Clicked == true) writer.WriteBoolean("clicked", true);
                 writer.WriteEndObject();
             });
             writer.WriteEndArray();

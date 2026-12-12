@@ -1173,6 +1173,12 @@ public sealed partial class RemoteControl
     /// <summary>Why `task open` refuses in a copy of Deskbar with no task windows (no openTaskWindow handed in).</summary>
     public const string TaskWindowUnavailable = "Task windows are not available in this copy of Deskbar";
 
+    /// <summary>
+    /// Why `task new-from` refuses in a copy of Deskbar whose button task maker is not built yet (App.OpenThreadTask).
+    /// A link client that reads it waits and asks again (TaskLinkCommandLine.Settled), as for <see cref="TaskWindowUnavailable"/>.
+    /// </summary>
+    public const string StillStartingUp = "Deskbar is still starting up";
+
     /// <summary>Why Claude is not started on a closed task, said by `task start` and by the menu (ClaudeTaskActions).</summary>
     public const string ClosedTaskRefusal = "The task is closed. Reopen it to start Claude on it.";
 

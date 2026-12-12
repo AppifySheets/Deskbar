@@ -147,29 +147,39 @@ public static class TaskIssues
     /// like Filed. Ruling R1 (spec docs/superpowers/specs/2026-12-10-task-issue-design.md): a session that asked on an
     /// ISSUE (Asked) is a worker on another task's briefing, so it writes the executor marker like a picked-up issue and
     /// the briefing's business-marked comments are the other side; Asked on a pull request keeps the asker marker.
+    /// <paramref name="clicked"/> (<see cref="TaskIssue.Clicked"/>): a pull request a click on the Start a Deskbar task
+    /// button put on the task writes the ASKER marker, since the clicker asks the pull request's owner (whose own task
+    /// holds it as Author and writes the author marker); a clicked issue keeps the executor marker.
     /// </summary>
-    public static string OwnMarker(IssueSide side, IssueKind kind = IssueKind.Issue) =>
+    // Final review of PR 2, I1: with the author marker on both ends, each side read the other's questions and answers as
+    // its own, and neither ever woke. The asker marker on the clicker's end is what lets FromOtherSide tell them apart.
+    public static string OwnMarker(IssueSide side, IssueKind kind = IssueKind.Issue, bool clicked = false) =>
         side switch
         {
             IssueSide.Filed or IssueSide.Briefing => BusinessMarker,
-            IssueSide.Picked => kind == IssueKind.PullRequest ? AuthorMarker : ExecutorMarker,
+            IssueSide.Picked => kind == IssueKind.PullRequest ? clicked ? AskerMarker : AuthorMarker : ExecutorMarker,
             IssueSide.Author => AuthorMarker,
             IssueSide.Asked => kind == IssueKind.Issue ? ExecutorMarker : AskerMarker,
             _ => throw new ArgumentOutOfRangeException(nameof(side), side, "a side every thread is on"),
         };
+
+    /// <summary>The marker the task's own side writes on this thread: its side, its kind and whether a click put it there.</summary>
+    public static string OwnMarker(TaskIssue issue) => OwnMarker(issue.Side, issue.Link.Kind, issue.Clicked);
 
     /// <summary>
     /// Whether a comment is the other side's: it carries a Deskbar marker that is not this side's, or it carries none and
     /// either a login other than this machine's own GitHub login wrote it, or this login wrote it and it is not one of
     /// <paramref name="posted"/>, the comments this task's own sessions posted (never for a task's own pull request). A
     /// claim comment (<see cref="InboxRules.ClaimOf"/>) is never the other side: it says which PC took the thread, it
-    /// answers nothing (<see cref="IssueStep.Claims"/>).
+    /// answers nothing (<see cref="IssueStep.Claims"/>). <paramref name="clicked"/> is <see cref="TaskIssue.Clicked"/>,
+    /// which picks this side's marker (<see cref="OwnMarker(IssueSide, IssueKind, bool)"/>).
     /// </summary>
-    public static bool FromOtherSide(IssueComment comment, IssueSide side, string me, IssueKind kind = IssueKind.Issue, IReadOnlySet<long>? posted = null) =>
+    public static bool FromOtherSide(IssueComment comment, IssueSide side, string me, IssueKind kind = IssueKind.Issue, IReadOnlySet<long>? posted = null,
+        bool clicked = false) =>
         // An untrusted comment (a stranger's or a bot's) is checked before anything else: no marker vouches for it.
         Trusted(comment) && InboxRules.ClaimOf(comment.Body).HasNoValue &&
         (comment.Body.TrimStart().StartsWith(MarkerStart, StringComparison.Ordinal)
-            ? !comment.Body.TrimStart().StartsWith(OwnMarker(side, kind), StringComparison.Ordinal)
+            ? !comment.Body.TrimStart().StartsWith(OwnMarker(side, kind, clicked), StringComparison.Ordinal)
             : !string.Equals(comment.Login, me, StringComparison.OrdinalIgnoreCase)
                 // Task a0b3ec76: one's own login on another PC (another Claude, or the person on GitHub) is the other
                 // side too, unless this task's sessions posted it. Side Author keeps the login rule (see the top).
@@ -263,7 +273,14 @@ public static class TaskIssues
     // of theirs under the shared login does not wake them. Review finding 1: given `now`, an unmarked own-login comment
     // younger than PostHold that is not among them may be the session's own whose hook has not landed yet, so the look
     // stops just below the first such comment: nothing from it on is told or counted as seen, and the next look decides.
-    public static IssueStep Step(TaskIssue issue, IssueFacts facts, string me, IReadOnlySet<long>? posted = null, DateTimeOffset? now = null)
+    //
+    // `unclaimed` is the task's TaskItem.Unclaimed (final review of PR 2, M1; spec docs/superpowers/specs/2026-12-10-task-
+    // issue-design.md, "A click-made task not yet started"): a click-made task waiting for Start has not claimed its Picked
+    // thread, so a claim on it is another PC's Claude taking the thread, which the clicker should see before pressing Start
+    // (Start would then lose). Such a task hears claims as an asking task does; once Start has claimed, it is an ordinary
+    // receiving task again and hears none.
+    public static IssueStep Step(TaskIssue issue, IssueFacts facts, string me, IReadOnlySet<long>? posted = null, DateTimeOffset? now = null,
+        bool unclaimed = false)
     {
         var tells = issue.LastComment is not null || issue.Since is not null;
         var heldFrom = tells && now is { } at
@@ -279,8 +296,8 @@ public static class TaskIssues
             : issue.Since is { } since
                 ? visible.Where(c => c.Created > since).OrderBy(c => c.Id).ToArray()
                 : [];
-        var fresh = window.Where(c => FromOtherSide(c, issue.Side, me, issue.Link.Kind, posted)).ToArray();
-        var claims = issue.Side is IssueSide.Filed or IssueSide.Asked or IssueSide.Briefing
+        var fresh = window.Where(c => FromOtherSide(c, issue.Side, me, issue.Link.Kind, posted, issue.Clicked)).ToArray();
+        var claims = issue.Side is IssueSide.Filed or IssueSide.Asked or IssueSide.Briefing || (issue.Side == IssueSide.Picked && unclaimed)
             ? window.Where(c => Trusted(c) && InboxRules.ClaimOf(c.Body).HasValue).ToArray()
             : [];
         // A task's own Briefing issue is opened, closed and reopened by Deskbar itself (TaskIssueWriter) following the task,
@@ -352,17 +369,18 @@ public static class TaskIssues
             .Concat(step.NewComments.Select(c => $"New on the {kind} [{link.Label}]({c.Url}), from the other side ({c.Login}):\n\n{Text(c)}"))
             .Concat(step.ClosedReason.HasValue ? [$"The {kind} [{link.Label}]({link.Url}) {ClosedWords(step.ClosedReason.Value, step.Merged)}."] : []))
         + $"\n\nDeskbar watches this {kind} for you: carry on as your instructions for it say, and end your turn when you are waiting on the other side again."
-        + AnswerHint(link, step.Issue.Side);
+        + AnswerHint(step.Issue);
 
     // The word a thread goes by in what Deskbar writes: GitHub's issues API serves both, the link's kind tells them apart.
     static string Kind(IssueLink link) => link.Kind == IssueKind.PullRequest ? "pull request" : "issue";
 
     // How a pull request side answers. Only the pull request sides get it: the issue sides' instructions (the briefs
     // repository's CLAUDE.md and the pick-up's) already say which marker to write, and their nudge stays as it was. A pull
-    // request the Claude inbox took (Picked) answers as its author side, with the author marker (OwnMarker).
-    static string AnswerHint(IssueLink link, IssueSide side) =>
-        link.Kind == IssueKind.PullRequest && side is IssueSide.Author or IssueSide.Asked or IssueSide.Picked
-            ? $" Answer on the pull request with `gh pr comment`, starting with the line `{OwnMarker(side, link.Kind)}`; a question that needs your user goes to them with task ask first."
+    // request the Claude inbox took (Picked) answers as its author side, with the author marker (OwnMarker); one a click put
+    // on the task (TaskIssue.Clicked) asks its owner, with the asker marker.
+    static string AnswerHint(TaskIssue issue) =>
+        issue.Link.Kind == IssueKind.PullRequest && issue.Side is IssueSide.Author or IssueSide.Asked or IssueSide.Picked
+            ? $" Answer on the pull request with `gh pr comment`, starting with the line `{OwnMarker(issue)}`; a question that needs your user goes to them with task ask first."
             : "";
 
     static string ClosedWords(string reason, bool merged) => merged ? "was merged" : $"was closed{ReasonWords(reason)}";
@@ -470,8 +488,15 @@ public enum IssueSide { Filed, Picked, Author, Asked, Briefing }
 /// picked up (<see cref="Since"/>: its first look tells the other side's comments written after that). A pull request
 /// recorded as asked, or as the task's own when it was opened, starts with Since too; an own pull request recorded before
 /// the PR comment watch existed has neither, so its first look only seeds (TaskBoard.SeedOwnPullThreads).
+/// <see cref="Clicked"/>: the thread came onto the task from a click on the "Start a Deskbar task" button
+/// (TaskService.TakeClicked), not from the inbox's take; it decides the marker a picked-up pull request writes
+/// (<see cref="TaskIssues.OwnMarker(TaskIssue)"/>).
 /// </summary>
-public sealed record TaskIssue(IssueLink Link, IssueSide Side, long? LastComment, bool Closed, DateTimeOffset? Since = null);
+// Clicked (final review of PR 2, I1; spec docs/superpowers/specs/2026-12-10-task-issue-design.md, "The button"): a
+// click on someone's pull request is a question put to its owner, so that task asks; a pull request the inbox took is
+// answered for its owner. Both are Picked, so the side alone cannot tell them apart and the bit is kept beside it,
+// persisted (JsonTaskStore writes it only when true).
+public sealed record TaskIssue(IssueLink Link, IssueSide Side, long? LastComment, bool Closed, DateTimeOffset? Since = null, bool Clicked = false);
 
 /// <summary>A comment a task's own session posted on a thread, as its command's output named it (task a0b3ec76).</summary>
 public sealed record PostedComment(IssueLink Link, long Id);
@@ -496,7 +521,8 @@ public sealed record IssueStep(TaskIssue Issue, IReadOnlyList<IssueComment> NewC
 
     /// <summary>
     /// The claim comments seen this look (Claude inbox, <see cref="InboxRules.ClaimBody"/>): which PC took the thread the
-    /// task asked on, oldest first, on an asking task (Filed or Asked) only. Each becomes a line on the task (<see cref="TaskIssues.ClaimNote"/>) and never a wake, so they
+    /// task asked on, oldest first, on an asking task (Filed, Asked or Briefing) or a click-made task still waiting for
+    /// Start (Picked on an Unclaimed task) only. Each becomes a line on the task (<see cref="TaskIssues.ClaimNote"/>) and never a wake, so they
     /// are not part of <see cref="Tells"/>.
     /// </summary>
     public IReadOnlyList<IssueComment> Claims { get; init; } = [];

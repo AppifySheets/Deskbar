@@ -389,7 +389,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// </summary>
     public Result<TaskItem> TakeThread(InboxThread thread, string assigner, InboxPlace place, Maybe<Guid> relatedTo, Maybe<DateTimeOffset> since = default) =>
         Take(thread, InboxRules.TakenDescription(thread, assigner), place.Workspace, place.Folder.HasValue ? Assignee.Claude : Assignee.Me,
-            relatedTo, since, unclaimed: false, InboxRules.TakenLine(thread.Link, assigner));
+            relatedTo, since, unclaimed: false, clicked: false, InboxRules.TakenLine(thread.Link, assigner));
 
     /// <summary>
     /// A click on the "Start a Deskbar task" button made this task (TaskFromThread, spec
@@ -404,7 +404,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// </summary>
     public Result<TaskItem> TakeClicked(InboxThread thread, InboxPlace place, Maybe<Guid> relatedTo, bool unclaimed) =>
         Take(thread, string.Join("\n\n", new[] { thread.Link.Url, thread.Body.Trim() }.Where(part => part.Length > 0)), place.Workspace, Assignee.Me,
-            relatedTo, Maybe<DateTimeOffset>.None, unclaimed,
+            relatedTo, Maybe<DateTimeOffset>.None, unclaimed, clicked: true,
             $"Made from a click on [{thread.Link.Repo} #{thread.Link.Number}]({thread.Link.Url}); press Start to start Claude on it.");
 
     /// <summary>The service's clock, for callers that stamp what they hand in (TaskFromThread's thread) as the board is stamped.</summary>
@@ -416,17 +416,39 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// </summary>
     public Result Claimed(Guid id) => ApplyIfChanged(Board.SetUnclaimed(id, on: false));
 
+    /// <summary>The line a start without a claim leaves on the task (<see cref="StartedWithoutClaim"/>).</summary>
+    public const string StartedWithoutClaimLine = "Started without a claim: another Claude may be working on this thread.";
+
+    /// <summary>
+    /// The person chose "Start anyway" on an Unclaimed task (final review of PR 2, M12): the line
+    /// <see cref="StartedWithoutClaimLine"/> is written, then the mark goes, so the start that follows makes no claim.
+    /// A task that is not Unclaimed is refused, and so is one not on the board.
+    /// </summary>
+    // WHY THERE IS A WAY PAST THE CLAIM (controller ruling M12; spec docs/superpowers/specs/2026-12-10-task-issue-design.md,
+    // "The button"): a Start whose claim LOST leaves the task Unclaimed, and every later Start loses the same way, so the
+    // task had no way out. The person's own click on the line menu's Start anyway is that way out, said on the task so the
+    // risk is on record. Only the App's line menu calls this: the pipe's `task start --anyway` keeps refusing an Unclaimed
+    // task, since a session must not override a claim another PC won.
+    public Result StartedWithoutClaim(Guid id) =>
+        Board.Tasks.TryFirst(t => t.Id == id)
+            .ToResult($"No task with id {id}")
+            .Ensure(task => task.Unclaimed, $"Task {TaskLink.Short(id)} is not waiting for a claim")
+            .Bind(_ => Note(id, StartedWithoutClaimLine))
+            .Bind(() => ApplyIfChanged(Board.SetUnclaimed(id, on: false)));
+
     // The one take behind TakeThread and TakeClicked: a new task titled as the thread, described as given, on the workspace,
     // with the thread on it as picked up, assigned, related when it was taken before, and its first thread line.
     Result<TaskItem> Take(InboxThread thread, string description, Maybe<Guid> workspace, Assignee assignee, Maybe<Guid> relatedTo,
-        Maybe<DateTimeOffset> since, bool unclaimed, string line)
+        Maybe<DateTimeOffset> since, bool unclaimed, bool clicked, string line)
     {
         var at = now();
         // A thread with no title still gets a task: its label ("briefs#3") stands in, since a blank title is refused.
         var title = string.IsNullOrWhiteSpace(thread.Title) ? thread.Link.Label : thread.Title;
         return Board.AddNote(title, workspace, at, makeId())
             .Bind(made => made.Board.Describe(made.Task.Id, description, at).Map(board => (Board: board, Id: made.Task.Id)))
-            .Bind(x => x.Board.AddIssue(x.Id, thread.Link, IssueSide.Picked, at, since.HasValue ? since.Value : null).Map(board => x with { Board = board }))
+            // `clicked` (TaskIssue.Clicked, final review of PR 2, I1): the click's take marks the thread as a click's, so a
+            // pull request it put on the task asks its owner (the asker marker) instead of answering for it.
+            .Bind(x => x.Board.AddIssue(x.Id, thread.Link, IssueSide.Picked, at, since.HasValue ? since.Value : null, clicked).Map(board => x with { Board = board }))
             .Bind(x => x.Board.Assign(x.Id, assignee, at).Map(board => x with { Board = board }))
             .Bind(x => relatedTo.HasValue ? x.Board.Relate(x.Id, relatedTo.Value, at).Map(board => x with { Board = board }) : Result.Success(x))
             .Bind(x => unclaimed ? x.Board.SetUnclaimed(x.Id, on: true).Map(board => x with { Board = board }) : Result.Success(x))
@@ -448,7 +470,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     {
         if (Board.Tasks.FirstOrDefault(t => t.Id == taskId)?.Issues.FirstOrDefault(i => i.Link.Key == link.Key) is not { } issue) return;
         var key = PostedKey(taskId, link);
-        var step = TaskIssues.Step(issue, facts, me, posted.TryGetValue(key, out var ids) ? ids : null, now());
+        // Final review of PR 2, M1: an Unclaimed task (click-made, waiting for Start) hears claims on its Picked thread.
+        var unclaimed = Board.Tasks.First(t => t.Id == taskId).Unclaimed;
+        var step = TaskIssues.Step(issue, facts, me, posted.TryGetValue(key, out var ids) ? ids : null, now(), unclaimed);
         ForgetPosted(key, step.Issue.LastComment ?? 0);
         ApplyIfChanged(Board.RememberIssue(taskId, step.Issue));
         // Claude inbox (spec "The flow" step 6): a claim comment, the line another PC (or this one's inbox) posts when it
