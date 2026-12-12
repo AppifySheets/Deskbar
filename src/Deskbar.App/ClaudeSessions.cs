@@ -3756,6 +3756,13 @@ public sealed partial class ClaudeSessions : IDisposable
 
     public Maybe<string> TranscriptOf(TaskSession session)
     {
+        // TASK e7bad4ac ("deskbar is super slow and unresponsive, after a remote server?"): a session on a paired server
+        // (TaskSession.Hosted) writes its transcript on THAT machine, never here, so every lookup for it was a miss, and
+        // before df64db4f each miss swept all 1,098 project folders on the UI thread, on every row of every repaint. Even
+        // with the 30-second spacing a hosted session still cost one sweep (50 to 65 ms) per SweepEvery for nothing.
+        // So it is answered at once, with no disk touched: "no transcript here" is the true answer for as long as the
+        // session runs there, and it is the same answer a miss gave, so Unbegun, CanOpen and the rest read it as before.
+        if (session.Hosted) return Maybe<string>.None;
         if (transcriptFound.TryGetValue(session.Id, out var known) && File.Exists(known)) return known;
         var own = ClaudeTranscript.PathOf(claudeHome, session.Folder, session.Id);
         if (File.Exists(own)) return Found(session, own);
