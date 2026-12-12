@@ -369,7 +369,8 @@ sealed class CommentWaker : IDisposable
         Func<TaskItem, bool, Result>? startNew = null, Func<Guid, TaskSession, string, Task<Result>>? stopForComment = null,
         Func<int>? freeSlotsBesideBusy = null, Func<Guid, bool>? finished = null,
         Func<string, bool>? cardHeld = null, Func<string, DateTimeOffset, bool>? answeredOnCardSince = null,
-        Func<bool>? inReserve = null, Func<Guid, bool>? priorityRuns = null, Func<string, Maybe<string>>? coldWakeHeld = null)
+        Func<bool>? inReserve = null, Func<Guid, bool>? priorityRuns = null, Func<string, Maybe<string>>? coldWakeHeld = null,
+        PendingNudges? pendingNudges = null)
     {
         this.inReserve = inReserve ?? (() => false);
         // Deskbar task 861bbb5a (SkipsPace). None: no task is a priority task, and every message waits its turn.
@@ -387,6 +388,8 @@ sealed class CommentWaker : IDisposable
         this.paceStopped = paceStopped ?? (() => false);
         // The queue's file (Deskbar task 42d9a932): comments waiting for their turn survive a restart. None, they do not.
         this.pending = pending;
+        // The watch nudges' file (Deskbar task 2d78c194), the same for Deskbar's own watch nudges.
+        this.pendingNudges = pendingNudges;
         this.userOnlySkill = userOnlySkill;
         this.heldByYou = heldByYou ?? (_ => false);
         this.endHold = endHold ?? (_ => { });
@@ -478,44 +481,9 @@ sealed class CommentWaker : IDisposable
         // pull request by itself (task cf33474c), it merged, or the runs on its merge commit finished. Quiet: it leaves no line in the
         // thread, delivered or not, because a minute-by-minute watch would otherwise fill every thread with its own news.
         // A session that cannot be reached just misses it; the stalled ask and the briefing's own rules still cover it.
-        var watched = tasks.WatchNudges.Select(nudge => new Delivery(nudge.TaskId, "a watch nudge", task => SessionBriefing.WatchNudge(task, nudge.Text))
-        {
-            Quiet = true,
-            // Watch-nudge, or limit-resume for the keeper's "carry on" (WatchNudge.Reason).
-            Reason = nudge.Reason,
-            // PR COMMENT WATCH: the issue watch's news on an asked, picked-up or filed thread (WatchNudge.StartsNew) starts a
-            // new session when none is left to resume, instead of being just missed (DeliverOnce's startsNew). Like every
-            // message of Deskbar's it is held for a slot first (StartsTurn counts StartNew), so that start is capped as a
-            // queued one is.
-            MayStartNew = nudge.StartsNew,
-            // The same news held twice for one task is delivered once. A rebase nudge (WatchNudge.Rebase) is only held
-            // behind the user's hold, and there one per task is enough: a later block at a new base head asks for the same
-            // rebase, onto whatever the base is by the time it goes.
-            // Keyed on its pull requests (WatchNudge.PullRequests), so another pull request's rebase is held beside it.
-            HeldOnce = nudge.Rebase ? "watch-rebase:" + string.Join(",", nudge.PullRequests) : "watch:" + nudge.Text,
-            // A PULL REQUEST GITHUB CANNOT LAND WAITS ON THE SESSION (Deskbar tasks ce120532, cf33474c; WatchNudge.Rebase): the rebase nudge
-            // skips a full pace, but not a pace of 0 (PastFullPace). The usage limit's inbox rule still applies.
-            PastFullPace = nudge.Rebase,
-            // The machine-busy pause (task c454d19a, WatchNudge.MidTurnOnly) rides the running turn and starts none, so it
-            // takes no slot and goes into the mid-turn file, or nowhere.
-            SlotTaken = nudge.SlotTaken || nudge.MidTurnOnly,
-            MidTurn = nudge.MidTurnOnly,
-            MidTurnOnly = nudge.MidTurnOnly,
-            // Review finding (task c8e6967d): dropped when the task turned Done or was closed while this waited behind
-            // another delivery. A nudge reaching a finished task resumes its session for nothing.
-            // An issue's news (WatchNudge.ReachesDone, task 4c1efc97) still reaches a Done task.
-            StillDue = () => tasks.Board.Tasks.Any(t => t.Id == nudge.TaskId && t is { IsOpen: true } && (t.Status != Deskbar.Core.Tasks.TaskStatus.Done || nudge.ReachesDone)
-                // A reserve carry-on (WakeReason.ReserveResume) is due only while its task still carries the carry-on line
-                // (task baf83d68, review of the hold-until-limits branch). A hold placed while it waited for a slot replaces
-                // that line, and the hold's own carry-on comes later in other words: without this the old one, kept back by
-                // the hold, went out beside the new one once the limits were back, so the session was told twice.
-                && (nudge.Reason != WakeReason.ReserveResume || t.StatusLine.StartsWith(ReserveStop.CarryOnLine, StringComparison.Ordinal)))
-                // A REBASE NUDGE IS DUE ONLY WHILE ONE OF ITS PULL REQUESTS IS STILL OPEN AND STILL BLOCKED (Deskbar task
-                // cf33474c, RepoWatch.RebaseStillDue). It can wait here behind the user's hold or the usage limit while the
-                // user merges the pull request, or while GitHub comes to say it can land it after all; #918 was rebased once
-                // after it had merged. A nudge with no pull requests named (a test's, or an older sender's) is left alone.
-                && (!nudge.Rebase || nudge.PullRequests.Count == 0 || Deskbar.Core.Tasks.RepoWatch.RebaseStillDue(tasks.Watch, nudge.PullRequests)),
-        });
+        // Built by WatchDelivery below. A nudge worth keeping gets an id of its own and is written to watch-nudges.json as it
+        // joins the queue (Deskbar task 2d78c194, PendingNudges), so a restart before it goes does not lose it.
+        var watched = tasks.WatchNudges.Select(nudge => WatchDelivery(nudge, KeepsAcrossRestart(nudge) ? Guid.NewGuid() : Maybe<Guid>.None));
         // A QUESTION WAITING ON A DEPLOY (task 6a4104c0, DeployWaits) rides them too: on a schedule that backs off from 15
         // minutes to 2 hours, the idle session of a task waiting on the user for a deploy is woken to check whether its
         // change runs yet (SessionBriefing.DeployCheck). Quiet like the watch's nudges, since it comes back on a schedule
@@ -579,7 +547,7 @@ sealed class CommentWaker : IDisposable
                     // there to go again at the next start. AT LEAST ONCE, on purpose: that resume may already have
                     // launched `claude` with the comment, and then the session reads it twice, which costs far less than
                     // the comment the restart of 2026-11-30 dropped.
-                    .Do(_ => { }, () => delivery.CommentId.Tap(Finished)))))
+                    .Do(_ => { }, () => Finished(delivery)))))
             .Concat()
             .Subscribe(_ => { }, error =>
             {
@@ -601,6 +569,59 @@ sealed class CommentWaker : IDisposable
 
     readonly IDisposable marks;
 
+    // A WATCH NUDGE AS A DELIVERY (task c8e6967d), from the watch (TaskService.WatchNudges) or from the file after a restart
+    // (Replay, Deskbar task 2d78c194). `nudgeId`: its entry in watch-nudges.json, None for one not kept (KeepsAcrossRestart).
+    Delivery WatchDelivery(WatchNudge nudge, Maybe<Guid> nudgeId = default) => new(nudge.TaskId, "a watch nudge", task => SessionBriefing.WatchNudge(task, nudge.Text))
+    {
+        // Its entry in watch-nudges.json (PendingNudges), and the nudge itself to write there (Queue).
+        NudgeId = nudgeId,
+        Nudge = nudge,
+        Quiet = true,
+        // Watch-nudge, or limit-resume for the keeper's "carry on" (WatchNudge.Reason).
+        Reason = nudge.Reason,
+        // PR COMMENT WATCH: the issue watch's news on an asked, picked-up or filed thread (WatchNudge.StartsNew) starts a
+        // new session when none is left to resume, instead of being just missed (DeliverOnce's startsNew). Like every
+        // message of Deskbar's it is held for a slot first (StartsTurn counts StartNew), so that start is capped as a
+        // queued one is.
+        MayStartNew = nudge.StartsNew,
+        // The same news held twice for one task is delivered once. A rebase nudge (WatchNudge.Rebase) is only held
+        // behind the user's hold, and there one per task is enough: a later block at a new base head asks for the same
+        // rebase, onto whatever the base is by the time it goes.
+        // Keyed on its pull requests (WatchNudge.PullRequests), so another pull request's rebase is held beside it.
+        HeldOnce = nudge.Rebase ? "watch-rebase:" + string.Join(",", nudge.PullRequests) : "watch:" + nudge.Text,
+        // A PULL REQUEST GITHUB CANNOT LAND WAITS ON THE SESSION (Deskbar tasks ce120532, cf33474c; WatchNudge.Rebase): the rebase nudge
+        // skips a full pace, but not a pace of 0 (PastFullPace). The usage limit's inbox rule still applies.
+        PastFullPace = nudge.Rebase,
+        // The machine-busy pause (task c454d19a, WatchNudge.MidTurnOnly) rides the running turn and starts none, so it
+        // takes no slot and goes into the mid-turn file, or nowhere.
+        SlotTaken = nudge.SlotTaken || nudge.MidTurnOnly,
+        MidTurn = nudge.MidTurnOnly,
+        MidTurnOnly = nudge.MidTurnOnly,
+        // Review finding (task c8e6967d): dropped when the task turned Done or was closed while this waited behind
+        // another delivery. A nudge reaching a finished task resumes its session for nothing.
+        // An issue's news (WatchNudge.ReachesDone, task 4c1efc97) still reaches a Done task.
+        StillDue = () => tasks.Board.Tasks.Any(t => t.Id == nudge.TaskId && t is { IsOpen: true } && (t.Status != Deskbar.Core.Tasks.TaskStatus.Done || nudge.ReachesDone)
+            // A reserve carry-on (WakeReason.ReserveResume) is due only while its task still carries the carry-on line
+            // (task baf83d68, review of the hold-until-limits branch). A hold placed while it waited for a slot replaces
+            // that line, and the hold's own carry-on comes later in other words: without this the old one, kept back by
+            // the hold, went out beside the new one once the limits were back, so the session was told twice.
+            && (nudge.Reason != WakeReason.ReserveResume || t.StatusLine.StartsWith(ReserveStop.CarryOnLine, StringComparison.Ordinal)))
+            // A REBASE NUDGE IS DUE ONLY WHILE ONE OF ITS PULL REQUESTS IS STILL OPEN AND STILL BLOCKED (Deskbar task
+            // cf33474c, RepoWatch.RebaseStillDue). It can wait here behind the user's hold or the usage limit while the
+            // user merges the pull request, or while GitHub comes to say it can land it after all; #918 was rebased once
+            // after it had merged. A nudge with no pull requests named (a test's, or an older sender's) is left alone.
+            && (!nudge.Rebase || nudge.PullRequests.Count == 0 || Deskbar.Core.Tasks.RepoWatch.RebaseStillDue(tasks.Watch, nudge.PullRequests)),
+    };
+
+    // WHICH WATCH NUDGES OUTLIVE A RESTART (Deskbar task 2d78c194, PendingNudges). Most do: the end of a followed merge's
+    // runs, an issue's news, a reserve or limit carry-on, a settled deploy question. None of those is sent twice, so one
+    // lost to a restart is lost for good, and the session waits for it. Two kinds are not kept:
+    //   * a rebase nudge (WatchNudge.Rebase): the repository watch's memory starts empty after a restart, so its first poll
+    //     tells a pull request GitHub still cannot land again; kept as well, the session would be told twice. Its StillDue
+    //     reads that same memory (RebaseStillDue) and would drop a replayed one anyway until the poll had run.
+    //   * a mid-turn-only nudge (the machine-busy pause): it speaks to a turn the restart has ended.
+    static bool KeepsAcrossRestart(WatchNudge nudge) => !nudge.Rebase && !nudge.MidTurnOnly;
+
     // --- the queue: the user's own first (THE USER'S OWN GO FIRST, above) --------------------------------------------
 
     // Deliveries that have arrived and not yet had their turn, the user's own apart from the rest. Under `queueGate`:
@@ -617,6 +638,9 @@ sealed class CommentWaker : IDisposable
         // outlive KeptFor by being carried from start to start.
         if (delivery.CommentId.TryGetValue(out var commentId))
             pending?.Add(new PendingComments.Entry(delivery.TaskId, commentId, delivery.At.GetValueOrDefault(DateTimeOffset.UtcNow)));
+        // A watch nudge worth keeping the same way, whole, in its own file (Deskbar task 2d78c194, PendingNudges).
+        if (delivery.NudgeId.TryGetValue(out var nudgeId) && delivery.Nudge is { } nudge)
+            pendingNudges?.Add(new PendingNudges.Entry(nudgeId, delivery.At.GetValueOrDefault(DateTimeOffset.UtcNow), nudge));
         lock (queueGate)
         {
             if (delivery.ByUser) queuedByUser = queuedByUser.Enqueue(delivery);
@@ -629,23 +653,36 @@ sealed class CommentWaker : IDisposable
     // idle (WaitTyped). Both lists live in memory, so their entry in the queue's file stays until the comment really goes
     // (its later turn, from Released or TypedDue, ends without parking it) or gives up (WaitTyped, TypedDue). Park marks
     // it during the turn; Finished, at the turn's end, keeps or removes the entry. Under `queueGate`.
+    // A KEPT WATCH NUDGE (Deskbar task 2d78c194, NudgeId) is parked and finished exactly like a comment: held for a slot,
+    // or behind the user's hold, it keeps its entry in watch-nudges.json until its later turn ends without parking it. The
+    // two kinds of id share `parked`; each is a fresh Guid, so they cannot collide.
     ImmutableHashSet<Guid> parked = ImmutableHashSet<Guid>.Empty;
 
-    void Park(Delivery delivery) => delivery.CommentId.Tap(commentId => { lock (queueGate) parked = parked.Add(commentId); });
+    // The id a delivery's entry is kept under, in either file: its comment's, else its watch nudge's, else none.
+    static Maybe<Guid> KeptAs(Delivery delivery) => delivery.CommentId.HasValue ? delivery.CommentId : delivery.NudgeId;
 
-    void Finished(Guid commentId)
+    void Park(Delivery delivery) => KeptAs(delivery).Tap(id => { lock (queueGate) parked = parked.Add(id); });
+
+    // Its turn is over: the entry leaves its file, unless the turn parked it to go later.
+    void Finished(Delivery delivery) => KeptAs(delivery).Tap(id =>
     {
         bool kept;
         lock (queueGate)
         {
-            kept = parked.Contains(commentId);
-            parked = parked.Remove(commentId);
+            kept = parked.Contains(id);
+            parked = parked.Remove(id);
         }
-        if (!kept) pending?.Remove(commentId);
-    }
+        if (!kept) Forget(delivery, id);
+    });
 
-    // A parked comment that gave up for good leaves the file.
-    void GaveUp(Delivery delivery) => delivery.CommentId.Tap(commentId => pending?.Remove(commentId));
+    // A parked comment or nudge that gave up for good leaves its file.
+    void GaveUp(Delivery delivery) => KeptAs(delivery).Tap(id => Forget(delivery, id));
+
+    void Forget(Delivery delivery, Guid id)
+    {
+        if (delivery.CommentId.HasValue) pending?.Remove(id);
+        else pendingNudges?.Remove(id);
+    }
 
     // The delivery whose turn it is: the oldest of the user's own, else the oldest of the rest. None only if the queues are
     // empty, which one turn per arrival never leaves them at a turn.
@@ -698,6 +735,8 @@ sealed class CommentWaker : IDisposable
     // --- queued again after a restart (Deskbar task 42d9a932; PendingComments in Core has the measurement) -------------
 
     readonly PendingComments? pending;
+    // The watch nudges' file (Deskbar task 2d78c194): kept nudges waiting for their turn survive a restart. None, they do not.
+    readonly PendingNudges? pendingNudges;
     readonly System.Reactive.Subjects.Subject<Delivery> replayed = new();
 
     // At the start, every comment the last run queued and never finished with goes into the queue again, the user's own
@@ -708,6 +747,12 @@ sealed class CommentWaker : IDisposable
     // with a trace line, are one older than PendingComments.KeptFor, one whose task is gone or closed, and one whose comment
     // was deleted. Its turn comes once the first list of sessions is read (AtHome's `live.Take(1)`), as for any comment.
     void Replay()
+    {
+        ReplayComments();
+        ReplayNudges();
+    }
+
+    void ReplayComments()
     {
         if (pending is null) return;
         var now = DateTimeOffset.UtcNow;
@@ -732,6 +777,36 @@ sealed class CommentWaker : IDisposable
             .ForEach(delivery =>
             {
                 trace?.Invoke($"comment waker: a comment on {delivery.TaskId} queued before the restart goes again");
+                replayed.OnNext(delivery);
+            });
+    }
+
+    // THE WATCH NUDGES A RESTART CUT OFF (Deskbar task 2d78c194, PendingNudges) go again after the comments, oldest first,
+    // as the watch sent them (WatchDelivery, under the id they were kept as, so their turn takes the same entry out). Dropped,
+    // with a trace line, are one older than PendingNudges.KeptFor and one whose task is gone or closed; a nudge whose task
+    // turned Done meanwhile is dropped at its turn by StillDue, as before the restart. A nudge held for a slot is held again
+    // at its turn if the pace still says so, and keeps its entry while it waits.
+    void ReplayNudges()
+    {
+        if (pendingNudges is null) return;
+        var now = DateTimeOffset.UtcNow;
+        var entries = pendingNudges.Read();
+        var dropped = entries
+            .Where(e => now - e.At > PendingNudges.KeptFor || !tasks.Board.Tasks.Any(t => t.Id == e.Nudge.TaskId && t.IsOpen))
+            .ToList();
+        dropped.ForEach(e =>
+        {
+            trace?.Invoke($"comment waker: a watch nudge on {e.Nudge.TaskId} queued before the restart is not sent again, "
+                + (now - e.At > PendingNudges.KeptFor ? "it is more than a day old" : "its task is gone or closed"));
+            pendingNudges.Remove(e.Id);
+        });
+        entries.Except(dropped)
+            .OrderBy(e => e.At)
+            .Select(e => WatchDelivery(e.Nudge, e.Id) with { At = e.At })
+            .ToList()
+            .ForEach(delivery =>
+            {
+                trace?.Invoke($"comment waker: a watch nudge on {delivery.TaskId} queued before the restart goes again");
                 replayed.OnNext(delivery);
             });
     }
@@ -890,9 +965,13 @@ sealed class CommentWaker : IDisposable
         // CommentId: set on a comment of the user's or the manager's (CommentDelivery), whose place in the queue is written
         // to the queue's file until its turn is over, so a restart before then does not lose it (Deskbar task 42d9a932,
         // PendingComments). None on everything else, which its sender sends again or which is not worth it.
-        // At: when such a comment first joined the queue, set only on one queued again after a restart (Replay).
         public Maybe<Guid> CommentId { get; init; }
+        // At: when such a comment, or a kept watch nudge, first joined the queue, set only on one queued again after a restart.
         public Maybe<DateTimeOffset> At { get; init; }
+        // NudgeId: set on a watch nudge worth keeping across a restart (Deskbar task 2d78c194, KeepsAcrossRestart): its entry
+        // in watch-nudges.json (PendingNudges), parked and finished as a comment's is. Nudge: the nudge itself, written there.
+        public Maybe<Guid> NudgeId { get; init; }
+        public WatchNudge? Nudge { get; init; }
         // MidTurnOnly: only into a running turn's mid-turn file (WatchNudge.MidTurnOnly, the machine-busy pause); dropped
         // when the session is not in a turn, since it asks a working session to stop working and must not start a turn.
         public bool MidTurnOnly { get; init; }
@@ -1966,8 +2045,8 @@ sealed class CommentWaker : IDisposable
         // Said in the thread the first time it is held (task de3fbdb6): the manager's comment held at 21:26 on 2026-11-29
         // showed in the thread like any delivered comment, so the user took it as sent and asked why it woke nothing.
         // Only for SaysHeld (the manager's comment), and not when a released message is held again in its old place
-        // (HeldAs already set). The words promise no more than that: a restart drops a held nudge, though a held comment is
-        // sent again (Replay).
+        // (HeldAs already set). A restart sends a held comment again (Replay), and a held watch nudge worth keeping too
+        // (Deskbar task 2d78c194, ReplayNudges); other held nudges (a stalled ask, a deploy check) their senders send again.
         // HELD FIRST, SAID AFTER (task 80d999cf). On 2026-11-30 the note went into the thread, then the board's redraw for it
         // threw (the delivery ran off the UI thread, see AtHome) before the message was held: the thread said "waits for a
         // free slot" while nothing waited, and the manager's comments on six tasks were never delivered.
@@ -2051,6 +2130,8 @@ sealed class CommentWaker : IDisposable
         {
             LogMessage(h.TaskId, UsageEvents.MessageDropped(h.What, LogTitleOf(h.TaskId), Waited(h), "its task closed"));
             if (h.HeldAs is { } place) heldSince = heldSince.Remove(place);
+            // Its entry in its file goes with it (Deskbar task 2d78c194), so a restart does not read it back for nothing.
+            GaveUp(h);
         });
         held = held.RemoveRange(closed);
         // One no longer due goes now rather than when its turn comes (Deskbar task bb52a87a): while it is held its task counts
@@ -2062,6 +2143,7 @@ sealed class CommentWaker : IDisposable
             trace?.Invoke($"comment waker: {h.What} on {h.TaskId} dropped while it waited for a slot, no longer due");
             LogMessage(h.TaskId, UsageEvents.MessageDropped(h.What, LogTitleOf(h.TaskId), Waited(h), "no longer due"));
             if (h.HeldAs is { } place) heldSince = heldSince.Remove(place);
+            GaveUp(h);
         });
         held = held.RemoveRange(moot);
         var lapsed = releasing.Where(pair => DateTimeOffset.UtcNow - pair.Value.Since > ReleasingFor).Select(pair => pair.Key).ToArray();
