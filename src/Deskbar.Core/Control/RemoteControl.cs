@@ -152,7 +152,12 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
     // `voice-microphone` (RemoteControl.Voice.cs, Deskbar task 7387962b): the microphones Windows has now. Devices are
     // the Windows layer's (Deskbar.Windows.Voice.Microphones); left null, the list is empty, so only `default` and
     // `status` work.
-    Func<IReadOnlyList<Voice.Microphone>>? microphones = null)
+    Func<IReadOnlyList<Voice.Microphone>>? microphones = null,
+    // `task new-from <url>` (Deskbar task 05f05836, the "Start a Deskbar task" button; spec
+    // docs/superpowers/specs/2026-12-10-task-issue-design.md, "The button"): the app makes or finds the task for a GitHub
+    // thread (TaskFromThread) and opens its window. Reading the thread takes a gh call, and a control command answers on the
+    // UI thread, so the app starts the work and this returns at once; a failure is shown by the app. Left null, it refuses.
+    Func<Tasks.IssueLink, Result>? openThreadTask = null)
 {
     // `longPath` turns an 8.3 short path into its long form (GetLongPathNameW, LongPath on the Windows side), for
     // FolderPath. Left null, a path is taken as it is, which is all a test that names long paths needs.

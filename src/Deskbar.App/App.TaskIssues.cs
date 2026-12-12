@@ -1,3 +1,5 @@
+using System.IO;
+using System.Windows;
 using CSharpFunctionalExtensions;
 using Deskbar.Core;
 using Deskbar.Core.Tasks;
@@ -31,4 +33,48 @@ public partial class App
             scheduler: uiScheduler,
             trace: ClickTrace.On ? ClickTrace.Write : null,
             enabled: () => workspaces.State.ClaudeTasksInEffect);
+
+    // THE "START A DESKBAR TASK" BUTTON, WIRED IN (spec "The button"; control command `task new-from`, RemoteControl.Tasks.cs).
+    // TaskFromThread in Core opens the task that holds a thread or makes one; this file hands it what only the app has:
+    //   - gh's reading of the thread (GitHubCli.Thread), which also learns this PC's gh login for the "assigned to me" test
+    //     (TaskFromThread asks for the login after the read, so the first click already has it);
+    //   - the placement, the same one the inbox uses (InboxPlacement.Place over the workspaces and the board's session folders);
+    //   - the task's window, opened from the UI thread when the work completes, and a message box when it fails: the click came
+    //     from a browser, so nobody is watching a console.
+    Core.Tasks.TaskFromThread? taskFromThread;
+    string? ghLogin;
+
+    // Built once at start-up, beside the writer. Not called before the board exists: the command reads taskFromThread when it
+    // arrives, and a copy still starting up refuses.
+    void StartTaskFromThread(WorkspaceManager workspaces, TaskService taskService) =>
+        taskFromThread = new Core.Tasks.TaskFromThread(taskService,
+            async link =>
+            {
+                // Learn the login first (cheap after the first call, gh caches nothing but the call is quick); a failure leaves it
+                // unknown, which only means a thread assigned to this login is not recognised as free.
+                (await GitHubCli.Login()).Tap(login => ghLogin = login.ToLowerInvariant());
+                return await GitHubCli.Thread(link);
+            },
+            () => ghLogin is { Length: > 0 } login ? login : Maybe<string>.None,
+            repo => InboxPlacement.Place(repo, MoveOfferHomes(workspaces.State.Workspaces), taskService.Board,
+                folder => InboxPlacement.Reachable(folder) ? GitOrigin.OfFolder(folder) : Maybe<string>.None,
+                folder => InboxPlacement.Reachable(folder) && Directory.Exists(folder)));
+
+    // `task new-from <url>`: the reply is at once (a control command answers on the UI thread and the read takes a gh call), so
+    // the work runs on and its outcome is shown here. The window opens on the UI thread, as `task open` does.
+    Result OpenThreadTask(Core.Tasks.IssueLink thread)
+    {
+        if (taskFromThread is not { } fromThread) return Result.Failure("Deskbar is still starting up");
+        _ = ShowThreadTask(fromThread, thread);
+        return Result.Success();
+    }
+
+    async Task ShowThreadTask(Core.Tasks.TaskFromThread fromThread, Core.Tasks.IssueLink thread)
+    {
+        var opened = await fromThread.Open(thread);
+        // Back on the UI thread whatever context the gh call left us on: the window and the message box belong to it.
+        await Dispatcher.InvokeAsync(() => opened
+            .Bind(id => tasksBoard?.OpenWindow(id) ?? Result.Failure(Core.Control.RemoteControl.TaskWindowUnavailable))
+            .TapError(error => MessageBox.Show(error, "Deskbar", MessageBoxButton.OK, MessageBoxImage.Warning)));
+    }
 }
