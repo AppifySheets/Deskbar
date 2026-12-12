@@ -1081,6 +1081,12 @@ public sealed partial class RemoteControl
     string StartBriefing(TaskService service, ClaudeHookEvent hook, string? folder, bool reopened)
     {
         var own = service.Board.TaskOf(hook.SessionId);
+        // A SORT-OUT SESSION ON ITS TASK (sort-out session design, step 6) reads the sort-out briefing instead: the start
+        // briefing says "Keep working on it", and this session must never do the work, only file the task and hand it off.
+        // Keyed on the task's flag rather than on the folder, so the folder needs no knowing here, and a task whose flag a
+        // hand-off already cleared briefs its next session as any task's. A fresh sort-out session is not on its task yet
+        // at SessionStart; its first prompt briefs it (SortOutStart).
+        if (own is { HasValue: true, Value.SortingOut: true }) return SessionBriefing.SortOut(hook, own.Value, expand: service.ExpandImages);
         // The workspace whose tasks are offered is found the way `task new` finds one (SessionWorkspace): the VS Code
         // window showing the folder, else the workspace of the latest task worked on in the session's repo. The window
         // alone left a session started in a terminal (no VS Code window on its folder) offered only the free Claude
@@ -1158,9 +1164,25 @@ public sealed partial class RemoteControl
     {
         var missedStart = HandStarted(service, hook) && hook.Prompt.Map(ClaudeStart.IsStartPrompt).GetValueOrDefault(false);
         var reminder = Prompted(Attended(service, hook), hook, folder);
-        var briefing = missedStart ? StartBriefing(service, hook, folder, reopened: false) : "";
+        // A sort-out session's first message names its task: the sort-out briefing comes with it (SortOutStart), ahead of
+        // any start briefing, which would tell it to do the work.
+        var briefing = SortOutStart(service, hook).GetValueOrDefault(missedStart ? StartBriefing(service, hook, folder, reopened: false) : "");
         return string.Join("\n\n", new[] { briefing, reminder, PlanLine(hook) }.Where(text => text.Length > 0));
     }
+
+    // THE FRESH SORT-OUT SESSION'S BRIEFING (sort-out session design, step 6). ClaudeTaskActions.StartSortOut starts the
+    // session with `claude --bg` and the task's start prompt (ClaudeStart.FirstMessage) as its first message. At its
+    // SessionStart the session is on no task yet: ClaudeSessions joins it only once `claude --bg` has answered and the
+    // list shows it, and the session joins itself when it reads that first message. So StartBriefing's sort-out branch
+    // does not reach it, and it would act on the first message's "start on it". That message names the task by its full
+    // id, so its UserPromptSubmit is where the sort-out briefing goes: a start prompt naming an open task flagged
+    // SortingOut. Only Deskbar's start prompt, which a person does not type, and only for a flagged task, which only the
+    // sort-out start produces (the hand-off clears the flag before it starts the repo session), so no folder check is
+    // needed. None otherwise.
+    static Maybe<string> SortOutStart(TaskService service, ClaudeHookEvent hook) =>
+        hook.Prompt.Bind(ClaudeStart.StartPromptTask)
+            .Bind(id => service.Board.Tasks.TryFirst(t => t.Id == id && t.IsOpen && t.SortingOut))
+            .Map(task => SessionBriefing.SortOut(hook, task, expand: service.ExpandImages));
 
     string PlanLine(ClaudeHookEvent hook) =>
         manager.State.ClaudePlanChoiceInEffect && PlanExecution.Typed(hook.Prompt) ? PlanExecution.Text : "";

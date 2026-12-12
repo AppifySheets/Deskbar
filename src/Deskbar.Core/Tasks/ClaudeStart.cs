@@ -475,8 +475,16 @@ public static class ClaudeStart
     /// </summary>
     public static bool IsStartPrompt(string prompt) => StartPrompt.IsMatch(prompt);
 
+    /// <summary>
+    /// The task a start prompt (<see cref="IsStartPrompt"/>) names by its full id, none for any other prompt. Read by the
+    /// prompt hook to brief a fresh sort-out session (RemoteControl.SortOutStart), which has no task yet when its first
+    /// message arrives.
+    /// </summary>
+    public static Maybe<Guid> StartPromptTask(string prompt) =>
+        StartPrompt.Match(prompt) is { Success: true } match && Guid.TryParse(match.Groups["id"].Value, out var id) ? id : Maybe<Guid>.None;
+
     static readonly Regex StartPrompt = new(
-        @"\A\s*(?:/[^\r\n]*\s+)?Deskbar task [0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}[:.]",
+        @"\A\s*(?:/[^\r\n]*\s+)?Deskbar task (?<id>[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})[:.]",
         RegexOptions.CultureInvariant);
 
     static string[] Message(string? firstMessage) => string.IsNullOrWhiteSpace(firstMessage) ? [] : [firstMessage];

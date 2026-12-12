@@ -676,6 +676,52 @@ public sealed class ClaudeTaskActions : IDisposable
     public bool EnterStartsClaude(Maybe<Guid> workspace, Maybe<Guid> parent) =>
         manager.State.ClaudeTasksInEffect && seams.ClaudeInstalled() && NewTaskFolders(workspace, parent).Count > 0;
 
+    /// <summary>
+    /// Starts the sort-out session on a task (sort-out session design; the add boxes' "Sort it out" target and the line's
+    /// "Sort it out again"): a short Sonnet session (SortOutSession.Model) in the sort-out folder under the state directory,
+    /// which joins the task like any session, asks the user through it when it must, and then hands the task off to a
+    /// fresh session in the right repo (`task hand-off`). The returned task completes once Claude has answered the start,
+    /// on the UI thread: success with the session found, or the failure, which has been told as a clicked start's is.
+    /// </summary>
+    //
+    // IN ORDER:
+    //   1. the sort-out folder (SortOutSession.FolderIn) is made if it is missing. It is Deskbar's own scratch folder, tied
+    //      to no workspace and holding nothing; keeping the session's cwd there keeps it out of every repo.
+    //   2. the task is flagged and its ended session entries are marked moved, in one save (TaskService.SortOut). Before
+    //      the start, so the session's first prompt finds the flag and is briefed as a sort-out session
+    //      (RemoteControl.SortOutStart), and so no poll before the new session joins clears the flag on "Sort it out
+    //      again" (TaskBoard.SortOut has the why).
+    //   3. the start goes through Start, as every task's start does: its refusals (Claude sessions off, a closed task, a
+    //      batch's subtask), the setup offer, and the failure told as for a click (the trust terminal for an untrusted
+    //      folder among them). `trust`: the folder is marked trusted for Claude Code first, the call a picked folder gets
+    //      (seams.TrustFolder, ClaudeTrustFile). Start keeps that for a folder the user picked, never one an agent named on
+    //      the pipe; this one is Deskbar's own and named by nobody, and without the trust `claude --bg` refuses to run in
+    //      it on every machine's first sort-out. `background`: no terminal is attached, it is a short session the user
+    //      meets through the task's questions. Not `clicked`, so it goes through the capped path (spec step 8: the
+    //      sort-out start and the hand-off's start both wait for a free slot, the usage reserve and the login, like any
+    //      start nobody holds the button for).
+    //   4. a start that failed, at once or once Claude answered, takes the flag back (TaskService.SortOutFailed), so
+    //      triage is not left skipping a task nothing will sort out, and "Sort it out again" can try once more.
+    public Task<Result> StartSortOut(Guid taskId)
+    {
+        var folder = SortOutSession.FolderIn(AppPaths.NewStateDir);
+        var started = Current(taskId).ToResult($"Task {taskId.ToString()[..8]} is not on the board any more.")
+            .Check(_ => Result.Try(() => System.IO.Directory.CreateDirectory(folder), e => $"Could not make the sort-out folder {folder}: {e.Message}"))
+            .Check(_ => tasks.SortOut(taskId));
+        if (started.IsFailure) return Task.FromResult(SortOutFailed(taskId, started.Error));
+        var done = new TaskCompletionSource<Result>();
+        var went = Start(Current(taskId).GetValueOrDefault(started.Value), folder, Maybe.From(SortOutSession.Model),
+            background: true, trust: true, answered: result => done.TrySetResult(result.IsFailure ? SortOutFailed(taskId, result.Error) : result));
+        return went.IsFailure ? Task.FromResult(SortOutFailed(taskId, went.Error)) : done.Task;
+    }
+
+    // A failed sort-out start (StartSortOut, step 4): the flag goes back, and the failure is passed on as it was.
+    Result SortOutFailed(Guid taskId, string error)
+    {
+        tasks.SortOutFailed(taskId).TapError(e => trace?.Invoke($"claude actions: sort-out flag of {taskId} not taken back: {e}"));
+        return Result.Failure(error);
+    }
+
     // --- a workspace's folder, chosen (Deskbar task 50b61120) -----------------------------------------------------------
     //
     // Petre: "Add an option to set the folder for the claude workflows, which should also run claude and add permissions
@@ -1535,8 +1581,12 @@ public sealed class ClaudeTaskActions : IDisposable
     //
     // `launched` (Deskbar task 567c28f9, Offer's open-in-window start) runs once the start has really gone off, past the
     // refusals and the setup offer, and before Claude has answered.
+    //
+    // `answered` (StartSortOut) hears how the start went once Claude has answered, on the UI thread: success with the
+    // session found, or the failure, after it was told as usual. A start the setup offer took over counts as answered
+    // well, since that window becomes the task's session. Not called for a refusal returned here at once.
     public Result Start(TaskItem task, string folder, Maybe<string> model = default, bool quiet = false, Action<string>? failed = null,
-        bool background = false, bool clicked = false, bool trust = false, Action? launched = null)
+        bool background = false, bool clicked = false, bool trust = false, Action? launched = null, Action<Result>? answered = null)
     {
         if (!manager.State.ClaudeTasksInEffect) return Result.Failure(FeatureOff);
         // A closed task takes no session (TaskBoard refuses the join), so `claude --bg` would run for nothing (final
@@ -1549,8 +1599,17 @@ public sealed class ClaudeTaskActions : IDisposable
             return Result.Failure(TaskBoard.BatchSubtaskRefusal(task.Id, batch.Value));
         // A start someone asked for, on a machine missing Git or GitHub CLI: the setup is offered first (task eb28fb28), and
         // on Yes its window becomes this task's session, so nothing starts here.
-        if (!quiet && OfferSetupFirst(task, folder)) return Result.Success();
+        if (!quiet && OfferSetupFirst(task, folder))
+        {
+            answered?.Invoke(Result.Success());
+            return Result.Success();
+        }
         void Failed(string error)
+        {
+            Report(error);
+            answered?.Invoke(Result.Failure(error));
+        }
+        void Report(string error)
         {
             if (quiet && failed is not null) failed(error);
             // A session waiting on a question at its start was started (Deskbar-reports #32), and so was one Claude Code
@@ -1582,6 +1641,7 @@ public sealed class ClaudeTaskActions : IDisposable
                         // A start that went to the paired server (Remote.HostedStarts.Sent) has no session here to attach to.
                         if (!background && sessionId != Remote.HostedStarts.Sent) Current(task.Id).Where(_ => !quiet).Tap(t =>
                             Attach(t, new ClaudeAgent(sessionId, Maybe<string>.None, folder, Background: true, Busy: false, Name: "")));
+                        answered?.Invoke(Result.Success());
                     },
                     Failed),
                 error => Failed(error.Message));

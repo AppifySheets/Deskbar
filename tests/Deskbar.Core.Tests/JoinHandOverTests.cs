@@ -473,6 +473,64 @@ public class JoinHandOverTests
         Assert.True(after.IsOpen);
     }
 
+    // "Sort it out again" (ClaudeTaskActions.StartSortOut) on a task whose newest entry is the earlier sort-out session,
+    // ended and unlisted. The new session takes a few seconds to join, and every poll meanwhile must keep the flag: left
+    // as it was, that old entry would read to TaskBoard.SortOutGoneTwice as the sort-out session gone twice.
+    [Fact]
+    public void Sort_it_out_again_on_a_task_whose_newest_session_is_ended_keeps_the_flag_across_a_poll_until_the_new_session_joins()
+    {
+        var (manager, task) = SortingOut();
+        tasks.SessionEnded("so1");
+        Assert.False(Task(task.Id).SortingOut);
+
+        Assert.True(tasks.SortOut(task.Id).IsSuccess);
+        tasks.Reconcile(Array.Empty<ClaudeAgent>());
+        tasks.Reconcile(Array.Empty<ClaudeAgent>());
+
+        var waiting = Task(task.Id);
+        Assert.True(waiting.SortingOut);
+        // The old entry is history now, as a hand-off leaves it, not a session of the task.
+        Assert.True(waiting.Sessions.Single(s => s.Id == "so1").Moved);
+
+        // The new session joins later than the old one did, so it is the task's newest entry.
+        clock = clock.AddMinutes(1);
+        Assert.Equal(ControlReply.Ok, Ran(manager, "task", "join", task.Id.ToString(), "--session", "so2", "--from", SortOutFolder).ExitCode);
+        tasks.Reconcile([Listed("so2")]);
+        Assert.True(Task(task.Id).SortingOut);
+        // And the new session's own end still clears it.
+        tasks.Reconcile(Array.Empty<ClaudeAgent>());
+        tasks.Reconcile(Array.Empty<ClaudeAgent>());
+        Assert.False(Task(task.Id).SortingOut);
+    }
+
+    [Fact]
+    public void Sorting_out_a_closed_task_is_refused()
+    {
+        var (_, task) = SortingOut();
+        tasks.SessionEnded("so1");
+        Assert.True(tasks.Close(task.Id, anyway: true).IsSuccess);
+        var before = tasks.Board;
+
+        Assert.True(tasks.SortOut(task.Id).IsFailure);
+        Assert.Same(before, tasks.Board);
+    }
+
+    // A sort-out start that failed (ClaudeTaskActions.StartSortOut) takes the flag back, so triage is not left skipping a
+    // task no session will ever sort out; while a session is live on the task the flag stays, since that session may be it.
+    [Fact]
+    public void A_failed_sort_out_start_takes_the_flag_back_unless_a_session_is_live()
+    {
+        var (_, task) = SortingOut();
+
+        Assert.True(tasks.SortOutFailed(task.Id).IsSuccess);
+        Assert.True(Task(task.Id).SortingOut);
+
+        tasks.SessionEnded("so1");
+        Assert.True(tasks.SortOut(task.Id).IsSuccess);
+        Assert.True(tasks.SortOutFailed(task.Id).IsSuccess);
+        Assert.False(Task(task.Id).SortingOut);
+    }
+
     [Fact]
     public void Words_given_before_the_session_made_its_own_task_stay_with_that_task()
     {

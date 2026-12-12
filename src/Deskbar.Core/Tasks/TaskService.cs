@@ -124,6 +124,14 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     public Result<TaskItem> AddSortOut(string title, Quadrant quadrant = Quadrant.IV, string description = "") =>
         Made(at => Board.AddNote(title, Maybe<Guid>.None, at, makeId(), quadrant).Map(made => FlaggedSortingOut(made.Board, made.Task)), description);
 
+    // AN EXISTING TASK TO BE SORTED OUT (ClaudeTaskActions.StartSortOut, before it starts the sort-out session): flagged,
+    // its ended session entries marked moved in the same save, so no poll between this and the new session's join can
+    // read an old entry as the sort-out session gone (TaskBoard.SortOut has the why).
+    public Result SortOut(Guid id) => ApplyIfChanged(Board.SortOut(id, now()));
+
+    // The sort-out start failed: the flag goes unless a session is live on the task (TaskBoard.SortOutFailed).
+    public Result SortOutFailed(Guid id) => ApplyIfChanged(Board.SortOutFailed(id, now()));
+
     static (TaskBoard Board, TaskItem Task) FlaggedSortingOut(TaskBoard board, TaskItem task) =>
         (new TaskBoard(board.Tasks.Select(t => t.Id == task.Id ? t with { SortingOut = true } : t).ToArray()), task with { SortingOut = true });
 
