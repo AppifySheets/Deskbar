@@ -2861,6 +2861,12 @@ public partial class App : Application
         StartClaudeInbox(manager, tasks!,
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)));
 
+        // The task issue's writer (App.TaskIssues.cs, spec 2026-12-10-task-issue-design.md): once a minute it opens the own
+        // GitHub issue of a task in a switched-on repository (one a minute), keeps its title and body current and closes or
+        // reopens it with the task. Silent while ClaudeTasksInEffect is off, and without gh it calls nothing else.
+        StartTaskIssues(manager, tasks!,
+            new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)));
+
         commentWaker = new CommentWaker(tasks!, () => manager.State.ClaudeTasksInEffect, claudeSessions.Live, claudeSessions.Resumable, claudeSessions.EndedOnApiError, commentInbox,
             claudeSessions.ResumeWith, claudeSessions.StopForResume, ClickTrace.On ? ClickTrace.Write : null,
             // A comment on a recurring task between runs starts a run (WakePlan.FreshRun, task 0b78269e). The runner is
@@ -4261,6 +4267,7 @@ public partial class App : Application
             repoWatchPoll?.Dispose();
             issueWatchPoll?.Dispose();
             claudeInbox?.Dispose();
+            taskIssueWriter?.Dispose();
             worktreeCleanup?.Dispose();
             claudeSessions?.Dispose();
             // The tasks panel, before WPF's Shutdown closes its window (which follows this event when nothing cancels
@@ -4825,6 +4832,7 @@ public partial class App : Application
         repoWatchPoll?.Dispose();
         issueWatchPoll?.Dispose();
         claudeInbox?.Dispose();
+        taskIssueWriter?.Dispose();
         claudeSessions?.Dispose();
         monitor?.Dispose();
         hotkeys?.Dispose(); // unregisters RegisterHotKey chords before the process exits

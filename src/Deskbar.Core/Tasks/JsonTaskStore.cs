@@ -322,10 +322,18 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
         // TaskItem.Brief (task-issue design spec): the session's context and decisions text and when it was set. Written
         // only when set. Still version 2: an older build drops it on its next save, which costs the text and never a task.
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        BriefDto? Brief = null);
+        BriefDto? Brief = null,
+        // TaskItem.BriefingSync (task-issue design spec, TaskIssueWriter): what was last written to the task's own issue.
+        // Written only when set. Still version 2: an older build drops it on its next save, which costs one edit of the
+        // issue after the next start (the writer sees no record and writes the body again), never a task.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        BriefingSyncDto? BriefingSync = null);
 
     // TaskItem.Brief as stored.
     sealed record BriefDto(string? Text, DateTimeOffset At);
+
+    // TaskItem.BriefingSync as stored: the hash of title and body written, the title, whether the task was finished, and when.
+    sealed record BriefingSyncDto(string? Hash, string? Title, bool? Finished, DateTimeOffset At);
 
     // TaskItem.Issues as stored (see the field above).
     // Since: when a picked-up issue was picked up (TaskIssue.Since), until its first look counts what came after it.
@@ -541,7 +549,10 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             t.FiledBySession ? true : null,
             t.Priority ? true : null,
             t.DeployNoticed.Count > 0 ? t.DeployNoticed : null,
-            t.Brief.HasValue ? new BriefDto(t.Brief.Value.Text, t.Brief.Value.At.ToUniversalTime()) : null);
+            t.Brief.HasValue ? new BriefDto(t.Brief.Value.Text, t.Brief.Value.At.ToUniversalTime()) : null,
+            t.BriefingSync.TryGetValue(out var sync)
+                ? new BriefingSyncDto(sync.Hash, sync.Title, sync.Finished, sync.At.ToUniversalTime())
+                : null);
 
     // A recipe as stored: its state by name, with the time and note of a match or a drop.
     static DeployRecipeDto RecipeDtoOf(DeployRecipe r) =>
@@ -691,6 +702,10 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             Brief = d.Brief is { Text: { } briefText, At: var briefAt } && !string.IsNullOrWhiteSpace(briefText)
                 ? new TaskBrief(briefText, briefAt.ToUniversalTime())
                 : Maybe<TaskBrief>.None,
+            // Task-issue design spec: a sync record with no hash reads as none, so the writer writes the issue once more.
+            BriefingSync = d.BriefingSync is { Hash: { } syncHash, Title: var syncTitle, Finished: var syncFinished, At: var syncAt } && !string.IsNullOrWhiteSpace(syncHash)
+                ? new BriefingSync(syncHash, syncTitle ?? "", syncFinished == true, syncAt.ToUniversalTime())
+                : Maybe<BriefingSync>.None,
         };
 
     // A stored repeat as a TaskRepeat, or none (task 0b78269e). It needs a schedule that parses (so a minute-level hand edit

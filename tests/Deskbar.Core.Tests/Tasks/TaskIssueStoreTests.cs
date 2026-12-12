@@ -69,6 +69,33 @@ public sealed class TaskIssueStoreTests : IDisposable
         Assert.Equal(IssueSide.Filed, store.Load().Value.Tasks.Single().Issues.Single().Side);
     }
 
+    // Task issue (TaskIssueWriter): the record of the last write to the task's own issue survives tasks.json in UTC, is
+    // written through TaskService without moving UpdatedAt or writing a line, and a task without one reads as none.
+    [Fact]
+    public void A_briefing_sync_reads_back_and_moves_nothing_else()
+    {
+        var (board, task) = Made();
+        var (service, id, _) = Service(board, task.Id);
+        var sync = new BriefingSync("0123456789abcdef", "Shop task", true, new DateTimeOffset(2026, 12, 2, 14, 0, 0, TimeSpan.FromHours(4)));
+
+        Assert.True(service.BriefingWritten(id, sync).IsSuccess);
+        var written = service.Board.Tasks.Single();
+        Assert.Equal(sync, written.BriefingSync.Value);
+        Assert.Equal(task.UpdatedAt, written.UpdatedAt);
+        Assert.Equal(task.Comments, written.Comments);
+
+        Directory.CreateDirectory(dir);
+        var store = new JsonTaskStore(dir);
+        Assert.True(store.Save(service.Board).IsSuccess);
+        var read = store.Load().Value.Tasks.Single().BriefingSync.Value;
+        Assert.Equal(sync, read);
+        Assert.Equal(TimeSpan.Zero, read.At.Offset);
+
+        Assert.True(store.Save(board).IsSuccess);
+        Assert.False(store.Load().Value.Tasks.Single().BriefingSync.HasValue);
+        Assert.DoesNotContain("briefingSync", File.ReadAllText(Path.Combine(dir, "tasks.json")));
+    }
+
     [Fact]
     public void A_picked_up_issue_starts_unlooked_at()
     {
