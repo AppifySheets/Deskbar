@@ -31,6 +31,15 @@ static class VoiceNotes
     /// <summary>The Language and Keep recordings settings, read when a note is turned into words.</summary>
     internal static Func<(VoiceLanguage Language, bool Keep)> Settings { get; set; } = () => (VoiceLanguage.Detect, true);
 
+    /// <summary>
+    /// The microphone a note records from (AppState.VoiceMicrophone, Deskbar task 7387962b), read when a note starts;
+    /// null is the Windows default. The App wires it to WorkspaceManager.State; the tests get the default.
+    /// </summary>
+    internal static Func<Microphone?> Microphone { get; set; } = () => null;
+
+    /// <summary>Picks the microphone from the microphone's right-click menu (WorkspaceManager.SetVoiceMicrophone in the App).</summary>
+    internal static Func<Microphone?, Result> SetMicrophone { get; set; } = _ => Result.Success();
+
     /// <summary>Where the speech model lives (AppPaths.ModelsDir).</summary>
     internal static string ModelsDir { get; set; } = AppPaths.ModelsDir;
 

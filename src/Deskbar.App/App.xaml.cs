@@ -2090,6 +2090,9 @@ public partial class App : Application
         // Voice notes (docs/superpowers/specs/2026-12-12-voice-notes-design.md) read Manage's two settings at the moment a
         // note is turned into words, so a change in Manage applies to the next note without anything being rebuilt.
         Voice.VoiceNotes.Settings = () => (manager.State.VoiceLanguage, manager.State.VoiceKeepRecordings);
+        // The microphone (Deskbar task 7387962b) is read when a note starts, and the microphone's right-click menu sets it.
+        Voice.VoiceNotes.Microphone = () => manager.State.VoiceMicrophone;
+        Voice.VoiceNotes.SetMicrophone = microphone => manager.SetVoiceMicrophone(microphone);
         // Recordings left waiting under a box by an earlier run that closed or crashed are swept once, off the UI thread.
         _ = Task.Run(Voice.VoiceNotes.SweepTemp);
 
@@ -2377,6 +2380,8 @@ public partial class App : Application
             openTaskInNewWorkspace: task => tasksBoard?.OpenInNewWorkspace(task.Id) ?? Result.Failure(RemoteControl.TaskWindowUnavailable),
             // `goal ...` and `task goal`, the planner's pipe twins (RemoteControl.Goals.cs).
             goals: goals,
+            // `voice-microphone` (Deskbar task 7387962b): the microphones Windows has, listed when the command arrives.
+            microphones: Deskbar.Windows.Voice.Microphones.List,
             // `task go|start|open-session` (Task 9), the twins of a line's double-click, "Start Claude on this" and the
             // thread's Open. The actions are built further down, with ClaudeSessions, so each is read when a command
             // arrives; before that `go` is the workspace switch and the other two refuse.

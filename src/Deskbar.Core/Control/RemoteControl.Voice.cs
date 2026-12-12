@@ -1,3 +1,4 @@
+using CSharpFunctionalExtensions;
 using Deskbar.Core.Voice;
 
 namespace Deskbar.Core.Control;
@@ -8,6 +9,7 @@ namespace Deskbar.Core.Control;
 //
 //   voice-language [detect|english|georgian|status]   which language a note is in, or Detect to let Whisper choose
 //   voice-keep [on|off|status]                        keep each recording with its task, or delete it once transcribed
+//   voice-microphone [list|default|<name>|status]     which microphone a note records from (Deskbar task 7387962b)
 //
 // No word, or status, says what is set. Anything else is a usage error that changes nothing. Recording itself has no
 // twin: it needs a person at the microphone, and a pipe command that switched a microphone on would be a strange door.
@@ -32,4 +34,29 @@ public sealed partial class RemoteControl
         };
 
     object DescribeVoiceKeep() => new { voiceKeep = manager.State.VoiceKeepRecordings ? "on" : "off" };
+
+    // `voice-microphone`: list shows what Windows has (and which is picked); default or a name sets it through
+    // MicrophonePick, which refuses a word matching no microphone or several. A picked microphone that is unplugged
+    // stays picked: status still names it, with present false, so a script sees why notes fail.
+    ControlReply VoiceMicrophoneCommand(string word) =>
+        word.Trim().ToLowerInvariant() switch
+        {
+            "" or "status" => Success(DescribeVoiceMicrophone()),
+            "list" => Success(new
+            {
+                microphones = Microphones().Select(m => new { name = m.Name, id = m.Id, picked = manager.State.VoiceMicrophone?.Id == m.Id }),
+            }),
+            _ => PickMicrophone(MicrophonePick.Resolve(Microphones(), word)),
+        };
+
+    ControlReply PickMicrophone(Result<Maybe<Microphone>> picked) =>
+        picked.IsSuccess
+            ? Reply(manager.SetVoiceMicrophone(picked.Value.GetValueOrDefault()), DescribeVoiceMicrophone)
+            : ControlReply.Fail(picked.Error);
+
+    IReadOnlyList<Microphone> Microphones() => microphones?.Invoke() ?? [];
+
+    object DescribeVoiceMicrophone() => manager.State.VoiceMicrophone is { } picked
+        ? new { voiceMicrophone = picked.Name, id = (string?)picked.Id, present = (bool?)Microphones().Any(m => m.Id == picked.Id) }
+        : new { voiceMicrophone = "default", id = (string?)null, present = (bool?)null };
 }

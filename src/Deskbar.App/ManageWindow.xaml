@@ -298,10 +298,17 @@
                              beside the task boxes. Language is AppState.VoiceLanguage (Detect lets Whisper choose between
                              English and Georgian for each note; pinning one skips that pass), Keep recordings is
                              AppState.VoiceKeepRecordings. Both apply to the next note. Their pipe twins are `voice-language`
-                             and `voice-keep`. The Gemini route and its line are pull request 2's. -->
+                             and `voice-keep`. The Gemini route and its line are pull request 2's. Microphone is
+                             AppState.VoiceMicrophone (Deskbar task 7387962b), twin `voice-microphone`; its list is filled
+                             when the window opens and again each time it drops down, since microphones come and go. -->
                         <TextBlock Text="Voice notes" FontSize="15" FontWeight="SemiBold" Margin="0,20,0,6"/>
                         <TextBlock TextWrapping="Wrap" Opacity="0.75"
-                                   Text="The microphone beside a task box, or Ctrl+M in it, records a note and writes its words at the caret. The words are made on this PC by Whisper, from the Windows default microphone; the first use downloads its speech model (190 MB)."/>
+                                   Text="The microphone beside a task box, or Ctrl+M in it, records a note and writes its words at the caret. The words are made on this PC by Whisper, from the microphone picked below; the first use downloads its speech model (190 MB)."/>
+                        <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                            <TextBlock Text="Microphone" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <ComboBox x:Name="VoiceMicrophoneBox" MinWidth="260" DropDownOpened="OnVoiceMicrophoneDropDown"
+                                      SelectionChanged="OnVoiceMicrophoneChanged"/>
+                        </StackPanel>
                         <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
                             <TextBlock Text="Language" VerticalAlignment="Center" Margin="0,0,8,0"/>
                             <ComboBox x:Name="VoiceLanguageBox" MinWidth="140" SelectionChanged="OnVoiceLanguageChanged">

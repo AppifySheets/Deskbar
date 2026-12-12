@@ -2425,6 +2425,13 @@ public sealed partial class WorkspaceManager(
             ? Result.Success()
             : Result.Success().Tap(() => Persist(State with { VoiceKeepRecordings = keep }));
 
+    // Voice notes' Microphone (AppState.VoiceMicrophone, Manage's box, the microphone's right-click menu and
+    // `voice-microphone`); null is the Windows default. A no-op when unchanged, as above (records compare by value).
+    public Result SetVoiceMicrophone(Voice.Microphone? microphone) =>
+        State.VoiceMicrophone == microphone
+            ? Result.Success()
+            : Result.Success().Tap(() => Persist(State with { VoiceMicrophone = microphone }));
+
     // The automatic update check showed an offer of `version`, or started its clock with no offer (version null,
     // which keeps the last offered version). AppState.LastUpdateOffer and LastUpdateOfferVersion, UpdateCadence.
     public void StampUpdateOffer(DateTimeOffset when, string? version) =>

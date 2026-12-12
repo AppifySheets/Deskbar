@@ -32,7 +32,8 @@ sealed record VoiceLook(Brush Ink, Brush DimInk, Brush Edge, double FontSize, do
 // box, the manager's included) each keep one of these and build its pieces into their own layout:
 //
 //   MicFace   the round outline with a microphone drawn in it; the box wraps it in its own kind of button (the bar's
-//             TaskButton, the panel's Flat), which calls Toggle. Red while listening.
+//             TaskButton, the panel's Flat), which calls Toggle. Red while listening. Its right-click menu picks the
+//             microphone (Deskbar task 7387962b), the same setting as Manage's Microphone box.
 //   Line      the line under the box: the download question and its progress, "Opening the microphone", the listening
 //             row (pulsing dot, clock, level meter), the spinner while the words are made, and any problem.
 //   Chips     the recordings waiting to go with the task or comment, each a play chip with its x.
@@ -82,7 +83,7 @@ sealed class VoiceNote
     // A quarter arc for the "writing it down" spinner.
     static readonly Geometry SpinnerGeometry = Frozen(Geometry.Parse("M 5,0.75 A 4.25,4.25 0 0 1 9.25,5"));
 
-    internal const string Tooltip = "Speak a note (Ctrl+M). Enter or the microphone again stops, Esc throws it away. The words go in at the caret";
+    internal const string Tooltip = "Speak a note (Ctrl+M). Enter or the microphone again stops, Esc throws it away. The words go in at the caret. Right-click picks the microphone";
 
     readonly Action? beforeStart;
     readonly Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
@@ -102,6 +103,7 @@ sealed class VoiceNote
     TextBox? box;
     Action<bool>? markListening;
     string? unplaced;
+    string? heardFrom;
     (string Text, bool Error, bool Privacy)? said;
 
     /// <param name="beforeStart">Runs on a press that starts a note, before anything else: the bar opens its box for typing
@@ -286,7 +288,8 @@ sealed class VoiceNote
     {
         var at = generation;
         Show(Phase.Starting);
-        var started = await Recorder.Start();
+        var microphone = VoiceNotes.Microphone();
+        var started = await Recorder.Start(microphone?.Id, microphone?.Name);
         if (at != generation)
         {
             if (started.IsSuccess) started.Value.Discard();
@@ -302,6 +305,7 @@ sealed class VoiceNote
         // Discard and a new start must not dispose the newer recording's feed or forget its recorder (the microphone
         // would then stay open, unstoppable, until the five-minute cap).
         var mine = started.Value;
+        heardFrom = mine.DeviceName;
         var feed = mine.Levels
             .Sample(TimeSpan.FromMilliseconds(60))
             .ObserveOn(new SynchronizationContextScheduler(new DispatcherSynchronizationContext(dispatcher)))
@@ -352,6 +356,15 @@ sealed class VoiceNote
         if (captured.Duration < TimeSpan.FromSeconds(0.5))
         {
             said = ("That was too short to hear anything.", true, false);
+            Show(Phase.Idle);
+            return;
+        }
+        // A dead input (the wrong microphone, Deskbar task 7387962b) is named as such, with the way out, instead of
+        // spending a Whisper pass to report "No words were heard" about a recording of nothing.
+        if (captured.Peak < Captured.Silence)
+        {
+            ClickTrace.Write($"voice: silence from {heardFrom} (peak {captured.Peak:0.00000})");
+            said = ($"Only silence came from {heardFrom ?? "the microphone"}. Right-click the microphone to pick another one.", true, false);
             Show(Phase.Idle);
             return;
         }
@@ -453,7 +466,37 @@ sealed class VoiceNote
             glyph.Stroke = hot ? VoiceNotes.Red : busy ? look.DimInk : look.Ink;
             ring.BorderBrush = hot ? VoiceNotes.Red : look.Edge;
         });
+        // The microphone picker, built afresh on each opening because a microphone plugged in a minute ago belongs on
+        // it. A ContextMenu on the face rather than on the box's button: the four boxes wrap the face in four kinds of
+        // button, and a right-click on the face reaches this menu in every one of them.
+        ring.ContextMenu = new ContextMenu();
+        ring.ContextMenuOpening += (_, _) => FillMicrophoneMenu(ring.ContextMenu);
         return ring;
+    }
+
+    // "Windows default (its name now)" first, then every microphone Windows has, the picked one ticked. A picked
+    // microphone that is unplugged is still listed, marked, so the menu says why notes fail. A pick applies to the next
+    // note; one being recorded carries on from the microphone it opened.
+    static void FillMicrophoneMenu(ContextMenu menu)
+    {
+        menu.Items.Clear();
+        var picked = VoiceNotes.Microphone();
+        var present = Microphones.List();
+        var defaultName = Microphones.DefaultName();
+        menu.Items.Add(new MenuItem { Header = new TextBlock { Text = "Record from" }, IsEnabled = false });
+        menu.Items.Add(MicrophoneItem(defaultName.HasValue ? $"Windows default ({defaultName.Value})" : "Windows default", null, picked is null));
+        present.ToList().ForEach(microphone => menu.Items.Add(MicrophoneItem(microphone.Name, microphone, picked?.Id == microphone.Id)));
+        if (picked is not null && present.All(microphone => microphone.Id != picked.Id))
+            menu.Items.Add(MicrophoneItem($"{picked.Name} (not connected)", picked, true));
+    }
+
+    // A TextBlock header, so an underscore in a device name is not read as an access key.
+    static MenuItem MicrophoneItem(string text, Microphone? microphone, bool ticked)
+    {
+        var item = new MenuItem { Header = new TextBlock { Text = text }, IsChecked = ticked };
+        item.Click += (_, _) => VoiceNotes.SetMicrophone(microphone)
+            .TapError(e => ClickTrace.Write($"voice: the microphone could not be set: {e}"));
+        return item;
     }
 
     /// <summary>The line under the box (see the header); collapsed while there is nothing to say.</summary>

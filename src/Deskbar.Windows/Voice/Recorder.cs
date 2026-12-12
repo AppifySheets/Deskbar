@@ -26,6 +26,16 @@ public sealed record Captured(float[] Samples, byte[] Pcm16)
     /// <summary>How long the recording is.</summary>
     public TimeSpan Duration => TimeSpan.FromSeconds(Samples.Length / (double)SampleRate);
 
+    /// <summary>
+    /// The loudest sample, 0..1. Below <see cref="Silence"/> the microphone sent nothing at all (Deskbar task 7387962b:
+    /// a USB capture interface that was Windows' default delivered a peak of 1 in 32768 for three seconds, while a live
+    /// microphone's room noise alone peaked near 1%).
+    /// </summary>
+    public float Peak => Samples.Length == 0 ? 0f : Samples.Max(Math.Abs);
+
+    /// <summary>A peak below this is a dead input rather than a quiet room (about -50 dBFS; see <see cref="Peak"/>).</summary>
+    public const float Silence = 0.001f;
+
     /// <summary>The 16-bit samples as floats, the way whisper.cpp wants them.</summary>
     public static Captured From(byte[] pcm16)
     {
@@ -50,8 +60,10 @@ public sealed record Captured(float[] Samples, byte[] Pcm16)
 
 // THE MICROPHONE FOR A VOICE NOTE. Design: docs/superpowers/specs/2026-12-12-voice-notes-design.md, "Pieces".
 //
-// NAudio's WasapiRecorder (NAudio 3; WasapiCapture is [Obsolete] there in its favour) captures the Windows default
-// capture device in shared mode. It is asked for 16 kHz, mono, 16-bit PCM, and in shared mode NAudio always initialises
+// NAudio's WasapiRecorder (NAudio 3; WasapiCapture is [Obsolete] there in its favour) captures in shared mode from the
+// microphone Manage names (AppState.VoiceMicrophone, Deskbar task 7387962b), or from the Windows default capture device
+// when none is named. A named microphone that is unplugged or disabled is NOT swapped for the default: on a PC with two
+// inputs the default is the one that was recording silence, so the box says the picked one is missing instead. It is asked for 16 kHz, mono, 16-bit PCM, and in shared mode NAudio always initialises
 // the client with AUTOCONVERTPCM | SRC_DEFAULT_QUALITY (read in its source, WasapiRecorder.InitializeStandard), so
 // Windows' own audio engine resamples and mixes down to that. What arrives is therefore exactly what a kept WAV holds
 // and, divided by 32768, what Whisper reads: no resampler of our own, and five minutes is under 10 MB of memory.
@@ -81,15 +93,19 @@ public sealed class Recorder : IDisposable
     const int DeviceInvalidated = unchecked((int)0x88890004);
 
     readonly WasapiRecorder recorder;
+    readonly MMDevice device;
     readonly MemoryStream pcm = new();
     readonly Subject<float> levels = new();
     readonly TaskCompletionSource<Result<Captured, MicrophoneProblem>> finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
     volatile bool discarded;
     int disposed;
 
-    Recorder()
+    Recorder(MMDevice device)
     {
+        this.device = device;
+        DeviceName = Microphones.NameOf(device);
         recorder = new WasapiRecorderBuilder()
+            .WithDevice(device)
             .WithFormat(new WaveFormat(Captured.SampleRate, 16, 1))
             .Build();
         recorder.DataAvailable += (buffer, flags, _, _) => Take(buffer, flags.HasFlag(AudioClientBufferFlags.Silent));
@@ -110,6 +126,9 @@ public sealed class Recorder : IDisposable
     /// </summary>
     public Task<Result<Captured, MicrophoneProblem>> Finished => finished.Task;
 
+    /// <summary>The microphone this note records from, as Windows' sound settings name it.</summary>
+    public string DeviceName { get; }
+
     /// <summary>How much has been recorded so far.</summary>
     public TimeSpan Elapsed
     {
@@ -119,14 +138,23 @@ public sealed class Recorder : IDisposable
         }
     }
 
-    /// <summary>Opens the default microphone and starts recording, off the calling thread (see the header).</summary>
-    public static Task<Result<Recorder, MicrophoneProblem>> Start() =>
+    /// <summary>
+    /// Opens the microphone with endpoint id <paramref name="deviceId"/>, or the Windows default when null, and starts
+    /// recording, off the calling thread (see the header). <paramref name="deviceName"/> is the picked one's remembered
+    /// name, for the line when it is not there.
+    /// </summary>
+    public static Task<Result<Recorder, MicrophoneProblem>> Start(string? deviceId = null, string? deviceName = null) =>
         Task.Run(() =>
         {
             Recorder? started = null;
             try
             {
-                started = new Recorder();
+                var opened = Microphones.Open(deviceId);
+                if (opened.HasNoValue)
+                    return Result.Failure<Recorder, MicrophoneProblem>(new MicrophoneProblem(
+                        $"The microphone {deviceName ?? "picked in Manage"} is not connected. Plug it in, or pick another one: right-click the microphone.",
+                        PrivacySwitch: false));
+                started = new Recorder(opened.Value);
                 started.recorder.StartRecording();
                 return Result.Success<Recorder, MicrophoneProblem>(started);
             }
@@ -151,6 +179,7 @@ public sealed class Recorder : IDisposable
     {
         if (Interlocked.Exchange(ref disposed, 1) == 1) return;
         Result.Try(() => recorder.Dispose());
+        Result.Try(() => device.Dispose());
         levels.Dispose();
     }
 

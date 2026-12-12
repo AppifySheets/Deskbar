@@ -573,6 +573,11 @@ public static class ControlUsage
                 "Manage's \"Keep recordings with the task\": a voice note's recording is saved with the task or comment\n"
                 + "      and plays from a chip in the thread (on by default); off, it is deleted once its words are in the box.\n"
                 + "      status, or no word, says what is set"),
+            new("voice-microphone", "[list|default|<name>|status]",
+                "Manage's voice notes Microphone: which microphone a note records from. default follows Windows'\n"
+                + "      default microphone (the setting until changed); a name picks that one, and any part of a name that\n"
+                + "      matches only one microphone will do. list shows the microphones Windows has; status, or no word,\n"
+                + "      says what is set"),
             new("manager-keep", "[on|off|status]",
                 "Manage's \"Keep the manager running for the phone app\": once you have used the manager, Deskbar resumes\n"
                 + "      it whenever Claude Code retires it, so it stays in the Claude phone app over remote control. The\n"

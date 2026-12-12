@@ -105,6 +105,7 @@ public partial class ManageWindow : Window
         // already stored, so the events these raise while the window fills are harmless.
         VoiceLanguageBox.SelectedIndex = (int)manager.State.VoiceLanguage;
         VoiceKeepBox.IsChecked = manager.State.VoiceKeepRecordings;
+        FillVoiceMicrophones();
         // #82. Read from the assembly at runtime, never written as a literal here: the whole reason
         // the question needs answering in the UI is that #71 leaves several versioned exes side by
         // side, and a number typed into the source would report the build it was written in rather
@@ -563,6 +564,38 @@ public partial class ManageWindow : Window
     {
         if (VoiceLanguageBox.SelectedItem is ComboBoxItem { Tag: string word } && Core.Voice.VoiceRoute.FromWord(word) is { HasValue: true } language)
             manager.SetVoiceLanguage(language.Value).TapError(Complain);
+    }
+
+    // Voice notes' Microphone (AppState.VoiceMicrophone, Deskbar task 7387962b). Each item's Tag is the Microphone it
+    // picks, null for "Windows default". Filled afresh when the window opens and on every drop-down; `fillingMicrophones`
+    // keeps the selection a refill makes from being taken as the user's pick.
+    bool fillingMicrophones;
+
+    void FillVoiceMicrophones()
+    {
+        fillingMicrophones = true;
+        var picked = manager.State.VoiceMicrophone;
+        var present = Deskbar.Windows.Voice.Microphones.List();
+        var defaultName = Deskbar.Windows.Voice.Microphones.DefaultName();
+        var items = new List<ComboBoxItem>
+        {
+            new() { Content = defaultName.HasValue ? $"Windows default ({defaultName.Value})" : "Windows default", Tag = null },
+        };
+        items.AddRange(present.Select(m => new ComboBoxItem { Content = m.Name, Tag = m }));
+        // A picked microphone that is unplugged stays listed and selected, so the box says why notes fail.
+        if (picked is not null && present.All(m => m.Id != picked.Id))
+            items.Add(new ComboBoxItem { Content = $"{picked.Name} (not connected)", Tag = picked });
+        VoiceMicrophoneBox.ItemsSource = items;
+        VoiceMicrophoneBox.SelectedItem = items.FirstOrDefault(i => (i.Tag as Core.Voice.Microphone)?.Id == picked?.Id);
+        fillingMicrophones = false;
+    }
+
+    void OnVoiceMicrophoneDropDown(object? s, EventArgs e) => FillVoiceMicrophones();
+
+    void OnVoiceMicrophoneChanged(object s, SelectionChangedEventArgs e)
+    {
+        if (fillingMicrophones || VoiceMicrophoneBox.SelectedItem is not ComboBoxItem item) return;
+        manager.SetVoiceMicrophone(item.Tag as Core.Voice.Microphone).TapError(Complain);
     }
 
     // Voice notes' "Keep recordings with the task" (AppState.VoiceKeepRecordings).

@@ -117,5 +117,78 @@ public class VoiceSettingsTests
     {
         Assert.Contains("voice-language", ControlUsage.LineFor("voice-language"));
         Assert.Contains("voice-keep", ControlUsage.LineFor("voice-keep"));
+        Assert.Contains("voice-microphone", ControlUsage.LineFor("voice-microphone"));
+    }
+
+    // --- the microphone (Deskbar task 7387962b) ---------------------------------------------------------------------------
+
+    static readonly Microphone Focusrite = new("{0.0.1.00000000}.{focusrite}", "Analogue 1 + 2 (2- Focusrite USB Audio)");
+    static readonly Microphone Capture = new("{0.0.1.00000000}.{capture}", "Digital Audio Interface (4- USB Digital Audio)");
+    static readonly IReadOnlyList<Microphone> Both = [Focusrite, Capture];
+
+    static ControlReply RunWith(WorkspaceManager manager, IReadOnlyList<Microphone> present, params string[] args) =>
+        new RemoteControl(manager, microphones: () => present).Execute(args);
+
+    [Fact]
+    public void A_state_file_without_the_key_records_from_the_windows_default()
+    {
+        Assert.Null(AppState.Empty.VoiceMicrophone);
+        var dir = Scratch();
+        var store = new JsonPersistenceStore(dir);
+        Assert.True(store.Save(AppState.Empty with { VoiceMicrophone = Focusrite }).IsSuccess);
+
+        Assert.Equal(Focusrite, new JsonPersistenceStore(dir).Load().Value.VoiceMicrophone);
+    }
+
+    [Theory]
+    [InlineData("focusrite", "Analogue 1 + 2 (2- Focusrite USB Audio)")]
+    [InlineData("DIGITAL AUDIO INTERFACE (4- USB DIGITAL AUDIO)", "Digital Audio Interface (4- USB Digital Audio)")]
+    [InlineData("{0.0.1.00000000}.{capture}", "Digital Audio Interface (4- USB Digital Audio)")]
+    public void A_word_picks_the_one_microphone_it_names(string word, string name) =>
+        Assert.Equal(name, MicrophonePick.Resolve(Both, word).Value.Value.Name);
+
+    [Fact]
+    public void Default_picks_the_windows_default_and_an_unclear_word_picks_nothing()
+    {
+        Assert.True(MicrophonePick.Resolve(Both, "Default").Value.HasNoValue);
+        // "USB" is in both names, and "webcam" in neither: a script never records from a guess.
+        Assert.Contains("more than one", MicrophonePick.Resolve(Both, "usb").Error);
+        Assert.Contains("Focusrite", MicrophonePick.Resolve(Both, "webcam").Error);
+        Assert.Contains("no microphone", MicrophonePick.Resolve([], "focusrite").Error);
+    }
+
+    [Fact]
+    public void Voice_microphone_sets_lists_and_reports_the_microphone()
+    {
+        var manager = Started();
+        Assert.Contains("\"voiceMicrophone\": \"default\"", RunWith(manager, Both, "voice-microphone").Output);
+
+        Assert.Equal(ControlReply.Ok, RunWith(manager, Both, "voice-microphone", "focusrite").ExitCode);
+        Assert.Equal(Focusrite, manager.State.VoiceMicrophone);
+        var list = RunWith(manager, Both, "voice-microphone", "list").Output;
+        Assert.Contains("\"picked\": true", list);
+        Assert.Contains("Digital Audio Interface", list);
+
+        // Unplugged: still picked, and status says it is not there.
+        var status = RunWith(manager, [Capture], "voice-microphone", "status").Output;
+        Assert.Contains("Focusrite", status);
+        Assert.Contains("\"present\": false", status);
+
+        Assert.Equal(ControlReply.Failed, RunWith(manager, Both, "voice-microphone", "usb").ExitCode);
+        Assert.Equal(Focusrite, manager.State.VoiceMicrophone);
+        Assert.Equal(ControlReply.Ok, RunWith(manager, Both, "voice-microphone", "default").ExitCode);
+        Assert.Null(manager.State.VoiceMicrophone);
+    }
+
+    [Fact]
+    public void Picking_the_same_microphone_again_writes_nothing()
+    {
+        var manager = Started();
+        Assert.True(manager.SetVoiceMicrophone(Focusrite).IsSuccess);
+        var before = manager.State;
+
+        Assert.True(manager.SetVoiceMicrophone(Focusrite with { }).IsSuccess);
+
+        Assert.Same(before, manager.State);
     }
 }

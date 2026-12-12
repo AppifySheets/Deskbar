@@ -851,6 +851,11 @@ public sealed record AppState(
     public Voice.VoiceLanguage VoiceLanguage { get; init; }
     public bool VoiceKeepRecordings { get; init; } = true;
 
+    // VoiceMicrophone: which microphone a note records from (Deskbar task 7387962b, Core.Voice.MicrophonePick's header),
+    // its endpoint id and the name it had when picked, so Manage can still name it while it is unplugged. Null, the value
+    // in every state.json written before this key, is the Windows default capture device, as voice notes always used.
+    public Voice.Microphone? VoiceMicrophone { get; init; }
+
     // The version of the build that last saved this file, e.g. "2.1.44". JsonPersistenceStore stamps it on every
     // Save and StateVersionGate.Check refuses to load a file whose stamp is from a newer MAJOR version than the
     // running build. Within a major an older copy (the lagging Microsoft Store build) loads a newer file and

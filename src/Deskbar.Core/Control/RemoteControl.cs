@@ -148,7 +148,11 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
     // `task open <id> --new-workspace` (Deskbar task fdbc8832): the twin of "Open in a new workspace" on a line's menu, the
     // task's page in a new throwaway workspace below the one in front (TasksBoard.OpenInNewWorkspace in the app). Windows
     // are the app's business; left null, it refuses as `task open` does.
-    Func<TaskItem, Result>? openTaskInNewWorkspace = null)
+    Func<TaskItem, Result>? openTaskInNewWorkspace = null,
+    // `voice-microphone` (RemoteControl.Voice.cs, Deskbar task 7387962b): the microphones Windows has now. Devices are
+    // the Windows layer's (Deskbar.Windows.Voice.Microphones); left null, the list is empty, so only `default` and
+    // `status` work.
+    Func<IReadOnlyList<Voice.Microphone>>? microphones = null)
 {
     // `longPath` turns an 8.3 short path into its long form (GetLongPathNameW, LongPath on the Windows side), for
     // FolderPath. Left null, a path is taken as it is, which is all a test that names long paths needs.
@@ -321,6 +325,8 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
         ("voice-language", [var voiceLanguage]) => VoiceLanguageCommand(voiceLanguage),
         ("voice-keep", []) => VoiceKeepCommand("status"),
         ("voice-keep", [var voiceKeep]) => VoiceKeepCommand(voiceKeep),
+        ("voice-microphone", []) => VoiceMicrophoneCommand("status"),
+        ("voice-microphone", [var voiceMicrophone]) => VoiceMicrophoneCommand(voiceMicrophone),
         // Keeping the manager running for the phone app (task 21fa2d8a, RemoteControl.ClaudeHook.cs): the setting.
         ("manager-keep", []) => ManagerKeepCommand("status"),
         ("manager-keep", [var managerKeep]) => ManagerKeepCommand(managerKeep),
