@@ -23,7 +23,7 @@ namespace Deskbar.Core.Tasks;
 // canBeRebased and mergeStateStatus (whether GitHub can land it itself, task cf33474c), base branch, that base branch's head commit, its merge commit, and its own head commit with that commit's check rollup (task e741a4e0). The merge commit's workflow runs come from
 // `gh run list --commit <sha> --json name,status,conclusion,url`. Both parsers fail loudly (Result.Failure) on anything
 // unexpected, as RunningChanges.ParseMerge does: a look that cannot be read is a failed look, never a guess.
-public static class RepoWatch
+public static partial class RepoWatch
 {
     // ------------------------------------------------------------------------------------------------------------------
     // THE POLL RULES (Poll, InFlight, Watched)
@@ -99,7 +99,8 @@ public static class RepoWatch
     /// was seen before (<paramref name="state"/>), giving the new memory and the nudges to deliver. See the rules inline.
     /// Everything is judged against the OLD memory and the memory is updated once at the end, so one poll cannot see its
     /// own changes. A task gets at most two nudges per poll, its rebase texts (WatchNudge.Rebase) in one and the rest in
-    /// the other, each with its texts joined with a newline.
+    /// the other, each with its texts joined with a newline; the red main's news (main went red, or green again, task
+    /// fdf06e82) comes as nudges of its own.
     /// </summary>
     public static RepoWatchStep Poll(RepoWatchState state, TaskBoard board, string repository, IReadOnlyList<PullFacts> facts, DateTimeOffset now)
     {
@@ -117,6 +118,14 @@ public static class RepoWatch
                 .Where(p => p.Key != merged.Key && !task.DeployPullRequestsEnded.Contains(p.Key) && !endingNow.Contains(p.Key))
                 .ToArray();
         var tasksOf = (PullRequestLink link) => flying.Where(x => x.Link.Key == link.Key).Select(x => x.Task).ToArray();
+
+        // THE RED MAIN (Deskbar task fdf06e82, RepoWatch.RedMain.cs): main's head as this poll saw it (the same on every fact
+        // of one answer) starts, carries or ends the repository's red main; then each failure this poll tells on the red
+        // branch is given its role, the first failing task the owner when nobody owns the fix yet, the rest told to wait.
+        var mainStep = MainStep(state, board, repository.ToLowerInvariant(), facts.Select(f => f.Main).FirstOrDefault(m => m.HasValue),
+            flying, facts, f => ChecksFinished(f) && f.Checks == HeadChecks.Failure, now);
+        var (red, roles) = FailureRoles(mainStep.Red, board,
+            facts.Where(f => ChecksFinished(f) && f.Checks == HeadChecks.Failure).SelectMany(f => tasksOf(f.Link).Select(task => (task, f))));
 
         // Why a nudge for each task of a pull request, and only those rules that fire. Each text says whether it asks for a
         // rebase (GITHUB CANNOT LAND IT), which travels as a nudge of its own (WatchNudge.Rebase).
@@ -161,8 +170,11 @@ public static class RepoWatch
             // finished on a head the watch saw pushed or running (ChecksFinished). A pass waits for a snoozed task's
             // snooze to end (its resume briefing reads the checks then), as a BEHIND does above; a failure still
             // reaches it, since only its session can fix it.
+            // While main is red, a failure on it says so instead (RedFailureText): the owner fixes main, the others compare.
             if (ChecksFinished(f) && !(task.IsSnoozed && f.Checks == HeadChecks.Success))
-                yield return (ChecksText(f), false);
+                yield return (red.HasValue && roles.TryGetValue((task.Id, f.Link.Key), out var role)
+                    ? RedFailureText(f, board, red.Value, role)
+                    : ChecksText(f), false);
             // MERGED, only if seen Open before: one first seen already merged (a link recorded late, Deskbar off while
             // it merged) is left to its session under the old rule, since nothing says it is not already past this.
             if (IsNewMerge(f))
@@ -207,6 +219,8 @@ public static class RepoWatch
                 Rebase = g.Key.Rebase,
                 PullRequests = g.Select(x => x.Key).Distinct().Order(StringComparer.Ordinal).ToValueList(),
             })
+            // The red main's own news (main went red with checks already failing, or green again) goes as nudges of its own.
+            .Concat(mainStep.Nudges)
             .ToArray();
 
         var open = facts.Where(f => f.State == PullRequestState.Open).ToArray();
@@ -229,6 +243,11 @@ public static class RepoWatch
             // so is any entry gone stale (ChecksFinished ignores those anyway), which keeps the memory small.
             ChecksSeen = Updated(state.ChecksSeen.Where(kv => !endingNow.Contains(kv.Key) && now - kv.Value.At <= ChecksFresh).ToDictionary(),
                 open.Select(f => KeyValuePair.Create(f.Link.Key, new SeenChecks(f.HeadCommit, f.Checks, now)))),
+            // Task fdf06e82: the repository's red main after this poll (gone once main is green), and the breakers left.
+            RedMains = red.HasValue
+                ? Updated(state.RedMains, [KeyValuePair.Create(repository.ToLowerInvariant(), red.Value)])
+                : state.RedMains.Where(kv => kv.Key != repository.ToLowerInvariant()).ToDictionary(),
+            Breakers = mainStep.Breakers,
         };
         // The deploy pull requests this poll told the end of, per task, for TaskService.Watched to keep on the tasks.
         var deployEnded = facts
@@ -404,24 +423,31 @@ public static class RepoWatch
     /// the poll found for the runs a newer merge cancelled. None or empty means no run took over yet, so the follow goes
     /// on (up to its three hours).
     /// </param>
+    /// <param name="board">
+    /// The board, for the red main's owner by name in a red text (task fdf06e82). Without it the text says "another task".
+    /// </param>
     public static FollowStep Follow(RepoWatchState state, FollowedMerge merge, IReadOnlyList<RunFacts> runs, DateTimeOffset now,
-        IReadOnlyList<string>? usedBefore = null, IReadOnlyList<RunFacts>? later = null)
+        IReadOnlyList<string>? usedBefore = null, IReadOnlyList<RunFacts>? later = null, TaskBoard? board = null)
     {
         var label = merge.Link.Label;
         var repository = $"{merge.Link.Owner}/{merge.Link.Repo}";
         FollowStep Ends(string text, params RedRun[] red) => EndsFollow(state, merge, text, red);
+        // A red run also speaks to the repository's red main (task fdf06e82, RedRunOnMain): this task owns its fix, or
+        // waits for the task that does, or is kept as the breaker the poll makes the owner once it sees main red.
+        FollowStep EndsRed(string text, RedRun red) =>
+            RedRunOnMain(state, board, merge, now) is var (withRed, words) ? EndsFollow(withRed, merge, text + words, red) : Ends(text, red);
 
         // A failed run ends the follow at once, even while others still run: the session must look now, and the manager
         // hears of it too (RedRun). Only the first red run is reported, so one broken merge is one message.
         if (runs.FirstOrDefault(Red) is { } failed)
-            return Ends($"{failed.Name} failed on the merge commit of {label}: {failed.Url}. Look at it; the manager is told too.",
+            return EndsRed($"{failed.Name} failed on the merge commit of {label}: {failed.Url}. Look at it; the manager is told too.",
                 new RedRun(merge.TaskId, repository, failed.Name, failed.Url, now));
 
         // The runs a newer merge cancelled, and for each the run that took over (task 08bafb3c), once all runs finished.
         var carriers = Superseded(runs).Select(cancelled => CarrierOf(cancelled, later ?? [])).ToArray();
         // The run that took over failed: that run ships this merge's change too, so the failure is the session's to look at.
         if (carriers.Where(c => c.HasValue).Select(c => c.Value).FirstOrDefault(Red) is { } failedLater)
-            return Ends($"{failedLater.Name} on the merge commit of {label} was cancelled by a newer merge, and the {failedLater.Name} "
+            return EndsRed($"{failedLater.Name} on the merge commit of {label} was cancelled by a newer merge, and the {failedLater.Name} "
                     + $"run that took over, which carries this merge's commit, failed: {failedLater.Url}. Look at it; the manager is told too.",
                 new RedRun(merge.TaskId, repository, failedLater.Name, failedLater.Url, now));
 
@@ -545,6 +571,8 @@ public static class RepoWatch
         + string.Join(" ", links.Select(l =>
             $"{Alias(l)}: pullRequest(number: {l.Number}) {{ state mergeable canBeRebased mergeStateStatus baseRefName baseRef {{ target {{ oid }} }} mergeCommit {{ oid }} "
             + "commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } } }"))
+        // Main's head and its checks, once per repository (task fdf06e82, RepoWatch.RedMain.cs).
+        + " " + MainQuery
         + " } }";
 
     /// <summary>
@@ -562,9 +590,11 @@ public static class RepoWatch
                 || !data.TryGetProperty("repository", out var repository)
                 || repository.ValueKind != JsonValueKind.Object)
                 return Result.Failure<IReadOnlyList<PullFacts>>($"gh gave no repository: {json}");
+            // Main's head is read once and put on every fact (PullFacts.Main), so the poll's signature stays one list.
+            var main = ParseMain(repository);
             return links
                 .Select(link => repository.TryGetProperty(Alias(link), out var pull) && pull.ValueKind == JsonValueKind.Object
-                    ? ParsePull(link, pull)
+                    ? ParsePull(link, pull).Map(facts => facts with { Main = main })
                     : Result.Failure<PullFacts>($"gh's answer has nothing for {link.Label}: {json}"))
                 .Combine()
                 .Map(facts => (IReadOnlyList<PullFacts>)facts.ToArray());
@@ -695,6 +725,12 @@ public sealed record PullFacts(PullRequestLink Link, PullRequestState State, Mer
 
     /// <summary>The head commit's check rollup (statusCheckRollup.state), None when it has no checks (yet).</summary>
     public HeadChecks Checks { get; init; } = HeadChecks.None;
+
+    /// <summary>
+    /// The repository's default branch as the same answer saw it (task fdf06e82): the same on every fact of one poll, read
+    /// once by RepoWatch.ParseRepository. None when the answer did not carry it.
+    /// </summary>
+    public Maybe<MainFacts> Main { get; init; }
 }
 
 /// <summary>
@@ -823,6 +859,18 @@ public sealed record RepoWatchState(
     /// closed, or once it is more than five minutes old (its pull request left flight, or its repository's polls fail).
     /// </summary>
     public IReadOnlyDictionary<string, SeenChecks> ChecksSeen { get; init; } = new Dictionary<string, SeenChecks>();
+
+    /// <summary>
+    /// Per "owner/repo" lower case, its main while it is red (Deskbar task fdf06e82, RepoWatch.RedMain.cs): who owns the
+    /// fix and who was told to wait. An entry leaves when main is green again.
+    /// </summary>
+    public IReadOnlyDictionary<string, RedMain> RedMains { get; init; } = new Dictionary<string, RedMain>();
+
+    /// <summary>
+    /// Per "owner/repo" lower case, the last followed merge whose run failed before the poll saw main red (task fdf06e82):
+    /// it owns the fix once the poll does, within an hour. Taken when a red main starts.
+    /// </summary>
+    public IReadOnlyDictionary<string, Breaker> Breakers { get; init; } = new Dictionary<string, Breaker>();
 
     public static readonly RepoWatchState Empty = new(
         new Dictionary<string, PullRequestState>(), new Dictionary<string, string>(), [], new Dictionary<string, DateTimeOffset>());
