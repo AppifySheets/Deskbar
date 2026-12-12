@@ -639,7 +639,7 @@ sits a link to the task's issue when that issue lives in the pull request's own 
 companion, so a public pull request does not show the companion's name). A session that rewrites its pull request's
 description with `gh pr edit` gets the button put back; a pull request recorded before this release gets it the next
 time its session edits it. `deskbar.cmd task new-from <url>` does what the click does. A
-session that picked up a colleague's task issue is told to ask there, as a comment that starts with
+session that picked up a colleague's task issue is told to ask there, as a comment whose last line is
 `<!-- deskbar:executor -->`, which wakes the owner's session.
 A script can add and change tasks with `deskbar.cmd task`, and every Claude Code session keeps a task of
 its own here: it joins the task its work continues or creates one, keeps a short status line on it, asks

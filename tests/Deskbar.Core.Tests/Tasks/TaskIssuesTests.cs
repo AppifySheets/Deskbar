@@ -414,7 +414,7 @@ public sealed class TaskIssuesTests
         Assert.Equal([1L], TaskIssues.Step(owner, facts, "p").NewComments.Select(c => c.Id));
         // And the nudge tells the clicker's session to answer with the asker marker.
         var nudge = TaskIssues.Nudge(Pr7, TaskIssues.Step(clicker, facts, "p"));
-        Assert.Contains($"starting with the line `{TaskIssues.AskerMarker}`", nudge);
+        Assert.Contains($"ending with the line `{TaskIssues.AskerMarker}`", nudge);
     }
 
     // Final review of PR 2, M1: a click-made task waiting for Start (Unclaimed) hears another PC's claim on its Picked
@@ -547,7 +547,7 @@ public sealed class TaskIssuesTests
 
         var toAuthor = TaskIssues.Nudge(Pr7, author);
         Assert.Contains("New on the pull request [r#7]", toAuthor);
-        Assert.Contains("`gh pr comment`, starting with the line `<!-- deskbar:author -->`", toAuthor);
+        Assert.Contains("`gh pr comment`, ending with the line `<!-- deskbar:author -->`", toAuthor);
         Assert.Contains("task ask first", toAuthor);
         Assert.Contains("`<!-- deskbar:asker -->`", TaskIssues.Nudge(Pr7, asked));
         Assert.DoesNotContain("pull request", TaskIssues.Nudge(Issue3,
@@ -591,5 +591,48 @@ public sealed class TaskIssuesTests
         Assert.Equal([7, 12], TaskIssues.ParseChanged("7\r\n12\n").Value);
         Assert.Empty(TaskIssues.ParseChanged("").Value);
         Assert.True(TaskIssues.ParseChanged("gh: Not Found (HTTP 404)").IsFailure);
+    }
+
+    // Deskbar-reports #60: a side marker as the LAST line, so a comment still starts with its author's words (a
+    // colleague's watcher checked that bodies start with "Client:"), reads back as the first-line marker always did.
+    [Fact]
+    public void A_marker_on_the_last_line_tells_the_side_as_one_on_the_first()
+    {
+        var theirs = Comment(1, "jane", "Client: the GPC shop.\n\n" + TaskIssues.ExecutorMarker);
+        var mine = Comment(2, "jane", "Client: done.\n" + TaskIssues.BusinessMarker);
+
+        Assert.True(TaskIssues.FromOtherSide(theirs, IssueSide.Filed, "jane"));
+        Assert.False(TaskIssues.FromOtherSide(mine, IssueSide.Filed, "jane"));
+        Assert.Equal("Client: the GPC shop.", TaskIssues.Text(theirs));
+        Assert.Equal(TaskIssues.ExecutorMarker, TaskIssues.MarkerOf(theirs.Body).Value);
+    }
+
+    // Only the four side markers count at the end: Deskbar's other hidden lines (an issue's task marker, the Start
+    // button's) close what it posts, and none of them is a side's word. A marker in the middle counts for nothing.
+    [Fact]
+    public void Only_a_side_marker_counts_as_the_last_line()
+    {
+        Assert.False(TaskIssues.HasMarker("Text\n<!-- deskbar:task 2c3b4c5c-0000-0000-0000-000000000000 -->"));
+        Assert.False(TaskIssues.HasMarker("Text\n<!-- deskbar:start -->"));
+        Assert.False(TaskIssues.HasMarker("First\n" + TaskIssues.AskerMarker + "\nOne\nTwo\nThree"));
+        // A signature after the marker (a model-name line, a footer) still leaves it the comment's marker.
+        Assert.True(TaskIssues.HasMarker("Answer\n" + TaskIssues.AskerMarker + "\n\n*opus5*", TaskIssues.AskerMarker));
+        Assert.Equal("Answer\n\n*opus5*", TaskIssues.WithoutMarker("Answer\n" + TaskIssues.AskerMarker + "\n\n*opus5*"));
+        Assert.Equal("Text\n<!-- deskbar:start -->", TaskIssues.WithoutMarker("Text\n<!-- deskbar:start -->"));
+        Assert.True(TaskIssues.HasMarker("  " + TaskIssues.AskerMarker + "\r\nOld style", TaskIssues.AskerMarker));
+        Assert.True(TaskIssues.HasMarker("New style\r\n" + TaskIssues.AskerMarker + "\r\n", TaskIssues.AskerMarker));
+        Assert.Equal("New style", TaskIssues.WithoutMarker("New style\r\n" + TaskIssues.AskerMarker + "\r\n"));
+        Assert.Equal("Old style", TaskIssues.WithoutMarker(TaskIssues.AskerMarker + "\nOld style"));
+    }
+
+    // An unmarked own-login comment from another PC is still the other side's; one marked at the end with this side's
+    // marker is this side's own, posted or not.
+    [Fact]
+    public void An_own_marker_at_the_end_keeps_an_unposted_comment_this_sides()
+    {
+        var marked = Comment(9, "jane", "Answered.\n" + TaskIssues.ExecutorMarker);
+
+        Assert.False(TaskIssues.FromOtherSide(marked, IssueSide.Picked, "jane"));
+        Assert.True(TaskIssues.FromOtherSide(Comment(10, "jane", "Answered."), IssueSide.Picked, "jane"));
     }
 }

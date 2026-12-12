@@ -126,8 +126,8 @@ public static class InboxRules
     public static bool Asks(IssueComment comment, string login) =>
         !comment.Bot && !comment.Login.EndsWith("[bot]", StringComparison.OrdinalIgnoreCase) && ClaimOf(comment.Body).HasNoValue
         && (string.Equals(comment.Login, login, StringComparison.OrdinalIgnoreCase)
-            ? comment.Body.TrimStart() is var body
-              && (body.StartsWith(TaskIssues.AskerMarker, StringComparison.Ordinal) || body.StartsWith(TaskIssues.BusinessMarker, StringComparison.Ordinal))
+            // The marker line, first or last (TaskIssues.MarkerOf, Deskbar-reports #60).
+            ? TaskIssues.HasMarker(comment.Body, TaskIssues.AskerMarker) || TaskIssues.HasMarker(comment.Body, TaskIssues.BusinessMarker)
             : TaskIssues.Trusted(comment));
 
     /// <summary>

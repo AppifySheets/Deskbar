@@ -932,15 +932,15 @@ static class ClaudeSkill
         and starts their Claude on it, and replies come back to you as comments.
 
         - On a pull request: `gh pr edit <n> --add-assignee <login> --add-label claude`, then `gh pr comment <n>` with
-          the question, its first line `<!-- deskbar:asker -->`.
-        - For something new: `gh issue create --assignee <login> --label claude`, the body's first line
+          the question, its last line `<!-- deskbar:asker -->`.
+        - For something new: `gh issue create --assignee <login> --label claude`, the body's last line
           `<!-- deskbar:business -->`. With no assignee, the team takes it: whoever's Claude gets there first.
         - If the label does not exist yet, create it with `gh label create claude` when you have write access, or tell
           the user.
         - Then end your turn. Deskbar wakes you with the answer, so do not poll.
         - A "Start a Deskbar task" button atop an issue or pull request gives anyone their own task for it: it starts
           nothing, and only Start in Deskbar starts a session. To ask the owner of a task's own issue (its second
-          line, under the "Kept by Deskbar" line, is that button), comment on it, starting with
+          line, under the "Kept by Deskbar" line, is that button), comment on it, ending with the line
           `<!-- deskbar:executor -->`.
 
         {{(tasks && hooksInstalled ? WithBlankLine(YourTask) : "")}}## Asking for the user

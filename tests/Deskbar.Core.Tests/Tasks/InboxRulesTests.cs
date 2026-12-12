@@ -92,6 +92,9 @@ public sealed class InboxRulesTests
         Assert.False(InboxRules.AskedSince([At(1, "p", TaskIssues.ExecutorMarker + "\nDone", "CONTRIBUTOR")], "p", T));
         Assert.False(InboxRules.AskedSince([At(1, "p", TaskIssues.AuthorMarker + "\nDone", "MEMBER")], "p", T));
         Assert.False(InboxRules.AskedSince([At(1, "p", "One more thing", "MEMBER")], "p", T));
+        // Deskbar-reports #60: the marker as the last line counts as it does on the first.
+        Assert.True(InboxRules.AskedSince([At(1, "p", "One more thing\n" + TaskIssues.BusinessMarker, "CONTRIBUTOR")], "p", T));
+        Assert.False(InboxRules.AskedSince([At(1, "p", "Done\n" + TaskIssues.ExecutorMarker, "CONTRIBUTOR")], "p", T));
     }
 
     [Fact]
