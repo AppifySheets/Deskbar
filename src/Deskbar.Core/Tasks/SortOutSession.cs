@@ -1,0 +1,27 @@
+namespace Deskbar.Core.Tasks;
+
+/// <summary>
+/// The sort-out session: a short Claude session started for a task flagged <see cref="TaskItem.SortingOut"/> (the add
+/// boxes' "Sort it out" target). It files the task into the right workspace and repo, then hands it back. Design:
+/// docs/superpowers/specs/2026-12-12-intake-session-design.md.
+/// </summary>
+public static class SortOutSession
+{
+    /// <summary>The session's folder name under the state directory.</summary>
+    public const string FolderName = "sort-out";
+
+    /// <summary>The model the session runs on: sorting a task out is a small job.</summary>
+    public const string Model = "sonnet";
+
+    // Like the manager, it lives under the state directory (so DESKBAR_APPDATA moves it too), which keeps its cwd out of
+    // every repo and lets its sessions be told apart from the user's by folder alone.
+    public static string FolderIn(string stateDir) => Path.Combine(stateDir, FolderName);
+
+    // Compared by ClaudeStart.FolderKey (slashes and trailing separators trimmed) and without regard to case, so the folder
+    // a hook or the pipe reports matches however Windows or the client spelled it. Forward slashes are folded to
+    // backslashes first, because FolderKey only trims them.
+    public static bool IsSortOutFolder(string stateDir, string folder) =>
+        string.Equals(Key(FolderIn(stateDir)), Key(folder), StringComparison.OrdinalIgnoreCase);
+
+    static string Key(string folder) => ClaudeStart.FolderKey(folder.Replace('/', '\\'));
+}
