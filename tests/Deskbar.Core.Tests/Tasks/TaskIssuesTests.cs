@@ -323,6 +323,22 @@ public sealed class TaskIssuesTests
         });
     }
 
+    // Final review F3: Deskbar closes and reopens a Briefing issue itself, following the task, so the watch must not echo
+    // that back as a line and a nudge. Closed is still recorded, so the record stays true.
+    [Fact]
+    public void A_briefing_issue_closed_or_reopened_on_github_tells_nothing()
+    {
+        var issue = new TaskIssue(Issue3, IssueSide.Briefing, 5, false);
+        var closed = TaskIssues.Step(issue, new IssueFacts(true, "completed", []), "jane");
+        Assert.False(closed.Tells);
+        Assert.False(closed.ClosedReason.HasValue);
+        Assert.True(closed.Issue.Closed);
+
+        var reopened = TaskIssues.Step(closed.Issue, new IssueFacts(false, "reopened", []), "jane");
+        Assert.False(reopened.Tells);
+        Assert.False(reopened.Issue.Closed);
+    }
+
     // Ruling R1: a session that asked on another task's Briefing issue (Asked, kind Issue) writes the executor marker, so
     // the briefing's business-marked comments are the other side and its own executor-marked ones are not.
     [Fact]
