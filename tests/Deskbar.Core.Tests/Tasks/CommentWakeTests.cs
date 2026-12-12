@@ -527,6 +527,53 @@ public sealed class CommentWakeTests
         Assert.Equal(new WakePlan.WaitsAtStart("aaaaaaaa-1"), plan);
     }
 
+    // --- a session started moments ago and not listed yet (Deskbar task 2d7d202f, LateListing) -------------------------
+
+    // Deskbar-reports #36: the task's old session cannot be resumed, a start's session is on its way but not listed, and the
+    // user's comment started one more. With the start's claim passed in, nothing starts beside the coming session.
+    [Fact]
+    public void A_comment_while_a_started_session_is_not_listed_yet_starts_nothing()
+    {
+        var task = Task(TaskStatus.InProgress, Session("aaaaaaaa-1", 0, live: false));
+
+        var plan = CommentWake.Plan(task, [], _ => false, NeverLapsed, startsNew: true, unlisted: Maybe.From("cccccccc"));
+
+        Assert.Equal(new WakePlan.NotListedYet("cccccccc"), plan);
+    }
+
+    // An older session with a transcript is not resumed beside the coming one either: that would be two sessions again.
+    [Fact]
+    public void An_older_resumable_session_is_not_resumed_beside_one_still_to_be_listed()
+    {
+        var older = Session("aaaaaaaa-1", 0, live: false);
+        var task = Task(TaskStatus.InProgress, older);
+
+        var plan = CommentWake.Plan(task, [], s => s.Id == older.Id, NeverLapsed, unlisted: Maybe.From("cccccccc"));
+
+        Assert.Equal(new WakePlan.NotListedYet("cccccccc"), plan);
+    }
+
+    // A session of the task that runs still takes the comment: it can read it, and the coming one joins beside it anyway.
+    [Fact]
+    public void A_running_session_still_gets_the_comment_while_another_start_is_not_listed()
+    {
+        var running = Session("aaaaaaaa-1", 0);
+        var task = Task(TaskStatus.InProgress, running);
+
+        var plan = CommentWake.Plan(task, [Listed("aaaaaaaa-1")], _ => true, NeverLapsed, unlisted: Maybe.From("cccccccc"));
+
+        Assert.IsNotType<WakePlan.NotListedYet>(plan);
+    }
+
+    // The claim holds its task for LateListing.HoldsFor, then holds nothing (the late line tells Petre to start again).
+    [Fact]
+    public void A_start_claim_holds_its_task_for_five_minutes()
+    {
+        Assert.True(LateListing.Holds(At, At.AddMinutes(4)));
+        Assert.False(LateListing.Holds(At, At.AddMinutes(5)));
+        Assert.True(LateListing.Says(LateListing.StillComingLine("cccccccc")));
+    }
+
     // A session of the task that runs takes the comment by the usual road: it can read it.
     [Fact]
     public void A_running_session_of_the_task_still_gets_the_comment()

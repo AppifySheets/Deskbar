@@ -295,6 +295,13 @@ sealed class CommentWaker : IDisposable
     /// </summary>
     public Func<TaskSession, bool>? Unbegun { get; init; }
 
+    /// <summary>
+    /// The short id of a session Deskbar started for a task moments ago that Claude Code has not listed yet
+    /// (ClaudeSessions.Unlisted, Deskbar task 2d7d202f): while one is coming and none of the task's sessions runs,
+    /// CommentWake.Plan answers NotListedYet and nothing is started or resumed beside it. None by default, as before.
+    /// </summary>
+    public Func<Guid, Maybe<string>>? Unlisted { get; init; }
+
     // When the thread was last told each session waits at its start (WakePlan.WaitsAtStart), so a run of comments, or
     // Deskbar's own messages, does not write the same line each time. It is said again for a comment that arrives at least
     // WaitsLineEvery after the last time, so a user who comes back to a task that still waits is told it still does. UI
@@ -977,7 +984,9 @@ sealed class CommentWaker : IDisposable
             // Not one that moved on to another task (Deskbar task 3dba7cb0, review finding 2): it will never read this thread.
             && !task.Sessions.Any(session => !session.Moved && tasks.Now - session.Joined < JustJoined);
         // Unbegun (Deskbar-reports #32): a session of the task waiting on a question at its start makes the plan WaitsAtStart.
-        var planned = Restrained(CommentWake.Plan(task, listed.ToList(), hasTranscript, Lapsed, ToInbox, delivery.Chrome || typed.HasValue, compactFirst, startsNew, Unbegun, tasks.Now),
+        // Unlisted (task 2d7d202f): a session started moments ago and not listed yet makes the plan NotListedYet.
+        var planned = Restrained(CommentWake.Plan(task, listed.ToList(), hasTranscript, Lapsed, ToInbox, delivery.Chrome || typed.HasValue, compactFirst, startsNew, Unbegun, tasks.Now,
+                Unlisted?.Invoke(task.Id) ?? Maybe<string>.None),
             delivery, Lapsed, typed.HasValue);
         // STOP AND SEND (task 060f6502): only a plan StopAndSend itself turned takes its road below, never one CommentWake
         // made a StopThenResume already (a lapsed waiter, a row with no process, @browser, compact first): those are not
@@ -1228,6 +1237,18 @@ sealed class CommentWaker : IDisposable
                 {
                     toldWaitsAtStart = toldWaitsAtStart.SetItem(waitingId, tasks.Now);
                     tasks.Note(taskId, WaitingAtStart.CommentLine(waitingId));
+                }
+                break;
+            // A SESSION STARTED MOMENTS AGO AND NOT LISTED YET (task 2d7d202f, LateListing's header): as WaitsAtStart, nothing
+            // is sent, started or resumed beside it, the message is undelivered, and the thread says so at most once per
+            // WaitsLineEvery per coming session (the same dictionary: the ids are short ones here, full ones there).
+            case WakePlan.NotListedYet(var comingId):
+                delivery.Undelivered?.Invoke();
+                trace?.Invoke($"comment waker: {delivery.What} on {taskId} not sent, session {comingId} was started for it and is not listed yet");
+                if (!delivery.Quiet && !(toldWaitsAtStart.TryGetValue(comingId, out var toldComingAt) && tasks.Now - toldComingAt < WaitsLineEvery))
+                {
+                    toldWaitsAtStart = toldWaitsAtStart.SetItem(comingId, tasks.Now);
+                    tasks.Note(taskId, LateListing.CommentLine(comingId));
                 }
                 break;
             // A recurring task between runs (see startRun at the constructor): the comment is already in the thread, which

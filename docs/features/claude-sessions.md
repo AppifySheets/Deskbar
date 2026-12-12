@@ -224,6 +224,10 @@ Deskbar notices this when it starts the session: it is listed with no process, h
 
 To answer it, press **Open** on the session's line. If no question shows there, run `claude agents` in a terminal, select the session and press Enter. Once you answer, the session runs and joins the task as usual. Setting `enableAllProjectMcpServers` in the project's settings did not stop the question on the machine where this was first seen, so answering it once is the reliable fix.
 
+## A session that is listed late
+
+On a busy computer, `claude agents` can take longer than Deskbar's start wait (about twelve seconds) to show a session that `claude --bg` has already started. The thread then says "Claude Code had not listed it after 12 seconds ... it joins the task when it appears", and it joins as soon as the list shows it. For five minutes after such a start, nothing else of Deskbar's starts a second session on the task: a comment is not sent and starts or resumes nothing (the thread says a session is on its way, and says so again after ten minutes), and a start nobody clicked for (a recurring run, a session's `task start`) launches nothing. A session of the task that is already running still gets the comment. After five minutes, if the session has still not joined, press Start again: your own Start always goes ahead.
+
 ## Recurring tasks
 
 A [recurring task](tasks.md#recurring-tasks) starts a fresh Claude session at each time it is due. Deskbar starts it in the background, in the task's folder, on Sonnet unless the repeat names another model, and it opens no window and takes no focus. The session reads the task, does the work, comments and marks the task done. About a minute after it goes idle Deskbar stops it, unless you have it open in a window, so finished runs do not pile up in `claude agents`.

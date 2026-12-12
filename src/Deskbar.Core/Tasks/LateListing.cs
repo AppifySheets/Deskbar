@@ -24,8 +24,45 @@ namespace Deskbar.Core.Tasks;
 // yet and needs nothing.
 //
 // The manager's start (ClaudeSessions.RunAndFind) has no task and no claim, so its "did not list it" keeps its own wording.
+//
+// A SESSION STILL TO BE LISTED HOLDS ITS TASK FOR A WHILE (Deskbar task 2d7d202f; Deskbar-reports #29, #36, #37). The claim
+// joined the late session once it showed, but nothing else knew about it: the start's own guard (ClaudeSessions.launching)
+// ends with the wait, and the task has no session yet, so the next comment found "no session left to resume" and started
+// another (WakePlan.StartNew), and a queued start (a recurring run, a session's `task start`) launched another. On a slow
+// machine every one of those was listed late too, so each try added one more session to the task: four on one report's
+// task, eight on another's. So for HoldsFor after the start, a claim still waiting holds its task: a capped start launches
+// nothing (ClaudeSessions.Start, StillComingLine) and a comment or one of Deskbar's messages starts and resumes nothing
+// (CommentWake.Plan, WakePlan.NotListedYet, CommentLine). After HoldsFor the claim still joins the session if it ever
+// shows, but holds nothing, which is when Line tells Petre to start the task again. His own click (an uncapped start) goes
+// at any time: it is his act, and the way out the lines name.
 public static class LateListing
 {
+    /// <summary>
+    /// How long a start's claim on a session Claude Code has not listed yet holds its task (see the header): the "few
+    /// minutes" <see cref="Line"/> asks Petre to wait. One report's session joined about two minutes after its start.
+    /// </summary>
+    public static readonly TimeSpan HoldsFor = TimeSpan.FromMinutes(5);
+
+    /// <summary>Whether a claim made at <paramref name="claimedAt"/> still holds its task at <paramref name="now"/>.</summary>
+    public static bool Holds(DateTimeOffset claimedAt, DateTimeOffset now) => now - claimedAt < HoldsFor;
+
+    /// <summary>
+    /// A capped start asked for while the task's last start still waits for its session to be listed (see the header):
+    /// nothing was launched. It carries the marker, so the callers say it in the thread only, as they say <see cref="Line"/>.
+    /// </summary>
+    public static string StillComingLine(string shortId) =>
+        $"Session {shortId}, which Deskbar started for this task moments ago, is not listed by Claude Code yet, so no second "
+        + $"session was started. It {Marker}. If it has not joined in a few minutes, start the task again.";
+
+    /// <summary>
+    /// What the thread says when a comment or one of Deskbar's messages finds the task's last start still waiting to be
+    /// listed (WakePlan.NotListedYet): nothing was sent and nothing else was started or resumed.
+    /// </summary>
+    public static string CommentLine(string shortId) =>
+        $"Session {shortId}, which Deskbar started for this task moments ago, is not listed by Claude Code yet, so the comment "
+        + "was not sent to Claude and no other session was started. Once it joins it can read the thread. If it has not "
+        + "joined in a few minutes, start the task again.";
+
     /// <summary>The words every such line carries, so a caller holding only the failure's text can tell it apart (<see cref="Says"/>).</summary>
     public const string Marker = "joins the task when it appears";
 
