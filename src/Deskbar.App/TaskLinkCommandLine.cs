@@ -1,3 +1,4 @@
+using CSharpFunctionalExtensions;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Deskbar.Core.Control;
@@ -46,10 +47,16 @@ static class TaskLinkCommandLine
     public static int Run(IReadOnlyList<string> args)
     {
         // A click has no console to print to, so whatever goes wrong is said in a message box.
-        if (args.Count != 1 || TaskLink.TaskIdOf(args[0]) is not { HasValue: true } found)
+        // Two verbs arrive here: task/<id> opens a task, new/<thread url> (the "Start a Deskbar task" button, spec
+        // docs/superpowers/specs/2026-12-10-task-issue-design.md, "The button") makes one from a GitHub thread. TaskIdOf
+        // never accepts a new/ form, so the order of the two checks is not what keeps them apart.
+        var thread = args.Count == 1 ? TaskLink.ThreadOf(args[0]) : Maybe<IssueLink>.None;
+        if (args.Count != 1 || (TaskLink.TaskIdOf(args[0]) is not { HasValue: true } && !thread.HasValue))
             return Tell($"This is not a link to a Deskbar task:\n\n{string.Join(" ", args)}", ControlReply.Failed);
-        var id = found.Value;
-        string[] open = ["task", "open", id];
+        var id = TaskLink.TaskIdOf(args[0]).GetValueOrDefault("");
+        // new-from takes the canonical thread url, never the raw argument. The running copy answers "unknown command"
+        // until the control command exists (a later task of the plan); the retry and not-running paths are the same.
+        string[] open = thread.HasValue ? ["task", "new-from", thread.Value.Url] : ["task", "open", id];
 
         // The shell started this process from a click, so it may bring a window forward; the window to bring forward
         // belongs to the running Deskbar, another process. Passing the right on lets that window come to the front
@@ -81,6 +88,11 @@ static class TaskLinkCommandLine
     static int Result(string id, ControlReply reply) =>
         reply.ExitCode == ControlReply.Ok
             ? reply.ExitCode
+            // The new/ verb has no task id: say what failed in terms of the button.
+            : id.Length == 0
+                ? Tell(reply.ExitCode == ControlReply.NotRunning
+                    ? "Deskbar did not answer, so the task could not be started. Start Deskbar and click the button again."
+                    : $"Deskbar could not start a task from this thread.\n\n{reply.Output}", reply.ExitCode)
             : Tell(reply.ExitCode == ControlReply.NotRunning
                 ? $"Deskbar did not answer, so task {id[..8]} could not be opened. Start Deskbar and click the link again."
                 // The board has no such task: most likely a link from someone else's pull request or issue, which

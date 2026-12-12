@@ -81,6 +81,48 @@ public static class TaskLink
         + "names a task on their PC, so it opens only there.\n\n"
         + "If the task was yours, it is no longer on this PC's task list.";
 
+    // THE "START A DESKBAR TASK" BUTTON (spec docs/superpowers/specs/2026-12-10-task-issue-design.md, "The button").
+    // A button atop a GitHub issue or pull request names that THREAD, not a task: a click makes a task from it, or
+    // opens the one that already holds it. Same two forms as a task link, because GitHub keeps only https links:
+    //   * https://deskbar.app/new#<thread url>, what is written in the thread (the page hands it on to the protocol);
+    //   * deskbar://new/<escaped thread url>, what Windows hands to Deskbar.exe.
+    public const string NewPage = "https://deskbar.app/new";
+
+    // The link to write in a thread.
+    public static string NewWeb(IssueLink thread) => $"{NewPage}#{thread.Url}";
+
+    // The link Windows hands to Deskbar.exe: the thread url is escaped once, so its slashes and colon survive the trip.
+    public static string NewApp(IssueLink thread) => $"{Scheme}://new/{Uri.EscapeDataString(thread.Url)}";
+
+    // The button markdown: an image (the badge on the site) that links to the new page with the thread.
+    public static string StartButton(IssueLink thread) =>
+        $"[![Start a Deskbar task](https://deskbar.app/badge/start-task.svg)]({NewWeb(thread)})";
+
+    // deskbar://new/ or deskbar:new/ (a browser sometimes drops the slashes), up to the escaped thread url. The prefix
+    // is optional so the bare GitHub url is accepted as well.
+    static readonly Regex NewPrefix = new(@"^deskbar:(?://)?new/", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    // Only a GitHub issue or pull request, anchored: no other host, no query, no fragment, no trailing path.
+    static readonly Regex ThreadPattern = new(
+        @"^https://github\.com/(?<owner>[A-Za-z0-9-]+)/(?<repo>[A-Za-z0-9._-]+)/(?<kind>issues|pull)/(?<n>[0-9]+)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    // The thread a new link names; None for anything else. The text is decoded EXACTLY ONCE: a second decode is how a
+    // double-encoded link (https%253A...) would turn into something the pattern accepts, so what still holds a '%'
+    // after the one decode is refused outright. Owner and repo are lower-cased, as IssueLink.Key compares them.
+    public static Maybe<IssueLink> ThreadOf(string? link) =>
+        link is { Length: > 0 }
+        && Uri.UnescapeDataString(NewPrefix.Replace(link.Trim(), "")).Trim() is var url
+        && !url.Contains('%')
+        && ThreadPattern.Match(url) is { Success: true } m
+        && int.TryParse(m.Groups["n"].Value, out var number)
+            ? new IssueLink(
+                m.Groups["owner"].Value.ToLowerInvariant(),
+                m.Groups["repo"].Value.ToLowerInvariant(),
+                number,
+                m.Groups["kind"].Value.Equals("pull", StringComparison.OrdinalIgnoreCase) ? IssueKind.PullRequest : IssueKind.Issue)
+            : Maybe<IssueLink>.None;
+
     // Whether a link opens a task, the web form included: Deskbar's own markdown opens it directly rather than going
     // out to the browser and back (MarkdownBlocks).
     public static bool Is(string? link) => TaskIdOf(link).HasValue;
