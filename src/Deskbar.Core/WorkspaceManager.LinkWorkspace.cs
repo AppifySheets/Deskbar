@@ -58,8 +58,17 @@ public sealed partial class WorkspaceManager
         trace?.Invoke($"link workspace: '{name}' for {open.Link.Host}, companion {open.Companion.Map(c => $"0x{c.Value:X}").GetValueOrDefault("none")}");
         // Marked a throwaway at once, as a task page's workspace is (MarkThrowaway, task e8344117): Petre counts it as one
         // ("throwaway workspaces ... claude-to-claude questions.. is such"), so it goes once both windows have closed or
-        // moved out, and renaming it keeps it. The 30s grace covers a link whose window has not arrived yet.
-        return InsertWorkspace(name, index, group).Map(MarkThrowaway).Bind(workspace =>
+        // moved out, and renaming it keeps it. The 30s grace holds it even once the task window is in: the browser's
+        // window may take that long to appear, and the task window leaving first must not take the workspace with it.
+        // A group of one it joins is noted, so its removal puts that group back (as NewThrowawayBesideCurrent does).
+        return InsertWorkspace(name, index, group)
+            .Map(workspace => MarkThrowaway(workspace, holdsThroughGrace: true))
+            .Tap(workspace =>
+            {
+                if (group is { } joined && State.Workspaces.Count(w => w.GroupId == joined) == 2)
+                    keepsGroupOfOne[workspace.Id] = joined;
+            })
+            .Bind(workspace =>
             GoInto(workspace, open.Companion)
                 .Bind(() => StartLink(workspace, open))
                 .Map(() => workspace));

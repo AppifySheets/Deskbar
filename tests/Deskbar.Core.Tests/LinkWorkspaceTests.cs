@@ -22,9 +22,11 @@ public class LinkWorkspaceTests
     static readonly Uri Link = new("https://example.com/page");
     static readonly WindowHandle TaskWindow = new(0x10);
 
+    DateTimeOffset time = new(2026, 12, 13, 10, 0, 0, TimeSpan.Zero);
+
     WorkspaceManager Started()
     {
-        var manager = new WorkspaceManager(desktops, monitor, titles, store, ownProcessId: 4242);
+        var manager = new WorkspaceManager(desktops, monitor, titles, store, clock: () => time, ownProcessId: 4242);
         Assert.True(manager.Start().IsSuccess);
         return manager;
     }
@@ -186,6 +188,11 @@ public class LinkWorkspaceTests
         desktops.WindowPlacements.Remove(TaskWindow);
         monitor.Subject.OnNext(new WindowEvent(WindowEventKind.Disappeared, TaskWindowInfo));
 
+        // The browser's window may still be on its way: the grace holds the workspace although the task window has left.
+        Assert.Contains(manager.State.Workspaces, w => w.Id == made.Value.Id);
+
+        time += TimeSpan.FromSeconds(31);
+        manager.RepairWindowList();
         Assert.DoesNotContain(manager.State.Workspaces, w => w.Id == made.Value.Id);
     }
 

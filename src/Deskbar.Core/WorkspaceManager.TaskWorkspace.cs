@@ -72,7 +72,7 @@ public sealed partial class WorkspaceManager
                       (madeGroup ? ", grouping it" : ""));
         var made = InsertWorkspace(name, index, group.Value)
             .Map(workspace => TakeSettings(workspace, front))
-            .Map(MarkThrowaway);
+            .Map(workspace => MarkThrowaway(workspace));
         // A group made for a workspace that never came is undone: the one in front leaves it, which dissolves it.
         if (made.IsFailure && madeGroup) LeaveGroup(front.Value.Id);
         // A group of one that was already there is noted, so the removal puts it back (see the header).
@@ -88,10 +88,19 @@ public sealed partial class WorkspaceManager
             .GetValueOrDefault(Maybe<Workspace>.None);
 
     // Step 4: the throwaway mark on the record as it stands now, and the grace period started.
-    Workspace MarkThrowaway(Workspace made)
+    //
+    // The grace BEFORE the mark (review of task e8344117): Persist pulses the bar, whose rebuild makes COM calls that pump
+    // messages, so a window event can run RemoveEmptiedBreakOuts in the middle of it. A marked workspace in neither
+    // heldAWindow nor throwawayGraceUntil counts as restored from an earlier run (MayRemoveEmptied), and once the run is
+    // a few minutes old it would go there and then, empty, before its window had a chance to arrive.
+    //
+    // `holdsThroughGrace`: the grace holds the workspace even after it has held a window (a chat link's, see
+    // WorkspaceManager.LinkWorkspace.cs: its task window may leave before the browser's window has appeared).
+    Workspace MarkThrowaway(Workspace made, bool holdsThroughGrace = false)
     {
-        Persist(State with { Workspaces = State.Workspaces.Select(w => w.Id == made.Id ? w with { BrokenOut = true } : w).ToList() });
         throwawayGraceUntil[made.Id] = now() + ThrowawayGrace;
+        if (holdsThroughGrace) graceHolds.Add(made.Id);
+        Persist(State with { Workspaces = State.Workspaces.Select(w => w.Id == made.Id ? w with { BrokenOut = true } : w).ToList() });
         return State.Workspaces.FirstOrDefault(w => w.Id == made.Id) ?? made with { BrokenOut = true };
     }
 
@@ -123,11 +132,22 @@ public sealed partial class WorkspaceManager
     //
     // Every throwaway made this run is in heldAWindow (a break-out, marked only once its windows are in) or in
     // throwawayGraceUntil (MarkThrowaway), so one in neither was marked before this run started.
+    //
+    // Two exceptions keep one: a workspace whose grace holds through its window (graceHolds) while that grace runs, and
+    // one whose removal already failed this run (removalFailed), so a failure is traced once and not retried every 5s.
     bool MayRemoveEmptied(Guid workspaceId) =>
-        heldAWindow.Contains(workspaceId)
-        || (throwawayGraceUntil.TryGetValue(workspaceId, out var until)
-            ? now() >= until
-            : startedAt is { } started && now() >= started + AfterStartGrace);
+        !removalFailed.Contains(workspaceId)
+        && !(graceHolds.Contains(workspaceId) && throwawayGraceUntil.TryGetValue(workspaceId, out var held) && now() < held)
+        && (heldAWindow.Contains(workspaceId)
+            || (throwawayGraceUntil.TryGetValue(workspaceId, out var until)
+                ? now() >= until
+                : startedAt is { } started && now() >= started + AfterStartGrace));
+
+    // Throwaways whose grace period holds them even after they have held a window (MarkThrowaway's holdsThroughGrace).
+    readonly HashSet<Guid> graceHolds = [];
+
+    // Throwaways whose removal failed this run: kept until the next start, as they were before task e8344117.
+    readonly HashSet<Guid> removalFailed = [];
 
     // THROWAWAYS FROM AN EARLIER RUN (Deskbar task e8344117). Petre: "throwaway workspaces that are still there after
     // deskbar restart may not be deleted". heldAWindow is live-only, so a throwaway restored from state.json used to be
