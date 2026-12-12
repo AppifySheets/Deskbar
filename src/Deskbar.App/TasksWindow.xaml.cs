@@ -483,6 +483,10 @@ public partial class TasksWindow : Window
         // The mode pill on a page's box foot follows every view, drawn or not (task 423db406): a hook's mode, or a switch
         // starting or ending, pulses the board without changing anything the page's signature holds. In place, no draw.
         ShowModeLine();
+        // The working line follows every view too (Deskbar task 05ff383d): a compaction or a wake beginning or ending
+        // pulses the board and changes nothing the page's signature holds, and a session that is not live has no poll
+        // bringing anything new. In place, no draw.
+        if (transcript is { } poll) ShowProgress(poll);
         // A view arriving in the middle of a draw (a pulse pumped by something the draw did) is held, and drawn by the
         // Flush at the end of that draw (fix round 1).
         if (MustWait || drawing)

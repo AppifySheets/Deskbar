@@ -1924,6 +1924,21 @@ public sealed class ClaudeTaskActions : IDisposable
     public bool TakingMessage(TaskItem task) => Latest.HasValue && task.Sessions.Any(s => seams.TakingMessage(s.Id));
 
     /// <summary>
+    /// What Deskbar is doing to one of the task's sessions while it cannot run yet (Deskbar task 05ff383d, ClaudeWakeStep):
+    /// a compaction before its resume wins over a plain wake, since it is the long one. None when nothing is under way, and
+    /// before the first list (Latest), as TakingMessage. The task's page shows it as its working line.
+    /// </summary>
+    public Maybe<ClaudeWakeStep> WakeStep(TaskItem task) =>
+        Latest.HasValue
+            ? task.Sessions
+                .Select(s => seams.WakeStep(s.Id))
+                .Where(step => step.HasValue)
+                .Select(step => step.Value)
+                .OrderBy(step => step.Words == ClaudeWakeStep.CompactingWords ? 0 : 1)
+                .TryFirst()
+            : Maybe<ClaudeWakeStep>.None;
+
+    /// <summary>
     /// Whether a start of the task is in flight (task ef2b68c9, ClaudeSessions.Starting): asked for, its session not yet
     /// found. The task's window shows "Claude is starting" in place of "Start Claude on this" meanwhile, since a second
     /// click there would only get the same session (ClaudeSessions.Launch). Pulses Changed when it flips, through
@@ -2015,6 +2030,12 @@ public sealed record ClaudeTaskSeams(
     /// TakingMessage(TaskItem) reads for the task's working mark. Never by default, so a test that does not hand one in counts by the list alone.
     /// </summary>
     public Func<string, bool> TakingMessage { get; init; } = _ => false;
+
+    /// <summary>
+    /// What Deskbar is doing to a session that cannot run yet (ClaudeSessions.WakeStepOf, Deskbar task 05ff383d): compacting
+    /// it before a resume, or waking it. WakeStep(TaskItem) reads it for the chat's working line. None by default.
+    /// </summary>
+    public Func<string, Maybe<ClaudeWakeStep>> WakeStep { get; init; } = _ => Maybe<ClaudeWakeStep>.None;
 
     /// <summary>
     /// Whether a start of the task is in flight (ClaudeSessions.Starting, task ef2b68c9), which Starting(TaskItem) reads.

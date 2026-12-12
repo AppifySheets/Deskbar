@@ -131,6 +131,8 @@ public sealed partial class TasksBoard : IDisposable
     readonly Func<TaskItem, string, Result>? openSession;
     readonly Func<TaskItem, int> workingOf;
     readonly Func<TaskItem, bool> takingMessage;
+    // What Deskbar is doing to a session of the task that cannot run yet (Deskbar task 05ff383d, ClaudeWakeStep).
+    readonly Func<TaskItem, Maybe<ClaudeWakeStep>> wakeStepOf;
     // Whether a start of the task is in flight (task ef2b68c9; the App's ClaudeTaskActions.Starting): TaskRowView.Starting.
     readonly Func<TaskItem, bool> starting;
     readonly Func<bool> knowsActivity;
@@ -410,6 +412,7 @@ public sealed partial class TasksBoard : IDisposable
         Func<TaskItem, bool>? holds = null, Func<TaskItem, Result>? hold = null, Func<TaskItem, bool>? takingMessage = null,
         Func<TaskItem, bool>? starting = null,
         Func<Guid, OwnWork, bool>? goPastReserve = null,
+        Func<TaskItem, Maybe<ClaudeWakeStep>>? wakeStepOf = null,
         Func<TaskItem, bool>? holdsUntilLimits = null, Func<TaskItem, Result>? holdUntilLimits = null,
         Action<Guid>? startWhenRoom = null,
         Func<TaskItem, int>? endable = null, Func<TaskItem, Maybe<string>, Result<int>>? endSessions = null,
@@ -424,6 +427,7 @@ public sealed partial class TasksBoard : IDisposable
         this.holdUntilLimits = holdUntilLimits;
         this.holdsUntilLimits = holdUntilLimits is null ? _ => false : holdsUntilLimits ?? (_ => false);
         this.takingMessage = takingMessage ?? (_ => false);
+        this.wakeStepOf = wakeStepOf ?? (_ => Maybe<ClaudeWakeStep>.None);
         this.starting = starting ?? (_ => false);
         this.startAnyway = startAnyway;
         this.startsAnyway = startAnyway is null ? _ => false : startsAnyway ?? (_ => false);
@@ -2685,6 +2689,9 @@ public sealed partial class TasksBoard : IDisposable
         WorkingCount = workingOf(task),
         // Deskbar is taking a message to one of its sessions (task 573d3323): the page's mark shows Claude working.
         TakingMessage = takingMessage(task),
+        // What Deskbar is doing to a session that cannot run yet (Deskbar task 05ff383d): the page's working line says it.
+        // Only an open task's page shows it, and it reads dictionaries in memory, so every line can ask.
+        WakeStep = task.Status != TaskStatus.Closed ? wakeStepOf(task).GetValueOrDefault() : null,
         // A start of the task in flight (task ef2b68c9): its Start Claude on this stays out until the session is found.
         // Reads a dictionary in memory, so every line can ask.
         Starting = task.Status != TaskStatus.Closed && starting(task),
@@ -3332,6 +3339,12 @@ internal sealed record TaskRowView(Guid Id, string Title, string Detail, TaskSta
     /// `takingMessage`): from the comment until the session list can show it working. The page's mark reads it as working.
     /// </summary>
     public bool TakingMessage { get; init; }
+
+    /// <summary>
+    /// What Deskbar is doing to one of the task's sessions while it cannot run yet (Deskbar task 05ff383d, the board's
+    /// `wakeStepOf`): compacting it before a resume, or waking it. The page's working line says it. Null when nothing is.
+    /// </summary>
+    public ClaudeWakeStep? WakeStep { get; init; }
 
     /// <summary>
     /// Whether a start of the task is in flight (task ef2b68c9, the board's `starting`): asked for, its session not yet

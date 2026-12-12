@@ -176,6 +176,33 @@ public class ChatProgressTests
     });
 
     // While the turn runs too, both show; a session that is not live shows neither; a Monitor past its timeout is gone.
+    // Deskbar task 05ff383d: while Deskbar compacts a cold session before resuming it, the session is not live and its
+    // transcript shows no turn, yet something is at work. The line says what, with its clock, and gives way to a real turn.
+    [Fact]
+    public void While_deskbar_compacts_or_wakes_the_session_the_working_line_says_so() => StaThread.Run(() =>
+    {
+        var line = new ChatProgressPanel(() => Now);
+        var compacting = new ClaudeWakeStep(ClaudeWakeStep.CompactingWords, At(-42));
+        // An ended session with a finished last turn and a background job from it: only the wake step shows.
+        line.Show(ChatProgress.None with { Background = [Agent("a1", "Review", since: -600)] }, [Run("r1", Step("a", "git fetch"))],
+            live: false, waking: compacting);
+        Assert.True(line.WorkingShown);
+        Assert.Equal(" · compacting the conversation before resuming · 42 s", line.WorkingWords);
+        Assert.Equal("", line.BackgroundWords);
+
+        // The resume: no clock is known, and live with no turn yet still says it.
+        line.Show(ChatProgress.None, [], live: true, waking: new ClaudeWakeStep(ClaudeWakeStep.WakingWords, Maybe<DateTimeOffset>.None));
+        Assert.Equal(" · waking the session", line.WorkingWords);
+
+        // The turn has begun: the transcript's own words win.
+        line.Show(Working(since: -5), [Run("r1", Step("a", "git fetch"))], live: true, waking: compacting);
+        Assert.StartsWith(" · thinking", line.WorkingWords);
+
+        // Nothing at work any more: the line hides.
+        line.Show(ChatProgress.None, [], live: false);
+        Assert.Equal(Visibility.Collapsed, line.Visibility);
+    });
+
     [Fact]
     public void The_card_needs_a_live_session_and_a_job_still_running() => StaThread.Run(() =>
     {

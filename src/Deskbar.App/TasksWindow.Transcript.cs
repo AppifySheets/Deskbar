@@ -102,8 +102,11 @@ public partial class TasksWindow
         return progressPanel;
     }
 
+    // The page's row carries what Deskbar is doing to a session that cannot run yet (Deskbar task 05ff383d, ClaudeWakeStep):
+    // compacting or waking it. The working line says that while the transcript has no turn to show.
     void ShowProgress(InboxTranscript poll) =>
-        progressPanel?.Show(poll.Latest?.Progress, poll.Latest?.Items ?? [], poll.Source.Kind == ChatSourceKind.Live);
+        progressPanel?.Show(poll.Latest?.Progress, poll.Latest?.Items ?? [], poll.Source.Kind == ChatSourceKind.Live,
+            poll.Task is { } task ? RowFor(task)?.WakeStep : null);
 
     // Whether the page of `task` follows a live session whose transcript shows a turn under way: exactly when the chat's
     // working line says "Working" (ChatProgressPanel.Show, without its background card). A finished task's page then reads

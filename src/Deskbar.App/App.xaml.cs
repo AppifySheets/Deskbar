@@ -2993,6 +2993,8 @@ public partial class App : Application
                 // A session Deskbar is taking a message to counts as working from the comment on (task 573d3323).
                 TakingMessage = claudeSessions.TakingMessage,
                 TakingMessageChanged = claudeSessions.TakingMessageChanged,
+                // And what Deskbar is doing to it meanwhile, for the chat's working line (Deskbar task 05ff383d).
+                WakeStep = claudeSessions.WakeStepOf,
                 // A start in flight hides the task window's Start button until its session is found (task ef2b68c9).
                 Starting = claudeSessions.Starting,
                 // Deskbar-reports #32: Open on a session waiting on a question at its start attaches a window to it, where the
@@ -3953,6 +3955,9 @@ public partial class App : Application
                 // A task whose session Deskbar is taking a message to shows Claude working from the comment on (task
                 // 573d3323), not once the list catches up; sessionsChanged above pulses when it starts and ends.
                 takingMessage: task => claudeActions?.TakingMessage(task) ?? false,
+                // What Deskbar is doing to a session that cannot run yet (Deskbar task 05ff383d): compacting or waking it.
+                // The page's working line says it, where the session's transcript has nothing to show.
+                wakeStepOf: task => claudeActions?.WakeStep(task) ?? Maybe<ClaudeWakeStep>.None,
                 // Whether Open Claude on a task can open anything (task 6a57f59b): the line's Claude icon, its menu and its
                 // thread offer Start Claude on this instead when its session cannot come back (a removed worktree).
                 opensSession: task => claudeActions?.CanOpen(task) ?? true,
