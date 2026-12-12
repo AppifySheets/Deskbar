@@ -1450,6 +1450,12 @@ public sealed record TaskSessionCommands(
     public Func<string, bool> RelaysQuestions { get; init; } = _ => false;
 
     /// <summary>
+    /// The sessions this PC runs for the paired client, as its own Deskbar shows them (`remote hosted`; RemoteHosting.View,
+    /// Deskbar task ee0bf0c4). Empty in a process that hosts nothing.
+    /// </summary>
+    public Func<HostedView> HostedSessions { get; init; } = () => HostedView.Empty;
+
+    /// <summary>
     /// On the client: whether the server a hosted session runs on relays its permission questions now (connected, listing
     /// the feature, its rows saying its permission card is in effect), so a dialog's question may lead to the page
     /// (CardDraws). The default: none, every hosted dialog leads to the terminal.

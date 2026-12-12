@@ -632,6 +632,10 @@ public static class ControlUsage
                 "client: drop the pairing with that server, by machine name or id. With no name, the only paired server;\n"
                 + "      with several, it says which there are"),
             new("remote", "forget", "server: forget the paired client, which must then pair again"),
+            new("remote", "hosted",
+                "server: the sessions this PC runs for the paired client, as its own bar and tasks panel show them, as JSON:\n"
+                + "      the client's name, the summary line, and per session its task id, title, status line, state, working,\n"
+                + "      short id, worktree, repo and memory (claude and every process it started). Read-only"),
             new("remote", "root <path>|clear",
                 "Manage's \"Root folder for remote work\": where the server puts the other PC's work. A full path, or clear"),
             new("remote", "repos <path>|clear",
