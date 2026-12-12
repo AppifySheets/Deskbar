@@ -1524,6 +1524,8 @@ public class RemoteControlTaskTests
              "manager", "manager compact", "manager clear",
              // A Claude session's own forms (plan Task 8, RemoteControl.ClaudeHook.cs); `-` reads the text from stdin.
              "join <id> --session <session>", "new <title>|- --session <session>", "status-line <text>|- --session <session>",
+             // The task's brief for its GitHub issue (task-issue design spec), written by the session.
+             "brief <markdown>|- --session <session>",
              "ask <question>|- --session <session>", "ask <text>|- --deploy --session <session>", "ask --again --session <session>", "answered --session <session>",
              "ask <question>|- [--task <id>]   (the manager session, from its folder)", "answered   (the manager session, from its folder)",
              "done --session <session>", "comment <markdown>|- --session <session>",
