@@ -1579,6 +1579,25 @@ public partial class TasksBoardTests
         finally { System.IO.Directory.Delete(root, true); }
     });
 
+    // Final review F10 (spec docs/superpowers/specs/2026-12-10-task-issue-design.md): the session's brief shows on the
+    // task's page under the description, with the heading and date the task window gives it.
+    [Fact]
+    public void The_page_shows_the_sessions_brief_under_the_description() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var k = InboxTasks(t);
+        t.Tasks.Describe(k.Asking, "What to try.");
+        Assert.True(t.Tasks.SetBrief(k.Asking, "We chose SQLite.").IsSuccess);
+        t.Controller.Show();
+        ChooseInbox(t);
+
+        Click(LineOf(t.Window, k.Asking));
+        var page = t.Window.InboxPageContent!;
+        var brief = Assert.Single(Inside(page).OfType<RichTextBox>(), b => Equals(b.Tag, TasksWindow.PageBriefTag));
+        Assert.Contains("We chose SQLite.", new System.Windows.Documents.TextRange(brief.Document.ContentStart, brief.Document.ContentEnd).Text);
+        Assert.Contains(Inside(page).OfType<TextBlock>(), b => b.Text.StartsWith("Brief · ", StringComparison.Ordinal));
+    });
+
     // Task e0c4fb3f ("that hover text seems redundant"): hovering an Inbox line shows no tooltip of its own, since the
     // line already shows the title. The line's name for screen readers is still the title.
     [Fact]

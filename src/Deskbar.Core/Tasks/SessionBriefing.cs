@@ -699,7 +699,7 @@ public static class SessionBriefing
         var head = Intro(e.SessionId)
             .Concat(own.HasValue
                 ? [$"{(reopened ? "The user had closed your task; resuming this session reopened it. " : "")}Your task is {Describe(own.Value, expand ?? Same)}. Keep working on it.",
-                   LinkLine(own.Value)]
+                   LinkLine(own.Value, e.SessionId)]
                 : continued ? Continued(e.SessionId, offered) : Choice(e.SessionId, offered))
             .ToArray();
         string[] tail = ["", .. Commands(e.SessionId)];
@@ -847,18 +847,23 @@ public static class SessionBriefing
     // above and the user's own "every reference is a link" made sessions add it, so the exception is said out loud
     // here, on the `task link` command line for a session that joined later, and in the skill's "Link your task".
     //
-    // SAY EACH THING ONCE, the line's last sentence (SayOnce, why below).
-    static string LinkLine(TaskItem task) =>
-        $"Put your task's link near the top of everything you make for it that the user opens outside Deskbar (pull requests, issues, mockups and other published pages, documents), so a click takes them back to the task in Deskbar: {TaskLink.Markdown(task.Id)} (in a page, an <a> to it). Never mention your task by its id or link it in your replies, asks or comments: they show in its own chat, where the user already is. {SayOnce} {BriefSentence(task)}";
+    // SAY EACH THING ONCE (SayOnce, why below), then, for a task that has its own GitHub issue, the brief sentence.
+    static string LinkLine(TaskItem task, string sessionId) =>
+        $"Put your task's link near the top of everything you make for it that the user opens outside Deskbar (pull requests, issues, mockups and other published pages, documents), so a click takes them back to the task in Deskbar: {TaskLink.Markdown(task.Id)} (in a page, an <a> to it). Never mention your task by its id or link it in your replies, asks or comments: they show in its own chat, where the user already is. {SayOnce}"
+        + BriefSentence(task, sessionId).Map(sentence => " " + sentence).GetValueOrDefault("");
 
     // THE TASK'S BRIEF (spec docs/superpowers/specs/2026-12-10-task-issue-design.md): the session is asked to keep its
-    // task's "Context and decisions" current with `task brief`, which Deskbar renders into the task's own GitHub issue
-    // (the open Briefing issue, when the task has one, is named by its URL so the session knows where colleagues read it).
-    static string BriefSentence(TaskItem task) =>
-        "After a decision or a finding another session would need to pick this work up, rewrite your task's context with "
-        + $"`{Shim} task brief - --session <id>` (a short current summary, not a log). Deskbar puts it into your task's GitHub issue"
-        + task.Issues.Where(i => !i.Closed && i.Side == IssueSide.Briefing).Select(i => $", {i.Link.Url}").FirstOrDefault("")
-        + " for colleagues and other sessions to read.";
+    // task's "Context and decisions" current with `task brief`, which Deskbar renders into the task's own GitHub issue,
+    // named by its URL so the session knows where colleagues read it. Only for a task that HAS a Briefing issue (final
+    // review F9): a task in a repository that is off, or in no repository at all, has nowhere the brief is published,
+    // and asking for it there would spend the session's effort and the briefing's characters for nothing. The command
+    // carries the real session id, as the Commands lines do, so it can be run as written.
+    static Maybe<string> BriefSentence(TaskItem task, string sessionId) =>
+        task.Issues.FirstOrDefault(i => i.Side == IssueSide.Briefing) is { } briefing
+            ? "After a decision or a finding another session would need to pick this work up, rewrite your task's context with "
+              + $"`{Shim} task brief - --session {sessionId}` (a short current summary, not a log). Deskbar puts it into your task's GitHub issue, "
+              + $"{briefing.Link.Url}, for colleagues and other sessions to read."
+            : Maybe<string>.None;
 
     // SAY EACH THING ONCE (task 1b07a547, Petre: "make sure comments on this task aren't duplicated", about the page of
     // task 8d3cb8a2). The page draws every text message of the session's transcript as a bubble of its own, beside the
@@ -871,7 +876,8 @@ public static class SessionBriefing
     //     it confirms once it reports.": the housekeeping step came AFTER the reply, and the turn needed a closing line.
     //   * 14:21:59 `task ask` with the merge list, then 14:22:10 a reply ending "So the final list: ..." with the same list.
     // The page cannot tell which copy to drop: the words differ each time, and in the second case the first copy is the
-    // real answer. So the session is told, at the end of the link rule, which every session on a task reads and which
+    // real answer. So the session is told, in the link rule (after it, only the brief sentence of a task with its own
+    // GitHub issue follows), which every session on a task reads and which
     // already says its replies show in the task's chat: run task commands before the reply, and do not say again what a
     // message, an ask or a comment of the turn already said. A session that joins later reads the same rule where a
     // comment reaches it (AnswerInReply).
