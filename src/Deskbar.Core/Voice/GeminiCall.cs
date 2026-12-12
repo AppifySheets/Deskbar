@@ -24,10 +24,12 @@ public static class GeminiCall
     /// <summary>The recording's name in the call's folder; the prompt names it after an @ so the CLI attaches it.</summary>
     public const string FileName = "note.wav";
 
-    /// <summary>The prompt. "Georgian in Georgian script": without it a Georgian note can come back transliterated.</summary>
+    /// <summary>The prompt. Measured 12-12 with flash-lite: naming Georgian in it ("Georgian in Georgian script") made an
+    /// English note come back as numbered reasoning about the conflict before the transcript, so it names no language;
+    /// this wording gave the bare transcript on two runs out of two. "No comments" keeps the reply to the words alone.</summary>
     public const string Prompt =
-        "Transcribe the speech in @" + FileName + " verbatim, in the language spoken (Georgian in Georgian script). "
-        + "Reply with the transcript only.";
+        "Transcribe the speech in @" + FileName + " verbatim, in the language it is spoken in. "
+        + "Reply with the transcript only, no comments.";
 
     /// <summary>The environment variable that trusts the call's folder without a question, and its value.</summary>
     public const string TrustVariable = "GEMINI_CLI_TRUST_WORKSPACE";

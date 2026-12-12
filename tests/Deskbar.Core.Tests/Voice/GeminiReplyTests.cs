@@ -83,7 +83,7 @@ public class GeminiReplyTests
     {
         Assert.Equal(["-m", "flash-lite", "-e", "none", "--approval-mode", "plan", "-o", "json", "-p", GeminiCall.Prompt], GeminiCall.Arguments);
         Assert.Contains("@note.wav", GeminiCall.Prompt);
-        Assert.Contains("Georgian script", GeminiCall.Prompt);
+        Assert.DoesNotContain("Georgian", GeminiCall.Prompt);
         Assert.Equal(TimeSpan.FromSeconds(60), GeminiCall.Timeout);
     }
 
