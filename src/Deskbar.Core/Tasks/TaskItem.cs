@@ -618,6 +618,13 @@ public sealed record TaskItem(
     public Maybe<BriefingSync> BriefingSync { get; init; }
 
     /// <summary>
+    /// True while the task is a sort-out session: the short session an add box's "Sort it out" target starts to file the
+    /// task into the right workspace and repo (spec `docs/superpowers/specs/2026-12-12-intake-session-design.md`). Default
+    /// false. Stored as an optional `sortingOut` written only when true, so a task saved before it existed reads as false.
+    /// </summary>
+    public bool SortingOut { get; init; }
+
+    /// <summary>
     /// Whether Petre made this a priority task (Deskbar task 861bbb5a, "ability to prioritize tasks, even if they're
     /// waiting on free resources or ai limits"): the "Priority" checkbox at the top of the task's page, the line menu's
     /// item and `task priority id on|off`, which a session runs only on his word. While set, the task's session starts,
