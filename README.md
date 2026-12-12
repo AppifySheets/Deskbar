@@ -570,10 +570,10 @@ A command in a comment or a chat message copies with one click: point at anythin
 block or words in double quotes, and "Click to copy" shows; a click puts the whole command on the clipboard, however
 it wraps, and a small "Copied" note shows under the pointer for a moment.
 A command a session asks you to run has a green **Run** button after it: a code block in a shell's language (`bash`,
-`sh`, `pwsh`, `powershell`, `cmd`, or no language at all), a line that starts with `! ` (what you would type at Claude
+`sh`, `pwsh`, `powershell` or `cmd`; a block with no language only copies, since that is how a draft or a sketch comes), a line that starts with `! ` (what you would type at Claude
 Code's prompt), and `! ` in backticks. Other backticked text has **Run in a terminal** on its right-click, next to Copy.
 The click opens a new terminal on the task's workspace, in the folder the task's session works in, and runs the command
-there: a `! ` line and a block with no language in Git Bash, a block by its language otherwise, and PowerShell where Git
+there: a `! ` line in Git Bash, a block by its language, and PowerShell where Git
 for Windows is not installed. Point at the button first to see the shell, the folder and the whole command; nothing
 asks again. The window stays open on the output, and when the command ends Deskbar posts its output on the task as
 your reply, in a code block with nothing added (the exit code too, when it failed), so the session gets it without you
