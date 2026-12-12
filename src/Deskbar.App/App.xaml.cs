@@ -4329,6 +4329,8 @@ public partial class App : Application
                 switchMode: (task, session, mode) => claudeActions?.SwitchMode(task, session, mode) ?? Result.Failure(ClaudeActionsNotReady),
                 // Working by its subagents alone (Deskbar task a4094a85): the page says "Claude's agents are working".
                 throughAgents: task => claudeActions?.WorksThroughAgents(task) ?? false,
+                // Idle, waiting on a command or a Monitor of its own (Deskbar task a4094a85): the page names the wait.
+                waitsInBackground: task => claudeActions?.BackgroundWaitOf(task),
                 // Start anyway and Hold on a line's menu (task baf83d68): the twins of `task start <id> --anyway` and
                 // `task hold <id>`, each offered only where it would act.
                 // Also on an open Unclaimed task (final review of PR 2, M12): a click-made task whose Start lost its claim

@@ -20,11 +20,17 @@ namespace Deskbar.Core.Tasks;
 //     it would be the "stuck for an hour" complaint of task c33113c5 again. Ten of the 110 runs had a silence over 10
 //     minutes, so a shorter bound would cut real runs.
 //   * ONLY A COMMAND OR A MONITOR: not work (it waits, it spends nothing), so the session stays idle, as task c33113c5
-//     decided.
+//     decided. But "idle" undersells it, as RepoWatch.RunWaitOf found for a session waiting on a CI run: the task's page
+//     names the wait in place of "Claude is idle" (WaitWords), "Command is running" while a background command runs,
+//     "Watching, wakes by itself" for a Monitor only. A Monitor past its timeout (BackgroundJob.Until) is gone, as the
+//     page's card has it.
 public sealed record SessionBackground(bool AgentsOut)
 {
     /// <summary>Nothing running, or nothing known: the session is judged by its turn alone.</summary>
     public static readonly SessionBackground None = new(false);
+
+    /// <summary>The page's words for the wait (see the header); null with no command or Monitor running.</summary>
+    public string? WaitWords { get; init; }
 }
 
 public static class BackgroundWork
@@ -37,7 +43,16 @@ public static class BackgroundWork
     /// <paramref name="agentWrote"/> gives a subagent's own file's last write, none when it has no file yet.
     /// </summary>
     public static SessionBackground Of(IReadOnlyList<BackgroundJob> jobs, Func<string, Maybe<DateTimeOffset>> agentWrote, DateTimeOffset now) =>
-        new(jobs.Any(job => job.Kind == BackgroundKind.Agent && AliveWithin(job, agentWrote, now)));
+        new(jobs.Any(job => job.Kind == BackgroundKind.Agent && AliveWithin(job, agentWrote, now))) { WaitWords = WaitWordsOf(jobs, now) };
+
+    public const string CommandWords = "Command is running";
+    public const string WatchWords = "Watching, wakes by itself";
+
+    /// <summary>The page's words for a session waiting on a job of its own (see the header); null with none running.</summary>
+    public static string? WaitWordsOf(IReadOnlyList<BackgroundJob> jobs, DateTimeOffset now) =>
+        jobs.Any(job => job.Kind == BackgroundKind.Command) ? CommandWords
+        : jobs.Any(job => job.Kind == BackgroundKind.Monitor && !job.Until.Map(until => until <= now).GetValueOrDefault(false)) ? WatchWords
+        : null;
 
     // The later of the subagent's last write and its launch (a subagent just launched or started again may not have
     // written yet) within StaleAfter. Neither known: not counted, the turn's word stands.

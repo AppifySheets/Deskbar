@@ -43,4 +43,20 @@ public sealed class BackgroundWorkTests
         Assert.False(BackgroundWork.Of(jobs, wrote, t0.AddMinutes(5) + BackgroundWork.StaleAfter).AgentsOut);
         Assert.False(BackgroundWork.Of([Job("agent1", BackgroundKind.Agent)], Wrote(null), t0).AgentsOut);
     }
+
+    // The page's words for an idle session's wait: a command first, then a Monitor still inside its timeout, else none.
+    [Fact]
+    public void Wait_words_name_a_command_first_then_a_monitor_else_none()
+    {
+        var watch = Job("watch", BackgroundKind.Monitor, t0);
+        var command = Job("bash1", BackgroundKind.Command, t0);
+
+        Assert.Equal(BackgroundWork.CommandWords, BackgroundWork.Of([watch, command], Wrote(t0), t0).WaitWords);
+        Assert.Equal(BackgroundWork.WatchWords, BackgroundWork.Of([watch], Wrote(t0), t0).WaitWords);
+        Assert.Null(BackgroundWork.Of([watch with { Until = t0.AddMinutes(10) }], Wrote(t0), t0.AddMinutes(10)).WaitWords);
+        Assert.Equal(BackgroundWork.WatchWords, BackgroundWork.Of([watch with { Until = t0.AddMinutes(10) }], Wrote(t0), t0.AddMinutes(9)).WaitWords);
+        Assert.Null(BackgroundWork.Of([Job("agent1", BackgroundKind.Agent, t0)], Wrote(t0), t0).WaitWords);
+        Assert.Equal("Command is running", BackgroundWork.CommandWords);
+        Assert.Equal("Watching, wakes by itself", BackgroundWork.WatchWords);
+    }
 }

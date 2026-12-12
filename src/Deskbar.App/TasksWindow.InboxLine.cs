@@ -196,9 +196,11 @@ public partial class TasksWindow
     }
 
     // A line's state in words, for its tooltips: the mark's words, except that an idle line whose session waits for the
-    // runs Deskbar follows on its merge says what it waits for (task 6467ebcd, RepoWatch.RunWaitOf), as its page does.
+    // runs Deskbar follows on its merge says what it waits for (task 6467ebcd, RepoWatch.RunWaitOf), as its page does; so
+    // does one waiting on a command or a Monitor of its own (Deskbar task a4094a85, TaskRowView.WaitsInBackground).
     static string LineWords(TaskRowView row, InboxMark mark) =>
-        mark is InboxMark.Idle or InboxMark.MergedNotRunning && row.WaitsForRuns is { } wait ? wait.Words : InboxMarks.WordsOf(mark);
+        mark is InboxMark.Idle or InboxMark.MergedNotRunning && row.WaitsForRuns is { } wait ? wait.Words
+        : mark == InboxMark.Idle && row.WaitsInBackground is { } background ? background : InboxMarks.WordsOf(mark);
 
     // The state mark in its rounded square. A note's square is its tick box (Close, with Undo); a line in its undo window
     // has the Undo sign there, as the List's tick column has.

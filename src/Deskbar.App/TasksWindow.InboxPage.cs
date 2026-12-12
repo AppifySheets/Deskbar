@@ -339,6 +339,8 @@ public partial class TasksWindow
             + "|unread" + string.Join(';', AllRows(view).Where(r => r.Id == id).Select(UnreadKey))
             // Working by its subagents alone or by a turn (Deskbar task a4094a85): the header's words differ, the mark not.
             + (AllRows(view).Any(r => r.Id == id && r.ThroughAgents) ? "|agents" : "")
+            // What an idle session waits on (Deskbar task a4094a85): a command or a Monitor starting or ending changes the words.
+            + "|bg" + string.Join(',', AllRows(view).Where(r => r.Id == id).Select(r => r.WaitsInBackground ?? ""))
             + TerminalSignature;
 
     // The page over the list while one is open, or the list; a page whose task no longer has its thread open (closed,
@@ -549,7 +551,9 @@ public partial class TasksWindow
         // A session waiting for the runs on its merge, which Deskbar follows and will wake it for (task 6467ebcd,
         // RepoWatch.RunWaitOf), is waiting, not idle: the words name the run. An unpicked comment of his comes first, as
         // that is the thing to fix.
-        InboxMark.Idle => row.NotPickedUp ?? row.WaitsForRuns?.Words ?? (row.LiveCount > 0 ? "Claude is idle" : "No live session"),
+        // A session whose turn ended with a background command or a Monitor of its own running (Deskbar task a4094a85,
+        // BackgroundWork.WaitWords) is idle, it spends nothing, but it waits: the words name what for.
+        InboxMark.Idle => row.NotPickedUp ?? row.WaitsForRuns?.Words ?? row.WaitsInBackground ?? (row.LiveCount > 0 ? "Claude is idle" : "No live session"),
         InboxMark.WaitsForMerge => "Waits for merge",
         // Merged, not running yet (task 4eb1c69b): the run it waits for when Deskbar follows one, as Idle's words did.
         InboxMark.MergedNotRunning => row.NotPickedUp ?? row.WaitsForRuns?.Words ?? "Merged. Not running yet",
