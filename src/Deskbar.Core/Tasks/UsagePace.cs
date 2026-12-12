@@ -73,6 +73,10 @@ namespace Deskbar.Core.Tasks;
 // the pace is 0 too, with PaceMode.Busy and the load in words, pacing off included, since it has its own switch. Coming out
 // of it the pace climbs back one a minute from 0, pacing off included (RampAfterBusy): the sessions told to wait get their
 // "carry on" one at a time, so they do not all start their builds again at once and load the machine straight back up.
+// While the load of the last few seconds stays under the release thresholds (PaceInput.Calm, MachineLoad.Calm) it climbs
+// one every CalmRiseEvery instead (Deskbar task b4030bec, "it should lift sooner - no machine load and tasks are
+// stopped"): nine minutes from 0 to 10 with the CPU at 26% was the clock holding the sessions, not the machine. A carry-on
+// that loads the machine again ends the calm within seconds, and the climb is back to one a minute.
 //
 // A PURE CLASS: readings, the estimate, the settings and "now" in, a decision and its words out.
 
@@ -110,8 +114,10 @@ public sealed record PaceSettings(bool On, int Max, int Reserve, int WeekReserve
 /// <param name="Reloading">Points of the cold reloads Deskbar admitted that no reckoning has seen yet (pacing step 4,
 /// ReloadSpread.Unread); they come out of the even sum at once, as the set-aside does.</param>
 /// <param name="Busy">The machine-busy hold's reason while the machine is busy (MachineLoad.Hold); none otherwise.</param>
+/// <param name="Calm">Whether the load of the last few seconds is under the busy hold's release thresholds
+/// (MachineLoad.Calm): the climb out of a busy spell then steps every CalmRiseEvery instead of every RiseEvery.</param>
 public sealed record PaceInput(DateTimeOffset Now, UsageReading? Reading, UsageEstimate? Estimate, PaceSettings Settings,
-    double SetAside, Maybe<string> Hold, double Reloading = 0, Maybe<string> Busy = default);
+    double SetAside, Maybe<string> Hold, double Reloading = 0, Maybe<string> Busy = default, bool Calm = false);
 
 /// <summary>One decision of the pace, kept by ClaudeSessions until the next poll.</summary>
 /// <param name="Pace">The effective cap: how many sessions Deskbar's own work may keep busy now.</param>
@@ -197,6 +203,24 @@ public static class UsagePace
     /// <summary>The pace rises by at most one this often.</summary>
     public static readonly TimeSpan RiseEvery = TimeSpan.FromMinutes(1);
 
+    /// <summary>
+    /// How often the pace rises by one while it climbs out of a busy spell and the load stays calm (PaceInput.Calm, see the
+    /// header). The poll runs every 15 seconds, so this is one step a poll.
+    /// </summary>
+    public static readonly TimeSpan CalmRiseEvery = TimeSpan.FromSeconds(15);
+
+    // The words that say a climb comes out of a busy spell; carried on every step of it, so the next step knows.
+    const string AfterBusy = " after the machine was busy";
+
+    // Whether the decision before was the busy spell itself or a step of the climb out of it.
+    static bool ClimbsAfterBusy(PaceDecision before) =>
+        before.Mode == PaceMode.Busy || before.Why.EndsWith(AfterBusy, StringComparison.Ordinal);
+
+    // The rise guard's words and step for a climb: faster while out of a busy spell and calm (see the header).
+    static (TimeSpan Every, string Words) Rise(bool afterBusy, bool calm) =>
+        afterBusy && calm ? (CalmRiseEvery, "rising to it by one every 15 seconds while the load stays low")
+        : (RiseEvery, "rising to it by one a minute");
+
     static readonly TimeSpan Week = TimeSpan.FromDays(7);
 
     /// <summary>
@@ -210,7 +234,7 @@ public static class UsagePace
         if (target.Mode is PaceMode.Held or PaceMode.Busy)
             return Changed(before, target with { Target = target.Pace });
         if (target.Mode is PaceMode.Off or PaceMode.NoReading)
-            return Changed(before, RampAfterBusy(before, target, input.Now));
+            return Changed(before, RampAfterBusy(before, target, input.Now, input.Calm));
         var stale = input.Reading?.FiveHour is { } five && input.Now - five.ReadAt > StaleAfter;
         var previous = before.Where(b => b.Mode is not (PaceMode.Off or PaceMode.NoReading)).Map(b => b.Pace);
         var pace = target.Pace;
@@ -218,12 +242,15 @@ public static class UsagePace
         // every session paused and nothing queued the meter reads nothing (UsageMeter.Due), so a 0 kept until it reads
         // again would wait for ever. It gives 1 then, as after a restart.
         var summed = before.Where(b => b.Mode is not (PaceMode.Off or PaceMode.NoReading or PaceMode.Held or PaceMode.Busy)).Map(b => b.Pace);
+        // Out of a busy spell the climb is faster while the load stays calm (see the header); any other rise keeps RiseEvery.
+        var afterBusy = before.HasValue && ClimbsAfterBusy(before.Value);
+        var rise = Rise(afterBusy, input.Calm);
         if (stale) pace = Math.Min(pace, summed.GetValueOrDefault(1));
         else if (previous.HasValue && pace > previous.Value)
-            pace = input.Now - before.Value.ChangedAt >= RiseEvery ? previous.Value + 1 : previous.Value;
+            pace = input.Now - before.Value.ChangedAt >= rise.Every ? previous.Value + 1 : previous.Value;
         var why = pace == target.Pace ? target.Why
             : stale ? $"{target.Why}; held at {pace} until the meter reads again (its last reading is {(int)(input.Now - input.Reading!.FiveHour!.ReadAt).TotalMinutes} min old)"
-            : $"{target.Why}; rising to it by one a minute";
+            : $"{target.Why}; {rise.Words}{(afterBusy ? AfterBusy : "")}";
         return Changed(before, target with { Pace = pace, Target = target.Pace, Why = why });
     }
 
@@ -233,25 +260,28 @@ public static class UsagePace
     // and leaving it straight to the setting released every held wake and queued resume in one poll, right at the line,
     // where the reserve stop could cut them again as the reckoning crept back over it. With pacing on the rise guard climbs
     // one a minute there; pacing off climbs the same way, out of the reserve as out of a busy spell.
-    static PaceDecision RampAfterBusy(Maybe<PaceDecision> before, PaceDecision target, DateTimeOffset now)
+    // Out of a busy spell (not the reserve) the step is CalmRiseEvery while the load stays calm (Deskbar task b4030bec, the
+    // header): the reserve is about the usage, which a quiet CPU says nothing about.
+    static PaceDecision RampAfterBusy(Maybe<PaceDecision> before, PaceDecision target, DateTimeOffset now, bool calm)
     {
         var climbing = before.HasValue && before.Value.Pace < target.Pace
             && (before.Value.Mode is PaceMode.Busy or PaceMode.Reserve or PaceMode.WeekReserve
                 || (before.Value.Mode == target.Mode && before.Value.Pace < before.Value.Target));
         if (!climbing) return target with { Target = target.Pace };
-        var pace = now - before.Value.ChangedAt >= RiseEvery ? before.Value.Pace + 1 : before.Value.Pace;
         // What it climbs out of, in words: named on the first step, then carried from the decision before.
         var after = before.Value.Mode switch
         {
-            PaceMode.Busy => " after the machine was busy",
+            PaceMode.Busy => AfterBusy,
             PaceMode.Reserve or PaceMode.WeekReserve => " after the usage reserve",
-            _ => before.Value.Why.EndsWith(" after the usage reserve", StringComparison.Ordinal) ? " after the usage reserve" : " after the machine was busy",
+            _ => before.Value.Why.EndsWith(" after the usage reserve", StringComparison.Ordinal) ? " after the usage reserve" : AfterBusy,
         };
+        var rise = Rise(after == AfterBusy, calm);
+        var pace = now - before.Value.ChangedAt >= rise.Every ? before.Value.Pace + 1 : before.Value.Pace;
         return target with
         {
             Pace = pace,
             Target = target.Pace,
-            Why = pace == target.Pace ? target.Why : $"{target.Why}; rising to it by one a minute{after}",
+            Why = pace == target.Pace ? target.Why : $"{target.Why}; {rise.Words}{after}",
         };
     }
 
