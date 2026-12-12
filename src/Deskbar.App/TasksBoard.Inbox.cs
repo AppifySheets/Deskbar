@@ -260,7 +260,7 @@ public sealed partial class TasksBoard
         },
         InboxFilter.WaitingForMerge => "tasks waiting for a merge",
         // The server filter (task 5602b339): "Only tasks running on IT-PC094".
-        InboxFilter.Host => $"tasks running on {hostFilter.Map(MachineName).GetValueOrDefault("the server")}",
+        InboxFilter.Host => $"tasks running on {hostFilter.Map(m => MachineName(m)).GetValueOrDefault("the server")}",
         InboxFilter.Workspace => where.Workspace.HasValue ? PlaceOf(where.Workspace).Name : "tasks with no workspace",
         InboxFilter.Assignee => assigneeFilter.Kind.Map(k => k == AssigneeKind.Me ? "assigned to me" : "assigned to Claude").GetValueOrDefault(""),
         _ => goalFilter.Goal.Bind((goals?.Board ?? Deskbar.Core.Goals.GoalBoard.Empty).Get).Map(g => $"goal: {g.Title}").GetValueOrDefault("tasks with no goal"),

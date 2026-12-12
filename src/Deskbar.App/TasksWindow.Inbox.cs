@@ -218,6 +218,8 @@ public partial class TasksWindow
         : $"inbox|{inboxTab}|{inboxSearchOpen}|{inboxFilterOpen}|{inboxPage}|{view.FiltersOn}|{inbox.Tabbed}|{view.MatrixAllowed}|"
           // The scope buttons' names (task 6f96cb6e): a desktop switch under Everywhere changes them with no line moving.
           + $"{view.HereName}|{view.HereGroup}|"
+          // The machine chips (task 5602b339): a session starting on a server changes a count with no line moving.
+          + $"{string.Join(',', view.Machines)}|"
           // The hiding filters' chips and the cards' "of N" (task e11a8854): a total can move with no line on show moving.
           + $"{string.Join(',', view.HidingFilters.Select(c => c.Label))}|{string.Join(',', (view.InboxTotals ?? new Dictionary<InboxTab, int>()).Select(t => t.Value))}|"
           // The held subtasks with no line (task 75f36dbb): the Claude card's chip can change with no line on show moving.
@@ -324,6 +326,25 @@ public partial class TasksWindow
 
     // --- the header --------------------------------------------------------------------------------------------------
 
+    /// <summary>The automation name of a machine chip in the Inbox's workspace row (Deskbar task 5602b339), for the tests.</summary>
+    internal static string MachineChipName(string machine) => $"Tasks running on {machine}";
+
+    // One machine chip of the workspace row (see InboxHeaderOf): the name and the count, outlined, filled while on.
+    Button MachineChipButton(MachineChip chip)
+    {
+        var button = InboxButton(Row(Text(chip.Name, 12, chip.On ? InboxLook.Ink : InboxLook.Ink2),
+                Text(chip.Count.ToString(), 12, InboxLook.Ink, FontWeights.SemiBold, new Thickness(5, 0, 0, 0))),
+            MachineChipName(chip.Name), () => Actions?.FilterMachine?.Invoke(chip.Machine), new Thickness(8, 3, 8, 3),
+            chip.On ? InboxLook.Raised : Brushes.Transparent, 9, InboxLook.StrongLine);
+        button.Margin = new Thickness(6, 0, 0, 0);
+        button.VerticalAlignment = VerticalAlignment.Center;
+        button.ToolTip = chip.On
+            ? $"Showing only the tasks running on {chip.Name}. Click to show every task."
+            : $"{chip.Count} {(chip.Count == 1 ? "task runs" : "tasks run")} on {chip.Name}. Click to list only those.";
+        AutomationProperties.SetItemStatus(button, chip.On ? "checked" : "unchecked");
+        return button;
+    }
+
     UIElement InboxHeaderOf(TasksView view, InboxView inbox)
     {
         var header = new StackPanel();
@@ -406,6 +427,13 @@ public partial class TasksWindow
             Background = InboxLook.Surface, BorderBrush = InboxLook.Hairline, BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(9), Padding = new Thickness(2), Child = two,
         });
+        // THE MACHINE CHIPS (Deskbar task 5602b339; Petre: "i also want to know in the chips at the top of the list, in
+        // inbox, tasks running on different boxes", and he picked option B of
+        // https://claude.ai/artifact/1XjhT92txtWb32pmSBy4y9, in this row): this PC and each paired server, outlined like a
+        // line's server chip, with how many tasks run there under the other filters. A click lists only that machine's
+        // tasks (TasksBoard.FilterMachine), again lists every task; the one in force is filled. None while no server is
+        // paired, so the row stays as it was. Short names keep the row from crowding Sort and Filter at 360 DIP.
+        view.Machines.ToList().ForEach(m => scope.Children.Add(MachineChipButton(m)));
         header.Children.Add(scope);
 
         // 4. WHAT HIDES TASKS, while the sheet is folded (task e11a8854, InboxTabs.Hiding has the why): "Only" and a chip per
