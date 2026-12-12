@@ -3003,7 +3003,11 @@ public partial class TasksWindow : Window
     {
         var shortId = session.Id[..Math.Min(8, session.Id.Length)];
         var line = new DockPanel { Tag = "session-line", Margin = new Thickness(0, 0, 0, 4), LastChildFill = true };
-        if (withOpen && session.State != SessionState.Expired && Actions?.OpenSession is { } open)
+        // A session on a paired server (Deskbar task 5602b339) gets none of Open, Clear and Compact: each acts on this PC's
+        // sessions (an Open is refused, a Clear would start a second session here while the server's runs on), and the
+        // remote sessions design brings them across in later steps. Its chip and state words stay.
+        var here = session.Host.HasNoValue;
+        if (here && withOpen && session.State != SessionState.Expired && Actions?.OpenSession is { } open)
         {
             var button = Small("Open", $"Open session {shortId}", () => open(taskId, session.Id),
                 "Go to this session's window, resuming it first if it has ended");
@@ -3017,7 +3021,7 @@ public partial class TasksWindow : Window
         // ClaudeTaskActions' (CompactSession, ClearSession); the outcome lands in this thread. Clear only on the task's
         // newest session (`clears`): it stops every session of the task and starts one fresh one, so it is the task's
         // button, and offering it on an old line beside a newer one would read as clearing only that old one.
-        if (session.State is SessionState.Idle or SessionState.Ended)
+        if (here && session.State is SessionState.Idle or SessionState.Ended)
         {
             if (clears && Actions?.ClearSession is { } clear)
                 AddRight(line, Small(ClearSessionText, $"{ClearSessionText} session {shortId}", () => clear(taskId, session.Id), ClearSessionTip));

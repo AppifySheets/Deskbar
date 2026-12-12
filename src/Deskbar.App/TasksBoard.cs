@@ -1499,6 +1499,23 @@ public sealed partial class TasksBoard : IDisposable
         // Show first: a hidden panel's OpenFresh clears every filter, this one included.
         Show();
         hostFilter = again ? Maybe<Guid>.None : Maybe.From(server);
+        // THE CLICK MEANS "SHOW ME WHAT RUNS THERE" (review of task 5602b339): every other filter that could hide those tasks
+        // is lifted for this look, as a bar kind button does (ShowKind), nothing saved, so the next fresh open starts from
+        // the saved filters again. Without it a saved "Working" switch or "Current workspace" emptied the list under the
+        // chip of an idle task on another workspace. Stats steps aside too, or the click would change nothing visible.
+        if (!again)
+        {
+            statsShown = false;
+            filter = TaskFilter.Open;
+            where = TaskWorkspaceFilter.All;
+            claudeFilter = ClaudeSessionFilter.Off;
+            waitingForMerge = false;
+            goalFilter = TaskGoalFilter.All;
+            assigneeFilter = TaskAssigneeFilter.All;
+            var searching = search != TaskSearch.None;
+            search = TaskSearch.None;
+            if (searching) window.ClearSearch();
+        }
         Refresh();
     }
 
@@ -2379,9 +2396,9 @@ public sealed partial class TasksBoard : IDisposable
         // The "Waiting for merge" chip narrows right after the switch (Deskbar task 4d890f8c), the selected task kept for the
         // same reason. `claudeBoard` is the board before it.
         var mergeBoard = WaitingForMergeOnly.Narrow(claudeBoard, waitingForMerge, MarkWaitsForMerge, keep: selection.Current);
-        // The server filter (task 5602b339) last, the selected task kept for the same reason. Every count below is taken
-        // before it, as the merge chip's are taken under the switch: it is a view of one machine's work, not a filter the
-        // counts should be read under.
+        // The server filter (task 5602b339) last, the selected task kept for the same reason. The Claude switch's parts and
+        // the merge chip count before it (they are taken on `searched`); the status chips and the Matrix count the board
+        // it narrows, so they say how many of that server's tasks each status holds.
         var board = HostFilter.Narrow(mergeBoard, hostFilter, keep: selection.Current);
         // The workspace filter as it applies now: "Current workspace" becomes the workspace in front (task ed1a01fc, see
         // TaskWorkspaceFilter.Current), so the groups, the Matrix, every chip's count and the add box all follow a

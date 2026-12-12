@@ -1584,6 +1584,9 @@ public partial class FloatingBar
         $"{line.Important}|{line.Urgent}|{line.Priority}|{line.StartsGroup}|{line.GoalTitle}|{line.Assignee.Id}|" +
         // The sort-out flag changes the chip's words, and the menu reads the line it was drawn from.
         $"{line.SortingOut}|{line.SortOutMenuText}|" +
+        // The server chip (Deskbar task 5602b339): a session going to or leaving a paired server, or the server's name
+        // being learnt once the link connects, changes nothing else on the line.
+        $"{line.Host}|{line.HostMachine}|" +
         // Subtasks: the parent's title (the arrow's tooltip), the count, and where the line is drawn. A count can change
         // with no line of the bar changing (a subtask assigned to Claude is not on the bar), so it must be in the shape.
         $"{line.ParentTitle}|{line.SubtaskCount}|{line.ShownIn}|" +
