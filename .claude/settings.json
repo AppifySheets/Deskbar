@@ -8,14 +8,6 @@
         ]
       }
     ],
-    "PreToolUse": [
-      {
-        "matcher": "Read|Grep|Bash|mcp__serena__.*",
-        "hooks": [
-          { "type": "command", "command": "serena-hooks remind --client claude-code" }
-        ]
-      }
-    ],
     "SessionEnd": [
       {
         "hooks": [

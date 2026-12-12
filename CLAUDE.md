@@ -80,9 +80,9 @@ Add new detail there, and keep a rule here to a line or two.
   file only when you need most of it. To find callers, `find_referencing_symbols` instead of Grep;
   to rename, `rename_symbol`. Small edits stay with Edit, which a ranged Read is enough for.
   Grep for text that is not a symbol (XAML, strings, docs), or when Serena is not connected.
-  `.claude/settings.json` runs Serena's own hooks: at start the session is told to read Serena's
-  instructions, and after three reads or greps without a Serena call one is refused with a
-  reminder (once per two minutes; the next try goes through).
+  `.claude/settings.json` runs Serena's own start-up hook, which tells the session to read
+  Serena's instructions. Its grep-and-read reminder was removed on 2026-12-12: in a week it
+  refused about 2,000 calls, and nine in ten were followed by the same grep.
 - He asks to be pushed back on. Do it with reasons, then do what he decides.
 - **Every reference is a link he can click**, every time it comes up: a pull request is
   [Deskbar #306](https://github.com/AppifySheets/Deskbar/pull/306), not "#306", and the same goes
