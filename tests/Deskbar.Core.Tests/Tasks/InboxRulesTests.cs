@@ -214,6 +214,31 @@ public sealed class InboxRulesTests
         Assert.Equal(new InboxStep.Wake(open.Id), InboxRules.Decide(Thread(T.AddDays(1)), new TaskBoard([closed, open]), new HashSet<string>()));
     }
 
+    // Task issue spec ("A click-made task not yet started"): a task the Start a Deskbar task button made holds its thread
+    // as Picked but waits for Start. A wake would start a session the link must not start, and a take would make a second
+    // task, so the inbox leaves the thread alone. A closed claimed holder beside it does not turn that into a TakeAgain.
+    [Fact]
+    public void A_thread_held_only_by_an_unclaimed_task_is_skipped()
+    {
+        var clicked = Task(TaskStatus.Backlog, IssueSide.Picked) with { Unclaimed = true };
+        var closed = Task(TaskStatus.Closed, IssueSide.Picked) with { StatusLog = [new StatusChange(T, TaskStatus.InProgress, TaskStatus.Closed)] };
+
+        Assert.Equal(new InboxStep.Skip("a click-made task waits for Start"), InboxRules.Decide(Thread(T), new TaskBoard([clicked]), new HashSet<string>()));
+        Assert.Equal(new InboxStep.Skip("a click-made task waits for Start"), InboxRules.Decide(Thread(T.AddDays(1)), new TaskBoard([closed, clicked]), new HashSet<string>()));
+    }
+
+    // Once Start claimed the thread (TaskService.Claimed clears the mark) the task is an ordinary holder again and wakes; an
+    // open claimed holder also wins over an unclaimed one beside it.
+    [Fact]
+    public void A_thread_held_by_a_claimed_task_still_wakes()
+    {
+        var claimed = Task(TaskStatus.InProgress, IssueSide.Picked);
+        var clicked = Task(TaskStatus.Backlog, IssueSide.Picked) with { Unclaimed = true, UpdatedAt = T.AddHours(1) };
+
+        Assert.Equal(new InboxStep.Wake(claimed.Id), InboxRules.Decide(Thread(T), new TaskBoard([claimed]), new HashSet<string>()));
+        Assert.Equal(new InboxStep.Wake(claimed.Id), InboxRules.Decide(Thread(T), new TaskBoard([claimed, clicked]), new HashSet<string>()));
+    }
+
     // Review Focus 3: only a person's assignment hands work to a Claude.
     [Fact]
     public void Assigner_is_the_person_who_assigned_and_never_a_bot()
