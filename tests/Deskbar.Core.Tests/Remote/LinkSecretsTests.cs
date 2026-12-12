@@ -74,8 +74,9 @@ public class LinkSecretsTests
     [Fact]
     public void With_adds_a_new_server_at_the_end()
     {
+        // Two servers at two addresses: a pairing at an address already listed replaces that entry (a reset server).
         var a = Paired("A");
-        var b = Paired("B");
+        var b = Paired("B", endpoint: "100.64.0.2:47821");
         Assert.Equal([a, b], PairingList.Empty.With(a).With(b).Items);
     }
 
