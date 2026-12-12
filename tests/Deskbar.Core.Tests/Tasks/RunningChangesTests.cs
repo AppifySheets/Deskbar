@@ -425,6 +425,30 @@ public sealed class RunningChangesTests
         Assert.Same(once, once.MarkDeployed(id, "again", at.AddHours(1)).Value);
     }
 
+    // Deskbar-reports #49: a report stamped an open pull request of another repository beside the merged one.
+    [Fact]
+    public void A_deploy_leaves_a_pull_request_the_caller_knows_is_not_merged_unreported()
+    {
+        var (board, id) = Board(TaskStatus.Done, Pr573, Elsewhere);
+        var at = Made.AddHours(4);
+
+        var task = board.MarkDeployed(id, Portal, at, (_, l) => l.Key == Elsewhere.Key).Value.Tasks.Single();
+
+        Assert.Equal([new DeployedPullRequest(Pr573.Key, at, Portal)], task.Deployed);
+    }
+
+    // Nothing left to stamp but unmerged ones: refused with the reason, so the session does not think it was recorded.
+    [Fact]
+    public void A_deploy_of_nothing_but_unmerged_pull_requests_is_refused_and_names_them()
+    {
+        var (board, id) = Board(TaskStatus.Done, Elsewhere);
+
+        var refused = board.MarkDeployed(id, Portal, Made.AddHours(4), (_, _) => true);
+
+        Assert.True(refused.IsFailure);
+        Assert.Equal(TaskBoard.NotMergedToDeploy([Elsewhere.Label]), refused.Error);
+    }
+
     [Fact]
     public void The_repository_compares_without_case()
     {

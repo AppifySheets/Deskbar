@@ -123,7 +123,7 @@ public static class RunningQuestions
         IReadOnlyDictionary<string, PullRequestArrival> facts, DateTimeOffset runningSince) =>
         board.Tasks
             .Where(task => Settles(task, build, facts, runningSince))
-            .Select(task => (Task: task, Ours: Ours(task, build)))
+            .Select(task => (Task: task, Ours: Ours(task, build, facts)))
             .Select(x => new RunningSettlement(x.Task.Id, x.Task.Question.Value, Note(build, x.Ours), WakeText(build, x.Ours)))
             .ToArray();
 
@@ -133,7 +133,7 @@ public static class RunningQuestions
         task is { IsOpen: true, Status: TaskStatus.WaitingOnYou, Question.HasValue: true, QuestionOptions.Count: 0 }
         && AsksForThisUpdate(task, build)
         && (task.WaitingSince.GetValueOrDefault(task.Raised) < runningSince || NamesTheInstall(task, build))
-        && Ours(task, build).Count > 0
+        && Ours(task, build, facts).Count > 0
         && AskedPullRequests.In(task.Question.Value).All(link => task.PullRequests.Any(p => p.Key == link.Key))
         // A question that asks something besides the install (a "?" outside its links) is a decision, and no version
         // makes it (Deskbar-reports #28, see A QUESTION THAT ALSO ASKS FOR DECISIONS above).
@@ -155,9 +155,14 @@ public static class RunningQuestions
         && !AskedPullRequests.AsksSomethingElse(task.Question.Value);
 
     // The task's recorded pull requests of this build's repository that the running build carries: what the thread line
-    // and the session are told. Running is false for one closed without a merge, so it is not named.
-    static IReadOnlyList<PullRequestLink> Ours(TaskItem task, RunningBuild build) =>
-        RunningChanges.Watched(task).Where(build.Builds).ToArray();
+    // and the session are told. Only the ones GitHub's answer says run here (PullRequestArrival.Running), so one closed
+    // without a merge is not named. Deskbar-reports #50 (2026-12-12): this used to take every pull request of this
+    // repository, and a task that recorded Deskbar #1042 (closed unmerged, replaced) beside the one that merged was told
+    // "the running Deskbar is now 2.6.186, which carries ... Deskbar #1042". The comment here already said Running decides;
+    // the code never read it. Settles needs the change to run as a whole (RunningChanges.Arrived), so every pull request
+    // that shipped here has an answer with Running true, and the list is never empty when it settles.
+    static IReadOnlyList<PullRequestLink> Ours(TaskItem task, RunningBuild build, IReadOnlyDictionary<string, PullRequestArrival> facts) =>
+        RunningChanges.Watched(task).Where(l => build.Builds(l) && facts.TryGetValue(l.Key, out var fact) && fact.Running).ToArray();
 
     /// <summary>
     /// Deskbar's line in the thread: "Question settled: this Deskbar runs 2.6.77, which carries [Deskbar #697](...)." No

@@ -166,8 +166,8 @@ public static class RunningChanges
         var links = Watched(task);
         var reported = task.Deployed.Select(d => d.Key).ToHashSet();
         // An other-repository pull request that was reported deployed runs, unless GitHub says it is still OPEN: a
-        // session's report stamps every recorded pull request (TaskBoard.MarkDeployed), and a second one, open or in an
-        // app the session never checked, must not fill the disc with it. Unknown (gh missing, not asked yet) trusts the
+        // session's report stamps every recorded pull request not known to be unmerged (TaskBoard.MarkDeployed), and a
+        // second one, open by a stale or failed look, or in an app the session never checked, must not fill the disc. Unknown (gh missing, not asked yet) trusts the
         // report: the session looked at the running app, which is more than Deskbar can.
         bool Reported(PullRequestLink link) =>
             !build.Builds(link) && reported.Contains(link.Key)

@@ -612,13 +612,29 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // each such task gets a Deskbar line in its thread and is announced on DeployNoticed, which the app's CommentWaker
     // hands to its Claude session on the roads a comment takes. Worked out here, where the report lands, against the
     // board before and after it and GitHub's answers (arrivals), so no poll and no stored state is needed.
+    // A pull request a deploy report must not stamp (TaskBoard.MarkDeployed, Deskbar-reports #49): GitHub's last answer
+    // says it closed without a merge, or that it is still open. OPEN counts only for the task's own pull requests, the
+    // ones the running-change watch keeps asking about (RunningChanges.Watched), so that answer is fresh within a minute
+    // or two. A deploy pull request's answer can be stale for the life of the process (DeployNotices, SHIPPED: the watch
+    // stops asking once `task pr --deploy` moves it over), so for one only CLOSED, which is final, keeps it unstamped.
+    // The same goes for a task that is no longer open: the watch asks only about open tasks, so an OPEN it heard before
+    // the task closed may since have merged. And for a pull request whose last look failed, or any while gh cannot be
+    // asked at all (unreachable, blind; review finding): a failed look keeps the old answer and the watch backs off for
+    // 30 minutes after three, so during a REST outage an OPEN heard before it would refuse a deploy that really went out.
+    // RunningChanges.StageOf reads a failed look as unknown for the same reason.
+    bool Unmerged(TaskItem task, PullRequestLink link) =>
+        arrivals.TryGetValue(link.Key, out var fact)
+        && (fact.State == PullRequestState.Closed
+            || (fact.State == PullRequestState.Open && task.IsOpen && !blind && !unreachable.Contains(link.Key)
+                && RunningChanges.Watched(task).Any(w => w.Key == link.Key)));
+
     public Result MarkDeployed(Guid id, string note)
     {
         var before = Board;
         // The tasks this one's work fixes close with its deploy, in the same save (CloseFixed, Deskbar task 29187cc1).
         // Only when the report recorded something new: one that only settles a deploy hand-over must not say "stays open"
         // on every fixed task again (review finding).
-        return ApplyIfChanged(Board.MarkDeployed(id, note, now())
+        return ApplyIfChanged(Board.MarkDeployed(id, note, now(), Unmerged)
                 .Map(marked => marked.Tasks.Single(t => t.Id == id).Deployed.Count == Board.Tasks.Single(t => t.Id == id).Deployed.Count
                     ? marked
                     : CloseFixed(marked, id, marked.FixesOf(id).Select(t => t.Id))))

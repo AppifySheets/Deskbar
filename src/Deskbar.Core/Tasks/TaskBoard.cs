@@ -455,15 +455,28 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     /// task waiting on a deploy hand-over (TaskItem.AwaitsDeploy, task a87891ca): the report settles it (HandOverSettled),
     /// even when every pull request was already reported. Any status takes it,
     /// as AddPullRequest does: a deploy often follows a task Petre has already closed, and the record stays true.
+    /// A pull request <paramref name="unmerged"/> names (GitHub says it is still open, or closed without a merge) is not
+    /// stamped: nothing of it can be running (Deskbar-reports #49, see NOT MERGED, NOT DEPLOYED below). When those are all
+    /// the report would have stamped and there is no hand-over to settle, it is refused with NotMergedToDeploy.
     /// </summary>
-    public Result<TaskBoard> MarkDeployed(Guid id, string note, DateTimeOffset now) =>
+    //
+    // NOT MERGED, NOT DEPLOYED (Deskbar-reports #49, 2026-12-12). A session ran `task deployed` on a task that recorded a
+    // merged pull request of one repository and an OPEN one of another (mergedAt null), and
+    // the report stamped both: "deployed" was recorded for a change nobody had merged. The readers already second-guess
+    // such a stamp (RunningChanges.StageOf ignores a report on an open pull request, DeployNotices.Deployed counts only
+    // merged ones), but the record itself was false, and `task show` and every reader added later trusted it. Now the
+    // caller, which holds GitHub's answers (TaskService.MarkDeployed), names the pull requests it knows are not merged,
+    // and those stay unreported; once one merges and goes out, the next report stamps it. Unknown (gh missing, not asked
+    // yet) is not "not merged": the session looked at the running app, which is more than Deskbar can.
+    public Result<TaskBoard> MarkDeployed(Guid id, string note, DateTimeOffset now, Func<TaskItem, PullRequestLink, bool>? unmerged = null) =>
         CleanText(note, "A deploy needs a note: where the deployed app was seen running the change (its logs, health page or deploy output)")
             // A task's deploy pull requests count too (task 1565789d, review finding): the deploy-merged nudge tells the
             // session to run `task deployed`, and a task whose only recorded pull request is its deploy one (its own work
             // had none, or `task pr --deploy` moved it over) would otherwise be refused.
             .Bind(text => Lookup(id).Bind(task => task.PullRequests.Concat(task.DeployPullRequests).ToArray() is not { Length: > 0 } recorded
                 ? Result.Failure<TaskBoard>(NoPullRequestToDeploy)
-                : recorded.Where(p => task.Deployed.All(d => d.Key != p.Key)).DistinctBy(p => p.Key).ToArray() is var fresh
+                : recorded.Where(p => task.Deployed.All(d => d.Key != p.Key)).DistinctBy(p => p.Key).ToArray() is var unreported
+                  && unreported.Where(p => unmerged?.Invoke(task, p) != true).ToArray() is var fresh
                   && (fresh.Length > 0 || task.AwaitsDeploy || HandOverAside(task))
                     ? Replaced(HandOverSettled(task with
                     {
@@ -472,7 +485,19 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
                         DeployUnknown = Maybe<DeployUnknownReport>.None,
                         UpdatedAt = now,
                     }, now))
-                    : Result.Success(this)));
+                    // Every pull request it would have stamped is not merged (see NOT MERGED, NOT DEPLOYED above): saying
+                    // nothing would let the session believe the deploy was recorded, so it is told which ones and why.
+                    : unreported.Length > 0
+                        ? Result.Failure<TaskBoard>(NotMergedToDeploy(unreported.Select(p => p.Label)))
+                        : Result.Success(this)));
+
+    /// <summary>
+    /// Why `task deployed` records nothing when every pull request it would stamp is open or closed without a merge
+    /// (Deskbar-reports #49): names them, and says what to do instead.
+    /// </summary>
+    public static string NotMergedToDeploy(IEnumerable<string> labels) =>
+        $"Nothing recorded: {string.Join(", ", labels)} {(labels.Count() == 1 ? "is" : "are")} not merged as far as GitHub last told Deskbar (still open, or closed without a merge), so no deploy can carry it. "
+        + "Report the deploy once it is merged and running; if it merged in the last minute or two, try again shortly. For a change nothing runs, finish with task done.";
 
     /// <summary>
     /// The task's session cannot tell whether its change was deployed (task 485ba96b, TaskItem.DeployUnknown):
