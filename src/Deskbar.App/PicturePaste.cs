@@ -14,11 +14,14 @@ static class PicturePaste
 {
     /// <summary>Ctrl+V (or Shift+Insert) and drops of pictures on <paramref name="box"/> go to <paramref name="take"/>.</summary>
     /// <remarks>The keys are read by ClipboardWait's handler for every text box, which waits out a clipboard another
-    /// program holds open (Deskbar-reports #21) and then hands a paste of pictures to <paramref name="take"/>.</remarks>
-    public static void Take(TextBox box, Func<IDataObject, bool> take)
+    /// program holds open (Deskbar-reports #21) and then hands a paste of pictures to <paramref name="take"/>.
+    /// <paramref name="holds"/> says whether a drag over the box would bring anything <paramref name="take"/> wants,
+    /// for the drag's cursor; pictures alone (TaskImageFiles.HoldsPictures) when not given. A comment box also takes other
+    /// files (TasksWindow.Files.cs) and hands its own.</remarks>
+    public static void Take(TextBox box, Func<IDataObject, bool> take, Func<IDataObject, bool>? holds = null)
     {
         ClipboardWait.TakePictures(box, take);
-        AcceptDrops(box, take);
+        AcceptDrops(box, take, holds ?? TaskImageFiles.HoldsPictures);
     }
 
     /// <summary>
@@ -34,20 +37,20 @@ static class PicturePaste
         return true;
     }
 
-    // A drop of pictures on a box takes them; anything else (text) is left to the box. Preview events, because a text box
-    // handles drops itself and would refuse files.
-    static void AcceptDrops(TextBox box, Func<IDataObject, bool> take)
+    // A drop of pictures (or of whatever `holds` admits) on a box takes them; anything else (text) is left to the box.
+    // Preview events, because a text box handles drops itself and would refuse files.
+    static void AcceptDrops(TextBox box, Func<IDataObject, bool> take, Func<IDataObject, bool> holds)
     {
         box.AllowDrop = true;
         box.PreviewDragOver += (_, e) =>
         {
-            if (!TaskImageFiles.HoldsPictures(e.Data)) return;
+            if (!holds(e.Data)) return;
             e.Effects = DragDropEffects.Copy;
             e.Handled = true;
         };
         box.PreviewDrop += (_, e) =>
         {
-            if (TaskImageFiles.HoldsPictures(e.Data)) e.Handled = take(e.Data);
+            if (holds(e.Data)) e.Handled = take(e.Data);
         };
     }
 }

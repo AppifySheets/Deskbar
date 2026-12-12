@@ -3088,10 +3088,13 @@ public partial class TasksWindow : Window
         // move the task (Deskbar task bfa53bb3): both carry buttons, which a small centred event line has no room for.
         var isEvent = comment.Who == CommentAuthor.Deskbar && !comment.Asks && comment.MoveOffer is null;
         // Images in tasks: the body renders the comment's text alone; its pictures are a row of their own after it
-        // (TaskImageRow), outside the clipped box, so folding to six lines cuts text, never a picture.
-        var split = TaskImages.Split(comment.Markdown);
+        // (TaskImageRow), outside the clipped box, so folding to six lines cuts text, never a picture. Attached files
+        // (Deskbar-reports #11) are taken out of the text the same way and drawn as chips before the pictures.
+        var images = TaskImages.Split(comment.Markdown);
+        var attached = TaskFiles.Split(images.Text);
+        var split = images with { Text = attached.Text };
         // A one-line Deskbar event carries its time at its end ("Resumed. · 09:08"); a longer one has it on a line below.
-        var timeInBody = isEvent && split.Images.Count == 0 && ChatThread.TimeFitsInline(split.Text);
+        var timeInBody = isEvent && split.Images.Count == 0 && attached.Files.Count == 0 && ChatThread.TimeFitsInline(split.Text);
         var document = MarkdownBlocks.Render(timeInBody ? $"{split.Text.Trim()} · {comment.Time}" : split.Text, LinkOpener(taskId),
             taskOf: Actions?.TaskOf, openInNewWorkspace: NewWorkspaceOpener(taskId), run: RunnerOf(taskId));
         if (FullBubbles) InboxLook.Reading(document, isEvent ? InboxLook.ChatSmall : InboxLook.ChatText);
@@ -3164,6 +3167,8 @@ public partial class TasksWindow : Window
         grip.Visibility = more.Visibility;
         parts.Children.Add(more);
         if (FullBubbles) FullInPage(parts, body, grip, more, "comment:" + comment.Id, document.FontSize);
+        // The user's own attachments open in their own program; anyone else's by the stricter file-link rules (TaskFiles.Plan).
+        if (TaskFileChip.Row(attached.Files, own: comment.Who == CommentAuthor.You) is { } files) parts.Children.Add(files);
         if (TaskImageRow.Of(StateDir, split.Images, OpenImage) is { } pictures) parts.Children.Add(pictures);
         if (!full)
             body.LayoutUpdated += (_, _) =>
@@ -3368,10 +3373,16 @@ public partial class TasksWindow : Window
         post.ToolTip = toManager ? "Send to the manager (Enter)" : "Post the comment (Enter)";
         post.VerticalAlignment = VerticalAlignment.Bottom;
         post.Margin = new Thickness(6, 0, 0, 0);
-        Grid.SetColumn(post, 2);
+        Grid.SetColumn(post, 3);
         box.VerticalAlignment = VerticalAlignment.Center;
         placeholder.VerticalAlignment = VerticalAlignment.Center;
-        var inside = new Grid { Children = { box, placeholder, post } };
+        // THE PAPERCLIP AT THE LEFT END (Deskbar-reports #11, mockup variant A, TasksWindow.Files.cs): its own column before
+        // the text, at the bottom as send is, so it stays by the last line as the box grows.
+        var clip = Paperclip(id);
+        Grid.SetColumn(box, 1);
+        Grid.SetColumn(placeholder, 1);
+        var inside = new Grid { Children = { clip, box, placeholder, post } };
+        inside.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         inside.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         // STOP SITS RIGHT BEFORE SEND (task e58a63c4; the owner: "it should sit next to the send, on the right"), as a chat
         // app puts its stop where its send is. Its own column between the text and send, at the bottom as send is, so the
@@ -3392,7 +3403,7 @@ public partial class TasksWindow : Window
                 b.Margin = new Thickness(6, 0, 0, 0);
                 pair.Children.Add(b);
             });
-            Grid.SetColumn(pair, 1);
+            Grid.SetColumn(pair, 2);
             inside.Children.Add(pair);
         }
         // The tick's row, always built (task afeee4ef): a task page's mode pill joins the tick there (DockBottom, ModeLineFor).
@@ -3410,10 +3421,13 @@ public partial class TasksWindow : Window
                     Background = Frozen(0xFF, 0x15, 0x16, 0x1A),
                     BorderBrush = ThreadEdge,
                     BorderThickness = new Thickness(1),
-                    Padding = new Thickness(12, 3, 3, 3),
+                    // 3 DIP on the left as on the right: the paperclip stands there now, as send does at the other end.
+                    Padding = new Thickness(3, 3, 3, 3),
                     Child = inside,
                 },
-                // The pictures waiting to go with the comment, each with its x (TasksWindow.Images.cs).
+                // The files waiting to go with the comment (TasksWindow.Files.cs), then the pictures, each with its x
+                // (TasksWindow.Images.cs).
+                PendingFileRow(id),
                 PendingRow(id),
                 // "Stop Claude's turn and send now" (task 060f6502), on every task Claude works on (StopTickRow), with the page's
                 // permission mode at the row's right end (task afeee4ef).
@@ -3613,12 +3627,12 @@ public partial class TasksWindow : Window
     bool Post(Guid id)
     {
         var text = CommentDraft(id);
-        if (string.IsNullOrWhiteSpace(text) && PendingImages(id).Count == 0 || Actions is null) return false;
+        if (string.IsNullOrWhiteSpace(text) && PendingImages(id).Count == 0 && PendingFiles(id).Count == 0 || Actions is null) return false;
         // A dialog waits on the user (TasksWindow.DialogCard): the typed words go to it as the answer instead of into the
         // thread, where the session, blocked on the dialog, would read them only after it is answered (task c047d0a0, a
         // case measured by task c49adbe0: a reply sat ten hours in the chat). Only words, no pictures; when the dialog
         // has ended, the words post as a comment as ever.
-        if (PendingImages(id).Count == 0 && text.Trim().Length > 0 && AnsweredDialogWith(id, text))
+        if (PendingImages(id).Count == 0 && PendingFiles(id).Count == 0 && text.Trim().Length > 0 && AnsweredDialogWith(id, text))
         {
             drafts.Remove(id);
             // A post all the same: the tick goes with it (task 060f6502), or the next comment would stop the turn unasked.
@@ -3626,7 +3640,8 @@ public partial class TasksWindow : Window
             if (commentBoxes.TryGetValue(id, out var answered)) answered.Text = "";
             return true;
         }
-        if (CommentWithPictures(id, text.Trim().Length == 0 ? "" : text) is not { } comment) return false;
+        // The attached files' lines go after the text (TaskFiles.Join, Deskbar-reports #11), the pictures' after them.
+        if (CommentWithPictures(id, TaskFiles.Join(text.Trim().Length == 0 ? "" : text, PendingFiles(id))) is not { } comment) return false;
         drafts.Remove(id);
         if (commentBoxes.TryGetValue(id, out var box)) box.Text = "";
         // The manager's box (task 6c4c067f) sends to the manager rather than posting a comment on a task.
@@ -3638,6 +3653,7 @@ public partial class TasksWindow : Window
         {
             stopAndSend.Remove(id);
             Posted(id);
+            PostedFiles(id);
             return true;
         }
         drafts[id] = text;

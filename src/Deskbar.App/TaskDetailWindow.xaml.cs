@@ -128,7 +128,8 @@ public partial class TaskDetailWindow : Window
             e.Handled = true;
             Post();
         };
-        PicturePaste.Take(CommentBox, PasteIntoComment);
+        // Pictures and other files (Deskbar-reports #11, TaskDetailWindow.Files.cs), with the paperclip at the box's left.
+        WireAttachments();
         PicturePaste.Take(DescriptionBox, PasteIntoDescription);
         CommentEnd.Children.Add(Flat("Comment", "Post comment", () => Post(), primary: true));
         EditEnd.Children.Add(Flat("Cancel", "Cancel editing", EndEdit));
@@ -722,7 +723,10 @@ public partial class TaskDetailWindow : Window
     // thread's full width under its author and time, as before.
     UIElement CommentOf(TaskCommentView comment)
     {
-        var split = TaskImages.Split(comment.Markdown);
+        // Attached files (Deskbar-reports #11, TaskFiles) come out of the text like pictures and are drawn as chips.
+        var images = TaskImages.Split(comment.Markdown);
+        var attached = TaskFiles.Split(images.Text);
+        var split = images with { Text = attached.Text };
         if (editingComment == comment.Id)
         {
             var header = new StackPanel { Orientation = Orientation.Horizontal };
@@ -744,7 +748,7 @@ public partial class TaskDetailWindow : Window
         // move the task (Deskbar task bfa53bb3), which carries buttons.
         var isEvent = comment.Who == CommentAuthor.Deskbar && !comment.Asks && comment.MoveOffer is null;
         // A one-line Deskbar event carries its time at its end ("Resumed. · 09:08"); a longer one has it on a line below.
-        var timeInBody = isEvent && split.Images.Count == 0 && ChatThread.TimeFitsInline(split.Text);
+        var timeInBody = isEvent && split.Images.Count == 0 && attached.Files.Count == 0 && ChatThread.TimeFitsInline(split.Text);
         var parts = new StackPanel();
         if (split.Text.Trim().Length > 0)
         {
@@ -765,6 +769,7 @@ public partial class TaskDetailWindow : Window
             body.HorizontalAlignment = isEvent ? HorizontalAlignment.Center : HorizontalAlignment.Left;
             parts.Children.Add(body);
         }
+        if (TaskFileChip.Row(attached.Files, own: comment.Who == CommentAuthor.You) is { } files) parts.Children.Add(files);
         if (TaskImageRow.Of(StateDir, split.Images, OpenImage) is { } pictures) parts.Children.Add(pictures);
         // Deskbar's offer to move the task, while unanswered (Deskbar task bfa53bb3, TasksWindow.MoveOffer.cs): the same two
         // answers as on the panel's page.
@@ -1334,14 +1339,15 @@ public partial class TaskDetailWindow : Window
     {
         if (latest?.Row is not { } row || Actions is null) return false;
         var text = CommentBox.Text;
-        if (string.IsNullOrWhiteSpace(text) && commentPictures.Count == 0) return false;
+        if (string.IsNullOrWhiteSpace(text) && commentPictures.Count == 0 && commentFiles.Count == 0) return false;
         var saved = TaskImageFiles.Save(StateDir, row.Id, commentPictures, Now());
         if (saved.IsFailure)
         {
             ShowProblem($"The pictures could not be saved: {saved.Error}");
             return false;
         }
-        if (!Actions.Comment(row.Id, TaskImages.Join(text.Trim().Length == 0 ? "" : text.TrimEnd(), saved.Value)))
+        // The attached files' lines after the text (TaskFiles.Join), the pictures' after them.
+        if (!Actions.Comment(row.Id, TaskImages.Join(TaskFiles.Join(text.Trim().Length == 0 ? "" : text.TrimEnd(), commentFiles), saved.Value)))
         {
             ForgetWritten(saved.Value);
             return false;
@@ -1349,6 +1355,7 @@ public partial class TaskDetailWindow : Window
         CommentBox.Text = "";
         commentPictures.Clear();
         RefreshCommentPictures();
+        ClearCommentFiles();
         return true;
     }
 
