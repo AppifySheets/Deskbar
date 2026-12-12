@@ -144,9 +144,9 @@
                         </CheckBox>
                         <StackPanel Orientation="Horizontal" Margin="60,4,0,0">
                             <TextBlock Text="Keep" VerticalAlignment="Center"/>
-                            <TextBox x:Name="UsageReserveBox" Width="40" Margin="8,0,0,0"/>
+                            <TextBox x:Name="UsageReserveBox" Width="40" Margin="8,0,0,0" KeyDown="OnUsageReserveKeyDown"/>
                             <TextBlock Text="% of the five-hour window and" Margin="6,0,0,0" VerticalAlignment="Center"/>
-                            <TextBox x:Name="UsageReserveWeekBox" Width="40" Margin="8,0,0,0"/>
+                            <TextBox x:Name="UsageReserveWeekBox" Width="40" Margin="8,0,0,0" KeyDown="OnUsageReserveKeyDown"/>
                             <TextBlock Text="% of the week for your own work" Margin="6,0,0,0" VerticalAlignment="Center"/>
                             <Button Content="Apply" Margin="8,0,0,0" Padding="12,0" Click="OnApplyUsageReserves"/>
                         </StackPanel>

@@ -144,6 +144,16 @@ public partial class ManageWindow : Window
             {
                 if (!ClaudeMaxSessionsBox.IsKeyboardFocusWithin)
                     ClaudeMaxSessionsBox.Text = manager.State.ClaudeMaxSessionsInEffect.ToString();
+                // THE TWO RESERVE BOXES FOLLOW THE SAME WAY (Deskbar-reports #56: the week's reserve lowered from 10% to
+                // 3% did not hold). `usage-reserve` and `usage-reserve-week` change them while Manage is open, and the
+                // boxes kept the numbers from when the window opened. Their Apply writes BOTH boxes, so the next Apply,
+                // even one meant for the five-hour box, put the week's old 10% back. Not while either box has focus,
+                // where the user may be typing; the Apply puts both back to what is in force anyway.
+                if (!UsageReserveBox.IsKeyboardFocusWithin && !UsageReserveWeekBox.IsKeyboardFocusWithin)
+                {
+                    UsageReserveBox.Text = manager.State.UsageReserveInEffect.ToString();
+                    UsageReserveWeekBox.Text = manager.State.UsageReserveWeekInEffect.ToString();
+                }
             }));
         Closed += (_, _) => capWatch.Dispose();
     }
@@ -552,6 +562,15 @@ public partial class ManageWindow : Window
             .TapError(Complain);
         UsageReserveBox.Text = manager.State.UsageReserveInEffect.ToString();
         UsageReserveWeekBox.Text = manager.State.UsageReserveWeekInEffect.ToString();
+    }
+
+    // Enter in either reserve box applies both, as the Apply button does (Deskbar-reports #56): a number typed and left
+    // there looked set, but nothing was stored until Apply, and the pace went on with the old reserve.
+    void OnUsageReserveKeyDown(object s, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key != System.Windows.Input.Key.Enter) return;
+        e.Handled = true;
+        OnApplyUsageReserves(s, e);
     }
 
     // The machine-busy hold (task c454d19a, AppState.MachineBusyOff): ClaudeSessions reads it with the next load sample.

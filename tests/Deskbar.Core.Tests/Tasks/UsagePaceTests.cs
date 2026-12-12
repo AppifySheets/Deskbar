@@ -448,6 +448,26 @@ public class UsagePaceTests
         Assert.EndsWith("after the machine was busy", first.Why);
     }
 
+    // Deskbar-reports #47 ("usage limit when i'm at 3%"): while the pace climbs back after a busy spell, what holds the work
+    // is the machine, so the queued reason starts with the machine's words, not the usage pace's; at the top of the climb
+    // the sum's own words come back.
+    [Fact]
+    public void The_climb_after_a_busy_spell_is_named_as_the_machine_not_the_usage()
+    {
+        var busy = UsagePace.Next(Maybe<PaceDecision>.None, Input(Read(0), busy: "busy"));
+        var first = UsagePace.Next(busy, Input(Read(0), now: T0.AddMinutes(1)));
+        var top = Enumerable.Range(2, 10).Aggregate(first, (d, m) => UsagePace.Next(d, Input(Read(0), now: T0.AddMinutes(m))));
+        var climbing = UsagePace.QueuedReason(first, Maybe<DateTimeOffset>.None, Zone);
+
+        Assert.True(UsagePace.ClimbsBackAfterBusy(first));
+        Assert.Equal("machine busy until just now, the pace climbs back: 1 session now, 5 at most", climbing);
+        Assert.False(UsagePace.IsUsageReason(climbing));
+        Assert.Equal(Maybe.From(CarryOnHold.Machine), CarryOnWait.HoldOf(CarryOnWait.LineFor(BusyPause.CarryOnLine, Maybe.From(climbing)).Value));
+        Assert.True(MachineLoadReport.WaitsForMachine(UsagePace.ResumeQueuedLine + climbing, readsQueue: true));
+        Assert.False(UsagePace.ClimbsBackAfterBusy(top));
+        Assert.Equal(top.Target, top.Pace);
+    }
+
     // Calm says nothing about the usage: out of the reserve the climb stays one a minute.
     [Fact]
     public void Out_of_the_reserve_a_calm_machine_still_climbs_one_a_minute()
