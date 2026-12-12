@@ -283,7 +283,13 @@ public static class TaskIssues
         var claims = issue.Side is IssueSide.Filed or IssueSide.Asked or IssueSide.Briefing
             ? window.Where(c => Trusted(c) && InboxRules.ClaimOf(c.Body).HasValue).ToArray()
             : [];
-        var tellsState = issue.Side != IssueSide.Author && !(issue.Side == IssueSide.Asked && issue.LastComment is null);
+        // A task's own Briefing issue is opened, closed and reopened by Deskbar itself (TaskIssueWriter) following the task,
+        // so its state on GitHub is an echo of what the task already did: telling it would write "was closed" on a task
+        // its user just marked done and nudge its session for nothing (spec docs/superpowers/specs/2026-12-10-task-issue-design.md,
+        // "Keeping it current"; final review F3). Closed is still updated below, so the record stays true. An Author pull
+        // request is quiet for its own reason (the session made it), and an Asked thread before its first look has
+        // nothing to compare.
+        var tellsState = issue.Side is not (IssueSide.Author or IssueSide.Briefing) && !(issue.Side == IssueSide.Asked && issue.LastComment is null);
         var closed = tellsState && facts.Closed && !issue.Closed ? Maybe.From(facts.StateReason) : Maybe<string>.None;
         var reopened = tellsState && !facts.Closed && issue.Closed;
         return new IssueStep(issue with { LastComment = newest, Closed = facts.Closed }, fresh, closed)
