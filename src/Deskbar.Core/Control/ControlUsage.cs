@@ -565,6 +565,14 @@ public static class ControlUsage
                 "Manage's \"Play a sound when a task asks you something\": Windows' notification sound, once, when a task\n"
                 + "      starts waiting on you or a permission question comes up (off by default). A burst rings once.\n"
                 + "      status, or no word, says what is set"),
+            new("voice-language", "[detect|english|georgian|status]",
+                "Manage's voice notes Language: which language a note spoken into a task box is in, or detect (the\n"
+                + "      default) to let Whisper choose between English and Georgian for each note. status, or no word,\n"
+                + "      says what is set"),
+            new("voice-keep", "[on|off|status]",
+                "Manage's \"Keep recordings with the task\": a voice note's recording is saved with the task or comment\n"
+                + "      and plays from a chip in the thread (on by default); off, it is deleted once its words are in the box.\n"
+                + "      status, or no word, says what is set"),
             new("manager-keep", "[on|off|status]",
                 "Manage's \"Keep the manager running for the phone app\": once you have used the manager, Deskbar resumes\n"
                 + "      it whenever Claude Code retires it, so it stays in the Claude phone app over remote control. The\n"

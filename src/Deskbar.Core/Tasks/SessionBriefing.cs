@@ -639,7 +639,8 @@ public static class SessionBriefing
     public static string FoldedIn(TaskItem duplicate, Func<string, string> expand, bool byTriage = false)
     {
         var id = duplicate.Id.ToString()[..8];
-        var description = TaskImages.Split(duplicate.Description).Text is { Length: > 0 } text
+        // A voice note's recording line (TaskAudio) is not for a session: it cannot hear it.
+        var description = TaskImages.Split(TaskAudio.Strip(duplicate.Description)).Text is { Length: > 0 } text
             ? $", the user's description: \"{Cut(text, FoldedDescriptionLength)}\""
             : "";
         var images = Images(duplicate.Description, expand) is { Length: > 0 } pictures ? $"It has pictures{pictures}. " : "";
@@ -1327,7 +1328,7 @@ public static class SessionBriefing
         (t.Status == TaskStatus.WaitingOnYou && t.Question.HasValue ? $", asked: \"{Cut(t.Question.Value)}\""
         : t.StatusLine.Length > 0 ? $", status line: \"{Cut(t.StatusLine)}\""
         : "")
-        + (TaskImages.Split(t.Description).Text is { Length: > 0 } text ? $", {DescriptionName(t)}: \"{Cut(text, DescriptionLength)}\"" : "")
+        + (TaskImages.Split(TaskAudio.Strip(t.Description)).Text is { Length: > 0 } text ? $", {DescriptionName(t)}: \"{Cut(text, DescriptionLength)}\"" : "")
         + (expand is null ? "" : Images(t.Description, expand) + StandInTitle(t));
 
     // What the description is called. A task the Claude inbox made for a colleague's thread (an open Picked thread on it,

@@ -842,6 +842,15 @@ public sealed record AppState(
     // Matrix switch in the toolbar (remembered)"). False, the List, in every state.json written before this key.
     public bool TasksMatrix { get; init; }
 
+    // VOICE NOTES (docs/superpowers/specs/2026-12-12-voice-notes-design.md, "Settings"): Manage's "Voice notes" section.
+    // VoiceLanguage: which language a note is in, or Detect (the default, the enum's first member) to let Whisper choose
+    // between English and Georgian for each note (Core.Voice.VoiceRoute). Stored by name, like every enum here.
+    // VoiceKeepRecordings: whether the recording is kept with the task as a WAV and a play chip in the thread (on by
+    // default, the owner's pick in the design); off, the WAV is deleted once its words are in the box. A state.json
+    // without these keys loads as Detect and on, so no migration. The Gemini route's setting is pull request 2's.
+    public Voice.VoiceLanguage VoiceLanguage { get; init; }
+    public bool VoiceKeepRecordings { get; init; } = true;
+
     // The version of the build that last saved this file, e.g. "2.1.44". JsonPersistenceStore stamps it on every
     // Save and StateVersionGate.Check refuses to load a file whose stamp is from a newer MAJOR version than the
     // running build. Within a major an older copy (the lagging Microsoft Store build) loads a newer file and

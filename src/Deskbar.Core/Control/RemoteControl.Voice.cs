@@ -1,0 +1,35 @@
+using Deskbar.Core.Voice;
+
+namespace Deskbar.Core.Control;
+
+// VOICE NOTES' SETTINGS BY PIPE (docs/superpowers/specs/2026-12-12-voice-notes-design.md, "Settings"). Every setting in
+// Manage has a remote twin calling the same WorkspaceManager method (CLAUDE.md, the control pipe), so these two are
+// Manage's "Voice notes" section:
+//
+//   voice-language [detect|english|georgian|status]   which language a note is in, or Detect to let Whisper choose
+//   voice-keep [on|off|status]                        keep each recording with its task, or delete it once transcribed
+//
+// No word, or status, says what is set. Anything else is a usage error that changes nothing. Recording itself has no
+// twin: it needs a person at the microphone, and a pipe command that switched a microphone on would be a strange door.
+public sealed partial class RemoteControl
+{
+    ControlReply VoiceLanguageCommand(string word) =>
+        word.Trim().ToLowerInvariant() is "" or "status"
+            ? Success(DescribeVoiceLanguage())
+            : VoiceRoute.FromWord(word) is { HasValue: true } language
+                ? Reply(manager.SetVoiceLanguage(language.Value), DescribeVoiceLanguage)
+                : ControlReply.Fail(ControlUsage.LineFor("voice-language"));
+
+    object DescribeVoiceLanguage() => new { voiceLanguage = VoiceRoute.WordFor(manager.State.VoiceLanguage) };
+
+    ControlReply VoiceKeepCommand(string word) =>
+        word.ToLowerInvariant() switch
+        {
+            "on" or "true" or "yes" => Reply(manager.SetVoiceKeepRecordings(true), DescribeVoiceKeep),
+            "off" or "false" or "no" => Reply(manager.SetVoiceKeepRecordings(false), DescribeVoiceKeep),
+            "" or "status" => Success(DescribeVoiceKeep()),
+            _ => ControlReply.Fail(ControlUsage.LineFor("voice-keep")),
+        };
+
+    object DescribeVoiceKeep() => new { voiceKeep = manager.State.VoiceKeepRecordings ? "on" : "off" };
+}

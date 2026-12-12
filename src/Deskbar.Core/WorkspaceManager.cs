@@ -2411,6 +2411,20 @@ public sealed partial class WorkspaceManager(
             ? Result.Success()
             : Result.Success().Tap(() => Persist(State with { UpdateEveryRelease = enabled }));
 
+    // Voice notes' Language setting (AppState.VoiceLanguage, Manage's "Voice notes" section and `voice-language`). A
+    // no-op when unchanged, for the reason SetCheckForUpdates gives: Manage sets its choice from state when it opens.
+    public Result SetVoiceLanguage(Voice.VoiceLanguage language) =>
+        State.VoiceLanguage == language
+            ? Result.Success()
+            : Result.Success().Tap(() => Persist(State with { VoiceLanguage = language }));
+
+    // Voice notes' "Keep recordings with the task" (AppState.VoiceKeepRecordings, Manage and `voice-keep`). A no-op when
+    // unchanged, as above.
+    public Result SetVoiceKeepRecordings(bool keep) =>
+        State.VoiceKeepRecordings == keep
+            ? Result.Success()
+            : Result.Success().Tap(() => Persist(State with { VoiceKeepRecordings = keep }));
+
     // The automatic update check showed an offer of `version`, or started its clock with no offer (version null,
     // which keeps the last offered version). AppState.LastUpdateOffer and LastUpdateOfferVersion, UpdateCadence.
     public void StampUpdateOffer(DateTimeOffset when, string? version) =>
