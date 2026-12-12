@@ -139,6 +139,12 @@ public static class WorktreeOwnership
             ? $"{char.ToUpperInvariant(path[1])}:\\{path[3..]}"
             : path;
 
+    // Whether a path is rooted the way Windows reads it: a drive (`E:`) or a leading slash of either kind. Not
+    // Path.IsPathRooted, which on the Linux test leg calls `E:\repos\x` relative and so joined it onto the cwd: the
+    // paths here are always Windows paths out of a Windows transcript, whatever the machine judging them.
+    static bool WindowsRooted(string path) =>
+        (path.Length >= 2 && char.IsAsciiLetter(path[0]) && path[1] == ':') || path.StartsWith('\\') || path.StartsWith('/');
+
     // Every string value inside a JSON element, depth first (a tool call's input is an object of strings, arrays, objects).
     static IEnumerable<string> Strings(JsonElement element) =>
         element.ValueKind switch
@@ -179,7 +185,7 @@ public static class WorktreeOwnership
                 .SelectMany(Strings)
                 .SelectMany(s => MentionedPath.Matches(s).Select(m => FromGitBash(m.Value)))
                 // A relative path counts from the line's cwd; without a cwd it cannot be placed, so it is dropped.
-                .Select(p => Path.IsPathRooted(p) ? p : cwd.Length > 0 ? Path.Combine(Slashes(cwd), Slashes(p)) : "")
+                .Select(p => WindowsRooted(p) ? p : cwd.Length > 0 ? Path.Combine(Slashes(cwd), Slashes(p)) : "")
                 .Where(p => p.Length > 0);
             return (IsWorktree(cwd) ? [cwd] : Array.Empty<string>())
                 .Concat(mentioned)
