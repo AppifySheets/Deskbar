@@ -195,6 +195,9 @@ public static class UsageAlarm
     {
         var reloads = input.Calls
             .Where(c => c.Call.At > input.At - ReloadSpan && c.Call.At <= input.At && c.Call.Written >= UsageDigest.ReloadTokens)
+            // One call once, as the ledger keeps it (UsageLedger): a session whose transcripts sit in two project folders,
+            // or a fork's copied calls, list the same call twice in Calls.
+            .DistinctBy(c => c.Call.Key)
             .ToList();
         var own = reloads.Count(c => !UsageDigest.UsersOwn.Contains(c.Cause));
         var yours = reloads.Count - own;

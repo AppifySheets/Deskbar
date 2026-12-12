@@ -221,7 +221,7 @@ public partial class TasksWindow
           // The hiding filters' chips and the cards' "of N" (task e11a8854): a total can move with no line on show moving.
           + $"{string.Join(',', view.HidingFilters.Select(c => c.Label))}|{string.Join(',', (view.InboxTotals ?? new Dictionary<InboxTab, int>()).Select(t => t.Value))}|"
           // The held subtasks with no line (task 75f36dbb): the Claude card's chip can change with no line on show moving.
-          + $"{view.FoldedHeld.Limit},{view.FoldedHeld.Machine},{view.FoldedHeld.Queued}|"
+          + $"{view.FoldedHeld.Limit},{view.FoldedHeld.Machine},{view.FoldedHeld.Queued},{view.FoldedHeld.Alarm}|"
           // The alarm's share of the red count (task 45dfd9b3): a status line's words change the tooltip, not a line's mark.
           + $"{view.AlarmHeld}|"
           // The folded workspaces (task 3bec9b6d): a caption's click moves no line in the view, only what is drawn.
@@ -564,6 +564,7 @@ public partial class TasksWindow
         internal HeldCounts WithFolded(HeldCounts folded) =>
             new(Limit + folded.Limit, Machine + folded.Machine, Queued + folded.Queued)
             {
+                Alarm = Alarm + folded.Alarm,
                 Folded = Folded + folded.Limit + folded.Machine + folded.Queued,
             };
     }
@@ -575,8 +576,8 @@ public partial class TasksWindow
     // Needs you, and is held all the same. The queue (task 0a64f87a) is counted the same way.
     static HeldCounts ClaudeHeld(TasksView view, InboxView inbox) =>
         new HeldCounts(inbox.Marked(InboxTab.All, InboxMark.UsageLimit), inbox.Marked(InboxTab.All, InboxMark.MachineBusy),
-                inbox.Marked(InboxTab.All, InboxMark.WaitsForSlot))
-            .WithFolded(view.FoldedHeld) with { Alarm = view.AlarmHeld };
+                inbox.Marked(InboxTab.All, InboxMark.WaitsForSlot)) { Alarm = view.AlarmHeld }
+            .WithFolded(view.FoldedHeld);
 
     /// <summary>For the tests: the Claude card's held counts as last drawn, null while the Inbox is not on show.</summary>
     internal HeldCounts? ClaudeHeldShown => latest is { Inbox: { } inbox } shown ? ClaudeHeld(shown, inbox) : null;

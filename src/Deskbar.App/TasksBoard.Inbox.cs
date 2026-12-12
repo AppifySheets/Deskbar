@@ -189,7 +189,11 @@ public sealed partial class TasksBoard
             : SplitOnly(unfolded, nested, ownKinds).Lines.Where(l => unlined.Contains(l.Id)).ToList() switch
             {
                 var held => new TasksWindow.HeldCounts(held.Count(l => l.Mark == InboxMark.UsageLimit), held.Count(l => l.Mark == InboxMark.MachineBusy),
-                    held.Count(l => l.Mark == InboxMark.WaitsForSlot)),
+                    held.Count(l => l.Mark == InboxMark.WaitsForSlot))
+                {
+                    // The usage alarm's share of the folded ones (task 45dfd9b3), as AlarmHeld below counts the lines'.
+                    Alarm = held.Count(l => l.Mark == InboxMark.UsageLimit && byId.TryGetValue(l.Id, out var t) && UsagePace.HeldByAlarm(t.StatusLine)),
+                },
             };
         // EVERYWHERE GROUPS THE LINES BY WORKSPACE (task 5fbb78ea, InboxWorkspaceGroups), each workspace one block with its
         // sections inside it (task f99d70e7): only while every workspace is
