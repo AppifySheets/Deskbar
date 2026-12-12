@@ -2161,6 +2161,13 @@ public partial class App : Application
         // first look, so comments already on them never flood a session (TaskBoard.SeedOwnPullThreads). Here at start,
         // and again on every IssueWatchPoll tick, which seeds a Done task reopened; nothing to seed writes nothing.
         tasks.SeedOwnPullThreads();
+        // THE MERGES DESKBAR FOLLOWS OUTLIVE A RESTART (task 425d78cb, Core.Tasks.FollowsFile). A merge in Deskbar's own
+        // repository ends in a release that this app updates itself into, usually before the poll that would have woken
+        // the merge's session; so the followed merges are taken back here, before the repository watch starts, and saved
+        // through the deferred writes (flushed before an update's exit) whenever the list changes. Lives as long as the app.
+        var followsPath = Path.Combine(stateDir, Core.Tasks.FollowsFile.FileName);
+        tasks.RestoreFollows(Core.Tasks.FollowsFile.Read(followsPath, ClickTrace.On ? ClickTrace.Write : null));
+        tasks.FollowsChanged.Subscribe(follows => saves.Write(followsPath, Core.Tasks.FollowsFile.Serialize(follows)));
         // SNOOZED TASKS COME BACK BY THEMSELVES (task 6da8d7eb, TaskBoard.WakeDue): once now, for a snooze that ran out
         // while Deskbar was not running, then every SnoozeSweep on the UI thread, where every task change runs. A snooze
         // ends up to that much late, which nobody snoozing for an hour notices; a sweep that finds nothing due saves and
