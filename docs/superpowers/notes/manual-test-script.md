@@ -2859,3 +2859,16 @@ FW2. Pick a tab where Deskbar is the only workspace in a caption: the Deskbar ca
 FW3. Restart Deskbar: Deskbar is still folded. Click any of its captions: its lines come back everywhere.
 FW4. Fold Deskbar, stay on the All tab, then add a note to the Deskbar workspace from the panel's "+ New": Deskbar unfolds and the new line glows.
 FW5. Fold Deskbar, then click a Deskbar task's line on the bar: its page opens, and when you go back to the list Deskbar is unfolded.
+
+## Task issues on GitHub
+
+(Design `docs/superpowers/specs/2026-12-10-task-issue-design.md`.) Needs `gh` signed in, a private repository of your own with a local clone, a public one with a clone, and Manage's "Task issues on GitHub" block. The writer ticks once a minute, one new issue a tick.
+
+TI1. Start a Claude task in the private clone. Within a couple of minutes the repository has an issue with the task's title, and the task's page lists it under Issues as the briefing. Manage shows the repository ticked or filled with the note "on".
+TI2. Start a task in the public clone. A private repository named like it with "-tasks" is created and the issue is in it, not in the public one. Manage's note on that row reads "issues go to ...-tasks (private)".
+TI3. Rename the task. The issue's title follows within a minute. Change its description: the issue body follows, but no sooner than ten minutes after the last write.
+TI4. Mark one task done and close another. The first issue is closed as completed, the second as not planned. Reopen the done task: its issue reopens.
+TI5. In Manage, untick the private repository (off). Rename one of its tasks: the issue is not edited. Fill the box again (the default): the next change goes out.
+TI6. Press the owner's box until it is filled, off and on in turn; each click writes the switch, and `deskbar.cmd task-issues list` shows it. `task-issues clear <owner>` puts the box back to filled.
+TI7. A repository that is not yours is off by default and its row says "off" or "not known yet". Tick it: its tasks get issues from the next tick.
+TI8. Have the task's session run `task brief -` with a few lines on stdin. The issue body shows the text, and the task's page shows it under the description with its time. A second `task brief -` replaces it on both. A task with no brief shows nothing under the description.

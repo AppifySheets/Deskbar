@@ -145,6 +145,40 @@ public sealed class TaskIssueWriterTests
     static IssueRepoSwitches RepoSwitch(string repo, bool on) =>
         IssueRepoSwitches.None with { Repos = new Dictionary<string, bool> { [repo] = on } };
 
+    // WHAT MANAGE SHOWS: the writer's read-only view of what it has learned, never a call to gh.
+    [Fact]
+    public void Nothing_is_known_before_the_first_tick_and_the_open_repositories_are_listed()
+    {
+        var (board, _) = Board(Shop, Client, Shop, Scratch);
+        using var rig = new Rig(board);
+
+        Assert.Equal(["client-org/app", "octo-me/shop"], rig.Writer.OpenTaskRepos());
+        Assert.False(rig.Writer.KnownKind("octo-me/shop").HasValue);
+        Assert.False(rig.Writer.EffectiveOn("octo-me/shop").HasValue);
+        Assert.False(rig.Writer.OwnerOn("octo-me").HasValue);
+        Assert.Empty(rig.GitHub.Calls);
+    }
+
+    [Fact]
+    public void Once_learned_the_effective_state_follows_the_default_and_the_switches()
+    {
+        var (board, _) = Board(Shop, Site, Client);
+        using var rig = new Rig(board, RepoSwitch("octo-me/site", true));
+
+        rig.First();
+
+        Assert.Equal(RepoKind.Private, rig.Writer.KnownKind("OCTO-me/shop").Value);
+        Assert.True(rig.Writer.EffectiveOn("octo-me/shop").Value);
+        Assert.True(rig.Writer.OwnerOn("octo-me").Value);
+        // The client's repository was never asked about (its owner is not mine and nothing switches it on): unknown.
+        Assert.False(rig.Writer.KnownKind("client-org/app").HasValue);
+        Assert.False(rig.Writer.OwnerOn("client-org").Value);
+        // An explicit switch is the user's word, known without asking gh.
+        Assert.True(rig.Writer.EffectiveOn("octo-me/site").Value);
+        rig.Switches = RepoSwitch("octo-me/shop", false);
+        Assert.False(rig.Writer.EffectiveOn("octo-me/shop").Value);
+    }
+
     [Fact]
     public void An_open_task_in_my_private_repository_gets_one_issue()
     {

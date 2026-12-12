@@ -751,6 +751,10 @@ static class ClaudeSkill
           away for the user. `deskbar.cmd task comment-settle <comment-id> --session <id>` settles one of your own
           comments that no longer matters. Never leave a question open once it is resolved. While it is open,
           each prompt's reminder from Deskbar names it.
+        - Brief the task: `deskbar.cmd task brief - --session <id>` with the context and decisions another session would
+          need to pick the work up on stdin, at most 4,000 characters. It shows on the task's page and on the task's
+          GitHub issue. Rewrite it whenever the context or the decisions change; a new brief replaces the old.
+        - To ask about another task's work, comment on its GitHub issue.
         - Comment rarely: `deskbar.cmd task comment - --session <id>` with markdown on stdin. A comment is for the user,
           and only for a result they must know (a decision made for them, a blocker, what a release shipped), in one or
           two short lines. No progress logs, measurements, spike notes or findings dumps: those belong in the PR, the

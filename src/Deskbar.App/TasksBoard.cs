@@ -2632,6 +2632,7 @@ public sealed partial class TasksBoard : IDisposable
         Created = task.Created,
         Assignee = task.Assignee,
         Description = task.Description,
+        Brief = task.Brief.GetValueOrDefault(),
         // The words he typed before a session renamed the task (task e487e2e6): the page's first bubble.
         FirstWords = task.FirstWords,
         // The answers the open question offers (TaskItem.QuestionOptions), for the buttons under it; empty for none.
@@ -3114,6 +3115,13 @@ internal sealed record TaskRowView(Guid Id, string Title, string Detail, TaskSta
 
     /// <summary>Petre's own markdown under the title (Ruling 58), "" for none.</summary>
     public string Description { get; init; } = "";
+
+    /// <summary>
+    /// The context and decisions text the task's session wrote with `task brief` (TaskItem.Brief), shown read only under the
+    /// description on the task's page (spec docs/superpowers/specs/2026-12-10-task-issue-design.md), with when it was set.
+    /// Null for none.
+    /// </summary>
+    public TaskBrief? Brief { get; init; }
 
     /// <summary>The title he typed before a session renamed the task (TaskItem.FirstWords, task e487e2e6), "" for none.</summary>
     public string FirstWords { get; init; } = "";

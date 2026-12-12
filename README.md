@@ -615,6 +615,15 @@ remembers the widths. The buttons (the toggles, comments, Open Claude and the me
 end of each line. Below 850 DIP wide the lines go slim, without the header: the title takes the whole line and the line's buttons sit at the end of its last
 line, or under it when there is no room. The List and
 Matrix switch appears from 780 DIP. A full-screen app makes the panel step back until you leave it.
+Every task can have a GitHub issue of its own that Deskbar keeps: it opens the issue when the task works in a switched-on
+repository, rewrites its title and body when the task changes, and closes it (completed for done, not planned for closed)
+or reopens it with the task. By default that is every private repository of your GitHub login and of the organisations
+you administer; everything else is off. A public repository's issues go to a private companion repository named like it
+with "-tasks" on the end, which Deskbar creates when it is missing, so a task's notes never land in public. Manage has a
+"Task issues on GitHub" block with a three-state box per owner and per repository (on, off, or the default) and a note of
+what each is in effect; `deskbar.cmd task-issues on|off|clear <owner or owner/repo>` and `task-issues list` do the same
+from a script. A session's `task brief` text, its context and decisions, appears on the issue and on the task's page.
+Switching a repository off stops further edits and deletes nothing.
 A script can add and change tasks with `deskbar.cmd task`, and every Claude Code session keeps a task of
 its own here: it joins the task its work continues or creates one, keeps a short status line on it, asks
 you through it (the task waits on you, in orange, with the question, and the pull request or page it wants you to

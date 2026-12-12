@@ -182,6 +182,54 @@ public sealed class TaskIssueWriter : IDisposable
         login.HasValue && string.Equals(owner, login.Value, StringComparison.OrdinalIgnoreCase)
         || admins.HasValue && admins.Value.Contains(owner.ToLowerInvariant());
 
+    // WHAT MANAGE SHOWS (spec "Which repository, and when the issue is opened", the switches). Read-only views of what this
+    // run has already learned from gh; they never call gh, so Manage can ask on the UI thread at any moment. None means
+    // "not known yet": the login, the admin organisations or the repository's visibility has not been learned (a repository
+    // is asked about only while it could be on, so one switched off by hand may stay unknown for good).
+
+    /// <summary>What GitHub said the repository ("owner/repo", any case) is, once asked; none until then.</summary>
+    public Maybe<RepoKind> KnownKind(string repo) =>
+        kinds.TryGetValue(repo.ToLowerInvariant(), out var kind) ? kind : Maybe<RepoKind>.None;
+
+    /// <summary>
+    /// Whether the repository is on as the writer would treat it now: Missing is off whatever the switches say, an explicit
+    /// switch of the repository or its owner is the user's word (no facts needed), and otherwise the default, which needs
+    /// the visibility and whether the owner is mine. None while that is not known.
+    /// </summary>
+    public Maybe<bool> EffectiveOn(string repo)
+    {
+        var key = repo.ToLowerInvariant();
+        var now = switches();
+        var owner = key.Split('/')[0];
+        var explicitSwitch = now.Repos.ContainsKey(key) || now.Owners.ContainsKey(owner);
+        return kinds.TryGetValue(key, out var kind)
+            ? kind != RepoKind.Missing && TaskIssueRepos.IsOn(key, kind, now, Mine)
+            : explicitSwitch ? TaskIssueRepos.IsOn(key, RepoKind.Private, now, Mine) : Maybe<bool>.None;
+    }
+
+    /// <summary>
+    /// Whether an owner is on by itself: its switch, else (once the login and the admin organisations are known) whether it
+    /// is mine, which switches its private repositories on by default. None while that is not known.
+    /// </summary>
+    public Maybe<bool> OwnerOn(string owner) =>
+        switches().Owners.TryGetValue(owner.ToLowerInvariant(), out var on) ? on
+        : login.HasValue && admins.HasValue ? Mine(owner)
+        : Maybe<bool>.None;
+
+    /// <summary>
+    /// The repositories the open tasks work in, lower case and distinct (TaskIssueRepos.RepoOf over each open task's
+    /// sessions). Reads session folders' git config, so it is for the UI thread, called when Manage draws.
+    /// </summary>
+    public IReadOnlyList<string> OpenTaskRepos() =>
+        tasks.Board.Tasks
+            .Where(t => t.Status is not (TaskStatus.Done or TaskStatus.Closed))
+            .Select(t => TaskIssueRepos.RepoOf(t, originOf))
+            .Where(r => r.HasValue)
+            .Select(r => r.Value)
+            .Distinct()
+            .Order()
+            .ToArray();
+
     // Whether a repository could be on whatever GitHub says it is: TaskIssueRepos.IsOn with the kind that defaults on.
     bool CouldBeOn(string repo, IssueRepoSwitches now) => TaskIssueRepos.IsOn(repo, RepoKind.Private, now, Mine);
 

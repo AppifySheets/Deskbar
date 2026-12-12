@@ -411,7 +411,7 @@ public partial class TaskDetailWindow : Window
         var r = view.Row;
         return string.Join('\u001f',
             r.Id, r.Title, r.Detail, r.Status, r.Claudes, r.Place.Name, r.Place.Colour?.ToString() ?? "", r.Closing, r.Assignee.Id,
-            r.Description, r.Important, r.Urgent, r.SnoozedUntil?.ToString("O") ?? "", r.RepeatText ?? "", r.NextRun?.ToString("O") ?? "", r.Goal?.Title ?? "", r.ParentTitle ?? "",
+            r.Description, r.Brief?.Text ?? "", r.Brief?.At.ToString("O") ?? "", r.Important, r.Urgent, r.SnoozedUntil?.ToString("O") ?? "", r.RepeatText ?? "", r.NextRun?.ToString("O") ?? "", r.Goal?.Title ?? "", r.ParentTitle ?? "",
             // The parent's id too (task 54b39c4c): the Parent button opens it, so a move to a namesake parent redraws.
             r.ParentId?.ToString() ?? "",
             // The page's Fixed by and Fixes bands (Deskbar task 29187cc1).
@@ -453,6 +453,7 @@ public partial class TaskDetailWindow : Window
         DrawMeta(view);
         DrawDetail(row);
         DrawDescription(row);
+        DrawBrief(row);
         DrawThread(row);
         DrawSide(view);
     }
@@ -629,6 +630,27 @@ public partial class TaskDetailWindow : Window
         if (parts.Text.Trim().Length > 0) DescriptionHost.Children.Add(Rendered(parts.Text, 13, DescriptionTag));
         if (TaskImageRow.Of(StateDir, parts.Images, OpenImage) is { } pictures) DescriptionHost.Children.Add(pictures);
     }
+
+    // The brief the task's session wrote (`task brief`, TaskItem.Brief): its text rendered like the description, read only,
+    // under a small heading carrying when it was set, in the page's own date style ("d MMM yyyy HH:mm", as Added).
+    // Hidden when there is none. Redrawn with the page, so a rewritten brief shows when the task changes (Signature holds it).
+    void DrawBrief(TaskRowView row)
+    {
+        BriefHost.Children.Clear();
+        BriefHost.Visibility = row.Brief is null ? Visibility.Collapsed : Visibility.Visible;
+        if (row.Brief is not { } brief) return;
+        BriefHost.Children.Add(new TextBlock
+        {
+            Text = $"Brief · {brief.At.ToLocalTime():d MMM yyyy HH:mm}",
+            Foreground = HeaderInk,
+            FontSize = 11.5,
+            Margin = new Thickness(0, 0, 0, 4),
+        });
+        BriefHost.Children.Add(Rendered(brief.Text, 13, BriefTag));
+    }
+
+    /// <summary>The Tag of the rendered brief, for the tests.</summary>
+    internal const string BriefTag = "task-window-brief";
 
     /// <summary>The Tag of the rendered description, for the tests.</summary>
     internal const string DescriptionTag = "task-window-description";

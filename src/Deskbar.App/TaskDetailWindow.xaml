@@ -97,6 +97,8 @@
                     <!-- READING: the description, then the thread, then the comment box. -->
                     <StackPanel x:Name="ReadPanel">
                         <StackPanel x:Name="DescriptionHost"/>
+                        <!-- The session's brief, read only (TaskItem.Brief; DrawBrief); collapsed when the task has none. -->
+                        <StackPanel x:Name="BriefHost" Margin="0,14,0,0" Visibility="Collapsed"/>
                         <Border BorderBrush="#FF33353C" BorderThickness="0,1,0,0" Margin="0,16,0,0" Padding="0,14,0,0">
                             <StackPanel>
                                 <StackPanel x:Name="ThreadHost"/>
