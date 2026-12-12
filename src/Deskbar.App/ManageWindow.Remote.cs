@@ -15,6 +15,10 @@ namespace Deskbar.App;
 // The link's Changed stream fires on POOL threads with its locks held, so the subscription only hops to the UI thread with
 // BeginInvoke (never Invoke) and reads the statuses from the properties there. A 30 s timer redraws as well, so "last
 // heard 2 min ago" keeps moving while nothing changes. Nothing sessions-related runs over the link yet (step 2 of the design).
+//
+// This PC may be paired with several servers (docs/superpowers/specs/2026-12-12-server-first-placement-design.md, PR 1):
+// each gets its own row, an Unpair button above its status line, built in code because the list changes. With one server
+// the section looks exactly as it did with one client line.
 public partial class ManageWindow
 {
     readonly IRemoteLink? remote;
@@ -76,15 +80,14 @@ public partial class ManageWindow
         if (remote is not { } link) return;
         var now = DateTimeOffset.Now;
 
-        // Paired means a stored key exists: the client is dialling, connected, or refused. Unpair shows whenever one does.
-        // The Server and Code boxes show whenever pairing is the next step: before any pairing, and while Refused, whose
-        // status line ends "Pair again." (the server forgot this PC, its certificate changed, or the protocols differ).
-        // Refused is the one state with both: Pair replaces the dead pairing, Unpair just clears it.
-        var paired = link.Client.State is LinkState.Connecting or LinkState.Connected or LinkState.Refused;
-        var canPair = link.Client.State is not (LinkState.Connecting or LinkState.Connected);
+        // The Server and Code boxes show whenever pairing is the next step: before any pairing, and while a server is
+        // Refused, whose status line ends "Pair again." (the server forgot this PC, its certificate changed, or the
+        // protocols differ), or has a problem. Pairing a further server beside connected ones goes through `remote pair`
+        // for now: showing the boxes then would change how the one-server section looks, which PR 1 must not.
+        var servers = link.Servers;
+        var canPair = servers.Count == 0 || servers.Any(s => s.Status.State is not (LinkState.Connecting or LinkState.Connected));
         RemotePairRow.Visibility = canPair ? Visibility.Visible : Visibility.Collapsed;
-        RemoteUnpairButton.Visibility = paired ? Visibility.Visible : Visibility.Collapsed;
-        RemoteClientText.Text = LinkStatusText.Describe(link.Client, now);
+        ShowServers(link, servers, now);
 
         // A failed pairing changes nothing in the client's status, so it gets a line of its own. A success needs none:
         // the status line above then reads Connected.
@@ -98,6 +101,36 @@ public partial class ManageWindow
         RemoteServerText.Text = LinkStatusText.Describe(link.Server, now);
         RemoteForgetButton.Visibility = link.Server.PeerMachine is not null ? Visibility.Visible : Visibility.Collapsed;
         if (!on) RemoteCodeText.Text = "";
+    }
+
+    // One row per paired server: its Unpair button, then its status line, each placed and padded as the single button and
+    // line were in the XAML. Paired means a stored key exists: the server is being dialled, is connected, or refused it,
+    // and Unpair shows for each such one (Refused is the one state with the pair boxes too: Pair replaces the dead pairing,
+    // Unpair just clears it). With no server, one line: "Not paired", or why the stored pairings could not be read.
+    void ShowServers(IRemoteLink link, IReadOnlyList<ServerLink> servers, DateTimeOffset now)
+    {
+        RemoteServersPanel.Children.Clear();
+        var rows = servers.Count > 0
+            ? servers.Select(s => ServerRow(LinkStatusText.Describe(s.Status, now),
+                s.Status.State is LinkState.Connecting or LinkState.Connected or LinkState.Refused ? s.Id : Maybe<Guid>.None))
+            : [ServerRow(LinkStatusText.Describe(link.PairingsProblem.Match(
+                problem => new LinkStatus(LinkState.Problem, Problem: problem),
+                () => new LinkStatus(LinkState.NotPaired)), now), Maybe<Guid>.None)];
+        rows.ToList().ForEach(row => RemoteServersPanel.Children.Add(row));
+    }
+
+    // A server's row; `unpair` is the server the button drops, by id (two servers may share a machine name).
+    StackPanel ServerRow(string text, Maybe<Guid> unpair)
+    {
+        var row = new StackPanel();
+        unpair.Tap(id =>
+        {
+            var button = new Button { Content = "Unpair", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(60, 6, 0, 0), Padding = new Thickness(12, 0, 12, 0) };
+            button.Click += (_, _) => remote?.Unpair(id.ToString("D")).TapError(Complain);
+            row.Children.Add(button);
+        });
+        row.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(60, 6, 0, 0) });
+        return row;
     }
 
     // The role switch. The link host follows the setting; the server's own status arrives through Changed.
@@ -143,9 +176,6 @@ public partial class ManageWindow
         remote?.BeginPair(RemoteServerBox.Text, RemoteCodeBox.Text)
             .Tap(() => RemoteCodeBox.Text = "")
             .TapError(Complain);
-
-    void OnRemoteUnpair(object s, RoutedEventArgs e) =>
-        remote?.Unpair().TapError(Complain);
 
     void OnRemoteShowCode(object s, RoutedEventArgs e) =>
         remote?.NewPairingCode()

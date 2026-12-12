@@ -92,7 +92,7 @@ public class LinkProtocolRefusalTests
         await using var old = new OldServer();
         var secrets = new MemorySecretStore();
         // Paired with the old server as if before its protocol fell behind: its certificate pinned, any key.
-        Assert.True(new Pairing($"127.0.0.1:{old.Port}", Convert.ToBase64String(old.Fingerprint), "a2V5", Guid.NewGuid(), "OLDBOX")
+        Assert.True(new PairingList([new Pairing($"127.0.0.1:{old.Port}", Convert.ToBase64String(old.Fingerprint), "a2V5", Guid.NewGuid(), "OLDBOX")])
             .SaveTo(secrets).IsSuccess);
 
         await using var client = new LinkClient(new LinkIdentity(Guid.NewGuid(), "LAPTOP", "2.6.300"), secrets, Fast);

@@ -5,6 +5,7 @@ using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using CSharpFunctionalExtensions;
 using Deskbar.Core.Remote;
 
 namespace Deskbar.Core.Tests.Remote;
@@ -37,7 +38,7 @@ public class LinkServerProofTests
 
         Assert.True(paired.IsFailure);
         Assert.Equal("That PC did not prove it showed this code. Check the address and try again.", paired.Error);
-        Assert.True(Pairing.From(clientSecrets).HasNoValue);
+        Assert.True(PairingList.From(clientSecrets).Items.TryFirst().HasNoValue);
     }
 
     // A fake that has a server proof recorded from another pairing attempt, made with the right code
@@ -59,7 +60,7 @@ public class LinkServerProofTests
 
         Assert.True(paired.IsFailure);
         Assert.Contains("did not prove", paired.Error);
-        Assert.True(Pairing.From(clientSecrets).HasNoValue);
+        Assert.True(PairingList.From(clientSecrets).Items.TryFirst().HasNoValue);
     }
 
     // The control: the same fake, given the code and the request's own nonce, IS kept. Without this
@@ -80,7 +81,7 @@ public class LinkServerProofTests
         var paired = await client.Pair(new LinkEndpoint("127.0.0.1", fake.Port), code);
 
         Assert.True(paired.IsSuccess, paired.IsFailure ? paired.Error : "");
-        Assert.Equal(fake.Fingerprint, Convert.FromBase64String(Pairing.From(clientSecrets).Value.Fingerprint));
+        Assert.Equal(fake.Fingerprint, Convert.FromBase64String(PairingList.From(clientSecrets).Items.TryFirst().Value.Fingerprint));
     }
 
     static PairGranted Grant(string serverProof) =>

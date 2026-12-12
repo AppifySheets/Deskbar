@@ -15,6 +15,9 @@ namespace Deskbar.Core.Remote;
 // the fingerprint only once the server has proved the code back (ServerProof in the grant, bound to
 // a fresh nonce). Every later connection accepts only that certificate.
 //
+// One LinkClient talks to one server. A PC paired with several servers runs one per server (RemoteLinkHost), all
+// sharing one PairingStore, so each client changes only its own entry in the stored list.
+//
 // Threads: dialing and the conversation run on the thread pool. State lives behind one lock and is
 // published outside it through LatestStatus. Each dial loop carries a generation number; Pair and
 // Unpair start a new generation, so a loop that is still winding down cannot overwrite the status
@@ -24,7 +27,7 @@ public sealed class LinkClient : IAsyncDisposable
     const string CertificateChanged = "The server's certificate changed. If Deskbar on the server was reset, pair again.";
 
     readonly LinkIdentity me;
-    readonly ISecretStore secrets;
+    readonly PairingStore store;
     readonly LinkTimings timings;
     readonly CancellationTokenSource disposing = new();
     readonly LatestStatus status;
@@ -33,6 +36,9 @@ public sealed class LinkClient : IAsyncDisposable
     // Guarded by gate.
     readonly object gate = new();
     LinkStatus state = new(LinkState.NotPaired);
+    // The pairing this client dials, if any: the entry it replaces in the store when it pairs again, and the one it
+    // removes when it unpairs.
+    Maybe<Pairing> current = Maybe<Pairing>.None;
     long generation;
     CancellationTokenSource? dialing;
     Task loops = Task.CompletedTask;
@@ -53,14 +59,28 @@ public sealed class LinkClient : IAsyncDisposable
     // replacement may overlap for a moment, and Rx subscribers must not be called concurrently.
     readonly ISubject<LinkMessage> received = Subject.Synchronize(new Subject<LinkMessage>());
 
+    // A client on its own store that dials the first stored pairing: the one-server case, and the tests. Reading the
+    // store can throw (see PairingList.From).
     public LinkClient(LinkIdentity me, ISecretStore secrets, LinkTimings timings)
+        : this(me, new PairingStore(secrets), timings)
+    {
+    }
+
+    LinkClient(LinkIdentity me, PairingStore store, LinkTimings timings)
+        : this(me, store, store.Read().Items.TryFirst(), timings)
+    {
+    }
+
+    // A client for one pairing read by the caller (RemoteLinkHost reads the list once and builds one client per entry),
+    // or for none, to pair with a new server. Never reads the store, so it cannot throw.
+    public LinkClient(LinkIdentity me, PairingStore store, Maybe<Pairing> pairing, LinkTimings timings)
     {
         this.me = me;
-        this.secrets = secrets;
+        this.store = store;
         this.timings = timings;
         status = new LatestStatus(Snapshot);
         // Paired before: start dialing at once. Not paired: the status already says so.
-        Pairing.From(secrets).Tap(p => Dial(p));
+        pairing.Tap(p => Dial(p));
     }
 
     public IObservable<LinkStatus> Status => status.Observable;
@@ -81,8 +101,9 @@ public sealed class LinkClient : IAsyncDisposable
     }
 
     // Pairs with a server from its address and the code it shows. On success the pairing is stored
-    // and normal dialing starts with it, replacing any earlier pairing. On failure nothing changes:
-    // an earlier pairing, if any, keeps dialing.
+    // and normal dialing starts with it, replacing this client's earlier pairing (in the store too) and
+    // the stored entry of the same server, if another client had one. On failure nothing changes: an
+    // earlier pairing, if any, keeps dialing.
     public async Task<Result<Pairing>> Pair(LinkEndpoint endpoint, string typedCode)
     {
         var code = PairingCode.Normalize(typedCode);
@@ -149,12 +170,31 @@ public sealed class LinkClient : IAsyncDisposable
 
     const string ServerUnproved = "That PC did not prove it showed this code. Check the address and try again.";
 
-    Result<Pairing> Keep(Pairing pairing) =>
-        pairing.SaveTo(secrets).Map(() => pairing).Tap(p => Dial(p));
+    // Stores the new pairing in place of this client's earlier one (a client paired again with a different server
+    // dials only the new one, so the old entry would be dialled by nobody) and of any entry for the same server,
+    // then dials it. Entries of other servers are left alone: other clients dial them.
+    Result<Pairing> Keep(Pairing pairing)
+    {
+        var before = Current();
+        // The same server paired again keeps its place in the list (With replaces in place); only a different one's
+        // entry is taken out first.
+        return store.Change(list => before.Where(b => b.ServerId != pairing.ServerId)
+                .Match(b => list.Without(b.ServerId), () => list)
+                .With(pairing))
+            .Map(() => pairing)
+            .Tap(p => Dial(p));
+    }
 
-    // Forgets the server: the pairing is deleted, the link is closed, and Status says NotPaired.
+    // Forgets the server: its stored pairing is removed (and only its own), the link is closed, and Status says
+    // NotPaired. A client with no pairing has nothing to remove.
     public Result Unpair() =>
-        secrets.Delete(SecretNames.Pairing).Tap(() => Dial(Maybe<Pairing>.None));
+        Current().Match(p => store.Change(list => list.Without(p.ServerId)), () => Result.Success())
+            .Tap(() => Dial(Maybe<Pairing>.None));
+
+    Maybe<Pairing> Current()
+    {
+        lock (gate) return current;
+    }
 
     // What a refusal means for the person, in the copy the spec fixes where it fixes one.
     internal static string Explain(Refused r) => r.Reason switch
@@ -189,6 +229,7 @@ public sealed class LinkClient : IAsyncDisposable
             // after Pair or Unpair nothing may still go to the server that was being talked to.
             talking?.Close();
             talking = null;
+            current = pairing;
             if (pairing.TryGetValue(out var p))
             {
                 state = new LinkStatus(LinkState.Connecting, p.Endpoint);

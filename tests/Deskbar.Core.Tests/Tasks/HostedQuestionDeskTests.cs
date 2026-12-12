@@ -166,6 +166,21 @@ public sealed class HostedQuestionDeskTests : IDisposable
         Assert.Equal(Server, Assert.Single(desk.All).Host);
     }
 
+    // Several servers (docs/superpowers/specs/2026-12-12-server-first-placement-design.md): one paired server's set leaves
+    // another paired server's copies alone, and still drops those of a server no longer paired.
+    [Fact]
+    public void A_set_keeps_the_copies_of_another_server_still_paired()
+    {
+        var gone = Guid.NewGuid();
+        var desk = Desk();
+        desk.Mirror(Other, [CopyOf(Bash("b"))]);
+        desk.Mirror(gone, [CopyOf(Bash("c"))]);
+
+        desk.Mirror(Server, [CopyOf(Bash("a"))], host => host == Other);
+
+        Assert.Equal([Other, Server], desk.All.Select(p => p.Host!.Value).OrderBy(h => h == Server).ToList());
+    }
+
     [Fact]
     public void A_session_has_one_copy_the_last_of_the_set()
     {

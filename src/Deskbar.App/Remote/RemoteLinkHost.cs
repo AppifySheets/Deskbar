@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Net;
 using System.Reactive;
 using System.Reactive.Concurrency;
@@ -19,13 +20,17 @@ namespace Deskbar.App.Remote;
 //     running server, which frees its port and certificate, and starts a new one. Changes are applied strictly one
 //     after another (Concat of async work, plus the `applying` lock that DisposeAsync also takes), so two quick changes
 //     cannot leave two servers on one port.
-//   * The client end is one LinkClient for the life of the app. It dials the stored pairing by itself when it is
-//     built, so this class never dials; it only forwards Pair and Unpair.
+//   * The client end is one LinkClient per paired server (docs/superpowers/specs/2026-12-12-server-first-placement-
+//     design.md, "Several servers (PR 1)"), built from the stored list when the host starts. Each dials its own
+//     pairing by itself, so this class never dials. Pairing uses a fresh LinkClient with no pairing, so a failed
+//     attempt leaves every paired server as it was; on success that client joins the list, in place of the one for
+//     the same server if there was one. Unpair stops and drops one client. All the clients share one PairingStore,
+//     which writes the list under a lock, so none overwrites another's entry.
 //   * Every 30 s (RetryEvery) a check runs while something is wanted of it: when the server could not start (the
 //     chosen address is not on this machine, Tailscale is not up, the port is taken, a secret file was locked); when no
 //     address is chosen and the server sits on a LAN address because Tailscale was not up yet (it moves to Tailscale's
 //     address as soon as one appears, so a pairing made afterwards stores an endpoint that survives a restart); and when
-//     the client could not be built because the stored pairing could not be read. An address the person CHOSE is never
+//     the stored pairings could not be read. An address the person CHOSE is never
 //     moved. Each check stops when the settings change or the host is disposed.
 //
 // Reading a secret can throw (DpapiSecretStore lets a sharing violation propagate instead of reading it as "nothing
@@ -50,6 +55,24 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
     // copies its status into ours.
     sealed record Running(LinkServer Server, IPAddress Address, IDisposable Watch);
 
+    // One paired server's client: its pairing (the id and machine Servers lists, even while not connected), the client,
+    // and the subscriptions that copy its status here and forward its messages. The status is the one mutable part: the
+    // client's own Status stream writes it from a pool thread and Servers reads it from anywhere, so it is volatile and
+    // belongs to this object alone. A client replaced or unpaired may still publish once while it winds down; that lands
+    // in its own Dialer, which nothing lists any more, never in its successor's.
+    sealed class Dialer(Pairing pairing, LinkClient client)
+    {
+        volatile LinkStatus status = new(LinkState.Connecting, pairing.Endpoint);
+
+        public Pairing Pairing { get; } = pairing;
+        public LinkClient Client { get; } = client;
+        public SerialDisposable Watch { get; } = new();
+        public Guid Id => Pairing.ServerId;
+        public LinkStatus Status => status;
+        public void Saw(LinkStatus now) => status = now;
+        public ServerLink Link => new(Id, Pairing.ServerMachine, status);
+    }
+
     readonly WorkspaceManager manager;
     readonly ISecretStore secrets;
     readonly LinkIdentity identity;
@@ -68,20 +91,22 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
     readonly IDisposable pipeline;
 
     // App messages from either end, the host's own streams so a subscriber keeps hearing across a server rebuilt by a
-    // settings change or a client rebuilt after a failed start. Synchronized: an old and a new end may overlap.
+    // settings change or a client added, replaced or unpaired. Synchronized: several clients deliver at once, and an old
+    // and a new end may overlap.
     readonly ISubject<LinkMessage> fromClient = Subject.Synchronize(new Subject<LinkMessage>());
-    readonly ISubject<LinkMessage> fromServer = Subject.Synchronize(new Subject<LinkMessage>());
+    readonly ISubject<ServerMessage> fromServer = Subject.Synchronize(new Subject<ServerMessage>());
 
-    // The client, built by StartClient (guarded by clientGate); null while its stored pairing cannot be read.
+    // The paired servers' clients, in the stored order. Replaced whole (an immutable list) under clientGate and read
+    // without it. Null until the stored list has been read (StartClients); then pairingsProblem is cleared.
     readonly object clientGate = new();
-    LinkClient? client;
-    readonly SerialDisposable clientWatch = new();
+    readonly PairingStore pairings;
+    volatile ImmutableList<Dialer>? dialers;
+    volatile string? pairingsProblem;
 
     // Written only while holding `applying` (running, applied) or from a status event; read from anywhere.
     volatile Running? running;
     volatile Settings? applied;
     volatile LinkStatus serverState = new(LinkState.Off);
-    volatile LinkStatus clientState = new(LinkState.NotPaired);
 
     // The last pairing attempt's outcome, separate from the client's own status. Guarded by pairGate.
     readonly object pairGate = new();
@@ -96,6 +121,7 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
     {
         this.manager = manager;
         this.secrets = secrets;
+        pairings = new PairingStore(secrets);
         this.scheduler = scheduler ?? TaskPoolScheduler.Default;
         this.addressesOnThisMachine = addressesOnThisMachine ?? (() => ListenAddresses.OnThisMachine().Select(f => f.Item2).ToList());
         this.bindAs = bindAs ?? (a => a);
@@ -111,7 +137,7 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
         identity = new LinkIdentity(manager.MachineId(), Environment.MachineName, appVersion)
             { Features = [LinkFeatures.HostedStart, LinkFeatures.HostedProxy, LinkFeatures.HostedOutbox, LinkFeatures.HostedPermission] };
 
-        StartClient();
+        StartClients();
 
         // The settings now, and again on every state change, reduced to the three that matter. Each distinct value is
         // one unit of async work, run one after another (Concat) on the pool, never on the thread that pulsed. Apply
@@ -129,9 +155,12 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
     }
 
     public LinkStatus Server => serverState;
-    public LinkStatus Client => clientState;
 
-    // Either side, or LastPair, changed. The values are read from the properties, so a subscriber redraws from current ones.
+    public IReadOnlyList<ServerLink> Servers => (dialers ?? []).Select(d => d.Link).ToList();
+
+    public Maybe<string> PairingsProblem => pairingsProblem is { } problem ? problem : Maybe<string>.None;
+
+    // Either side, the list of servers, or LastPair, changed. The values are read from the properties, so a subscriber redraws from current ones.
     // On pool threads, one at a time; see IRemoteLink.Changed.
     public IObservable<Unit> Changed => changed.AsObservable();
 
@@ -145,23 +174,24 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
 
     // ---- the client side ----
 
-    // Builds the one LinkClient, which dials its stored pairing from its own constructor. Reading that pairing can throw
-    // (a file another program holds, see DpapiSecretStore.Load): then there is no client yet, the status says why, and
-    // the build is tried again in 30 s, so the app starts all the same and the link heals itself.
+    // Reads the stored pairings and builds one LinkClient per server; each dials its pairing from its own constructor.
+    // Reading can throw (a file another program holds, see DpapiSecretStore.Load): then no server is dialled yet,
+    // PairingsProblem says why, and the read is tried again in 30 s, so the app starts all the same and the link heals
+    // itself.
     //
-    // Only the building and the field are under clientGate. Subscribing (which replays the status at once) and
-    // publishing are outside it, so a Changed subscriber never runs while the gate is held.
-    void StartClient()
+    // Only the read and the field are under clientGate. Building a client (which publishes its first status), subscribing
+    // (which replays it) and publishing are outside it, so a Changed subscriber never runs while the gate is held, and a
+    // client's status thread never waits on the gate while this thread waits on the client.
+    void StartClients()
     {
-        LinkClient? made = null;
+        PairingList? read = null;
         Exception? failed = null;
         lock (clientGate)
         {
-            if (Volatile.Read(ref disposed) == 1 || client is not null) return;
+            if (Volatile.Read(ref disposed) == 1 || dialers is not null) return;
             try
             {
-                made = new LinkClient(identity, secrets, LinkTimings.Default);
-                client = made;
+                read = pairings.Read();
             }
             catch (Exception e)
             {
@@ -169,61 +199,133 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
             }
         }
 
-        if (made is not null)
-            // Replays the current status at once, so clientState is set from here on. A SerialDisposable, so a dispose
-            // that came in meanwhile also ends this subscription.
-            clientWatch.Disposable = new CompositeDisposable(
-                made.Status.Subscribe(SetClient),
-                made.Received.Subscribe(m => Forward(fromServer, m)));
+        if (read is not null)
+        {
+            var made = read.Items.Select(p => Watched(new Dialer(p, new LinkClient(identity, pairings, p, LinkTimings.Default)))).ToImmutableList();
+            var kept = false;
+            lock (clientGate)
+                if (Volatile.Read(ref disposed) == 0 && dialers is null)
+                {
+                    dialers = made;
+                    pairingsProblem = null;
+                    kept = true;
+                }
+            // Disposed meanwhile: these clients belong to nobody, so they stop here.
+            if (!kept) made.ForEach(Close);
+            Publish();
+        }
         else if (failed is not null)
         {
             trace($"remote link: the client could not start: {failed.Message}");
-            SetClient(new LinkStatus(LinkState.Problem, Problem: $"Could not read the stored pairing: {failed.Message}"));
-            clientRetryTimer.Disposable = Observable.Timer(RetryEvery, scheduler).Subscribe(_ => StartClient());
+            pairingsProblem = $"Could not read the stored pairing: {failed.Message}";
+            Publish();
+            clientRetryTimer.Disposable = Observable.Timer(RetryEvery, scheduler).Subscribe(_ => StartClients());
         }
     }
 
-    // The client when it exists, else the reason there is none.
-    Result<LinkClient> ClientOrReason()
+    // Copies the client's status into its Dialer and its messages, marked with the server's id, into FromServer. The
+    // status replays at once, so the Dialer is current from here on.
+    Dialer Watched(Dialer d)
     {
-        lock (clientGate)
-            return client is { } c ? c : Result.Failure<LinkClient>(
-                $"The link has not started: {clientState.Problem ?? "the stored pairing could not be read"}. It tries again every 30 seconds.");
+        d.Watch.Disposable = new CompositeDisposable(
+            d.Client.Status.Subscribe(s =>
+            {
+                d.Saw(s);
+                Publish();
+            }),
+            d.Client.Received.Subscribe(m => Forward(fromServer, new ServerMessage(d.Id, m))));
+        return d;
     }
 
-    // Starts pairing and returns at once; the outcome shows in LastPair (and Client, once paired). Parsing the address
+    // Stops a client that is no longer listed: its subscriptions first, so its last status reaches nobody, then the
+    // client itself, on the pool (DisposeAsync waits a few seconds at most for its loops and never throws).
+    static void Close(Dialer d)
+    {
+        d.Watch.Dispose();
+        _ = d.Client.DisposeAsync().AsTask();
+    }
+
+    // The clients, or why there are none yet (the stored pairings could not be read).
+    Result<ImmutableList<Dialer>> DialersOrReason() =>
+        dialers is { } list
+            ? list
+            : Result.Failure<ImmutableList<Dialer>>(
+                $"The link has not started: {pairingsProblem ?? "the stored pairing could not be read"}. It tries again every 30 seconds.");
+
+    // Starts pairing and returns at once; the outcome shows in LastPair (and Servers, once paired). Parsing the address
     // fails here, in words; everything after is the attempt, so it is recorded however it ends.
     public Result BeginPair(string endpoint, string code)
     {
         var parsed = LinkEndpoint.Parse(endpoint);
         if (parsed.IsFailure) return Result.Failure(parsed.Error);
-        var linkClient = ClientOrReason();
-        if (linkClient.IsFailure) return Result.Failure(linkClient.Error);
+        var ready = DialersOrReason();
+        if (ready.IsFailure) return Result.Failure(ready.Error);
         // Not awaited on purpose: PairAndRecord catches everything and reports through LastPair.
-        _ = PairAndRecord(linkClient.Value, parsed.Value, code);
+        _ = PairAndRecord(parsed.Value, code);
         return Result.Success();
     }
 
-    async Task PairAndRecord(LinkClient linkClient, LinkEndpoint endpoint, string code)
+    // The attempt runs on a client of its own with no pairing: a failure then changes nothing for the servers already
+    // paired, and a success stores the new pairing (in place of the same server's, see LinkClient.Keep) and leaves that
+    // client dialling it, so it simply joins the list.
+    async Task PairAndRecord(LinkEndpoint endpoint, string code)
     {
         PairAttempt attempt;
+        var trial = new LinkClient(identity, pairings, Maybe<Pairing>.None, LinkTimings.Default);
         try
         {
-            var paired = await linkClient.Pair(endpoint, code).ConfigureAwait(false);
+            var paired = await trial.Pair(endpoint, code).ConfigureAwait(false);
+            if (paired.IsSuccess) Adopt(new Dialer(paired.Value, trial));
+            else await trial.DisposeAsync().ConfigureAwait(false);
             attempt = new PairAttempt(endpoint.ToString(), paired.IsSuccess,
                 paired.IsSuccess ? $"Paired with {paired.Value.ServerMachine}." : paired.Error, DateTimeOffset.UtcNow);
         }
         catch (Exception e)
         {
             // Pair is meant to return a Result; anything thrown is a bug, shown rather than lost on a pool thread.
+            await trial.DisposeAsync().ConfigureAwait(false);
             attempt = new PairAttempt(endpoint.ToString(), false, e.Message, DateTimeOffset.UtcNow);
         }
         lock (pairGate) lastPair = attempt;
         Publish();
     }
 
-    public Result Unpair() =>
-        ClientOrReason().Bind(c => c.Unpair());
+    // A newly paired server's client joins the list: in place of the client for the same server (pairing the same
+    // machine again), which is stopped, else at the end. Disposed meanwhile: the client is stopped instead.
+    void Adopt(Dialer d)
+    {
+        Watched(d);
+        Dialer? replaced = null;
+        var kept = false;
+        lock (clientGate)
+            if (Volatile.Read(ref disposed) == 0 && dialers is { } list)
+            {
+                replaced = list.FirstOrDefault(x => x.Id == d.Id);
+                dialers = replaced is null ? list.Add(d) : list.Replace(replaced, d);
+                kept = true;
+            }
+        if (!kept) Close(d);
+        if (replaced is not null) Close(replaced);
+        Publish();
+    }
+
+    // Drops one server's pairing: its client removes its own stored entry and stops dialing, then leaves the list. See
+    // ServerLinks.ToUnpair for which server `server` means; nothing paired and no name asked for is a success.
+    public Result Unpair(string server) =>
+        DialersOrReason().Bind(list => ServerLinks.ToUnpair(list.Select(d => d.Link).ToList(), server)
+            .Bind(chosen => chosen.Match(
+                link => UnpairOne(list.First(d => d.Id == link.Id)),
+                () => Result.Success())));
+
+    Result UnpairOne(Dialer d) => d.Client.Unpair().Tap(() => Drop(d));
+
+    void Drop(Dialer d)
+    {
+        lock (clientGate)
+            if (dialers is { } list) dialers = list.Remove(d);
+        Close(d);
+        Publish();
+    }
 
     // ---- the server side ----
 
@@ -353,19 +455,24 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
                     server.Received.Subscribe(m => Forward(fromClient, m))))));
 
     public IObservable<LinkMessage> FromClient => fromClient.AsObservable();
-    public IObservable<LinkMessage> FromServer => fromServer.AsObservable();
+    public IObservable<ServerMessage> FromServer => fromServer.AsObservable();
 
     public Task<Result> ToClient(LinkMessage message) =>
         running is { } r
             ? r.Server.Send(message)
             : Task.FromResult(Result.Failure("This PC does not run sessions for another PC now."));
 
-    public Task<Result> ToServer(LinkMessage message) =>
-        ClientOrReason().Match(c => c.Send(message), reason => Task.FromResult(Result.Failure(reason)));
+    // To the client of that server; a server this PC is not paired with gets a failure in words, like one not connected.
+    public Task<Result> ToServer(Guid server, LinkMessage message) =>
+        DialersOrReason()
+            .Bind(list => list.FirstOrDefault(d => d.Id == server) is { } d
+                ? Result.Success(d)
+                : Result.Failure<Dialer>("This PC is not paired with that server."))
+            .Match(d => d.Client.Send(message), reason => Task.FromResult(Result.Failure(reason)));
 
     // One message on to the host's stream. A subscriber that throws must not unwind into the link's receive loop; it is
     // traced and the link carries on (the loop would swallow it anyway, but without saying so).
-    void Forward(ISubject<LinkMessage> to, LinkMessage m)
+    void Forward<T>(ISubject<T> to, T m)
     {
         try
         {
@@ -373,7 +480,7 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
         }
         catch (Exception e)
         {
-            trace($"remote link: a subscriber to {m.GetType().Name} threw: {e.Message}");
+            trace($"remote link: a subscriber to {(m is ServerMessage sm ? sm.Message.GetType() : m?.GetType())?.Name} threw: {e.Message}");
         }
     }
 
@@ -400,12 +507,6 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
         Publish();
     }
 
-    void SetClient(LinkStatus s)
-    {
-        clientState = s;
-        Publish();
-    }
-
     // One notification. A subscriber that throws must not unwind into the link's own threads (a status thread, Apply):
     // it is traced and the link carries on.
     void Publish()
@@ -429,14 +530,14 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
         clientRetryTimer.Dispose();
         await applying.WaitAsync().ConfigureAwait(false);
         await StopServer().ConfigureAwait(false);
-        LinkClient? toClose;
+        ImmutableList<Dialer> toClose;
         lock (clientGate)
         {
-            toClose = client;
-            client = null;
+            toClose = dialers ?? [];
+            dialers = [];
         }
-        clientWatch.Dispose();
-        if (toClose is not null) await toClose.DisposeAsync().ConfigureAwait(false);
+        toClose.ForEach(d => d.Watch.Dispose());
+        await Task.WhenAll(toClose.Select(d => d.Client.DisposeAsync().AsTask())).ConfigureAwait(false);
         changed.OnCompleted();
         fromClient.OnCompleted();
         fromServer.OnCompleted();

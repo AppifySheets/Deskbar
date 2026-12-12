@@ -551,15 +551,19 @@ public sealed class PermissionDesk(string folder, Func<DateTimeOffset> now)
     /// <summary>
     /// On the client: the copies of <paramref name="host"/>'s questions made to match its set. A new one is added (one card
     /// per session: it takes the place of the session's older question of either kind), one no longer in the set goes, and
-    /// one already held stays as it is. True when anything changed.
+    /// one already held stays as it is. <paramref name="stillPaired"/> says which other hosts are still paired: their
+    /// copies are theirs to change; a copy of any other host goes. Left out, every other host's copies go. True when
+    /// anything changed.
     /// </summary>
-    public bool Mirror(Guid host, IReadOnlyList<Copy> copies)
+    public bool Mirror(Guid host, IReadOnlyList<Copy> copies, Func<Guid, bool>? stillPaired = null)
     {
         var wanted = copies.GroupBy(c => c.Request.SessionId, StringComparer.Ordinal).Select(g => g.Last()).ToList();
         var slots = wanted.Select(c => CopySlot(c.Id)).ToHashSet(StringComparer.Ordinal);
-        // A copy of another host's goes too: pairing allows one server, so a copy from a server this PC no longer pairs
-        // with would otherwise wait out its hold, and its click would go to the new server.
-        var changed = Drop(h => h.IsCopy && (h.Host != host || !slots.Contains(h.Slot)));
+        // A copy of a host no longer paired goes too: it would otherwise wait out its hold, and nothing could send its
+        // click. With several servers paired (docs/superpowers/specs/2026-12-12-server-first-placement-design.md), a copy of
+        // another paired server stays: only that server's own sets change its copies.
+        bool Other(Guid? of) => of != host && !(of is { } id && stillPaired is not null && stillPaired(id));
+        var changed = Drop(h => h.IsCopy && (Other(h.Host) || h.Host == host && !slots.Contains(h.Slot)));
         var at = now();
         var added = wanted.Where(c => held.All(h => h.Pending.Slot != CopySlot(c.Id))).ToList();
         added.ForEach(c =>
