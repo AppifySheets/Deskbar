@@ -39,6 +39,13 @@ public partial class FloatingBar
     // drawn and a press does nothing, so the tests can still read them.
     internal Action<BarKind>? OpenKind { get; init; }
 
+    // A paired server's machine chip on a line (Deskbar task 5602b339): App points it at TasksBoard.ShowOnServer, the panel
+    // listing only that server's tasks. Left null, the chip is drawn but does not click.
+    internal Action<Guid>? OpenServer { get; init; }
+
+    // A paired server's machine name by its id (App.MachineOf), for the chips; none while unknown. Left null, "the server".
+    internal Func<Guid, Maybe<string>>? MachineOf { get; init; }
+
     // The Inbox's "Keep Claude lines when full" checkbox, as the panel saves it (see the header). No panel state yet is
     // unticked: kinds fold once the bar is full.
     bool ClaudeLinesOnBar => manager.State.TasksPanel?.ClaudeLinesOnBar ?? false;

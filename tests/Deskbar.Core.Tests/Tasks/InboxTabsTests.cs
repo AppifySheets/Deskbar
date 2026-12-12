@@ -654,6 +654,17 @@ public class InboxTabsTests
         Assert.Equal(2, InboxTabs.FiltersOn(TaskFilter.Open, ClaudeSessionFilter.Any, TaskWorkspaceFilter.All, TaskAssigneeFilter.All, TaskGoalFilter.All, true, false));
     }
 
+    // Deskbar task 5602b339: the server filter hides tasks too, so it is counted and named, right after the merge chip.
+    [Fact]
+    public void The_server_filter_hides_tasks_and_comes_after_the_merge_chip()
+    {
+        Assert.Equal([InboxFilter.Claude, InboxFilter.WaitingForMerge, InboxFilter.Host],
+            InboxTabs.Hiding(TaskFilter.Open, ClaudeSessionFilter.Any, TaskWorkspaceFilter.All, TaskAssigneeFilter.All, TaskGoalFilter.All,
+                waitingForMerge: true, onServer: true));
+        Assert.Equal(1, InboxTabs.FiltersOn(TaskFilter.Open, ClaudeSessionFilter.Off, TaskWorkspaceFilter.All, TaskAssigneeFilter.All, TaskGoalFilter.All,
+            false, false, onServer: true));
+    }
+
     // Deskbar task 4d890f8c: the "Waiting for merge" chip hides tasks as the Claude switch does, so it is counted in
     // "Filter · N" and named under the folded sheet, right after the switch, as it is drawn in the sheet.
     [Fact]

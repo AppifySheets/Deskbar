@@ -814,6 +814,8 @@ public partial class TasksWindow : Window
         // Which Claude button the line has (task 6a57f59b, OpensSession): it changes when the first agents list arrives or
         // a session's worktree goes, with nothing else on a closed line changing, so without it the orange icon would stay.
         $"{r.OpensSession}|" +
+        // The server chip (Deskbar task 5602b339): a session going to or leaving a paired server, or its name being learnt.
+        $"{r.Host}{r.HostMachine}|" +
         // A start in flight (task ef2b68c9): the line's Start Claude on this goes until its session is found (StartsClaude).
         $"{r.Starting}|" +
         // Whether the Stop button shows (task e58a63c4): it comes and goes with Claude's turn, nothing else on the line moving.
@@ -826,7 +828,7 @@ public partial class TasksWindow : Window
         // The ring or the disc, the chip's word and the tooltip line (task 8470d176): GitHub's answer changes nothing else.
         $"{r.Delivery.Stage}|{r.Delivery.Note}|{r.Problem}|" +
         SubtasksSignature(r) + "|" +
-        string.Join('\u0004', r.SessionList.Select(s => $"{s.Id}{s.Joined}{s.State}")) + "|" +
+        string.Join('\u0004', r.SessionList.Select(s => $"{s.Id}{s.Joined}{s.State}{s.Host}")) + "|" +
         // Task links: the thread's link lines, and the status words of a closed duplicate.
         string.Join('\u0004', r.Links.Select(l => $"{l.Kind}{l.Id}{l.Title}{l.Status}")) + $"|{r.DuplicateOfTitle}|" +
         // The page's Fixed by and Fixes bands (Deskbar task 29187cc1): a fixed task closing changes its status on the
@@ -2431,6 +2433,13 @@ public partial class TasksWindow : Window
             DockPanel.SetDock(square, Dock.Left);
             panel.Children.Add(square);
         });
+        // The server chip after the squares (Deskbar task 5602b339), as on the Inbox line (WithHostChip).
+        if (row.Host.HasValue && row.HostMachine is { } machine)
+        {
+            var host = HostChip(row.Host.Value, machine, row.Closing, new Thickness(2, 0, 2, 0));
+            DockPanel.SetDock(host, Dock.Left);
+            panel.Children.Add(host);
+        }
         panel.Children.Add(new TextBlock
         {
             Text = row.Sessions, FontSize = 10, Foreground = DimInk, Margin = new Thickness(2, 0, 4, 0),
@@ -3014,6 +3023,15 @@ public partial class TasksWindow : Window
                 AddRight(line, Small(ClearSessionText, $"{ClearSessionText} session {shortId}", () => clear(taskId, session.Id), ClearSessionTip));
             if (Actions?.CompactSession is { } compact)
                 AddRight(line, Small(CompactSessionText, $"{CompactSessionText} session {shortId}", () => compact(taskId, session.Id), CompactSessionTip));
+        }
+        // A session on a paired server (Deskbar task 5602b339) carries that server's machine chip, left of its words; a click
+        // lists only the tasks running there, as the line's chip does. Quiet once the session ended: it runs nowhere now.
+        if (session.Host.HasValue)
+        {
+            var hostChip = HostChip(session.Host.Value, Actions?.MachineName?.Invoke(session.Host.Value) ?? "the server",
+                quiet: session.State is SessionState.Ended or SessionState.Expired, new Thickness(0, 0, 6, 0));
+            DockPanel.SetDock(hostChip, Dock.Left);
+            line.Children.Add(hostChip);
         }
         line.Children.Add(new TextBlock
         {

@@ -313,6 +313,27 @@ public class TaskViewsTests
         Assert.Equal(["listed:Working", "resumed:Working", "asleep:Ended"], list.Select(s => $"{s.Id}:{s.State}"));
     }
 
+    // A session on the paired server (Deskbar task 5602b339) is never in this PC's list, so it is Working or Idle by the
+    // server's rows (`hostedBusy`) while live, and Ended, never Expired, once over: its transcript is on the server.
+    [Fact]
+    public void A_hosted_session_is_working_or_idle_by_the_server_rows_and_never_expired()
+    {
+        var server = Guid.NewGuid();
+        var id = Claudes("work", ws, "local");
+        Change(b => b.Join(id, Session("hosted-busy") with { Host = server }, clock));
+        Change(b => b.Join(id, Session("hosted-idle") with { Host = server }, clock));
+        Change(b => b.Join(id, Session("hosted-over") with { Host = server }, clock));
+        board = board.SessionEnded("hosted-over", clock);
+        var task = board.Tasks.Single(t => t.Id == id);
+        IReadOnlyCollection<ClaudeAgent> listed = [new("local", Maybe.From("local"), @"C:\repos\TaskSpaces", true, false, "")];
+
+        var list = TaskViews.SessionList(task, Maybe.From(listed), _ => false, hostedBusy: s => s == "hosted-busy");
+
+        Assert.Equal(["hosted-over:Ended", "hosted-idle:Idle", "hosted-busy:Working", "local:Idle"], list.Select(s => $"{s.Id}:{s.State}"));
+        Assert.Equal(server, list.Single(s => s.Id == "hosted-busy").Host.Value);
+        Assert.Equal(Maybe<Guid>.None, list.Single(s => s.Id == "local").Host);
+    }
+
     // Without a list the hooks' word stands alone: `waking` is not asked (ClaudeTaskActions passes none then anyway).
     [Fact]
     public void Without_a_list_waking_is_not_asked()

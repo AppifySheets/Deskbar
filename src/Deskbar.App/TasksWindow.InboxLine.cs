@@ -75,7 +75,7 @@ public partial class TasksWindow
         // with no text (a long note) is a row taller than it was, the price of a title that never moves on hover.
         var text = InboxText(row, line);
         var chipRow = new DockPanel { LastChildFill = text is not null };
-        var chip = (FrameworkElement)InboxChip(row);
+        var chip = (FrameworkElement)WithHostChip(row, InboxChip(row));
         DockPanel.SetDock(chip, Dock.Right);
         chipRow.Children.Add(chip);
         if (text is not null) chipRow.Children.Add(text);
@@ -294,6 +294,43 @@ public partial class TasksWindow
             title.Inlines.Add(new Run(row.Nested ? "↳ " : $"↳ {row.ParentTitle} › ") { Foreground = InboxLook.Ink3, FontWeight = FontWeights.Normal, FontStyle = FontStyles.Normal });
         title.Inlines.Add(new Run(row.Title.ReplaceLineEndings(" ")));
         return title;
+    }
+
+    /// <summary>The automation name of a line's server chip (Deskbar task 5602b339), for the tests.</summary>
+    internal const string HostChipName = "Tasks on this server";
+
+    // THE SERVER CHIP (Deskbar task 5602b339; Petre picked option B of https://claude.ai/artifact/WaWndkBnxZM7Jq1dBwm4fx,
+    // the machine's name in an outlined pill, and "when i click on it, filter the tasks running on it"). A task whose live
+    // session runs on a paired server says so with that server's machine name, left of the workspace chip, and a click lists
+    // only the tasks running there (TasksBoard.ShowOnServer). The two chips go to KeepChipClearOfButtons as one element,
+    // so the hover buttons push both alike. A line with no hosted session gets the workspace chip alone, unchanged.
+    UIElement WithHostChip(TaskRowView row, UIElement place)
+    {
+        if (row.Host.HasNoValue || row.HostMachine is not { } machine) return place;
+        var pair = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        pair.Children.Add(HostChip(row.Host.Value, machine, row.Closing, new Thickness(8, 0, 0, 0)));
+        pair.Children.Add(place);
+        return pair;
+    }
+
+    // One server chip: the machine's name in an outlined pill with no fill, so it never reads as a workspace (those are
+    // filled, with a colour dot). Shared by the Inbox line and the page's session lines (SessionLine).
+    internal UIElement HostChip(Guid host, string machine, bool quiet, Thickness margin)
+    {
+        var name = Text(machine, 11, InboxLook.Ink2);
+        var tip = $"Runs on {machine}. Click to list only the tasks running there.";
+        if (quiet || Actions?.ShowOnServer is null)
+            return new Border
+            {
+                Child = name, Padding = new Thickness(6, 0, 6, 0), CornerRadius = new CornerRadius(9), BorderThickness = new Thickness(1),
+                BorderBrush = InboxLook.StrongLine, Margin = margin, VerticalAlignment = VerticalAlignment.Center, ToolTip = $"Runs on {machine}",
+            };
+        var chip = InboxButton(name, HostChipName, () => Actions?.ShowOnServer?.Invoke(host), new Thickness(6, 0, 6, 0),
+            Brushes.Transparent, 9, InboxLook.StrongLine, ClickIgnored);
+        chip.Margin = margin;
+        chip.VerticalAlignment = VerticalAlignment.Center;
+        chip.ToolTip = tip;
+        return chip;
     }
 
     // The workspace chip: the full name and a dot in its colour, in a quiet pill; a click opens the move menu.

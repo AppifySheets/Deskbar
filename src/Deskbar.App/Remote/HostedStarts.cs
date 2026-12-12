@@ -192,6 +192,13 @@ public sealed class HostedStarts : IDisposable
         latest.Rows.Any(r => r.TaskId == taskId && r.SessionId == sessionId && r.State is HostedState.Running or HostedState.Starting);
 
     /// <summary>
+    /// Whether the server's latest rows say this session is running and busy (Deskbar task 5602b339): the task page's
+    /// Working for a session that this PC's own list never shows (TaskViews.SessionList).
+    /// </summary>
+    public bool Busy(string sessionId) =>
+        latest.Rows.Any(r => r.SessionId == sessionId && r.Busy && r.State is HostedState.Running);
+
+    /// <summary>
     /// The session joined to its task now, on its first call, before the rows name it (they do only after the server's
     /// next poll, up to 15 s later, and the session's SessionStart comes first). With the waiting start's folder when there
     /// is one, otherwise (a restart lost it) the folder of the task's last session. A session already on the task is left.

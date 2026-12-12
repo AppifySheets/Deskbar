@@ -169,6 +169,34 @@ public static class ClaudeWorking
     };
 }
 
+// A click on a server's chip (Deskbar task 5602b339, Petre picked the machine-name chip of the mockup
+// https://claude.ai/artifact/WaWndkBnxZM7Jq1dBwm4fx and added "when i click on it, filter the tasks running on it"): only
+// the tasks with a live session on that server, by its id (TaskSession.Host), never by its machine name, since a server's
+// name can change and two servers may share one. The bar's per-server load button (task 12bb31f2) narrows the same way,
+// through TasksBoard.ShowOnServer. None returns the same board, as the other filters' Off does.
+public static class HostFilter
+{
+    /// <param name="keep">A task shown whatever the filter says: the selected one, so it does not vanish from under the user.</param>
+    public static TaskBoard Narrow(TaskBoard board, Maybe<Guid> host, Maybe<Guid> keep = default) =>
+        host.HasNoValue ? board
+        : new TaskBoard(board.Tasks.Where(t => Admits(host, t) || keep.Map(id => id == t.Id).GetValueOrDefault(false)).ToArray());
+
+    /// <summary>Whether the filter shows the task: every task while it is off, else one with a live session on the server.</summary>
+    public static bool Admits(Maybe<Guid> host, TaskItem task) =>
+        host.Match(id => RunsOn(task, id), () => true);
+
+    /// <summary>Whether a live session of the task runs on the server <paramref name="host"/>.</summary>
+    public static bool RunsOn(TaskItem task, Guid host) =>
+        task.Sessions.Any(s => s.IsLive && s.Host.Map(h => h == host).GetValueOrDefault(false));
+
+    /// <summary>
+    /// The server the task's newest live hosted session runs on, for the chip on its line; none while every live session of
+    /// the task runs on this PC. A task with sessions on two servers shows the newer one's: the line has room for one chip.
+    /// </summary>
+    public static Maybe<Guid> HostOf(TaskItem task) =>
+        task.Sessions.Where(s => s.IsLive && s.Hosted).OrderByDescending(s => s.Joined).Select(s => s.Host).FirstOrDefault();
+}
+
 // The Filter sheet's "Waiting for merge" chip (Deskbar task 4d890f8c): only the tasks whose Inbox mark is
 // InboxMark.WaitsForMerge, the ones the Claude tab lists under "Waiting for merge". `waits` is the App's own test of that
 // mark (TasksBoard.MarkWaitsForMerge), so the chip, its count and the section never keep two definitions of it. It goes

@@ -167,11 +167,14 @@ public partial class FloatingBar
         text.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         text.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         text.Children.Add(editingTask == line.Id && !line.Closing ? TitleOrEditor(line) : InboxBarTitle(line));
-        if (line.WorkspaceName is not null)
+        // The server chip (Deskbar task 5602b339) sits left of the workspace chip, both at the title's first row's right end.
+        var chips = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
+        if (line.HostMachine is { } machine && line.Host.HasValue) chips.Children.Add(InboxBarHostChip(line, line.Host.Value, machine));
+        if (line.WorkspaceName is not null) chips.Children.Add(InboxBarChip(line));
+        if (chips.Children.Count > 0)
         {
-            var chip = InboxBarChip(line);
-            Grid.SetColumn(chip, 1);
-            text.Children.Add(chip);
+            Grid.SetColumn(chips, 1);
+            text.Children.Add(chips);
         }
         Grid.SetRow(text, 1);
         Grid.SetColumn(text, 1);
@@ -306,6 +309,37 @@ public partial class FloatingBar
         button.Template = InboxBarChipTemplate;
         button.VerticalAlignment = VerticalAlignment.Top;
         button.MaxWidth = InboxBarChipMaxWidth;
+        button.Margin = margin;
+        return button;
+    }
+
+    /// <summary>The automation name of a bar line's server chip (Deskbar task 5602b339), for the tests.</summary>
+    internal const string HostChipName = "Tasks on this server";
+
+    // THE SERVER CHIP (Deskbar task 5602b339; Petre picked option B of https://claude.ai/artifact/WaWndkBnxZM7Jq1dBwm4fx,
+    // the machine's name in an outlined pill, and "when i click on it, filter the tasks running on it"): a task whose live
+    // session runs on a paired server names that machine, and a press opens the panel listing only the tasks running there
+    // (OpenServer, TasksBoard.ShowOnServer). Outlined with no fill and no dot, so it never reads as a workspace chip.
+    UIElement InboxBarHostChip(TaskLine line, Guid host, string machine)
+    {
+        var face = new Border
+        {
+            Tag = "task-host",
+            Background = Brushes.Transparent,
+            Height = TaskTextLineHeight - 2,
+            Padding = new Thickness(5, 0, 5, 0),
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(1),
+            BorderBrush = InboxLook.Ink3,
+            Child = new TextBlock { Text = machine, FontSize = Text(8), Style = InboxBarChipNameStyle, VerticalAlignment = VerticalAlignment.Center },
+            ToolTip = $"Runs on {machine}",
+        };
+        var margin = new Thickness(6, 1, 0, 0);
+        if (line.Closing || OpenServer is null) return new Border { Child = face, VerticalAlignment = VerticalAlignment.Top, Margin = margin };
+        var button = TaskButton(HostChipName, face, () => OpenServer?.Invoke(host), $"Runs on {machine}. Click to list only the tasks running there.",
+            ignoredWhen: TaskClickIgnored);
+        button.Template = InboxBarChipTemplate;
+        button.VerticalAlignment = VerticalAlignment.Top;
         button.Margin = margin;
         return button;
     }

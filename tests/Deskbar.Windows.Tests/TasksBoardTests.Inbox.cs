@@ -1412,6 +1412,45 @@ public partial class TasksBoardTests
         Assert.Equal("Waiting for merge 2", t.Window.WaitingForMergeLabel);
     });
 
+    // Deskbar task 5602b339: a task running on a paired server carries that server's chip on its line, and a click on it
+    // lists only the tasks running there (TasksBoard.ShowOnServer), named under the folded sheet with a × that clears it.
+    // The same server again shows every task. The machine's name is unknown here (no machineOf), so it reads "the server".
+    [Fact]
+    public void A_server_chip_lists_only_the_tasks_running_on_that_server() => StaThread.Run(() =>
+    {
+        using var t = Build(workingOf: _ => 0);
+        var k = InboxTasks(t);
+        var server = Guid.NewGuid();
+        var hosted = t.Tasks.Create("Runs on the server", t.Gepha, Session("s-hosted") with { Host = server }).Value.Id;
+        t.Controller.Show();
+        ChooseInbox(t);
+        const string clear = "Clear filter: tasks running on the server";
+        Assert.Contains(k.Idle, t.Window.InboxShown!.Lines.Select(l => l.Id));
+
+        // Only the hosted task's line has the chip.
+        var chips = Inside(t.Window).OfType<Button>().Where(b => AutomationProperties.GetName(b) == TasksWindow.HostChipName).ToArray();
+        Assert.Single(chips);
+        Assert.Equal("Runs on the server. Click to list only the tasks running there.", chips[0].ToolTip);
+
+        Click(chips[0]);
+        Assert.Equal([hosted], t.Window.InboxShown!.Lines.Select(l => l.Id));
+        Assert.True(HasButtonNamed(t.Window.InboxHeaderShown!, clear));
+
+        // The same server again: every task back.
+        t.Controller.ShowOnServer(server);
+        Assert.Contains(k.Idle, t.Window.InboxShown!.Lines.Select(l => l.Id));
+        Assert.False(HasButtonNamed(t.Window.InboxHeaderShown!, clear));
+
+        // The × clears it too, and a fresh open never keeps it.
+        t.Controller.ShowOnServer(server);
+        Click(ButtonNamed(t.Window.InboxHeaderShown!, clear));
+        Assert.Contains(k.Idle, t.Window.InboxShown!.Lines.Select(l => l.Id));
+        t.Controller.ShowOnServer(server);
+        t.Controller.Hide();
+        t.Controller.Show();
+        Assert.Contains(k.Idle, t.Window.InboxShown!.Lines.Select(l => l.Id));
+    });
+
     // Folded, the sheet names the chip under the header ("Only tasks waiting for a merge"), the Filter button counts it,
     // and the chip's × turns it off through the very action the sheet's chip calls.
     [Fact]

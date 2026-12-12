@@ -66,7 +66,8 @@ namespace Deskbar.Core.Tasks;
 public enum InboxTab { NeedsYou, Claude, Notes, All, Recent }
 
 /// <summary>A filter that hides tasks, as a chip under the Inbox's header while the Filter sheet is folded (task e11a8854).</summary>
-public enum InboxFilter { Status, Claude, Workspace, Assignee, Goal, WaitingForMerge }
+// Host (task 5602b339): only the tasks running on one paired server, from a click on its machine chip (HostFilter).
+public enum InboxFilter { Status, Claude, Workspace, Assignee, Goal, WaitingForMerge, Host }
 
 /// <summary>
 /// The captioned part of a tab a line sits in, in the order the parts are drawn. <see cref="Matches"/> is the one list
@@ -612,8 +613,8 @@ public static class InboxTabs
     // The group button (task 6f96cb6e) groups too, but only on a workspace in a group, which this cannot see: the caller
     // passes the box as unticked only where it would group (TasksBoard.WithInbox), and the choice lets it through here.
     public static int FiltersOn(TaskFilter status, ClaudeSessionFilter claude, TaskWorkspaceFilter where, TaskAssigneeFilter who,
-        TaskGoalFilter goal, bool subtasksFolded, bool workspacesUngrouped, bool waitingForMerge = false) =>
-        Hiding(status, claude, where, who, goal, waitingForMerge).Count
+        TaskGoalFilter goal, bool subtasksFolded, bool workspacesUngrouped, bool waitingForMerge = false, bool onServer = false) =>
+        Hiding(status, claude, where, who, goal, waitingForMerge, onServer).Count
         + new[] { subtasksFolded, workspacesUngrouped && (where.Any || where.FollowsCurrentGroup) }.Count(on => on);
 
     /// <summary>
@@ -630,13 +631,16 @@ public static class InboxTabs
     // The "Waiting for merge" chip (Deskbar task 4d890f8c) hides tasks as the Claude switch does, so it is counted and gets
     // its own chip, right after the switch as in the sheet. A trailing optional parameter: the callers that predate it
     // keep their meaning (no such filter).
+    // The server filter (task 5602b339, HostFilter) hides tasks the same way and comes right after it, also as a trailing
+    // optional parameter.
     public static IReadOnlyList<InboxFilter> Hiding(TaskFilter status, ClaudeSessionFilter claude, TaskWorkspaceFilter where,
-        TaskAssigneeFilter who, TaskGoalFilter goal, bool waitingForMerge = false) =>
+        TaskAssigneeFilter who, TaskGoalFilter goal, bool waitingForMerge = false, bool onServer = false) =>
         new[]
         {
             (Filter: InboxFilter.Status, On: status != TaskFilter.Open),
             (Filter: InboxFilter.Claude, On: claude != ClaudeSessionFilter.Off),
             (Filter: InboxFilter.WaitingForMerge, On: waitingForMerge),
+            (Filter: InboxFilter.Host, On: onServer),
             (Filter: InboxFilter.Workspace, On: !where.Any && !where.Follows),
             (Filter: InboxFilter.Assignee, On: who.Kind.HasValue),
             (Filter: InboxFilter.Goal, On: !goal.Any),

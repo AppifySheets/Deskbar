@@ -41,6 +41,21 @@ public partial class App : Application
     ControlPipeServer? controlServer;
     // The remote link's host (docs/superpowers/specs/2026-12-07-remote-sessions-design.md); null until built and after ExitApp.
     Remote.RemoteLinkHost? remoteLink;
+
+    // A paired server's machine name by its id (TaskSession.Host), for the server chips on task lines, session lines and the
+    // bar (Deskbar task 5602b339). The link names the server only while connected, so the last name heard for each id is
+    // kept here and answers while the link is down; after a restart with the link down a chip says "the server" until it
+    // connects. Task 12bb31f2 turns the one pairing into a list of servers with their names; this is then the one place
+    // that reads that list instead.
+    System.Collections.Immutable.ImmutableDictionary<Guid, string> machinesHeard = System.Collections.Immutable.ImmutableDictionary<Guid, string>.Empty;
+
+    Maybe<string> MachineOf(Guid server)
+    {
+        if (remoteLink?.Client is { PeerId: { } id, PeerMachine: { Length: > 0 } machine }
+            && machinesHeard.GetValueOrDefault(id) != machine)
+            machinesHeard = machinesHeard.SetItem(id, machine);
+        return machinesHeard.TryGetValue(server, out var name) ? Maybe.From(name) : Maybe<string>.None;
+    }
     // Sessions this PC runs for the paired client (remote sessions step 3, RemoteHosting). Built after claudeSessions,
     // which it reads; the hooks, the pipe and the keeper ask it through lambdas, so it may still be null when they first run.
     Remote.RemoteHosting? remoteHosting;
@@ -3040,6 +3055,9 @@ public partial class App : Application
                 ResumeHeld = claudeSessions.ResumeHeld,
                 // A session Deskbar is taking a message to counts as working from the comment on (task 573d3323).
                 TakingMessage = claudeSessions.TakingMessage,
+                // A session on the paired server is working by the server's rows (Deskbar task 5602b339). Read late:
+                // hostedStarts is built after this.
+                HostedBusy = sessionId => hostedStarts?.Busy(sessionId) ?? false,
                 TakingMessageChanged = claudeSessions.TakingMessageChanged,
                 // And what Deskbar is doing to it meanwhile, for the chat's working line (Deskbar task 05ff383d).
                 WakeStep = claudeSessions.WakeStepOf,
@@ -3434,6 +3452,9 @@ public partial class App : Application
                 // A kind button above the notes (task a0dabf4c, FloatingBar.KindButtons.cs): the panel on that kind's Inbox
                 // tab and section (TasksBoard.ShowKind).
                 OpenKind = kind => tasksBoard?.ShowKind(kind),
+                // A line's server chip (Deskbar task 5602b339): the panel listing only that server's tasks.
+                OpenServer = server => tasksBoard?.ShowOnServer(server),
+                MachineOf = MachineOf,
                 // The Manager button: today's manager session, on its page in the tasks panel (task 6c4c067f, OpenManagerPage).
                 // A refusal (Claude sessions off, not ready) is said at once in a message box, as the Start Claude menu says
                 // its own; a failure later is told by Open itself.
@@ -3997,6 +4018,8 @@ public partial class App : Application
                 startSortOut: id => claudeActions?.StartSortOut(id) ?? Task.FromResult(Result.Failure(ClaudeActionsNotReady)),
                 // And offered on the add chip only while one could start (final review, M1).
                 sortOutAvailable: () => claudeActions?.CanStartSortOut == true,
+                // A paired server's machine name for the server chips (Deskbar task 5602b339): MachineOf.
+                machineOf: MachineOf,
                 // The add box's camera (task 494d34ee): the window Petre was in before Deskbar, which only the bar's
                 // foreground hook knows (a click in the panel makes the panel the window in front). Read at the press.
                 shootWindow: () => WindowShot.Of(floatingBar?.WindowBeforeDeskbar ?? 0),

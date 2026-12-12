@@ -675,7 +675,8 @@ public partial class FloatingBar
     /// </summary>
     internal static IReadOnlyList<TaskLine> Lines(TaskBoard board, Func<Guid, Maybe<string>> workspaceName,
         Func<Guid, Brush?> colour, Func<string, Maybe<nint>> sessionWindow, Func<TaskItem, Maybe<string>>? goalTitle = null,
-        Func<TaskItem, TaskDelivery>? delivery = null, Func<TaskItem, bool>? opensSession = null) =>
+        Func<TaskItem, TaskDelivery>? delivery = null, Func<TaskItem, bool>? opensSession = null,
+        Func<Guid, Maybe<string>>? machineOf = null) =>
         // A snoozed task is off the bar until it comes back (task 6da8d7eb, TaskItem.SnoozedUntil); the tasks panel's
         // "Snoozed" filter is where it can be found meanwhile.
         // So is a task waiting for its "Close when finished" (Deskbar task 4283d685, TaskItem.AwaitsFinishedClose): out of
@@ -707,6 +708,10 @@ public partial class FloatingBar
             // Whether the line menu's Open Claude can open anything (task 6a57f59b, ClaudeTaskActions.CanOpen). Without
             // the App's answer (the tests) a Claude task's session counts as openable, as before.
             OpensSession = t.IsClaudes && (opensSession?.Invoke(t) ?? true),
+            // The paired server a live session of the task runs on, and its machine name, for the line's server chip
+            // (Deskbar task 5602b339, HostFilter.HostOf). None for a task whose live sessions all run on this PC.
+            Host = HostFilter.HostOf(t),
+            HostMachine = HostFilter.HostOf(t).Map(h => machineOf?.Invoke(h).GetValueOrDefault("the server") ?? "the server").GetValueOrDefault(),
             // The repeat mark's facts (task 0b78269e, Task 9): the schedule in words, when it next runs and its model.
             RepeatLabel = t.Repeat.Map(r => r.Schedule.Label).GetValueOrDefault(),
             NextRun = t.NextRun.Map(next => (DateTimeOffset?)next).GetValueOrDefault(),
@@ -1328,7 +1333,8 @@ public partial class FloatingBar
                 taskService.DeliveryOf,
                 // Asked only of the lines the bar keeps (NeedsYou): the others are dropped below, so their folders and
                 // transcripts are not looked up on every paint (task 6a57f59b review).
-                OpensClaudeSession is { } opens ? t => t.Assignee.IsMe && opens(t) : null)
+                OpensClaudeSession is { } opens ? t => t.Assignee.IsMe && opens(t) : null,
+                MachineOf)
             .ToArray();
         var mine = everyLine.Where(NeedsYou).ToArray();
         // The tasks panel's "Subtasks" checkbox applies here too (task 173ef268; Petre, with a screenshot of the bar's
@@ -3227,6 +3233,15 @@ internal sealed record TaskLine(Guid Id, string Title, string Detail, TaskStatus
     /// <summary>When the task appeared, for the line's tooltip ("Created ..."). Not part of the line's shape: it never
     /// changes once the task exists.</summary>
     public DateTimeOffset Created { get; init; }
+
+    /// <summary>
+    /// The paired server a live session of the task runs on (Deskbar task 5602b339), none while all run on this PC; with
+    /// <see cref="HostMachine"/>, its machine name, drawn as the server chip left of the workspace chip.
+    /// </summary>
+    public Maybe<Guid> Host { get; init; }
+
+    /// <summary>The machine name of <see cref="Host"/> ("the server" while unknown); null with no host.</summary>
+    public string? HostMachine { get; init; }
 
     /// <summary>Who the task is on (Ruling 57). The bar lists only the lines assigned to Petre (NeedsYou).</summary>
     public Assignee Assignee { get; init; } = Assignee.Me;
