@@ -332,7 +332,11 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
         // Written only when set. Still version 2: an older build drops it on its next save, which costs one edit of the
         // issue after the next start (the writer sees no record and writes the body again), never a task.
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        BriefingSyncDto? BriefingSync = null);
+        BriefingSyncDto? BriefingSync = null,
+        // TaskItem.SortingOut (sort-out session design spec): written only when true. Still version 2: an older build
+        // drops it on its next save, which costs the flag and never a task.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        bool? SortingOut = null);
 
     // TaskItem.Brief as stored.
     sealed record BriefDto(string? Text, DateTimeOffset At);
@@ -558,7 +562,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             t.Brief.HasValue ? new BriefDto(t.Brief.Value.Text, t.Brief.Value.At.ToUniversalTime()) : null,
             t.BriefingSync.TryGetValue(out var sync)
                 ? new BriefingSyncDto(sync.Hash, sync.Title, sync.Finished, sync.At.ToUniversalTime())
-                : null);
+                : null,
+            t.SortingOut ? true : null);
 
     // A recipe as stored: its state by name, with the time and note of a match or a drop.
     static DeployRecipeDto RecipeDtoOf(DeployRecipe r) =>
@@ -717,6 +722,7 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             BriefingSync = d.BriefingSync is { Hash: var syncHash, Title: var syncTitle, Finished: var syncFinished, At: var syncAt }
                 ? new BriefingSync(syncHash ?? "", syncTitle ?? "", syncFinished == true, syncAt.ToUniversalTime())
                 : Maybe<BriefingSync>.None,
+            SortingOut = d.SortingOut == true,
         };
 
     // A stored repeat as a TaskRepeat, or none (task 0b78269e). It needs a schedule that parses (so a minute-level hand edit
