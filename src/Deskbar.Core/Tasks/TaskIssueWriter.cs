@@ -80,7 +80,8 @@ public sealed record TaskIssuePorts(
 //      is not even rendered: its issue is closed and its body froze at the close (renames and state changes still act).
 // EVERY WRITE (create, edit, state, companion and each of its grants) counts against HourlyWrites over the last hour,
 // kept in memory (a restart resets it); a write it holds waits for a later tick. The spec's reason: GitHub's secondary
-// limit counts edits too. The reads that look for an earlier issue are not writes and are not counted.
+// limit counts edits too. The reads that look for an earlier issue count against it as well (PR 1's parked minor: they
+// are gh calls against the same limit); a look the budget holds waits for a later tick and creates nothing.
 //
 // AN EXISTING ISSUE is kept from its own link, not from the task's current sessions: the code repository is the link's
 // owner/repo, or, when the link's repository ends in "-tasks" and the repository without that suffix is public, that
@@ -91,7 +92,9 @@ public sealed record TaskIssuePorts(
 // failure, then tried again; a change of the task tries again at once; a restart forgets it. A create refused because of
 // the repository itself (issues disabled, archived, HTTP 403, 404 or 410 that is not a rate limit) marks that repository
 // for the run, as a companion that could not be made does: no task tries it again until Deskbar restarts, and only the
-// task that found out hears why. A task gets at most one line per run per kind of failure, through
+// task that found out hears why. An edit or a state change refused for the same reasons marks its repository the same
+// way (PR 1's parked minor): no issue there is written again this run. That line has its own kind, "refused", so a
+// "write" line an earlier failure left on the task cannot swallow it. A task gets at most one line per run per kind of failure, through
 // TaskService.FoldedNote: settled as written, since none of them asks anything of the user. gh missing or signed out
 // writes no line at all: the tick ends at the login.
 //
@@ -192,7 +195,7 @@ public sealed class TaskIssueWriter : IDisposable
     // an earlier create may have opened is to be looked for (a Filed thread in the target, the repository a "creating"
     // mark names), when anywhere.
     sealed record Opening(TaskItem Task, string Repo, RepoKind Kind, string Target, string Title, string Body, string Hash,
-        Maybe<IssueLink> Filed, Maybe<string> Mark, Func<IssueLink, string> BodyAt);
+        IReadOnlyList<IssueLink> Filed, Maybe<string> Mark, Func<IssueLink, string> BodyAt);
 
     void Tick()
     {
@@ -383,6 +386,7 @@ public sealed class TaskIssueWriter : IDisposable
             .Where(k => k.HasValue)
             .Select(k => k.Value)
             .Where(k => !Failed(k.Task.Id, Key(k.Hash, k.Finished)))
+            .Where(k => !failedTargets.ContainsKey(RepoKey(k.Link)))
             .ToArray();
 
         var states = kept
@@ -452,9 +456,10 @@ public sealed class TaskIssueWriter : IDisposable
             {
                 var title = TaskIssueBody.Title(x.Task);
                 var body = TaskIssueBody.Render(x.Task, board, context(x.Kind == RepoKind.Public ? x.Repo : Maybe<string>.None));
-                var filed = x.Task.Issues.FirstOrDefault(i => i.Side == IssueSide.Filed && RepoKey(i.Link) == x.Target)?.Link;
+                // Every Filed thread in the target, not the first: a task may hold several (PR 1's parked minor).
+                var filed = x.Task.Issues.Where(i => i.Side == IssueSide.Filed && RepoKey(i.Link) == x.Target).Select(i => i.Link).ToArray();
                 return new Opening(x.Task, x.Repo, x.Kind, x.Target, title, body, HashOf(title, body),
-                    Maybe.From(filed), x.Task.BriefingSync.Bind(s => s.CreatingIn),
+                    filed, x.Task.BriefingSync.Bind(s => s.CreatingIn),
                     self => TaskIssueBody.Render(x.Task, board, context(x.Kind == RepoKind.Public ? x.Repo : Maybe<string>.None) with { Self = self }));
             })
             .Where(o => !Failed(o.Task.Id, Key(o.Hash, false)))
@@ -462,20 +467,24 @@ public sealed class TaskIssueWriter : IDisposable
             .FirstOrDefault(Maybe<Opening>.None);
 
     // 1. Close (completed for Done, not planned for Closed) or reopen; the record then carries the new finished state.
+    // A repository an earlier write of this tick found refusing is skipped at the moment the write would start (the list
+    // of this tick's writes was made before that was known).
     IObservable<Unit> SetState(Kept k) =>
-        Write($"the state of {k.Link.Key}", () => Valueless(gh.SetState(k.Link, k.Finished, k.Task.Status == TaskStatus.Done)), answer => answer
-            .Tap(() => Wrote(k.Task.Id, sync => sync with { Finished = k.Finished }))
-            .Tap(() => trace?.Invoke($"task issues: {(k.Finished ? "closed" : "reopened")} {k.Link.Key}"))
-            .TapError(error => Refused(k.Task.Id, Key(k.Hash, k.Finished),
-                $"Could not {(k.Finished ? "close" : "reopen")} the GitHub issue [{k.Link.Label}]({k.Link.Url}): {FirstLine(error)}")));
+        Observable.Defer(() => failedTargets.ContainsKey(RepoKey(k.Link)) ? Observable.Return(Unit.Default)
+            : Write($"the state of {k.Link.Key}", () => Valueless(gh.SetState(k.Link, k.Finished, k.Task.Status == TaskStatus.Done)), answer => answer
+                .Tap(() => Wrote(k.Task.Id, sync => sync with { Finished = k.Finished }))
+                .Tap(() => trace?.Invoke($"task issues: {(k.Finished ? "closed" : "reopened")} {k.Link.Key}"))
+                .TapError(error => RefusedWrite(k.Task.Id, Key(k.Hash, k.Finished), k.Link, error,
+                    $"Could not {(k.Finished ? "close" : "reopen")} the GitHub issue [{k.Link.Label}]({k.Link.Url}): {FirstLine(error)}"))));
 
     // 2 and 4. The title and body as they render now; the record then carries their hash, the title and this moment.
     IObservable<Unit> Edit(Kept k) =>
-        Write($"an edit of {k.Link.Key}", () => Valueless(gh.Edit(k.Link, k.Title, k.Body)), answer => answer
-            .Tap(() => Wrote(k.Task.Id, sync => sync with { Hash = k.Hash, Title = k.Title, At = scheduler.Now }))
-            .Tap(() => trace?.Invoke($"task issues: edited {k.Link.Key}"))
-            .TapError(error => Refused(k.Task.Id, Key(k.Hash, k.Finished),
-                $"Could not update the GitHub issue [{k.Link.Label}]({k.Link.Url}): {FirstLine(error)}")));
+        Observable.Defer(() => failedTargets.ContainsKey(RepoKey(k.Link)) ? Observable.Return(Unit.Default)
+            : Write($"an edit of {k.Link.Key}", () => Valueless(gh.Edit(k.Link, k.Title, k.Body)), answer => answer
+                .Tap(() => Wrote(k.Task.Id, sync => sync with { Hash = k.Hash, Title = k.Title, At = scheduler.Now }))
+                .Tap(() => trace?.Invoke($"task issues: edited {k.Link.Key}"))
+                .TapError(error => RefusedWrite(k.Task.Id, Key(k.Hash, k.Finished), k.Link, error,
+                    $"Could not update the GitHub issue [{k.Link.Label}]({k.Link.Url}): {FirstLine(error)}"))));
 
     // 3. The companion first when the repository is public, then a look for an issue an earlier create may have opened
     // (only when the task gives a reason to look), then the issue: adopted when found, created when not.
@@ -484,7 +493,7 @@ public sealed class TaskIssueWriter : IDisposable
             .SelectMany(ready => !ready
                 ? Observable.Return(Unit.Default)
                 : Earlier(o).SelectMany(found => found.IsFailure
-                    ? Observable.Return(LookFailed(o, found.Error))
+                    ? Observable.Return(found.Error == BudgetHeld ? LookHeld(o) : LookFailed(o, found.Error))
                     : found.Value.TryGetValue(out var issue)
                         ? Observable.Return(Adopt(o, issue))
                         : Create(o)));
@@ -497,9 +506,11 @@ public sealed class TaskIssueWriter : IDisposable
     IObservable<Result<Maybe<FoundIssue>>> Earlier(Opening o)
     {
         var id = o.Task.Id;
-        var filed = o.Filed.TryGetValue(out var link)
-            ? Looked($"issue {link.Key}", () => gh.Read(link), found => CarriesMarker(found, id) ? found : Maybe<FoundIssue>.None)
-            : Observable.Return(Result.Success(Maybe<FoundIssue>.None));
+        // Every Filed thread in the target, one after another, until one carries the marker (or a read fails).
+        var filed = o.Filed.Aggregate(Observable.Return(Result.Success(Maybe<FoundIssue>.None)), (previous, link) => previous.SelectMany(so =>
+            so.IsFailure || so.Value.HasValue
+                ? Observable.Return(so)
+                : Looked($"issue {link.Key}", () => gh.Read(link), found => CarriesMarker(found, id) ? found : Maybe<FoundIssue>.None)));
         return filed.SelectMany(first => first.IsFailure || first.Value.HasValue || !o.Mark.TryGetValue(out var markRepo)
             ? Observable.Return(first)
             : Looked($"the issues {login.Value} opened in {markRepo}", () => gh.CreatedBy(markRepo, login.Value),
@@ -509,12 +520,17 @@ public sealed class TaskIssueWriter : IDisposable
     static bool CarriesMarker(FoundIssue found, Guid id) => TaskIssueBody.CarriesMarker(found.Body, id);
 
     // One read of the look: off the UI thread, answered on `scheduler`; a gone issue or repository is "nothing found".
+    // Each read takes one from the hour's budget when it starts; with none left it does not run and answers BudgetHeld.
+    const string BudgetHeld = "the hour's budget of gh writes is spent";
+
     IObservable<Result<Maybe<FoundIssue>>> Looked<T>(string what, Func<Task<Result<T>>> call, Func<T, Maybe<FoundIssue>> match) =>
-        Called(what, call)
-            .ObserveOn(scheduler)
-            .Select(answer => answer.IsSuccess ? Result.Success(match(answer.Value))
-                : Gone.IsMatch(answer.Error) ? Result.Success(Maybe<FoundIssue>.None)
-                : Result.Failure<Maybe<FoundIssue>>(answer.Error));
+        Observable.Defer(() => !Spend()
+            ? Observable.Return(Result.Failure<Maybe<FoundIssue>>(BudgetHeld))
+            : Called(what, call)
+                .ObserveOn(scheduler)
+                .Select(answer => answer.IsSuccess ? Result.Success(match(answer.Value))
+                    : Gone.IsMatch(answer.Error) ? Result.Success(Maybe<FoundIssue>.None)
+                    : Result.Failure<Maybe<FoundIssue>>(answer.Error)));
 
     // The look failed: nothing is opened, the task is held as a failed write is (tried again in EditGap, or at once when
     // it changes), and only the trace says so: it is GitHub being slow or offline, nothing the user can act on.
@@ -522,6 +538,13 @@ public sealed class TaskIssueWriter : IDisposable
     {
         failedWrites[o.Task.Id] = (Key(o.Hash, false), scheduler.Now);
         trace?.Invoke($"task issues: task {o.Task.Id:N}: cannot look for its earlier issue in {o.Target}: {error}");
+        return Unit.Default;
+    }
+
+    // The look was held by the hour's budget: it waits for a later tick, as a held write does, and nothing is created.
+    Unit LookHeld(Opening o)
+    {
+        trace?.Invoke($"task issues: task {o.Task.Id:N}: the look for its earlier issue in {o.Target} waits: {HourlyWrites} writes in the last hour");
         return Unit.Default;
     }
 
@@ -587,16 +610,31 @@ public sealed class TaskIssueWriter : IDisposable
     // failed write, held for EditGap or until the task changes.
     void CreateRefused(Opening o, string error)
     {
-        if (Refusal.IsMatch(error) && !error.Contains("rate limit", StringComparison.OrdinalIgnoreCase))
-        {
-            var why = $"No GitHub issue: {o.Target} refuses new issues ({FirstLine(error)}), so Deskbar opens none there until it restarts.";
-            failedTargets[o.Target] = why;
-            failedWrites[o.Task.Id] = (Key(o.Hash, false), scheduler.Now);
-            Line(o.Task.Id, "write", why);
-            trace?.Invoke($"task issues: {why}");
-        }
-        else
+        if (!RefusingRepository(o.Task.Id, Key(o.Hash, false), o.Target, error,
+                $"No GitHub issue: {o.Target} refuses new issues ({FirstLine(error)}), so Deskbar opens none there until it restarts."))
             Refused(o.Task.Id, Key(o.Hash, false), $"No GitHub issue: could not open it in {o.Target}: {FirstLine(error)}");
+    }
+
+    // An edit or a state change GitHub refused: about the repository (archived, 403, 404, 410) it marks the repository for
+    // the run as a create's refusal does, otherwise it is an ordinary failed write (PR 1's parked minor).
+    void RefusedWrite(Guid id, string key, IssueLink link, string error, string line)
+    {
+        var target = RepoKey(link);
+        if (!RefusingRepository(id, key, target, error,
+                $"No GitHub issue update: {target} refuses edits ({FirstLine(error)}), so Deskbar writes none there until it restarts."))
+            Refused(id, key, line);
+    }
+
+    // When the error is about the repository itself (not a rate limit), marks it for the run, holds the task, says the
+    // line once under its own kind ("refused", so no earlier "write" line swallows it) and answers true.
+    bool RefusingRepository(Guid id, string key, string target, string error, string why)
+    {
+        if (!Refusal.IsMatch(error) || error.Contains("rate limit", StringComparison.OrdinalIgnoreCase)) return false;
+        failedTargets[target] = why;
+        failedWrites[id] = (key, scheduler.Now);
+        Line(id, "refused", why);
+        trace?.Invoke($"task issues: {why}");
+        return true;
     }
 
     // Whether the companion of a public repository is there to write to: known private, or created now. Its visibility is
