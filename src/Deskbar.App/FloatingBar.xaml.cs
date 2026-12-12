@@ -6735,6 +6735,9 @@ public partial class FloatingBar : Window
 
     public void OnWindowDragStarted(WindowHandle window)
     {
+        // Any window drag takes the tile options pill away (FloatingBar.TileOptions.cs), before the checks below: the
+        // pill is up whether the bar is or not.
+        EndTileOptionsForDrag();
         if (!IsVisible || Minimized) return;
 
         // A title-bar drag holds the expanded rows like being on the bar does: the pointer left the bar to

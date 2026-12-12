@@ -215,6 +215,18 @@ public sealed record TileLayout(TileNode Root)
         return (Normal(root, OpeningAfterInsert(leaf)), leaf);
     }
 
+    // HALF OF THE SCREEN, for the tile options pill (task 44994962, TileArrange.IntoScreenHalf): a new leaf that takes
+    // exactly half the layout along `side`, the whole old layout squeezed into the other half. Unlike InsertAtEdge it
+    // ALWAYS wraps the root, so the new leaf is half whatever the root's axis: Normal flattens a same-axis root, and
+    // Across[.5,.5] + Right becomes [.25,.25,.5], the new leaf still 0.5. Built on a layout with no opening (the caller
+    // closes it first), so the result has none either.
+    public (TileLayout Layout, int Leaf) InsertHalf(TileArrange.Zone side)
+    {
+        RequireSide(side);
+        var leaf = side is TileArrange.Zone.Left or TileArrange.Zone.Top ? 0 : Count;
+        return (Normal(SplitNode(Root, TileLeaf.Instance, side, 0.5), null), leaf);
+    }
+
     // ---- walking down to a leaf (TileArrange and SplitMove read the splits an edge belongs to) ------------------
 
     // One step on the way from the root down to a leaf: a split, the index of its child that holds the leaf, and the

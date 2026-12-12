@@ -19,6 +19,14 @@ Rearrange the tiles by dragging:
 - Drop a tile on a screen that has no tiles yet, close to one of its edges, and it takes that half of the screen. The other half stays open for the next window. Drop it in the middle and it takes the whole screen.
 - Drag the separation between two tiles to resize them. Where two separations cross, the drag moves only the part beside the tile you hold, so in four tiles in a square, widening the top left one leaves the bottom two as they are. Once the separations no longer line up, a separation that ends against another one moves whole.
 
+Or rest the pointer on a tile's title bar for half a second. A pill drops in just below the title bar with the app's name, five screen buttons and **Break out**:
+
+- **Whole screen** gives the window its whole screen. When it is the only tile there, the space kept open beside it goes too. With other tiles on the screen, the window is maximized, and it goes back beside them when you restore it.
+- **Left half**, **Right half**, **Top half** and **Bottom half** put the window in exactly that half of its screen. The other tiles share the rest in the arrangement they had. When it is the only tile on the screen, the other half stays open for the next window.
+- **Break out** moves the window to a workspace of its own, as on a window icon's menu.
+
+The button for where the window is now is lit. The pill goes once the pointer leaves the top of the window, or when you start dragging a window.
+
 The layout you make is kept, across restarts too.
 
 To tidy up, the row's menu and the tile button's right-click menu offer **Even out tiles** while a split is off centre. Every split goes back to equal and your shape stays. After that the item reads **Reset to grid**, which forgets the shape and goes back to the automatic grid.

@@ -127,6 +127,28 @@ public static partial class TileArrange
         return (Insert(rest.ToList(), leaf, dragged), next);
     }
 
+    // THE TILE OPTIONS PILL'S HALVES (task 44994962; Petre: "i can't make it occupy both halves and i want to be able to
+    // do that"). `window`, a tile of this screen, takes exactly half of the screen on `side`, the others share the rest
+    // in the arrangement they had (TileLayout.InsertHalf).
+    //   - Alone on the screen: the half beside an opening, as a drop in that half of an empty screen gives
+    //     (HalfOfEmpty), so the next window fills the other half.
+    //   - With others: lifted out of the layout, any opening closed first, then the half. Unlike a band drop
+    //     (DropAtEdge), which gives a new column half of the outer child's share, this is always half the screen: the
+    //     pill's glyph promises half.
+    // Unchanged for Middle, a window not in `order`, or a layout that does not hold one leaf per window.
+    public static (IReadOnlyList<WindowHandle> Order, TileLayout Layout) IntoScreenHalf(
+        IReadOnlyList<WindowHandle> order, TileLayout layout, WindowHandle window, Zone side)
+    {
+        if (side == Zone.Middle || !order.Contains(window)) return (order, layout);
+        if (order.Count == 1) return (order, HalfOfEmpty(side));
+        layout = layout.HasOpeningFor(order.Count) ? Closed(layout) : layout;
+        if (layout.Count != order.Count) return (order, layout);
+
+        var (lifted, rest) = Lifted(order, layout, window);
+        var (next, leaf) = lifted.InsertHalf(side);
+        return (Insert(rest.ToList(), leaf, window), next);
+    }
+
     // The layout and order without `dragged`, when it is on this screen; as they are when it comes from another.
     static (TileLayout Layout, IReadOnlyList<WindowHandle> Others) Lifted(IReadOnlyList<WindowHandle> order, TileLayout layout, WindowHandle dragged) =>
         order.Contains(dragged)

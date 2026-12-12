@@ -101,6 +101,8 @@ public partial class FloatingBar
     void Flash(TileArrivalNotice notice)
     {
         EndArrival();
+        // The tile options pill of the same window would sit on the label (FloatingBar.TileOptions.cs): it goes.
+        if (tileOptionsWindow.HasValue && tileOptionsWindow.Value == notice.Window) EndTileOptions();
         if (!notice.After.TryGetValue(notice.Window, out var slot)) return;
         var colour = ArrivalColourOf(notice.Workspace);
         var target = (nint)notice.Window.Value;
