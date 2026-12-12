@@ -637,7 +637,8 @@ public sealed class ClaudeTaskActions : IDisposable
     // skill the folder lacks (SkillFolders).
     IReadOnlyList<string> Folders(TaskItem task, bool guessAnyway) =>
         ClaudeStart.Folders(task, tasks.Board, ClaudeStart.EditorRepos(seams.EditorFolderNames(task.WorkspaceId), tasks.Board),
-            seams.WorkspaceFolder(task.WorkspaceId), WithSortOut(seams.HiddenFolders(task.WorkspaceId)), guessAnyway);
+            seams.WorkspaceFolder(task.WorkspaceId), WithSortOut(seams.HiddenFolders(task.WorkspaceId)), guessAnyway,
+            neverStartIn: [SortOutSession.FolderIn(AppPaths.NewStateDir)]);
 
     /// <summary>
     /// The folders a task not added yet would start in, on <paramref name="workspace"/> under <paramref name="parent"/>

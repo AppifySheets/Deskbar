@@ -295,7 +295,7 @@ public class ClaudeStartTests
         var task = Task(Guid.NewGuid(), "sorted", workspace, "", Session("a", sortOut, 1));
         var board = Board(task);
 
-        var folders = ClaudeStart.Folders(task, board, [@"E:\repos\Editor"], hidden: [sortOut]);
+        var folders = ClaudeStart.Folders(task, board, [@"E:\repos\Editor"], neverStartIn: [sortOut]);
 
         Assert.DoesNotContain(folders, f => ClaudeStart.FolderKey(f).Equals(sortOut, StringComparison.OrdinalIgnoreCase));
         Assert.Equal([@"E:\repos\Editor"], folders);
@@ -309,7 +309,16 @@ public class ClaudeStartTests
         var sortOut = @"C:\state\sort-out";
         var task = Task(Guid.NewGuid(), "sorted", workspace, "", Session("a", @"E:\repos\Real", 1), Session("b", sortOut, 2));
 
-        Assert.Equal([@"E:\repos\Real"], ClaudeStart.Folders(task, Board(task), [], hidden: [sortOut.ToUpperInvariant() + @"\"]));
+        Assert.Equal([@"E:\repos\Real"], ClaudeStart.Folders(task, Board(task), [], neverStartIn: [sortOut.ToUpperInvariant() + @"\"]));
+    }
+
+    // hidden is the user's "Don't offer this" guess list: a task whose session ran in such a repo still lives there.
+    [Fact]
+    public void A_session_in_a_user_hidden_repo_is_still_the_tasks_folder()
+    {
+        var task = Task(Guid.NewGuid(), "t", Guid.NewGuid(), "", Session("a", @"E:\repos\Hidden", 1));
+
+        Assert.Equal([@"E:\repos\Hidden"], ClaudeStart.Folders(task, Board(task), [], hidden: [@"E:\repos\Hidden"]));
     }
 
     [Fact]

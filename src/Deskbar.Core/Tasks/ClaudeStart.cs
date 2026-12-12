@@ -344,12 +344,15 @@ public static class ClaudeStart
     /// it has one, comes right after the parent's repo: the user named it, so it beats every guess.
     /// </summary>
     public static IReadOnlyList<string> Folders(TaskItem task, TaskBoard board, IEnumerable<string> editorFolders,
-        Maybe<string> workspaceFolder = default, IReadOnlyCollection<string>? hidden = null, bool guessAnyway = false) =>
-        // A session whose folder is hidden (the sort-out folder, which the app always hides) is not where the task lives:
-        // the newest session in any other folder answers instead, and with none the task is guessed like a new one.
-        task.Sessions.Where(s => s.Folder != "" && !IsHidden(s.Folder, hidden)).OrderByDescending(s => s.Joined).FirstOrDefault() is { } latest
+        Maybe<string> workspaceFolder = default, IReadOnlyCollection<string>? hidden = null, bool guessAnyway = false,
+        IReadOnlyCollection<string>? neverStartIn = null) =>
+        // A session in a neverStartIn folder (the sort-out folder) is not where the task lives: the newest session
+        // elsewhere answers instead, and with none the task is guessed like a new one. This is NOT `hidden`: that is the
+        // user's "Don't offer this" guess list, which never meant an existing task does not live there.
+        task.Sessions.Where(s => s.Folder != "" && !IsHidden(s.Folder, neverStartIn) && !IsHidden(RepoOf(s.Folder), neverStartIn)).OrderByDescending(s => s.Joined).FirstOrDefault() is { } latest
             ? [RepoOf(latest.Folder)]
-            : NewTaskFolders(task.WorkspaceId, task.ParentId, board, editorFolders, workspaceFolder, hidden, guessAnyway);
+            : NewTaskFolders(task.WorkspaceId, task.ParentId, board, editorFolders, workspaceFolder,
+                [.. hidden ?? [], .. neverStartIn ?? []], guessAnyway);
 
     static bool IsHidden(string folder, IReadOnlyCollection<string>? hidden) =>
         (hidden ?? []).Any(h => FolderKey(h).Equals(FolderKey(folder), StringComparison.OrdinalIgnoreCase));
