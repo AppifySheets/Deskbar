@@ -418,7 +418,7 @@ public sealed partial class TasksBoard : IDisposable
         Func<TaskItem, int>? endable = null, Func<TaskItem, Maybe<string>, Result<int>>? endSessions = null,
         Func<TaskItem, string, Maybe<SessionMode>, SessionModeView?>? sessionModeOf = null,
         Func<TaskItem, string, SessionMode, Result>? switchMode = null,
-        Func<Guid, Task<Result>>? startSortOut = null)
+        Func<Guid, Task<Result>>? startSortOut = null, Func<bool>? sortOutAvailable = null)
     {
         this.sessionModeOf = sessionModeOf;
         this.switchMode = switchMode;
@@ -532,8 +532,12 @@ public sealed partial class TasksBoard : IDisposable
             AddSortOut = startSortOut is { } sortOut
                 ? (title, quadrant, describe) => AddSortOut(sortOut, title, quadrant, describe)
                 : null,
-            // A line menu's "Sort it out (again)": the same start on an existing task. Its failure is told by the start
-            // itself (the thread and a message box), so nothing waits on it here.
+            // Whether the add chip's menu offers "Sort it out" right now (final review, M1: not while Claude sessions are
+            // off); none, it is offered whenever AddSortOut is.
+            SortOutAvailable = sortOutAvailable,
+            // A line menu's "Sort it out (again)": the same start on an existing task. Its failure is written to the task's
+            // thread by the start itself (ClaudeTaskActions.SortOutRefused, and SortOutStartFailed, which also opens a
+            // message box when Claude failed the start), so nothing waits on it here.
             SortOut = startSortOut is { } sortOutAgain ? id => sortOutAgain(id) : null,
             // The add box's camera (task 494d34ee, WindowShot): the picture of the window Petre was in before Deskbar. Only
             // with a way to start Claude, since the camera adds and starts in one press. None, the camera is not shown.
@@ -2167,8 +2171,8 @@ public sealed partial class TasksBoard : IDisposable
     // (TaskService.AddSortOut, with the pasted pictures' describe when there is one), then the sort-out session is started
     // on it (`startSortOut`, the App's ClaudeTaskActions.StartSortOut), queued on the panel's thread so the add box has
     // closed first, as AddNoteAndStartClaude does. Not selected or scrolled to, for the same reason (task 7b17a573). A
-    // failed start is told by StartSortOut itself (the thread and a message box), so nothing waits on it here. Whether the
-    // add worked.
+    // failed start is written to the task's thread by StartSortOut itself (a refusal before launch, and a failure Claude
+    // reported, which also gets a message box), so nothing waits on it here. Whether the add worked.
     bool AddSortOut(Func<Guid, Task<Result>> startSortOut, string title, Quadrant quadrant, Func<Guid, Result<string>>? describe) =>
         Report((describe is null ? tasks.AddSortOut(title, quadrant) : tasks.AddSortOut(title, quadrant, describe))
             .Tap(task => window.Dispatcher.BeginInvoke(() => startSortOut(task.Id), System.Windows.Threading.DispatcherPriority.Input))
@@ -3716,6 +3720,13 @@ internal sealed partial record TasksWindowActions(
     /// describe. None, the add chip's menu offers no "Sort it out".
     /// </summary>
     public Func<string, Quadrant, Func<Guid, Result<string>>?, bool>? AddSortOut { get; init; }
+
+    /// <summary>
+    /// Whether the add chip's menu offers "Sort it out" now (final review, M1; the App's ClaudeTaskActions.CanStartSortOut:
+    /// Claude sessions on and Claude Code installed). Asked each time the menu opens. None, it is offered whenever
+    /// <see cref="AddSortOut"/> is.
+    /// </summary>
+    public Func<bool>? SortOutAvailable { get; init; }
 
     /// <summary>
     /// A line menu's "Sort it out" or "Sort it out again" (TaskRowView.SortOutMenuText): the App's

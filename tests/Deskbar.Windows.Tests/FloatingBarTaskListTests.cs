@@ -117,7 +117,8 @@ public partial class FloatingBarTaskListTests
         Func<int, Result>? setSessionCap = null, Action<BarKind>? openKind = null, Action<byte[]>? openPendingImage = null,
         Func<bool>? knowsActivity = null, Func<TaskItem, bool>? claudeBusy = null, Func<TaskItem, bool>? claudeStarting = null,
         Func<Maybe<Guid>>? lastAddStart = null, Action<Guid>? openTaskWindow = null,
-        Func<Guid, Action, ContextMenu?>? startClaudeAndOpen = null, Func<Guid, Task<Result>>? startSortOut = null)
+        Func<Guid, Action, ContextMenu?>? startClaudeAndOpen = null, Func<Guid, Task<Result>>? startSortOut = null,
+        Func<bool>? sortOutAvailable = null)
     {
         var harness = Harness.Build();
         var minutes = 0;
@@ -169,6 +170,8 @@ public partial class FloatingBarTaskListTests
             // The sort-out session's start (sort-out session design): none unless a test hands a probe in, and then the
             // add chip's menus offer "Sort it out" and a line's menu "Sort it out again".
             StartSortOut = startSortOut,
+            // Whether a sort-out session could start now (final review, M1): unset, whenever StartSortOut is set.
+            SortOutAvailable = sortOutAvailable,
             OpensClaudeSession = opensClaudeSession,
             OpenParentTask = openParent,
             // The camera never captures a real window in a test (task 494d34ee); without a probe it refuses.
@@ -1301,6 +1304,18 @@ public partial class FloatingBarTaskListTests
         started.Add(id);
         return Task.FromResult(Result.Success());
     };
+
+    // Final review, M1: while a sort-out session could not start (Claude sessions off) the chip's menu does not offer it.
+    [Fact]
+    public void Sort_it_out_is_not_offered_while_a_sort_out_session_could_not_start() => StaThread.Run(() =>
+    {
+        using var t = Build(startSortOut: SortOutProbe([]), sortOutAvailable: () => false);
+
+        Click(AddChip(t));
+
+        Assert.DoesNotContain(WorkspaceChipMenu.SortItOutText, WorkspaceChipMenu.Chips(t.Bar.TaskAddMenu!).Select(c => AutomationProperties.GetName(c)));
+        t.Bar.TaskAddMenu!.IsOpen = false;
+    });
 
     // Step 1: "Sort it out" right after "none" in the chip's menu; picking it names it on the chip and the box says what
     // Enter will do. Enter, Enter then adds the note free and flagged and starts the sort-out session on it, and the box

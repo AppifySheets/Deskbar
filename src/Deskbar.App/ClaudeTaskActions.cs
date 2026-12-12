@@ -682,7 +682,8 @@ public sealed class ClaudeTaskActions : IDisposable
     /// which joins the task like any session, asks the user through it when it must, and then hands the task off to a
     /// fresh session in the right repo (`task hand-off`). The returned task completes once Claude has answered the start,
     /// on the UI thread: success with the session found (or one that started but waits on a question or was listed late),
-    /// or the failure, which has been written to the task's thread and told in a message box.
+    /// or the failure, which has been written to the task's thread (a refusal before anything launched, SortOutRefused)
+    /// and, for a start Claude itself failed, told in a message box too (SortOutStartFailed).
     /// </summary>
     //
     // IN ORDER:
@@ -715,12 +716,29 @@ public sealed class ClaudeTaskActions : IDisposable
         var started = Current(taskId).ToResult($"Task {taskId.ToString()[..8]} is not on the board any more.")
             .Check(_ => Result.Try(() => System.IO.Directory.CreateDirectory(folder), e => $"Could not make the sort-out folder {folder}: {e.Message}"))
             .Check(_ => tasks.SortOut(taskId));
-        if (started.IsFailure) return Task.FromResult(SortOutFailed(taskId, started.Error));
+        if (started.IsFailure) return Task.FromResult(SortOutRefused(taskId, started.Error));
         var done = new TaskCompletionSource<Result>();
         var refused = Start(Current(taskId).GetValueOrDefault(started.Value), folder, Maybe.From(SortOutSession.Model),
             quiet: true, failed: error => done.TrySetResult(SortOutStartFailed(taskId, folder, error)),
             background: true, trust: true, went: () => done.TrySetResult(Result.Success()));
-        return refused.IsFailure ? Task.FromResult(SortOutFailed(taskId, refused.Error)) : done.Task;
+        return refused.IsFailure ? Task.FromResult(SortOutRefused(taskId, refused.Error)) : done.Task;
+    }
+
+    /// <summary>
+    /// Whether a sort-out session could start now (final review, M1): Claude sessions on and Claude Code installed. The add
+    /// boxes offer the "Sort it out" target only then, since a pick that can only be refused is a dead end.
+    /// </summary>
+    public bool CanStartSortOut => manager.State.ClaudeTasksInEffect && seams.ClaudeInstalled();
+
+    // A sort-out start refused before anything launched (final review, M1): Claude sessions off, the folder not made, the
+    // flag not set, a batch's subtask, a closed task. It used to take the flag back silently; now the reason goes to the
+    // task's thread, as every other start failure's does, so the user sees why nothing is sorting the task out. No message
+    // box: the user's click is on the add box or a line menu, and the thread is where the task's story is told. A task no
+    // longer on the board has no thread to write to.
+    Result SortOutRefused(Guid taskId, string error)
+    {
+        Say(taskId, $"The sort-out session did not start: {error}");
+        return SortOutFailed(taskId, error);
     }
 
     // What `claude` answered a sort-out start that did not find its session (StartSortOut, steps 3 and 4), on the UI thread.
@@ -2032,6 +2050,9 @@ public sealed class ClaudeTaskActions : IDisposable
     /// TakingMessageChanged.
     /// </summary>
     public bool Starting(TaskItem task) => seams.Starting(task.Id);
+
+    /// <summary>The same by the task's id, for the pipe's `task hand-off` (TaskSessionCommands.Starting, final review M3).</summary>
+    public bool Starting(Guid taskId) => seams.Starting(taskId);
 
     /// <summary>
     /// Whether there is a list to tell working from idle by (task 10b49554): none before the first read, while the feature
