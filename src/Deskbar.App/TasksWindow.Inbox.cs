@@ -268,11 +268,14 @@ public partial class TasksWindow
         // these out (SubtaskShelfOnLine). Worked out before the loop, since the parent's line is drawn before them.
         var drawnBelow = lines.Where(l => !InboxWorkspaceGroups.Folded(l, folded) && Drawn(l).Nested).Select(l => l.Id).ToHashSet();
         var underWorkspace = false;
+        // Every workspace caption drawn, by its place in Rows, for the sticky copy (TasksWindow.StickyCaption.cs).
+        var drawnCaptions = new List<(int Index, InboxWorkspaceRun Run, bool Folded)>();
         foreach (var (line, index) in lines.Select((l, i) => (l, i)))
         {
             if (inbox.Tabbed && InboxWorkspaceGroups.CaptionAt(lines, index, folded) is { HasValue: true, Value: var run })
             {
                 var foldedRun = folded.Contains(InboxWorkspaceGroups.FoldKey(run.Workspace));
+                drawnCaptions.Add((Rows.Children.Count, run, foldedRun));
                 Rows.Children.Add(WorkspaceCaption(view, run, foldedRun, Rows.Children.Count > 0));
                 underWorkspace = true;
             }
@@ -291,6 +294,8 @@ public partial class TasksWindow
             closing[row.Id] = row.Closing;
             Rows.Children.Add(InboxLineOf(row, line, drawnBelow));
         }
+        // The grouped lines end here: the hosted sessions below belong to no workspace caption.
+        RecordStickyRuns(drawnCaptions, Rows.Children.Count, view);
         // The sessions this PC runs for another PC, after the owner's own lines (TasksWindow.Hosted.cs, task ee0bf0c4).
         DrawHosted(view, inbox);
         Headers = captions;
@@ -816,7 +821,8 @@ public partial class TasksWindow
     // what is behind it, section by section ("Questions 2, To merge 1", from task f99d70e7's mockup), so a busy workspace
     // can be folded without losing sight of a question in it. Named after the workspace, with "expanded" or "collapsed" as
     // its item status, the way the Filter button reports its sheet.
-    UIElement WorkspaceCaption(TasksView view, InboxWorkspaceRun run, bool folded, bool afterAnother)
+    // `folding` runs just before a click folds or unfolds, for the sticky copy of the caption (TasksWindow.StickyCaption.cs).
+    UIElement WorkspaceCaption(TasksView view, InboxWorkspaceRun run, bool folded, bool afterAnother, Action? folding = null)
     {
         var place = run.Workspace.Bind(id => view.Places.TryFirst(p => !p.IsGroup && p.Workspace == id));
         var name = place.Map(p => p.Name).GetValueOrDefault("No workspace");
@@ -841,7 +847,11 @@ public partial class TasksWindow
                 VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis,
             });
         var key = InboxWorkspaceGroups.FoldKey(run.Workspace);
-        var button = InboxButton(line, name, () => Actions?.FoldWorkspace?.Invoke(key, !folded), new Thickness(0, 2, 6, 2), Brushes.Transparent, 5);
+        var button = InboxButton(line, name, () =>
+        {
+            folding?.Invoke();
+            Actions?.FoldWorkspace?.Invoke(key, !folded);
+        }, new Thickness(0, 2, 6, 2), Brushes.Transparent, 5);
         // AT THE LEFT EDGE (task 86b4716c, "align groups to the left"): Flat's FlatButton template centres its content and
         // ignores HorizontalContentAlignment, so each caption sat in the middle of the panel by its own width, a folded one
         // with a long summary further left than a short one. LinkButton is that template with the content stretched, as the
