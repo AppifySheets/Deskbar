@@ -40,6 +40,23 @@ public sealed class TaskIssueBodyTests
     }
 
     [Fact]
+    public void The_issue_body_starts_with_its_own_button_once_known()
+    {
+        var task = NewTask("Cap memory");
+        var self = new IssueLink("o", "r", 5);
+
+        var known = Render(task, context: Context() with { Self = self });
+        var unknown = Render(task);
+
+        // Order: kept-by line, button, task link.
+        var lines = known.Split("\n\n");
+        Assert.Equal(TaskLink.StartButton(self), lines[1]);
+        Assert.Equal(TaskLink.Markdown(task.Id), lines[2]);
+        Assert.DoesNotContain("deskbar.app/badge", unknown);
+        Assert.NotEqual(TaskIssueBody.Hash(known), TaskIssueBody.Hash(unknown));
+    }
+
+    [Fact]
     public void A_companion_body_names_the_code_repository()
     {
         var body = Render(NewTask("Cap memory"), context: Context(codeRepo: "o/r"));

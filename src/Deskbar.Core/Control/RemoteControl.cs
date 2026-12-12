@@ -157,7 +157,12 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
     // docs/superpowers/specs/2026-12-10-task-issue-design.md, "The button"): the app makes or finds the task for a GitHub
     // thread (TaskFromThread) and opens its window. Reading the thread takes a gh call, and a control command answers on the
     // UI thread, so the app starts the work and this returns at once; a failure is shown by the app. Left null, it refuses.
-    Func<Tasks.IssueLink, Result>? openThreadTask = null)
+    Func<Tasks.IssueLink, Result>? openThreadTask = null,
+    // THE BUTTON ON A PULL REQUEST (task issue button, spec docs/superpowers/specs/2026-12-10-task-issue-design.md, "The
+    // button"): called once for each pull request NEWLY put on a task, by the hook's `gh pr create` or by `task pr`, with
+    // the pull request (Kind PullRequest) and the task's id. The app puts the button atop the description (it works off the
+    // UI thread). Left null, nothing is done. A pull request the task already listed does not call it again.
+    Action<Tasks.IssueLink, Guid>? pullRequestRecorded = null)
 {
     // `longPath` turns an 8.3 short path into its long form (GetLongPathNameW, LongPath on the Windows side), for
     // FolderPath. Left null, a path is taken as it is, which is all a test that names long paths needs.
