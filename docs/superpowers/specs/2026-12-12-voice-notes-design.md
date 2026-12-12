@@ -54,21 +54,33 @@ Decisions that follow:
 - **Language detection decides the route.** `DetectLanguageWithProbability(samples, "en", "ka")`
   (restricted to the two candidates) runs first. English is then transcribed by Whisper with the
   language pinned; Georgian goes to Gemini and Whisper's decoding is skipped. The setting can pin
-  the language instead, which saves the detection pass.
+  the language instead, which saves the detection pass. Detection only chooses between `en` and
+  `ka`, so speech in any other language comes out labelled one of the two, and one labelled `ka`
+  goes to Gemini under the default setting. That is accepted: the owner speaks these two, and Gemini
+  writes down whatever language it hears. Georgian notes only stays the default (the owner's pick);
+  Manage's line beside the setting says that those recordings go to Google.
 - **The Claude API cannot hear.** It takes text and pictures, so a comment reaches the session as
   its words; the audio line is stripped before the briefing (below).
 
 The Gemini call, as measured:
 
 ```
-GEMINI_CLI_TRUST_WORKSPACE=true gemini -m flash-lite -e none --approval-mode plan -o json \
-  -p "Transcribe the speech in @note.wav verbatim, in the language spoken. Reply with the transcript only."
+GEMINI_CLI_TRUST_WORKSPACE=true NO_BROWSER=true gemini -m flash-lite -e none --approval-mode plan -o json \
+  -p "Transcribe the speech in @note.wav verbatim, in the language it is spoken in. Reply with the transcript only, no comments."
 ```
+
+(The prompt names no language: with "Georgian in Georgian script" in it, flash-lite answered an
+English note with reasoning about the conflict before the transcript. `NO_BROWSER` makes an expired
+sign-in fail fast instead of opening a browser and waiting; not measured.)
 
 run in a fresh temp folder holding only the WAV; the JSON's `response` field is the text. `-e none`
 skips extensions, `--approval-mode plan` keeps it read-only, and the trust variable is the
-documented headless switch. If `gemini` is not on the PATH, or it fails or times out (60 s), a
-Georgian note falls back to Whisper with the language pinned to `ka` and the box says why.
+documented headless switch. If `gemini` is not on the PATH, or it fails, or times out (30 s plus
+half the note's length, so a five-minute note gets three minutes), or answers with more words than
+speech of that length could hold (6 a second plus 20: a comment or an answer instead of the
+transcript), a Georgian note falls back to Whisper with the language pinned to `ka` and the box
+says why. A missing CLI is said once per run, since Manage says it too. A code fence or quotes
+around the reply are taken off.
 
 ## Settings (Manage, Settings, a "Voice notes" section)
 
@@ -102,8 +114,17 @@ Deskbar.Windows:
 - `Voice/WhisperEngine`: Whisper.net with `Whisper.net.Runtime` (CPU, MIT, about 1.9 MB of native
   DLLs that ride inside the single-file exe), one `WhisperFactory` kept for the app's life, the
   threads rule above.
-- `Voice/GeminiEngine`: starts the CLI as above through `ProgramStarter` (so the Store build breaks
-  away from its package, as the other child processes do) and reads `GeminiReply`.
+- `Voice/GeminiEngine`: starts the CLI as above and reads `GeminiReply`. It does NOT go through
+  `ProgramStarter`: that start (DetachedLauncher) lets go of the program and cannot read its
+  output, and the output is the whole point. It follows `ClaudeCli.cs`, which made the same call
+  for `claude agents --json`: the child lives at most for the call's timeout and leaves nothing
+  behind, so there is nothing for the Store build's breakaway to protect. Under the Store build the
+  CLI is therefore a child of Deskbar's package for those seconds. The risk the review named: if the
+  CLI writes a refreshed sign-in token under AppData, a packaged child's write lands in the
+  package's private copy of AppData rather than the real one, and the user's own `gemini` in a
+  terminal keeps the stale token. The CLI keeps its files in `%USERPROFILE%\.gemini`, outside the
+  virtualised AppData folders, so this should not happen, but it is not measured on a packaged
+  install. The process tree is killed on the timeout and on Esc.
 - `Voice/SpeechModel`: downloads `ggml-small-q5_1.bin` from the whisper.cpp Hugging Face repo to
   `%LOCALAPPDATA%\Deskbar\models` (local, not roaming: it is 190 MB), with progress, a `.part` file
   and a SHA-256 check. `UpdateService.CopyWithProgress` is reused; its 10 s HttpClient is not.

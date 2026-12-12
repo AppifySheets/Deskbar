@@ -2093,6 +2093,8 @@ public partial class App : Application
         // The microphone (Deskbar task 7387962b) is read when a note starts, and the microphone's right-click menu sets it.
         Voice.VoiceNotes.Microphone = () => manager.State.VoiceMicrophone;
         Voice.VoiceNotes.SetMicrophone = microphone => manager.SetVoiceMicrophone(microphone);
+        // ...and the Gemini setting (pull request 2), the same way: which notes Google's Gemini CLI writes down.
+        Voice.NoteWriter.Gemini = () => manager.State.VoiceGemini;
         // Recordings left waiting under a box by an earlier run that closed or crashed are swept once, off the UI thread.
         _ = Task.Run(Voice.VoiceNotes.SweepTemp);
 

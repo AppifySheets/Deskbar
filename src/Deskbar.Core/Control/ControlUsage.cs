@@ -578,6 +578,11 @@ public static class ControlUsage
                 + "      default microphone (the setting until changed); a name picks that one, and any part of a name that\n"
                 + "      matches only one microphone will do. list shows the microphones Windows has; status, or no word,\n"
                 + "      says what is set"),
+            new("voice-gemini", "[georgian|always|never|status]",
+                "Manage's voice notes Gemini setting: which notes Google's Gemini CLI writes down instead of Whisper.\n"
+                + "      georgian (the default) sends notes in Georgian, always every note, never none. The recording goes to\n"
+                + "      Google under your Google sign-in; a missing, failing or slow CLI hands the note to Whisper.\n"
+                + "      status, or no word, says what is set"),
             new("manager-keep", "[on|off|status]",
                 "Manage's \"Keep the manager running for the phone app\": once you have used the manager, Deskbar resumes\n"
                 + "      it whenever Claude Code retires it, so it stays in the Claude phone app over remote control. The\n"

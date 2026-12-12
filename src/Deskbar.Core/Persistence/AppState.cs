@@ -847,7 +847,7 @@ public sealed record AppState(
     // between English and Georgian for each note (Core.Voice.VoiceRoute). Stored by name, like every enum here.
     // VoiceKeepRecordings: whether the recording is kept with the task as a WAV and a play chip in the thread (on by
     // default, the owner's pick in the design); off, the WAV is deleted once its words are in the box. A state.json
-    // without these keys loads as Detect and on, so no migration. The Gemini route's setting is pull request 2's.
+    // without these keys loads as Detect and on, so no migration.
     public Voice.VoiceLanguage VoiceLanguage { get; init; }
     public bool VoiceKeepRecordings { get; init; } = true;
 
@@ -855,6 +855,10 @@ public sealed record AppState(
     // its endpoint id and the name it had when picked, so Manage can still name it while it is unplugged. Null, the value
     // in every state.json written before this key, is the Windows default capture device, as voice notes always used.
     public Voice.Microphone? VoiceMicrophone { get; init; }
+    // VoiceGemini (pull request 2 of voice notes): which notes go to Google's Gemini CLI instead of Whisper. GeorgianOnly
+    // (the default, the enum's first member, so a state.json without the key loads as it), Always or Never; Core.Voice.
+    // VoiceRoute has the table and the fallback to Whisper when the CLI is missing, fails or times out.
+    public Voice.VoiceGemini VoiceGemini { get; init; }
 
     // The version of the build that last saved this file, e.g. "2.1.44". JsonPersistenceStore stamps it on every
     // Save and StateVersionGate.Check refuses to load a file whose stamp is from a newer MAJOR version than the
