@@ -1764,7 +1764,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // pid; ClaudeSessions.KeeperOwedSessions). ONLY ON THE SECOND SWEEP IN A ROW that finds it so (helpersMissed), as the
     // sort-out flag goes (TaskBoard.SortOutGoneTwice): the list is read off the UI thread, so a session that joined
     // during the read is missing from that one read. And not within StartedSettle of its newest session joining. Closed
-    // with `anyway`: there is nothing left to finish, and its starter, the one that cared, has its own task.
+    // with `anyway` and `stoppingClaude`: there is nothing left to finish, its starter (the one that cared) has its own
+    // task, and a stopped row still listed leaves its session entry live, which the plain close would take for Claude
+    // still at work.
     TaskBoard HelpersEnded(TaskBoard after, IReadOnlyCollection<ClaudeAgent> live)
     {
         var running = live.Where(agent => agent.HasProcess).Select(agent => agent.SessionId).ToHashSet();
@@ -1776,7 +1778,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
             .ToImmutableHashSet();
         var gone = missing.Intersect(helpersMissed).ToArray();
         helpersMissed = missing.Except(gone);
-        return gone.Aggregate(after, (board, id) => board.Close(id, now(), anyway: true)
+        return gone.Aggregate(after, (board, id) => board.Close(id, now(), stoppingClaude: true, anyway: true)
             .Tap(_ => trace?.Invoke($"tasks: closed helper {Line(board, id)}, its session is gone"))
             .GetValueOrDefault(board));
     }
