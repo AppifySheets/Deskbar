@@ -200,6 +200,13 @@ public partial class TasksWindow : Window
         // the keys of TasksWindow.Keys.cs see them as F10 and the letter.
         PreviewKeyDown += (_, e) =>
         {
+            // A voice note's keys come first (TasksWindow.Voice.cs, KEYS FIRST, AT THE WINDOW): Ctrl+M in a box with a
+            // microphone, and while it listens that box's Enter and Esc.
+            if (VoiceKey(e))
+            {
+                e.Handled = true;
+                return;
+            }
             pressSource = e.OriginalSource;
             try { e.Handled = Press(Unwrapped(e), Keyboard.Modifiers); }
             finally { pressSource = null; }
@@ -238,6 +245,8 @@ public partial class TasksWindow : Window
         AddLine.SizeChanged += (_, e) => { if (e.WidthChanged) FitAddEnd(); };
         // Ctrl+V and drops of pictures on the add box (TasksWindow.Images.cs, "the add box").
         TakeAddPictures();
+        // The add box's microphone, its line and its waiting recordings (TasksWindow.Voice.cs).
+        WireAddVoice();
         // The search box: every keystroke goes to the controller at once, which narrows and redraws (no debounce, see
         // TasksBoard.Search for why). The box is never written by a redraw, only read, so typing keeps its text, caret
         // and keyboard through every redraw ("the search box" below).
@@ -2107,9 +2116,12 @@ public partial class TasksWindow : Window
             if (row.Description.Length > 0 && !row.Expanded) below.Children.Add(DescriptionPreview(row));
             if (row.Description.Length > 0 && row.Expanded)
             {
-                var parts = TaskImages.Split(row.Description);
+                // Voice notes: the recording lines (TaskAudio) out first, drawn as play chips after the pictures.
+                var heard = TaskAudio.Split(row.Description);
+                var parts = TaskImages.Split(heard.Text);
                 if (parts.Text.Length > 0) below.Children.Add(Capped(DescriptionBlock(row), caps, DescriptionKey(row.Id)));
                 if (TaskImageRow.Of(StateDir, parts.Images, OpenImage) is { } pictures) below.Children.Add(pictures);
+                if (Voice.VoicePlayChip.Row(StateDir, heard.Recordings, PanelVoiceLook) is { } recordings) below.Children.Add(recordings);
             }
         }
         // THE DETAIL: the question while the task waits on Petre, else its status line. Cut to one line on a closed line,
@@ -2268,8 +2280,9 @@ public partial class TasksWindow : Window
     // asks DescriptionLinkAt whether the pointer is over one before it does anything else.
     RichTextBox DescriptionBlock(TaskRowView row)
     {
-        // The text alone: its pictures are the row under it (TaskImageRow), never a path shown as text.
-        var document = MarkdownBlocks.Render(TaskImages.Split(row.Description).Text, LinkOpener(row.Id), taskOf: Actions?.TaskOf,
+        // The text alone: its pictures are the row under it (TaskImageRow), and so are its voice notes' play chips
+        // (TaskAudio), never a path shown as text.
+        var document = MarkdownBlocks.Render(TaskImages.Split(TaskAudio.Strip(row.Description)).Text, LinkOpener(row.Id), taskOf: Actions?.TaskOf,
             // No Run button here (Deskbar task 5b367f87): on the List's line this box takes no clicks, so a button would
             // be drawn that a click falls through to the line (code review). The task's page and window have it.
             openInNewWorkspace: NewWorkspaceOpener(row.Id));
@@ -3090,7 +3103,10 @@ public partial class TasksWindow : Window
         // Images in tasks: the body renders the comment's text alone; its pictures are a row of their own after it
         // (TaskImageRow), outside the clipped box, so folding to six lines cuts text, never a picture. Attached files
         // (Deskbar-reports #11) are taken out of the text the same way and drawn as chips before the pictures.
-        var images = TaskImages.Split(comment.Markdown);
+        // Voice notes: a kept recording's line (TaskAudio) is taken out first and drawn as a play chip after the pictures,
+        // so its path never shows as text either.
+        var heard = TaskAudio.Split(comment.Markdown);
+        var images = TaskImages.Split(heard.Text);
         var attached = TaskFiles.Split(images.Text);
         var split = images with { Text = attached.Text };
         // A one-line Deskbar event carries its time at its end ("Resumed. · 09:08"); a longer one has it on a line below.
@@ -3170,6 +3186,7 @@ public partial class TasksWindow : Window
         // The user's own attachments open in their own program; anyone else's by the stricter file-link rules (TaskFiles.Plan).
         if (TaskFileChip.Row(attached.Files, own: comment.Who == CommentAuthor.You) is { } files) parts.Children.Add(files);
         if (TaskImageRow.Of(StateDir, split.Images, OpenImage) is { } pictures) parts.Children.Add(pictures);
+        if (Voice.VoicePlayChip.Row(StateDir, heard.Recordings, PanelVoiceLook) is { } recordings) parts.Children.Add(recordings);
         if (!full)
             body.LayoutUpdated += (_, _) =>
             {
@@ -3373,7 +3390,8 @@ public partial class TasksWindow : Window
         post.ToolTip = toManager ? "Send to the manager (Enter)" : "Post the comment (Enter)";
         post.VerticalAlignment = VerticalAlignment.Bottom;
         post.Margin = new Thickness(6, 0, 0, 0);
-        Grid.SetColumn(post, 3);
+        // Columns: the paperclip (0), the text (1), the microphone (2), Claude's buttons (3), send (4).
+        Grid.SetColumn(post, 4);
         box.VerticalAlignment = VerticalAlignment.Center;
         placeholder.VerticalAlignment = VerticalAlignment.Center;
         // THE PAPERCLIP AT THE LEFT END (Deskbar-reports #11, mockup variant A, TasksWindow.Files.cs): its own column before
@@ -3381,9 +3399,27 @@ public partial class TasksWindow : Window
         var clip = Paperclip(id);
         Grid.SetColumn(box, 1);
         Grid.SetColumn(placeholder, 1);
-        var inside = new Grid { Children = { clip, box, placeholder, post } };
+        // The box's rounded edge, made here so the microphone can paint it red while it listens.
+        var edge = new Border
+        {
+            CornerRadius = new CornerRadius(15),
+            Background = Frozen(0xFF, 0x15, 0x16, 0x1A),
+            BorderBrush = ThreadEdge,
+            BorderThickness = new Thickness(1),
+            // 3 DIP on the left as on the right: the paperclip stands there now, as send does at the other end.
+            Padding = new Thickness(3, 3, 3, 3),
+        };
+        // VOICE NOTES (TasksWindow.Voice.cs): the microphone in an Auto column of its own after the text and before Claude's
+        // buttons and send, at the bottom like them. The task's note outlives this box (a redraw builds a new one), so a
+        // recording or its words carry on into the next box. Its line sits under the box and its recordings by the pictures.
+        var mic = CommentMic(id, box, edge);
+        Grid.SetColumn(mic, 2);
+        var voice = CommentVoiceFor(id);
+        var inside = new Grid { Children = { clip, box, placeholder, mic, post } };
         inside.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         inside.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        // The microphone's column (voice notes).
+        inside.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         // STOP SITS RIGHT BEFORE SEND (task e58a63c4; the owner: "it should sit next to the send, on the right"), as a chat
         // app puts its stop where its send is. Its own column between the text and send, at the bottom as send is, so the
         // two stay on the box's last line as it grows. The text gives up Stop's width (about 28 DIP) while it shows, so a
@@ -3403,9 +3439,10 @@ public partial class TasksWindow : Window
                 b.Margin = new Thickness(6, 0, 0, 0);
                 pair.Children.Add(b);
             });
-            Grid.SetColumn(pair, 2);
+            Grid.SetColumn(pair, 3);
             inside.Children.Add(pair);
         }
+        edge.Child = inside;
         // The tick's row, always built (task afeee4ef): a task page's mode pill joins the tick there (DockBottom, ModeLineFor).
         // With nothing joining it, it lays out as the tick alone did.
         var foot = new CommentFootRow { Children = { StopTickRow(id, tick && !toManager, stop is not null) } };
@@ -3415,20 +3452,15 @@ public partial class TasksWindow : Window
             Margin = new Thickness(0, 4, 0, 0),
             Children =
             {
-                new Border
-                {
-                    CornerRadius = new CornerRadius(15),
-                    Background = Frozen(0xFF, 0x15, 0x16, 0x1A),
-                    BorderBrush = ThreadEdge,
-                    BorderThickness = new Thickness(1),
-                    // 3 DIP on the left as on the right: the paperclip stands there now, as send does at the other end.
-                    Padding = new Thickness(3, 3, 3, 3),
-                    Child = inside,
-                },
+                edge,
+                // The voice note's line: listening, writing, the download question or a problem (TasksWindow.Voice.cs).
+                voice.Line(PanelVoiceLook),
                 // The files waiting to go with the comment (TasksWindow.Files.cs), then the pictures, each with its x
                 // (TasksWindow.Images.cs).
                 PendingFileRow(id),
                 PendingRow(id),
+                // The recordings waiting to go with it, each a play chip with its x.
+                voice.Chips(PanelVoiceLook),
                 // "Stop Claude's turn and send now" (task 060f6502), on every task Claude works on (StopTickRow), with the page's
                 // permission mode at the row's right end (task afeee4ef).
                 foot,
@@ -3627,12 +3659,13 @@ public partial class TasksWindow : Window
     bool Post(Guid id)
     {
         var text = CommentDraft(id);
-        if (string.IsNullOrWhiteSpace(text) && PendingImages(id).Count == 0 && PendingFiles(id).Count == 0 || Actions is null) return false;
+        // A kept voice note alone (TasksWindow.Voice.cs) is something to post too, as a picture or a file alone is.
+        if (string.IsNullOrWhiteSpace(text) && PendingImages(id).Count == 0 && PendingFiles(id).Count == 0 && PendingRecordings(id).Count == 0 || Actions is null) return false;
         // A dialog waits on the user (TasksWindow.DialogCard): the typed words go to it as the answer instead of into the
         // thread, where the session, blocked on the dialog, would read them only after it is answered (task c047d0a0, a
         // case measured by task c49adbe0: a reply sat ten hours in the chat). Only words, no pictures; when the dialog
         // has ended, the words post as a comment as ever.
-        if (PendingImages(id).Count == 0 && PendingFiles(id).Count == 0 && text.Trim().Length > 0 && AnsweredDialogWith(id, text))
+        if (PendingImages(id).Count == 0 && PendingFiles(id).Count == 0 && PendingRecordings(id).Count == 0 && text.Trim().Length > 0 && AnsweredDialogWith(id, text))
         {
             drafts.Remove(id);
             // A post all the same: the tick goes with it (task 060f6502), or the next comment would stop the turn unasked.
@@ -4255,6 +4288,9 @@ public partial class TasksWindow : Window
         addChosen = null;
         ResetAddFlags();
         ClearAddPictures();
+        // A voice note goes with the box: a recording thrown away, words still coming dropped, waiting recordings gone
+        // (an add has copied them under the task already). TasksWindow.Voice.cs.
+        addVoice?.Reset();
         AddRow.Visibility = Visibility.Collapsed;
     }
 

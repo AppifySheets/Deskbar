@@ -102,13 +102,18 @@ public partial class FloatingBar
     // the writer of the new task's description: the lines typed after the title (`body`, TaskNote.Split), then the
     // pictures saved under the new task's id. A copy, so a paste landing mid-add cannot change what is written. A window's
     // `shot` (the camera button, task 494d34ee) adds its line after the typed lines and its picture after the pasted ones.
+    // A kept voice note (FloatingBar.TaskVoice.cs) goes the same way as a picture: copied under the new task's id in the
+    // same save, its line after the pictures' (VoiceNotes.Attach).
     Func<Guid, Result<string>>? TaskAddDescription(string body, WindowShot.Shot? shot = null)
     {
         var text = shot is null ? body : WindowShot.WithCaption(body, shot.Caption);
         TaskImageFiles.Pending[] pictures = shot is null ? [.. taskAddImages] : [.. taskAddImages, shot.Picture];
-        if (pictures.Length == 0 && text.Length == 0) return null;
-        if (pictures.Length == 0) return _ => Result.Success(text);
-        return id => TaskImageFiles.Save(TaskStateDir, id, pictures, TaskNow()).Map(saved => TaskImages.Join(text, saved));
+        Voice.PendingRecording[] recordings = [.. taskAddVoice?.Pending ?? []];
+        if (pictures.Length == 0 && recordings.Length == 0 && text.Length == 0) return null;
+        if (pictures.Length == 0 && recordings.Length == 0) return _ => Result.Success(text);
+        return id => TaskImageFiles.Save(TaskStateDir, id, pictures, TaskNow())
+            .Map(saved => TaskImages.Join(text, saved))
+            .Bind(described => Voice.VoiceNotes.Attach(TaskStateDir, id, described, recordings, TaskNow()));
     }
 
     // One pending picture: its thumbnail, a click target that opens it large, with a small x over the top right corner. The x

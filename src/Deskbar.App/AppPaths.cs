@@ -63,4 +63,18 @@ static class AppPaths
 
     // The control shim 1.x wrote into its folder. The migration deletes it so it cannot start the old exe.
     public const string OldShimName = "taskspaces.cmd";
+
+    // LOCAL, NOT ROAMING: %LOCALAPPDATA%\Deskbar, for files that are big, belong to this machine and can always be
+    // fetched again. Today that is the speech model of voice notes (models\, SpeechModel, about 190 MB): roaming a file
+    // that size with a profile would be a cost nobody asked for, and %APPDATA% is what roams.
+    //
+    // DESKBAR_APPDATA DELIBERATELY DOES NOT MOVE IT. The override exists so a trial build cannot touch the real
+    // PROFILE (state.json, the autostart value). The model is not profile state: it is the same read-only file for
+    // every build and every root, checked by its SHA-256 before use, so a scratch root that downloaded its own copy would
+    // spend 190 MB and a minute per rehearsal for no protection at all. So every root shares the one real local folder.
+    public static string LocalRoot { get; } =
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Deskbar");
+
+    // Where the speech model lives (SpeechModel.FileName inside it).
+    public static string ModelsDir { get; } = Path.Combine(LocalRoot, "models");
 }

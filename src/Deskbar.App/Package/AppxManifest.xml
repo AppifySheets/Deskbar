@@ -106,7 +106,11 @@
   <!-- Restricted. runFullTrust: a tray utility that drives Windows' virtual desktops through COM,
        registers a global hotkey and an app bar. Do not add unvirtualizedResources back: certification
        refused it (see the Properties comment above). -->
+  <!-- microphone: voice notes record from the default microphone (docs/superpowers/specs/2026-12-12-voice-notes-design.md).
+       A device capability, declared after the rescap one: the schema wants Capability elements first and DeviceCapability
+       elements last. Declared, Windows lists Deskbar under Settings, Privacy, Microphone and asks the user once. -->
   <Capabilities>
     <rescap:Capability Name="runFullTrust" />
+    <DeviceCapability Name="microphone" />
   </Capabilities>
 </Package>

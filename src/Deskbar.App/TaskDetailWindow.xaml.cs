@@ -619,8 +619,10 @@ public partial class TaskDetailWindow : Window
     void DrawDescription(TaskRowView row)
     {
         DescriptionHost.Children.Clear();
-        var parts = TaskImages.Split(row.Description);
-        if (parts.Text.Trim().Length == 0 && parts.Images.Count == 0)
+        // Voice notes: a kept recording's line (TaskAudio) out first, drawn as a play chip after the pictures.
+        var heard = TaskAudio.Split(row.Description);
+        var parts = TaskImages.Split(heard.Text);
+        if (parts.Text.Trim().Length == 0 && parts.Images.Count == 0 && heard.Recordings.Count == 0)
             DescriptionHost.Children.Add(new TextBlock
             {
                 Tag = DescriptionTag,
@@ -630,7 +632,14 @@ public partial class TaskDetailWindow : Window
             });
         if (parts.Text.Trim().Length > 0) DescriptionHost.Children.Add(Rendered(parts.Text, 13, DescriptionTag));
         if (TaskImageRow.Of(StateDir, parts.Images, OpenImage) is { } pictures) DescriptionHost.Children.Add(pictures);
+        if (Voice.VoicePlayChip.Row(StateDir, heard.Recordings, DetailVoiceLook) is { } recordings) DescriptionHost.Children.Add(recordings);
     }
+
+    // The play chips' look in this window (voice notes, Voice\VoicePlayChip.cs). A property, not a static field, so it never
+    // reads the brushes before their own initialisers have run.
+    static Voice.VoiceLook DetailVoiceLook => new(Ink, HeaderInk, VoiceChipEdge, 11.5, 20);
+
+    static readonly Brush VoiceChipEdge = Frozen(0xFF, 0x5A, 0x5D, 0x66);
 
     // The brief the task's session wrote (`task brief`, TaskItem.Brief): its text rendered like the description, read only,
     // under a small heading carrying when it was set, in the page's own date style ("d MMM yyyy HH:mm", as Added).
@@ -723,8 +732,10 @@ public partial class TaskDetailWindow : Window
     // thread's full width under its author and time, as before.
     UIElement CommentOf(TaskCommentView comment)
     {
+        // Voice notes: a kept recording's line (TaskAudio) out first, drawn as a play chip after the pictures.
+        var heard = TaskAudio.Split(comment.Markdown);
         // Attached files (Deskbar-reports #11, TaskFiles) come out of the text like pictures and are drawn as chips.
-        var images = TaskImages.Split(comment.Markdown);
+        var images = TaskImages.Split(heard.Text);
         var attached = TaskFiles.Split(images.Text);
         var split = images with { Text = attached.Text };
         if (editingComment == comment.Id)
@@ -771,6 +782,7 @@ public partial class TaskDetailWindow : Window
         }
         if (TaskFileChip.Row(attached.Files, own: comment.Who == CommentAuthor.You) is { } files) parts.Children.Add(files);
         if (TaskImageRow.Of(StateDir, split.Images, OpenImage) is { } pictures) parts.Children.Add(pictures);
+        if (Voice.VoicePlayChip.Row(StateDir, heard.Recordings, DetailVoiceLook) is { } recordings) parts.Children.Add(recordings);
         // Deskbar's offer to move the task, while unanswered (Deskbar task bfa53bb3, TasksWindow.MoveOffer.cs): the same two
         // answers as on the panel's page.
         if (comment is { MoveOffer: { } toName, Settled: false })

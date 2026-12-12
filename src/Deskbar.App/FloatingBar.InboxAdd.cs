@@ -164,7 +164,9 @@ public partial class FloatingBar
         }
         // The brushes and texts, every time: the bar's own paints set the old look's, and a text size may have changed.
         taskAddBox.Background = on ? InboxFieldFill : TaskFieldFill;
-        taskAddBox.BorderBrush = !on ? TaskPickedEdge : taskAddBox.IsKeyboardFocusWithin ? InboxFieldFocusEdge : InboxFieldEdge;
+        // Red while the microphone listens (FloatingBar.TaskVoice.cs), whichever look is on.
+        taskAddBox.BorderBrush = taskAddVoice?.Listening == true ? Voice.VoiceNotes.Red
+            : !on ? TaskPickedEdge : taskAddBox.IsKeyboardFocusWithin ? InboxFieldFocusEdge : InboxFieldEdge;
         taskAddPlaceholder.Foreground = on ? InboxLook.Ink2 : TaskDimInk;
         if (!on) return;
         PaintInboxChip();

@@ -295,7 +295,9 @@ public sealed class ManagerActions : IDisposable
         var words = text.Trim();
         // Pictures pasted on the page (task d6317e51) are stored as image lines relative to the state folder, which is what
         // the page's bubble draws from; the manager gets them with full paths, which it reads without asking (ManagerSession.ReadRules).
-        var delivered = ManagerSession.PageMessage(TaskImages.Expand(words, stateDir), ManagerSession.OpenTaskLine(Maybe.From(words), openTask));
+        // A voice note's recording line (TaskAudio) stays on the page for its play chip but is taken out of what the manager
+        // reads: Claude cannot hear it, and the note's words are already in the message as text.
+        var delivered = ManagerSession.PageMessage(TaskImages.Expand(TaskAudio.Strip(words), stateDir), ManagerSession.OpenTaskLine(Maybe.From(words), openTask));
         var message = new ManagerMessage(Guid.NewGuid(), scheduler.Now, words);
         // Today's record takes it now. With none (the first message of the day, the page opened before midnight) the
         // record the start makes takes it (Started).

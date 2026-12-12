@@ -101,6 +101,10 @@ public partial class ManageWindow : Window
         ShowMachineBusyNumbers();
         // The question chime (Deskbar-reports #12), the same way: SetQuestionSound writes nothing for a value already stored.
         QuestionSoundBox.IsChecked = manager.State.QuestionSound;
+        // Voice notes' two settings, the same way: SetVoiceLanguage and SetVoiceKeepRecordings write nothing for a value
+        // already stored, so the events these raise while the window fills are harmless.
+        VoiceLanguageBox.SelectedIndex = (int)manager.State.VoiceLanguage;
+        VoiceKeepBox.IsChecked = manager.State.VoiceKeepRecordings;
         // #82. Read from the assembly at runtime, never written as a literal here: the whole reason
         // the question needs answering in the UI is that #71 leaves several versioned exes side by
         // side, and a number typed into the source would report the build it was written in rather
@@ -552,6 +556,17 @@ public partial class ManageWindow : Window
 
     // The question chime (Deskbar-reports #12, AppState.QuestionSound): QuestionChimes reads it at each ring.
     void OnQuestionSoundToggled(object s, RoutedEventArgs e) => manager.SetQuestionSound(QuestionSoundBox.IsChecked == true).TapError(Complain);
+
+    // Voice notes' Language (AppState.VoiceLanguage): the item's Tag is the word `voice-language` takes, so the box and the
+    // pipe read one table (VoiceRoute.FromWord). Nothing chosen (the window still filling) changes nothing.
+    void OnVoiceLanguageChanged(object s, SelectionChangedEventArgs e)
+    {
+        if (VoiceLanguageBox.SelectedItem is ComboBoxItem { Tag: string word } && Core.Voice.VoiceRoute.FromWord(word) is { HasValue: true } language)
+            manager.SetVoiceLanguage(language.Value).TapError(Complain);
+    }
+
+    // Voice notes' "Keep recordings with the task" (AppState.VoiceKeepRecordings).
+    void OnVoiceKeepToggled(object s, RoutedEventArgs e) => manager.SetVoiceKeepRecordings(VoiceKeepBox.IsChecked == true).TapError(Complain);
 
     // Its thresholds and window, applied together with their button like the reserves. A word that is not a whole number,
     // or a value out of range (WorkspaceManager.SetMachineBusy*), is refused, and the boxes go back to what is in force.
