@@ -239,6 +239,23 @@ public sealed class InboxRulesTests
         Assert.Equal(new InboxStep.Wake(claimed.Id), InboxRules.Decide(Thread(T), new TaskBoard([claimed, clicked]), new HashSet<string>()));
     }
 
+    // Review of Task 5 (controller ruling): a click-made task closed without being started does not leave its thread
+    // skipped for good. It is a closed holder like any other: nothing moved since its close, skipped; assigned again after
+    // it, a TakeAgain candidate, which the inbox's look then holds to a new question asked since the close.
+    [Fact]
+    public void A_closed_unclaimed_holder_is_like_any_closed_holder()
+    {
+        var closed = Task(TaskStatus.Closed, IssueSide.Picked) with
+        {
+            Unclaimed = true,
+            StatusLog = [new StatusChange(T, TaskStatus.Backlog, TaskStatus.Closed)],
+        };
+        var board = new TaskBoard([closed]);
+
+        Assert.Equal(new InboxStep.Skip("its task is closed and nothing moved on it since"), InboxRules.Decide(Thread(T), board, new HashSet<string>()));
+        Assert.Equal(new InboxStep.TakeAgain(closed.Id, T), InboxRules.Decide(Thread(T.AddSeconds(1)), board, new HashSet<string>()));
+    }
+
     // Review Focus 3: only a person's assignment hands work to a Claude.
     [Fact]
     public void Assigner_is_the_person_who_assigned_and_never_a_bot()
