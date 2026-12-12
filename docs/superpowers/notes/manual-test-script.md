@@ -2751,7 +2751,7 @@ MV6. Run `deskbar.cmd memory alert "test" --session <investigator id>` with a ma
 
 CW1. Let the reserve end while the cap is full (as many task sessions running as Manage's limit allows): within a poll each stopped task's line reads "Told to carry on after the usage reserve, waits: 10 task sessions are running, the most Deskbar runs at once" (the number is the cap), and the Inbox lists it under "Waiting for a slot", not "Usage limit".
 CW2. A session ends its turn so a slot frees: within a poll the line is back to "Told to carry on after the usage reserve", and the carry-on goes out; the task stays under "Waiting for a slot" until its session works.
-CW3. While a carry-on waits, let the usage pace drop to 0 again (the reserve, or `usage-hold`): its line ends ", waits: usage reserve ..." (or "usage held ..."), and the Inbox puts it back under "Usage limit" with the red ceiling.
+CW3. While a carry-on waits, let the usage pace drop to 0 again (the reserve, or `usage-hold`): its line ends ", waits: usage reserve ..." (or "usage alarm ...", "usage held ..." from builds before task 45dfd9b3), and the Inbox puts it back under "Usage limit" with the red ceiling.
 CW4. While a carry-on waits, let the machine get busy: its line ends ", waits: machine busy", and the Inbox moves it to "Machine busy" with the chip. The same holds for "Told to carry on after the machine calmed down".
 CW5. `deskbar.cmd task overview` lists a carry-on among the tasks held for the machine only while its line names the busy machine.
 
