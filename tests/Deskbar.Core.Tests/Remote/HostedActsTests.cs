@@ -111,4 +111,27 @@ public sealed class HostedActsTests
 
         Assert.IsType<ActSeen.New>(ledger.Begin(first));
     }
+
+    // Part B: the keep-warm facts ride on a row, and a round's reply on its end's answer.
+    [Fact]
+    public void Warmth_on_a_row_and_a_reply_on_an_answer_survive_a_round_trip()
+    {
+        var call = new Deskbar.Core.Tasks.UsageCall("k1", At, "claude-opus", 10, 0, 2_000, 150_000, 5, false);
+        LinkMessage rows = new HostedRows([new HostedRow(TaskId, HostedState.Running, "abcd1234", "session-1", false, null, At)
+            { Warmth = new HostedWarmth(call, 3_600_000, null) }]);
+        LinkMessage done = new HostedActDone(Guid.NewGuid(), HostedActRoad.RoundEnded, null) { Reply = call };
+
+        Assert.Equal(LinkJson.Write(rows), LinkJson.Write(LinkJson.Read(LinkJson.Write(rows)).Value));
+        Assert.Equal(call, ((HostedActDone)LinkJson.Read(LinkJson.Write(done)).Value).Reply);
+        Assert.Equal(TimeSpan.FromHours(1), new HostedWarmth(call, 3_600_000, null).CacheLife);
+    }
+
+    // An older server's row has no warmth, and reads as none.
+    [Fact]
+    public void A_row_without_warmth_reads_as_none()
+    {
+        var json = LinkJson.Write(new HostedRows([new HostedRow(TaskId, HostedState.Running, "abcd1234", "session-1", false, null, At)]));
+
+        Assert.Null(((HostedRows)LinkJson.Read(json).Value).Rows[0].Warmth);
+    }
 }

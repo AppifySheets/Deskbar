@@ -283,6 +283,15 @@ public sealed class HostedStarts : IDisposable
         latest.TryGetValue(server, out var rows) ? rows.Rows.Any(r => r.SessionId == sessionId) : Maybe<bool>.None;
 
     /// <summary>
+    /// The keep-warm facts the server sent for this session on its latest rows (remote sessions step 5, part B), none until
+    /// a row with them comes.
+    /// </summary>
+    public Maybe<HostedWarmth> WarmthOf(Guid server, string sessionId) =>
+        latest.TryGetValue(server, out var rows) && rows.Rows.FirstOrDefault(r => r.SessionId == sessionId)?.Warmth is { } facts
+            ? facts
+            : Maybe<HostedWarmth>.None;
+
+    /// <summary>
     /// Whether the server's latest rows say this session is running and busy (Deskbar task 5602b339): the task page's
     /// Working for a session that this PC's own list never shows (TaskViews.SessionList).
     /// </summary>

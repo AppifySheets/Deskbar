@@ -1,0 +1,137 @@
+using System.IO;
+using System.Reactive.Linq;
+using CSharpFunctionalExtensions;
+using Deskbar.Core.Remote;
+using Deskbar.Core.Tasks;
+
+namespace Deskbar.App;
+
+// WHAT THE SERVER READS FROM A HOSTED SESSION'S TRANSCRIPT FOR THE CLIENT'S KEEP-WARM (remote sessions step 5, part B;
+// Petre's pick B, "this PC decides": the client judges and budgets every round, the server only carries it out).
+//
+// The transcript of a session this PC runs for the paired client exists only here, so the facts keep-warm judges by are
+// read here and sent on the session's row (RemoteHosting.SendRows): its last billed call, its cache's lifetime and whether a
+// round must not go now (KeepWarm.Blocked). After a round, the reply's call is read here too (HostedSessionActs).
+//
+// Thread-safe: only the transcript file is read, at its own path under the claude home (no sweep of the project folders, no
+// cache), so RemoteHosting calls it on the pool. The client's stopped turns are not known here; a turn its Stop button
+// stopped therefore reads as cut off, and the round waits for the session's next real turn, which errs on the safe side.
+public sealed partial class ClaudeSessions
+{
+    /// <summary>The keep-warm facts of a hosted session, or none when its transcript is not at its own path here.</summary>
+    public Maybe<HostedWarmth> WarmthOf(string sessionId, string folder) =>
+        HostedTail(sessionId, folder).Map(tail => new HostedWarmth(
+            ResumeCompaction.LastCall(tail).GetValueOrDefault(),
+            (long)ResumeCompaction.CacheLifeOf(tail).TotalMilliseconds,
+            KeepWarm.Blocked(tail, [], DateTimeOffset.Now).GetValueOrDefault()));
+
+    /// <summary>The first billed call a hosted session made after <paramref name="since"/> (a keep-warm round's reply).</summary>
+    public Maybe<UsageCall> CallAfter(string sessionId, string folder, DateTimeOffset since) =>
+        HostedTail(sessionId, folder).Bind(tail => ResumeCompaction.FirstCallAfter(tail, since));
+
+    Maybe<IReadOnlyList<string>> HostedTail(string sessionId, string folder) =>
+        Maybe.From(ClaudeTranscript.PathOf(claudeHome, folder, sessionId))
+            .Where(File.Exists)
+            .Map(ReadTail);
+
+    // ---- THE CLIENT'S SIDE: KEEP-WARM ROUNDS FOR HOSTED SESSIONS (part B) ----
+    //
+    // A task whose session runs on the paired server is a keep-warm candidate like any other (asking the user, or held), as
+    // long as its server is connected and has sent the facts to judge it by (HostedWarmable). It is judged from those facts
+    // instead of a transcript tail here (JudgeHosted), budgeted with every other round, and the round goes to the server as
+    // a KeepWarm act (HostedRound). The session's hooks reach this PC as for any hosted session, so the desk hears the round's
+    // Stop as usual; then, or when the round times out, FinishRound ends it on the server (EndHostedRound), which answers with
+    // the reply's call, and the round is measured with it here (Measured), as a local round is.
+
+    /// <summary>The facts the server sent for a hosted session (HostedStarts.WarmthOf); none until they come.</summary>
+    public Func<TaskSession, Maybe<HostedWarmth>> HostedWarmthOf { get; set; } = _ => Maybe<HostedWarmth>.None;
+
+    /// <summary>Whether a keep-warm act can go to the session's server now (HostedActSender.CanAsk).</summary>
+    public Func<TaskSession, bool> CanAskHosted { get; set; } = _ => false;
+
+    /// <summary>A keep-warm act for a hosted session, answered by its server (HostedActSender.Ask).</summary>
+    public Func<Guid, TaskSession, string, string, TimeSpan, Task<Result<HostedActDone>>> AskHosted { get; set; } =
+        (_, _, _, _, _) => Task.FromResult(Result.Failure<HostedActDone>("no paired server"));
+
+    // How long a round's start or end may wait for the server's answer: the end reads the reply for up to ReplyLineWithin
+    // there, and a resume takes up to a minute.
+    static readonly TimeSpan HostedAnswerWithin = TimeSpan.FromSeconds(90);
+
+    bool HostedWarmable(TaskSession session) => session.Hosted && CanAskHosted(session) && HostedWarmthOf(session).HasValue;
+
+    // A hosted candidate judged from its server's facts: what blocks it there first, then the same rule as a local one.
+    Result<KeepWarmPlan> JudgeHosted(KeepWarmCandidate candidate, Maybe<long> measured, double spent, bool missed, DateTimeOffset now) =>
+        HostedWarmthOf(candidate.Session) is { HasValue: true } facts
+            ? facts.Value.Blocked is { } why
+                ? Result.Failure<KeepWarmPlan>(why)
+                : KeepWarm.Judge(candidate, facts.Value.Last.AsMaybe(), facts.Value.CacheLife, measured, spent, missed, now)
+            : Result.Failure<KeepWarmPlan>("the other PC has sent nothing to judge it by");
+
+    // The hosted round under way: its issue moment and the session (with its Host), so its end goes to the same server.
+    (DateTimeOffset IssuedAt, TaskSession Session)? hostedRound;
+
+    bool IsHostedRound(KeepWarmDesk.Call call) => hostedRound is { } round && round.IssuedAt == call.IssuedAt;
+
+    // Step 2 for a hosted session: judged again on the board right before the call (as StartRound does), then sent.
+    void HostedRound(KeepWarmPlan plan)
+    {
+        var session = plan.Candidate.Session;
+        var now = scheduler.Now;
+        var again = KeepWarm.Candidates(tasks.Board, heldSince, lastLive, Unbegun, now, HostedWarmable)
+            .TryFirst(c => c.Session.Id == session.Id && c.TaskId == plan.Candidate.TaskId)
+            .ToResult("it is no longer a candidate")
+            .Bind(candidate => JudgeHosted(candidate,
+                keepWarmMeasured.TryGetValue(session.Id, out var measured) ? measured : Maybe<long>.None,
+                KeepWarm.SpentOn(keptRounds, candidate), Missed(session.Id), now));
+        if (again.IsFailure)
+        {
+            keepWarmSkipped = keepWarmSkipped.Add((session.Id, plan.NextAt));
+            trace?.Invoke($"claude sessions: keep-warm of {session.Id} on the other PC not sent: {again.Error}");
+            return;
+        }
+        var call = new KeepWarmDesk.Call(plan.Candidate.TaskId, session.Id, session.Folder, Resumed: false, now);
+        keepWarmStarting = true;
+        keepWarm!.Begin(call);
+        hostedRound = (call.IssuedAt, session);
+        Issued(again.Value, call, "to the other PC");
+        Observable.FromAsync(() => AskHosted(call.TaskId, session, HostedActKind.KeepWarm, SessionBriefing.KeepWarm(call.TaskId), HostedAnswerWithin))
+            .ObserveOn(scheduler)
+            .Catch((Exception e) => Observable.Return(Result.Failure<HostedActDone>(e.Message)))
+            .TakeUntil(stopping)
+            .Subscribe(answer =>
+            {
+                keepWarmStarting = false;
+                if (answer.IsSuccess)
+                {
+                    trace?.Invoke($"claude sessions: keep-warm of {session.Id} went on the other PC by {answer.Value.Road}");
+                    return;
+                }
+                // Nothing ran, so nothing was spent: the round's estimate comes off the budget again, as for a failed resume.
+                keptRounds = keptRounds.RemoveAll(r => r.TaskId == call.TaskId && r.At == call.IssuedAt);
+                keepWarmSkipped = keepWarmSkipped.Add((session.Id, plan.NextAt));
+                hostedRound = null;
+                if (keepWarm!.InFlight.Map(c => c.IssuedAt == call.IssuedAt).GetValueOrDefault(false)) keepWarm.End();
+                trace?.Invoke($"claude sessions: keep-warm of {session.Id} on the other PC failed: {answer.Error}");
+            });
+    }
+
+    // Steps 3 and 4 for a hosted round (from FinishRound, once per round): the server ends it and answers with the reply's
+    // call. Real work seen here (a turn of its own began, Deskbar is waking it) keeps the session running there.
+    void EndHostedRound(KeepWarmDesk.Call call, string replier)
+    {
+        var session = hostedRound!.Value.Session;
+        hostedRound = null;
+        var realWork = tasks.TurnsStarted.TryGetValue(replier, out var turn) && turn > call.IssuedAt || Waking(call.SessionId);
+        Observable.FromAsync(() => AskHosted(call.TaskId, session, HostedActKind.KeepWarmEnd, realWork ? HostedActKind.KeepRunning : "", HostedAnswerWithin))
+            .ObserveOn(scheduler)
+            .Catch((Exception e) => Observable.Return(Result.Failure<HostedActDone>(e.Message)))
+            .TakeUntil(stopping)
+            .Subscribe(answer =>
+            {
+                answer.Match(
+                    done => Measured(call, replier, done.Reply.AsMaybe()),
+                    error => trace?.Invoke($"claude sessions: keep-warm end of {call.SessionId} on the other PC failed: {error}"));
+                if (keepWarm?.InFlight.Map(c => c.IssuedAt == call.IssuedAt).GetValueOrDefault(false) ?? false) keepWarm!.End();
+            });
+    }
+}

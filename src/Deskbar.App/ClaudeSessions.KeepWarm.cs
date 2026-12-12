@@ -157,7 +157,8 @@ public sealed partial class ClaudeSessions
         // With the list, so the session kept warm is the one the reserve stop and the hold act on (task 7b445bda).
         // Nor one whose session waits on a question at its start (Unbegun, Deskbar-reports #32): a round would resume it into
         // the same question.
-        var candidates = KeepWarm.Candidates(tasks.Board, heldSince, lastLive, Unbegun, now);
+        // A hosted session counts too when its server can take a round and sent its facts (part B, ClaudeSessions.Hosted.cs).
+        var candidates = KeepWarm.Candidates(tasks.Board, heldSince, lastLive, Unbegun, now, HostedWarmable);
         JudgeOffThread(candidates)
             .TakeUntil(stopping)
             .Subscribe(
@@ -184,8 +185,12 @@ public sealed partial class ClaudeSessions
                 Measured: keepWarmMeasured.TryGetValue(c.Session.Id, out var measured) ? measured : Maybe<long>.None,
                 Spent: KeepWarm.SpentOn(keptRounds, c), Missed: Missed(c.Session.Id)))
             .ToList();
+        // A hosted candidate is judged here, from its server's facts (no transcript of it is on this PC); the rest off the
+        // UI thread from their tails, as before.
+        var hosted = inputs.Where(input => input.Candidate.Session.Hosted)
+            .ToDictionary(input => input.Candidate.Session.Id, input => JudgeHosted(input.Candidate, input.Measured, input.Spent, input.Missed, now));
         return OffThread(() => Task.FromResult<IReadOnlyList<(KeepWarmCandidate, Result<KeepWarmPlan>)>>(inputs
-            .Select(input => (input.Candidate, KeepWarm.JudgeTail(input.Candidate,
+            .Select(input => (input.Candidate, hosted.TryGetValue(input.Candidate.Session.Id, out var judged) ? judged : KeepWarm.JudgeTail(input.Candidate,
                 TranscriptOf(input.Candidate.Session).Map(ReadTail).GetValueOrDefault(Array.Empty<string>()),
                 stoppedTurns, input.Measured, input.Spent, input.Missed, now)))
             .ToList()));
@@ -237,6 +242,12 @@ public sealed partial class ClaudeSessions
 
     void StartRound(KeepWarmPlan plan)
     {
+        // A session on the paired server: the round goes there (part B, ClaudeSessions.Hosted.cs).
+        if (plan.Candidate.Session.Hosted)
+        {
+            HostedRound(plan);
+            return;
+        }
         keepWarmStarting = true;
         var session = plan.Candidate.Session;
         OffThread(() => cli.Run(AgentsArguments, null, ReadTimeout))
@@ -375,6 +386,12 @@ public sealed partial class ClaudeSessions
         // Once per round: a second Stop while the first one's reads still look for the reply finds them looking already.
         if (keepWarmReading == call.IssuedAt) return;
         keepWarmReading = call.IssuedAt;
+        // A hosted round's reply is read on the server, which ends the round and answers with it (EndHostedRound).
+        if (IsHostedRound(call))
+        {
+            FinishRound(call, sessionId);
+            return;
+        }
         var replier = new TaskSession(sessionId, call.Folder, call.IssuedAt, Maybe<DateTimeOffset>.None);
         // A round through the waiter ends at its Stop, not when its reply is read: the look below lasts up to
         // KeepWarm.ReplyLineWithin, and while the round is in flight the list shows the session idle and the desk claims its
@@ -425,6 +442,12 @@ public sealed partial class ClaudeSessions
         // Once per round: a reply that comes while the timeout's stop runs, or a second Stop, finds it finishing already.
         if (keepWarmFinishing == call.IssuedAt) return;
         keepWarmFinishing = call.IssuedAt;
+        // A hosted round (part B): the server takes back, measures and stops; this PC measures from its answer.
+        if (IsHostedRound(call))
+        {
+            EndHostedRound(call, replier);
+            return;
+        }
         if (!call.Resumed)
         {
             // A round that timed out with its message still unread takes it back (review of the branch), so it never rides

@@ -41,6 +41,9 @@ namespace Deskbar.Hosting;
 // (none when the record never learned it), Folder the server's own folder it runs in, Text the message of a comment.
 public sealed record HostedActRequest(string Kind, string SessionId, Maybe<string> ShortId, string Folder, string Text);
 
+// What carrying an act out came to: the road (HostedActRoad), and for a keep-warm round's end the reply's call (part B).
+public sealed record HostedActOutcome(string Road, UsageCall? Reply = null);
+
 public sealed class RemoteHosting : IDisposable
 {
     // A first clone of a big repo over a slow link honestly takes minutes; fetch and the rest are quicker.
@@ -91,15 +94,18 @@ public sealed class RemoteHosting : IDisposable
     /// once that reaches the cap (IHostSettings.ClaudeMaxSessions). Idle sessions waiting for an answer take no slot.</param>
     public RemoteHosting(IHostSettings settings, HostPaths paths, IRemoteLink link, IClaudeCli claude, IGit git, string stateFolder,
         IObservable<IReadOnlyCollection<ClaudeAgent>> live, Func<Maybe<string>> busyHold, Action<string> trace, Func<bool>? relaysCards = null,
-        Func<HostedActRequest, Task<Result<string>>>? act = null,
+        Func<HostedActRequest, Task<Result<HostedActOutcome>>>? act = null,
         Func<IReadOnlyDictionary<string, long>>? sessionMemory = null,
-        Func<int>? sessionsInTurn = null)
+        Func<int>? sessionsInTurn = null, Func<string, string, Maybe<HostedWarmth>>? warmth = null)
     {
         this.sessionsInTurn = sessionsInTurn ?? (() => 0);
+        // Step 5, part B: what keep-warm on the client judges a hosted session by, read from its transcript here (by its
+        // session id and this PC's folder). None by default: the rows carry no facts, and the client keeps it no warmer.
+        this.warmth = warmth ?? ((_, _) => Maybe<HostedWarmth>.None);
         this.relaysCards = relaysCards ?? (() => false);
         // Step 5, part A: without a way to carry an act out (a rig, a host that has none yet), every act is refused with
         // the reason, so the client says it on the task instead of waiting.
-        this.act = act ?? (_ => Task.FromResult(Result.Failure<string>("this server's Deskbar cannot act on its sessions")));
+        this.act = act ?? (_ => Task.FromResult(Result.Failure<HostedActOutcome>("this server's Deskbar cannot act on its sessions")));
         this.settings = settings;
         this.paths = paths;
         this.link = link;
@@ -445,7 +451,7 @@ public sealed class RemoteHosting : IDisposable
 
     // ---- the client's acts (step 5, part A) ----
 
-    readonly Func<HostedActRequest, Task<Result<string>>> act;
+    readonly Func<HostedActRequest, Task<Result<HostedActOutcome>>> act;
     readonly HostedActLedger acts = new();
 
     // One act from the client: checked against the book (the session must be one this PC hosts FOR THAT TASK, so a client
@@ -465,24 +471,24 @@ public sealed class RemoteHosting : IDisposable
         }
         var known = Known(request.TaskId, request.SessionId);
         var done = known.HasNoValue
-            ? Result.Failure<string>("the server has no record of this session any more")
-            : request.Kind is HostedActKind.Comment or HostedActKind.Stop or HostedActKind.End
+            ? Result.Failure<HostedActOutcome>("the server has no record of this session any more")
+            : request.Kind is HostedActKind.Comment or HostedActKind.Stop or HostedActKind.End or HostedActKind.KeepWarm or HostedActKind.KeepWarmEnd
                 ? await Carry(new HostedActRequest(request.Kind, known.Value.SessionId ?? request.SessionId,
                     known.Value.ShortId.AsMaybe(), known.Value.Folder, request.Text)).ConfigureAwait(false)
-                : Result.Failure<string>($"this server does not know the act {request.Kind}");
-        trace($"remote hosting: {request.Kind} {request.Id:N} for {request.SessionId} of task {request.TaskId}: {(done.IsSuccess ? done.Value : done.Error)}");
+                : Result.Failure<HostedActOutcome>($"this server does not know the act {request.Kind}");
+        trace($"remote hosting: {request.Kind} {request.Id:N} for {request.SessionId} of task {request.TaskId}: {(done.IsSuccess ? done.Value.Road : done.Error)}");
         var reply = done.IsSuccess
-            ? new HostedActDone(request.Id, done.Value, null)
+            ? new HostedActDone(request.Id, done.Value.Road, null) { Reply = done.Value.Reply }
             : new HostedActDone(request.Id, HostedActRoad.None, done.Error);
         acts.Finish(reply);
         await Answer(reply).ConfigureAwait(false);
     }
 
     // The app's work, its faults turned into a refusal: an act must always be answered.
-    async Task<Result<string>> Carry(HostedActRequest request)
+    async Task<Result<HostedActOutcome>> Carry(HostedActRequest request)
     {
         try { return await act(request).ConfigureAwait(false); }
-        catch (Exception e) { return Result.Failure<string>(e.Message); }
+        catch (Exception e) { return Result.Failure<HostedActOutcome>(e.Message); }
     }
 
     async Task Answer(HostedActDone answer)
@@ -771,14 +777,32 @@ public sealed class RemoteHosting : IDisposable
                 Save();
             }
         }
-        _ = SendRows();
+        // On the pool: the rows read each session's transcript tail for its warmth (part B), never on the poll's thread.
+        _ = Task.Run(SendRows);
     }
+
+    readonly Func<string, string, Maybe<HostedWarmth>> warmth;
 
     async Task SendRows()
     {
         if (link.Server.State != LinkState.Connected) return;
         HostedRows rows;
-        lock (gate) rows = book.Rows() with { RelaysCards = relaysCards() };
+        ValueList<HostedSession> sessions;
+        lock (gate)
+        {
+            rows = book.Rows() with { RelaysCards = relaysCards() };
+            sessions = book.Sessions;
+        }
+        // Each row with a session gets its warmth (part B), read on the pool: a transcript tail is a file read, and this
+        // runs after every poll. A read that fails leaves the row without it, so keep-warm leaves that session alone.
+        rows = rows with
+        {
+            Rows = rows.Rows.Select(row => row.SessionId is { Length: > 0 } id
+                    && sessions.FirstOrDefault(s => s.TaskId == row.TaskId) is { } record
+                    && Result.Try(() => warmth(id, record.Folder)).GetValueOrDefault(Maybe<HostedWarmth>.None) is { HasValue: true } facts
+                ? row with { Warmth = facts.Value }
+                : row).ToValueList(),
+        };
         var sent = await link.ToClient(rows).ConfigureAwait(false);
         if (sent.IsFailure) trace($"remote hosting: rows not sent: {sent.Error}");
     }

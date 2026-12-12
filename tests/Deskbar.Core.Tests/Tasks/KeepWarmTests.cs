@@ -550,4 +550,15 @@ public class KeepWarmTests
         Assert.Single(KeepWarm.Candidates(new TaskBoard([plain]), NoneHeld));
         Assert.Empty(KeepWarm.Candidates(new TaskBoard([hosted]), NoneHeld));
     }
+
+    // remote sessions step 5, part B ("this PC decides"): a hosted session is a candidate once its server can take a round
+    // and has sent the facts to judge it by, and not otherwise.
+    [Fact]
+    public void A_hosted_session_is_a_candidate_only_when_its_server_can_warm_it()
+    {
+        var hosted = Asking(Now.AddHours(-1)) with { Sessions = [Session("s1") with { Host = Guid.NewGuid() }] };
+
+        Assert.Equal("s1", Assert.Single(KeepWarm.Candidates(new TaskBoard([hosted]), NoneHeld, hostedWarmable: _ => true)).Session.Id);
+        Assert.Empty(KeepWarm.Candidates(new TaskBoard([hosted]), NoneHeld, hostedWarmable: _ => false));
+    }
 }

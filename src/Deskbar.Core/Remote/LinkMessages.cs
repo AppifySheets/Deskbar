@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using CSharpFunctionalExtensions;
 using Deskbar.Core.Domain;
+using Deskbar.Core.Tasks;
 
 namespace Deskbar.Core.Remote;
 
@@ -113,7 +114,12 @@ public sealed record StartHosted(Guid TaskId, string Title, HostedFolder Folder,
 // One hosted session as the server knows it. State is one of HostedState. ShortId once `claude --bg`
 // printed it, SessionId once `claude agents` listed it. Problem says why a start was refused or failed.
 // Since: when the state last changed.
-public sealed record HostedRow(Guid TaskId, string State, string? ShortId, string? SessionId, bool Busy, string? Problem, DateTimeOffset Since);
+public sealed record HostedRow(Guid TaskId, string State, string? ShortId, string? SessionId, bool Busy, string? Problem, DateTimeOffset Since)
+{
+    // Step 5, part B: the facts keep-warm judges by (HostedWarmth). An older server's rows have none, and keep-warm then
+    // leaves the session alone, as it did before.
+    public HostedWarmth? Warmth { get; init; }
+}
 
 // Server to client after every poll of `claude agents`: every hosted session the server has a record
 // of, ended and refused ones included, so the client can tell "ended" from "not sent".
@@ -125,6 +131,15 @@ public sealed record HostedRows(ValueList<HostedRow> Rows) : LinkMessage
     // which never comes (plan docs/superpowers/plans/2026-12-11-hosted-permission-cards.md, R3). An older server's rows
     // have no such field and read as false.
     public bool RelaysCards { get; init; }
+}
+
+// What keep-warm on the client needs to judge a hosted session (remote sessions step 5, part B; Petre's pick B: "this PC
+// decides"), read by the server from the session's transcript, which exists only there: the last billed call (none when the
+// transcript has none), how long its cache lives, and why a round must not go now (KeepWarm.Blocked's reasons: a turn cut
+// off, an API error, a usage limit's note), none when nothing blocks it. Sent on every HostedRow the server can read it for.
+public sealed record HostedWarmth(UsageCall? Last, long CacheLifeMs, string? Blocked)
+{
+    [JsonIgnore] public TimeSpan CacheLife => TimeSpan.FromMilliseconds(CacheLifeMs);
 }
 
 // ---- the hosted session's calls (remote sessions step 4, plan PR A) ----
@@ -224,7 +239,12 @@ public sealed record HostedAct(Guid Id, Guid TaskId, string SessionId, string Ki
 
 // Server to client: what became of a HostedAct. Road is one of HostedActRoad when it was carried out; Error says why not,
 // and is then the line the client writes on the task.
-public sealed record HostedActDone(Guid Id, string Road, string? Error) : LinkMessage;
+public sealed record HostedActDone(Guid Id, string Road, string? Error) : LinkMessage
+{
+    // A keep-warm round's end (HostedActKind.KeepWarmEnd, part B): the call the round's reply made, read from the session's
+    // transcript on the server, so the client measures the round as it measures its own. None when no reply was found.
+    public UsageCall? Reply { get; init; }
+}
 
 public static class HostedActKind
 {
@@ -234,6 +254,15 @@ public static class HostedActKind
     public const string Stop = "stop";
     // End the session for good: stopped and its process killed, as End does here (ClaudeSessions.End.cs).
     public const string End = "end";
+    // Part B: a keep-warm round the client judged due. Text is the round's message (SessionBriefing.KeepWarm). The server
+    // picks the road with KeepWarm.RoadOf against its own list, waiter and inbox, and remembers when the round went.
+    public const string KeepWarm = "keep-warm";
+    // Part B: the round is over (its Stop hook reached the client, or it timed out). The server takes back an unread round
+    // message, reads the reply's call, and stops a session it resumed for the round unless Text is KeepRunning or real work
+    // reached the session meanwhile (a message in its inbox).
+    public const string KeepWarmEnd = "keep-warm-end";
+    // KeepWarmEnd's Text when the client saw real work reach the session during the round (a turn of its own, a wake).
+    public const string KeepRunning = "keep-running";
 }
 
 public static class HostedActRoad
@@ -247,6 +276,10 @@ public static class HostedActRoad
     // A stop or an end went through.
     public const string Stopped = "stopped";
     public const string Ended = "ended";
+    // Part B: a keep-warm round went through a stop and a resume (no live waiter, or listed without a process).
+    public const string Restarted = "restarted";
+    // Part B: a keep-warm round ended (HostedActDone.Reply carries the reply's call, if found).
+    public const string RoundEnded = "round-ended";
     // Refused: the server did nothing (Error says why).
     public const string None = "none";
 }
