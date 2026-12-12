@@ -250,6 +250,143 @@ public static class GitHubCli
             ? new ClaudeCli(gh.Value).Run(["api", "-X", method, $"repos/{link.Owner}/{link.Repo}/issues/{link.Number}/assignees", "-f", $"assignees[]={login}"], null, Timeout).Bind(_ => Result.Success())
             : Task.FromResult(Result.Failure(NoGh));
 
+    // ---- A task's own GitHub issue (docs/superpowers/specs/2026-12-10-task-issue-design.md). ----
+    // The calls that WRITE. A later task wires them into the writer through delegates, so Core never sees gh.
+
+    static string FirstLine(string text) => text.Split('\n', 2)[0].Trim();
+
+    // gh prints "HTTP 404" / "Not Found" for a missing resource; the failure text carries that output.
+    static bool IsNotFound(string error) => error.Contains("HTTP 404") || error.Contains("Not Found", StringComparison.OrdinalIgnoreCase);
+
+    // Runs gh with a body written to a temp file (ClaudeCli.Run closes stdin, so `-F body=@file` is the way, as in
+    // PostComment) and deletes the file afterwards. `args` receives the file's path to put it into the arguments.
+    static async Task<Result<string>> RunWithBody(string body, Func<string, string[]> args)
+    {
+        if (Find() is not { HasValue: true } gh) return Result.Failure<string>(NoGh);
+        var file = Path.Combine(Path.GetTempPath(), $"deskbar-issue-{Guid.NewGuid():N}.md");
+        try
+        {
+            await File.WriteAllTextAsync(file, body);
+            return await new ClaudeCli(gh.Value).Run(args(file), null, Timeout);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return Result.Failure<string>($"the issue text could not be written for gh: {e.Message}");
+        }
+        finally
+        {
+            // A leftover temp file is harmless, and the result computed above must win over a failed delete.
+            try { File.Delete(file); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="repo"/> (<c>owner/repo</c>) exists and is private (<c>gh api repos/o/r --jq .private</c>):
+    /// the task issue's repository choice must know before it files a briefing there (spec 2026-12-10-task-issue-design.md).
+    /// A 404 is a success, <see cref="RepoKind.Missing"/>; any other failure is a failure.
+    /// </summary>
+    public static async Task<Result<RepoKind>> Visibility(string repo)
+    {
+        if (Find() is not { HasValue: true } gh) return Result.Failure<RepoKind>(NoGh);
+        var answer = await new ClaudeCli(gh.Value).Run(["api", $"repos/{repo}", "--jq", ".private"], null, Timeout);
+        return answer.IsSuccess
+            ? answer.Value.Trim() switch
+            {
+                "true" => RepoKind.Private,
+                "false" => RepoKind.Public,
+                var other => Result.Failure<RepoKind>($"gh answered no visibility for {repo}: {other}")
+            }
+            : IsNotFound(answer.Error) ? RepoKind.Missing : Result.Failure<RepoKind>(answer.Error);
+    }
+
+    /// <summary>
+    /// Creates the private companion repository that holds task briefings for <paramref name="from"/> when that repository
+    /// is public or not ours to write to (spec 2026-12-10-task-issue-design.md), then gives every team and direct
+    /// collaborator of <paramref name="from"/> pull access so the same people can read the briefings. Only a failed
+    /// <c>gh repo create</c> fails the call; the returned list holds the grants that failed, each as
+    /// <c>team or login: first line of the error</c>. A user-owned repository has no teams (the endpoint answers 404),
+    /// which is no teams, not a failure.
+    /// </summary>
+    public static async Task<Result<IReadOnlyList<string>>> CreateCompanion(string companion, string from)
+    {
+        if (Find() is not { HasValue: true } gh) return Result.Failure<IReadOnlyList<string>>(NoGh);
+        var cli = new ClaudeCli(gh.Value);
+        var created = await cli.Run(["repo", "create", companion, "--private", "--description", $"Task briefings for {from}, kept by Deskbar"], null, Timeout);
+        if (created.IsFailure) return Result.Failure<IReadOnlyList<string>>(created.Error);
+
+        var org = from.Split('/')[0];
+        var failed = new List<string>();
+        var lines = (string text) => text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+        // Teams: pull on the companion, one PUT each.
+        var teams = await cli.Run(["api", "--paginate", $"repos/{from}/teams?per_page=100", "--jq", ".[].slug"], null, Timeout);
+        if (teams.IsFailure && !IsNotFound(teams.Error)) failed.Add($"teams: {FirstLine(teams.Error)}");
+        foreach (var slug in teams.IsSuccess ? lines(teams.Value) : [])
+        {
+            var grant = await cli.Run(["api", "-X", "PUT", $"orgs/{org}/teams/{slug}/repos/{companion}", "-f", "permission=pull"], null, Timeout);
+            if (grant.IsFailure) failed.Add($"{slug}: {FirstLine(grant.Error)}");
+        }
+
+        // Direct collaborators (not those who reach it through a team or the organisation): pull on the companion.
+        var people = await cli.Run(["api", "--paginate", $"repos/{from}/collaborators?affiliation=direct&per_page=100", "--jq", ".[].login"], null, Timeout);
+        if (people.IsFailure) failed.Add($"collaborators: {FirstLine(people.Error)}");
+        // The companion's own owner is already admin there; granting them pull is refused, so skip them.
+        var owner = companion.Split('/')[0];
+        foreach (var login in people.IsSuccess ? lines(people.Value).Where(l => !l.Equals(owner, StringComparison.OrdinalIgnoreCase)) : [])
+        {
+            var grant = await cli.Run(["api", "-X", "PUT", $"repos/{companion}/collaborators/{login}", "-f", "permission=pull"], null, Timeout);
+            if (grant.IsFailure) failed.Add($"{login}: {FirstLine(grant.Error)}");
+        }
+        return Result.Success<IReadOnlyList<string>>(failed);
+    }
+
+    /// <summary>
+    /// Files a task's issue (<c>POST repos/o/r/issues</c>, spec 2026-12-10-task-issue-design.md) and returns its link from
+    /// <c>--jq .number</c>. The title is `-f`, the body goes through a temp file as in <see cref="PostComment"/>.
+    /// </summary>
+    public static async Task<Result<IssueLink>> CreateIssue(string repo, string title, string body)
+    {
+        var answer = await RunWithBody(body, file => ["api", "-X", "POST", $"repos/{repo}/issues", "-f", $"title={title}", "-F", $"body=@{file}", "--jq", ".number"]);
+        var parts = repo.Split('/');
+        return answer.Bind(n => int.TryParse(n.Trim(), out var number) && parts.Length == 2
+            ? Result.Success(new IssueLink(parts[0], parts[1], number))
+            : Result.Failure<IssueLink>($"gh answered no issue number: {n.Trim()}"));
+    }
+
+    /// <summary>
+    /// Rewrites a task's issue title and body when the task changed (<c>PATCH repos/o/r/issues/n</c>, spec
+    /// 2026-12-10-task-issue-design.md), the body through a temp file as in <see cref="PostComment"/>.
+    /// </summary>
+    public static async Task<Result> EditIssue(IssueLink link, string title, string body) =>
+        (await RunWithBody(body, file => ["api", "-X", "PATCH", $"repos/{link.Owner}/{link.Repo}/issues/{link.Number}", "-f", $"title={title}", "-F", $"body=@{file}"]))
+        .Bind(_ => Result.Success());
+
+    /// <summary>
+    /// Closes or reopens a task's issue when the task is done or comes back (<c>PATCH repos/o/r/issues/n</c>, spec
+    /// 2026-12-10-task-issue-design.md). Closing carries <c>state_reason</c>: completed for a finished task,
+    /// not_planned for one dropped.
+    /// </summary>
+    public static Task<Result> SetIssueState(IssueLink link, bool closed, bool completed) =>
+        Find() is { HasValue: true } gh
+            ? new ClaudeCli(gh.Value)
+                .Run(["api", "-X", "PATCH", $"repos/{link.Owner}/{link.Repo}/issues/{link.Number}", "-f", $"state={(closed ? "closed" : "open")}",
+                    .. closed ? new[] { "-f", $"state_reason={(completed ? "completed" : "not_planned")}" } : []], null, Timeout)
+                .Bind(_ => Result.Success())
+            : Task.FromResult(Result.Failure(NoGh));
+
+    /// <summary>
+    /// The organisations (lower case logins) where the signed-in user is an active admin
+    /// (<c>gh api --paginate user/memberships/orgs</c>), which is where a companion repository may be created for them
+    /// (spec 2026-12-10-task-issue-design.md).
+    /// </summary>
+    public static Task<Result<IReadOnlySet<string>>> AdminOrgs() =>
+        Find() is { HasValue: true } gh
+            ? new ClaudeCli(gh.Value)
+                .Run(["api", "--paginate", "user/memberships/orgs?per_page=100", "--jq", ".[] | select(.role == \"admin\" and .state == \"active\") | .organization.login"], null, Timeout)
+                .Map(text => (IReadOnlySet<string>)text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Select(l => l.ToLowerInvariant()).ToHashSet())
+            : Task.FromResult(Result.Failure<IReadOnlySet<string>>(NoGh));
+
     /// <summary>
     /// The merged pull requests whose head branch is <paramref name="branch"/> (Deskbar task f3a15645, the worktree sweep):
     /// <c>gh pr list --head &lt;branch&gt; --state merged --json number,headRefOid</c>, run in <paramref name="repoDir"/> so
