@@ -76,10 +76,10 @@ public static class TaskTriage
     public const int MaxFinished = 60;
 
     /// <summary>
-    /// The most characters of the open tasks' lines in one prompt: the open ones come first, and the finished ones get
-    /// what is left of <see cref="PromptBudget"/>, at least the rest of it.
+    /// The most characters of the finished tasks' lines in one prompt. The open tasks get the rest of
+    /// <see cref="PromptBudget"/>, all of it when nothing was finished lately, so the finished list never crowds them out.
     /// </summary>
-    public const int OpenBudget = 15_000;
+    public const int FinishedBudget = 5_000;
 
     /// <summary>
     /// The most characters of task lines in one prompt. The prompt travels as one command-line argument, and Windows caps
@@ -149,13 +149,13 @@ public static class TaskTriage
 
     /// <summary>
     /// The prompt: the new task, the open tasks one per line (each with its 8-character id), then the tasks finished
-    /// lately the same way, the four answers and the JSON shape to answer in. The open lines stop at
-    /// <see cref="OpenBudget"/> characters and all lines together at <see cref="PromptBudget"/>.
+    /// lately the same way, the four answers and the JSON shape to answer in. The finished lines stop at
+    /// <see cref="FinishedBudget"/> characters and all lines together at <see cref="PromptBudget"/>.
     /// </summary>
     public static string Prompt(TaskItem fresh, IReadOnlyList<TaskItem> candidates, IReadOnlyList<TaskItem>? finished = null)
     {
-        var open = Lines(candidates, OpenBudget);
-        var done = Lines(finished ?? [], PromptBudget - open.Length);
+        var done = Lines(finished ?? [], FinishedBudget);
+        var open = Lines(candidates, PromptBudget - done.Length);
         var description = Description(fresh) is { Length: > 0 } text ? $"\nDescription: {text}" : "";
         var finishedPart = done.Length > 0
             ? "Tasks finished in the last 30 days (only \"related\" may name one of these; the same line shape):\n" + done + "\n\n"
