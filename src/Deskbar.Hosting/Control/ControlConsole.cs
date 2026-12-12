@@ -34,7 +34,8 @@ public static class ControlConsole
         Func<string, IReadOnlyList<string>, Task<ControlReply>> send,
         TextWriter stdout,
         TextWriter stderr,
-        // The machine's processes, for a comment waiter's hold (WaiterHold.Run); ProcessTree in Deskbar.Windows on Windows.
+        // The machine's processes, for a comment waiter's hold (WaiterHold.Run); ProcessTree in Deskbar.Windows on Windows. The
+        // caller's `send` usually closes over the same tree for claude-wait's --claude (Deskbar.Cli's Program.cs).
         IProcessTree tree,
         string? callerFolder = null,
         TextReader? stdin = null)
