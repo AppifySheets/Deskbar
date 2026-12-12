@@ -94,6 +94,8 @@ public sealed class RemoteControlSessionPromptTests : IDisposable
     [InlineData("Stop")]
     [InlineData("SessionEnd")]
     [InlineData("UserPromptSubmit")]
+    // An interrupted turn runs no Stop; its Interrupt hook settles the dialog the same way (task 5dd21d5c).
+    [InlineData("Interrupt")]
     public void The_session_going_on_settles_it_at_once(string name)
     {
         Notified("Session paused");

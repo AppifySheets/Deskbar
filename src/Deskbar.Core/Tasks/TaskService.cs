@@ -1566,8 +1566,10 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// (<see cref="TurnEnded"/>). False for a session neither map knows (after a restart), so such a prompt is read as
     /// starting a turn, as before. A Stop that ended no turn (Deskbar's own block, or a background subagent still running,
     /// RemoteControl.TurnOver) leaves it true, so a hand-back that arrives after such a Stop still counts as that turn's.
-    /// It also stays true, wrongly, for a turn that never got a Stop at all (an Esc interrupt, a usage-limit cut-off, a
-    /// killed process), until the session's next Stop: only Claude Code's own notices are read through it (NudgedTurn).
+    /// An interrupted turn (Esc, a stop request, a refused permission) ends by its Interrupt hook (Claude Code 2.1.335 and
+    /// later; RemoteControl.TurnInterrupted, task 5dd21d5c). It still stays true, wrongly, for a turn that got neither
+    /// (a usage-limit cut-off, a killed process, an older Claude Code's interrupt), until the session's next Stop: only
+    /// Claude Code's own notices are read through it (NudgedTurn).
     /// </summary>
     public bool TurnRunning(string sessionId) =>
         turnsStarted.TryGetValue(sessionId, out var started)
@@ -1641,8 +1643,11 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // turnsStarted; after a restart neither map knows the session and the list decides alone, as before.
     ImmutableDictionary<string, DateTimeOffset> turnsEnded = ImmutableDictionary<string, DateTimeOffset>.Empty;
 
-    /// <summary>A session's turn ended: its Stop hook ran and Deskbar's reply let the stop through (RemoteControl.Answer).</summary>
-    public void TurnEnded(string sessionId)
+    /// <summary>A session's turn ended: its Stop hook ran and Deskbar's reply let the stop through (RemoteControl.Answer),
+    /// or its Interrupt hook ran (RemoteControl.TurnInterrupted, <paramref name="replied"/> false).</summary>
+    /// <param name="replied">Whether the turn ended on a reply. False for an interrupted turn (task 5dd21d5c): Esc or a
+    /// rewind before Claude said anything is no answer to a waiting task's question, so AnsweredInReply is not stored.</param>
+    public void TurnEnded(string sessionId, bool replied = true)
     {
         var at = now();
         ImmutableInterlocked.Update(ref turnsEnded, map => map.SetItem(sessionId, at));
@@ -1650,7 +1655,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         // task so a Deskbar restart does not forget it (TaskBoard.AnsweredInReply, RepliedTasks.LastWordIsYours). Saves only
         // when such a task exists: a turn of a session whose task does not wait changes nothing. A session that keeps
         // working while its question is open (watching its pull request, say) saves once per turn it ends.
-        if (turnsStarted.TryGetValue(sessionId, out var started))
+        if (replied && turnsStarted.TryGetValue(sessionId, out var started))
             CommitIfChanged(Board.AnsweredInReply(sessionId, started, at));
         turns.OnNext(sessionId);
     }

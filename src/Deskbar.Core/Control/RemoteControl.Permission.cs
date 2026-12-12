@@ -224,6 +224,10 @@ public sealed partial class RemoteControl
         var wentOn = hook.Event switch
         {
             "Stop" or "SessionEnd" => true,
+            // An interrupt ended the turn as a Stop does (task 5dd21d5c, TurnInterrupted), so no dialog of it still waits.
+            // Not a subagent's own (agent_id set): stopping one subagent leaves another's dialog waiting, and the settle
+            // takes every question of the session id, whichever agent asked it.
+            "Interrupt" => !hook.FromSubagent,
             "SessionStart" => !hook.Headless && hook.Source.Map(source => source == "resume").GetValueOrDefault(false),
             "UserPromptSubmit" => TheUserTyped(hook),
             _ => false,

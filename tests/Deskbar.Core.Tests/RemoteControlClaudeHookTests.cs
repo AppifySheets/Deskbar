@@ -757,6 +757,32 @@ public class RemoteControlClaudeHookTests
         Assert.False(tasks.TurnsEnded.ContainsKey("s1"));
     }
 
+    // Task 5dd21d5c: a turn stopped by Esc, a stop request or a refused permission runs no Stop hook. Claude Code 2.1.335's
+    // Interrupt event ends it instead, so the session no longer reads as mid-turn until its next Stop.
+    [Fact]
+    public void An_interrupt_ends_the_turn_a_prompt_began()
+    {
+        var manager = WithTask();
+        Hooked(manager, "UserPromptSubmit", extra: PromptField("carry on"));
+        Assert.True(tasks.TurnRunning("s1"));
+
+        Assert.Equal("", Hooked(manager, "Interrupt", source: "user", extra: ",\"reason\":\"stop\",\"via\":\"terminal\""));
+
+        Assert.False(tasks.TurnRunning("s1"));
+    }
+
+    // A subagent's own hook (agent_id set) is not the session's turn, the rule TurnBegan keeps for its prompts.
+    [Fact]
+    public void A_subagents_interrupt_leaves_the_sessions_turn_running()
+    {
+        var manager = WithTask();
+        Hooked(manager, "UserPromptSubmit", extra: PromptField("carry on"));
+
+        Hooked(manager, "Interrupt", source: "user", extra: ",\"reason\":\"stop\",\"agent_id\":\"a1\"");
+
+        Assert.True(tasks.TurnRunning("s1"));
+    }
+
     // --- the Stop hook catches a question asked only in the chat (Deskbar task 3255bcf5, ClosingQuestion) ---
 
     const string Asks = ",\"last_assistant_message\":\"The plan is being written.\\n\\nShould I add the clipboard item? It is easy to slip in.\"";
