@@ -319,6 +319,14 @@ public sealed class HostedStarts : IDisposable
     // it, so one server's records never end another's sessions.
     void Rows(Guid server, HostedRows rows)
     {
+        // The last call's moment rebuilt in this PC's time from its age (HostedWarmth.LastAgoMs): keep-warm judges it against
+        // this PC's clock, and a server a few minutes off would otherwise make every round late or early.
+        rows = rows with
+        {
+            Rows = rows.Rows.Select(row => row.Warmth is { Last: { } last, LastAgoMs: { } ago } facts
+                ? row with { Warmth = facts with { Last = last with { At = ui.Now - TimeSpan.FromMilliseconds(ago) } } }
+                : row).ToValueList(),
+        };
         latest = latest.SetItem(server, rows);
         var machine = MachineOf(server, "the other PC");
         foreach (var row in rows.Rows)

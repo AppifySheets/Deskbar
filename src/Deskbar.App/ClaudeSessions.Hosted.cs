@@ -20,10 +20,17 @@ public sealed partial class ClaudeSessions
 {
     /// <summary>The keep-warm facts of a hosted session, or none when its transcript is not at its own path here.</summary>
     public Maybe<HostedWarmth> WarmthOf(string sessionId, string folder) =>
-        HostedTail(sessionId, folder).Map(tail => new HostedWarmth(
-            ResumeCompaction.LastCall(tail).GetValueOrDefault(),
-            (long)ResumeCompaction.CacheLifeOf(tail).TotalMilliseconds,
-            KeepWarm.Blocked(tail, [], DateTimeOffset.Now).GetValueOrDefault()));
+        HostedTail(sessionId, folder).Map(tail =>
+        {
+            var last = ResumeCompaction.LastCall(tail);
+            var now = DateTimeOffset.Now;
+            return new HostedWarmth(last.GetValueOrDefault(), (long)ResumeCompaction.CacheLifeOf(tail).TotalMilliseconds,
+                KeepWarm.Blocked(tail, [], now).GetValueOrDefault())
+            {
+                // The call's age, not only its moment: the client's clock may not agree with this one (LastAgoMs).
+                LastAgoMs = last.HasValue ? (long)Math.Max(0, (now - last.Value.At).TotalMilliseconds) : null,
+            };
+        });
 
     /// <summary>The first billed call a hosted session made after <paramref name="since"/> (a keep-warm round's reply).</summary>
     public Maybe<UsageCall> CallAfter(string sessionId, string folder, DateTimeOffset since) =>
@@ -106,12 +113,19 @@ public sealed partial class ClaudeSessions
                     trace?.Invoke($"claude sessions: keep-warm of {session.Id} went on the other PC by {answer.Value.Road}");
                     return;
                 }
+                trace?.Invoke($"claude sessions: keep-warm of {session.Id} on the other PC failed: {answer.Error}");
+                keepWarmSkipped = keepWarmSkipped.Add((session.Id, plan.NextAt));
+                // Already ended and measured (its Stop came before this answer, review of the branch): the round ran and
+                // was counted, and its end already went to the server.
+                if (keepWarmFinishing == call.IssuedAt) return;
                 // Nothing ran, so nothing was spent: the round's estimate comes off the budget again, as for a failed resume.
                 keptRounds = keptRounds.RemoveAll(r => r.TaskId == call.TaskId && r.At == call.IssuedAt);
-                keepWarmSkipped = keepWarmSkipped.Add((session.Id, plan.NextAt));
                 hostedRound = null;
                 if (keepWarm!.InFlight.Map(c => c.IssuedAt == call.IssuedAt).GetValueOrDefault(false)) keepWarm.End();
-                trace?.Invoke($"claude sessions: keep-warm of {session.Id} on the other PC failed: {answer.Error}");
+                // The answer may only have been lost (a timeout during a restart there, the link dropping): the server may
+                // still hold the round, so it is told to end it. A server with no round refuses, which is fine; one that
+                // never hears this ends the round itself after a while (HostedSessionActs.RoundMargin).
+                _ = AskHosted(call.TaskId, session, HostedActKind.KeepWarmEnd, "", HostedAnswerWithin);
             });
     }
 

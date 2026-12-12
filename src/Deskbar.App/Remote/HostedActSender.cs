@@ -155,7 +155,9 @@ public sealed class HostedActSender : IDisposable
         asked = asked.SetItem(act.Id, answer);
         _ = link.ToServer(session.Host.Value, act).ContinueWith(sent =>
         {
-            if (sent.Result.IsFailure) answer.TrySetResult(Result.Failure<HostedActDone>($"not sent: {sent.Result.Error}"));
+            // A send that threw counts as one that failed, so the caller does not wait out the whole limit for nothing.
+            if (sent.IsFaulted) answer.TrySetResult(Result.Failure<HostedActDone>($"not sent: {sent.Exception?.GetBaseException().Message}"));
+            else if (sent.Result.IsFailure) answer.TrySetResult(Result.Failure<HostedActDone>($"not sent: {sent.Result.Error}"));
         }, TaskScheduler.Default);
         // Unanswered in time: failed, and forgotten. A late answer then finds nothing waiting and is dropped.
         Observable.Timer(within, ui).Subscribe(_ =>

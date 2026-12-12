@@ -139,6 +139,11 @@ public sealed record HostedRows(ValueList<HostedRow> Rows) : LinkMessage
 // off, an API error, a usage limit's note), none when nothing blocks it. Sent on every HostedRow the server can read it for.
 public sealed record HostedWarmth(UsageCall? Last, long CacheLifeMs, string? Blocked)
 {
+    // How long before the rows were sent the last call was, by the server's clock (review of the branch): Last.At is the
+    // server's moment, and the two PCs' clocks need not agree, so the client rebuilds Last.At from this on arrival
+    // (HostedStarts.Rows). None from a server that sends none: Last.At is then used as it came.
+    public long? LastAgoMs { get; init; }
+
     [JsonIgnore] public TimeSpan CacheLife => TimeSpan.FromMilliseconds(CacheLifeMs);
 }
 
