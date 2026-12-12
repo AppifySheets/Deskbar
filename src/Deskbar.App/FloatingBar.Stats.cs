@@ -149,7 +149,8 @@ public partial class FloatingBar
     // change on nearly every sample, and while they were in the key the line was written every second: report #65
     // in Deskbar-reports found the trace log at 873 MB. So the key is the widths, the columns and where the names
     // sit, and the values are appended only to a line the key let through, as a snapshot of that moment.
-    // NowPlayingLine's width stays in the key: it moves with the track title, which is a real and rare change.
+    // NowPlayingLine and PinLine stay in the key: the first stretches to the footer's width (not its title's) and
+    // the second changes only when the pins are rebuilt, so neither moves with a sample.
     string? lastStatsGeometry;
 
     void TraceStatsGeometry()
