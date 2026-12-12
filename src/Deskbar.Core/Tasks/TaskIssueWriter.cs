@@ -492,6 +492,10 @@ public sealed class TaskIssueWriter : IDisposable
         (o.Kind == RepoKind.Public ? Companion(o) : Observable.Return(true))
             .SelectMany(ready => !ready
                 ? Observable.Return(Unit.Default)
+                // A look is started only when the budget has room for ALL its reads AND the create after it: a clean look is
+                // not remembered, so one that took the last free unit and left the create held would repeat every tick and
+                // starve the create (review of task 7).
+                : !HasRoom(LookReads(o) + (LookReads(o) > 0 ? 1 : 0)) ? Observable.Return(LookHeld(o))
                 : Earlier(o).SelectMany(found => found.IsFailure
                     ? Observable.Return(found.Error == BudgetHeld ? LookHeld(o) : LookFailed(o, found.Error))
                     : found.Value.TryGetValue(out var issue)
@@ -705,11 +709,27 @@ public sealed class TaskIssueWriter : IDisposable
                 });
         });
 
+    // How many reads the look for an earlier issue makes at most: one per Filed thread, one for the "creating" mark's list.
+    static int LookReads(Opening o) => o.Filed.Count + (o.Mark.HasValue ? 1 : 0);
+
+    // Whether the last hour's budget has room for this many more calls.
+    bool HasRoom(int count)
+    {
+        Forget();
+        return writes.Count + count <= HourlyWrites;
+    }
+
+    void Forget()
+    {
+        var at = scheduler.Now;
+        while (writes.Count > 0 && writes.Peek() <= at - Window + Drift) writes.Dequeue();
+    }
+
     // Takes one write from the last hour's budget, or says there is none left.
     bool Spend()
     {
         var at = scheduler.Now;
-        while (writes.Count > 0 && writes.Peek() <= at - Window + Drift) writes.Dequeue();
+        Forget();
         if (writes.Count >= HourlyWrites) return false;
         writes.Enqueue(at);
         return true;

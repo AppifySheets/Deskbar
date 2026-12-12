@@ -917,4 +917,54 @@ public sealed class TaskIssueWriterTests
         Assert.Equal(58, rig.GitHub.Of("edit").Count);
         Assert.Single(rig.GitHub.Of("create"));
     }
+
+    // Review of task 7: a look is started only when the budget has room for its reads AND the create after it. With one
+    // unit free the look would take it and the create be held, again every tick (a clean look is not remembered): so
+    // nothing is read, and the create lands once the hour frees room.
+    [Fact]
+    public void A_look_the_budget_cannot_finish_is_not_started_and_the_create_still_lands()
+    {
+        var (made, ids) = Board(Enumerable.Repeat(Shop, 59).ToArray());
+        var board = ids.Select((id, i) => (id, i)).Aggregate(made, (b, x) =>
+            b.AddIssue(x.id, new IssueLink("octo-me", "shop", 100 + x.i), IssueSide.Briefing, Made).Value
+                .BriefingWritten(x.id, new BriefingSync("old", $"Task {x.i + 1}", false, Made.AddHours(-1))).Value);
+        var hub = new Hub();
+        using var rig = new Rig(board, hub: hub);
+        rig.First();
+        Assert.Equal(59, rig.GitHub.Of("edit").Count);
+
+        var late = rig.Tasks.Create("Late task", Maybe<Guid>.None, new TaskSession("sx", Shop, Made, Maybe<DateTimeOffset>.None)).Value;
+        var filed = new IssueLink("octo-me", "shop", 7);
+        hub.Issues.Add(new FoundIssue(filed, "Someone else's", "No marker\n", false));
+        Assert.True(rig.Tasks.AddIssue(late.Id, filed, IssueSide.Filed, Made).IsSuccess);
+
+        rig.Next(5);
+        Assert.Empty(rig.GitHub.Of("read"));
+        Assert.Empty(rig.GitHub.Of("create"));
+
+        rig.Next(62);
+        Assert.Single(rig.GitHub.Of("create"));
+    }
+
+    // Review of task 7: a refused create marks the repository, which also stops edits of an existing issue there.
+    [Fact]
+    public void A_refused_create_stops_edits_of_an_existing_issue_in_the_same_repository()
+    {
+        var hub = new Hub { CreateError = "Issues are disabled for this repo (HTTP 410)" };
+        var (made, ids) = Board(Shop, Shop);
+        // The first task holds an issue whose body is due an edit; the second wants one created.
+        var board = made.AddIssue(ids[0], new IssueLink("octo-me", "shop", 100), IssueSide.Briefing, Made).Value
+            .BriefingWritten(ids[0], new BriefingSync("old", "Task 1", false, Made.AddHours(-1))).Value;
+        using var rig = new Rig(board, hub: hub);
+
+        rig.First();
+        var before = rig.GitHub.Of("edit").Count;
+        Assert.Single(rig.GitHub.Of("create"));
+
+        // Change the first task so that its body would be due again: the refusal holds it back.
+        Assert.True(rig.Tasks.Describe(ids[0], "New words.").IsSuccess);
+        rig.Next(15);
+
+        Assert.Equal(before, rig.GitHub.Of("edit").Count);
+    }
 }

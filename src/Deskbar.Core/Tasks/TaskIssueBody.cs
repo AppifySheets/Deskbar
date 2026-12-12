@@ -61,7 +61,7 @@ public static class TaskIssueBody
         @"file://[^\s)>\]]*"
         + @"|(?<![A-Za-z0-9])[A-Za-z]:[\\/](?:Users|home|Program Files(?: \(x86\))?)(?:[\\/][\w.()-]+(?: [\w.()-]+)*(?=[\\/]))*[\\/]?[^\s)>\]]*"
         + @"|(?<![A-Za-z0-9])[A-Za-z]:[\\/][^\s)>\]]*"
-        + @"|(?<![\w:/.])(?<!\]\()/[A-Za-z]/[^\s)>\]]+"
+        + @"|(?<![\w:/.])(?:(?<!\]\()|(?=/[A-Za-z]/(?:Users|home)/))/[A-Za-z]/[^\s)>\]]+"
         + @"|\\\\[^\s\\]+\\[^\s)>\]]*",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
