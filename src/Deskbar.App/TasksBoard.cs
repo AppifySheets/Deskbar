@@ -132,6 +132,8 @@ public sealed partial class TasksBoard : IDisposable
     readonly Func<TaskItem, string, Result>? openSession;
     readonly Func<TaskItem, int> workingOf;
     readonly Func<TaskItem, bool> takingMessage;
+    // Whether the task works by its sessions' subagents alone (Deskbar task a4094a85, ClaudeTaskActions.WorksThroughAgents).
+    readonly Func<TaskItem, bool> throughAgents;
     // What Deskbar is doing to a session of the task that cannot run yet (Deskbar task 05ff383d, ClaudeWakeStep).
     readonly Func<TaskItem, Maybe<ClaudeWakeStep>> wakeStepOf;
     // Whether a start of the task is in flight (task ef2b68c9; the App's ClaudeTaskActions.Starting): TaskRowView.Starting.
@@ -474,8 +476,9 @@ public sealed partial class TasksBoard : IDisposable
         Func<TaskItem, IReadOnlyList<MoveTarget>>? restartTargets = null, Func<TaskItem, string, Result<string>>? restartOn = null,
         Func<Guid, string, Maybe<Result>>? deskbarAnswer = null,
         Func<IReadOnlyList<Core.Remote.ServerLink>>? pairedServers = null,
-        Func<Maybe<Guid>, bool>? claudeStartsOn = null)
+        Func<Maybe<Guid>, bool>? claudeStartsOn = null, Func<TaskItem, bool>? throughAgents = null)
     {
+        this.throughAgents = throughAgents ?? (_ => false);
         this.deskbarAnswer = deskbarAnswer ?? ((_, _) => Maybe<Result>.None);
         // "Start on" (server-first placement PR 4, TasksBoard.StartOn.cs): the paired servers its list is made from.
         this.pairedServers = pairedServers;
@@ -3023,6 +3026,8 @@ public sealed partial class TasksBoard : IDisposable
             ? Environment.MachineName : null,
         // Deskbar is taking a message to one of its sessions (task 573d3323): the page's mark shows Claude working.
         TakingMessage = takingMessage(task),
+        // Its sessions work by their subagents alone (Deskbar task a4094a85): the page says "Claude's agents are working".
+        ThroughAgents = throughAgents(task),
         // What Deskbar is doing to a session that cannot run yet (Deskbar task 05ff383d): the page's working line says it.
         // Only an open task's page shows it, and it reads dictionaries in memory, so every line can ask.
         WakeStep = task.Status != TaskStatus.Closed ? wakeStepOf(task).GetValueOrDefault() : null,
@@ -3717,6 +3722,12 @@ internal sealed record TaskRowView(Guid Id, string Title, string Detail, TaskSta
     /// `takingMessage`): from the comment until the session list can show it working. The page's mark reads it as working.
     /// </summary>
     public bool TakingMessage { get; init; }
+
+    /// <summary>
+    /// Whether the task works by its sessions' subagents alone, their own turns over (Deskbar task a4094a85, the board's
+    /// `throughAgents`): the page's header says "Claude's agents are working" in place of "Claude is working".
+    /// </summary>
+    public bool ThroughAgents { get; init; }
 
     /// <summary>
     /// What Deskbar is doing to one of the task's sessions while it cannot run yet (Deskbar task 05ff383d, the board's

@@ -649,4 +649,65 @@ public class ClaudeChatProgressTests
             Directory.Delete(folder, recursive: true);
         }
     }
+
+    // Deskbar task a4094a85: the session poll's reader lists the running jobs without reading the subagents' own files.
+    [Fact]
+    public void A_reader_not_following_subagents_still_lists_background_jobs()
+    {
+        var folder = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"chat-agents-{Guid.NewGuid():N}");
+        var path = System.IO.Path.Combine(folder, "session1.jsonl");
+        var own = System.IO.Path.Combine(folder, "session1", "subagents", "agent-agent1.jsonl");
+        try
+        {
+            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(own)!);
+            File.WriteAllText(path, string.Join("\n", [Human("Go"), .. AgentLaunch("t1", "agent1"), Said("Waiting", "end_turn")]) + "\n", NoMark);
+            File.WriteAllText(own, string.Join("\n",
+                Sidechain(Human("Build and test")),
+                Sidechain(Tool("s1", "Bash", Input(new { command = "dotnet build" })))) + "\n", NoMark);
+
+            var job = Assert.Single(new ClaudeChatReader(maxItems: 1, followSubagents: false).Read(path).Progress.Background);
+
+            Assert.Equal(("agent1", BackgroundKind.Agent, 0), (job.Id, job.Kind, job.Steps));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    // Deskbar task a4094a85: a reader that began after a subagent's launch (the tail) never saw it, so a SendMessage that
+    // starts it again is known by its own result's resumedAgentId (measured 2026-12-12), and the subagent runs until it
+    // reports. A message whose result resumed nothing starts nothing.
+    [Fact]
+    public void A_subagent_started_again_whose_launch_was_not_read_runs_until_its_report()
+    {
+        string[] resumed =
+        [
+            Human("Go"),
+            Tool("t2", "SendMessage", Input(new { to = "agent1", message = "build it" }), at: "2026-01-02T03:20:00Z"),
+            Result("t2", """{"success":true,"message":"Agent resumed","resumedAgentId":"agent1","revivedAgentId":"agent1"}""", "Resumed."),
+            Said("Waiting for it", "end_turn"),
+        ];
+
+        var job = Assert.Single(ProgressOf(resumed).Background);
+        Assert.Equal(("agent1", BackgroundKind.Agent), (job.Id, job.Kind));
+        Assert.Empty(ProgressOf([.. resumed, Notification("agent1", "completed", at: "2026-01-02T03:40:00Z")]).Background);
+        Assert.Empty(ProgressOf([Human("Go"), Tool("t3", "SendMessage", Input(new { to = "peer", message = "hi" })), Result("t3", """{"success":true}""")]).Background);
+    }
+
+    // A known subagent started again is Messaged's: its SendMessage result adds no second job.
+    [Fact]
+    public void A_known_subagent_started_again_is_one_job()
+    {
+        string[] lines =
+        [
+            Human("Go"), .. AgentLaunch("t1", "agent1"), Notification("agent1", "completed"),
+            Tool("t2", "SendMessage", Input(new { to = "agent1", message = "again" }), at: "2026-01-02T03:20:00Z"),
+            Result("t2", """{"success":true,"resumedAgentId":"agent1"}""", "Resumed."),
+        ];
+
+        var job = Assert.Single(ProgressOf(lines).Background);
+        Assert.Equal("agent1", job.Id);
+        Assert.Equal("in the background", StepOf(lines, "t1").Result);
+    }
 }

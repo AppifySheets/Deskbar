@@ -337,6 +337,8 @@ public partial class TasksWindow
             // Which of his comments wait under the working line as the chat stands now (Deskbar task a34f181d,
             // TasksWindow.Transcript.cs UnreadKey): a turn that began or ended moves an unmarked one, and the page draws again.
             + "|unread" + string.Join(';', AllRows(view).Where(r => r.Id == id).Select(UnreadKey))
+            // Working by its subagents alone or by a turn (Deskbar task a4094a85): the header's words differ, the mark not.
+            + (AllRows(view).Any(r => r.Id == id && r.ThroughAgents) ? "|agents" : "")
             + TerminalSignature;
 
     // The page over the list while one is open, or the list; a page whose task no longer has its thread open (closed,
@@ -540,7 +542,8 @@ public partial class TasksWindow
         InboxMark.Finished => row.CloseHeldBy > 0 ? TaskViews.FinishedWaitsForSubtasks(row.CloseHeldBy) : "Finished. Check it and close",
         InboxMark.FinishedNotRunning => "Finished. Not running yet",
         InboxMark.DeployUnchecked => "Finished. " + RunningChanges.UncheckedWords,
-        InboxMark.Working => "Claude is working",
+        // Working by its subagents alone, its own turn over (Deskbar task a4094a85, ClaudeActivity.ThroughAgents).
+        InboxMark.Working => row.ThroughAgents ? "Claude's agents are working" : "Claude is working",
         // A comment of his the session took but started no turn with (task 9174d637, CommentWaker.NotPickedUp) says so and
         // what Deskbar does about it, rather than a bare "Claude is idle" over an answered question.
         // A session waiting for the runs on its merge, which Deskbar follows and will wake it for (task 6467ebcd,

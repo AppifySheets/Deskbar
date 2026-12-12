@@ -3511,6 +3511,8 @@ public partial class App : Application
                 HostedStop = (taskId, session) => hostedActs?.Stop(taskId, session) ?? Result.Failure("Deskbar is still starting up"),
                 // Open Claude on a hosted session (remote sessions step 7): ssh to its server and `claude attach` there.
                 HostedAttach = HostedAttachTarget,
+                // A waiting session's subagents still out count it working (Deskbar task a4094a85).
+                BackgroundOf = claudeSessions.BackgroundOf,
                 TakingMessageChanged = claudeSessions.TakingMessageChanged,
                 // And what Deskbar is doing to it meanwhile, for the chat's working line (Deskbar task 05ff383d).
                 WakeStep = claudeSessions.WakeStepOf,
@@ -4537,6 +4539,8 @@ public partial class App : Application
                 // The mode line under a page's comment box and its menu (task 423db406, ClaudeTaskActions.ModeOf, SwitchMode).
                 sessionModeOf: (task, session, fromTranscript) => claudeActions?.ModeOf(task, session, fromTranscript),
                 switchMode: (task, session, mode) => claudeActions?.SwitchMode(task, session, mode) ?? Result.Failure(ClaudeActionsNotReady),
+                // Working by its subagents alone (Deskbar task a4094a85): the page says "Claude's agents are working".
+                throughAgents: task => claudeActions?.WorksThroughAgents(task) ?? false,
                 // Start anyway and Hold on a line's menu (task baf83d68): the twins of `task start <id> --anyway` and
                 // `task hold <id>`, each offered only where it would act.
                 // Also on an open Unclaimed task (final review of PR 2, M12): a click-made task whose Start lost its claim

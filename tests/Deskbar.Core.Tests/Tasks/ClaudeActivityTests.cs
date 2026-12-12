@@ -160,6 +160,84 @@ public sealed class ClaudeActivityTests
         Assert.Empty(before.Next(list, At(0) + ClaudeActivity.StaleAfter, null, stops).Working);
     }
 
+    // Deskbar task a4094a85: a session that handed its work to a background subagent ended its turn (Stop hook after its
+    // last prompt), and its subagent is still out. Work is being done: it stays working, poll after poll, past the hold,
+    // and it is working through its agents alone.
+    [Fact]
+    public void A_session_whose_turn_ended_with_a_subagent_out_stays_working()
+    {
+        var prompts = new Dictionary<string, DateTimeOffset> { ["s1"] = At(-60) };
+        var stops = new Dictionary<string, DateTimeOffset> { ["s1"] = At(-30) };
+        var list = new[] { Agent("s1", busy: true, state: "working") };
+        var agentsOut = new HashSet<string> { "s1" };
+
+        var activity = ClaudeActivity.None.Next(list, At(0), prompts, stops, agentsOut);
+        for (var poll = 1; poll <= 5; poll++)
+        {
+            Assert.Equal(["s1"], activity.Working);
+            Assert.Equal(["s1"], activity.ThroughAgents);
+            activity = activity.Next(list, At(15 * poll), prompts, stops, agentsOut);
+        }
+        Assert.Equal(["s1"], activity.Working);
+    }
+
+    // A subagent out counts only while the list shows the session busy with a process: a row listed idle, or one with no
+    // process left to run the subagent, is not working by it.
+    [Fact]
+    public void A_subagent_out_does_not_count_without_a_process_or_while_listed_idle()
+    {
+        var agentsOut = new HashSet<string> { "idle", "gone" };
+        var list = new[] { Agent("idle", busy: false), Agent("gone", busy: true, state: "done") with { HasProcess = false } };
+
+        var activity = ClaudeActivity.None.Next(list, At(0), null, null, agentsOut);
+
+        Assert.Empty(activity.Working);
+        Assert.Empty(activity.ThroughAgents);
+    }
+
+    // Once its subagents have reported back and its own turn is over, the session turns idle after the usual hold.
+    [Fact]
+    public void A_session_turns_idle_after_the_hold_once_its_subagents_reported()
+    {
+        var prompts = new Dictionary<string, DateTimeOffset> { ["s1"] = At(-60) };
+        var stops = new Dictionary<string, DateTimeOffset> { ["s1"] = At(-30) };
+        var list = new[] { Agent("s1", busy: true, state: "working") };
+        var working = ClaudeActivity.None.Next(list, At(0), prompts, stops, new HashSet<string> { "s1" });
+        var none = new HashSet<string>();
+
+        var oneQuiet = working.Next(list, At(15), prompts, stops, none);
+        Assert.Equal(["s1"], oneQuiet.Working);
+        Assert.Empty(oneQuiet.ThroughAgents);
+
+        Assert.Empty(oneQuiet.Next(list, At(30), prompts, stops, none).Working);
+    }
+
+    // The 2026-12-01 case with the new input present: a session whose turn ended with only a Monitor or a background
+    // command of its own has no subagent out, so its Stop hook still makes it idle after the hold.
+    [Fact]
+    public void A_stop_hook_with_only_a_monitor_or_command_out_stays_idle()
+    {
+        var prompts = new Dictionary<string, DateTimeOffset> { ["watching"] = At(-120) };
+        var stops = new Dictionary<string, DateTimeOffset> { ["watching"] = At(-30) };
+        var list = new[] { Agent("watching", busy: true, state: "working") };
+
+        Assert.Empty(ClaudeActivity.None.Next(list, At(0), prompts, stops, new HashSet<string>()).Working);
+    }
+
+    // A session in a turn of its own while a subagent is out works by its turn, not by its agents alone.
+    [Fact]
+    public void ThroughAgents_holds_only_sessions_working_by_their_agents()
+    {
+        var prompts = new Dictionary<string, DateTimeOffset> { ["turn"] = At(-10), ["agents"] = At(-60) };
+        var stops = new Dictionary<string, DateTimeOffset> { ["agents"] = At(-30) };
+        var list = new[] { Agent("turn", busy: true, state: "working"), Agent("agents", busy: true, state: "working") };
+
+        var activity = ClaudeActivity.None.Next(list, At(0), prompts, stops, new HashSet<string> { "turn", "agents" });
+
+        Assert.Equal(["agents", "turn"], activity.Working.Order());
+        Assert.Equal(["agents"], activity.ThroughAgents);
+    }
+
     // A gap in the lists (the feature off, `claude` unreadable) starts the record over, as at a Deskbar start: the next
     // list is trusted at once, and nothing working before the gap is held.
     [Fact]

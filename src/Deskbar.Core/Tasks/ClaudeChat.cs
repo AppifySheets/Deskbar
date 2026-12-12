@@ -970,6 +970,13 @@ public static class ClaudeChat
                                 && t.ValueKind == JsonValueKind.Number && t.TryGetInt64(out var ms)
                             ? at.Value.AddMilliseconds(ms) : Maybe<DateTimeOffset>.None,
                     },
+                // A SUBAGENT STARTED AGAIN WHOSE FIRST LAUNCH THE READER NEVER SAW (Deskbar task a4094a85). Messaged restarts
+                // a subagent it knows ended; a reader that began on the file's tail after the launch knows none, so the
+                // SendMessage's own result, which names the subagent it resumed (resumedAgentId, measured 2026-12-12 on a
+                // plan-then-build run), starts it here. Only one the reader does not know: a known one is Messaged's.
+                "SendMessage" when Text(result, "resumedAgentId") is { Length: > 0 } resumed
+                                   && !background.ContainsKey(resumed) && !ended.ContainsKey(resumed) =>
+                    new Job(resumed, BackgroundKind.Agent, step.Label, toolUseId, at),
                 _ => null,
             };
             if (job is null) return;
@@ -1340,22 +1347,28 @@ public sealed class ClaudeChatReader
 
     readonly int maxItems;
     readonly long initialTailBytes;
+    readonly bool followSubagents;
     ClaudeChat.ChatBuilder builder;
     IReadOnlyList<ChatItem> items = [];
     ChatProgress progress = ChatProgress.None;
 
-    public ClaudeChatReader(int maxItems = ClaudeChat.DefaultMaxItems, long initialTailBytes = DefaultInitialTailBytes)
+    /// <param name="followSubagents">Whether each running subagent's own file is read too, for its steps (the page's card).
+    /// Off for the session poll's reader (Deskbar task a4094a85, ClaudeSessions.Background.cs), which needs only which jobs
+    /// run and would otherwise parse every subagent's writes every poll.</param>
+    public ClaudeChatReader(int maxItems = ClaudeChat.DefaultMaxItems, long initialTailBytes = DefaultInitialTailBytes, bool followSubagents = true)
     {
         this.maxItems = maxItems;
         this.initialTailBytes = Math.Max(1, initialTailBytes);
+        this.followSubagents = followSubagents;
         builder = new ClaudeChat.ChatBuilder(maxItems);
     }
 
     /// <summary>The offset in the file just after the last line consumed.</summary>
     public long Position { get; private set; }
 
-    /// <summary>The chat after whatever was added to <paramref name="path"/>, with each running subagent's own progress.</summary>
-    public ChatUpdate Read(string path) => WithSubagents(path, ReadMain(path));
+    /// <summary>The chat after whatever was added to <paramref name="path"/>, with each running subagent's own progress
+    /// (unless the reader was made not to follow subagents).</summary>
+    public ChatUpdate Read(string path) => followSubagents ? WithSubagents(path, ReadMain(path)) : ReadMain(path);
 
     // A RUNNING SUBAGENT'S OWN PROGRESS (task de58043b): its steps so far and the one under way. Claude Code keeps a subagent's
     // turns in its own file beside the session's, <folder>/<session>/subagents/agent-<agentId>.jsonl (measured 2026-12-01:
