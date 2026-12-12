@@ -63,7 +63,8 @@ public sealed class HostedQuestionMessagesTests
     [Fact]
     public void Rows_from_an_older_build_read_as_relaying_no_cards()
     {
-        var older = System.Text.RegularExpressions.Regex.Replace(LinkJson.Write(new HostedRows([Row()])), ",?\"relaysCards\":false,?", "");
+        // The property and one comma beside it: its trailing one when more follow (the load, step 5 part B), else its leading one.
+        var older = System.Text.RegularExpressions.Regex.Replace(LinkJson.Write(new HostedRows([Row()])), "\"relaysCards\":false,|,\"relaysCards\":false(?=})", "");
         Assert.DoesNotContain("relaysCards", older);
 
         var read = Assert.IsType<HostedRows>(LinkJson.Read(older).Value);
