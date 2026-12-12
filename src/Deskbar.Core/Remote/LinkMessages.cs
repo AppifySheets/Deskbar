@@ -36,6 +36,8 @@ public static class LinkProtocol
 [JsonDerivedType(typeof(HostedQuestions), "hosted-questions")]
 [JsonDerivedType(typeof(HostedAnswer), "hosted-answer")]
 [JsonDerivedType(typeof(HostedAnswered), "hosted-answered")]
+[JsonDerivedType(typeof(HostedAct), "hosted-act")]
+[JsonDerivedType(typeof(HostedActDone), "hosted-act-done")]
 public abstract record LinkMessage;
 
 // Client to server, first contact: proves the pairing code without sending it.
@@ -186,6 +188,49 @@ public static class HostedAnswerKind
 // a refusal; the client notes it on the task, so a click that did not count says so.
 public sealed record HostedAnswered(Guid Id, string Error) : LinkMessage;
 
+// ---- the client acts on a hosted session (remote sessions step 5, part A) ----
+//
+// Until step 5 the link carried only what a hosted session said to its task (step 4) and never the other way: a comment on
+// the task said "comments do not reach it there yet" (CommentWake.HostedNote), and Stop and End refused. Now the client
+// sends what it wants done to the session, and the SERVER picks the road with its own comment waker's rules (inbox, resume,
+// stop then resume) against its own `claude agents` list, because only the server can see the session's process, waiter
+// and transcript.
+
+// Client to server: do Kind (HostedActKind) to the hosted session SessionId of the client's task TaskId. Text is the message
+// for a comment, as the client's waker composed it; empty for a stop or an end. Id names the act: the client sends it again
+// until a HostedActDone with that Id comes back (the link may drop either message), and the server answers a repeat it has
+// already carried out with the first answer instead of doing it twice (HostedActs.Seen on the server).
+public sealed record HostedAct(Guid Id, Guid TaskId, string SessionId, string Kind, string Text) : LinkMessage;
+
+// Server to client: what became of a HostedAct. Road is one of HostedActRoad when it was carried out; Error says why not,
+// and is then the line the client writes on the task.
+public sealed record HostedActDone(Guid Id, string Road, string? Error) : LinkMessage;
+
+public static class HostedActKind
+{
+    // A message for the session: the user's comment, or one of Deskbar's own (a watch nudge, a deploy check).
+    public const string Comment = "comment";
+    // Stop the session's turn now (`claude stop`), as Stop on the task's page does for a session of this PC.
+    public const string Stop = "stop";
+    // End the session for good: stopped and its process killed, as End does here (ClaudeSessions.End.cs).
+    public const string End = "end";
+}
+
+public static class HostedActRoad
+{
+    // Into the session's inbox, which its live waiter hands it within seconds (or its next turn reads).
+    public const string Inbox = "inbox";
+    // The session was not running and was resumed with the message as its prompt.
+    public const string Resumed = "resumed";
+    // The session was stopped (a lapsed waiter, or nothing else could reach it) and resumed with the message.
+    public const string StoppedAndResumed = "stopped-and-resumed";
+    // A stop or an end went through.
+    public const string Stopped = "stopped";
+    public const string Ended = "ended";
+    // Refused: the server did nothing (Error says why).
+    public const string None = "none";
+}
+
 public static class HostedState
 {
     public const string Starting = "starting";
@@ -213,6 +258,10 @@ public static class LinkFeatures
     // sides. The server relays questions only to a client that listed it, and the client counts on cards only from a
     // server that listed it (and whose rows say RelaysCards).
     public const string HostedPermission = "hosted-permission";
+
+    // The server carries out HostedAct (comments, stop and end for a hosted session) and answers HostedActDone (step 5,
+    // part A). The client sends an act only to a server that listed it; to an older server it says so on the task.
+    public const string HostedActs = "hosted-acts";
 }
 
 // JSON in and out. Read never throws: a bad frame from the other PC is an expected situation.

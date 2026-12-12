@@ -1,0 +1,114 @@
+using Deskbar.Core.Remote;
+
+namespace Deskbar.Core.Tests.Remote;
+
+// Remote sessions step 5, part A: the client's comments, stops and ends for a hosted session cross the link as HostedAct and
+// come back as HostedActDone. The client's queue resends until the answer comes; the server's ledger carries an act out once.
+public sealed class HostedActsTests
+{
+    static readonly DateTimeOffset At = new(2026, 12, 13, 12, 0, 0, TimeSpan.Zero);
+    static readonly Guid Server = Guid.Parse("11111111-2222-3333-4444-555555555555");
+    static readonly Guid Other = Guid.Parse("66666666-7777-8888-9999-000000000000");
+    static readonly Guid TaskId = Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+
+    static PendingAct Act(string kind = HostedActKind.Comment, Guid? server = null, DateTimeOffset? queued = null) =>
+        new(new HostedAct(Guid.NewGuid(), TaskId, "session-1", kind, "hello"), server ?? Server, [], queued ?? At, queued ?? At);
+
+    [Fact]
+    public void Both_messages_survive_a_round_trip()
+    {
+        LinkMessage act = new HostedAct(Guid.NewGuid(), TaskId, "session-1", HostedActKind.Comment, "a comment\nwith two lines");
+        LinkMessage done = new HostedActDone(Guid.NewGuid(), HostedActRoad.Inbox, null);
+        LinkMessage refused = new HostedActDone(Guid.NewGuid(), HostedActRoad.None, "the server has no record of this session any more");
+
+        Assert.Equal(act, LinkJson.Read(LinkJson.Write(act)).Value);
+        Assert.Equal(done, LinkJson.Read(LinkJson.Write(done)).Value);
+        Assert.Equal(refused, LinkJson.Read(LinkJson.Write(refused)).Value);
+        Assert.Contains("\"type\":\"hosted-act\"", LinkJson.Write(act));
+    }
+
+    [Fact]
+    public void The_feature_has_its_own_name() => Assert.Equal("hosted-acts", LinkFeatures.HostedActs);
+
+    [Fact]
+    public void An_act_goes_only_to_a_server_that_takes_it_and_waits_for_its_answer_before_going_again()
+    {
+        var mine = Act();
+        var theirs = Act(server: Other);
+        var queue = HostedActQueue.Empty.With(mine).With(theirs);
+
+        Assert.Equal(new[] { mine }, queue.Due(At, server => server == Server));
+
+        var sent = queue.Sent([mine.Act.Id], At);
+        Assert.Empty(sent.Due(At + TimeSpan.FromSeconds(30), server => server == Server));
+        Assert.Single(sent.Due(At + HostedActQueue.Resend, server => server == Server));
+    }
+
+    [Fact]
+    public void An_answer_takes_its_act_out_and_an_unknown_answer_changes_nothing()
+    {
+        var act = Act();
+        var queue = HostedActQueue.Empty.With(act);
+
+        var (rest, found) = queue.Answered(act.Act.Id);
+        Assert.Equal(act, found.Value);
+        Assert.Empty(rest.Pending);
+
+        var (same, none) = queue.Answered(Guid.NewGuid());
+        Assert.True(none.HasNoValue);
+        Assert.Equal(queue, same);
+    }
+
+    [Fact]
+    public void An_act_that_waited_two_days_is_given_up()
+    {
+        var old = Act(queued: At - HostedActQueue.GiveUp - TimeSpan.FromMinutes(1));
+        var fresh = Act();
+
+        var (kept, expired) = HostedActQueue.Empty.With(old).With(fresh).Expire(At);
+
+        Assert.Equal(new[] { old }, expired);
+        Assert.Equal(new[] { fresh }, kept.Pending);
+    }
+
+    [Fact]
+    public void A_second_stop_for_the_same_session_is_seen_as_waiting()
+    {
+        var queue = HostedActQueue.Empty.With(Act(HostedActKind.Stop));
+
+        Assert.True(queue.Waits("session-1", HostedActKind.Stop));
+        Assert.False(queue.Waits("session-1", HostedActKind.End));
+        Assert.False(queue.Waits("session-2", HostedActKind.Stop));
+    }
+
+    [Fact]
+    public void The_server_carries_an_act_out_once_and_answers_a_repeat_with_the_first_answer()
+    {
+        var ledger = new HostedActLedger();
+        var id = Guid.NewGuid();
+
+        Assert.IsType<ActSeen.New>(ledger.Begin(id));
+        Assert.IsType<ActSeen.Running>(ledger.Begin(id));
+
+        var answer = new HostedActDone(id, HostedActRoad.Resumed, null);
+        ledger.Finish(answer);
+
+        Assert.Equal(new ActSeen.Done(answer), ledger.Begin(id));
+    }
+
+    [Fact]
+    public void The_server_forgets_the_oldest_answers_past_its_keep()
+    {
+        var ledger = new HostedActLedger();
+        var first = Guid.NewGuid();
+        ledger.Begin(first);
+        ledger.Finish(new HostedActDone(first, HostedActRoad.Inbox, null));
+        Enumerable.Range(0, HostedActLedger.Keep).Select(_ => Guid.NewGuid()).ToList().ForEach(id =>
+        {
+            ledger.Begin(id);
+            ledger.Finish(new HostedActDone(id, HostedActRoad.Inbox, null));
+        });
+
+        Assert.IsType<ActSeen.New>(ledger.Begin(first));
+    }
+}

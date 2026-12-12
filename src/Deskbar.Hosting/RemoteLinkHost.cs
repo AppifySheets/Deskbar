@@ -138,9 +138,10 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
         // the client's Hello before it proxies anything, and answers the session itself for a client without it. And it
         // keeps the outbox (part B): the server queues for it while it is away, and both sides read it from the other. And
         // it carries a hosted session's permission questions both ways (HostedQuestionRelay on the server, HostedQuestionMirror
-        // on the client; plan docs/superpowers/plans/2026-12-11-hosted-permission-cards.md).
+        // on the client; plan docs/superpowers/plans/2026-12-11-hosted-permission-cards.md). And the client's comments, stops
+        // and ends reach a hosted session (step 5, part A: HostedActs on the client, RemoteHosting.Act on the server).
         identity = new LinkIdentity(settings.MachineId(), Environment.MachineName, appVersion)
-            { Features = [LinkFeatures.HostedStart, LinkFeatures.HostedProxy, LinkFeatures.HostedOutbox, LinkFeatures.HostedPermission] };
+            { Features = [LinkFeatures.HostedStart, LinkFeatures.HostedProxy, LinkFeatures.HostedOutbox, LinkFeatures.HostedPermission, LinkFeatures.HostedActs] };
 
         StartClients();
 

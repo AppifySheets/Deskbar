@@ -275,6 +275,14 @@ public sealed class HostedStarts : IDisposable
         && rows.Rows.Any(r => r.TaskId == taskId && r.SessionId == sessionId && r.State is HostedState.Running or HostedState.Starting);
 
     /// <summary>
+    /// Whether this server keeps a record of this session in any state (remote sessions step 5, part A: HostedActSender
+    /// sends a comment, stop or end only for a session its server still knows), or none while no rows have come from that
+    /// server since this PC's Deskbar started, when nothing can be told yet.
+    /// </summary>
+    public Maybe<bool> Knows(Guid server, string sessionId) =>
+        latest.TryGetValue(server, out var rows) ? rows.Rows.Any(r => r.SessionId == sessionId) : Maybe<bool>.None;
+
+    /// <summary>
     /// Whether the server's latest rows say this session is running and busy (Deskbar task 5602b339): the task page's
     /// Working for a session that this PC's own list never shows (TaskViews.SessionList).
     /// </summary>
@@ -317,6 +325,18 @@ public sealed class HostedStarts : IDisposable
                     && tasks.Board.Tasks.Any(t => t.Id == row.TaskId && t.IsOpen))
                 {
                     JoinEarly(row.TaskId, running, server);
+                    continue;
+                }
+                // A hosted session that had ended runs again: a comment from this PC resumed it there (step 5, part A,
+                // HostedActSender). It joins its task again as the server's, so the task shows it working and the next
+                // comment takes the live road. Not one the user ended (nothing brings that back on its own), nor onto a
+                // closed task.
+                if (row is { State: HostedState.Running, SessionId: { Length: > 0 } back } && EndedHosted(row.TaskId, back, server))
+                {
+                    trace($"hosted starts: {row.TaskId}'s session {back} runs again on {machine}");
+                    var folder = tasks.Board.Tasks.First(t => t.Id == row.TaskId).Sessions.Last(s => s.Id == back).Folder;
+                    tasks.Join(row.TaskId, tasks.NewSession(back, folder) with { Host = server })
+                        .TapError(e => trace($"hosted starts: {row.TaskId} could not take {back} back: {e}"));
                     continue;
                 }
                 if (row is { State: HostedState.Ended, SessionId: { Length: > 0 } ended } && LiveHosted(row.TaskId, ended))
@@ -372,6 +392,11 @@ public sealed class HostedStarts : IDisposable
                 tasks.SessionEnded(gone.Id);
             });
     }
+
+    bool EndedHosted(Guid taskId, string sessionId, Guid server) =>
+        tasks.Board.Tasks.Any(t => t.Id == taskId && t.IsOpen
+            && t.Sessions.Any(s => s.Id == sessionId && s.Host == server && !s.IsLive && !s.EndedByUser)
+            && !t.Sessions.Any(s => s.Id == sessionId && s.IsLive));
 
     bool LiveHosted(Guid taskId, string sessionId) =>
         tasks.Board.Tasks.Any(t => t.Id == taskId && t.Sessions.Any(s => s is { Hosted: true, IsLive: true } && s.Id == sessionId));
