@@ -474,6 +474,11 @@ public sealed class AnswerOptionsTests : IDisposable
     [InlineData("A: keep\nB: drop\nE:\\repos\\TaskSpaces is where it lives", new[] { "A", "B" })] // a drive path is no choice
     [InlineData("A: keep\nB: drop\nC:\\repos\\x.cs", new[] { "A", "B" })]
     [InlineData("```\nX: sample\n```\nA: one\nB: two", new[] { "A", "B" })]
+    // Task 34636e3d: a period or a closing parenthesis ends a letter as well as a colon does.
+    [InlineData("Pick how to fix it. My pick is A.\n\nA. A trip only joins...\nB. Keep the rule...\nC. Both.", new[] { "A", "B", "C" })]
+    [InlineData("A) one\nB) two", new[] { "A", "B" })]
+    [InlineData("- **A.** one\n- **B.** two", new[] { "A", "B" })]
+    [InlineData("A (my pick). one\nB. two\nC.", new[] { "A", "B", "C" })]
     public void Lettered_choices_give_a_button_per_letter(string question, string[] expected) =>
         Assert.Equal(expected, AnswerOptions.Lettered(question));
 
@@ -485,6 +490,9 @@ public sealed class AnswerOptionsTests : IDisposable
     [InlineData("A: 1\nB: 2\nC: 3\nD: 4\nE: 5")]                   // more than four buttons hold
     [InlineData("Note: A or B\nAB: no")]                           // words, not letters
     [InlineData("```yaml\nA: 1\nB: 2\n```")]                       // a code block is no choice
+    [InlineData("A.B. testing is the plan\nB.C. was earlier")]     // a period with no space after is no choice
+    [InlineData("A.Smith wrote it\nB.Jones read it")]              // an initial run into a word
+    [InlineData("A. Smith wrote this one")]                        // one prose line starting "A. " is no run
     public void Anything_else_gives_no_buttons(string question) =>
         Assert.Empty(AnswerOptions.Lettered(question));
 

@@ -79,8 +79,13 @@ public static class AnswerOptions
     // Two things that look like choices are not (review of the PR): a drive path, since "C:\repos" under "A:" and "B:"
     // read as a third button and "E:\..." broke the run, so a colon followed by a slash or backslash does not count; and
     // the lines of a ``` code block, since a YAML sample "A: 1" is no choice either.
+    // A PERIOD OR A CLOSING PARENTHESIS ENDS A LETTER TOO (Deskbar task 34636e3d, Petre: "no buttons?"). A session asked
+    // "A. A trip only joins...", "B. Keep the rule...", "C. Both." and the card had no buttons, because only a colon
+    // counted. "A." and "A)" are just as common, so they count when a space, a closing "**" or the end of the line
+    // follows: that keeps "A.B." and an initial run into a word ("A.Smith") out, and the A, B[, C[, D]] run rule above
+    // still has to hold, so one prose line starting "A. " gives nothing on its own.
     static readonly System.Text.RegularExpressions.Regex LetterLine = new(
-        @"^\s*(?:[-*]\s+)?(?:\*\*)?(?<letter>[A-Z])(?:\*\*)?(?:\s*\([^()\n]{1,40}\))?\s*(?:\*\*)?:(?![\\/])",
+        @"^\s*(?:[-*]\s+)?(?:\*\*)?(?<letter>[A-Z])(?:\*\*)?(?:\s*\([^()\n]{1,40}\))?\s*(?:\*\*)?(?::(?![\\/])|[.)](?=\s|\*\*|$))",
         System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     static bool IsFence(string line) => line.TrimStart().StartsWith("```", StringComparison.Ordinal);
