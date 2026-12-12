@@ -27,7 +27,8 @@ namespace Deskbar.Core.Tasks;
 // THE RATE (k, dollars a point) is learned per five-hour window, from its widest span of readings at least 30 minutes and
 // 5 points apart: with one-percent resolution a shorter span says little. Until the window has such a span the rate learned
 // in the window before is used, and before any the default. A refused reading (the limit holds) is left out: it reads
-// 100% whatever was spent.
+// 100% whatever was spent. The window's readings and the rate of the window before are kept in state.json
+// (ReckoningMemory), so a restart learns the rate again on its first sum instead of falling back to the default.
 //
 // THE ESTIMATE is the latest reading plus what was spent since it, divided by the rate. Each reading resets it, so drift
 // from use this machine cannot see (claude.ai, other computers) lasts one interval at most. Past the window's reset it is
@@ -92,6 +93,24 @@ public sealed class UsageLedger
 /// <param name="DollarsPerPoint">k, in the reckoning's unit.</param>
 /// <param name="Source">In words: "learned over 52 min and 9 points", "learned in the window before", "the default".</param>
 public sealed record ReckoningRate(decimal DollarsPerPoint, string Source);
+
+/// <summary>
+/// What the reckoning needs to learn its rate again after Deskbar restarts, kept in state.json (AppState.ReckoningMemory).
+/// </summary>
+/// <remarks>
+/// Deskbar task 4ac85cbd: on 2026-12-12 Deskbar restarted at 10:45, the readings and both rates were in memory only, and
+/// the rate fell back to the default $1.18 a point while the window's own was about $3.4. The usage alarm priced at the
+/// default for half an hour and tripped fast burn twice (16.1 and 15.0 points in 15 minutes) while the meter rose about
+/// 6 and 4. The transcripts are summed again after a restart (the ledger covers the whole window), so only the readings
+/// and the rate of the window before need keeping.
+/// </remarks>
+/// <param name="Readings">The latest window's readings, compacted (UsageReckoning.Remember): the first reading of each
+/// figure and the latest, which is all Learn reads.</param>
+/// <param name="Before">The rate the window before taught, if any.</param>
+/// <param name="Carried">The rate a later window inherits: this window's own if it taught one, else
+/// <paramref name="Before"/>. Restored when the window has reset while Deskbar was closed, because its calls are then
+/// past the look-back and it cannot be learned again.</param>
+public sealed record ReckoningMemory(IReadOnlyList<UsageWindow> Readings, ReckoningRate? Before, ReckoningRate? Carried);
 
 /// <summary>A session's last call, for the reload cost (pacing step 4) and keep-warm.</summary>
 /// <param name="At">When the session's own transcript last recorded a call.</param>
@@ -199,6 +218,36 @@ public static class UsageReckoning
     /// <summary>The same, given what the window taught (ClaudeSessions keeps it while its ledger covers the window).</summary>
     public static ReckoningRate RateFor(Maybe<ReckoningRate> own, Maybe<ReckoningRate> before) =>
         own.Or(() => before.Map(rate => rate with { Source = "learned in the window before" })).GetValueOrDefault(Default);
+
+    // --- across a restart (ReckoningMemory, Deskbar task 4ac85cbd) ----------------------------------------------------------
+
+    /// <summary>
+    /// What to keep in state.json: the window's readings compacted to the first of each figure (with whether it allowed
+    /// requests) and the latest, the rate of the window before, and the rate a later window would inherit.
+    /// </summary>
+    // Compacting loses nothing Learn needs: it takes the EARLIEST reading far enough back from the latest, and the first
+    // reading of a figure is earlier than its repeats with the same points, so it is the one Learn would have picked. It
+    // keeps state.json to a reading per point moved (about a hundred a window) instead of one a minute.
+    public static ReckoningMemory Remember(IReadOnlyList<UsageWindow> readings, Maybe<ReckoningRate> learned, Maybe<ReckoningRate> before) =>
+        new(readings
+                .Where((reading, i) => i == 0 || i == readings.Count - 1
+                    || reading.Percent != readings[i - 1].Percent || reading.Allows != readings[i - 1].Allows)
+                .ToList(),
+            before.GetValueOrDefault(),
+            learned.Or(before).GetValueOrDefault());
+
+    /// <summary>
+    /// What a start picks up from <paramref name="memory"/>: the window's readings and the rate of the window before when
+    /// the window is still running at <paramref name="now"/>; when it has reset, no readings and the rate it would have
+    /// handed on. Nothing from a state.json without it.
+    /// </summary>
+    public static (IReadOnlyList<UsageWindow> Readings, Maybe<ReckoningRate> Before) Restore(ReckoningMemory? memory, DateTimeOffset now) =>
+        memory switch
+        {
+            null => ([], Maybe<ReckoningRate>.None),
+            { Readings: [.., var latest] } when !latest.ResetBy(now) => (memory.Readings, Maybe.From(memory.Before!)),
+            _ => ([], Maybe.From(memory.Carried ?? memory.Before!)),
+        };
 
     /// <summary>
     /// The five-hour window's estimated share used at <paramref name="now"/>: the reading plus what was spent since, or

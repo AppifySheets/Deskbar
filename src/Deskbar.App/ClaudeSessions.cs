@@ -517,6 +517,8 @@ public sealed partial class ClaudeSessions : IDisposable
         this.trace = trace;
         lastIssued = scheduler.Now - SessionKeeper.Spacing;
         watchingSince = scheduler.Now;
+        // The reckoning's readings and the rate of the window before, from the run before (Deskbar task 4ac85cbd).
+        RestoreReckoning();
 
         // The poll, alive only while the feature is in effect: turning it on reads at once (StartWith), off stops the
         // timer (Switch to Never). StateChanged can pulse from the virtual-desktop thread, so the setting is read there
@@ -2889,9 +2891,10 @@ public sealed partial class ClaudeSessions : IDisposable
                 // the limit holds. Not every minute's same figure.
                 if (UsageEvents.ReadingMoved(manager.State.Usage, kept))
                     Log(UsageEventKind.Reading, Maybe<Guid>.None, UsageEvents.Reading(kept, Estimate?.Percent, TimeZoneInfo.Local));
-                manager.RecordUsage(kept);
-                // The dead reckoning's readings (ClaudeSessions.Reckoning.cs) take the fresh five-hour window only.
+                // The dead reckoning's readings (ClaudeSessions.Reckoning.cs) take the fresh five-hour window only. Noted
+                // before the reading is stored, so the reckoning's memory goes into state.json in the same write.
                 NoteReckoningReading(read.FiveHour);
+                manager.RecordUsage(kept, read.FiveHour is null ? null : ReckoningMemory());
                 trace?.Invoke($"claude sessions: usage read ({reason}): {UsageMeter.TraceText(kept, now, TimeZoneInfo.Local)}");
             },
             () => trace?.Invoke($"claude sessions: usage not read ({reason}): {(UsageMeter.EventLine(output).HasValue ? "the event named no window" : $"no rate_limit_event in: {Clip(output)}")}".ReplaceLineEndings(" ")));

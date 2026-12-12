@@ -492,6 +492,13 @@ public sealed record AppState(
     // so a reading that names one window keeps the other.
     public Tasks.UsageReading? Usage { get; init; }
 
+    // WHAT THE DEAD RECKONING LEARNS ITS RATE FROM (UsageReckoning.Remember, Deskbar task 4ac85cbd): the five-hour window's
+    // readings and the rate the window before taught, so a restart learns the window's rate again on its first sum instead
+    // of pricing points at the default for the half hour or more the window needs to teach one. Written with each reading
+    // (WorkspaceManager.RecordUsage), read once when ClaudeSessions starts. Null in every state.json that predates it,
+    // which is a start with nothing learned, as before, so no migration.
+    public Tasks.ReckoningMemory? ReckoningMemory { get; init; }
+
     // THE USAGE INVESTIGATOR (step 2 of docs/superpowers/specs/2026-11-29-usage-watch-design.md, UsageInvestigations in
     // Core). The model its session runs on: `usage-investigator-model <model>` sets it, null or blank is the default
     // (Sonnet; Haiku is the cheaper choice). The investigations a local day may start sessions for: 0, in every state.json

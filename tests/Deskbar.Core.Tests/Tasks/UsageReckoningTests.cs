@@ -110,6 +110,74 @@ public class UsageReckoningTests
         Assert.Equal(UsageReckoning.Default, UsageReckoning.RateFor(readings, UsageLedger.Empty, Maybe<ReckoningRate>.None));
     }
 
+    // --- across a restart (ReckoningMemory, Deskbar task 4ac85cbd) ------------------------------------------------------------
+
+    // On 2026-12-12 a restart at 10:45 lost the readings and the rate, and the alarm priced points at the default $1.18 for
+    // half an hour. Kept in state.json, the readings let the first sum after a start learn the window's rate again.
+    [Fact]
+    public void The_readings_kept_over_a_restart_teach_the_same_rate()
+    {
+        var readings = new[] { Reading(0, 6), Reading(1, 6), Reading(2, 6), Reading(10, 8), Reading(20, 8), Reading(35, 12), Reading(36, 12) };
+        var ledger = new UsageLedger([Spent(5, 7m), Spent(15, 7m), Spent(30, 7m)]);
+        var before = new ReckoningRate(3m, "learned over 60 min and 10 points");
+
+        var memory = UsageReckoning.Remember(readings, UsageReckoning.Learn(readings, ledger), before);
+        var (restored, rateBefore) = UsageReckoning.Restore(memory, T0.AddMinutes(40));
+
+        // The first of each figure and the latest: the repeats of 6% and 8% go, 12% keeps its first and the latest.
+        Assert.Equal([Reading(0, 6), Reading(10, 8), Reading(35, 12), Reading(36, 12)], restored);
+        Assert.Equal(UsageReckoning.Learn(readings, ledger), UsageReckoning.Learn(restored, ledger));
+        Assert.Equal(3.50m, UsageReckoning.Learn(restored, ledger).Value.DollarsPerPoint);
+        Assert.Equal(before, rateBefore.Value);
+    }
+
+    // A window that reset while Deskbar was closed cannot be learned again (its calls are past the look-back), so the
+    // start takes the rate it would have handed on, and none of its readings.
+    [Fact]
+    public void A_window_that_reset_while_closed_hands_on_its_rate()
+    {
+        var learned = new ReckoningRate(3.4m, "learned over 36 min and 6 points");
+        var memory = UsageReckoning.Remember([Reading(0, 6), Reading(36, 12)], learned, Maybe<ReckoningRate>.None);
+
+        var (readings, before) = UsageReckoning.Restore(memory, Reset.AddMinutes(1));
+
+        Assert.Empty(readings);
+        Assert.Equal(learned, before.Value);
+        Assert.Equal(new ReckoningRate(3.4m, "learned in the window before"), UsageReckoning.RateFor(readings, UsageLedger.Empty, before));
+    }
+
+    [Fact]
+    public void A_state_json_without_the_memory_starts_with_nothing_learned()
+    {
+        var (readings, before) = UsageReckoning.Restore(null, T0);
+
+        Assert.Empty(readings);
+        Assert.True(before.HasNoValue);
+    }
+
+    [Fact]
+    public void The_memory_survives_state_json()
+    {
+        var memory = UsageReckoning.Remember([Reading(0, 6), Reading(36, 12)],
+            new ReckoningRate(3.4m, "learned over 36 min and 6 points"), new ReckoningRate(3m, "learned over 60 min and 10 points"));
+        var folder = Path.Combine(Path.GetTempPath(), "deskbar-reckoning-" + Guid.NewGuid());
+        try
+        {
+            var store = new Deskbar.Core.Persistence.JsonPersistenceStore(folder);
+            store.Save(Deskbar.Core.Persistence.AppState.Empty with { ReckoningMemory = memory });
+
+            var loaded = store.Load().Value.ReckoningMemory!;
+
+            Assert.Equal(memory.Readings, loaded.Readings);
+            Assert.Equal(memory.Before, loaded.Before);
+            Assert.Equal(memory.Carried, loaded.Carried);
+        }
+        finally
+        {
+            if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+        }
+    }
+
     // --- the estimate ------------------------------------------------------------------------------------------------------
 
     [Fact]
