@@ -159,7 +159,7 @@ public static class InboxRules
     public static InboxStep Decide(InboxThread thread, TaskBoard board, IReadOnlySet<string> leftAlone)
     {
         if (leftAlone.Contains(thread.Link.Key)) return new InboxStep.Skip("left alone on this PC");
-        var holders = board.Tasks.Where(t => t.Issues.Any(i => i.Link.Key == thread.Link.Key && i.Side is IssueSide.Author or IssueSide.Picked)).ToArray();
+        var holders = board.Tasks.Where(t => t.Issues.Any(i => i.Link.Key == thread.Link.Key && i.Side is IssueSide.Author or IssueSide.Picked or IssueSide.Briefing)).ToArray();
         return holders.Where(t => t.IsOpen).OrderByDescending(t => t.UpdatedAt).TryFirst() is { HasValue: true } open
             ? new InboxStep.Wake(open.Value.Id)
             : holders.Select(t => (Task: t, ClosedAt: ClosedAt(t))).OrderByDescending(x => x.ClosedAt).TryFirst() is { HasValue: true } closed

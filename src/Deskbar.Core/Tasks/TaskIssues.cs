@@ -104,27 +104,34 @@ public static class TaskIssues
     public static IReadOnlyList<IssueLink> Created(Maybe<string> command, string output) =>
         command.HasValue && CreateCommand.IsMatch(command.Value) ? In(output) : [];
 
-    // `gh pr comment` as a command of its own anywhere in the line (PR comment watch, spec "The flow" step 3), the same rule
-    // as CreateCommand: `echo gh pr comment` or a word inside another command's argument is no comment.
+    // `gh pr comment` and `gh issue comment` as commands of their own anywhere in the line (PR comment watch, spec "The flow"
+    // step 3), the same rule as CreateCommand: `echo gh pr comment` or a word inside another command's argument is no comment.
+    // The issue form (spec docs/superpowers/specs/2026-12-10-task-issue-design.md, "With the comment watch and the inbox")
+    // is how a session asks on ANOTHER task's Briefing issue: it is recorded as Asked, like a question on a pull request.
     static readonly Regex CommentCommand = new(@"(^|[;&|(){}\n]\s*)gh\s+pr\s+comment\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    static readonly Regex IssueCommentCommand = new(@"(^|[;&|(){}\n]\s*)gh\s+issue\s+comment\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    // The link `gh pr comment` prints for the comment it wrote: a pull request link followed by #issuecomment-<id>.
-    // Review fix 1: only this form counts. A bare /pull/N in the same output is another command's (a compound line's
-    // `gh pr view 9` prints a url: line, `gh pr list --json url` prints many), and recording it as asked would wake the
-    // session, or start one, on comments on pull requests it never asked about.
-    static readonly Regex CommentLink = new(@"https?://github\.com/(?<owner>[A-Za-z0-9_.-]+)/(?<repo>[A-Za-z0-9_.-]+)/pull/(?<number>\d+)#issuecomment-\d+",
+    // The link `gh pr comment` / `gh issue comment` prints for the comment it wrote: a thread link followed by
+    // #issuecomment-<id>. Review fix 1: only this form counts. A bare /pull/N in the same output is another command's (a
+    // compound line's `gh pr view 9` prints a url: line, `gh pr list --json url` prints many), and recording it as asked
+    // would wake the session, or start one, on comments on threads it never asked about. Each command only vouches for
+    // its own kind of link: `gh pr comment` for /pull/, `gh issue comment` for /issues/.
+    static readonly Regex CommentLink = new(@"https?://github\.com/(?<owner>[A-Za-z0-9_.-]+)/(?<repo>[A-Za-z0-9_.-]+)/(?<kind>pull|issues)/(?<number>\d+)#issuecomment-\d+",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     /// <summary>
-    /// The pull requests a session's command commented on: when the command runs `gh pr comment`, the pull requests of
-    /// the comment links in the tool's output (<c>.../pull/N#issuecomment-M</c>, what gh prints), each once, kind
-    /// PullRequest; none otherwise. A bare pull request link or an issue's comment link is left out.
+    /// The threads a session's command commented on: when the command runs `gh pr comment`, the pull requests of the
+    /// comment links in the tool's output (<c>.../pull/N#issuecomment-M</c>, what gh prints); when it runs
+    /// `gh issue comment`, the issues of <c>.../issues/N#issuecomment-M</c> links. Each once, with its kind; none
+    /// otherwise. A bare thread link, or a link of the kind the command does not write, is left out.
     /// </summary>
     public static IReadOnlyList<IssueLink> Commented(Maybe<string> command, string output) =>
-        command.HasValue && CommentCommand.IsMatch(command.Value)
+        command.HasValue
             ? CommentLink.Matches(output)
-                .Select(m => int.TryParse(m.Groups["number"].Value, out var n) && n > 0
-                    ? new IssueLink(m.Groups["owner"].Value, m.Groups["repo"].Value, n, IssueKind.PullRequest)
+                .Select(m => (Match: m, Pull: m.Groups["kind"].Value.Equals("pull", StringComparison.OrdinalIgnoreCase)))
+                .Where(x => x.Pull ? CommentCommand.IsMatch(command.Value) : IssueCommentCommand.IsMatch(command.Value))
+                .Select(x => int.TryParse(x.Match.Groups["number"].Value, out var n) && n > 0
+                    ? new IssueLink(x.Match.Groups["owner"].Value, x.Match.Groups["repo"].Value, n, x.Pull ? IssueKind.PullRequest : IssueKind.Issue)
                     : null)
                 .Where(link => link is not null)
                 .Select(link => link!)
@@ -136,14 +143,18 @@ public static class TaskIssues
     /// The marker this task's own side writes on a thread of the given kind. A pull request the Claude inbox took is on its
     /// task as Picked, and there the session answers for the pull request's side, so it writes the AUTHOR marker (spec
     /// "Rules", "Which side a comment is on"); its other side is the asker. A picked-up issue keeps the executor marker.
+    /// A Briefing issue is the task's own, kept by Deskbar for the business side, so it answers with the business marker
+    /// like Filed. Ruling R1 (spec docs/superpowers/specs/2026-12-10-task-issue-design.md): a session that asked on an
+    /// ISSUE (Asked) is a worker on another task's briefing, so it writes the executor marker like a picked-up issue and
+    /// the briefing's business-marked comments are the other side; Asked on a pull request keeps the asker marker.
     /// </summary>
     public static string OwnMarker(IssueSide side, IssueKind kind = IssueKind.Issue) =>
         side switch
         {
-            IssueSide.Filed => BusinessMarker,
+            IssueSide.Filed or IssueSide.Briefing => BusinessMarker,
             IssueSide.Picked => kind == IssueKind.PullRequest ? AuthorMarker : ExecutorMarker,
             IssueSide.Author => AuthorMarker,
-            IssueSide.Asked => AskerMarker,
+            IssueSide.Asked => kind == IssueKind.Issue ? ExecutorMarker : AskerMarker,
             _ => throw new ArgumentOutOfRangeException(nameof(side), side, "a side every thread is on"),
         };
 
@@ -269,7 +280,7 @@ public static class TaskIssues
                 ? visible.Where(c => c.Created > since).OrderBy(c => c.Id).ToArray()
                 : [];
         var fresh = window.Where(c => FromOtherSide(c, issue.Side, me, issue.Link.Kind, posted)).ToArray();
-        var claims = issue.Side is IssueSide.Filed or IssueSide.Asked
+        var claims = issue.Side is IssueSide.Filed or IssueSide.Asked or IssueSide.Briefing
             ? window.Where(c => Trusted(c) && InboxRules.ClaimOf(c.Body).HasValue).ToArray()
             : [];
         var tellsState = issue.Side != IssueSide.Author && !(issue.Side == IssueSide.Asked && issue.LastComment is null);
@@ -443,7 +454,9 @@ public sealed record IssueLink(string Owner, string Repo, int Number, IssueKind 
 /// on. For a pull request: it is the task's own or one handed over (<see cref="Author"/>), or one the session asked a
 /// question on (<see cref="Asked"/>).
 /// </summary>
-public enum IssueSide { Filed, Picked, Author, Asked }
+// Briefing (task issue, spec docs/superpowers/specs/2026-12-10-task-issue-design.md): the task's OWN issue, kept by
+// Deskbar. Behaves as Filed wherever a side is switched on; appended last so stored order is untouched.
+public enum IssueSide { Filed, Picked, Author, Asked, Briefing }
 
 /// <summary>
 /// An issue on a task and what the watch remembers about it: the newest comment id seen (null until the first look),

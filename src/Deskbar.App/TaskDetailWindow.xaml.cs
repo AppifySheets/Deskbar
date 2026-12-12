@@ -830,7 +830,7 @@ public partial class TaskDetailWindow : Window
         // Asked) is listed here too, marked "(asked)", since it is a pull request and not the task's own work. Its own
         // pull requests' watched threads (side Author) are not listed again: each is already a line above.
         var pullLines = row.PullRequests.Select(p => $"[{p.Label}]({p.Url})")
-            .Concat(row.Issues.Where(i => i.Side == IssueSide.Asked)
+            .Concat(row.Issues.Where(i => i.Side == IssueSide.Asked && i.Link.Kind == IssueKind.PullRequest)
                 .Select(i => $"[{i.Link.Label}]({i.Link.Url}) (asked)" + (i.Closed ? " (closed)" : "")))
             .ToArray();
         if (pullLines.Length > 0)
@@ -843,7 +843,7 @@ public partial class TaskDetailWindow : Window
         // THE TASK'S GITHUB ISSUES (task 4c1efc97): the ones Deskbar watches for it, drawn as the pull requests are, a
         // closed one marked so (no longer watched). Only the filed and picked-up ones: the pull request threads (Author,
         // Asked) are in the section above.
-        var issues = row.Issues.Where(i => i.Side is IssueSide.Filed or IssueSide.Picked).ToArray();
+        var issues = row.Issues.Where(i => i.Side is IssueSide.Filed or IssueSide.Picked or IssueSide.Briefing || i is { Side: IssueSide.Asked, Link.Kind: IssueKind.Issue }).ToArray();
         if (issues.Length > 0)
         {
             side.Children.Add(Section("Issues"));

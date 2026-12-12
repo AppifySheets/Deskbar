@@ -52,6 +52,23 @@ public sealed class TaskIssueStoreTests : IDisposable
         Assert.Equal([new TaskIssue(Issue3, IssueSide.Filed, 0, false)], again.Tasks.Single().Issues);
     }
 
+    // Task issue: Briefing starts like Filed (seen from comment 0, no Since), and the word "briefing" survives tasks.json.
+    [Fact]
+    public void A_briefing_issue_starts_like_a_filed_one_and_reads_back()
+    {
+        var (board, task) = Made();
+        var added = board.AddIssue(task.Id, Issue3, IssueSide.Briefing, clock).Value;
+        Assert.Equal([new TaskIssue(Issue3, IssueSide.Briefing, 0, false)], added.Tasks.Single().Issues);
+
+        Directory.CreateDirectory(dir);
+        var store = new JsonTaskStore(dir);
+        Assert.True(store.Save(added).IsSuccess);
+        Assert.Equal(IssueSide.Briefing, store.Load().Value.Tasks.Single().Issues.Single().Side);
+
+        File.WriteAllText(Path.Combine(dir, "tasks.json"), File.ReadAllText(Path.Combine(dir, "tasks.json")).Replace("\"briefing\"", "\"nonsense\""));
+        Assert.Equal(IssueSide.Filed, store.Load().Value.Tasks.Single().Issues.Single().Side);
+    }
+
     [Fact]
     public void A_picked_up_issue_starts_unlooked_at()
     {

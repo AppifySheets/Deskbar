@@ -162,6 +162,15 @@ public sealed class InboxRulesTests
             new TaskBoard([Task(TaskStatus.InProgress, IssueSide.Picked, new IssueLink("o", "r", 4))]), new HashSet<string>()));
     }
 
+    // Task issue: an open task holding its own Briefing issue is the one to wake when the thread is assigned to this login.
+    [Fact]
+    public void An_open_task_holding_its_briefing_issue_is_woken()
+    {
+        var briefing = Task(TaskStatus.InProgress, IssueSide.Briefing);
+
+        Assert.Equal(new InboxStep.Wake(briefing.Id), InboxRules.Decide(Thread(T), new TaskBoard([briefing]), new HashSet<string>()));
+    }
+
     [Fact]
     public void Left_alone_thread_is_skipped()
     {

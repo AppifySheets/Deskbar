@@ -470,7 +470,9 @@ public sealed partial class RemoteControl
     // Only when the task has no thread and no pull request under that key already: a session answering on its OWN pull
     // request (side Author, added with it by AddPullRequest) or on one it picked up must not gain an asked entry beside
     // it, and an own pull request's thread may have been dropped while the pull request stays (Done, deploy), which still
-    // is no question asked. The answer then names it with the marker its comments start with (SessionBriefing.Opened).
+    // is no question asked. A `gh issue comment` is the same on an issue (task issue, spec
+    // docs/superpowers/specs/2026-12-10-task-issue-design.md): another task's Briefing issue becomes Asked, while the
+    // task's own Briefing issue is Known and adds nothing. The answer then names it with the marker its comments start with (SessionBriefing.Opened).
     static Maybe<string> PullRequestsOpened(TaskService service, ClaudeHookEvent hook)
     {
         var links = TaskPullRequests.Created(hook.ToolCommand, hook.ToolOutput);
