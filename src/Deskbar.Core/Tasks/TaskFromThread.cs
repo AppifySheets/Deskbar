@@ -15,7 +15,7 @@ public sealed record ThreadFacts(string Title, string Body, string Author, strin
     const string ClaudeLabel = "claude";
 
     /// <summary>
-    /// Whether the thread is the inbox's to give (spec "The button", step 4): it has the `claude` label, and either it is an
+    /// Whether the thread is the inbox's to give (spec "The button", step 4): it is open, has the `claude` label, and either it is an
     /// issue nobody is assigned to (<see cref="IsIntake"/>), or <paramref name="login"/> is its ONLY assignee.
     /// </summary>
     // One rule for both ends of a click-made task, so they cannot drift: the click marks the task Unclaimed with it
@@ -23,8 +23,11 @@ public sealed record ThreadFacts(string Title, string Body, string Author, strin
     // have moved between the click and the press. A thread shared with someone else is theirs too, and Start must not claim
     // it over them. A pull request with no assignees is not free: the inbox never takes an unassigned pull request as intake.
     // Assignees are lower case in the facts; the login is compared the same way.
+    // Final review of PR 2, M4: a closed thread is nobody's to take (the inbox lists open threads only), so it is never
+    // free, and a click on it never marks its task Unclaimed.
     public bool FreeForClaude(IssueLink thread, Maybe<string> login) =>
-        Labels.Contains(ClaudeLabel)
+        Open
+        && Labels.Contains(ClaudeLabel)
         && (IsIntake(thread) || login.Match(me => Assignees.Count == 1 && Assignees[0] == me.ToLowerInvariant(), () => false));
 
     /// <summary>
@@ -76,12 +79,14 @@ public sealed class TaskFromThread(TaskService tasks, Func<IssueLink, Task<Resul
     // Touched only on the UI thread (control commands and their continuations run there), so a plain dictionary is enough.
     readonly Dictionary<string, Task<Result<Guid>>> inFlight = [];
 
-    // A task holding the thread as its own briefing or as picked up, on any status (a closed one too: it is the task's
-    // history, and Deskbar does not make a second). An Author or Asked side does not count: those threads are the task's own
-    // pull request or a question it put, not the work the thread asks for. The newest holder wins.
+    // A task holding the thread as its own briefing, as picked up, or as its own pull request (Author), on any status (a
+    // closed one too: it is the task's history, and Deskbar does not make a second). Final review of PR 2, I2: the owner
+    // clicking the button atop their own pull request opens the task that made it, rather than a second task asking that
+    // task. An Asked side still does not count: that thread is a question the task put on someone else's work, not the
+    // work itself, so a click on it makes the task the thread asks for. The newest holder wins.
     Maybe<Guid> Holder(IssueLink thread) =>
         tasks.Board.Tasks
-            .Where(t => t.Issues.Any(i => i.Link.Key == thread.Key && i.Side is IssueSide.Briefing or IssueSide.Picked))
+            .Where(t => t.Issues.Any(i => i.Link.Key == thread.Key && i.Side is IssueSide.Briefing or IssueSide.Picked or IssueSide.Author))
             .OrderByDescending(t => t.UpdatedAt)
             .Select(t => Maybe.From(t.Id))
             .FirstOrDefault();

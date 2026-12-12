@@ -104,6 +104,11 @@ public class TaskLinkTests
     [InlineData("https://github.com/\u212Aevin/r/issues/1")] // Kelvin sign is not ASCII K
     [InlineData("https://github.com/o/r/issues/0")]
     [InlineData("https://github.com/o/r/issues/99999999999")]
+    // Final review of PR 2, M2: the address must be exactly the thread's, so a query or a fragment is refused, not dropped.
+    [InlineData("https://github.com/o/r/pull/7?tab=files")]
+    [InlineData("https://github.com/o/r/issues/3#issuecomment-5")]
+    [InlineData("deskbar://new/https%3A%2F%2Fgithub.com%2Fo%2Fr%2Fpull%2F7%3Ftab%3Dfiles")]
+    [InlineData("deskbar://new/https%3A%2F%2Fgithub.com%2Fo%2Fr%2Fissues%2F3%23issuecomment-5")]
     public void Anything_but_a_github_issue_or_pull_request_is_refused(string link) =>
         Assert.False(TaskLink.ThreadOf(link).HasValue);
 

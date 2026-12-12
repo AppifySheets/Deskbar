@@ -94,9 +94,14 @@ public sealed class ClaudeInboxTests
             return Task.FromResult(Result.Success(new IssueFacts(false, "", comments)));
         }
 
+        // Runs when this PC posts its claim, before the claim is written: something that happens on the board while the
+        // claim's calls are out (a click on the Start a Deskbar task button, final review of PR 2, M6).
+        public Action? OnPost { get; set; }
+
         public Task<Result<long>> Post(IssueLink link, string body)
         {
             Calls.Add($"post {link.Key}");
+            OnPost?.Invoke();
             if (PostFails) return Task.FromResult(Result.Failure<long>("HTTP 502: Bad Gateway"));
             if (Race) On(link).Add(Claim(OtherPc, next));
             var mine = new IssueComment(next + 1, Me, body, $"https://example.test/c{next + 1}", null, Association);
@@ -797,6 +802,49 @@ public sealed class ClaudeInboxTests
         Assert.Empty(inbox.Nudges);
         Assert.Single(inbox.Tasks.Board.Tasks);
         Assert.Single(inbox.GitHub.On(Issue3));
+    }
+
+    // Final review of PR 2, M7: the won claim's seen mark must survive a tick whose assigned list does not show the thread
+    // yet (a tick in flight when the claim won, or a list lagging behind the claim's self-assignment). Before, that tick
+    // overwrote `seen` without the thread, and the next tick that listed it counted it as an arrival and woke the task.
+    [Fact]
+    public void A_won_claim_for_start_wakes_nothing_after_a_tick_that_does_not_list_the_thread_yet()
+    {
+        using var inbox = new Inbox(ClickMade(), h => h.Facts = h.Facts with { Assignees = [] });
+        inbox.First();
+        Assert.IsType<ClaimOutcome.Won>(ClaimForStart(inbox));
+        Assert.True(inbox.Tasks.Claimed(inbox.Tasks.Board.Tasks.Single().Id).IsSuccess);
+        // The assigned list lags: still empty on the next tick.
+        inbox.Next();
+        // Then it lists the thread, and again a tick later.
+        inbox.GitHub.Assigned = Threads(Thread(Issue3, Made.AddMinutes(1)));
+        inbox.Next();
+        inbox.Next();
+
+        Assert.Empty(inbox.Nudges);
+        Assert.Single(inbox.Tasks.Board.Tasks);
+        Assert.Single(inbox.GitHub.On(Issue3));
+    }
+
+    // Final review of PR 2, M6: a click on the button lands while the inbox's claim is out (between the look and the claim
+    // winning). The inbox looks the holder up again before its take, so the click's task is the only one, and nothing is
+    // started; the claim it won stays on the thread for Start to find.
+    [Fact]
+    public void A_click_landing_during_an_inbox_claim_gives_one_task()
+    {
+        using var inbox = new Inbox(hub: h => h.Assigned = Threads(Thread(Issue3, Made)));
+        inbox.GitHub.OnPost = () => inbox.Tasks.TakeClicked(Thread(Issue3, Made), inbox.Place, Maybe<Guid>.None, unclaimed: true);
+
+        inbox.First();
+
+        var task = Assert.Single(inbox.Tasks.Board.Tasks);
+        Assert.True(task.Unclaimed);
+        Assert.Empty(inbox.Starts);
+        Assert.Equal(Maybe.From(ThisPc), InboxRules.ClaimOf(Assert.Single(inbox.GitHub.On(Issue3)).Body));
+        // Start pressed on the click's task finds this PC's claim the earliest and wins without posting again.
+        inbox.GitHub.Calls.Clear();
+        Assert.IsType<ClaimOutcome.Won>(ClaimForStart(inbox));
+        Assert.DoesNotContain(inbox.GitHub.Calls, c => c.StartsWith("post ", StringComparison.Ordinal));
     }
 
     // A thread no longer the inbox's to give (assigned to someone else since the click): nobody claims it, so nothing is

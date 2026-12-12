@@ -386,6 +386,53 @@ public sealed class TaskIssuesTests
         Assert.Equal([1L], step.NewComments.Select(c => c.Id));
     }
 
+    // Final review of PR 2, I1: a pull request a click on the Start a Deskbar task button put on a task (TaskIssue.Clicked)
+    // asks its owner, so it writes the asker marker. The owner's own task holds it as Author and writes the author marker,
+    // and each hears the other: the owner is woken by the clicker's marked question, the clicker by the owner's marked
+    // answer, both under one login. A clicked issue keeps the executor marker; an inbox-taken pull request keeps author.
+    [Fact]
+    public void A_clicked_pull_request_asks_and_hears_the_owners_answers()
+    {
+        Assert.Equal(TaskIssues.AskerMarker, TaskIssues.OwnMarker(IssueSide.Picked, IssueKind.PullRequest, clicked: true));
+        Assert.Equal(TaskIssues.ExecutorMarker, TaskIssues.OwnMarker(IssueSide.Picked, IssueKind.Issue, clicked: true));
+        Assert.Equal(TaskIssues.AuthorMarker, TaskIssues.OwnMarker(IssueSide.Picked, IssueKind.PullRequest));
+
+        var question = Comment(1, "p", TaskIssues.AskerMarker + "\nWhy the second lock?");
+        var answer = Comment(2, "p", TaskIssues.AuthorMarker + "\nThe first is per window.");
+        // The owner's Author task: the clicker's question is the other side, its own answer is not.
+        Assert.True(TaskIssues.FromOtherSide(question, IssueSide.Author, "p", IssueKind.PullRequest));
+        Assert.False(TaskIssues.FromOtherSide(answer, IssueSide.Author, "p", IssueKind.PullRequest));
+        // The clicker's task: the owner's answer is the other side, its own question is not.
+        Assert.True(TaskIssues.FromOtherSide(answer, IssueSide.Picked, "p", IssueKind.PullRequest, clicked: true));
+        Assert.False(TaskIssues.FromOtherSide(question, IssueSide.Picked, "p", IssueKind.PullRequest, clicked: true));
+
+        // Step reads the bit off the thread: the clicker's look tells the owner's answer only, the owner's the question only.
+        var facts = new IssueFacts(false, "", [question, answer]);
+        var clicker = new TaskIssue(Pr7, IssueSide.Picked, 0, false, Clicked: true);
+        var owner = new TaskIssue(Pr7, IssueSide.Author, 0, false);
+        Assert.Equal([2L], TaskIssues.Step(clicker, facts, "p").NewComments.Select(c => c.Id));
+        Assert.Equal([1L], TaskIssues.Step(owner, facts, "p").NewComments.Select(c => c.Id));
+        // And the nudge tells the clicker's session to answer with the asker marker.
+        var nudge = TaskIssues.Nudge(Pr7, TaskIssues.Step(clicker, facts, "p"));
+        Assert.Contains($"starting with the line `{TaskIssues.AskerMarker}`", nudge);
+    }
+
+    // Final review of PR 2, M1: a click-made task waiting for Start (Unclaimed) hears another PC's claim on its Picked
+    // thread as a line, so the clicker sees the thread was taken before pressing Start. Once claimed, it hears none.
+    [Fact]
+    public void An_unclaimed_picked_thread_hears_claims()
+    {
+        var claim = Comment(2, "bob", InboxRules.ClaimBody(Guid.NewGuid(), "bob", "PC1"));
+        var thread = new TaskIssue(Issue3, IssueSide.Picked, 1, false, Clicked: true);
+        var facts = new IssueFacts(false, "", [claim]);
+
+        var waiting = TaskIssues.Step(thread, facts, "jane", unclaimed: true);
+        Assert.Equal([claim], waiting.Claims);
+        Assert.False(waiting.Tells);
+
+        Assert.Empty(TaskIssues.Step(thread, facts, "jane").Claims);
+    }
+
     // Claude inbox (spec "The flow" step 6): the PC that takes a thread posts a claim comment on it. On the asking task it
     // is one line, never a wake: the claim is not an answer, and a session started for it would have nothing to do.
     [Fact]
