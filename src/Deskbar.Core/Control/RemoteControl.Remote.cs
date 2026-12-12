@@ -104,10 +104,14 @@ public sealed partial class RemoteControl
                 disk = load.Disk,
                 steal = load.Steal,
                 claudeSessions = load.ClaudeSessions,
+                // The sessions in a turn, which the cap is compared with.
+                claudeWorking = load.ClaudeWorking,
                 claudeMemory = load.ClaudeMemory,
                 cap = load.Cap,
                 busy = load.Busy,
                 at = load.At,
+                // When it arrived here, on this PC's clock; null when none has come since the server last connected.
+                received = link.LoadAt,
             }
             : null,
     };

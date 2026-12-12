@@ -14,8 +14,13 @@ namespace Deskbar.App;
 // .claude-mockups/server-load/server-load-buttons.html: after this PC's cells, a hairline, then one 20 DIP button per paired
 // server, a two-character tag on top and three level bars under it (CPU, MEM, DISK), each filled from the bottom to its
 // value in the stat's hue over a track of the same hue at alpha 0x38. No history and no GPU: the level now is what a glance
-// at "where can a session go" needs, and two servers then take about 45 DIP, so this PC's cells keep their names beside
-// their values.
+// at "where can a session go" needs. Each server takes 22 DIP of the line and the hairline 7, so two take about 51 DIP: on
+// a wide bar their names stay beside their values, but on a 226 DIP bar the cells drop under StatsStrip's switch (about 214
+// DIP) and the names go inside the graphs, as on any narrow bar.
+//
+// ACROSS THE SEAM this PC's strip gets a left margin as wide as the servers' panel (CentreStatsOnSeam), so the strip stays
+// centred on the bar and its four cells still split two a screen at the seam (StatsStrip.FitToSeam); the margin is empty
+// space on the left screen, the price of keeping the split.
 //
 // What each button shows is decided in Core (ServerLoadViews.Of: the tag, the levels, the look and the tooltip's lines), so
 // this file only draws it:
@@ -91,7 +96,18 @@ public partial class FloatingBar
             Visibility = Visibility.Collapsed,
         };
         serverLoadPanel.Children.Add(new Border { Width = 1, Margin = new Thickness(3, 3, 3, 3), Background = ServerHairline });
+        // The panel's width changes as servers come and go; the strip's seam margin follows it.
+        serverLoadPanel.SizeChanged += (_, _) => CentreStatsOnSeam();
         return serverLoadPanel;
+    }
+
+    // Across the seam, a left margin on this PC's strip as wide as the servers' panel, so the strip stays centred on the bar
+    // (see the header); none off the seam or with no server shown.
+    void CentreStatsOnSeam()
+    {
+        if (statsButton is null || serverLoadPanel is null) return;
+        var room = AcrossSeam && serverLoadPanel.Visibility == Visibility.Visible ? serverLoadPanel.ActualWidth : 0;
+        if (statsButton.Margin.Left != room) statsButton.Margin = new Thickness(room, 0, 0, 0);
     }
 
     // Draws every paired server's button from its view. On the UI thread.

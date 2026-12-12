@@ -154,7 +154,11 @@ public partial class FloatingBar
             ? Visibility.Visible
             : Visibility.Collapsed;
 
-    void FitStatsToSeam() => statsStrip?.FitToSeam(AcrossSeam);
+    void FitStatsToSeam()
+    {
+        statsStrip?.FitToSeam(AcrossSeam);
+        CentreStatsOnSeam();
+    }
 
     // The line's widths, written to the trace only when they change (like FloatingBar.DumpRowGeometry), so it can
     // say what width the cells were actually given on the seam and off it.

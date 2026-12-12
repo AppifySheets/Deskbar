@@ -977,6 +977,11 @@ public sealed partial class ClaudeSessions : IDisposable
     // a measurement, and could not show the cap being passed by the user's own starts.
     int Running() => ClaudeRunning.Count(KeeperView(lastLive.ToList()), wokenAt, scheduler.Now, tasks.TurnsStarted, tasks.TurnsEnded);
 
+    // The same count for a server's cap and load report (server-first placement PR 2, RemoteHosting and HostLoadReporter): the
+    // sessions in a turn, hosted ones included (they are in this PC's `claude agents` list). Read off the UI thread: every
+    // input is an immutable snapshot swapped whole.
+    internal int SessionsInTurn() => Running();
+
     // Whether a listed session is in a turn, for Compact's and Clear's "press Stop first" refusals (task c33113c5): listed
     // in a turn (not TurnOver) and no Stop hook since its last prompt, the rule the page's working mark and its Stop button
     // follow (ClaudeActivity's header). A session whose turn ended while a background job of its own runs on can stay
