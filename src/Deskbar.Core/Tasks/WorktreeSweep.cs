@@ -14,7 +14,7 @@ namespace Deskbar.Core.Tasks;
 // the verdict.
 //
 // WHEN IN DOUBT, KEEP. Each check that fails becomes the reason the worktree is kept, checked in the spec's order:
-// owners, locked or Deskbar's own folder, a live session, recent activity, real changes, work not on the default
+// owners, shared or in use by an open task (Deskbar-reports#52), locked or Deskbar's own folder, a live session, recent activity, real changes, work not on the default
 // branch, then processes. The first failing check is the reason; the list of reasons is what "kept for you to judge"
 // shows Petre.
 
@@ -25,6 +25,9 @@ public sealed record WorktreeOwner(
     TaskStatus Status,
     Maybe<DateTimeOffset> ClosedAt,
     IReadOnlyList<string> SessionIds);
+
+/// <summary>The latest use of a worktree by a session of a task that is not Closed (WorktreeOwnership.OpenUse): whose, and when.</summary>
+public sealed record WorktreeUse(string Title, DateTimeOffset At);
 
 /// <summary>A process found running from a worktree's folder (image path under it, or command line naming it).</summary>
 public sealed record WorktreeProcess(int Pid, string Name, string CommandLine);
@@ -62,6 +65,12 @@ public sealed record WorktreeFacts(
     /// worktree with no owner. None when everything was read. Judged first.
     /// </summary>
     public Maybe<string> Doubt { get; init; }
+
+    /// <summary>
+    /// The latest use by a session of a task that is not Closed, owner or not (report Deskbar-reports#52): a peek counts
+    /// here, though it never makes an owner. Init, not positional, so a fact set that does not know it reads "none".
+    /// </summary>
+    public Maybe<WorktreeUse> OpenUse { get; init; }
 }
 
 /// <summary>What the rules say: remove it (ending these helper processes first) or keep it, with the reason.</summary>
@@ -82,6 +91,16 @@ public static class WorktreeSweep
     /// <summary>A task closed longer ago than this gets no chat line (so old threads are not woken), and a kept worktree older than this with no open owner is "kept for you".</summary>
     public static readonly TimeSpan Speaks = TimeSpan.FromDays(7);
 
+    /// <summary>
+    /// How recent an open task's use must be to keep a worktree (report Deskbar-reports#52). A week, so a repeating task
+    /// that runs once a day, or on weekdays, keeps the mirror it relies on through a weekend; a long-lived task that only
+    /// peeked into a closed task's worktree holds it back a week at most, never for good.
+    /// </summary>
+    public static readonly TimeSpan InUse = TimeSpan.FromDays(7);
+
+    // An open task used it within InUse: a worktree somebody is still relying on, owner or not.
+    static bool UsedLately(WorktreeFacts f, DateTimeOffset now) => f.OpenUse.Where(u => now - u.At < InUse).HasValue;
+
     // Helpers that rules 1 and 2 already make leftovers: ended before removal. Anything else running from the folder
     // (a Deskbar.exe test build Petre runs) keeps the worktree.
     static readonly string[] HelperNames = ["testhost.exe", "VBCSCompiler.exe", "node.exe"];
@@ -100,6 +119,12 @@ public static class WorktreeSweep
         f.Doubt.HasValue ? f.Doubt.Value
         : f.Owners.FirstOrDefault(o => o.Status != TaskStatus.Closed) is { } open
             ? $"not closed: task \"{open.Title}\" is {open.Status}"
+        // Report Deskbar-reports#52. Several tasks owning one worktree is a shared one (a mirror that a repo's hook keeps
+        // for every session), not one task's leftover: closing those tasks is not a reason to remove it, and removing it
+        // would also say "Removed its worktree" on every one of them. Kept; past a week it shows as kept for Petre to judge.
+        : f.Owners.Count > 1 ? $"shared: {f.Owners.Count} tasks worked in it"
+        // A session of an open task used it lately, even if it only peeked in: someone still relies on it.
+        : UsedLately(f, now) ? $"in use: task \"{f.OpenUse.Value.Title}\" used it {f.OpenUse.Value.At.ToLocalTime():yyyy-MM-dd HH:mm}"
         : f.Locked ? "locked by git"
         : f.DeskbarRunsHere ? "Deskbar runs from it"
         : f.LiveSessionThere ? "a session is at it"
@@ -126,5 +151,7 @@ public static class WorktreeSweep
     public static bool KeptForYou(WorktreeFacts facts, WorktreeVerdict verdict, DateTimeOffset now) =>
         verdict is WorktreeVerdict.Keep
         && facts.Owners.All(o => o.Status == TaskStatus.Closed)
+        // In use by an open task is as plainly in use as an open owner (report Deskbar-reports#52).
+        && !UsedLately(facts, now)
         && now - facts.Created > Speaks;
 }
