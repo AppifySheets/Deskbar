@@ -231,10 +231,15 @@
                         <!-- TASK ISSUES ON GITHUB (spec docs/superpowers/specs/2026-12-10-task-issue-design.md, "Which repository,
                              and when the issue is opened"; ManageWindow.TaskIssues.cs; AppState.TaskIssueSwitches). The rows are
                              built in code: one three-state checkbox per owner and per repository (checked on, unchecked off,
-                             filled square no switch) with a grey note of the effective state. `task-issues` is its twin. -->
+                             filled square no switch) with a grey note of the effective state. `task-issues` is its twin.
+                             The default is on only for private repositories owned by the gh login itself (final review F1): an
+                             organisation, even one the login administers, is on only by a switch. An owner's switch covers its
+                             PRIVATE repositories; a public repository is on only by its own repository switch (F2). -->
                         <TextBlock Text="Task issues on GitHub" FontWeight="SemiBold" Margin="40,14,0,0"/>
                         <TextBlock TextWrapping="Wrap" Margin="40,2,0,0" Opacity="0.75"
-                                   Text="Each task gets an issue of its own on GitHub that Deskbar keeps up to date. Tick an owner or a repository to switch it on, untick it to switch it off, leave it filled to use the default: on for your own private repositories, off for the rest. A public repository's issues go to a private companion repository."/>
+                                   Text="Each task gets an issue of its own on GitHub that Deskbar keeps up to date. Tick an owner or a repository to switch it on, untick it to switch it off, leave it filled to use the default: on for the private repositories of your own GitHub account, off for the rest, organisations included. An owner's switch covers its private repositories; a public repository is on only when you tick the repository itself, and its issues then go to a private companion repository."/>
+                        <TextBlock TextWrapping="Wrap" Margin="40,6,0,0"
+                                   Text="Deskbar opens one issue a minute for open tasks in the repositories that are on."/>
                         <StackPanel x:Name="TaskIssuesPanel" Margin="40,6,0,0"/>
                         <!-- CLAUDE SESSIONS ON ANOTHER PC (docs/superpowers/specs/2026-12-07-remote-sessions-design.md, plan task 8;
                              ManageWindow.Remote.cs). Two halves on one machine: "This PC" is the client that dials a server, the

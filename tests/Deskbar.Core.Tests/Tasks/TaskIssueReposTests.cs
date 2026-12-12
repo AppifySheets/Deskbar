@@ -56,6 +56,19 @@ public class TaskIssueReposTests
         Assert.True(TaskIssueRepos.IsOn("O/Other", RepoKind.Private, Switches([("o", true)]), Mine));
     }
 
+    // Final review F2: an owner's switch is the default for its PRIVATE repositories; a public one is on only by its own
+    // repository switch, so ticking an owner never starts writing about public code.
+    [Fact]
+    public void An_owner_switch_covers_private_repositories_and_never_a_public_one()
+    {
+        Assert.False(TaskIssueRepos.IsOn("o/site", RepoKind.Public, Switches([("o", true)]), Mine));
+        Assert.False(TaskIssueRepos.IsOn("me/site", RepoKind.Public, Switches([("me", true)]), Mine));
+        Assert.True(TaskIssueRepos.IsOn("o/site", RepoKind.Public, Switches([("o", true)], [("o/site", true)]), Mine));
+        Assert.True(TaskIssueRepos.IsOn("o/site", RepoKind.Public, Switches([("o", false)], [("o/site", true)]), Mine));
+        Assert.True(TaskIssueRepos.IsOn("o/app", RepoKind.Private, Switches([("o", true)]), Mine));
+        Assert.False(TaskIssueRepos.IsOn("me/app", RepoKind.Private, Switches([("me", false)]), Mine));
+    }
+
     [Fact]
     public void A_public_repository_targets_its_tasks_companion()
     {
