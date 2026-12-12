@@ -5,6 +5,7 @@ using System.Reactive.Linq;
 using System.Reactive.Concurrency;
 using CSharpFunctionalExtensions;
 using Deskbar.App.Remote;
+using Deskbar.Hosting;
 using Deskbar.Core;
 using Deskbar.Core.Remote;
 using Microsoft.Reactive.Testing;
@@ -34,7 +35,7 @@ public sealed class RemoteLinkHostTests
         {
             Here = here.ToList();
             counted = new CountingScheduler(Clock);
-            Host = new RemoteLinkHost(Manager, secrets ?? new MemorySecretStore(), "test", counted,
+            Host = new RemoteLinkHost(new WorkspaceHostSettings(Manager), secrets ?? new MemorySecretStore(), "test", counted,
                 () => Here.ToList(), _ => IPAddress.Loopback, message => { lock (Traces) Traces.Add(message); });
         }
 

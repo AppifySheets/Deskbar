@@ -40,7 +40,9 @@ public partial class App : Application
     // ControlCommandLine for the asking end and RemoteControl for the commands.
     ControlPipeServer? controlServer;
     // The remote link's host (docs/superpowers/specs/2026-12-07-remote-sessions-design.md); null until built and after ExitApp.
-    Remote.RemoteLinkHost? remoteLink;
+    Deskbar.Hosting.RemoteLinkHost? remoteLink;
+    // What the link and the server role read of this app's settings (Deskbar.Hosting.IHostSettings over AppState).
+    Remote.WorkspaceHostSettings? hostSettings;
 
     // A paired server's machine name by its id (TaskSession.Host), for the server chips on task lines, session lines and the
     // bar (Deskbar task 5602b339). The list of servers (task 12bb31f2) names each one from its stored pairing, so the name
@@ -2333,9 +2335,12 @@ public partial class App : Application
         // serves what that holds. It runs the server and client ends of the link from the settings (RemoteServer, address,
         // port), keeps the secrets under %APPDATA%\Deskbar\remote protected with DPAPI, and starts nothing visible: with the
         // role off and no pairing it only watches the settings. Disposed in ExitApp, next to the pipe server.
-        remoteLink = new Remote.RemoteLinkHost(manager,
+        // The link lives in Deskbar.Hosting with the server role, shared with the Linux host; it reads the settings through
+        // WorkspaceHostSettings, the same object RemoteHosting is given below.
+        hostSettings = new Remote.WorkspaceHostSettings(manager);
+        remoteLink = new Deskbar.Hosting.RemoteLinkHost(hostSettings,
             new Remote.DpapiSecretStore(Path.Combine(AppPaths.NewStateDir, "remote")),
-            UpdateService.DisplayVersion);
+            UpdateService.DisplayVersion, trace: ClickTrace.Write);
         var control = new Core.Control.RemoteControl(manager, visible =>
             floatingBar is not { } bar
                 ? Result.Failure("There is no bar to change (compatibility mode).")
@@ -2831,7 +2836,7 @@ public partial class App : Application
         // takes the link's StartHosted, and after each poll of claudeSessions sends the client its records.
         // The server role lives in Deskbar.Hosting, shared with the Linux host (design 2026-12-12-linux-session-host): it reads
         // this app's settings through WorkspaceHostSettings and compares folders by Windows' rules (HostPaths.Windows).
-        remoteHosting = new Deskbar.Hosting.RemoteHosting(new Remote.WorkspaceHostSettings(manager),
+        remoteHosting = new Deskbar.Hosting.RemoteHosting(hostSettings,
             Deskbar.Core.Control.HostPaths.Windows(Deskbar.Windows.Control.LongPath.Of), remoteLink!, new Deskbar.Windows.Claude.ClaudeCli(),
             new Deskbar.Windows.Claude.GitCli(), Path.Combine(AppPaths.NewStateDir, "remote"), claudeSessions.Live,
             claudeSessions.BusyHold, ClickTrace.Write,

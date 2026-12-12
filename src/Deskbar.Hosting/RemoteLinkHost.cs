@@ -9,7 +9,7 @@ using CSharpFunctionalExtensions;
 using Deskbar.Core;
 using Deskbar.Core.Remote;
 
-namespace Deskbar.App.Remote;
+namespace Deskbar.Hosting;
 
 // THE APP'S HOST FOR THE REMOTE LINK (docs/superpowers/specs/2026-12-07-remote-sessions-design.md, plan
 // docs/superpowers/plans/2026-12-07-remote-sessions-link.md task 7). Core has the two ends of the link (LinkServer,
@@ -73,7 +73,7 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
         public ServerLink Link => new(Id, Pairing.ServerMachine, status);
     }
 
-    readonly WorkspaceManager manager;
+    readonly IHostSettings settings;
     readonly ISecretStore secrets;
     readonly LinkIdentity identity;
     readonly IScheduler scheduler;
@@ -116,18 +116,21 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
     int disposed;
 
     // The optional parameters are for tests (a virtual-time clock, a fixed set of addresses, a translation to an address
-    // that can really be bound, a trace sink); the app leaves them all out and traces through ClickTrace.
-    public RemoteLinkHost(WorkspaceManager manager, ISecretStore secrets, string appVersion,
+    // that can really be bound, a trace sink); the app leaves the first three out and passes ClickTrace.Write as the trace.
+    // `settings` is the host's (IHostSettings: the role switch, listen address, port, machine id and their changes), so
+    // the link runs the same on the Windows app and the Linux host (docs/superpowers/specs/2026-12-12-linux-session-host-
+    // design.md, step 2).
+    public RemoteLinkHost(IHostSettings settings, ISecretStore secrets, string appVersion,
         IScheduler? scheduler = null, Func<IReadOnlyList<IPAddress>>? addressesOnThisMachine = null,
         Func<IPAddress, IPAddress>? bindAs = null, Action<string>? trace = null)
     {
-        this.manager = manager;
+        this.settings = settings;
         this.secrets = secrets;
         pairings = new PairingStore(secrets);
         this.scheduler = scheduler ?? TaskPoolScheduler.Default;
         this.addressesOnThisMachine = addressesOnThisMachine ?? (() => ListenAddresses.OnThisMachine().Select(f => f.Item2).ToList());
         this.bindAs = bindAs ?? (a => a);
-        this.trace = trace ?? ClickTrace.Write;
+        this.trace = trace ?? (_ => { });
         // Made before anything subscribes: MachineId() persists the first time, which pulses StateChanged.
         // This build can host sessions for a client (RemoteHosting, step 3). Only the server's Welcome is read for it; a
         // start the server's settings do not allow is refused with the reason, which says more than a missing feature would.
@@ -136,7 +139,7 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
         // keeps the outbox (part B): the server queues for it while it is away, and both sides read it from the other. And
         // it carries a hosted session's permission questions both ways (HostedQuestionRelay on the server, HostedQuestionMirror
         // on the client; plan docs/superpowers/plans/2026-12-11-hosted-permission-cards.md).
-        identity = new LinkIdentity(manager.MachineId(), Environment.MachineName, appVersion)
+        identity = new LinkIdentity(settings.MachineId(), Environment.MachineName, appVersion)
             { Features = [LinkFeatures.HostedStart, LinkFeatures.HostedProxy, LinkFeatures.HostedOutbox, LinkFeatures.HostedPermission] };
 
         StartClients();
@@ -145,7 +148,7 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
         // one unit of async work, run one after another (Concat) on the pool, never on the thread that pulsed. Apply
         // cannot throw, but if the stream ever ended with an error the settings would stop applying silently, so the
         // error is traced.
-        var fromSettings = manager.StateChanged
+        var fromSettings = settings.Changed
             .StartWith(Unit.Default)
             .Select(_ => ReadSettings())
             .DistinctUntilChanged()
@@ -172,7 +175,7 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
     }
 
     Settings ReadSettings() =>
-        new(manager.State.RemoteServer, manager.State.RemoteListenAddress, manager.State.RemotePort);
+        new(settings.RemoteServer, settings.RemoteListenAddress, settings.RemotePort);
 
     // ---- the client side ----
 
@@ -372,7 +375,7 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
     public Result<(string Code, string Endpoint, DateTimeOffset Until)> NewPairingCode() =>
         running is { } r
             ? Result.Success(Compose(r))
-            : Result.Failure<(string, string, DateTimeOffset)>(manager.State.RemoteServer
+            : Result.Failure<(string, string, DateTimeOffset)>(settings.RemoteServer
                 ? serverState.Problem is { } problem
                     ? $"The server is not running yet. {problem}"
                     // Status is still Off for a moment after the switch, while the server is brought up: say so, not "Off".
