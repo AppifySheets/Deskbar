@@ -166,7 +166,7 @@ public sealed partial class TasksBoard
         // while the Filter sheet is folded. And, while any is on and the tabs apply, every tab's count with them all
         // cleared, which the cards show as "of N" where it differs. Not under a search, a search by id, Closed or Snoozed:
         // the cards are dimmed then and count the matches, so a total beside them would compare unlike things.
-        var hiding = InboxTabs.Hiding(filter, claudeFilter, where, assigneeFilter, goalFilter, waitingForMerge);
+        var hiding = InboxTabs.Hiding(filter, claudeFilter, where, assigneeFilter, goalFilter, waitingForMerge, hostFilter.HasValue);
         IReadOnlyDictionary<InboxTab, int> TotalsOf(InboxView all) => Enum.GetValues<InboxTab>().ToDictionary(tab => tab, all.Count);
         var totals = hiding.Count > 0 && tabbed
             ? unfiltered() switch { var all => TotalsOf(SplitOf(all.Listed, all.Nested, all.OwnKinds)) }
@@ -226,7 +226,7 @@ public sealed partial class TasksBoard
             Inbox = inbox,
             FiltersOn = InboxTabs.FiltersOn(filter, claudeFilter, where, assigneeFilter, goalFilter, PanelState.HideSubtasks,
                 // The unticked "By workspace" box counts only where it would group (severalWorkspaces).
-                PanelState.UngroupWorkspaces && severalWorkspaces, waitingForMerge),
+                PanelState.UngroupWorkspaces && severalWorkspaces, waitingForMerge, hostFilter.HasValue),
             HidingFilters = hiding.Select(f => new InboxFilterChip(f, HidingLabel(f))).ToArray(),
             InboxTotals = totals,
             FoldedHeld = foldedHeld,
@@ -259,6 +259,8 @@ public sealed partial class TasksBoard
             _ => "tasks with a Claude session",
         },
         InboxFilter.WaitingForMerge => "tasks waiting for a merge",
+        // The server filter (task 5602b339): "Only tasks running on IT-PC094".
+        InboxFilter.Host => $"tasks running on {hostFilter.Map(MachineName).GetValueOrDefault("the server")}",
         InboxFilter.Workspace => where.Workspace.HasValue ? PlaceOf(where.Workspace).Name : "tasks with no workspace",
         InboxFilter.Assignee => assigneeFilter.Kind.Map(k => k == AssigneeKind.Me ? "assigned to me" : "assigned to Claude").GetValueOrDefault(""),
         _ => goalFilter.Goal.Bind((goals?.Board ?? Deskbar.Core.Goals.GoalBoard.Empty).Get).Map(g => $"goal: {g.Title}").GetValueOrDefault("tasks with no goal"),

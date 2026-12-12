@@ -267,4 +267,40 @@ public class TaskSearchTests
         Assert.True(WaitingForMergeOnly.Admits(true, task, _ => true));
         Assert.False(WaitingForMergeOnly.Admits(true, task, _ => false));
     }
+
+    // The server filter (Deskbar task 5602b339): a server's id keeps the tasks with a live session on it, and the selected
+    // one whatever it says; an ended hosted session or a local one does not count; none returns the same board.
+    [Fact]
+    public void The_server_filter_keeps_the_tasks_running_on_that_server_and_the_selected_one()
+    {
+        var server = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        var first = TaskBoard.Empty.Create("On the server", Maybe<Guid>.None, Session("s-hosted") with { Host = server }, clock, Guid.NewGuid()).Value.Board;
+        var second = first.Create("On another server", Maybe<Guid>.None, Session("s-other") with { Host = other }, clock, Guid.NewGuid()).Value.Board;
+        var third = second.Create("Here", Maybe<Guid>.None, Session("s-local"), clock, Guid.NewGuid()).Value.Board;
+        var fourth = third.Create("Ran on the server", Maybe<Guid>.None, Session("s-ended") with { Host = server }, clock, Guid.NewGuid()).Value.Board
+            .SessionEnded("s-ended", clock);
+        var board = fourth.Create("Selected", Maybe<Guid>.None, Session("s-selected"), clock, Guid.NewGuid()).Value.Board;
+        var selected = board.Tasks.Single(t => t.Title == "Selected").Id;
+        IReadOnlyList<string> Titles(Maybe<Guid> keep = default) =>
+            HostFilter.Narrow(board, server, keep).Tasks.Select(t => t.Title).ToList();
+
+        Assert.Equal(["On the server"], Titles());
+        Assert.Equal(["On the server", "Selected"], Titles(selected));
+        Assert.Same(board, HostFilter.Narrow(board, Maybe<Guid>.None));
+    }
+
+    // The line's chip names the server of the task's newest live hosted session, and none while all run here.
+    [Fact]
+    public void A_task_is_marked_with_the_server_its_newest_live_hosted_session_runs_on()
+    {
+        var server = Guid.NewGuid();
+        var board = TaskBoard.Empty.Create("Mixed", Maybe<Guid>.None, Session("s-local"), clock, Guid.NewGuid()).Value.Board;
+        var id = board.Tasks.Single().Id;
+        Assert.Equal(Maybe<Guid>.None, HostFilter.HostOf(board.Tasks.Single()));
+
+        var hosted = board.Join(id, Session("s-hosted") with { Host = server }, clock).Value;
+        Assert.Equal(server, HostFilter.HostOf(hosted.Tasks.Single()).Value);
+        Assert.Equal(Maybe<Guid>.None, HostFilter.HostOf(hosted.SessionEnded("s-hosted", clock).Tasks.Single()));
+    }
 }

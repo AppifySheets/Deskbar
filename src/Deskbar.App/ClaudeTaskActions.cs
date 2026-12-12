@@ -2110,7 +2110,7 @@ public sealed class ClaudeTaskActions : IDisposable
     // this the page said "Session ended" under a session that was already writing, for up to a poll after each resume.
     public IReadOnlyList<SessionView> SessionsOf(TaskItem task) =>
         TaskViews.SessionList(task, Latest, seams.TranscriptExists, Latest.HasValue ? activity.Working : null,
-            Latest.HasValue ? Waking : null);
+            Latest.HasValue ? Waking : null, seams.HostedBusy);
 
     // See SessionsOf. TurnsStarted and TurnsEnded are immutable snapshots, read fresh on every call, so the page's 2-second
     // poll (InboxTranscript) picks up a prompt hook between two lists.
@@ -2257,6 +2257,13 @@ public sealed record ClaudeTaskSeams(
     /// TakingMessage(TaskItem) reads for the task's working mark. Never by default, so a test that does not hand one in counts by the list alone.
     /// </summary>
     public Func<string, bool> TakingMessage { get; init; } = _ => false;
+
+    /// <summary>
+    /// Whether the paired server's latest rows say this hosted session is busy (HostedStarts.Busy, Deskbar task 5602b339),
+    /// for its state on the task page (TaskViews.SessionList). Never by default: a test that does not hand one in, and a
+    /// PC with no server, show a live hosted session idle.
+    /// </summary>
+    public Func<string, bool> HostedBusy { get; init; } = _ => false;
 
     /// <summary>
     /// What Deskbar is doing to a session that cannot run yet (ClaudeSessions.WakeStepOf, Deskbar task 05ff383d): compacting

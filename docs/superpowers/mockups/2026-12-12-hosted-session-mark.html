@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Server mark on tasks</title>
+<meta name="claude:search" content="A mockup comparing two ways to mark a task whose Claude session runs on another machine: a small server icon or a machine-name chip. It shows a dark floating bar line, a tasks panel row and a task page session line for each option, side by side with today's look.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffe3dc,#1c1512);--ink:light-dark(#1a1817,#f3e9e4);--teal:#0d7680;--claret:#990f3d}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Libre Franklin",system-ui,sans-serif;overflow-x:clip}
+main{max-width:1240px;margin:auto;padding:24px 16px 48px}
+h1{font-size:clamp(30px,5vw,46px);line-height:1.05;font-weight:800;margin:0 0 10px}
+h2{font-size:21px;margin:34px 0 8px}
+p{max-width:70ch;margin:0 0 10px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:14px;margin-top:14px}
+.opt{background:light-dark(#fff,#2a211d);border-radius:12px;padding:14px}
+.opt h3{margin:0 0 2px;font-size:17px}.opt .why{font-size:14px;opacity:.8;margin:0 0 10px}
+.rec{outline:3px solid var(--teal)}
+.tag{display:inline-block;background:var(--teal);color:#fff;font-size:13px;border-radius:99px;padding:1px 9px;margin-left:6px;vertical-align:2px}
+/* Deskbar's own dark surfaces, values from FloatingBar and the tasks panel */
+.surf{background:#1b1f27;color:#e6e9ef;border-radius:10px;padding:8px;margin:8px 0;font:13px/1.35 "Segoe UI",system-ui,sans-serif}
+.lbl{font-size:13px;opacity:.75;margin:10px 0 0}
+.line{display:flex;align-items:flex-start;gap:7px;padding:3px 6px;border-radius:9px}
+.mark{width:14px;height:14px;border-radius:50%;border:2px solid #6fb3ff;flex:none;margin-top:2px}
+.mark.w{border-color:#ffc861;border-top-color:transparent}
+.ttl{flex:1}
+.chip{flex:none;font-size:11px;padding:0 7px;border-radius:99px;background:#2f6e5a;color:#fff;line-height:18px}
+.host{flex:none;font-size:11px;padding:0 6px;border-radius:99px;border:1px solid #7a8496;color:#c9d0db;line-height:16px}
+.srv{flex:none;width:14px;height:14px;margin-top:2px;color:#aab4c4}
+.row{display:flex;align-items:center;gap:8px;padding:6px 8px;border-bottom:1px solid #2a303b}
+.row:last-child{border:0}
+.sq{width:9px;height:9px;border-radius:2px;background:#6fb3ff;flex:none}
+.sq.w{box-shadow:0 0 0 2px #ffc86188}
+.dim{opacity:.6}
+.tip{position:relative}
+.tip::after{content:"Runs on IT-PC094";position:absolute;left:50%;top:-24px;transform:translateX(-50%);background:#fff;color:#111;font-size:11px;padding:1px 6px;border-radius:4px;white-space:nowrap;border:1px solid #888}
+.sess{padding:4px 8px}
+</style></head><body><main>
+<h1>Mark a task by the machine its session runs on</h1>
+<p>A task whose session runs on IT-PC094 looks the same as a local one today, on all three surfaces. I recommend <b>option A</b>: one small server icon, with the machine's name on hover on the bar and panel, and written out on the task page where there is room. Option B writes the name everywhere as a chip, which is clearer but competes with the workspace chip on a line that is already tight.</p>
+<p>Limits need no change: a hosted session has no process on this PC, so the session cap, the busy hold, per-session RAM and process counts already leave it out. Details are in the task.</p>
+
+<div class="cols" id="cols"></div>
+</main>
+<script>
+{
+const srv='<svg class="srv" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="2" width="11" height="5" rx="1"/><rect x="2.5" y="9" width="11" height="5" rx="1"/><circle cx="5" cy="4.5" r=".6" fill="currentColor"/><circle cx="5" cy="11.5" r=".6" fill="currentColor"/></svg>';
+const bar=(extra,tip)=>`<div class="surf"><div class="line"><span class="mark w"></span><span class="ttl">Start task sessions on the server first, overflow to this PC</span>${extra?`<span class="${tip?'tip':''}" style="display:flex">${extra}</span>`:''}<span class="chip">Deskbar</span></div><div class="line"><span class="mark"></span><span class="ttl">Recent misses newly added tasks</span><span class="chip">Deskbar</span></div></div>`;
+const panel=extra=>`<div class="surf"><div class="row"><span class="ttl">Start task sessions on the server first</span><span class="sq w"></span>${extra}</div><div class="row"><span class="ttl">Recent misses newly added tasks</span><span class="sq"></span></div></div>`;
+const page=extra=>`<div class="surf"><div class="sess">${extra}</div><div class="sess dim">Session 3becb9a1 · joined 13:54 · ended</div></div>`;
+const opts=[
+ {h:'Today',why:'Nothing tells the two lines apart.',bar:bar(''),panel:panel(''),page:page('Session 7f2a91c0 · joined 14:02 · working')},
+ {h:'A. Server icon',rec:1,why:'14 DIP glyph before the workspace chip and after the session squares; the name on hover. The page spells it out.',bar:bar(srv,1),panel:panel(`<span class="tip" style="display:flex">${srv}</span>`),page:page(`<span style="display:inline-flex;gap:5px;align-items:center">${srv}Session 7f2a91c0 · on IT-PC094 · joined 14:02 · working</span>`)},
+ {h:'B. Machine-name chip',why:'The name is always visible, at the cost of a second chip on every hosted line.',bar:bar('<span class="host">IT-PC094</span>'),panel:panel('<span class="host">IT-PC094</span>'),page:page('Session 7f2a91c0 · <span class="host">IT-PC094</span> · joined 14:02 · working')},
+];
+document.getElementById('cols').innerHTML=opts.map(o=>`<section class="opt ${o.rec?'rec':''}"><h3>${o.h}${o.rec?'<span class="tag">recommended</span>':''}</h3><p class="why">${o.why}</p><p class="lbl">Bar task line</p>${o.bar}<p class="lbl">Tasks panel row</p>${o.panel}<p class="lbl">Task page, its sessions</p>${o.page}</section>`).join('');
+}
+</script></body></html>

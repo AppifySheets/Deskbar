@@ -198,6 +198,12 @@ public sealed partial class TasksBoard : IDisposable
     ClaudeSessionFilter claudeFilter;
     // The "Waiting for merge" chip (Deskbar task 4d890f8c), off by default, kept across opens (AppState.TasksPanel.WaitingForMergeOnly).
     bool waitingForMerge;
+    // The server filter (Deskbar task 5602b339): only the tasks running on that paired server, from a click on its machine
+    // chip on a line, a session or the bar (ShowOnServer). Not kept across opens: a fresh open and a bar kind clear it.
+    Maybe<Guid> hostFilter;
+    // A paired server's machine name by its id (TaskSession.Host), for the chips and the filter's own chip; none while
+    // the name is not known (the App reads it from the link, or the saved pairing while the link is down).
+    readonly Func<Guid, Maybe<string>> machineOf;
     // Whether the Stats view shows in place of the List or the Matrix (task 521d2b07, TasksWindow.Stats.cs). Not
     // remembered: a fresh open starts on the Inbox (the default, task 43a11881), or on the List or the Matrix, whichever
     // AppState.TasksMatrix says, once one of them was picked over it (TasksPanelState.Inbox).
@@ -418,8 +424,10 @@ public sealed partial class TasksBoard : IDisposable
         Func<TaskItem, int>? endable = null, Func<TaskItem, Maybe<string>, Result<int>>? endSessions = null,
         Func<TaskItem, string, Maybe<SessionMode>, SessionModeView?>? sessionModeOf = null,
         Func<TaskItem, string, SessionMode, Result>? switchMode = null,
-        Func<Guid, Task<Result>>? startSortOut = null, Func<bool>? sortOutAvailable = null)
+        Func<Guid, Task<Result>>? startSortOut = null, Func<bool>? sortOutAvailable = null,
+        Func<Guid, Maybe<string>>? machineOf = null)
     {
+        this.machineOf = machineOf ?? (_ => Maybe<string>.None);
         this.sessionModeOf = sessionModeOf;
         this.switchMode = switchMode;
         this.endSessions = endSessions;
@@ -597,6 +605,10 @@ public sealed partial class TasksBoard : IDisposable
             ShowSubtasks = ShowSubtasks,
             // The Filter sheet's "Waiting for merge" chip (Deskbar task 4d890f8c; FilterWaitingForMerge).
             FilterWaitingForMerge = FilterWaitingForMerge,
+            // A paired server's machine chip, and the server filter's own chip × (Deskbar task 5602b339).
+            ShowOnServer = ShowOnServer,
+            ClearServerFilter = ClearServerFilter,
+            MachineName = MachineName,
             // The Inbox's "By workspace" checkbox (task 522f234d; GroupByWorkspace).
             GroupByWorkspace = GroupByWorkspace,
             // A workspace caption's click in the Inbox (task 3bec9b6d; FoldWorkspace).
@@ -866,6 +878,7 @@ public sealed partial class TasksBoard : IDisposable
         where = TaskWorkspaceFilter.All;
         claudeFilter = ClaudeSessionFilter.Off;
         waitingForMerge = false;
+        hostFilter = Maybe<Guid>.None;
         goalFilter = TaskGoalFilter.All;
         assigneeFilter = TaskAssigneeFilter.All;
         // The box empties with the search, as RevealPastSearch does: the controller's search first, so the TextChanged
@@ -921,6 +934,7 @@ public sealed partial class TasksBoard : IDisposable
             : TaskWorkspaceFilter.All;
         claudeFilter = PanelState.ClaudeSwitch;
         waitingForMerge = PanelState.WaitingForMergeOnly;
+        hostFilter = Maybe<Guid>.None;
         goalFilter = TaskGoalFilter.All;
         assigneeFilter = TaskAssigneeFilter.All;
         // The window empties its search box in its own Open (TasksWindow.Open), so the box and this agree.
@@ -1475,6 +1489,30 @@ public sealed partial class TasksBoard : IDisposable
     }
 
     /// <summary>
+    /// A click on a paired server's machine chip (Deskbar task 5602b339): the panel opens, if it is not open, listing only
+    /// the tasks running on that server; the same server again shows every task. The one entry point for it, so the bar's
+    /// per-server load button (task 12bb31f2) filters exactly as a chip does. By the server's id, never its name.
+    /// </summary>
+    public void ShowOnServer(Guid server)
+    {
+        var again = hostFilter.Map(id => id == server).GetValueOrDefault(false) && IsOpen;
+        // Show first: a hidden panel's OpenFresh clears every filter, this one included.
+        Show();
+        hostFilter = again ? Maybe<Guid>.None : Maybe.From(server);
+        Refresh();
+    }
+
+    /// <summary>The server filter's chip × (InboxFilter.Host): every task again.</summary>
+    public void ClearServerFilter()
+    {
+        hostFilter = Maybe<Guid>.None;
+        Refresh();
+    }
+
+    /// <summary>A paired server's machine name for a chip or a sentence, "the server" while it is not known.</summary>
+    internal string MachineName(Guid server) => machineOf(server).GetValueOrDefault("the server");
+
+    /// <summary>
     /// The toolbar's "Subtasks" checkbox (task 173ef268): ticked, subtasks are drawn under their parent; unticked, they
     /// fold into the parent's line, which counts them (TaskViews.FoldSubtasks has the rule). Saved at once and kept
     /// across opens and restarts (AppState.TasksPanel.HideSubtasks), so the redraw reads it back from the state.
@@ -1856,6 +1894,7 @@ public sealed partial class TasksBoard : IDisposable
             if (!Resolve(where).Admits(task)) where = TaskWorkspaceFilter.All;
             if (!assigneeFilter.Admits(task)) assigneeFilter = TaskAssigneeFilter.All;
             if (goals is not null && !goalFilter.Admits(task, goals.Board)) goalFilter = TaskGoalFilter.All;
+            if (!HostFilter.Admits(hostFilter, task)) hostFilter = Maybe<Guid>.None;
         });
 
     // THE TASK PETRE CLICKED ON THE BAR IS ON SCREEN (Task 7 review, ruling on ShowTask). On an open panel the search and
@@ -1876,6 +1915,7 @@ public sealed partial class TasksBoard : IDisposable
         }
         if (!ClaudeWorking.Admits(claudeFilter, task.Value, Busy)) KeepClaudeFilter(ClaudeSessionFilter.Off);
         if (!WaitingForMergeOnly.Admits(waitingForMerge, task.Value, MarkWaitsForMerge)) KeepWaitingForMerge(false);
+        if (!HostFilter.Admits(hostFilter, task.Value)) hostFilter = Maybe<Guid>.None;
     }
 
     /// <summary>A line's click (see the header). The window stays open; a refusal shows on its problem line.</summary>
@@ -2338,7 +2378,11 @@ public sealed partial class TasksBoard : IDisposable
         var claudeBoard = ClaudeWorking.Narrow(searched, claudeFilter, Busy, keep: selection.Current);
         // The "Waiting for merge" chip narrows right after the switch (Deskbar task 4d890f8c), the selected task kept for the
         // same reason. `claudeBoard` is the board before it.
-        var board = WaitingForMergeOnly.Narrow(claudeBoard, waitingForMerge, MarkWaitsForMerge, keep: selection.Current);
+        var mergeBoard = WaitingForMergeOnly.Narrow(claudeBoard, waitingForMerge, MarkWaitsForMerge, keep: selection.Current);
+        // The server filter (task 5602b339) last, the selected task kept for the same reason. Every count below is taken
+        // before it, as the merge chip's are taken under the switch: it is a view of one machine's work, not a filter the
+        // counts should be read under.
+        var board = HostFilter.Narrow(mergeBoard, hostFilter, keep: selection.Current);
         // The workspace filter as it applies now: "Current workspace" becomes the workspace in front (task ed1a01fc, see
         // TaskWorkspaceFilter.Current), so the groups, the Matrix, every chip's count and the add box all follow a
         // desktop switch, which redraws through ShownStateKey (it holds CurrentWorkspaceId).
@@ -2525,6 +2569,7 @@ public sealed partial class TasksBoard : IDisposable
     string EmptyText() =>
         !search.IsBlank ? "No task matches the search."
         // The chip (task 4d890f8c) before the switch: it is the narrower of the two and the one just ticked.
+        : hostFilter.HasValue ? $"Nothing runs on {MachineName(hostFilter.Value)}."
         : waitingForMerge ? "No task waits for a merge."
         : claudeFilter switch
         {
@@ -2718,6 +2763,10 @@ public sealed partial class TasksBoard : IDisposable
         SessionList = open ? sessionsOf(task) : [],
         // Of its live sessions, how many Claude is busy in now (Task 8): their squares wear a halo.
         WorkingCount = workingOf(task),
+        // The paired server its newest live hosted session runs on, and that server's machine name, for the line's chip
+        // (Deskbar task 5602b339). None for a task whose live sessions all run on this PC.
+        Host = HostFilter.HostOf(task),
+        HostMachine = HostFilter.HostOf(task).Map(MachineName).GetValueOrDefault(),
         // Deskbar is taking a message to one of its sessions (task 573d3323): the page's mark shows Claude working.
         TakingMessage = takingMessage(task),
         // What Deskbar is doing to a session that cannot run yet (Deskbar task 05ff383d): the page's working line says it.
@@ -3380,6 +3429,16 @@ internal sealed record TaskRowView(Guid Id, string Title, string Detail, TaskSta
     public int WorkingCount { get; init; }
 
     /// <summary>
+    /// The paired server a live session of the task runs on (Deskbar task 5602b339, HostFilter.HostOf), none while all run
+    /// on this PC; with <see cref="HostMachine"/>, its machine name, drawn as a chip beside the session squares whose click
+    /// lists only that server's tasks (TasksBoard.ShowOnServer).
+    /// </summary>
+    public Maybe<Guid> Host { get; init; }
+
+    /// <summary>The machine name of <see cref="Host"/> ("the server" while unknown); null with no host.</summary>
+    public string? HostMachine { get; init; }
+
+    /// <summary>
     /// Whether Deskbar is taking a message to one of the task's sessions right now (task 573d3323, the board's
     /// `takingMessage`): from the comment until the session list can show it working. The page's mark reads it as working.
     /// </summary>
@@ -3857,6 +3916,18 @@ internal sealed partial record TasksWindowActions(
 
     /// <summary>The Filter sheet's "Waiting for merge" chip (Deskbar task 4d890f8c): true shows only the tasks waiting for a merge, false all. None, no chip.</summary>
     public Action<bool>? FilterWaitingForMerge { get; init; }
+
+    /// <summary>
+    /// A click on a paired server's machine chip (Deskbar task 5602b339, TasksBoard.ShowOnServer): only the tasks running
+    /// on that server, or every task again when it is the one already shown. None, the chip does not click.
+    /// </summary>
+    public Action<Guid>? ShowOnServer { get; init; }
+
+    /// <summary>The server filter's chip × (InboxFilter.Host, TasksBoard.ClearServerFilter).</summary>
+    public Action? ClearServerFilter { get; init; }
+
+    /// <summary>A paired server's machine name by its id, "the server" while unknown (TasksBoard.MachineName), for a page's session chips.</summary>
+    public Func<Guid, string>? MachineName { get; init; }
 
     /// <summary>The Inbox's "By workspace" checkbox (task 522f234d): true groups each section by workspace under "Everywhere", false keeps the List's order. None, no checkbox.</summary>
     public Action<bool>? GroupByWorkspace { get; init; }

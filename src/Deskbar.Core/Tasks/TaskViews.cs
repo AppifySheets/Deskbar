@@ -164,8 +164,10 @@ public enum SessionState { Working, Idle, Ended, Expired }
 /// page reads "ended by you" in place of the state word and offers no End button on it. It rides beside State rather than
 /// being a fifth SessionState, since Claude Code may keep listing a session for a while after End, and every reader of
 /// State (Open, Clear, Compact, the live square) should still see what the list says.
+/// <paramref name="Host"/> is TaskSession.Host (Deskbar task 5602b339): the paired server the session runs on, none for
+/// this PC, so the task page can put the server's machine chip on the session's line.
 /// </summary>
-public sealed record SessionView(string Id, DateTimeOffset Joined, SessionState State, bool EndedByUser = false);
+public sealed record SessionView(string Id, DateTimeOffset Joined, SessionState State, bool EndedByUser = false, Maybe<Guid> Host = default);
 
 public static class TaskViews
 {
@@ -399,11 +401,17 @@ public static class TaskViews
     // passes Deskbar's own word for it (a message being taken to it, or a turn its hooks saw begin after the last read,
     // ClaudeActivity.TurnBeganSinceList), and that word wins over the list, listed or not, until the list catches up.
     // Only while there IS a list: with none the hooks' word stands alone, as above.
+    //
+    // A SESSION ON THE PAIRED SERVER (TaskSession.Hosted, Deskbar task 5602b339) is never in this PC's list, so the list
+    // rule above would call a running one Ended, or Expired, since its transcript is on the server too. Its own rule: while
+    // the hooks call it live it is Working when the server's latest rows say it is busy (`hostedBusy`, HostedStarts.Busy)
+    // or `waking` says so, else Idle; once ended it is Ended, never Expired: the transcript is not gone, only elsewhere.
     public static IReadOnlyList<SessionView> SessionList(TaskItem task, Maybe<IReadOnlyCollection<ClaudeAgent>> listed,
-        Func<TaskSession, bool> transcriptExists, IReadOnlySet<string>? working = null, Func<string, bool>? waking = null) =>
+        Func<TaskSession, bool> transcriptExists, IReadOnlySet<string>? working = null, Func<string, bool>? waking = null,
+        Func<string, bool>? hostedBusy = null) =>
         task.Sessions
             .OrderByDescending(s => s.Joined)
-            .Select(s => new SessionView(s.Id, s.Joined, listed.Match(
+            .Select(s => new SessionView(s.Id, s.Joined, s.Hosted && !s.Moved ? HostedSessionState(s, hostedBusy, waking) : listed.Match(
                 // A session that moved to another task (TaskSession.Moved, Deskbar task 7aeaa377) runs for THAT task: here
                 // it is over, whatever Claude Code lists, or this task would show it working on the other task's turns.
                 list => s.Moved ? Gone(s, transcriptExists)
@@ -411,8 +419,14 @@ public static class TaskViews
                     : list.FirstOrDefault(a => a.SessionId == s.Id) is { } agent
                     ? (working?.Contains(s.Id) ?? agent.Busy) ? SessionState.Working : SessionState.Idle
                     : Gone(s, transcriptExists),
-                () => s.IsLive ? SessionState.Idle : Gone(s, transcriptExists)), s.EndedByUser))
+                () => s.IsLive ? SessionState.Idle : Gone(s, transcriptExists)), s.EndedByUser, s.Host))
             .ToList();
+
+    // See SessionList: a hosted session's state, from the hooks' word and the server's rows.
+    static SessionState HostedSessionState(TaskSession session, Func<string, bool>? hostedBusy, Func<string, bool>? waking) =>
+        !session.IsLive ? SessionState.Ended
+        : hostedBusy?.Invoke(session.Id) == true || waking?.Invoke(session.Id) == true ? SessionState.Working
+        : SessionState.Idle;
 
     /// <summary>
     /// How many of the task's sessions Claude is working in right now (tasks panel plan, Task 8): its LIVE sessions that
