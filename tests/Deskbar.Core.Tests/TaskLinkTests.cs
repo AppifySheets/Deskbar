@@ -73,4 +73,51 @@ public class TaskLinkTests
     [InlineData("ctl")]
     public void Refuses_anything_that_is_not_a_task_link(string? link) =>
         Assert.False(TaskLink.TaskIdOf(link).HasValue);
+
+    // THE "START A DESKBAR TASK" BUTTON (spec docs/superpowers/specs/2026-12-10-task-issue-design.md, "The button").
+    [Theory]
+    [InlineData("deskbar://new/https%3A%2F%2Fgithub.com%2FAppifySheets%2FDeskbar%2Fissues%2F12", "appifysheets", "deskbar", 12, IssueKind.Issue)]
+    [InlineData("deskbar:new/https%3A%2F%2Fgithub.com%2Fo%2Fr%2Fpull%2F7", "o", "r", 7, IssueKind.PullRequest)]
+    [InlineData("https://github.com/o/r/issues/3", "o", "r", 3, IssueKind.Issue)]
+    public void A_new_link_names_its_thread(string link, string owner, string repo, int number, IssueKind kind)
+    {
+        var thread = TaskLink.ThreadOf(link);
+        Assert.True(thread.HasValue);
+        Assert.Equal(new IssueLink(owner, repo, number, kind), thread.Value);
+        // A new link is never a task link, however it is written.
+        Assert.False(TaskLink.TaskIdOf(link).HasValue);
+        Assert.False(TaskLink.Is(link));
+    }
+
+    [Theory]
+    [InlineData("deskbar://new/https%3A%2F%2Fevil.example%2Fo%2Fr%2Fissues%2F1")]
+    [InlineData("deskbar://new/javascript%3Aalert(1)")]
+    [InlineData("deskbar://new/https%3A%2F%2Fgithub.com%2Fo%2Fr%2Fissues%2F1%2Fextra")]
+    [InlineData("deskbar://new/https%3A%2F%2Fgist.github.com%2Fo%2F1")]
+    [InlineData("deskbar://new/https%253A%252F%252Fgithub.com%252Fo%252Fr%252Fissues%252F1")] // double-encoded
+    [InlineData("deskbar://new/")]
+    public void Anything_but_a_github_issue_or_pull_request_is_refused(string link) =>
+        Assert.False(TaskLink.ThreadOf(link).HasValue);
+
+    [Fact]
+    public void A_new_link_is_never_a_task_link()
+    {
+        var thread = new IssueLink("o", "r", 3);
+        Assert.False(TaskLink.TaskIdOf(TaskLink.NewApp(thread)).HasValue);
+        Assert.False(TaskLink.Is(TaskLink.NewApp(thread)));
+        Assert.False(TaskLink.TaskIdOf(TaskLink.NewWeb(thread)).HasValue);
+    }
+
+    [Fact]
+    public void The_button_links_to_the_new_page_with_the_thread() =>
+        Assert.Equal(
+            "[![Start a Deskbar task](https://deskbar.app/badge/start-task.svg)](https://deskbar.app/new#https://github.com/o/r/issues/3)",
+            TaskLink.StartButton(new IssueLink("o", "r", 3)));
+
+    [Fact]
+    public void NewApp_round_trips_through_ThreadOf()
+    {
+        var thread = new IssueLink("o", "r", 9, IssueKind.PullRequest);
+        Assert.Equal(thread, TaskLink.ThreadOf(TaskLink.NewApp(thread)).Value);
+    }
 }
