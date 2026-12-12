@@ -120,7 +120,7 @@ public partial class TasksBoardTests
         Assert.False(PressKey(t, Key.W));
         Assert.False(PressKey(t, Key.N));
         Assert.Equal(k.Asking, t.Window.InboxPageShown);
-        Assert.False(t.Window.AddBoxShown);
+        Assert.Null(t.Controller.AddTaskWindowShown);
         Assert.Null(t.Window.OpenedMenu);
     });
 
@@ -263,11 +263,19 @@ public partial class TasksBoardTests
         menu.IsOpen = false;
     });
 
+    // N puts the keyboard in the bar's add box (TasksBoard.TypeInBar), opening nothing in the panel; where the bar has no
+    // box to give (the seam answers false), N opens the new-task window instead, so it is never dead.
     [Fact]
-    public void W_opens_the_move_menu_and_N_the_add_box() => StaThread.Run(() =>
+    public void W_opens_the_move_menu_and_N_the_bars_add_box() => StaThread.Run(() =>
     {
         var selection = new TaskSelection();
-        using var t = Build(selection: selection);
+        var typed = 0;
+        var barHasBox = true;
+        using var t = Build(selection: selection, typeInBar: () =>
+        {
+            typed++;
+            return barHasBox;
+        });
         InboxTasks(t);
         t.Controller.Show();
         PressKey(t, Key.Down);
@@ -280,7 +288,14 @@ public partial class TasksBoardTests
         menu.IsOpen = false;
 
         Assert.True(PressKey(t, Key.N));
-        Assert.True(t.Window.AddBoxShown);
+        Assert.Equal(1, typed);
+        Assert.Null(t.Controller.AddTaskWindowShown);
+
+        // Alt+N as N. With no box on the bar, the window opens.
+        barHasBox = false;
+        Assert.True(PressKey(t, Key.N, ModifierKeys.Alt));
+        Assert.Equal(2, typed);
+        Assert.NotNull(t.Controller.AddTaskWindowShown);
     });
 
     // The keys card (TasksWindow.KeysCard.cs): ? and F1 open it for the place on show, Esc closes it first.

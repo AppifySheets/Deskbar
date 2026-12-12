@@ -22,7 +22,7 @@ namespace Deskbar.App;
 // description editor by its path (OpenImage, as a saved picture does). The click target is not focusable and sits under
 // the x, so neither a click on it nor on the x moves the keyboard, and the x still only removes. The lightbox takes
 // activation, which reaches the boxes as "the keyboard left the window" (NewFocus null, as Win+Shift+S does): the
-// description editor stays open for that (EditorKeepsFocus), and a comment draft or an add box loses nothing, because
+// description editor stays open for that (EditorKeepsFocus), and a comment draft or a subtask box loses nothing, because
 // its text and pictures are the window's, not the box's (a redraw waits behind MustWait while an editor is open).
 //
 // Pending pictures are the window's, keyed by task like the text drafts (`drafts`), so a redraw while Petre is mid-draft
@@ -191,64 +191,6 @@ public partial class TasksWindow
             return null;
         }
         return (TaskImages.Join(text, [.. editorKept, .. saved.Value]), saved.Value);
-    }
-
-    // --- the add box ---------------------------------------------------------------------------------------------------
-    //
-    // A NEW TASK WITH PICTURES (task 5cc9f1d4, Petre: "add ability to paste an image into a new task ... as i can in
-    // comments; also let me add just the image without a title too"). Ctrl+V or a drop on the add box takes pictures the
-    // way a comment box does: pending, as thumbnails under the box, each with its x. Enter adds the task with the typed
-    // words as its title and the pictures as its DESCRIPTION, the task's own "what this is", which is where a new task's
-    // screenshot belongs and what a session started on it reads first (the briefing). With no words, the title is
-    // "Picture" (TaskImages.TitleFor). The files are filed under the new task's id, which only exists once the board makes
-    // the task, so the add hands TaskService a `describe` that writes them for that id, and the task and its description
-    // are one save (TaskService.AddNote). Esc, or the box closing, drops the pending pictures; nothing was written yet.
-
-    readonly List<TaskImageFiles.Pending> addImages = [];
-
-    /// <summary>For the tests: the pictures waiting in the add box.</summary>
-    internal IReadOnlyList<TaskImageFiles.Pending> AddBoxImages => addImages;
-
-    /// <summary>A paste or drop on the add box: true when it held pictures, which wait under the box; false for text alone.</summary>
-    internal bool PasteIntoAdd(IDataObject data) => PicturePaste.Took(TaskImageFiles.FromData(data), taken =>
-    {
-        addImages.AddRange(taken);
-        RefreshAddPictures();
-    });
-
-    // Hooked up once, by the constructor: the add box is built by the XAML and lives as long as the window.
-    void TakeAddPictures() => PicturePaste.Take(AddBox, PasteIntoAdd);
-
-    void RefreshAddPictures() =>
-        Fill(AddPictures, addImages.Select(Waiting).ToArray(), i =>
-        {
-            addImages.RemoveAt(i);
-            RefreshAddPictures();
-        });
-
-    // The box closed (Enter added the task, or Esc): the pictures go with it.
-    void ClearAddPictures()
-    {
-        addImages.Clear();
-        RefreshAddPictures();
-    }
-
-    // What the add hands TaskService.AddNote: none for a one-line note without pictures (a plain note, as before), else
-    // the writer of the new task's description: the lines typed after the title (`body`, TaskNote.Split), then the
-    // pending pictures saved under the new task's id. A copy of the list, so a paste landing mid-add cannot change what
-    // is written. A window's `shot` (the camera button, task 494d34ee) adds its line after the typed lines and its picture
-    // after the pending ones.
-    // A kept voice note waiting under the box (TasksWindow.Voice.cs) is saved the same way, its line after the pictures'.
-    Func<Guid, Result<string>>? AddDescription(string body, WindowShot.Shot? shot = null)
-    {
-        var text = shot is null ? body : WindowShot.WithCaption(body, shot.Caption);
-        TaskImageFiles.Pending[] pictures = shot is null ? [.. addImages] : [.. addImages, shot.Picture];
-        Voice.PendingRecording[] recordings = [.. addVoice?.Pending ?? []];
-        if (pictures.Length == 0 && recordings.Length == 0 && text.Length == 0) return null;
-        if (pictures.Length == 0 && recordings.Length == 0) return _ => Result.Success(text);
-        return id => TaskImageFiles.Save(StateDir, id, pictures, Now())
-            .Map(saved => TaskImages.Join(text, saved))
-            .Bind(described => Voice.VoiceNotes.Attach(StateDir, id, described, recordings, Now()));
     }
 
     // --- shared --------------------------------------------------------------------------------------------------------

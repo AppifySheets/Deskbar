@@ -4245,18 +4245,12 @@ public partial class App : Application
                 // "Start when there's room" under it (Deskbar task a535cefa): the same folder pick, then a start that
                 // waits its turn for a free slot, as `task start <id>` does.
                 startWhenRoom: id => claudeActions?.OfferWhenRoom(id),
-                // The add box's Enter and play button (task 7b17a573; Enter since task 64c9eb8f, Ctrl+Enter before): the
-                // same start in the background, with no terminal, and nothing opens (task bb7c200c: the bar's chip lists it).
+                // The new-task window's "Add and start Claude" (task 7b17a573, once the panel's add box's Enter and play
+                // button): the same start in the background, with no terminal, and nothing opens (task bb7c200c: the bar's
+                // chip lists it).
                 startClaudeInBackground: id => claudeActions?.OfferInBackground(id),
-                // The add box's open-in-window button (task 567c28f9): the same start, then the task's own window.
-                startClaudeAndOpen: id => claudeActions?.OfferInBackgroundAndOpen(id),
-                // Whether a plain Enter in the add box starts Claude (task 64c9eb8f), as the bar's; the panel's add box adds
-                // no subtasks, so no parent.
-                enterStartsClaude: workspace => claudeActions?.EnterStartsClaude(workspace, Maybe<Guid>.None) == true,
-                // The add chip's "Sort it out" (sort-out session design): the short sort-out session on the note just added.
+                // A line menu's "Sort it out (again)" (sort-out session design): the short sort-out session on that task.
                 startSortOut: id => claudeActions?.StartSortOut(id) ?? Task.FromResult(Result.Failure(ClaudeActionsNotReady)),
-                // And offered on the add chip only while one could start (final review, M1).
-                sortOutAvailable: () => claudeActions?.CanStartSortOut == true,
                 // A paired server's machine name for the server chips (Deskbar task 5602b339): MachineOf.
                 machineOf: MachineOf,
                 // And the paired servers, for the machine chips of the Inbox's workspace row (Deskbar task 5602b339).
@@ -4266,11 +4260,6 @@ public partial class App : Application
                 deskbarAnswer: (id, option) => hostedStarts is { } hosted && claudeActions is { } actions
                     ? hosted.AnswerStartAgain(id, option, actions.StartForComment)
                     : Maybe<Result>.None,
-                // The add box's camera (task 494d34ee): the window Petre was in before Deskbar, which only the bar's
-                // foreground hook knows (a click in the panel makes the panel the window in front). Read at the press.
-                shootWindow: () => WindowShot.Of(floatingBar?.WindowBeforeDeskbar ?? 0),
-                // The add box's "/" list of skills (task 3a872301), as the bar's (WorkspaceSkillsOf).
-                workspaceSkills: WorkspaceSkillsOf,
                 // The comment boxes' "/" list of skills (task 29bdd158): the skills where the task's session runs.
                 taskSkills: TaskSkillsOf,
                 taskMentions: TaskMentionsOf,
@@ -4324,7 +4313,7 @@ public partial class App : Application
                 // machines the task's latest session can move to now, and the move.
                 restartTargets: task => sessionMover?.Targets(task) ?? [],
                 restartOn: (task, where) => sessionMover?.Restart(task, where) ?? Result.Failure<string>("Sessions can move to another machine only while the remote link runs."),
-                // "Start on" in both "⋯" menus and the add box's pill (server-first placement PR 4), the twins of
+                // "Start on" in both "⋯" menus (server-first placement PR 4), the twins of
                 // `task start <id> --on <where>`: the paired servers its list is made from.
                 pairedServers: () => remoteLink?.Servers ?? [],
                 // A session line's Compact and Clear (task 3cd6deba): /compact on that session, or a fresh session on the task.
@@ -4335,6 +4324,10 @@ public partial class App : Application
                 clearSession: (task, session) => claudeActions?.ClearSession(task, session, askPastReserve: true) ?? Result.Failure(ClaudeActionsNotReady),
                 // A comment, an answer button and Reevaluate ask first inside the usage reserve too (task 7b445bda).
                 goPastReserve: GoPastReserve,
+                // Whether the new-task window offers "Add and start Claude" on its workspace (task 64c9eb8f's rule, as the
+                // bar's add box asks it): sessions on, Claude Code installed, a folder to start in. No parent: the window
+                // adds no subtasks.
+                claudeStartsOn: workspace => claudeActions?.EnterStartsClaude(workspace, Maybe<Guid>.None) == true,
                 // Where a session's transcript is (the Inbox page reads Claude's messages and steps from it, and the Terminal
                 // tab draws it). A hosted session's is its mirrored copy (remote sessions step 6, TranscriptToRead).
                 transcriptOf: session => claudeSessions?.TranscriptToRead(session) ?? Maybe<string>.None,
@@ -4373,6 +4366,9 @@ public partial class App : Application
                 // A window reopened at start where it was left (Deskbar task de17bc89): moved to its workspace only, with
                 // no switch or activation, so a start does not take the keyboard from where Petre is working.
                 PutTaskWindowBack = (hwnd, workspace) => BringTaskWindowHere(hwnd, workspace, activate: false, raise: false),
+                // The panel's N: the keyboard to the bar's "Add to deskbar…" box, as a click in it gives it; false when the
+                // bar has no such box on show, and the panel opens the new-task window instead.
+                TypeInBar = () => floatingBar?.TypeNewTask() ?? false,
                 // A link in a task's text, once TasksBoard.OpenLink has gone to the task's workspace (Deskbar task 18f7e775):
                 // a web link the browser would put in its window on another desktop, taking Petre there, opens in a new
                 // browser window here instead (WorkspaceManager.OpenLinkHere has the measurement). The trace line says

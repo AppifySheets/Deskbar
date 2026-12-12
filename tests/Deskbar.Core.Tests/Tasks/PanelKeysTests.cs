@@ -51,6 +51,10 @@ public class PanelKeysTests
         Assert.DoesNotContain(PanelKeys.For(PanelPlace.Stats), k => k.Keys == "Up / Down");
         Assert.DoesNotContain(PanelKeys.For(PanelPlace.InboxPage), k => k.Does == "Select the line above or below");
         Assert.Contains(PanelKeys.For(PanelPlace.InboxPage), k => k.Does == "Scroll the page");
+        // N types in the bar's box everywhere, and Shift+N opens the window everywhere too: on a page it works while the
+        // page's box does not have the keyboard (TasksWindow.Keys.cs), so the card lists it there as well.
+        Assert.All(Enum.GetValues<PanelPlace>(), place => Assert.Contains(new PanelKey("N or Alt+N", "Type a task in the bar's box"), PanelKeys.For(place)));
+        Assert.All(Enum.GetValues<PanelPlace>(), place => Assert.Contains(new PanelKey("Shift+N", "New task in its own window"), PanelKeys.For(place)));
         // Every place ends with the card's own key, so it is always where the eye lands last.
         Assert.All(Enum.GetValues<PanelPlace>(), place => Assert.Equal(new PanelKey("? or F1", "These keys"), PanelKeys.For(place)[^1]));
     }

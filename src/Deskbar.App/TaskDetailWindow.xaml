@@ -44,7 +44,7 @@
             <ScrollViewer x:Name="PART_ContentHost" Focusable="False"
                           HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled"/>
         </ControlTemplate>
-        <!-- A box's edge goes blue while it has the keyboard, as the panel's add and search boxes do. -->
+        <!-- A box's edge goes blue while it has the keyboard, as the panel's search box does. -->
         <Style x:Key="FieldEdge" TargetType="Border">
             <Setter Property="Background" Value="#FF15161A"/>
             <Setter Property="BorderThickness" Value="1"/>

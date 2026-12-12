@@ -4,10 +4,9 @@ using Deskbar.Core.Domain;
 namespace Deskbar.Core.Remote;
 
 // THE CHOICES OF WHERE A TASK'S SESSIONS RUN, as lists a person picks from (server-first placement PR 4, layout B of the
-// mockup .claude-mockups/manage-servers/index.html, Petre's pick). Three places show the same list:
+// mockup .claude-mockups/manage-servers/index.html, Petre's pick). Two places show the same list:
 //   * Manage's Servers tab, "Run sessions on": one dropdown per repo folder, the twin of `remote run-on <folder> <word>`;
-//   * a task's menu, "Start on", beside "Start Claude on this": the twin of `task start <id> --on <word>`;
-//   * the tasks panel's add box, its "Start on" pill: the same pin, set on the task being added.
+//   * a task's menu, "Start on", beside "Start Claude on this": the twin of `task start <id> --on <word>`.
 // Pure, so a unit test pins every entry without a window. The app only draws it.
 //
 // THE LIST, in the mockup's order:

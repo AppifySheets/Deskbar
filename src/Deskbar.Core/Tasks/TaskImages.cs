@@ -58,7 +58,7 @@ public static class TaskImages
     }
 
     /// <summary>
-    /// The title of a new task made in the tasks panel's add box: the words typed, or, when only pictures were pasted
+    /// The title of a new task made in an add box or the new-task window: the words typed, or, when only pictures were pasted
     /// (Petre: "let me add just the image without a title too"), "Picture" or "Pictures", because a task always needs a
     /// title (the bar, the briefing and `task list` all lead with it) and that one says what the task holds. Rename it
     /// later like any other. Nothing typed and nothing pasted stays empty, which the board refuses as before.

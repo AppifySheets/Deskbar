@@ -7,7 +7,7 @@ using Deskbar.Core.Tasks;
 namespace Deskbar.App;
 
 // PICTURES IN THE BAR'S ADD BOX (task 5cc9f1d4; Petre, pointing at the bar's "Add to Deskbar..." box: "can i paste an
-// image here?"). The tasks panel's add box took pictures first (TasksWindow.Images.cs, "the add box"); this is the same
+// image here?"). The tasks panel's add box took pictures first (it has given way to the new-task window since); this is the same
 // for the box at the top of the bar's task list, with the same rules:
 //
 //   - Ctrl+V or a drop of pictures on the box (PicturePaste) adds them as PENDING pictures, held in memory, shown as

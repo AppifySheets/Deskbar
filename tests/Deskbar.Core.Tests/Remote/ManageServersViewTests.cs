@@ -4,7 +4,7 @@ using Deskbar.Core.Remote;
 
 namespace Deskbar.Core.Tests.Remote;
 
-// What Manage's Servers tab, the task menu's "Start on" and the add box's pill show (server-first placement PR 4):
+// What Manage's Servers tab and the task menu's "Start on" show (server-first placement PR 4):
 // the placement list (PlacementChoices), a server's grid row in each state (ServerRowViews) and the overflow card's words
 // (OverflowTexts).
 public sealed class ManageServersViewTests

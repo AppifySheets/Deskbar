@@ -65,7 +65,10 @@ public static class PanelKeys
         (new("P or Alt+P", "Open its pull request"), OnATask),
         (new("W or Alt+W", "Move it to another workspace"), OnATask),
         (new("R or Alt+R", "Recheck its state"), OnATask),
-        (new("N or Alt+N", "Add a task"), Everywhere),
+        (new("N or Alt+N", "Type a task in the bar's box"), Everywhere),
+        // Listed where N is and working under N's own rule: while no box has the keyboard (in a box, Shift+N is a capital
+        // N typed into it, as N is an n). On a page, that is while its box does not have the keyboard. No Alt form.
+        (new("Shift+N", "New task in its own window"), Everywhere),
         (new("F2", "Rename the task"), OnATask),
         (new("Ctrl+F", "Search"), Everywhere),
         (new("? or F1", "These keys"), Everywhere),
