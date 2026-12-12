@@ -16,10 +16,15 @@ namespace Deskbar.Core.Control;
 //   remote hosted                 server: the sessions it runs for the paired client, as its bar and panel show them
 //   remote root <path>|clear      server: "Root folder for remote work"
 //   remote repos <path>|clear     client: "Root folder for my repos" (AppState.ReposFolder)
-//   remote run-on <folder> here|server|busy
-//                                 client, preview: where that repo's task sessions start (step 3, AppState.SessionHosts)
+//   remote run-on <folder> auto|here|server|<machine>
+//                                 client: where that repo's task sessions start (step 3, AppState.SessionHosts; the
+//                                 words are server-first placement PR 3's, SessionPlacement in Core)
+//   remote overflow [on|off|status], remote overflow cpu|memory|sessions <n>
+//                                 client: the overflow line, when a start under auto may run on this PC (AppState.Overflow*)
+//   remote labels [<a,b,...>|clear]
+//                                 server: its labels, sent in the Welcome's HostInfo (AppState.RemoteLabels)
 //
-// Only the commands that talk to the running link need an IRemoteLink; the four that change a setting work without one,
+// Only the commands that talk to the running link need an IRemoteLink; the ones that change a setting work without one,
 // because the setting is persisted and the link reads it when it starts.
 public sealed partial class RemoteControl
 {
@@ -27,7 +32,7 @@ public sealed partial class RemoteControl
 
     ControlReply RemoteCommand(string[] rest) => rest switch
     {
-        [] or ["status"] => WithLink(link => Success(DescribeRemote(link))),
+        [] or ["status"] => WithLink(link => Success(DescribeRemote(link, DateTimeOffset.Now))),
         ["server", var word] => RemoteServerCommand(word),
         ["code"] => WithLink(link => link.NewPairingCode().Match(
             made => Success(new { code = made.Code, endpoint = made.Endpoint, until = made.Until }),
@@ -43,8 +48,16 @@ public sealed partial class RemoteControl
         ["hosted"] => Success(DescribeHosted(taskSessions?.HostedSessions() ?? HostedView.Empty)),
         ["root", var path] => Done(manager.SetRemoteWorkRoot(ClearOrPath(path))),
         ["repos", var path] => Done(manager.SetReposFolder(ClearOrPath(path))),
-        // Where a repo's task sessions run (remote sessions step 3, SessionHosting); a preview until step 5's Manage control.
-        ["run-on", var folder, var where] => Done(manager.SetSessionHost(folder, where)),
+        // Where a repo's task sessions run (remote sessions step 3, SessionHosting; server-first placement PR 3's words).
+        ["run-on", var folder, var where] => RunOn(folder, where),
+        // The overflow line (server-first placement PR 3, SessionPlacement.WhyNotHere): status first, so it is not read as a switch.
+        ["overflow"] or ["overflow", "status"] => Success(DescribeOverflow()),
+        ["overflow", var word] => OverflowSwitch(word),
+        ["overflow", var line, var value] => OverflowNumber(line, value),
+        // This server's labels (server-first placement PR 3): shown, set (commas or spaces between), or cleared.
+        ["labels"] => Success(new { labels = manager.State.RemoteLabels ?? [] }),
+        ["labels", var only] when only.Equals("clear", StringComparison.OrdinalIgnoreCase) => Labels([]),
+        ["labels", .. var words] => Labels(words.SelectMany(w => w.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))),
         _ => ControlReply.Fail(ControlUsage.LineFor("remote")),
     };
 
@@ -59,6 +72,68 @@ public sealed partial class RemoteControl
             "off" or "false" or "no" => Done(manager.SetRemoteServer(false)),
             _ => ControlReply.Fail(ControlUsage.LineFor("remote")),
         };
+
+    // A machine name or label is checked against the paired servers while the link runs: a word no server answers to would
+    // read as this PC at every start (SessionPlacement.WantedFor), the safe side, but silently. Without a link it is stored as given.
+    ControlReply RunOn(string folder, string where) =>
+        SessionHosting.Parse(where)
+            .Ensure(word => SessionHosting.IsKeyword(word) || remote is null || remote.Servers.Any(s => SessionPlacement.Matches(s, word)),
+                word => $"No paired server is called {word} or has the label {word}"
+                    + (remote is { Servers.Count: > 0 } link ? $"; paired: {string.Join(", ", link.Servers.Select(SessionPlacement.NameOf))}." : "; no server is paired."))
+            .Match(_ => Done(manager.SetSessionHost(folder, where)), ControlReply.Fail);
+
+    ControlReply OverflowSwitch(string word) =>
+        word.ToLowerInvariant() switch
+        {
+            "on" or "true" or "yes" => Reply(Result.Success().Tap(() => manager.SetOverflow(true)), DescribeOverflow),
+            "off" or "false" or "no" => Reply(Result.Success().Tap(() => manager.SetOverflow(false)), DescribeOverflow),
+            _ => ControlReply.Fail(ControlUsage.LineFor("remote")),
+        };
+
+    ControlReply OverflowNumber(string line, string value) =>
+        int.TryParse(value.TrimEnd('%'), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n)
+            ? line.ToLowerInvariant() switch
+            {
+                "cpu" => Reply(manager.SetOverflowCpu(n), DescribeOverflow),
+                "memory" => Reply(manager.SetOverflowMemory(n), DescribeOverflow),
+                "sessions" => Reply(manager.SetOverflowSessions(n), DescribeOverflow),
+                _ => ControlReply.Fail(ControlUsage.LineFor("remote")),
+            }
+            : ControlReply.Fail(ControlUsage.LineFor("remote"));
+
+    // The labels go out in the server's Welcome, which a client reads when it connects, so the server restarts its listener
+    // on a change (RemoteLinkHost) and the client reconnects within seconds. The reply says so.
+    ControlReply Labels(IEnumerable<string> labels) =>
+        manager.SetRemoteLabels(labels).Match(
+            () => new ControlReply(ControlReply.Ok, (manager.State.RemoteLabels is { Count: > 0 } set ? $"Labels: {string.Join(", ", set)}." : "No labels.")
+                + (manager.State.RemoteServer
+                    ? " The listener restarts to send them, so the paired client sees them once it reconnects, in a few seconds."
+                    : " The client sees them once this PC runs sessions for it (remote server on) and the link connects.")),
+            ControlReply.Fail);
+
+    // The overflow line and this PC's load against it (SessionPlacement.WhyNotHere): the settings, the readings now, and whether a
+    // start under auto could overflow here now, with why not.
+    object DescribeOverflow()
+    {
+        var overflow = manager.State.Overflow;
+        var load = taskSessions?.PlacementLoad() ?? ThisPcLoad.Unknown;
+        var why = SessionPlacement.WhyNotHere(load, overflow);
+        return new
+        {
+            overflow = overflow.On ? "on" : "off",
+            cpu = overflow.Cpu,
+            memory = overflow.Memory,
+            sessions = overflow.Sessions,
+            now = new
+            {
+                cpu = load.Cpu.HasValue ? Math.Round(load.Cpu.Value) : (double?)null,
+                memory = load.Memory.HasValue ? Math.Round(load.Memory.Value) : (double?)null,
+                sessionsInTurn = load.SessionsInTurn,
+            },
+            takesOverflow = why.HasNoValue,
+            why = why.GetValueOrDefault(),
+        };
+    }
 
     // `clear` is the word for no path, so a folder literally named "clear" has to be given in full.
     static string? ClearOrPath(string path) => path.Equals("clear", StringComparison.OrdinalIgnoreCase) ? null : path;
@@ -78,7 +153,7 @@ public sealed partial class RemoteControl
     };
 
     // One paired server: its id and the machine name it gave at pairing, then the same fields as a side.
-    static object DescribeServer(ServerLink link, DateTimeOffset now) => new
+    static object DescribeServer(ServerLink link, ServerVerdict verdict, DateTimeOffset now) => new
     {
         id = link.Id,
         machine = link.Machine,
@@ -114,6 +189,9 @@ public sealed partial class RemoteControl
                 received = link.LoadAt,
             }
             : null,
+        // Whether a start under auto could go to it now, and why not in the words a waiting start's line uses
+        // (SessionPlacement.Verdicts). A refusal's two-minute skip belongs to one start, so it never shows here.
+        placement = new { candidate = verdict.Candidate, why = verdict.WhyNot.GetValueOrDefault() },
     };
 
     static object DescribeHosted(HostedView view) => new
@@ -138,12 +216,15 @@ public sealed partial class RemoteControl
         }).ToList(),
     };
 
-    static object DescribeRemote(IRemoteLink link) => new
+    object DescribeRemote(IRemoteLink link, DateTimeOffset now) => new
     {
-        server = DescribeSide(link.Server, DateTimeOffset.Now),
+        server = DescribeSide(link.Server, now),
         // Every paired server (several servers, docs/superpowers/specs/2026-12-12-server-first-placement-design.md), in the
         // order they were paired; empty when none is. `pairingsProblem` says why the list could not be read, else null.
-        servers = link.Servers.Select(s => DescribeServer(s, DateTimeOffset.Now)).ToList(),
+        servers = SessionPlacement.Verdicts(WantedPlace.Auto, link.Servers, new Dictionary<Guid, DateTimeOffset>(), Maybe<string>.None, now)
+            .Select(v => DescribeServer(v.Server, v, now)).ToList(),
+        // The overflow line and this PC against it (server-first placement PR 3), as `remote overflow status` gives it.
+        overflow = DescribeOverflow(),
         pairingsProblem = link.PairingsProblem.GetValueOrDefault(),
         // How the last pairing attempt ended, or null before one has finished. Apart from `servers`, because a failed
         // pairing leaves every server's status as it was.

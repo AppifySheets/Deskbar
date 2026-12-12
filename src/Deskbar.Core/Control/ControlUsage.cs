@@ -161,12 +161,15 @@ public static class ControlUsage
             new("task", "link <id>",
                 "a markdown link to the task for a pull request, an issue or a comment; clicked, it opens the task in\n"
                 +"      Deskbar on a PC where Deskbar runs (https://deskbar.app/task#<id>, handed on to deskbar://)"),
-            new("task", "start <id> [--folder <path>] [--model <model>]",
+            new("task", "start <id> [--folder <path>] [--model <model>] [--on <where>]",
                 "start a background Claude session on the task, with the task as its first message; no window opens\n"
                 + "      (task open-session or Open Claude shows it), and a failure goes to the task's thread, but a task\n"
                 + "      you held is refused at once (use --anyway); without\n"
                 + "      --folder it starts where exactly one folder is known and otherwise names them;\n"
-                + "      --model names the model for this one session, otherwise it is the one claude-model holds"),
+                + "      --model names the model for this one session, otherwise it is the one claude-model holds;\n"
+                + "      --on pins where this task's sessions start from now on, before the repo's remote run-on: a server's\n"
+                + "      machine name or label (that server only, waiting while it has no room), here, or server; auto clears\n"
+                + "      the pin. Works with --anyway too"),
             // The twin of the line menus' "Sort it out" and "Sort it out again" (sort-out session design, final review I3).
             new("task", "sort-out <id>",
                 "start the short sort-out session on a task on no workspace: it asks you through the task where it\n"
@@ -622,7 +625,9 @@ public static class ControlUsage
                 + "      The client side is servers, one entry per paired server with its id and machine name, its host (os,\n"
                 + "      machine, Deskbar version, labels) and its last load report: cpu, memoryUsed and memoryTotal in bytes,\n"
                 + "      disk, claudeSessions, claudeWorking (in a turn, what the cap counts), claudeMemory, cap, busy (the\n"
-                + "      server's own verdict, null when not busy), at (the server's clock) and received (this PC's)"),
+                + "      server's own verdict, null when not busy), at (the server's clock) and received (this PC's). Each\n"
+                + "      server also has placement: whether a start under auto could go to it now (candidate) and why not.\n"
+                + "      overflow gives the overflow line, as remote overflow status does"),
             new("remote", "server on|off",
                 "Manage's \"Run Claude sessions for another PC\": this PC listens, on the private address and port set in\n"
                 + "      Manage, for the other one to dial in. A setting; works without the link running"),
@@ -643,9 +648,25 @@ public static class ControlUsage
                 "Manage's \"Root folder for remote work\": where the server puts the other PC's work. A full path, or clear"),
             new("remote", "repos <path>|clear",
                 "Manage's \"Root folder for my repos\" (the folder the New workspace dialog offers). A full path, or clear"),
-            new("remote", "run-on <folder> here|server|busy",
-                "preview: where the task sessions of the repo at <folder> start, on this PC (the default), on the paired\n"
-                + "server, or on the server only while this PC is busy. The server needs the repo on GitHub, pushed"),
+            new("remote", "run-on <folder> auto|here|server|<machine>",
+                "where the task sessions of the repo at <folder> start. auto, the default: the paired server with the most\n"
+                + "      free memory that has room, and this PC only as the overflow (see remote overflow); with no server\n"
+                + "      paired, this PC. here: always this PC. server: any server, never this PC, waiting while none has\n"
+                + "      room. A server's machine name or label: that server only, waiting while it has no room. busy, an\n"
+                + "      older word, means auto. A server needs the repo on GitHub and pushed; a folder with uncommitted\n"
+                + "      changes or unpushed commits starts here and says why"),
+            new("remote", "overflow [on|off|status]",
+                "whether a start under auto may run on this PC when no server has room (on by default). It does only while\n"
+                + "      this PC is under all three overflow lines. status, or no word, gives the lines and this PC's\n"
+                + "      CPU and memory averages and sessions in a turn now, as JSON"),
+            new("remote", "overflow cpu|memory|sessions <n>",
+                "the overflow lines: the CPU average (50 until set, 10 to 100), the memory-in-use average (70 until set, 30\n"
+                + "      to 99), both over the machine-busy window, and the sessions in a turn on this PC (3 until set, 1 to\n"
+                + "      50). A start overflows here only while this PC is under all three"),
+            new("remote", "labels [<a,b,...>|clear]",
+                "server: words a client can name with task start --on to send a task here, beside this PC's OS (windows\n"
+                + "      or linux), which is a label already. Lower case, comma-separated; clear removes them; no word shows\n"
+                + "      them. The client sees a change once the link reconnects, which the server makes happen at once"),
             new("usage", "",
                 "the Claude account's usage as last read: how much of the five-hour window and of the week is used, when\n"
                 + "      each resets and when it was read. Read with a tiny Haiku request when Deskbar starts and while Claude\n"

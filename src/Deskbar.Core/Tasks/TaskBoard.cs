@@ -1661,6 +1661,19 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             : on && !task.IsOpen ? Result.Failure<TaskBoard>(TaskIsClosed)
             : Result.Success(Replaced(task with { Priority = on, Adopted = false })));
 
+    // --- where its sessions start (server-first placement PR 3; TaskItem.StartOn) -------------------------------------------
+
+    /// <summary>
+    /// Pins where the task's sessions start, or clears the pin (none): `task start <id> --on <where>`. Setting what is already
+    /// set returns this same board, so nothing is saved. Refused on a closed task, which starts nothing; clearing is allowed.
+    /// UpdatedAt is left alone, as for the priority mark: the pin changes where the work runs, not the work.
+    /// </summary>
+    public Result<TaskBoard> SetStartOn(Guid id, Maybe<string> on) =>
+        Lookup(id).Bind(task =>
+            task.StartOn == on ? Result.Success(this)
+            : on.HasValue && !task.IsOpen ? Result.Failure<TaskBoard>(TaskIsClosed)
+            : Result.Success(Replaced(task with { StartOn = on })));
+
     // --- close when finished (Deskbar task 4283d685; TaskItem.CloseWhenFinished) -------------------------------------------
     //
     // Petre: "add a button which will close the task after completing the last action, close, not done and remove the task

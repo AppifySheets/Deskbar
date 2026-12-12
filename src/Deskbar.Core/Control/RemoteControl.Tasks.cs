@@ -145,6 +145,17 @@ public sealed partial class RemoteControl
                 : TaskComment.IsReservedAuthor(session.Trim())
                     ? ControlReply.Fail($"--session {session.Trim()} is a name Deskbar keeps for its own lines, not a session's id. Pass your own session id, the one your briefing gives.")
                     : SessionTask(service, args, session.Trim(), from);
+        // `task start <id> ... --on <where>` (server-first placement PR 3, TaskItem.StartOn): the pin is stored first, then
+        // the start goes as it would without --on, so every other form of `task start` takes it too. A start refused after
+        // that (a closed task, a hold) leaves the pin: it says where the task's next session goes, whenever that is.
+        if (args is ["start", var pinned, .. var startWords] && startWords.Contains(StartOnFlag, StringComparer.OrdinalIgnoreCase))
+        {
+            var pin = StartOnPin(startWords);
+            if (pin.IsFailure) return ControlReply.Fail(pin.Error);
+            var set = service.Board.Find(pinned).Bind(task => service.SetStartOn(task.Id, pin.Value.On));
+            if (set.IsFailure) return ControlReply.Fail(set.Error);
+            args = ["start", pinned, .. pin.Value.Others];
+        }
         return args switch
         {
             // The manager's own question (task 61e4d143, ManagerQuestion): `task ask -` from its folder, with no --session
@@ -1163,6 +1174,19 @@ public sealed partial class RemoteControl
     // change. A task with a session that runs (TaskBoard.Holder, asked with the latest `claude agents` list as `join`
     // asks it) gets no second one, and the refusal names it. Two starts quicker than
     // the first session's join still both go; the second then stands down at its own join (TaskService.JoinOrHandOver).
+    const string StartOnFlag = "--on";
+
+    // The word after --on, read as TaskItem.StartOn stores it, and the words around it. "auto" clears the pin (the repo's
+    // setting places the task again); "here" and "server" are kept in lower case; any other word is a machine name or a
+    // label, kept as typed (placement matches it case-insensitively).
+    static Result<(Maybe<string> On, string[] Others)> StartOnPin(string[] words)
+    {
+        var at = Array.FindIndex(words, w => w.Equals(StartOnFlag, StringComparison.OrdinalIgnoreCase));
+        if (at + 1 >= words.Length) return Result.Failure<(Maybe<string>, string[])>("--on needs where: a server's machine name, a label, here or auto");
+        var rest = words.Take(at).Concat(words.Skip(at + 2)).ToArray();
+        return SessionHosting.Parse(words[at + 1]).Map(word => (word == SessionHosting.Auto ? Maybe<string>.None : Maybe.From(word), rest));
+    }
+
     ControlReply TaskStart(TaskService service, TaskSessionCommands commands, string id, Maybe<string> given, Maybe<string> model) =>
         TaskStarted(service, commands, id, given, model).Match(task => Success(Describe(task)), ControlReply.Fail);
 
@@ -1688,6 +1712,14 @@ public sealed record TaskSessionCommands(
     /// in a copy of Deskbar that reads no load. An init property for the same reason as Transcript.
     /// </summary>
     public Func<Maybe<MachineLoadNow>> MachineLoadNow { get; init; } = () => Maybe<MachineLoadNow>.None;
+
+    /// <summary>
+    /// This PC's load as placement's overflow line reads it (server-first placement PR 3, SessionPlacement.WhyNotHere): the CPU and
+    /// memory averages over the busy hold's window and the sessions in a turn (ClaudeSessions in the app), for
+    /// `remote status` and `remote overflow status`. An init property for the same reason as Transcript; the default knows
+    /// nothing, which reads as under every line.
+    /// </summary>
+    public Func<ThisPcLoad> PlacementLoad { get; init; } = () => ThisPcLoad.Unknown;
 
     /// <summary>
     /// `cleanup` and `cleanup --dry-run` (Deskbar task f3a15645, WorktreeCleanup in the app): STARTS a worktree sweep in

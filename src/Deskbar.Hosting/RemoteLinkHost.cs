@@ -7,6 +7,7 @@ using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using CSharpFunctionalExtensions;
 using Deskbar.Core;
+using Deskbar.Core.Domain;
 using Deskbar.Core.Remote;
 
 namespace Deskbar.Hosting;
@@ -44,8 +45,12 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
     // How long to wait before looking again: after a start that failed, and between checks that Tailscale has come up.
     public static readonly TimeSpan RetryEvery = TimeSpan.FromSeconds(30);
 
-    // The three settings that decide the server. A record, so DistinctUntilChanged compares by value.
-    sealed record Settings(bool Server, string? Address, int? Port);
+    // The settings that decide the server. A record, so DistinctUntilChanged compares by value. Labels (server-first
+    // placement PR 3, `remote labels`) are here, joined into one string so the record still compares by value, because the
+    // Welcome carries them and a client reads the Welcome only when it connects: a change restarts the listener, the
+    // client redials within seconds and learns the new labels. Labels change rarely, and a hosted session's messages ride
+    // out the short drop in the outbox (remote sessions step 4).
+    sealed record Settings(bool Server, string? Address, int? Port, string Labels = "");
 
     // One thing to apply: the settings, and whether it is the timed check (see the class comment). A check does nothing
     // when the settings have moved on since (the change has its own entry).
@@ -178,7 +183,7 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
         // hosted session's transcript is mirrored on the client (step 6: HostedTranscripts asks, RemoteHosting.Share answers).
         // And, from server-first placement PR 2, its Welcome says what machine it is (HostInfo, host-info) and it reports its
         // load (HostLoad, host-load): the server sends the report only to a client that listed host-load, and the client
-        // lists it because it keeps the reports (ServerLink.Load). Labels stay empty until PR 3's setting.
+        // lists it because it keeps the reports (ServerLink.Load). The labels are filled in when the listener starts (WithLabels).
         identity = new LinkIdentity(settings.MachineId(), Environment.MachineName, appVersion)
         {
             Features =
@@ -222,7 +227,7 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
     }
 
     Settings ReadSettings() =>
-        new(settings.RemoteServer, settings.RemoteListenAddress, settings.RemotePort);
+        new(settings.RemoteServer, settings.RemoteListenAddress, settings.RemotePort, string.Join(",", settings.RemoteLabels));
 
     // ---- the client side ----
 
@@ -545,10 +550,18 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
 
     Result<Running> Start(Settings s) =>
         ChooseAddress(s.Address).Bind(address =>
-            LinkServer.Start(bindAs(address), s.Port ?? LinkEndpoint.DefaultPort, identity, secrets, LinkTimings.Default)
+            LinkServer.Start(bindAs(address), s.Port ?? LinkEndpoint.DefaultPort, WithLabels(s), secrets, LinkTimings.Default)
                 .Map(server => new Running(server, address, new CompositeDisposable(
                     server.Status.Subscribe(SetServer),
                     server.Received.Subscribe(m => Forward(fromClient, m))))));
+
+    // The identity the listener answers with: its HostInfo carries the labels of these settings (see Settings).
+    LinkIdentity WithLabels(Settings s) =>
+        identity with
+        {
+            Host = (identity.Host ?? new HostInfo(HostOs.Current, Environment.MachineName, "", []))
+                with { Labels = s.Labels.Split(',', StringSplitOptions.RemoveEmptyEntries).ToValueList() },
+        };
 
     public IObservable<LinkMessage> FromClient => fromClient.AsObservable();
     public IObservable<ServerMessage> FromServer => fromServer.AsObservable();

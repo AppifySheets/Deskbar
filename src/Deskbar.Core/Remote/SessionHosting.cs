@@ -3,41 +3,47 @@ using Deskbar.Core.Tasks;
 
 namespace Deskbar.Core.Remote;
 
-// Where a task's session runs, this PC or the paired server (remote sessions step 3, plan
-// docs/superpowers/plans/2026-12-10-remote-sessions-step3.md, PR C). Pure: the setting's key and words, the decision, and
-// the folder a start sends to the server with the reasons one cannot go.
-public enum SessionHost
-{
-    // The default for every repo with no setting.
-    ThisPc,
-    Server,
-    // The server only while this PC's machine-busy hold holds (MachineLoad.Hold).
-    ServerWhenBusy,
-}
-
+// Where a task's session runs (remote sessions step 3, plan docs/superpowers/plans/2026-12-10-remote-sessions-step3.md,
+// PR C; reworded by server-first placement PR 3, docs/superpowers/specs/2026-12-12-server-first-placement-design.md,
+// "Placement (PR 3)"). Pure: the setting's key and words, and the folder a start sends to a server with the reasons one
+// cannot go. Which machine a start goes to is SessionPlacement's decision; this only reads the repo's word.
 public static class SessionHosting
 {
-    // The words of `remote run-on <folder> here|server|busy` and of AppState.SessionHosts' values. Stored as words, not
-    // as the enum: state.json writes enums by name, and an older build reading a name it does not know would fail the
-    // whole file, where an unknown word here reads as this PC.
+    // The words of `remote run-on <folder> <word>` and of AppState.SessionHosts' values. Stored as words, not as an enum:
+    // state.json writes enums by name, and an older build reading a name it does not know would fail the whole file.
+    //   auto    servers first, this PC as the overflow. The default for a repo with no setting, so it is never stored.
+    //   here    always this PC, under its own gates (Deskbar's own repo, whose live tests need this desktop).
+    //   server  any server, never this PC: waits while none has room.
+    //   busy    an older word ("the server while this PC is busy"); read and stored as auto.
+    //   any other single word is a machine name or a server label: that server only, never this PC.
+    public const string Auto = "auto";
     public const string Here = "here";
     public const string ServerWord = "server";
     public const string Busy = "busy";
 
-    public static Result<SessionHost> Parse(string word) => word.Trim().ToLowerInvariant() switch
+    /// <summary>
+    /// The word as it is stored: the four keywords in lower case (busy as auto), a machine name or label as typed. Refused:
+    /// an empty word, or one with a space or a character no machine name has, so a typo of a path or a sentence is caught.
+    /// </summary>
+    public static Result<string> Parse(string word)
     {
-        Here => SessionHost.ThisPc,
-        ServerWord => SessionHost.Server,
-        Busy => SessionHost.ServerWhenBusy,
-        _ => Result.Failure<SessionHost>($"Say where with here, server or busy, not {word}."),
-    };
+        var trimmed = word.Trim();
+        return trimmed.ToLowerInvariant() switch
+        {
+            Auto or Busy => Auto,
+            Here => Here,
+            ServerWord => ServerWord,
+            _ when IsName(trimmed) => trimmed,
+            _ => Result.Failure<string>($"Say where with auto, here, server, or a server's machine name or label, not {word}."),
+        };
+    }
 
-    public static string Word(SessionHost host) => host switch
-    {
-        SessionHost.Server => ServerWord,
-        SessionHost.ServerWhenBusy => Busy,
-        _ => Here,
-    };
+    /// <summary>Whether the word is a keyword rather than a machine name or label.</summary>
+    public static bool IsKeyword(string word) => word.ToLowerInvariant() is Auto or Here or ServerWord or Busy;
+
+    /// <summary>A machine name or label: letters, digits, dash, underscore and dot, nothing else.</summary>
+    public static bool IsName(string word) =>
+        word.Length > 0 && word.All(c => char.IsLetterOrDigit(c) || c is '-' or '_' or '.');
 
     // The setting's key for a folder: its repo's folder (a worktree finds its repo's setting, plan R9), forward slashes
     // turned into backslashes, lower case, so the key is the same however the path was typed. The slashes matter (report
@@ -45,33 +51,28 @@ public static class SessionHosting
     // is "E:\repos\freight", and every start of that repo silently stayed on this PC.
     public static string KeyOf(string folder) => MisfiledTasks.FolderKey(folder.Replace('/', '\\')).ToLowerInvariant();
 
-    // The setting for a folder; this PC when there is none or its word is unknown. Stored keys go through KeyOf again, so a
-    // setting written before KeyOf turned slashes (a key like "e:/repos/freight") is still found.
-    public static SessionHost Of(IReadOnlyDictionary<string, string>? hosts, string folder) =>
-        WordOf(hosts, folder).Bind(word => Parse(word) is { IsSuccess: true } host ? Maybe.From(host.Value) : Maybe<SessionHost>.None)
-            .GetValueOrDefault(SessionHost.ThisPc);
+    /// <summary>
+    /// The word for a folder's repo: the stored one, or auto when there is none. Stored keys go through KeyOf again, so a
+    /// setting written before KeyOf turned slashes (a key like "e:/repos/freight") is still found. An unknown stored word
+    /// comes back as it is; SessionPlacement.WantedFor decides what it means (a server's name, or this PC for safety).
+    /// </summary>
+    public static string Of(IReadOnlyDictionary<string, string>? hosts, string folder) => WordOf(hosts, folder).GetValueOrDefault(Auto);
 
     // The stored word for a folder's repo, matched on KeyOf of both sides.
-    static Maybe<string> WordOf(IReadOnlyDictionary<string, string>? hosts, string folder)
+    public static Maybe<string> WordOf(IReadOnlyDictionary<string, string>? hosts, string folder)
     {
         var key = KeyOf(folder);
         return (hosts ?? new Dictionary<string, string>()).TryFirst(kv => KeyOf(kv.Key) == key).Map(kv => kv.Value);
     }
 
-    // Why a start of this folder stays on this PC, for the trace (report Deskbar-reports#78, fault 3: a missed setting was
-    // invisible). Names the key looked up and the keys set, so a key typed differently from the folder shows at once.
-    public static string WhyHere(IReadOnlyDictionary<string, string>? hosts, string folder, bool busy) =>
-        WordOf(hosts, folder) is { HasValue: true } word
-            ? Parse(word.Value) is { IsSuccess: true } host
-                ? host.Value == SessionHost.ServerWhenBusy && !busy
-                    ? $"{KeyOf(folder)} runs on the server only while this PC is busy, and it is not"
-                    : $"{KeyOf(folder)} is set to {Word(host.Value)}"
-                : $"{KeyOf(folder)} is set to {word.Value}, a word this build does not know, read as here"
-            : $"no run-on setting names {KeyOf(folder)} (set: {string.Join(", ", (hosts ?? new Dictionary<string, string>()).Keys)})";
-
-    // Whether a start goes to the server: always for Server, while the machine is busy for ServerWhenBusy.
-    public static bool ToServer(SessionHost host, bool busy) =>
-        host == SessionHost.Server || (host == SessionHost.ServerWhenBusy && busy);
+    /// <summary>
+    /// The setting in words for the trace (report Deskbar-reports#78, fault 3: a missed setting was invisible). Names the key
+    /// looked up, and with no setting the keys that are set, so a key typed differently from the folder shows at once.
+    /// </summary>
+    public static string Describe(IReadOnlyDictionary<string, string>? hosts, string folder) =>
+        WordOf(hosts, folder).Match(
+            word => $"{KeyOf(folder)} is set to {word}",
+            () => $"no run-on setting names {KeyOf(folder)}, so it is auto (set: {string.Join(", ", (hosts ?? new Dictionary<string, string>()).Keys)})");
 
     // The facts about the start's folder, as git tells them. Origin is the origin URL (none: not a git repo, or no origin);
     // Upstream the current branch's upstream as `git rev-parse --abbrev-ref @{u}` prints it ("origin/feature"), none when it

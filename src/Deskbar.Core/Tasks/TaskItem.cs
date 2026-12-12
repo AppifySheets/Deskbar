@@ -648,6 +648,15 @@ public sealed record TaskItem(
     /// </summary>
     public bool Unclaimed { get; init; }
 
+    /// <summary>
+    /// Where this task's sessions start (server-first placement PR 3, SessionPlacement in Core): a server's machine name, a
+    /// server label, or "here", set by `task start <id> --on <where>`; none for the repo's `remote run-on` word. It
+    /// outranks the repo's word, and a click on Start does not override it, since it is the person's own pin for this task.
+    /// Every new session of the task reads it at its start, a restart's included; a session that already runs stays where
+    /// it runs. An init property like the flags, stored as an optional `startOn`.
+    /// </summary>
+    public Maybe<string> StartOn { get; init; }
+
     /// <summary>Whether the task is snoozed (<see cref="SnoozedUntil"/>): hidden from the bar and the panel's usual views.</summary>
     public bool IsSnoozed => SnoozedUntil.HasValue;
 

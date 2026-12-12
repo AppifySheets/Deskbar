@@ -226,7 +226,8 @@ public sealed class RemoteControlRemoteTests
         Assert.NotEqual(ControlReply.Ok, control.Execute(["remote", "repos", "repos"]).ExitCode);
     }
 
-    // Remote sessions step 3: where a repo's task sessions run, set by its folder (a worktree's repo), "here" the default.
+    // Remote sessions step 3, with server-first placement PR 3's words: where a repo's task sessions run, set by its folder
+    // (a worktree's repo). auto is the default and is not stored; here, server and a machine name are.
     [WindowsFact]
     public void Remote_run_on_sets_where_a_repos_sessions_run()
     {
@@ -234,11 +235,138 @@ public sealed class RemoteControlRemoteTests
         var control = new RemoteControl(manager);
 
         Assert.Equal(ControlReply.Ok, control.Execute(["remote", "run-on", @"D:\repos\Deskbar", "server"]).ExitCode);
-        Assert.Equal(SessionHost.Server, SessionHosting.Of(manager.State.SessionHosts, @"D:\repos\Deskbar\.claude\worktrees\x"));
+        Assert.Equal("server", SessionHosting.Of(manager.State.SessionHosts, @"D:\repos\Deskbar\.claude\worktrees\x"));
         Assert.Equal(ControlReply.Ok, control.Execute(["remote", "run-on", @"D:\repos\Deskbar", "here"]).ExitCode);
+        Assert.Equal("here", SessionHosting.Of(manager.State.SessionHosts, @"D:\repos\Deskbar"));
+        Assert.Equal(ControlReply.Ok, control.Execute(["remote", "run-on", @"D:\repos\Deskbar", "auto"]).ExitCode);
         Assert.Null(manager.State.SessionHosts);
-        Assert.NotEqual(ControlReply.Ok, control.Execute(["remote", "run-on", @"D:\repos\Deskbar", "moon"]).ExitCode);
+        // busy, the older word, is stored as what it now means: auto, the default, so nothing.
+        Assert.Equal(ControlReply.Ok, control.Execute(["remote", "run-on", @"D:\repos\Deskbar", "busy"]).ExitCode);
+        Assert.Null(manager.State.SessionHosts);
+        // Without a link a machine name cannot be checked, so it is stored as given.
+        Assert.Equal(ControlReply.Ok, control.Execute(["remote", "run-on", @"D:\repos\Deskbar", "IT-PC094"]).ExitCode);
+        Assert.Equal("IT-PC094", SessionHosting.Of(manager.State.SessionHosts, @"D:\repos\Deskbar"));
+        Assert.NotEqual(ControlReply.Ok, control.Execute(["remote", "run-on", @"D:\repos\Deskbar", "two words"]).ExitCode);
         Assert.NotEqual(ControlReply.Ok, control.Execute(["remote", "run-on", "Deskbar", "server"]).ExitCode);
+    }
+
+    // With the link running, a machine name or label must be one a paired server answers to; the refusal names them.
+    [WindowsFact]
+    public void Remote_run_on_checks_a_machine_against_the_paired_servers()
+    {
+        var manager = Manager();
+        var link = new FakeLink
+        {
+            Servers =
+            [
+                new(Guid.NewGuid(), "IT-PC094", new LinkStatus(LinkState.Connecting))
+                {
+                    Host = new HostInfo(HostOs.Windows, "IT-PC094", "2.6.300", ["gpu"]),
+                },
+            ],
+        };
+        var control = new RemoteControl(manager, remote: link);
+
+        Assert.Equal(ControlReply.Ok, control.Execute(["remote", "run-on", @"D:\repos\Deskbar", "it-pc094"]).ExitCode);
+        Assert.Equal(ControlReply.Ok, control.Execute(["remote", "run-on", @"D:\repos\Freight", "GPU"]).ExitCode);
+        var refused = control.Execute(["remote", "run-on", @"D:\repos\Deskbar", "VPS-1"]);
+        Assert.NotEqual(ControlReply.Ok, refused.ExitCode);
+        Assert.Contains("No paired server is called VPS-1 or has the label VPS-1; paired: IT-PC094.", refused.Output);
+    }
+
+    // Server-first placement PR 3: the overflow switch and its three lines, each refused outside its range, and the status
+    // with this PC's load against them.
+    [Fact]
+    public void Remote_overflow_sets_and_reports_the_line()
+    {
+        Assert.Contains(ControlUsage.All, c => c.Verb == "remote" && c.Arguments == "overflow [on|off|status]");
+        Assert.Contains(ControlUsage.All, c => c.Verb == "remote" && c.Arguments == "overflow cpu|memory|sessions <n>");
+        Assert.Contains(ControlUsage.All, c => c.Verb == "remote" && c.Arguments == "labels [<a,b,...>|clear]");
+        Assert.Contains(ControlUsage.All, c => c.Verb == "remote" && c.Arguments == "run-on <folder> auto|here|server|<machine>");
+        var manager = Manager();
+        var load = new ThisPcLoad(62.4, 40.0, 1);
+        var control = new RemoteControl(manager, taskSessions: new TaskSessionCommands(_ => Result.Success(), _ => [],
+            (_, _, _) => Result.Success(), (_, _) => Result.Success()) { PlacementLoad = () => load });
+
+        var status = Json(control.Execute(["remote", "overflow"]));
+        Assert.Equal("on", status.GetProperty("overflow").GetString());
+        Assert.Equal(50, status.GetProperty("cpu").GetInt32());
+        Assert.Equal(70, status.GetProperty("memory").GetInt32());
+        Assert.Equal(3, status.GetProperty("sessions").GetInt32());
+        Assert.Equal(62, status.GetProperty("now").GetProperty("cpu").GetDouble());
+        Assert.Equal(1, status.GetProperty("now").GetProperty("sessionsInTurn").GetInt32());
+        Assert.False(status.GetProperty("takesOverflow").GetBoolean());
+        Assert.Equal("this PC is over its overflow line (CPU 62%)", status.GetProperty("why").GetString());
+
+        Assert.Equal(ControlReply.Ok, control.Execute(["remote", "overflow", "cpu", "70%"]).ExitCode);
+        Assert.Equal(ControlReply.Ok, control.Execute(["remote", "overflow", "memory", "80"]).ExitCode);
+        Assert.Equal(ControlReply.Ok, control.Execute(["remote", "overflow", "sessions", "5"]).ExitCode);
+        Assert.Equal(new OverflowSettings(true, 70, 80, 5), manager.State.Overflow);
+        Assert.True(Json(control.Execute(["remote", "overflow", "status"])).GetProperty("takesOverflow").GetBoolean());
+
+        Assert.Equal(ControlReply.Ok, control.Execute(["remote", "overflow", "off"]).ExitCode);
+        Assert.False(manager.State.Overflow.On);
+        Assert.Equal("overflow to this PC is off", Json(control.Execute(["remote", "overflow"])).GetProperty("why").GetString());
+        Assert.Equal(ControlReply.Ok, control.Execute(["remote", "overflow", "on"]).ExitCode);
+        Assert.True(manager.State.Overflow.On);
+
+        Assert.NotEqual(ControlReply.Ok, control.Execute(["remote", "overflow", "cpu", "5"]).ExitCode);
+        Assert.NotEqual(ControlReply.Ok, control.Execute(["remote", "overflow", "memory", "100"]).ExitCode);
+        Assert.NotEqual(ControlReply.Ok, control.Execute(["remote", "overflow", "sessions", "0"]).ExitCode);
+        Assert.NotEqual(ControlReply.Ok, control.Execute(["remote", "overflow", "disk", "10"]).ExitCode);
+        Assert.NotEqual(ControlReply.Ok, control.Execute(["remote", "overflow", "maybe"]).ExitCode);
+        Assert.Equal(new OverflowSettings(true, 70, 80, 5), manager.State.Overflow);
+    }
+
+    // Server-first placement PR 3: this server's labels, lower case and once each, cleared with clear. The reply says when a
+    // client sees them.
+    [Fact]
+    public void Remote_labels_set_show_and_clear()
+    {
+        var manager = Manager();
+        var control = new RemoteControl(manager);
+
+        var set = control.Execute(["remote", "labels", "GPU,big", "gpu"]);
+        Assert.Equal(ControlReply.Ok, set.ExitCode);
+        Assert.Equal(["gpu", "big"], manager.State.RemoteLabels);
+        Assert.Contains("Labels: gpu, big.", set.Output);
+        Assert.Contains("remote server on", set.Output);
+        Assert.Equal(2, Json(control.Execute(["remote", "labels"])).GetProperty("labels").GetArrayLength());
+        Assert.NotEqual(ControlReply.Ok, control.Execute(["remote", "labels", "no good"]).ExitCode);
+        Assert.Equal(ControlReply.Ok, control.Execute(["remote", "labels", "clear"]).ExitCode);
+        Assert.Null(manager.State.RemoteLabels);
+    }
+
+    // Server-first placement PR 3: `remote status` says per server whether a start under auto could go there now and why
+    // not, in the waiting line's words, and carries the overflow block.
+    [Fact]
+    public void Remote_status_says_which_servers_are_candidates()
+    {
+        var now = DateTimeOffset.Now;
+        var connected = new LinkStatus(LinkState.Connected, "100.64.0.1:47821", "IT-PC094", "2.6.300", now)
+        {
+            PeerFeatures = [LinkFeatures.HostedStart],
+        };
+        var link = new FakeLink
+        {
+            Servers =
+            [
+                new(Guid.NewGuid(), "IT-PC094", connected)
+                {
+                    Load = new HostLoad(10, 4L << 30, 32L << 30, 1, null, 0, 0, 10, null, now),
+                    LoadAt = now,
+                },
+                new(Guid.NewGuid(), "VPS-1", new LinkStatus(LinkState.Connecting, "100.64.0.2:47821")),
+            ],
+        };
+
+        var json = Json(new RemoteControl(Manager(), remote: link).Execute(["remote", "status"]));
+        var servers = json.GetProperty("servers");
+
+        Assert.True(servers[0].GetProperty("placement").GetProperty("candidate").GetBoolean());
+        Assert.False(servers[1].GetProperty("placement").GetProperty("candidate").GetBoolean());
+        Assert.Equal("VPS-1 is unreachable", servers[1].GetProperty("placement").GetProperty("why").GetString());
+        Assert.Equal("on", json.GetProperty("overflow").GetProperty("overflow").GetString());
     }
 
     [Theory]

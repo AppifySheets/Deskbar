@@ -1631,7 +1631,7 @@ public class RemoteControlTaskTests
              // Deskbar task 05f05836: the "Start a Deskbar task" button.
              "new-from <github issue or pull request url>",
              // Task 5016d533: "Copy link"'s twin.
-             "link <id>", "start <id> [--folder <path>] [--model <model>]",
+             "link <id>", "start <id> [--folder <path>] [--model <model>] [--on <where>]",
              // The sort-out session design, final review I3: the line menu's "Sort it out (again)".
              "sort-out <id>",
              "start <id> --anyway [--folder <path>]", "hold <id>", "hold <id> --until-limits", "open-session <id> <session>",
@@ -2001,11 +2001,39 @@ public class RemoteControlTaskTests
     // answers with the task's JSON. `start` with exactly one folder starts there; with several, it refuses and names
     // them, since a script cannot answer a pick list; --folder chooses. `open-session` takes the session's full id or
     // its short id, and a session that is not the task's is refused.
+    // Server-first placement PR 3: `task start <id> --on <where>` pins where the task's sessions start (TaskItem.StartOn),
+    // then starts as the same command without --on would, in any position and with --anyway too. auto clears the pin; a
+    // word no machine could have, or --on with nothing after it, is refused and nothing starts.
+    [Fact]
+    public void Task_start_on_pins_the_place_and_starts()
+    {
+        var manager = Started();
+        var commands = new FakeSessionCommands { Folders = [@"C:\repos\Deskbar"] };
+        var id = tasks.Create("Fix the bar", Maybe<Guid>.None,
+            new TaskSession("884c127f-9633-40eb-bed7-593800bca40f", @"C:\repos\Deskbar", clock, Maybe<DateTimeOffset>.None)).Value.Id;
+        var prefix = id.ToString()[..6];
+
+        Ok(RunWith(manager, commands, "task", "start", prefix, "--on", "IT-PC094"));
+        Assert.Equal("IT-PC094", tasks.Board.Tasks.Single(t => t.Id == id).StartOn.Value);
+        Ok(RunWith(manager, commands, "task", "start", prefix, "--on", "HERE", "--model", "sonnet"));
+        Assert.Equal("here", tasks.Board.Tasks.Single(t => t.Id == id).StartOn.Value);
+        Ok(RunWith(manager, commands, "task", "start", prefix, "--anyway", "--on", "gpu"));
+        Assert.Equal("gpu", tasks.Board.Tasks.Single(t => t.Id == id).StartOn.Value);
+        Ok(RunWith(manager, commands, "task", "start", prefix, "--on", "auto"));
+        Assert.Equal(Maybe<string>.None, tasks.Board.Tasks.Single(t => t.Id == id).StartOn);
+        Assert.Equal([@"start:Fix the bar:C:\repos\Deskbar", @"start:Fix the bar:C:\repos\Deskbar:sonnet", "start-anyway:Fix the bar",
+            @"start:Fix the bar:C:\repos\Deskbar"], commands.Calls);
+
+        Assert.Equal(ControlReply.Failed, RunWith(manager, commands, "task", "start", prefix, "--on").ExitCode);
+        Assert.Equal(ControlReply.Failed, RunWith(manager, commands, "task", "start", prefix, "--on", "two words").ExitCode);
+        Assert.Equal(4, commands.Calls.Count);
+    }
+
     [Fact]
     public void Task_go_start_and_open_session_are_in_ControlUsage_and_dispatch()
     {
         Assert.Contains(ControlUsage.All, c => c.Verb == "task" && c.Arguments == "go <id>");
-        Assert.Contains(ControlUsage.All, c => c.Verb == "task" && c.Arguments == "start <id> [--folder <path>] [--model <model>]");
+        Assert.Contains(ControlUsage.All, c => c.Verb == "task" && c.Arguments == "start <id> [--folder <path>] [--model <model>] [--on <where>]");
         Assert.Contains(ControlUsage.All, c => c.Verb == "task" && c.Arguments == "open-session <id> <session>");
 
         var manager = Started();

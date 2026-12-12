@@ -88,6 +88,11 @@ public sealed partial class ClaudeSessions
     // Also the hosted start's hold on a server (RemoteHosting): a busy server refuses a start and the client re-sends it.
     internal Maybe<string> BusyHold() => MachineLoad.Hold(load);
 
+    // This PC's load as server-first placement's overflow line reads it (SessionPlacement.WhyNotHere): the busy hold's
+    // averages over its window, none before the first reading, and the sessions in a turn as this PC's own cap counts them.
+    internal Core.Remote.ThisPcLoad PlacementLoad() =>
+        new(load.Cpu, load.Memory, SessionsInTurn());
+
     // The pace's Calm input (PaceInputNow): the last few seconds' load is under the release thresholds, so the climb out
     // of a busy spell may step faster (Deskbar task b4030bec, MachineLoad.Calm).
     bool LoadCalm() => MachineLoad.Calm(load, manager.State.BusySettings, scheduler.Now);

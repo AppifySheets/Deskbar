@@ -63,6 +63,13 @@ public sealed partial class ClaudeSessions
     /// </summary>
     public Func<Guid, bool> WaitsForServer { get; set; } = _ => false;
 
+    /// <summary>
+    /// Whether a start of the task in this folder would go somewhere now, a server or this PC, rather than wait for a server
+    /// (HostedStarts.PlacesNow, server-first placement PR 3): pickup's starts go now or not at all, so it passes over a task
+    /// that would only wait and tries the next. Left unset (tests, a PC never paired), every start goes.
+    /// </summary>
+    public Func<TaskItem, string, bool> PlacesNow { get; set; } = (_, _) => true;
+
     // Tasks whose picked-up start failed in this run of the app: not tried again until a restart (see the header).
     ImmutableHashSet<Guid> pickupFailed = [];
 
@@ -93,6 +100,8 @@ public sealed partial class ClaudeSessions
             .Where(task => !WaitsForServer(task.Id) && !task.Sessions.Any(s => s is { Hosted: true, IsLive: true }))
             .Select(task => (Task: task, Folder: PickupFolder(task)))
             .Where(pick => pick.Folder.HasValue || SayNoFolder(pick.Task))
+            // Not one that would only wait for a server (server-first placement PR 3, PlacesNow).
+            .Where(pick => PlacesNow(pick.Task, pick.Folder.Value))
             .TryFirst();
         if (next.HasNoValue) return;
         var (chosen, folder) = (next.Value.Task, next.Value.Folder.Value);
@@ -102,7 +111,7 @@ public sealed partial class ClaudeSessions
         Task<Result<string>> Here() => Launch(picked, folder, Maybe<string>.None, WakeReason.QueuedStart);
         // A task whose repo runs its sessions on the paired server goes there, as Start sends it (HostedStarts.Take); before
         // report Deskbar-reports#78 pickup launched every task here, past the setting and without a word.
-        (toServer(picked, folder, Maybe<string>.None, Here) is { HasValue: true } toTheServer ? toTheServer.Value : Here())
+        (toServer(picked, folder, Maybe<string>.None, false, Here) is { HasValue: true } toTheServer ? toTheServer.Value : Here())
             .ToObservable()
             .ObserveOn(scheduler)
             .TakeUntil(stopping)

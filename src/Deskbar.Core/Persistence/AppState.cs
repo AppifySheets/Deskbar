@@ -460,10 +460,31 @@ public sealed record AppState(
 
     // WHERE EACH REPO'S TASK SESSIONS RUN (remote sessions step 3, plan
     // docs/superpowers/plans/2026-12-10-remote-sessions-step3.md, PR C; SessionHosting in Core): by repo folder key
-    // (SessionHosting.KeyOf, lower case), a word, "server" or "busy" (server while this PC is busy). A repo not named here
-    // runs on this PC. Set only by `remote run-on`, a preview until step 5 gives it a Manage control. Null in every
-    // state.json that predates it.
+    // (SessionHosting.KeyOf, lower case), a word: "here", "server", or a server's machine name or label. A repo not named
+    // here is "auto" since server-first placement PR 3 (docs/superpowers/specs/2026-12-12-server-first-placement-design.md):
+    // servers first, this PC as the overflow, and plain this PC while no server is paired. An older "busy" reads as auto.
+    // Set only by `remote run-on` until PR 4 gives it a Manage control. Null in every state.json that predates it.
     public IReadOnlyDictionary<string, string>? SessionHosts { get; init; }
+
+    // THE OVERFLOW LINE (server-first placement PR 3, SessionPlacement in Core): when no server has room for a start under auto,
+    // it runs on this PC only while overflow is on and this PC is under all three lines: the CPU and memory averages over
+    // the busy hold's window, and the sessions in a turn. Stricter than the busy hold's 80% and 90% on purpose: the point
+    // is that this PC stays mostly free for Petre's own work. Stored as "off" so every state.json before it reads as on;
+    // null thresholds mean OverflowSettings' defaults (50% CPU, 70% memory, 3 sessions). Set by `remote overflow`.
+    public bool OverflowOff { get; init; }
+    public int? OverflowCpu { get; init; }
+    public int? OverflowMemory { get; init; }
+    public int? OverflowSessions { get; init; }
+
+    // What placement reads of the overflow settings. Not stored.
+    [JsonIgnore] public Remote.OverflowSettings Overflow =>
+        new(!OverflowOff, OverflowCpu ?? Remote.OverflowSettings.DefaultCpu, OverflowMemory ?? Remote.OverflowSettings.DefaultMemory,
+            OverflowSessions ?? Remote.OverflowSettings.DefaultSessions);
+
+    // THIS SERVER'S LABELS (server-first placement PR 3): words the person gives a server so a task can ask for it with
+    // `task start <id> --on <label>`. Sent to the client in the Welcome's HostInfo.Labels, beside the OS, which counts as a
+    // label of its own. Lower case, each once. Set by `remote labels`; null when none.
+    public IReadOnlyList<string>? RemoteLabels { get; init; }
 
     // This machine's id on the link, made on first use (WorkspaceManager.MachineId) and kept. It exists instead of using
     // the machine name because the id survives a rename of the PC, so a peer still recognises the same PC.

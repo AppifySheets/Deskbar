@@ -16,67 +16,62 @@ public class SessionHostingTests
 
     // ---- the setting ----
 
+    // Server-first placement PR 3: the keywords in lower case, busy as auto, a machine name or label as typed.
     [Theory]
-    [InlineData("here", SessionHost.ThisPc)]
-    [InlineData("Server", SessionHost.Server)]
-    [InlineData(" busy ", SessionHost.ServerWhenBusy)]
-    public void The_words_read_and_write_back(string word, SessionHost host)
-    {
-        Assert.Equal(host, SessionHosting.Parse(word).Value);
-        Assert.Equal(host, SessionHosting.Parse(SessionHosting.Word(host)).Value);
-    }
+    [InlineData("here", "here")]
+    [InlineData("Server", "server")]
+    [InlineData(" busy ", "auto")]
+    [InlineData("AUTO", "auto")]
+    [InlineData("IT-PC094", "IT-PC094")]
+    [InlineData("gpu_box.2", "gpu_box.2")]
+    public void The_words_are_stored_as(string word, string stored) => Assert.Equal(stored, SessionHosting.Parse(word).Value);
 
-    [Fact]
-    public void An_unknown_word_is_refused() => Assert.True(SessionHosting.Parse("cloud").IsFailure);
+    [Theory]
+    [InlineData("")]
+    [InlineData("two words")]
+    [InlineData(@"E:\repos")]
+    public void A_word_no_machine_could_have_is_refused(string word) => Assert.True(SessionHosting.Parse(word).IsFailure);
 
-    // A worktree finds its repo's setting, however the path is cased (plan, R9).
+    // A worktree finds its repo's setting, however the path is cased (plan, R9); a repo with none is auto.
     [Fact]
     public void A_worktree_reads_its_repos_setting()
     {
         var hosts = new Dictionary<string, string> { [SessionHosting.KeyOf(@"E:\Repos\DESKBAR\")] = "server" };
 
-        Assert.Equal(SessionHost.Server, SessionHosting.Of(hosts, Worktree));
-        Assert.Equal(SessionHost.Server, SessionHosting.Of(hosts, Repo));
-        Assert.Equal(SessionHost.ThisPc, SessionHosting.Of(hosts, @"E:\repos\Other"));
-        Assert.Equal(SessionHost.ThisPc, SessionHosting.Of(null, Repo));
-        // A word this build does not know reads as this PC, never as an error.
-        Assert.Equal(SessionHost.ThisPc, SessionHosting.Of(new Dictionary<string, string> { [SessionHosting.KeyOf(Repo)] = "moon" }, Repo));
+        Assert.Equal("server", SessionHosting.Of(hosts, Worktree));
+        Assert.Equal("server", SessionHosting.Of(hosts, Repo));
+        Assert.Equal(SessionHosting.Auto, SessionHosting.Of(hosts, @"E:\repos\Other"));
+        Assert.Equal(SessionHosting.Auto, SessionHosting.Of(null, Repo));
+        // A word that is no keyword comes back as stored; SessionPlacement.WantedFor decides what it means.
+        Assert.Equal("moon", SessionHosting.Of(new Dictionary<string, string> { [SessionHosting.KeyOf(Repo)] = "moon" }, Repo));
     }
 
-    // Report Deskbar-reports#78, fault 2: `remote run-on E:/repos/freight server` stored a key with forward slashes, and a
-    // session's folder, with backslashes, never found it. Either way of typing is the same key now, and a key stored the
-    // old way is still found.
+    // Report Deskbar-reports#78, fault 2 (measured again in report b2a5c5e3): `remote run-on E:/repos/freight server` stored
+    // a key with forward slashes, and a session's folder, with backslashes, never found it. Either way of typing is the same
+    // key now, and a key stored the old way is still found.
     [Fact]
     public void Slashes_either_way_are_the_same_setting()
     {
         Assert.Equal(SessionHosting.KeyOf(@"E:\repos\freight"), SessionHosting.KeyOf("E:/repos/freight/"));
+        Assert.Equal(SessionHosting.KeyOf(@"E:\repos\freight"), SessionHosting.KeyOf("e:/Repos/Freight/.claude/worktrees/topic"));
         var typedWithSlashes = new Dictionary<string, string> { [SessionHosting.KeyOf("E:/repos/freight")] = "server" };
-        Assert.Equal(SessionHost.Server, SessionHosting.Of(typedWithSlashes, @"E:\repos\freight"));
+        Assert.Equal("server", SessionHosting.Of(typedWithSlashes, @"E:\repos\freight"));
+        var typedWithBackslashes = new Dictionary<string, string> { [SessionHosting.KeyOf(@"E:\repos\freight")] = "server" };
+        Assert.Equal("server", SessionHosting.Of(typedWithBackslashes, "E:/repos/freight/.claude/worktrees/topic"));
         var storedBeforeTheFix = new Dictionary<string, string> { ["e:/repos/freight"] = "server" };
-        Assert.Equal(SessionHost.Server, SessionHosting.Of(storedBeforeTheFix, @"E:\repos\freight\.claude\worktrees\topic"));
+        Assert.Equal("server", SessionHosting.Of(storedBeforeTheFix, @"E:\repos\freight\.claude\worktrees\topic"));
     }
 
-    // Report Deskbar-reports#78, fault 3: why a start stays here names the key looked up, so a miss shows in the trace.
+    // Report Deskbar-reports#78, fault 3: the trace's words name the key looked up, so a miss shows.
     [Fact]
-    public void Why_a_start_stays_here_names_the_key()
+    public void The_setting_in_words_names_the_key()
     {
-        var hosts = new Dictionary<string, string> { [@"e:\repos\freight"] = "busy", [@"e:\repos\other"] = "here" };
+        var hosts = new Dictionary<string, string> { [@"e:\repos\freight"] = "server", [@"e:\repos\other"] = "here" };
 
-        Assert.Contains(@"no run-on setting names e:\repos\deskbar", SessionHosting.WhyHere(hosts, Repo, busy: false));
-        Assert.Contains(@"e:\repos\freight", SessionHosting.WhyHere(hosts, Repo, busy: false));
-        Assert.Contains("only while this PC is busy", SessionHosting.WhyHere(hosts, @"E:\repos\freight", busy: false));
-        Assert.Contains("set to here", SessionHosting.WhyHere(hosts, @"E:\repos\other", busy: true));
+        Assert.Contains(@"no run-on setting names e:\repos\deskbar, so it is auto", SessionHosting.Describe(hosts, Repo));
+        Assert.Contains(@"e:\repos\freight", SessionHosting.Describe(hosts, Repo));
+        Assert.Contains("set to here", SessionHosting.Describe(hosts, @"E:\repos\other"));
     }
-
-    [Theory]
-    [InlineData(SessionHost.ThisPc, false, false)]
-    [InlineData(SessionHost.ThisPc, true, false)]
-    [InlineData(SessionHost.Server, false, true)]
-    [InlineData(SessionHost.Server, true, true)]
-    [InlineData(SessionHost.ServerWhenBusy, false, false)]
-    [InlineData(SessionHost.ServerWhenBusy, true, true)]
-    public void The_host_decision(SessionHost host, bool busy, bool toServer) =>
-        Assert.Equal(toServer, SessionHosting.ToServer(host, busy));
 
     // ---- the folder ----
 

@@ -2528,6 +2528,8 @@ public partial class App : Application
                 UsageHoldOff = () => claudeSessions?.ReleaseHold() ?? Result.Failure<string>(ClaudeActionsNotReady),
                 // `machine-busy status` (task c454d19a): the hold now in words.
                 MachineBusyNow = () => claudeSessions?.MachineBusyNow() ?? Maybe<string>.None,
+                // `remote status` and `remote overflow status` (server-first placement PR 3): this PC against its overflow line.
+                PlacementLoad = () => claudeSessions?.PlacementLoad() ?? Core.Remote.ThisPcLoad.Unknown,
                 // `cleanup [--dry-run]` starts a sweep and answers at once, `cleanup report` reads the last one, and the
                 // overview has its kept-worktrees line (task f3a15645, WorktreeCleanup.cs).
                 WorktreeCleanupStart = dry => worktreeCleanup?.Start(dry) ?? Result.Failure<string>(ClaudeActionsNotReady),
@@ -2828,7 +2830,8 @@ public partial class App : Application
             // Nor a session this PC runs for the paired client (remote sessions step 3, RemoteHosting.IsHosted).
             hosted: agent => remoteHosting?.IsHosted(agent) ?? false,
             // A task whose repo runs its sessions on the paired server starts there (HostedStarts.Take).
-            toServer: (task, folder, model, here) => hostedStarts?.Take(task, folder, model, here) ?? Maybe<Task<Result<string>>>.None,
+            // Server-first placement PR 3: every start is placed (HostedStarts.Take, SessionPlacement in Core); `clicked` is his own Start.
+            toServer: (task, folder, model, clicked, here) => hostedStarts?.Take(task, folder, model, clicked, here) ?? Maybe<Task<Result<string>>>.None,
             // Every resume first retires the session's comment waiter, which can outlive the session's process and
             // swallow the next comment (task daeaa26c, CommentInbox.Retire).
             retireWaiter: commentInbox.Retire,
@@ -2914,7 +2917,10 @@ public partial class App : Application
         // And sends the starts of repos set to run there (`remote run-on`) to the paired server, joining what it runs.
         // Pickup leaves a task alone while its start is on the way to the server (report Deskbar-reports#78, fault 1).
         claudeSessions.WaitsForServer = taskId => hostedStarts?.Waits(taskId) ?? false;
-        hostedStarts = new Remote.HostedStarts(manager, tasks!, remoteLink!, new Deskbar.Windows.Claude.GitCli(), claudeSessions.BusyHold,
+        // And picks up only a task whose start would go somewhere now, never one that would wait for a server (server-first
+        // placement PR 3): pickup's starts go now or not at all.
+        claudeSessions.PlacesNow = (task, folder) => hostedStarts?.PlacesNow(task, folder) ?? true;
+        hostedStarts = new Remote.HostedStarts(manager, tasks!, remoteLink!, new Deskbar.Windows.Claude.GitCli(), claudeSessions.PlacementLoad,
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
             ClickTrace.Write);
         // And runs what those sessions report (their hooks and task commands, carried here by the server) against their
