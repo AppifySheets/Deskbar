@@ -187,6 +187,18 @@ public partial class FloatingBar
                     if (whenRoom(id) is { } pick) HoldFadeWhileOpen(pick);
                 }, System.Windows.Threading.DispatcherPriority.Input)).WithIcon(TaskMenuIcons.StartAnyway));
         }
+        // SORT IT OUT AGAIN (sort-out session design, step 9): a free task whose sort-out session ended without a hand-off,
+        // or whose start failed, gets the short sort-out session again (StartSortOut, the App's ClaudeTaskActions.StartSortOut).
+        // Only where SortOutSession.CanSortOutAgain allows it (TaskLine.SortsOutAgain): never beside an ordinary live session,
+        // which the flag would brief as a sort-out session on its next prompt (controller ruling 2 of the sort-out build).
+        // Run once this menu has closed, as the Claude items above are. A failure is told by StartSortOut itself.
+        if (line.SortsOutAgain && StartSortOut is { } sortOut)
+            menu.Items.Add(TaskMenuItem(SortItOutAgainText, () => Dispatcher.BeginInvoke(() =>
+            {
+                sortOut(id).ContinueWith(started => { if (started.Result.IsFailure) ClickTrace.Write($"task list: sort-out not started again: {started.Result.Error}"); },
+                    TaskContinuationOptions.OnlyOnRanToCompletion);
+                RepaintAfterStart();
+            }, System.Windows.Threading.DispatcherPriority.Input)).WithClaude(hasSession: false));
         // Subtasks (spec "Making subtasks", Petre's pick A): after "Start Claude on this", the add box with this line's task
         // as the parent, a sibling on a subtask's line. Run once this menu has closed, so the box can take the keyboard.
         menu.Items.Add(TaskMenuItem(AddSubtaskText, () => Dispatcher.BeginInvoke(() => BeginSubtaskAdd(id),

@@ -32,5 +32,17 @@ public static class SortOutSession
     /// </summary>
     public static bool StartErrorTakesFlagBack(string error) => !WaitingAtStart.Says(error) && !LateListing.Says(error);
 
+    /// <summary>
+    /// Whether a task's line menu offers "Sort it out again" (ClaudeTaskActions.StartSortOut on an existing task): an open,
+    /// unfinished task on no workspace, typically one whose sort-out session ended without a hand-off (spec step 9) or whose
+    /// start failed. Never while a session that is NOT the sort-out session is live on it: StartSortOut flags the task, and
+    /// that ordinary session would then be briefed as a sort-out session on its next prompt and could hand the task off. So
+    /// a live session is allowed only when the task is already flagged, where the live session is the sort-out session
+    /// itself (asked to sort out again, say because it stalled). A task with a workspace has been filed already; moving it
+    /// is "Move to workspace…", not a sort-out.
+    /// </summary>
+    public static bool CanSortOutAgain(TaskItem task) =>
+        task.IsOpen && task.Status != TaskStatus.Done && task.WorkspaceId.HasNoValue && (task.SortingOut || !task.HasLiveSession);
+
     static string Key(string folder) => ClaudeStart.FolderKey(folder.Replace('/', '\\'));
 }

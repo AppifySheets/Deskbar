@@ -417,7 +417,8 @@ public sealed partial class TasksBoard : IDisposable
         Action<Guid>? startWhenRoom = null,
         Func<TaskItem, int>? endable = null, Func<TaskItem, Maybe<string>, Result<int>>? endSessions = null,
         Func<TaskItem, string, Maybe<SessionMode>, SessionModeView?>? sessionModeOf = null,
-        Func<TaskItem, string, SessionMode, Result>? switchMode = null)
+        Func<TaskItem, string, SessionMode, Result>? switchMode = null,
+        Func<Guid, Task<Result>>? startSortOut = null)
     {
         this.sessionModeOf = sessionModeOf;
         this.switchMode = switchMode;
@@ -527,6 +528,10 @@ public sealed partial class TasksBoard : IDisposable
                 : null,
             // A plain Enter in the add box starts Claude where this says so (task 64c9eb8f); none, Enter only adds.
             EnterStartsClaude = enterStartsClaude,
+            // The add chip's "Sort it out" (sort-out session design): only with the App's sort-out start; none, not offered.
+            AddSortOut = startSortOut is { } sortOut
+                ? (title, quadrant, describe) => AddSortOut(sortOut, title, quadrant, describe)
+                : null,
             // The add box's camera (task 494d34ee, WindowShot): the picture of the window Petre was in before Deskbar. Only
             // with a way to start Claude, since the camera adds and starts in one press. None, the camera is not shown.
             ShootWindow = (startClaudeInBackground ?? startClaude) is null ? null : shootWindow,
@@ -2155,6 +2160,17 @@ public sealed partial class TasksBoard : IDisposable
         AddNote(title, workspace, quadrant, describe: describe, show: false,
             added: id => window.Dispatcher.BeginInvoke(() => startClaude(id), System.Windows.Threading.DispatcherPriority.Input)).IsSuccess;
 
+    // "SORT IT OUT" FROM THE ADD BOX (sort-out session design): the note is added free and flagged in one save
+    // (TaskService.AddSortOut, with the pasted pictures' describe when there is one), then the sort-out session is started
+    // on it (`startSortOut`, the App's ClaudeTaskActions.StartSortOut), queued on the panel's thread so the add box has
+    // closed first, as AddNoteAndStartClaude does. Not selected or scrolled to, for the same reason (task 7b17a573). A
+    // failed start is told by StartSortOut itself (the thread and a message box), so nothing waits on it here. Whether the
+    // add worked.
+    bool AddSortOut(Func<Guid, Task<Result>> startSortOut, string title, Quadrant quadrant, Func<Guid, Result<string>>? describe) =>
+        Report((describe is null ? tasks.AddSortOut(title, quadrant) : tasks.AddSortOut(title, quadrant, describe))
+            .Tap(task => window.Dispatcher.BeginInvoke(() => startSortOut(task.Id), System.Windows.Threading.DispatcherPriority.Input))
+            .Bind(_ => Result.Success())).IsSuccess;
+
     /// <summary>
     /// A subtask typed into the box in a thread, where "Add subtask" was (task 0eb943d8, Petre: "make it right there, at
     /// the add subtask button", "and then make that same space open and show the subtask"). It goes under the task
@@ -3006,7 +3022,9 @@ public sealed partial class TasksBoard : IDisposable
 internal sealed record TaskFilterChip(TaskFilter Filter, string Label, bool On, bool Asks);
 
 /// <summary>A workspace as a chip or a menu item: its id (none for "none"), its name and its lane colour.</summary>
-internal sealed record TaskPlaceChoice(Maybe<Guid> Workspace, string Name, Brush? Colour);
+// `SortOut`: the add box's "Sort it out" target (sort-out session design), no workspace and the sort-out session started
+// on the note; only the add chip's choice is ever one.
+internal sealed record TaskPlaceChoice(Maybe<Guid> Workspace, string Name, Brush? Colour, bool SortOut = false);
 
 /// <summary>One comment: "Claude" or "you", its time as shown, and its markdown.</summary>
 internal sealed record TaskCommentView(Guid Id, string Author, bool ByClaude, string When, string Markdown)
@@ -3671,6 +3689,14 @@ internal sealed partial record TasksWindowActions(
     /// to start in. Where it says no, Enter only adds, as Ctrl+Enter does. None, Enter only adds.
     /// </summary>
     public Func<Maybe<Guid>, bool>? EnterStartsClaude { get; init; }
+
+    /// <summary>
+    /// The add box's "Sort it out" target (sort-out session design, docs/superpowers/specs/2026-12-12-intake-session-design.md):
+    /// the note added free and flagged SortingOut (TaskService.AddSortOut), then the sort-out session started on it (the
+    /// App's ClaudeTaskActions.StartSortOut); whether the add worked. Given the title, the flags' quadrant and the pictures'
+    /// describe. None, the add chip's menu offers no "Sort it out".
+    /// </summary>
+    public Func<string, Quadrant, Func<Guid, Result<string>>?, bool>? AddSortOut { get; init; }
 
     /// <summary>
     /// The add box's camera (task 494d34ee): the picture of the window Petre was in before he clicked Deskbar, and the

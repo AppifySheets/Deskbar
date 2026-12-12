@@ -124,6 +124,21 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     public Result<TaskItem> AddSortOut(string title, Quadrant quadrant = Quadrant.IV, string description = "") =>
         Made(at => Board.AddNote(title, Maybe<Guid>.None, at, makeId(), quadrant).Map(made => FlaggedSortingOut(made.Board, made.Task)), description);
 
+    // The same from an add box that holds pasted pictures (the bar's or the panel's "Sort it out" target): `describe` gets
+    // the new task's id, because the pictures are filed under it, and answers the description, as the AddNote overload with
+    // `describe` does. Flag, description and task are still one save and one pulse; a failed describe adds nothing.
+    public Result<TaskItem> AddSortOut(string title, Quadrant quadrant, Func<Guid, Result<string>> describe)
+    {
+        var at = now();
+        return Board.AddNote(title, Maybe<Guid>.None, at, makeId(), quadrant)
+            .Map(made => FlaggedSortingOut(made.Board, made.Task))
+            .Bind(added => describe(added.Task.Id)
+                .Bind(description => added.Board.Describe(added.Task.Id, description, at))
+                .Map(board => (Board: board, Task: board.Tasks.Single(t => t.Id == added.Task.Id))))
+            .Tap(r => Commit(r.Board))
+            .Map(r => r.Task);
+    }
+
     // AN EXISTING TASK TO BE SORTED OUT (ClaudeTaskActions.StartSortOut, before it starts the sort-out session): flagged,
     // its ended session entries marked moved in the same save, so no poll between this and the new session's join can
     // read an old entry as the sort-out session gone (TaskBoard.SortOut has the why).

@@ -1,4 +1,7 @@
+using CSharpFunctionalExtensions;
 using Deskbar.Core.Tasks;
+// System.Threading.Tasks (an implicit using) has a TaskStatus too; the alias says which one this file means.
+using TaskStatus = Deskbar.Core.Tasks.TaskStatus;
 
 namespace Deskbar.Core.Tests.Tasks;
 
@@ -21,6 +24,27 @@ public class SortOutSessionTests
     [InlineData("")]
     public void A_start_that_really_failed_takes_the_flag_back(string error) =>
         Assert.True(SortOutSession.StartErrorTakesFlagBack(error));
+
+    // "Sort it out again" (the bar's line menu): offered on a free, open, unfinished task with no live session, and on a
+    // flagged task even with its (sort-out) session live. Never while an ORDINARY session is live on an unflagged task:
+    // flagging it would brief that session as a sort-out session on its next prompt, and it could hand the task off.
+    [Fact]
+    public void CanSortOutAgain_is_offered_only_where_no_ordinary_session_would_be_briefed_as_a_sort_out()
+    {
+        var at = new DateTimeOffset(2026, 12, 12, 9, 0, 0, TimeSpan.Zero);
+        var free = TaskBoard.Empty.AddNote("Reply to the landlord", Maybe<Guid>.None, at, Guid.NewGuid()).Value.Task;
+        var live = new TaskSession("s1", @"C:\repos\x", at, Maybe<DateTimeOffset>.None);
+        var ended = live with { Ended = at.AddMinutes(5) };
+
+        Assert.True(SortOutSession.CanSortOutAgain(free));
+        Assert.True(SortOutSession.CanSortOutAgain(free with { Sessions = [ended] }));
+        Assert.True(SortOutSession.CanSortOutAgain(free with { SortingOut = true, Sessions = [live] }));
+
+        Assert.False(SortOutSession.CanSortOutAgain(free with { Sessions = [live] }));
+        Assert.False(SortOutSession.CanSortOutAgain(free with { WorkspaceId = Guid.NewGuid() }));
+        Assert.False(SortOutSession.CanSortOutAgain(free with { Status = TaskStatus.Done }));
+        Assert.False(SortOutSession.CanSortOutAgain(free with { Status = TaskStatus.Closed }));
+    }
 
     [Fact]
     public void FolderIn_is_sort_out_under_the_state_directory() =>

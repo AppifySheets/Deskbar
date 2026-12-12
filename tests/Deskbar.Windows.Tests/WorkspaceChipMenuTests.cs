@@ -105,6 +105,38 @@ public class WorkspaceChipMenuTests
         Assert.Equal([Maybe<Guid>.From(state.Workspaces.Single(w => w.Name == "Archive").Id)], picked);
     });
 
+    // THE ADD BOXES' "SORT IT OUT" (sort-out session design, step 1): an extra placed AfterNone sits right after "none",
+    // ahead of the workspaces, and an ordinary extra still goes first. With it the current choice ("none" outlined only
+    // when the target really is none), and a click runs its own pick, not the workspace pick.
+    [Fact]
+    public void The_add_menu_offers_sort_it_out_after_none() => StaThread.Run(() =>
+    {
+        var harness = Harness.Build(grouped: true);
+        var picked = new List<Maybe<Guid>>();
+        var sorted = 0;
+        var extras = new[]
+        {
+            new WorkspaceChipMenu.Extra(WorkspaceChipMenu.SortItOutText, true, () => sorted++, AfterNone: true),
+            new WorkspaceChipMenu.Extra("All workspaces", false, () => { }),
+        };
+
+        // With "Sort it out" chosen the caller hands an id no chip has, so "none" is not outlined beside it.
+        var menu = WorkspaceChipMenu.Build(WorkspaceChipMenu.Entries(harness.Manager.State, withNone: true), Maybe.From(Guid.Empty),
+            picked.Add, null, extra: extras);
+
+        var chips = WorkspaceChipMenu.Chips(menu);
+        Assert.Equal(["All workspaces", "none", WorkspaceChipMenu.SortItOutText, "GEPHA", "Sparrow", "Archive"], chips.Select(NameOf));
+        Assert.Equal([WorkspaceChipMenu.SortItOutText], chips.Where(IsCurrent).Select(NameOf));
+        Click(chips.Single(c => NameOf(c) == WorkspaceChipMenu.SortItOutText));
+        Assert.Equal(1, sorted);
+        Assert.Empty(picked);
+
+        // A menu with no "none" (the line's own chip never offers it) puts it first among the workspaces.
+        var noNone = WorkspaceChipMenu.Build(WorkspaceChipMenu.Entries(harness.Manager.State, withNone: false), Maybe<Guid>.None,
+            _ => { }, null, extra: [extras[0]]);
+        Assert.Equal([WorkspaceChipMenu.SortItOutText, "GEPHA", "Sparrow", "Archive"], WorkspaceChipMenu.Chips(noNone).Select(NameOf));
+    });
+
     // Type to jump (task 6184e8bf): letters typed in the menu name the chip the keyboard goes to, a name's start first,
     // then any part of it, ignoring case; letters that name nothing leave it where it was.
     [Fact]
