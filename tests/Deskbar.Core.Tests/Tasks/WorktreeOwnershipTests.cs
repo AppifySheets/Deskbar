@@ -144,8 +144,9 @@ public class WorktreeOwnershipTests
         Assert.Equal(clock.AddHours(2), at);
     }
 
-    // A skill runs a script from the mirror without changing directory: the path in the tool call is the use.
-    [Theory]
+    // A skill runs a script from the mirror without changing directory: the path in the tool call is the use. Windows and
+    // Git Bash paths, so Windows only (OsFacts.cs): on the Linux CI leg the mirror's Windows path reads differently.
+    [WindowsTheory]
     [InlineData("python .claude/worktrees/main-mirror/scripts/check.py --all")]
     [InlineData(@"python ""E:\repos\T\.claude\worktrees\main-mirror\scripts\check.py""")]
     [InlineData("cd /e/repos/T/.claude/worktrees/main-mirror && ls")]
