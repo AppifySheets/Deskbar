@@ -118,20 +118,31 @@ public class VoiceRouteTests
     public void The_line_says_why_whisper_wrote_it_down()
     {
         Assert.Equal("Gemini CLI not found, so Whisper wrote this down.",
-            VoiceRoute.WhyWhisper(new GeminiProblem(GeminiFailure.NotFound, "x")).Value);
-        Assert.Equal("Gemini did not answer within 60 s, so Whisper wrote this down.",
-            VoiceRoute.WhyWhisper(new GeminiProblem(GeminiFailure.TimedOut, "x")).Value);
+            VoiceRoute.WhyWhisper(new GeminiProblem(GeminiFailure.NotFound, "x"), notFoundShown: false).Value);
+        Assert.Equal("Gemini did not answer in time (no answer within 34 s), so Whisper wrote this down.",
+            VoiceRoute.WhyWhisper(new GeminiProblem(GeminiFailure.TimedOut, "no answer within 34 s"), notFoundShown: false).Value);
+        Assert.Equal("Gemini answered with more than the words, so Whisper wrote this down.",
+            VoiceRoute.WhyWhisper(new GeminiProblem(GeminiFailure.Wordy, "90 words for a 5 s note"), notFoundShown: false).Value);
         Assert.Equal("Gemini failed (Please sign in again), so Whisper wrote this down.",
-            VoiceRoute.WhyWhisper(new GeminiProblem(GeminiFailure.Failed, "Please sign in again.\n  at stack")).Value);
+            VoiceRoute.WhyWhisper(new GeminiProblem(GeminiFailure.Failed, "Please sign in again.\n  at stack"), notFoundShown: false).Value);
+    }
+
+    [Fact]
+    public void A_missing_cli_is_told_once_and_failures_every_time()
+    {
+        Assert.True(VoiceRoute.WhyWhisper(new GeminiProblem(GeminiFailure.NotFound, "x"), notFoundShown: true).HasNoValue);
+        Assert.True(VoiceRoute.WhyWhisper(new GeminiProblem(GeminiFailure.Failed, "x"), notFoundShown: true).HasValue);
+        Assert.True(VoiceRoute.WhyWhisper(new GeminiProblem(GeminiFailure.TimedOut, "x"), notFoundShown: true).HasValue);
+        Assert.True(VoiceRoute.WhyWhisper(new GeminiProblem(GeminiFailure.Wordy, "x"), notFoundShown: true).HasValue);
     }
 
     [Fact]
     public void A_long_failure_is_cut_and_a_cancelled_call_has_no_line()
     {
-        var line = VoiceRoute.WhyWhisper(new GeminiProblem(GeminiFailure.Failed, new string('x', 300))).Value;
+        var line = VoiceRoute.WhyWhisper(new GeminiProblem(GeminiFailure.Failed, new string('x', 300)), notFoundShown: false).Value;
 
         Assert.True(line.Length < 160);
-        Assert.True(VoiceRoute.WhyWhisper(new GeminiProblem(GeminiFailure.Cancelled, "Esc")).HasNoValue);
+        Assert.True(VoiceRoute.WhyWhisper(new GeminiProblem(GeminiFailure.Cancelled, "Esc"), notFoundShown: false).HasNoValue);
     }
 
     [Theory]

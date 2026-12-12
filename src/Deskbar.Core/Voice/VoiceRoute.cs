@@ -22,7 +22,8 @@ namespace Deskbar.Core.Voice;
 // THE FALLBACK. When Gemini is not found, fails or times out, the note goes to Whisper's route after all: the
 // two-argument For, the one Whisper alone would have taken. If detection was skipped only because Gemini was going to
 // hear the language itself (Always with Detect), it runs then (FallbackNeedsDetection). The line under the box says why,
-// in a sentence (WhyWhisper). A cancelled call (Esc) has no fallback: the note is thrown away.
+// in a sentence (WhyWhisper; a missing CLI only once per run). A cancelled call (Esc) has no fallback: the note is thrown
+// away.
 //
 // Pure, so the tests settle the table.
 
@@ -141,13 +142,18 @@ public sealed record VoiceRoute(VoiceEngine Engine, string Language)
         NeedsDetection(setting) && !NeedsDetection(setting, gemini);
 
     /// <summary>
-    /// The line under the box when Whisper wrote down a note meant for Gemini, or none for a cancelled call (the note is
-    /// thrown away, nothing is written down). A failure's own detail is cut to a readable length.
+    /// The line under the box when Whisper wrote down a note meant for Gemini, or none. None for a cancelled call (the note
+    /// is thrown away, nothing is written down), and none for a missing CLI once the line has been shown in this run
+    /// (<paramref name="notFoundShown"/>): without the CLI every Georgian note would otherwise carry the same news, which
+    /// Manage's Voice notes section already gives. A failure or a timeout is told every time, since each is about that note.
+    /// A failure's own detail is cut to a readable length.
     /// </summary>
-    public static Maybe<string> WhyWhisper(GeminiProblem problem) => problem.Kind switch
+    public static Maybe<string> WhyWhisper(GeminiProblem problem, bool notFoundShown) => problem.Kind switch
     {
+        GeminiFailure.NotFound when notFoundShown => Maybe<string>.None,
         GeminiFailure.NotFound => "Gemini CLI not found, so Whisper wrote this down.",
-        GeminiFailure.TimedOut => $"Gemini did not answer within {GeminiCall.Timeout.TotalSeconds:0} s, so Whisper wrote this down.",
+        GeminiFailure.TimedOut => $"Gemini did not answer in time ({Shortened(problem.Detail)}), so Whisper wrote this down.",
+        GeminiFailure.Wordy => "Gemini answered with more than the words, so Whisper wrote this down.",
         GeminiFailure.Failed => $"Gemini failed ({Shortened(problem.Detail)}), so Whisper wrote this down.",
         _ => Maybe<string>.None,
     };

@@ -25,15 +25,18 @@ namespace Deskbar.Windows.Voice;
 // against cmd and the C runtime; the prompt's parentheses sit inside quotes, where cmd leaves them alone). An .exe runs
 // directly with its arguments one by one. No window: CreateNoWindow, so no console flashes up for the 7 seconds. The
 // child gets Deskbar's environment (already cleaned of its hosts' variables at startup) with a fresh PATH (so the shim's
-// `node` is found even when Node was installed after Deskbar started) and GEMINI_CLI_TRUST_WORKSPACE=true.
+// `node` is found even when Node was installed after Deskbar started), GEMINI_CLI_TRUST_WORKSPACE=true, and NO_BROWSER=true
+// so an expired sign-in fails fast instead of opening a browser and waiting out the timeout (unmeasured, see GeminiCall).
 //
 // WHY NOT ProgramStarter / DetachedLauncher: those start a program and let go of it, and this one's stdout is the whole
-// point. ClaudeCli made the same call for `claude agents --json` and its reasoning holds here: the child lives for at
-// most a minute and leaves nothing behind, so there is nothing for the Store copy's breakaway to protect from the
+// point. ClaudeCli made the same call for `claude agents --json` and its reasoning holds here: the child lives at most
+// for the call's timeout and leaves nothing behind, so there is nothing for the Store copy's breakaway to protect from the
 // package being serviced. Under the Store copy (PackageIdentity.IsPackaged) the CLI is therefore a child of the package
 // for those seconds. Not measured on a packaged install (docs/superpowers/specs/2026-10-24-deskbar-store-packaging-design.md):
 // the CLI's own files are in %USERPROFILE%\.gemini, outside the AppData folders the package virtualises, so its sign-in
-// should read and refresh as it does outside.
+// should read and refresh as it does outside. The risk the review named: if the CLI writes a refreshed token anywhere
+// under AppData instead, that write lands in the package's private copy, and the user's own `gemini` in a terminal would
+// keep the old token. The design's "Where the words come from" records this.
 //
 // ONE FOLDER PER CALL. The WAV is written as note.wav into a fresh folder of its own under Deskbar's voice temp folder
 // (%TEMP%\Deskbar-voice\gemini-<guid>), the CLI runs there (the prompt's @note.wav is relative to it, and --approval-mode
@@ -41,10 +44,11 @@ namespace Deskbar.Windows.Voice;
 // is swept at the next start with the other leftovers (VoiceNotes.SweepTemp).
 //
 // ENDING IT. Stdout and stderr are read at once, so a full pipe on one cannot stall the CLI while this waits on the other.
-// After 60 s (GeminiCall.Timeout), or when the note is thrown away (Esc while "Gemini is writing it down", the caller's
+// Past the call's timeout (GeminiCall.TimeoutFor the note's length, given by the caller), or when the note is thrown away (Esc while "Gemini is writing it down", the caller's
 // token), the CLI and everything it started are killed (the shim's node, and the child node the CLI relaunches itself
 // into), so nothing keeps running or holds the WAV. Every failure is a GeminiProblem, never an exception: the caller
-// hands the note to Whisper and says why.
+// hands the note to Whisper and says why. A note thrown away before the CLI starts (Esc while the CLI is looked for or
+// the WAV written) never starts it: the token is checked right before Process.Start.
 public static class GeminiEngine
 {
     // The names a runnable CLI has, in the order they are preferred in one folder.
@@ -68,13 +72,15 @@ public static class GeminiEngine
 
     /// <summary>
     /// The note's words from Gemini: the recording written into a fresh folder of <paramref name="tempDir"/> by
-    /// <paramref name="writeWav"/> (given the WAV's full path), the CLI run there, its JSON read. Runs on the pool.
+    /// <paramref name="writeWav"/> (given the WAV's full path), the CLI run there for at most <paramref name="timeout"/>,
+    /// its JSON read and its words checked against the note's <paramref name="duration"/> (GeminiReply.Read). Runs on the pool.
     /// </summary>
-    public static Task<Result<string, GeminiProblem>> Transcribe(string tempDir, Func<string, Result> writeWav, CancellationToken cancel) =>
+    public static Task<Result<string, GeminiProblem>> Transcribe(string tempDir, Func<string, Result> writeWav, TimeSpan duration, TimeSpan timeout,
+        CancellationToken cancel) =>
         Task.Run(() => Find() is { HasValue: true } program
             ? InFolder(tempDir, folder => writeWav(Path.Combine(folder, GeminiCall.FileName)) is { IsFailure: true } unwritten
                 ? Task.FromResult(Problem(GeminiFailure.Failed, $"the recording could not be written: {unwritten.Error}"))
-                : Run(program.Value, folder, cancel))
+                : Run(program.Value, folder, duration, timeout, cancel))
             : Task.FromResult(Problem(GeminiFailure.NotFound, "gemini is not on the PATH")));
 
     // Makes the call's own folder, hands it to `work`, and deletes it once `work` is through, whatever it answered.
@@ -94,8 +100,10 @@ public static class GeminiEngine
     }
 
     // Starts the CLI in `folder` and reads its answer (see RUNNING IT and ENDING IT).
-    static async Task<Result<string, GeminiProblem>> Run(string program, string folder, CancellationToken cancel)
+    static async Task<Result<string, GeminiProblem>> Run(string program, string folder, TimeSpan duration, TimeSpan timeout, CancellationToken cancel)
     {
+        // Thrown away while the CLI was looked for or the WAV written: nothing is started (see ENDING IT).
+        if (cancel.IsCancellationRequested) return Problem(GeminiFailure.Cancelled, "the note was thrown away before the call");
         var info = StartInfo(program, folder);
         try
         {
@@ -106,8 +114,8 @@ public static class GeminiEngine
             var stdout = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
             var stderr = process.StandardError.ReadToEndAsync(CancellationToken.None);
 
-            using var timeout = new CancellationTokenSource(GeminiCall.Timeout);
-            using var either = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, cancel);
+            using var expiry = new CancellationTokenSource(timeout);
+            using var either = CancellationTokenSource.CreateLinkedTokenSource(expiry.Token, cancel);
             try
             {
                 await process.WaitForExitAsync(either.Token).ConfigureAwait(false);
@@ -117,13 +125,13 @@ public static class GeminiEngine
                 await End(process).ConfigureAwait(false);
                 return cancel.IsCancellationRequested
                     ? Problem(GeminiFailure.Cancelled, "the note was thrown away")
-                    : Problem(GeminiFailure.TimedOut, $"no answer within {GeminiCall.Timeout.TotalSeconds:0} s");
+                    : Problem(GeminiFailure.TimedOut, $"no answer within {timeout.TotalSeconds:0} s");
             }
 
             // The CLI is gone; give the pipes a moment for their last bytes, then use whatever arrived.
             var (output, errors) = await Drained(stdout, stderr).ConfigureAwait(false);
             return process.ExitCode == 0
-                ? GeminiReply.Parse(output).MapError(e => new GeminiProblem(GeminiFailure.Failed, e))
+                ? GeminiReply.Read(output, duration)
                 : Problem(GeminiFailure.Failed, FailureText(process.ExitCode, output, errors));
         }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
@@ -153,6 +161,7 @@ public static class GeminiEngine
         if (batch) info.Arguments = CommandLineQuoting.ForCmdRun(program, GeminiCall.Arguments);
         else GeminiCall.Arguments.ToList().ForEach(info.ArgumentList.Add);
         info.Environment[GeminiCall.TrustVariable] = GeminiCall.TrustValue;
+        info.Environment[GeminiCall.NoBrowserVariable] = GeminiCall.NoBrowserValue;
         info.Environment["PATH"] = ToolLocator.FreshPath();
         return info;
     }

@@ -84,7 +84,80 @@ public class GeminiReplyTests
         Assert.Equal(["-m", "flash-lite", "-e", "none", "--approval-mode", "plan", "-o", "json", "-p", GeminiCall.Prompt], GeminiCall.Arguments);
         Assert.Contains("@note.wav", GeminiCall.Prompt);
         Assert.DoesNotContain("Georgian", GeminiCall.Prompt);
-        Assert.Equal(TimeSpan.FromSeconds(60), GeminiCall.Timeout);
+    }
+
+    [Theory]
+    [InlineData(0, 30)]
+    [InlineData(8, 34)]
+    [InlineData(60, 60)]
+    [InlineData(300, 180)]
+    public void The_timeout_is_half_a_minute_plus_half_the_note(int noteSeconds, int timeoutSeconds)
+    {
+        Assert.Equal(TimeSpan.FromSeconds(timeoutSeconds), GeminiCall.TimeoutFor(TimeSpan.FromSeconds(noteSeconds)));
+    }
+
+    // --- one JSON value, from the first line that begins with '{' ------------------------------------------------------
+
+    [Fact]
+    public void A_notice_after_the_json_is_ignored()
+    {
+        var stdout = Real + "\nUpdate available: 0.47.0. Run npm install -g @google/gemini-cli to update. {see notes}\n";
+
+        Assert.Equal("Make the quick find remember the last search.", GeminiReply.Parse(stdout).Value);
+    }
+
+    [Fact]
+    public void A_chatter_line_with_a_brace_in_the_middle_is_skipped()
+    {
+        var stdout = "Using settings {user} from home.\n{\"response\":\"Hello there.\"}\n";
+
+        Assert.Equal("Hello there.", GeminiReply.Parse(stdout).Value);
+    }
+
+    [Fact]
+    public void The_object_is_found_by_its_line_not_by_text_that_matches_earlier()
+    {
+        // The second line's content also appears inside the first line; searching the text for it would start mid-line.
+        var stdout = "note: {\"response\":\"wrong\"} is the format\n{\"response\":\"right\"}";
+
+        Assert.Equal("right", GeminiReply.Parse(stdout).Value);
+    }
+
+    // --- cleaning and the length check (Read) ------------------------------------------------------------------------
+
+    static string Reply(string response) => System.Text.Json.JsonSerializer.Serialize(new { response });
+
+    [Theory]
+    [InlineData("```\nHello there.\n```", "Hello there.")]
+    [InlineData("```text\nHello there.\n```", "Hello there.")]
+    [InlineData("\"Hello there.\"", "Hello there.")]
+    [InlineData("\u201Eგამარჯობა\u201C", "გამარჯობა")]
+    [InlineData("```\n\"Hello there.\"\n```", "Hello there.")]
+    [InlineData("He said \"hi\" twice.", "He said \"hi\" twice.")]
+    [InlineData("\"a\" and \"b\"", "\"a\" and \"b\"")]
+    public void A_fence_or_quotes_around_the_words_are_taken_off(string response, string words)
+    {
+        Assert.Equal(words, GeminiReply.Read(Reply(response), TimeSpan.FromSeconds(10)).Value);
+    }
+
+    [Fact]
+    public void A_reply_longer_than_speech_could_be_is_wordy()
+    {
+        // 5 s of audio: at most 6 x 5 + 20 = 50 words.
+        var lecture = string.Join(" ", Enumerable.Repeat("word", 51));
+
+        var read = GeminiReply.Read(Reply(lecture), TimeSpan.FromSeconds(5));
+
+        Assert.True(read.IsFailure);
+        Assert.Equal(GeminiFailure.Wordy, read.Error.Kind);
+        Assert.True(GeminiReply.Read(Reply(string.Join(" ", Enumerable.Repeat("word", 50))), TimeSpan.FromSeconds(5)).IsSuccess);
+    }
+
+    [Fact]
+    public void An_error_or_an_empty_fence_reads_as_failed()
+    {
+        Assert.Equal(GeminiFailure.Failed, GeminiReply.Read("{\"error\":{\"message\":\"Quota\"}}", TimeSpan.FromSeconds(5)).Error.Kind);
+        Assert.Equal(GeminiFailure.Failed, GeminiReply.Read(Reply("```\n\n```"), TimeSpan.FromSeconds(5)).Error.Kind);
     }
 
     [Fact]

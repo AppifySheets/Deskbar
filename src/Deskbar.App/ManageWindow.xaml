@@ -331,7 +331,7 @@
                             </ComboBox>
                         </StackPanel>
                         <TextBlock TextWrapping="Wrap" Margin="0,2,0,0" Opacity="0.75"
-                                   Text="Those recordings are sent to Google and written down by Gemini, through Google's own Gemini CLI under your Google sign-in. If the CLI is missing, fails or takes over a minute, Whisper writes the note down instead."/>
+                                   Text="Those recordings are sent to Google and written down by Gemini, through Google's own Gemini CLI under your Google sign-in. If the CLI is missing, fails or takes too long (half a minute plus half the note's length), Whisper writes the note down instead."/>
                         <TextBlock x:Name="VoiceGeminiFound" TextWrapping="Wrap" Margin="0,2,0,0" Opacity="0.75"/>
                         <CheckBox x:Name="VoiceKeepBox" Margin="0,6,0,0" Content="Keep recordings with the task"
                                   Checked="OnVoiceKeepToggled" Unchecked="OnVoiceKeepToggled"/>

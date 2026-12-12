@@ -15,6 +15,7 @@ namespace Deskbar.Core.Voice;
 //   -p "..."                 the prompt; `@note.wav` makes the CLI attach the file beside it.
 //   GEMINI_CLI_TRUST_WORKSPACE=true   the documented headless switch: without it the CLI asks whether to trust the
 //                            folder, a question nobody is there to answer.
+//   NO_BROWSER=true          an expired sign-in fails fast rather than opening a browser and waiting (unmeasured).
 //
 // Deskbar runs Google's own CLI and nothing else: it never reads the CLI's tokens or its settings, and the recording
 // goes to Google under the user's own Google sign-in (Manage's Voice notes section says so beside the setting). Pure
@@ -36,8 +37,23 @@ public static class GeminiCall
 
     public const string TrustValue = "true";
 
-    /// <summary>How long a call may take before it is ended and Whisper writes the note down instead.</summary>
-    public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(60);
+    /// <summary>
+    /// Set so an expired or missing sign-in fails at once instead of the CLI opening a browser for the Google sign-in and
+    /// waiting on it until the timeout (the CLI's documented switch for machines without a browser). NOT MEASURED: no
+    /// expired sign-in has been tried on the owner's PC; VN22 in the manual test script covers it.
+    /// </summary>
+    public const string NoBrowserVariable = "NO_BROWSER";
+
+    public const string NoBrowserValue = "true";
+
+    /// <summary>
+    /// How long a call on a note of <paramref name="duration"/> may take before it is ended and Whisper writes the note down
+    /// instead: 30 s for the CLI to start and the round trip, plus half the note's length for the upload and the
+    /// transcription, so a 5-minute note gets 3 minutes where a short one is still let go after about half a minute. The
+    /// measured case, an 8 s note, took 7 s.
+    /// </summary>
+    public static TimeSpan TimeoutFor(TimeSpan duration) =>
+        TimeSpan.FromSeconds(30) + TimeSpan.FromTicks(Math.Max(0, duration.Ticks) / 2);
 
     /// <summary>The CLI's arguments, one by one (CommandLineQuoting quotes them for cmd and the C runtime).</summary>
     public static IReadOnlyList<string> Arguments { get; } =
