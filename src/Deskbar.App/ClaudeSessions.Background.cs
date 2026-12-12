@@ -22,6 +22,10 @@ namespace Deskbar.App;
 //     their answer comes back to `scheduler` as the snapshot BackgroundOf reads. ClaudeTaskActions steps its record with
 //     the snapshot when the list arrives, so the answer is a poll behind: the record's hold (two quiet lists) already
 //     covers the first poll after the Stop hook, and a report that ends the last subagent starts a turn anyway.
+//   * THE SECOND SIGN (BackgroundWork.WroteSinceTurnEnded, the header there says why): where the transcript shows no agent
+//     out, a subagent's file written after the session's Stop hook (tasks.TurnsEnded, taken on the UI thread and handed
+//     to the read with the session) and within BackgroundWork.WroteWithin sets AgentsOut. Its cost is one listing of the
+//     session's subagents folder per waiting session with no agent out, and nothing for a session with no Stop hook heard.
 //   * A read that fails is nothing running: the turn's word stands.
 public sealed partial class ClaudeSessions
 {
@@ -53,6 +57,7 @@ public sealed partial class ClaudeSessions
             .Where(agent => agent.Busy && agent.HasProcess && (agent.TurnOver || ClaudeRunning.TurnEndedByHook(agent.SessionId, started, ended)))
             .Select(agent => agent.SessionId).Distinct()
             .SelectMany(id => tasks.Board.Tasks.SelectMany(task => task.Sessions).Where(session => session.Id == id).Take(1))
+            .Select(session => (Session: session, TurnEnded: ended.TryGetValue(session.Id, out var at) ? Maybe.From(at) : Maybe<DateTimeOffset>.None))
             .ToList();
         if (waiting.Count == 0 && backgroundReaders.Count == 0)
         {
@@ -74,12 +79,14 @@ public sealed partial class ClaudeSessions
     }
 
     // Off the UI thread: each waiting session's running jobs, its reader kept for the next poll; the rest let go.
-    ImmutableDictionary<string, SessionBackground> ReadWaiting(IReadOnlyList<TaskSession> waiting, DateTimeOffset now)
+    // `waiting` pairs each session with the time its Stop hook was heard (tasks.TurnsEnded, read on the UI thread: this
+    // runs off it and must not read the task service).
+    ImmutableDictionary<string, SessionBackground> ReadWaiting(IReadOnlyList<(TaskSession Session, Maybe<DateTimeOffset> TurnEnded)> waiting, DateTimeOffset now)
     {
-        var ids = waiting.Select(session => session.Id).ToHashSet(StringComparer.Ordinal);
+        var ids = waiting.Select(pair => pair.Session.Id).ToHashSet(StringComparer.Ordinal);
         foreach (var gone in backgroundReaders.Keys.Where(id => !ids.Contains(id)).ToList()) backgroundReaders.Remove(gone);
         var found = ImmutableDictionary.CreateBuilder<string, SessionBackground>(StringComparer.Ordinal);
-        foreach (var session in waiting)
+        foreach (var (session, turnEnded) in waiting)
         {
             if (TranscriptOf(session).GetValueOrDefault() is not { } transcript) continue;
             try
@@ -87,9 +94,13 @@ public sealed partial class ClaudeSessions
                 if (!backgroundReaders.TryGetValue(session.Id, out var reader))
                     backgroundReaders[session.Id] = reader = new ClaudeChatReader(maxItems: 1, initialTailBytes: InitialTail, followSubagents: false);
                 var jobs = reader.Read(transcript).Progress.Background;
-                if (jobs.Count == 0) continue;
                 var folder = Path.Combine(Path.GetDirectoryName(transcript) ?? "", session.Id, "subagents");
-                found[session.Id] = BackgroundWork.Of(jobs, agent => WrittenAt(Path.Combine(folder, "agent-" + agent + ".jsonl")), now);
+                var background = jobs.Count == 0 ? SessionBackground.None
+                    : BackgroundWork.Of(jobs, agent => WrittenAt(Path.Combine(folder, "agent-" + agent + ".jsonl")), now);
+                // The second sign, only where the first says nothing is out (see the header).
+                if (!background.AgentsOut && turnEnded.HasValue && BackgroundWork.WroteSinceTurnEnded(SubagentWrites(folder), turnEnded, now))
+                    background = background with { AgentsOut = true };
+                if (background.AgentsOut || background.WaitWords is not null) found[session.Id] = background;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
@@ -98,6 +109,13 @@ public sealed partial class ClaudeSessions
         }
         return found.ToImmutable();
     }
+
+    // The last write time of each subagent file of the session, as SubagentsWroteWithin lists them (ReserveStop.cs). A missing
+    // folder has none. Read errors reach ReadWaiting's catch: nothing running, as far as this poll can tell.
+    static IEnumerable<DateTimeOffset> SubagentWrites(string folder) =>
+        Directory.Exists(folder)
+            ? Directory.EnumerateFiles(folder, "*.jsonl").Select(file => new DateTimeOffset(File.GetLastWriteTimeUtc(file), TimeSpan.Zero))
+            : [];
 
     static Maybe<DateTimeOffset> WrittenAt(string file) =>
         File.Exists(file) ? Maybe.From(new DateTimeOffset(File.GetLastWriteTimeUtc(file), TimeSpan.Zero)) : Maybe<DateTimeOffset>.None;
