@@ -1,0 +1,173 @@
+# Task sessions start on a server first, and this PC is the overflow
+
+[Deskbar task 12bb31f2](https://deskbar.app/task#12bb31f2-d40a-476b-9fb1-9cd0531478c0)
+
+Status: design, for the user to approve. Nothing is built.
+
+## Why
+
+Petre, 2026-12-12: "let's start all work on the remote and use this after it's exhausted on the
+remote", "we need to monitor the remote server hardware usage as well", and the goal "so that this
+machine is mostly not busy and handles my work, not claude's". He is on a plan with no five-hour
+limit, so what runs out is hardware, not quota. And: "i'll add more pcs in the future", which may be
+Linux VPSes ([Deskbar #1135](https://github.com/AppifySheets/Deskbar/pull/1135), the Linux host
+design).
+
+Today ([remote sessions design](2026-12-07-remote-sessions-design.md), steps 1 to 4 shipped):
+
+- The client holds exactly one pairing (`link-pairing`, one `LinkClient`, one `IRemoteLink.Client`).
+- A repo goes to the server only when `remote run-on` says so, per folder: `here` (the default),
+  `server`, or `busy` (the server only while this PC's machine-busy hold holds).
+- `server` waits for the link forever. A server that refuses because it is busy is asked again
+  every two minutes; nothing ever goes to another machine or falls back here.
+- The client learns that a server is busy only by being refused. No message carries load.
+- The server applies its own busy hold to a hosted start but not its session cap.
+
+## Goals
+
+- Every task start goes to the least loaded server that has room. This PC takes a start only when
+  no server can, and only while it is itself well under a stricter line, with a low cap.
+- Several servers, each with its own link, status and load. Windows now, Linux later.
+- Each server's load (CPU, memory, its Claude sessions and their memory) shows on this PC.
+- A start that waits says which machine it waits on, and why.
+
+## Non-goals
+
+- Moving a running session. A session stays where it started; link drops are covered by step 4's
+  outbox, so sessions already on a server keep running there.
+- Redirecting Petre's own Claude sessions. Placement only acts on task starts Deskbar makes.
+- Usage pacing per machine. With no five-hour limit the cap is about hardware, so it is per
+  machine; the account-level reserve stays as it is.
+
+## Design
+
+### Several servers (PR 1)
+
+- The client keeps a list of pairings: a new secret `link-pairings` holding `Pairing[]`. On first
+  start the old single `link-pairing` is read into a one-entry list and deleted, so a paired PC
+  stays paired.
+- `RemoteLinkHost` runs one `LinkClient` per pairing, keyed by the server's id. `IRemoteLink`
+  changes from one `Client` to `Servers` (a list of `ServerLink`: id, machine, status, last load),
+  `FromServer` carries the server id with each message, and `ToServer` takes it.
+- `remote pair <endpoint> <code>` adds a server, or replaces the pairing with the same server id
+  (pairing the same machine again). `remote unpair <machine>` removes one; with exactly one
+  server, `remote unpair` alone still works. `remote status` lists every server.
+- Everything that today reads `link.Client` reads the server of the session it is about:
+  `TaskSession.Host` already records it, and `HostedQuestionMirror` already compares against it.
+  `HostedStarts` keys its entries by task and remembers the server each was sent to; `HostedRows`
+  are kept per server.
+- The server side stays one client per server (this PC); nothing there changes in PR 1.
+
+With one server paired, PR 1 changes nothing anyone can see. That is its test.
+
+### Host info and the load report (PR 2)
+
+Shared with the Linux host design, which says whichever lands first builds the message.
+
+- A new `LinkFeatures` entry, `host-load`, and no protocol bump: old peers skip the unknown message.
+- `Welcome` gains an optional `HostInfo`: OS (`windows` or `linux`), machine name, Deskbar
+  version. A server without the feature reads as Windows.
+- The server sends `HostLoad` every 15 s with its `HostedRows`, and at once when its busy verdict
+  changes:
+
+  | Field | Meaning |
+  | --- | --- |
+  | `cpu` | percent, averaged over its busy window |
+  | `memoryUsed`, `memoryTotal` | bytes |
+  | `steal` | CPU steal percent, Linux only, else absent |
+  | `claudeSessions` | running `claude` sessions, hosted and its own |
+  | `claudeMemory` | their summed private memory, bytes |
+  | `cap` | its session cap (`ClaudeMaxSessions`) |
+  | `busy` | its own machine-busy verdict, the reason text, or absent |
+  | `at` | when measured |
+
+- The busy decision is the server's own, not recomputed on this PC. The server already samples
+  every second and runs `MachineLoad` on its own settings, whose defaults are the same as this
+  PC's; a 15 s report would give the client a coarser and later verdict on the same thresholds. A
+  server's thresholds are changed on that server, as today.
+- The server also refuses a hosted start once it runs `cap` sessions (today it checks only busy).
+- Where it shows:
+  - The bar's stats line gets one line per connected server under this PC's, same layout:
+    machine name, CPU, memory used of total, Claude sessions and their memory. A busy server's
+    line is tinted like this PC's busy state; an unreachable one says "unreachable since 14:20".
+  - `remote status` prints each server's last load.
+  - The exact look comes as a mockup before code, as every visual change here does.
+
+### Placement (PR 3)
+
+The per-folder setting gains words, and its default changes:
+
+| Word | Meaning |
+| --- | --- |
+| `auto` | servers first, this PC as overflow. **The default for every repo with no setting** |
+| `here` | always this PC, under today's gates (Deskbar's own repo, whose live tests need this desktop) |
+| `server` | any server, never this PC: waits when none has room |
+| `<machine>` | that server only, never this PC |
+| `busy` | read as `auto`; kept so older settings still parse |
+
+With no server paired, `auto` is `here` and nothing changes.
+
+A start under `auto`, `server` or `<machine>`:
+
+1. The candidates are the servers that are connected, offer `hosted-start`, report no busy verdict,
+   run fewer sessions than their `cap`, and whose OS suits the repo (a repo that needs Windows
+   never goes to a Linux host; the detection itself is the Linux task's, this only reads it).
+2. The least loaded candidate wins: most free memory first (memory is what ran out on
+   2026-12-06), lower CPU on a tie.
+3. No candidate, under `auto`: the start runs here when overflow is on, this PC is under the
+   overflow line (below) and runs fewer Claude sessions than the overflow cap. Otherwise it waits.
+4. A waiting start is placed again every 15 s and whenever a link or load changes, so it goes to
+   whichever machine frees up first.
+5. A server that refuses the start (busy since its last report, a clone that failed) is skipped for
+   that start for two minutes and the next candidate is tried, instead of asking the same server
+   again.
+
+The overflow line, new settings in Manage and as `remote overflow` commands:
+
+- "Overflow to this PC": on by default. Off means a start under `auto` waits for a server.
+- Overflow CPU and memory thresholds, stricter than the busy hold's 80% and 90%: defaults 50% and
+  70%, measured over the busy hold's window.
+- Overflow cap on Claude sessions running here: default 3. It counts every `claude` session on this
+  PC, Petre's own included, because the point is this PC's hardware. His own sessions are never
+  refused or moved; they only make overflow less likely.
+
+The wait's status line names every machine: "Waits for a server: IT-PC094 is busy (CPU 92%),
+this PC is over its overflow line (memory 74%)". A server link that is down reads "IT-PC094 is
+unreachable".
+
+A click on Start (the user's own) skips the wait: the best candidate if there is one, else this PC
+at once, as a click passes the busy hold today.
+
+Folders that cannot go to a server (no GitHub origin, uncommitted changes, unpushed commits) run
+here, under the overflow cap but not the overflow line, with the reason in the status line, as
+today. One change: untracked files no longer count as uncommitted (`git status --porcelain
+--untracked-files=no`). The main checkout of this repo carries untracked scratch files, and they
+would otherwise keep every task of a repo on this PC; the server does not need them anyway.
+
+### Manage (PR 4, the old design's step 5)
+
+- The remote section lists servers, one line each (status, load, Unpair), and an "Add a server"
+  row with the endpoint and code boxes.
+- The overflow settings sit beside the machine-busy settings.
+- Per repo folder, where folders are mapped to workspaces: "Run sessions on: Any server, this PC
+  last / This PC / Any server / IT-PC094 / ...".
+- Mockup first.
+
+## Order of work
+
+1. Pairing list (PR 1). No visible change with one server.
+2. HostInfo, `HostLoad`, the server's cap refusal, and the load lines on the bar (PR 2, with a
+   mockup of the lines first).
+3. Placement: `auto` as the default, the candidate order, overflow settings and commands, the
+   waiting line, untracked files (PR 3). This is the PR that changes behaviour, so its release notes
+   say that every repo now starts on a server, and how to pin one here.
+4. Manage controls (PR 4, mockup first).
+
+Before PR 3 merges, this repo is pinned with `remote run-on E:\repos\TaskSpaces here` on this PC.
+
+## Related
+
+- [Deskbar task 5602b339](https://deskbar.app/task#5602b339-6495-46f6-bab0-935ad6ebe131) marks
+  tasks that run on a server; its mark names the machine, which this design's server list feeds.
+- [Deskbar #1135](https://github.com/AppifySheets/Deskbar/pull/1135), the Linux host: `HostInfo`
+  and `HostLoad` are the shared message, and its needs-Windows mark is what placement reads.
