@@ -53,6 +53,76 @@ public sealed class UsageInvestigationTests
         Assert.Equal(id1, Assert.IsType<InvestigationStep.AddLine>(step).TaskId);
     }
 
+    // --- a question left waiting (Deskbar task e8bdad42) ---
+    // 2026-12-08: the 17:52 alarm's question stayed up for four days, and twenty trips of 9 and 10 December became lines on
+    // its task, none of them looked at. Past WaitingTakesLines a trip is a new burst with its own investigation.
+
+    // A task waiting on the user since `asked` minutes past t0.
+    static TaskItem Waiting(Guid id, int asked) =>
+        Task(id, TaskStatus.WaitingOnYou) with { WaitingSince = At(asked), Raised = At(asked) };
+
+    [Fact]
+    public void A_question_up_for_less_than_the_hour_still_takes_the_trip_as_a_line()
+    {
+        var lines = (int)UsageInvestigations.WaitingTakesLines.TotalMinutes;
+
+        var step = Decide([Record(id1)], Board(Waiting(id1, 10)), Trip(10 + lines - 1, "pace"));
+
+        Assert.Equal(id1, Assert.IsType<InvestigationStep.AddLine>(step).TaskId);
+    }
+
+    [Theory]
+    [InlineData("burst")]
+    [InlineData("pace")]
+    [InlineData(UsageTrip.Manual)]
+    public void A_question_left_waiting_past_the_hour_lets_a_trip_start_its_own_investigation(string signal)
+    {
+        var lines = (int)UsageInvestigations.WaitingTakesLines.TotalMinutes;
+
+        Assert.IsType<InvestigationStep.Start>(Decide([Record(id1)], Board(Waiting(id1, 10)), Trip(10 + lines, signal)));
+    }
+
+    // Days later, as on 9 December: the waiting task's last change (a Deskbar line, a keep-warm turn) is no end of it, so
+    // it holds no trip back for the gaps.
+    [Fact]
+    public void A_question_left_waiting_holds_no_gap_however_recently_its_task_changed()
+    {
+        var task = Waiting(id1, 10) with { UpdatedAt = At(24 * 60) };
+
+        Assert.IsType<InvestigationStep.Start>(Decide([Record(id1)], Board(task), Trip(24 * 60 + 1)));
+    }
+
+    // The day's cap still counts the waiting one's session: past it the new burst gets its digest alone.
+    [Fact]
+    public void A_question_left_waiting_past_the_hour_gives_the_digest_alone_when_the_cap_is_reached()
+    {
+        var others = Enumerable.Range(0, 3).Select(i => Record(Guid.NewGuid(), at: i + 1)).ToList();
+        var past = others.Prepend(Record(id1)).ToList();
+        var board = Board([Waiting(id1, 10), .. others.Select(o => Ended(o.TaskId, At(5)))]);
+
+        Assert.IsType<InvestigationStep.DigestOnly>(Decide(past, board, Trip(120)));
+    }
+
+    // The memory investigator shares the rule, with its 30-minute gaps.
+    [Fact]
+    public void A_question_left_waiting_past_the_hour_starts_a_memory_investigation_too() =>
+        Assert.IsType<InvestigationStep.Start>(UsageInvestigations.Decide([Record(id1)], Board(Waiting(id1, 10)), Trip(71), 4,
+            TimeZoneInfo.Utc, TimeSpan.FromMinutes(30), TimeSpan.FromMinutes(30)));
+
+    // A restored question (set aside, then put back) counts from its restore, as RepliedTasks.AskedAt does.
+    [Fact]
+    public void A_restored_question_counts_from_its_restore()
+    {
+        var task = Waiting(id1, 0) with { Raised = At(100) };
+
+        Assert.IsType<InvestigationStep.AddLine>(Decide([Record(id1)], Board(task), Trip(130)));
+    }
+
+    // At work, an investigation takes the trips however long it has been open.
+    [Fact]
+    public void An_investigation_at_work_takes_the_trip_as_a_line_however_long_it_has_been_open() =>
+        Assert.IsType<InvestigationStep.AddLine>(Decide([Record(id1)], Board(Task(id1)), Trip(24 * 60)));
+
     [Fact]
     public void The_same_signal_waits_an_hour_after_the_last_one_closed()
     {

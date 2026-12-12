@@ -109,11 +109,21 @@ public static class UsageInvestigations
     public static readonly TimeSpan StartGrace = TimeSpan.FromMinutes(5);
 
     /// <summary>
-    /// The cooldown (section 5). One investigation at a time: while one's task is open (not done, not closed, not gone), a
-    /// trip of any signal adds a line to it. After it closes, the same signal waits <see cref="SameSignalGap"/> and any
-    /// other <see cref="AnyGap"/>. At most <paramref name="perDay"/> sessions a local day; a trip past that gets the digest
-    /// alone. A trip made by hand (<see cref="UsageTrip.Manual"/>) is Petre's own ask: it skips the gaps and the cap, never
-    /// the one-at-a-time rule.
+    /// How long an investigation whose question is up still takes further trips as lines (TakesLines). Past this the burst
+    /// it asked about is over, and a trip is a new burst with an investigation of its own (Deskbar task e8bdad42). It is
+    /// at least as long as every gap of the cooldown, the usage one's and the memory one's, so a trip past it has always
+    /// waited out the gap the waiting investigation would have imposed had it closed when it asked.
+    /// </summary>
+    public static readonly TimeSpan WaitingTakesLines = TimeSpan.FromMinutes(60);
+
+    /// <summary>
+    /// The cooldown (section 5). One investigation at a time: while one's task is open (not done, not closed, not gone) and
+    /// still on its burst (<see cref="TakesLines"/>), a trip of any signal adds a line to it. After it closes, the same
+    /// signal waits <see cref="SameSignalGap"/> and any other <see cref="AnyGap"/>. One whose question has waited longer
+    /// than <see cref="WaitingTakesLines"/> no longer counts: its question stays up for Petre, and a trip starts a new
+    /// investigation as if it had closed. At most <paramref name="perDay"/> sessions a local day; a trip past that gets the
+    /// digest alone. A trip made by hand (<see cref="UsageTrip.Manual"/>) is Petre's own ask: it skips the gaps and the cap,
+    /// never the one-at-a-time rule.
     /// </summary>
     public static InvestigationStep Decide(IReadOnlyList<UsageInvestigation> past, TaskBoard board, UsageTrip trip, int perDay,
         TimeZoneInfo zone) =>
@@ -130,7 +140,11 @@ public static class UsageInvestigations
         var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(trip.At, zone).DateTime);
         // Counted on the day the session was started, so a digest only started on a later day counts on that day.
         var startedToday = past.Count(p => p.Started && DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(p.StartedAt ?? p.At, zone).DateTime) == today);
-        var open = tasks.Where(p => p.Task.Map(IsOpen).GetValueOrDefault(false)).OrderByDescending(p => p.Record.At).ToList();
+        // THE OPEN ONE is an investigation still on its burst. One whose question has been up past WaitingTakesLines is left
+        // out: on 2026-12-08 the 17:52 alarm asked a question that stayed unanswered for four days, and twenty trips of every
+        // signal on 9 and 10 December became "Tripped again" lines on its task. None of them had to do with its burst, and
+        // none was looked at (Deskbar task e8bdad42, Petre's pick A).
+        var open = tasks.Where(p => p.Task.Map(t => TakesLines(t, trip.At)).GetValueOrDefault(false)).OrderByDescending(p => p.Record.At).ToList();
         // An open investigation no session ever worked on would otherwise swallow every later trip as a line on a task
         // nobody reads (2026-11-29: the 15:41 start failed on an untrusted folder, and the 16:25 trips became lines only,
         // Deskbar task e69d3fcc). So such a trip starts the session again, still on the one open task: one whose start
@@ -142,7 +156,11 @@ public static class UsageInvestigations
                 : new InvestigationStep.AddLine(open[0].Record.TaskId);
         if (trip.Signal == UsageTrip.Manual) return new InvestigationStep.Start();
 
-        var recent = tasks.Select(p => (p.Record, Closed: ClosedAt(p.Record, p.Task)))
+        // Only investigations that ended count for the gaps. One still waiting on its question past WaitingTakesLines has no
+        // end yet, and its task's last change (ClosedAt's fallback) is whatever touched it last, a Deskbar line or a
+        // keep-warm turn, which would hold every trip back. WaitingTakesLines covers the gaps it would have imposed.
+        var recent = tasks.Where(p => !p.Task.Map(IsOpen).GetValueOrDefault(false))
+            .Select(p => (p.Record, Closed: ClosedAt(p.Record, p.Task)))
             .Where(p => trip.At - p.Closed < (p.Record.Signal == trip.Signal ? sameSignalGap : anyGap))
             .ToList();
         if (recent.Count > 0)
@@ -166,6 +184,15 @@ public static class UsageInvestigations
 
     /// <summary>An investigation's task is open while it is neither done nor closed: asked, working, or not yet begun.</summary>
     public static bool IsOpen(TaskItem task) => task.Status is not (TaskStatus.Done or TaskStatus.Closed);
+
+    /// <summary>
+    /// Whether an investigation's task takes a trip at <paramref name="at"/> as a line: it is open, and either not waiting on
+    /// the user (at work, or not yet begun) or its question has been up for less than <see cref="WaitingTakesLines"/>
+    /// (RepliedTasks.AskedAt: the ask, or a later restore of a set-aside question). A question asked within the hour is
+    /// about the burst still going on, so the trip belongs with it; an older one is Petre's to answer and the trip is news.
+    /// </summary>
+    public static bool TakesLines(TaskItem task, DateTimeOffset at) =>
+        IsOpen(task) && (task.Status != TaskStatus.WaitingOnYou || at - RepliedTasks.AskedAt(task) < WaitingTakesLines);
 
     // When an investigation ended: its task's last move to Done or Closed, else (a task finished before the status log
     // existed, or deleted) the task's last change, else the investigation's own start.
