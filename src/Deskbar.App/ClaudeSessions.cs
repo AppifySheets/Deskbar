@@ -2859,7 +2859,8 @@ public sealed partial class ClaudeSessions : IDisposable
     (IReadOnlyList<(Guid Id, TaskCost Cost)> Costs, IReadOnlyList<Guid> Costless) CostsOf(
         IReadOnlyList<TaskItem> board, IReadOnlyList<TaskItem> due, DateTimeOffset now, TimeZoneInfo zone)
     {
-        var transcripts = due.SelectMany(t => t.Sessions).DistinctBy(s => s.Id).ToDictionary(s => s.Id, TranscriptOf);
+        // TranscriptToRead: a hosted session's calls count for its task from the mirrored copy (remote sessions step 6).
+        var transcripts = due.SelectMany(t => t.Sessions).DistinctBy(s => s.Id).ToDictionary(s => s.Id, TranscriptToRead);
         IReadOnlyList<UsageCall> CallsOf(string sessionId) =>
             transcripts.TryGetValue(sessionId, out var path) && path.HasValue ? usage.CallsOf(path.Value) : [];
         var costs = TaskCosts.CostsOf(board, due, CallsOf, zone);
@@ -3790,6 +3791,21 @@ public sealed partial class ClaudeSessions : IDisposable
     }
 
     public bool TranscriptExists(TaskSession session) => TranscriptOf(session).HasValue;
+
+    // A HOSTED SESSION'S TRANSCRIPT, FOR READING ONLY (remote sessions step 6, Remote.HostedTranscripts). TranscriptOf stays
+    // none for a hosted session: everything that acts on a session by its transcript (the keeper's "expired", keep-warm,
+    // the reserve stop, compaction, Unbegun) must keep leaving it alone, since the server decides those for its own
+    // sessions. What only READS a transcript (the page's chat and Terminal tab, the task's cost, the usage investigation, the
+    // family text) asks TranscriptToRead, which gives the mirror's copy for a hosted session. Set by the App once the
+    // mirror is built; none until then, as before.
+    public Func<TaskSession, Maybe<string>>? HostedTranscript { get; set; }
+
+    /// <summary>
+    /// Where to READ a session's transcript: TranscriptOf for a session of this PC, the mirrored copy for one on a paired
+    /// server (HostedTranscript), none while it has none.
+    /// </summary>
+    public Maybe<string> TranscriptToRead(TaskSession session) =>
+        session.Hosted ? HostedTranscript?.Invoke(session) ?? Maybe<string>.None : TranscriptOf(session);
 
     // --- sessions waiting on a question at their start (Deskbar-reports #32) ----------------------------------------
     //

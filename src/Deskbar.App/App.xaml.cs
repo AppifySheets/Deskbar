@@ -90,6 +90,8 @@ public partial class App : Application
     Remote.HostedCallRunner? hostedCalls;
     // Comments, stops and ends for sessions the paired server runs (remote sessions step 5, part A).
     Remote.HostedActSender? hostedActs;
+    // The copies of hosted sessions' transcripts (remote sessions step 6).
+    Remote.HostedTranscripts? hostedTranscripts;
     // A hosted session's permission questions (plan docs/superpowers/plans/2026-12-11-hosted-permission-cards.md): relayed
     // from this PC when it runs sessions for the paired client, and shown here as copies when this PC is the client.
     Deskbar.Hosting.HostedQuestionRelay? hostedQuestionRelay;
@@ -2564,7 +2566,8 @@ public partial class App : Application
                 Running = sessionId => claudeActions?.Running(sessionId) ?? Maybe<bool>.None,
                 // Subtasks: the family text a session reads names each session's transcript file, found the way the
                 // keeper finds it (worktree project folders included). Read when a command arrives, like the actions.
-                Transcript = session => claudeSessions?.TranscriptOf(session) ?? Maybe<string>.None,
+                // TranscriptToRead: a hosted session's file is its mirrored copy (remote sessions step 6).
+                Transcript = session => claudeSessions?.TranscriptToRead(session) ?? Maybe<string>.None,
                 // `task repeat` refuses a folder that is not there (recurring tasks spec, task 0b78269e).
                 FolderExists = Directory.Exists,
                 // The manager's reply asks for the user's attention unless its window was in front as the turn ended
@@ -2897,7 +2900,12 @@ public partial class App : Application
             // And reads, for each of them, what this PC's keep-warm judges by (part B: the client decides, ClaudeSessions.Hosted.cs).
             warmth: claudeSessions.WarmthOf,
             // And this PC's own machine-busy state, so the client pauses them while THIS PC is busy (part B).
-            load: claudeSessions.LoadNow);
+            load: claudeSessions.LoadNow,
+            // And shares those sessions' transcripts with the client (remote sessions step 6): found here as the keeper finds
+            // a session's file (worktree project folders included). TranscriptOf is safe off the UI thread (CutOff calls it
+            // from the pool too), and a hosted session is not Hosted on THIS PC's task list, so it is really looked for.
+            transcriptOf: (sessionId, folder) => claudeSessions.TranscriptOf(
+                new Core.Tasks.TaskSession(sessionId, folder, DateTimeOffset.MinValue, Maybe<DateTimeOffset>.None)));
         // And relays a hosted session's permission questions to the client's task page, applying the clicks that come back.
         hostedQuestionRelay = new Deskbar.Hosting.HostedQuestionRelay(PermissionDesk, remoteLink!, remoteHosting.TaskOfSession,
             manager.StateChanged.StartWith(System.Reactive.Unit.Default).Select(_ => manager.State.ClaudePermissionsInEffect),
@@ -2928,6 +2936,12 @@ public partial class App : Application
         claudeSessions.HostedLoadOf = server => hostedStarts?.LoadOf(server) ?? Maybe<(Maybe<DateTimeOffset>, string, bool)>.None;
         claudeSessions.HostedBusy = sessionId => hostedStarts?.Busy(sessionId) ?? false;
         claudeSessions.AskHosted = (taskId, session, kind, text, within) => hostedActs.Ask(taskId, session, kind, text, within);
+        // And keeps a copy of those sessions' transcripts here (remote sessions step 6), so their pages show their steps,
+        // their Terminal tab draws and their cost counts. Local, not roaming: transcripts are big (HostedTranscripts).
+        hostedTranscripts = new Remote.HostedTranscripts(tasks!, remoteLink!, Path.Combine(AppPaths.LocalRoot, "remote"),
+            new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
+            ClickTrace.Write);
+        claudeSessions.HostedTranscript = hostedTranscripts.PathOf;
         // And shows the questions those sessions ask as cards on their tasks' pages (copies of the server's), sending the
         // clicks back. RemoteControl decides which copies a card would show.
         hostedQuestionMirror = new Remote.HostedQuestionMirror(PermissionDesk, tasks!, remoteLink!, control.HostedQuestions,
@@ -4208,8 +4222,9 @@ public partial class App : Application
                 clearSession: (task, session) => claudeActions?.ClearSession(task, session, askPastReserve: true) ?? Result.Failure(ClaudeActionsNotReady),
                 // A comment, an answer button and Reevaluate ask first inside the usage reserve too (task 7b445bda).
                 goPastReserve: GoPastReserve,
-                // Where a session's transcript is (the Inbox page reads Claude's messages and steps from it).
-                transcriptOf: session => claudeSessions?.TranscriptOf(session) ?? Maybe<string>.None,
+                // Where a session's transcript is (the Inbox page reads Claude's messages and steps from it, and the Terminal
+                // tab draws it). A hosted session's is its mirrored copy (remote sessions step 6, TranscriptToRead).
+                transcriptOf: session => claudeSessions?.TranscriptToRead(session) ?? Maybe<string>.None,
                 // Whether there is a list to split the Claude working block by (task 10b49554): until the first one,
                 // and while the feature is off, the block stays whole rather than showing every task idle.
                 knowsActivity: () => claudeActions?.KnowsActivity ?? false,
@@ -5010,6 +5025,8 @@ public partial class App : Application
         hostedCalls = null;
         hostedActs?.Dispose();
         hostedActs = null;
+        hostedTranscripts?.Dispose();
+        hostedTranscripts = null;
         hostedQuestionRelay?.Dispose();
         hostedQuestionRelay = null;
         hostedQuestionMirror?.Dispose();

@@ -40,6 +40,8 @@ public static class LinkProtocol
 [JsonDerivedType(typeof(HostedAct), "hosted-act")]
 [JsonDerivedType(typeof(HostedActDone), "hosted-act-done")]
 [JsonDerivedType(typeof(HostLoad), "host-load")]
+[JsonDerivedType(typeof(TranscriptWant), "transcript-want")]
+[JsonDerivedType(typeof(TranscriptParts), "transcript-parts")]
 public abstract record LinkMessage;
 
 // Client to server, first contact: proves the pairing code without sending it.
@@ -337,6 +339,28 @@ public sealed record HostLoad(
     public int ClaudeWorking { get; init; }
 }
 
+// ---- a hosted session's transcript, mirrored on the client (remote sessions step 6, TranscriptMirror) ----
+//
+// The client asks; the server answers with what was appended since. A pull, not a push: the client knows what it holds (its
+// files' lengths), so a lost message, a reconnect or a client restart costs one more ask and never a gap or a doubled line.
+
+// One transcript file and how many bytes of it the client holds. File is the server's path under its projects folder, with
+// "/" between the parts (TranscriptMirror.IsSafe): "<project>/<session>.jsonl", or a subagent's
+// "<project>/<session>/subagents/<name>.jsonl".
+public sealed record TranscriptHave(string File, long Length);
+
+// Client to server: send me what session SessionId of my task TaskId wrote past Have. A file the client does not list it
+// holds none of. The client keeps one ask per session in flight and asks again at once while the answer says More.
+public sealed record TranscriptWant(Guid TaskId, string SessionId, ValueList<TranscriptHave> Have) : LinkMessage;
+
+// Bytes of one file starting at Offset, as base64. Offset is the length the client said it held, or 0 when the server's file
+// is shorter than that (the file was replaced): the client then starts the file again.
+public sealed record TranscriptPart(string File, long Offset, string Data);
+
+// Server to client, the answer to one TranscriptWant: the parts (main transcript first), More when the server held some back
+// to keep the message under the frame limit, Error when it would not answer (no record of the session, an unreadable file).
+public sealed record TranscriptParts(Guid TaskId, string SessionId, ValueList<TranscriptPart> Parts, bool More, string? Error) : LinkMessage;
+
 public static class HostedState
 {
     public const string Starting = "starting";
@@ -375,6 +399,9 @@ public static class LinkFeatures
     // The client takes HostLoad. Listed by both (both ends run the same build), read by the server: it sends the load
     // report only to a client that listed it, so an older client never has to skip it.
     public const string HostLoad = "host-load";
+    // The server answers TranscriptWant with TranscriptParts (step 6, TranscriptMirror). The client asks only a server that
+    // listed it; an older server's hosted sessions show no steps on this PC, as before.
+    public const string TranscriptMirror = "transcript-mirror";
 }
 
 // JSON in and out. Read never throws: a bad frame from the other PC is an expected situation.
