@@ -309,4 +309,142 @@ public sealed class RepoWatchRedMainTests
 
         Assert.True(RepoWatch.ParseRepository([Pr1], json).Value.Single().Main.HasNoValue);
     }
+
+    // ------------------------------------------------------------------------------------------------------------------
+    // THE MERGE THAT BROKE MAIN, READ FROM GITHUB (report #70, RepoWatch.RedMain.cs's Breaking)
+    // ------------------------------------------------------------------------------------------------------------------
+
+    // A merged pull request on main, its merge commit's checks, and when it merged.
+    static PullFacts Merged(PullRequestLink link, DateTimeOffset at, string mergeCommit, params (string Name, CheckState State)[] checks) =>
+        new PullFacts(link, PullRequestState.Merged, Mergeable.Unknown, "main", "base1", Maybe.From(mergeCommit))
+        {
+            HeadCommit = "head000001",
+            Checks = HeadChecks.Failure,
+            Main = RedMain,
+            MergedAt = at,
+            MergeChecks = checks.Select(c => new MainCheck(c.Name, $"https://x/{c.Name}", c.State)).ToValueList(),
+        };
+
+    // The report: main went red at a task's merge a day before Deskbar tracked red mains, so no follow named a breaker. The
+    // first poll that sees main red gives the fix to the task whose merge failed the same check, not to the task whose
+    // unrelated pull request happens to be failing; that one is told to wait for it.
+    [Fact]
+    public void TheTaskWhoseMergeFailedTheSameCheckOwnsTheFix()
+    {
+        var (board, ids) = Board(Pr1, Pr2);
+
+        var step = Poll(RepoWatchState.Empty, board,
+            Merged(Pr1, Now.AddHours(-17), "38f81c2aaa", ("plan", CheckState.Passed), ("build", CheckState.Failed)),
+            Open(Pr2, HeadChecks.Failure, RedMain));
+
+        var red = step.State.RedMains[Repository];
+        Assert.Equal(ids[0], red.Owner.Value);
+        Assert.Equal([new StoodDown(ids[1], Pr2)], red.Told);
+        var owner = Assert.Single(step.Nudges, n => n.TaskId == ids[0]).Text;
+        Assert.Contains("the run on your merge of Deskbar #1 (38f81c2) failed the same check, so you own its fix", owner);
+        Assert.Contains($"task {ids[0].ToString()[..8]} \"Task for 1\" owns its fix", Assert.Single(step.Nudges, n => n.TaskId == ids[1]).Text);
+    }
+
+    // Two tracked merges failed the same check: the earlier one broke main, the later only merged onto a red main.
+    [Fact]
+    public void TheEarliestFailedMergeOwnsTheFix()
+    {
+        var (board, ids) = Board(Pr1, Pr3);
+
+        var step = Poll(RepoWatchState.Empty, board,
+            Merged(Pr3, Now.AddHours(-2), "545bf16aaa", ("build", CheckState.Failed)),
+            Merged(Pr1, Now.AddHours(-17), "38f81c2aaa", ("build", CheckState.Failed)));
+
+        Assert.Equal(ids[0], step.State.RedMains[Repository].Owner.Value);
+        Assert.Contains("Deskbar #1 (38f81c2)", Assert.Single(step.Nudges).Text);
+    }
+
+    // A failed merge followed by a merge that passed the same check is not today's red (main was green after it), and
+    // neither is a merge older than a week, nor one that failed a different check: the fix falls back to the failing task.
+    [Theory]
+    [InlineData("green-after")]
+    [InlineData("too-old")]
+    [InlineData("other-check")]
+    public void AMergeThatCannotHaveBrokenMainDoesNotOwnIt(string why)
+    {
+        var (board, ids) = Board(Pr1, Pr2, Pr3);
+        var failedMerge = why switch
+        {
+            "too-old" => Merged(Pr1, Now.AddDays(-8), "1111111aaa", ("build", CheckState.Failed)),
+            "other-check" => Merged(Pr1, Now.AddHours(-3), "1111111aaa", ("build", CheckState.Passed), ("lint", CheckState.Failed)),
+            _ => Merged(Pr1, Now.AddHours(-3), "1111111aaa", ("build", CheckState.Failed)),
+        };
+        var laterMerge = Merged(Pr3, Now.AddHours(-1), "3333333aaa", ("build", why == "green-after" ? CheckState.Passed : CheckState.Other));
+
+        var step = Poll(RepoWatchState.Empty, board, failedMerge, Open(Pr2, HeadChecks.Failure, RedMain), laterMerge);
+
+        Assert.Equal(ids[1], step.State.RedMains[Repository].Owner.Value);
+        Assert.Contains("no task owned its fix yet, so you do", Assert.Single(step.Nudges, n => n.TaskId == ids[1]).Text);
+    }
+
+    // A culprit snoozed when main goes red is waited for (review finding): the failing task is told to leave main's
+    // failure to it and does not take the fix, not even when its checks fail again; the poll after the snooze ends hands
+    // the fix to the culprit.
+    [Fact]
+    public void ASnoozedCulpritIsAwaitedAndTakesTheFixWhenItWakes()
+    {
+        var (board, ids) = Board(Pr1, Pr2);
+        board = board.Snooze(ids[0], Now.AddDays(1), Now).Value;
+        var merge = Merged(Pr1, Now.AddHours(-17), "38f81c2aaa", ("build", CheckState.Failed));
+
+        var first = Poll(RepoWatchState.Empty, board, merge, Open(Pr2, HeadChecks.Failure, RedMain));
+
+        var red = first.State.RedMains[Repository];
+        Assert.True(red.Owner.HasNoValue);
+        Assert.Equal(ids[0], red.Awaits.Value);
+        var wait = Assert.Single(first.Nudges).Text;
+        Assert.Contains($"task {ids[0].ToString()[..8]} \"Task for 1\" owns its fix", wait);
+
+        var pushed = Poll(first.State, board, merge, Open(Pr2, HeadChecks.Pending, RedMain, head: "head000002"));
+        var failedAgain = Poll(pushed.State, board, merge, Open(Pr2, HeadChecks.Failure, RedMain, head: "head000002"));
+        Assert.True(failedAgain.State.RedMains[Repository].Owner.HasNoValue);
+        Assert.Contains("owns that fix", Assert.Single(failedAgain.Nudges).Text);
+
+        var woken = Poll(failedAgain.State, board.Wake(ids[0], Now).Value, merge, Open(Pr2, HeadChecks.Failure, RedMain, head: "head000002"));
+
+        Assert.Equal(ids[0], woken.State.RedMains[Repository].Owner.Value);
+        Assert.True(woken.State.RedMains[Repository].Awaits.HasNoValue);
+        Assert.Contains("the run on your merge of Deskbar #1 (38f81c2) failed the same check", Assert.Single(woken.Nudges, n => n.TaskId == ids[0]).Text);
+    }
+
+    // Main red on two checks, the culprit's merge passed one and failed the other (review finding): passing one red check
+    // is not a green main, so it still owns the fix.
+    [Fact]
+    public void AMergeThatPassedOneRedCheckButFailedAnotherIsStillTheCulprit()
+    {
+        var (board, ids) = Board(Pr1, Pr2);
+        var twoRed = MainAt("bad0000002", ("build", CheckState.Failed), ("publish", CheckState.Failed));
+
+        var step = Poll(RepoWatchState.Empty, board,
+            Merged(Pr1, Now.AddHours(-3), "1111111aaa", ("build", CheckState.Passed), ("publish", CheckState.Failed)) with { Main = twoRed },
+            Open(Pr2, HeadChecks.Failure, twoRed));
+
+        Assert.Equal(ids[0], step.State.RedMains[Repository].Owner.Value);
+    }
+
+    // The query asks each pull request for when it merged and its merge commit's checks; a merged answer carries them, an
+    // open one (whose mergeCommit GitHub nulls) carries none.
+    [Fact]
+    public void ParsesAMergedPullRequestsMergeChecks()
+    {
+        Assert.Contains("mergedAt mergeCommit { oid statusCheckRollup { contexts(first: 50)", RepoWatch.Query([Pr1]));
+        const string json = """
+            {"data":{"repository":{"p1":{"state":"MERGED","mergeable":"UNKNOWN","baseRefName":"main","baseRef":{"target":{"oid":"abc"}},
+            "mergedAt":"2026-12-11T14:08:47Z","mergeCommit":{"oid":"38f81c2","statusCheckRollup":{"contexts":{"nodes":[
+            {"__typename":"CheckRun","name":"build","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://x/build"}]}}}},
+            "p2":{"state":"OPEN","mergeable":"MERGEABLE","baseRefName":"main","baseRef":{"target":{"oid":"abc"}},"mergedAt":null,"mergeCommit":null}}}}
+            """;
+
+        var facts = RepoWatch.ParseRepository([Pr1, Pr2], json).Value;
+
+        Assert.Equal(new DateTimeOffset(2026, 12, 11, 14, 8, 47, TimeSpan.Zero), facts[0].MergedAt);
+        Assert.Equal([new MainCheck("build", "https://x/build", CheckState.Failed)], facts[0].MergeChecks);
+        Assert.Null(facts[1].MergedAt);
+        Assert.Empty(facts[1].MergeChecks);
+    }
 }
