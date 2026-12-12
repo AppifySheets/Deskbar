@@ -3079,6 +3079,10 @@ public partial class App : Application
             // moves it too), and the ones a restart cut off are queued again at this start.
             pending: new Core.Tasks.PendingComments(Path.Combine(AppPaths.NewStateDir, Core.Tasks.PendingComments.FileName),
                 ClickTrace.On ? ClickTrace.Write : null),
+            // Task 2d78c194: Deskbar's own watch nudges waiting their turn (a followed merge's "runs finished" held for a slot,
+            // say) are kept in watch-nudges.json beside it, so the self-update that merge's release brings does not lose them.
+            pendingNudges: new Core.Tasks.PendingNudges(Path.Combine(AppPaths.NewStateDir, Core.Tasks.PendingNudges.FileName),
+                ClickTrace.On ? ClickTrace.Write : null),
             // Deskbar task b3da6664 ("commenting should wake it up"): the user's comment on a task none of whose sessions can
             // be resumed starts a new session there (WakePlan.StartNew). The Claude actions are built just below; this is
             // read when a comment arrives. PR comment watch (whole-branch review, Important 2): a colleague's reply on

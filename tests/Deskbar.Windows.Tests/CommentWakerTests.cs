@@ -101,6 +101,7 @@ public sealed partial class CommentWakerTests : IDisposable
         heldByYou: heldByHand.Contains,
         endHold: id => heldByHand.Remove(id),
         pending: pendingComments,
+        pendingNudges: pendingNudges,
         paceStopped: () => paceStopped,
         freeSlotsBesideBusy: () => besideBusy ?? (atCap ? 0 : 1),
         finished: finishedTasks.Contains,
@@ -129,6 +130,71 @@ public sealed partial class CommentWakerTests : IDisposable
     // One instance, shared by every waker a test builds, as the app has one per run.
     PendingComments pendingComments => queueFile ??= new(Path.Combine(folder, PendingComments.FileName));
     PendingComments? queueFile;
+
+    // The watch nudges' file (Deskbar task 2d78c194, PendingNudges), shared by every waker a test builds the same way.
+    PendingNudges pendingNudges => nudgeFile ??= new(Path.Combine(folder, PendingNudges.FileName));
+    PendingNudges? nudgeFile;
+
+    // Deskbar task 2d78c194: a followed merge's "runs finished" held for a slot under the pace lived in memory only, so the
+    // self-update the merge's own release brought lost it and the session waited for nothing. It is kept in the watch
+    // nudges' file while held, and the next start sends it once a slot is free and takes its entry out.
+    [Fact]
+    public void A_watch_nudge_held_for_a_slot_survives_a_restart()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        live.OnNext([]);
+        atCap = true;
+        var waker = Waker();
+        tasks.SendWatchNudge(new WatchNudge(id, "your merge's runs finished"));
+        Assert.Empty(resumed);
+        Assert.Equal("your merge's runs finished", Assert.Single(pendingNudges.Read()).Nudge.Text);
+        waker.Dispose();
+
+        atCap = false;
+        using var restarted = Waker();
+
+        Assert.Contains("your merge's runs finished", Assert.Single(resumed).Message);
+        Assert.Empty(pendingNudges.Read());
+    }
+
+    // A nudge that went leaves no entry, and the two kinds a restart must not repeat are never written: a rebase nudge
+    // (the watch tells it again after a restart) and the machine-busy pause (its turn is over).
+    [Fact]
+    public void A_delivered_watch_nudge_leaves_the_file_and_a_rebase_nudge_is_never_written()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        live.OnNext([]);
+        atCap = true;
+        using var waker = Waker();
+
+        tasks.SendWatchNudge(new WatchNudge(id, "the base main moved: rebase it") { Rebase = true, PullRequests = ["o/x#1"] });
+        tasks.SendWatchNudge(new WatchNudge(id, "the machine is busy") { MidTurnOnly = true });
+        Assert.Empty(pendingNudges.Read());
+
+        atCap = false;
+        tasks.SendWatchNudge(new WatchNudge(id, "your merge's runs finished"));
+
+        Assert.Contains(resumed, r => r.Message.Contains("your merge's runs finished"));
+        Assert.Empty(pendingNudges.Read());
+    }
+
+    // What the watch nudges' file still names after a restart is not sent when its task was closed meanwhile, or when it
+    // is over a day old; both leave the file.
+    [Fact]
+    public void A_kept_watch_nudge_on_a_closed_task_or_a_day_old_is_not_sent_after_a_restart()
+    {
+        var closed = ClaudeTask("aaaaaaaa-1");
+        var old = ClaudeTask("bbbbbbbb-2");
+        pendingNudges.Add(new PendingNudges.Entry(Guid.NewGuid(), DateTimeOffset.UtcNow, new WatchNudge(closed, "your merge's runs finished")));
+        pendingNudges.Add(new PendingNudges.Entry(Guid.NewGuid(), DateTimeOffset.UtcNow - TimeSpan.FromDays(2), new WatchNudge(old, "your merge's runs finished")));
+        Assert.True(tasks.Close(closed, stoppingClaude: true, anyway: true).IsSuccess);
+        live.OnNext([]);
+
+        using var waker = Waker();
+
+        Assert.Empty(resumed);
+        Assert.Empty(pendingNudges.Read());
+    }
 
     // Review of the branch: a manager's comment held for a slot under the pace lives in memory, so its entry stays in the
     // queue's file while it is held, and a restart sends it again once a slot is free, without a second "has not reached
