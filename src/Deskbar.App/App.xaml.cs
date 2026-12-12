@@ -4879,7 +4879,7 @@ public partial class App : Application
         issueWatchPoll?.Dispose();
         claudeInbox?.Dispose();
         taskIssueWriter?.Dispose();
-            pullRequestButtons?.Dispose();
+        pullRequestButtons?.Dispose();
         claudeSessions?.Dispose();
         monitor?.Dispose();
         hotkeys?.Dispose(); // unregisters RegisterHotKey chords before the process exits

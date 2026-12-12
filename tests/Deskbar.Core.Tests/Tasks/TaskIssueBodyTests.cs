@@ -255,6 +255,19 @@ public sealed class TaskIssueBodyTests
         Assert.Contains("- Status: In progress, read [the readme](/d/readme.md) and (local file)\n", Render(task));
     }
 
+    // Review of task 7: the link-target exemption is for plain root-relative targets only. A target under a user or home
+    // folder still names this PC's account, so it is scrubbed as it is anywhere else.
+    [Theory]
+    [InlineData("see [log](/c/Users/jane/x.txt) now", "see [log]((local file)) now")]
+    [InlineData("see [log](/home/jane/x.txt) now", "see [log]((user)/x.txt) now")]
+    [InlineData("see [docs](/docs/x.md) and [readme](/d/readme.md) now", "see [docs](/docs/x.md) and [readme](/d/readme.md) now")]
+    public void A_link_target_under_a_user_folder_is_still_scrubbed(string text, string expected)
+    {
+        var task = NewTask("Links") with { StatusLine = text };
+
+        Assert.Contains($"- Status: In progress, {expected}\n", Render(task));
+    }
+
     // Final review F4: free text cannot open an HTML comment that would hide State and the hidden marker lines.
     [Fact]
     public void A_comment_opener_in_free_text_is_neutralised()
