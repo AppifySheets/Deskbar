@@ -110,8 +110,10 @@ public sealed partial class WorkspaceManager
             // its first window.
             // Marked on the record as it stands NOW, not the one InsertWorkspace returned: the moves above may have changed
             // it (the tiler, for one), and writing the older copy back would undo that (review).
-            Persist(State with { Workspaces = State.Workspaces.Select(w => w.Id == workspace.Id ? w with { BrokenOut = true } : w).ToList() });
+            // heldAWindow BEFORE the mark, for the reason MarkThrowaway gives: a sweep pumped inside Persist must not take
+            // a marked workspace in neither set for one restored from an earlier run.
             heldAWindow.Add(workspace.Id);
+            Persist(State with { Workspaces = State.Workspaces.Select(w => w.Id == workspace.Id ? w with { BrokenOut = true } : w).ToList() });
             var marked = State.Workspaces.FirstOrDefault(w => w.Id == workspace.Id) ?? workspace with { BrokenOut = true };
             var into = landed.Contains(front.Handle) ? front.Handle : landed[0];
             var switched = SwitchInto(into, workspace.Id);
@@ -189,9 +191,16 @@ public sealed partial class WorkspaceManager
             empty.ForEach(w =>
             {
                 trace?.Invoke($"break-out emptied: removing workspace '{w.Name}'");
-                RemoveThrowaway(w.Id).TapError(e => trace?.Invoke($"break-out emptied: could not remove '{w.Name}': {e}"));
+                RemoveThrowaway(w.Id).TapError(e =>
+                {
+                    trace?.Invoke($"break-out emptied: could not remove '{w.Name}': {e}");
+                    // Kept for the rest of this run (MayRemoveEmptied), as a failed removal always was: without it the
+                    // id would count as restored and be tried again on every sweep.
+                    removalFailed.Add(w.Id);
+                });
                 heldAWindow.Remove(w.Id);
                 throwawayGraceUntil.Remove(w.Id);
+                graceHolds.Remove(w.Id);
             });
         }
         catch (Exception ex)
