@@ -1166,7 +1166,7 @@ public sealed partial class RemoteControl
         var reminder = Prompted(Attended(service, hook), hook, folder);
         // A sort-out session's first message names its task: the sort-out briefing comes with it (SortOutStart), ahead of
         // any start briefing, which would tell it to do the work.
-        var briefing = SortOutStart(service, hook).GetValueOrDefault(missedStart ? StartBriefing(service, hook, folder, reopened: false) : "");
+        var briefing = SortOutStart(service, hook).GetValueOrDefault(() => missedStart ? StartBriefing(service, hook, folder, reopened: false) : "");
         return string.Join("\n\n", new[] { briefing, reminder, PlanLine(hook) }.Where(text => text.Length > 0));
     }
 
@@ -1176,9 +1176,10 @@ public sealed partial class RemoteControl
     // list shows it, and the session joins itself when it reads that first message. So StartBriefing's sort-out branch
     // does not reach it, and it would act on the first message's "start on it". That message names the task by its full
     // id, so its UserPromptSubmit is where the sort-out briefing goes: a start prompt naming an open task flagged
-    // SortingOut. Only Deskbar's start prompt, which a person does not type, and only for a flagged task, which only the
-    // sort-out start produces (the hand-off clears the flag before it starts the repo session), so no folder check is
-    // needed. None otherwise.
+    // SortingOut. Every `claude --bg` start of a task sends that same prompt, so ANY session started on a flagged task is
+    // briefed as a sort-out session, whatever its folder. That is intended: the flag means the task is being sorted out,
+    // and no session should work on it meanwhile. The hand-off clears the flag before it starts the repo session, so that
+    // one is briefed as any task's. No folder check, then. None for any other prompt.
     static Maybe<string> SortOutStart(TaskService service, ClaudeHookEvent hook) =>
         hook.Prompt.Bind(ClaudeStart.StartPromptTask)
             .Bind(id => service.Board.Tasks.TryFirst(t => t.Id == id && t.IsOpen && t.SortingOut))

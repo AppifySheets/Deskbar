@@ -23,5 +23,14 @@ public static class SortOutSession
     public static bool IsSortOutFolder(string stateDir, string folder) =>
         string.Equals(Key(FolderIn(stateDir)), Key(folder), StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Whether a failed sort-out start takes the task's SortingOut flag back (ClaudeTaskActions.StartSortOut). Yes for a
+    /// real failure, so triage is not left skipping a task no session will sort out. No for the two "failures" that say
+    /// the session DID start: one waiting on a question at its start (WaitingAtStart) and one Claude Code only listed late,
+    /// which joins the task when it shows up (LateListing). That session is the sort-out session, and clearing the flag
+    /// under it would get its `task hand-off` refused (TaskBoard.HandingOff) and let triage take the task.
+    /// </summary>
+    public static bool StartErrorTakesFlagBack(string error) => !WaitingAtStart.Says(error) && !LateListing.Says(error);
+
     static string Key(string folder) => ClaudeStart.FolderKey(folder.Replace('/', '\\'));
 }

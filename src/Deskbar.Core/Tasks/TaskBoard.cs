@@ -854,6 +854,11 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     /// open, and the line's "Sort it out again" can try once more. A task with a live session keeps the flag: that session
     /// may be the sort-out session already (a second start answered with the one running), and its own end clears the
     /// flag as usual (<see cref="SessionEnded"/>, <see cref="Reconcile"/>). Nothing to clear returns this same board.
+    /// The Moved marks <see cref="SortOut"/> put on the task's old entries are NOT undone. That is acceptable because every
+    /// one of them was already ended when it was marked: the mark only stops Deskbar picking such an entry to resume, wake,
+    /// keep warm or revive, and the task page still shows its chat. The cost is that a comment on the task starts a fresh
+    /// session rather than resuming the latest old one; undoing the marks would need to remember which entries were
+    /// marked, for no gain worth that.
     /// </summary>
     public Result<TaskBoard> SortOutFailed(Guid id, DateTimeOffset now) =>
         Lookup(id).Map(task => !task.SortingOut || task.Sessions.Any(s => s.IsLive)
