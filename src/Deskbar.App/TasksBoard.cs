@@ -134,6 +134,8 @@ public sealed partial class TasksBoard : IDisposable
     readonly Func<TaskItem, bool> takingMessage;
     // Whether the task works by its sessions' subagents alone (Deskbar task a4094a85, ClaudeTaskActions.WorksThroughAgents).
     readonly Func<TaskItem, bool> throughAgents;
+    // What an idle session of the task waits on, in words (Deskbar task a4094a85, ClaudeTaskActions.BackgroundWaitOf).
+    readonly Func<TaskItem, string?> waitsInBackground;
     // What Deskbar is doing to a session of the task that cannot run yet (Deskbar task 05ff383d, ClaudeWakeStep).
     readonly Func<TaskItem, Maybe<ClaudeWakeStep>> wakeStepOf;
     // Whether a start of the task is in flight (task ef2b68c9; the App's ClaudeTaskActions.Starting): TaskRowView.Starting.
@@ -476,9 +478,11 @@ public sealed partial class TasksBoard : IDisposable
         Func<TaskItem, IReadOnlyList<MoveTarget>>? restartTargets = null, Func<TaskItem, string, Result<string>>? restartOn = null,
         Func<Guid, string, Maybe<Result>>? deskbarAnswer = null,
         Func<IReadOnlyList<Core.Remote.ServerLink>>? pairedServers = null,
-        Func<Maybe<Guid>, bool>? claudeStartsOn = null, Func<TaskItem, bool>? throughAgents = null)
+        Func<Maybe<Guid>, bool>? claudeStartsOn = null, Func<TaskItem, bool>? throughAgents = null,
+        Func<TaskItem, string?>? waitsInBackground = null)
     {
         this.throughAgents = throughAgents ?? (_ => false);
+        this.waitsInBackground = waitsInBackground ?? (_ => null);
         this.deskbarAnswer = deskbarAnswer ?? ((_, _) => Maybe<Result>.None);
         // "Start on" (server-first placement PR 4, TasksBoard.StartOn.cs): the paired servers its list is made from.
         this.pairedServers = pairedServers;
@@ -3028,6 +3032,8 @@ public sealed partial class TasksBoard : IDisposable
         TakingMessage = takingMessage(task),
         // Its sessions work by their subagents alone (Deskbar task a4094a85): the page says "Claude's agents are working".
         ThroughAgents = throughAgents(task),
+        // An idle session waiting on a command or a Monitor of its own (Deskbar task a4094a85): the page names the wait.
+        WaitsInBackground = task.Status != TaskStatus.Closed ? waitsInBackground(task) : null,
         // What Deskbar is doing to a session that cannot run yet (Deskbar task 05ff383d): the page's working line says it.
         // Only an open task's page shows it, and it reads dictionaries in memory, so every line can ask.
         WakeStep = task.Status != TaskStatus.Closed ? wakeStepOf(task).GetValueOrDefault() : null,
@@ -3728,6 +3734,12 @@ internal sealed record TaskRowView(Guid Id, string Title, string Detail, TaskSta
     /// `throughAgents`): the page's header says "Claude's agents are working" in place of "Claude is working".
     /// </summary>
     public bool ThroughAgents { get; init; }
+
+    /// <summary>
+    /// What an idle session of the task waits on, in words: "Command is running" or "Watching, wakes by itself" (Deskbar
+    /// task a4094a85, the board's `waitsInBackground`), said in place of "Claude is idle"; null when it waits on nothing.
+    /// </summary>
+    public string? WaitsInBackground { get; init; }
 
     /// <summary>
     /// What Deskbar is doing to one of the task's sessions while it cannot run yet (Deskbar task 05ff383d, the board's

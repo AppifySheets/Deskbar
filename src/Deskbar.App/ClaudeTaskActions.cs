@@ -2211,6 +2211,15 @@ public sealed class ClaudeTaskActions : IDisposable
     bool TurnBegan(string sessionId) => activity.TurnBeganSinceList(sessionId, tasks.TurnsStarted, tasks.TurnsEnded, scheduler.Now);
 
     /// <summary>
+    /// What an idle live session of the task waits on, in the page's words (Deskbar task a4094a85, BackgroundWork.WaitWords):
+    /// "Command is running" or "Watching, wakes by itself"; null when none waits on a job of its own, or one is working.
+    /// </summary>
+    public string? BackgroundWaitOf(TaskItem task) =>
+        Latest.HasValue && WorkingCount(task) == 0
+            ? task.Sessions.Where(s => s.IsLive).Select(s => seams.BackgroundOf(s.Id).WaitWords).FirstOrDefault(words => words is not null)
+            : null;
+
+    /// <summary>
     /// Whether the task works by its sessions' subagents alone (Deskbar task a4094a85, ClaudeActivity.ThroughAgents): some
     /// live session of it is working, and each working one is so only through its subagents, with no turn of its own
     /// begun since the list and no message being taken to it. The page's header then says "Claude's agents are working".
