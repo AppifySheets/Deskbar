@@ -601,7 +601,10 @@ public static class SessionBriefing
         // Task 4d890f8c: a merge the user cannot make (a contributor's pull request waits on the repository's owner) is
         // something else, not the user's move. Worded from the user's side, never "someone else's merge": to a session its
         // user IS someone else, and an owner's session must keep asking its user for the merge.
-        + $"- you are waiting on something else (a CI run, a release, a deploy you can watch, a merge that is not the user's to make, a background job, another session, a time): run {Shim} task status-line - --session <your session id> with what and until when, even if the line already says it\n"
+        + $"- you are waiting on something else (a CI run, a release, a deploy you can watch, a merge that is not the user's to make, a background job, another session, a time): run {Shim} task status-line - --session <your session id> with what and until when, even if the line already says it. Deskbar asks again later, less often each time\n"
+        // Deskbar task ac886ef1 (report #75): a snoozed task is not asked, and the snooze's end is the wake a session
+        // waiting on a time wants, so a long timed wait is put off with the snooze instead of answered every few hours.
+        + $"- if that is a time more than an hour away, also run {Shim} task snooze {task.Id} <n>h|<n>d|tomorrow so Deskbar asks again only once it is due\n"
         // Task 59d0aac1: done comes after the deploy, as in the briefing's order, not at the merge.
         + $"- the work is finished and deployed (or has nothing to deploy): run {Shim} task done --session <your session id>, with what to try in the status line\n"
         + "Then stop without saying anything more.\n";

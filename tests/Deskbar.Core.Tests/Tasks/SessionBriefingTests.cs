@@ -262,6 +262,10 @@ public sealed class SessionBriefingTests
         Assert.Contains("(a pull request they merge, something to try, a decision): run", SessionBriefing.StalledNudge(Task("Tasks board")));
         Assert.Contains("task ask - --deploy --session <your session id>", SessionBriefing.StalledNudge(Task("Tasks board")));
         Assert.Contains("task ask - --deploy", SessionBriefing.Reevaluate(Task("Tasks board")));
+        // Deskbar task ac886ef1: a long timed wait is put off with the snooze, which the stalled ask leaves alone.
+        var stalled = Task("Tasks board");
+        Assert.Contains($"task snooze {stalled.Id} <n>h|<n>d|tomorrow", SessionBriefing.StalledNudge(stalled));
+        Assert.Contains("less often each time", SessionBriefing.StalledNudge(stalled));
     }
 
     // Task 8710ac09: both Stop nudges say they come from Deskbar and are recognised in the prompt a waiter's wake starts,
