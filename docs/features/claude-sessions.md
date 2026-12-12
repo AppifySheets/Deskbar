@@ -281,7 +281,7 @@ With the same box ticked, a session that worked in plan mode puts its plan on th
 
 A comment written in the page's comment box while the plan waits is posted as a comment. It does not answer the plan; only the card's buttons do.
 
-A session that runs on the other PC for one of this PC's tasks (see [Manage](manage.md), the remote preview) gets the same cards here. The other PC keeps the question and its one-time code, and only your choice crosses the link; the other PC then answers the session. For that, the other PC needs this box ticked too, and both PCs need this version. The cards have no **Answer in the terminal**, since that terminal is on the other PC. A question the session asks while this PC sleeps waits there, and its card shows once this PC is back. A click while the link is down says so and the card stays. Without the box ticked on the other PC, its questions stay in its own terminal, and the task's question says "Answer in the session".
+A session that runs on the other PC for one of this PC's tasks (see [Manage](manage.md#claude-sessions-on-another-pc)) gets the same cards here. The other PC keeps the question and its one-time code, and only your choice crosses the link; the other PC then answers the session. For that, the other PC needs this box ticked too, and both PCs need this version. The cards have no **Answer in the terminal**, since that terminal is on the other PC. A question the session asks while this PC sleeps waits there, and its card shows once this PC is back. A click while the link is down says so and the card stays. Without the box ticked on the other PC, its questions stay in its own terminal, and the task's question says "Answer in the session".
 
 Some of Claude Code's prompts cannot be answered from Deskbar, because no hook can see them: "Session paused" (pick a fallback model or use credits), a sandboxed command asking for network access, Claude asking to use your browser or computer, and anything Claude Code asks before a session starts, such as trusting a folder or approving a project's MCP servers. For those the task says "Answer in the session" and the terminal is the place.
 
@@ -388,11 +388,12 @@ $ts = "$env:APPDATA\Deskbar\deskbar.cmd"
 & $ts task add "Wait for CI"
 ```
 
-The double-click, "Start Claude on this" and a thread's Open have script forms too. `task start` without `--folder` starts only where exactly one folder is known; with several it names them and starts nothing. Unlike the menu item, `task start` opens no window: it is mostly other sessions and the manager that run it, while you are busy with something else, so the session runs in the background, a failure lands in the task's thread, and **Open Claude** on the task's line (or `task open-session`) shows it when you want to watch:
+The double-click, "Start Claude on this" and a thread's Open have script forms too. `task start` without `--folder` starts only where exactly one folder is known; with several it names them and starts nothing. Unlike the menu item, `task start` opens no window: it is mostly other sessions and the manager that run it, while you are busy with something else, so the session runs in the background, a failure lands in the task's thread, and **Open Claude** on the task's line (or `task open-session`) shows it when you want to watch. With a server paired, a new session may start on that server rather than here; `task start <id> --on <machine, label, here or server>` pins where this task's sessions start (see [Manage](manage.md#claude-sessions-on-another-pc)):
 
 ```powershell
 & $ts task go <id>
 & $ts task start <id> --folder C:\src\login
+& $ts task start <id> --on here                             # this task's sessions start on this PC from now on
 & $ts task open-session <id> <session id or short id>
 & $ts task compact-session <id> <session id or short id>   # a session line's Compact
 & $ts task end-sessions <id> [<session id or short id>]    # End; with no session, End all sessions
