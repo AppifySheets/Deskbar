@@ -307,6 +307,33 @@ public sealed partial class ClaudeSessions
     // A task the reserve stopped, or Petre held by hand (ReserveStop.HeldLine, task baf83d68), or whose session waits out a
     // busy machine (BusyPause's lines, task c454d19a): the keeper leaves its session alone, the stalled rules leave the task
     // with Claude, and keep-warm keeps its cache warm, so the carry-on finds it warm however long the spell lasts.
+    /// <summary>
+    /// Whether Deskbar itself asked the session to stop for now (Deskbar task 4283d685): a machine-busy pause sent and not
+    /// yet answered with "carry on" (busyTold), or its task carries one of the reserve's or the busy hold's lines
+    /// (ReserveMarked). A turn such a session ends is not the end of its work, so "Close when finished" waits for the next.
+    /// </summary>
+    public bool PausedByDeskbar(string sessionId) =>
+        busyTold.ContainsKey(sessionId) || tasks.Board.TaskOf(sessionId).Map(ReserveMarked).GetValueOrDefault(false);
+
+    // THE SAFETY NET FOR "CLOSE WHEN FINISHED" (Deskbar task 4283d685). The Stop hook settles a marked task at its turn end
+    // (TaskService.TurnEnded), but not one Deskbar had paused (PausedByDeskbar), and a pause can be dropped without a
+    // "carry on" ever coming (CommentWaker drops a pause whose turn already ended; busyTold keeps it for a while). A task left
+    // marked with no turn to come would stay out of view for good, so each poll settles any marked task whose live sessions
+    // all have their last turn ended by their hooks' own word, and that nothing holds any more. Only the hooks' maps are
+    // read, never the session list: a session the hooks have not reported since Deskbar started is left to its own Stop.
+    void FinishedCloseTick() =>
+        tasks.Board.Tasks
+            .Where(task => task.AwaitsFinishedClose && task.HasLiveSession)
+            .Where(task => task.Sessions.Where(s => s.IsLive).All(s => TurnOverByHooks(s.Id) && !PausedByDeskbar(s.Id)))
+            .Select(task => task.Id)
+            .ToList()
+            .ForEach(tasks.SettleFinishedClose);
+
+    // The session's last turn ended by its hooks: an end is recorded, and no turn started after it.
+    bool TurnOverByHooks(string sessionId) =>
+        tasks.TurnsEnded.TryGetValue(sessionId, out var ended)
+        && !(tasks.TurnsStarted.TryGetValue(sessionId, out var started) && started > ended);
+
     static bool ReserveMarked(TaskItem task) =>
         ReserveStop.StoppedForLimits(task.StatusLine)
         || task.StatusLine.StartsWith(ReserveStop.CarryOnLine, StringComparison.Ordinal)

@@ -2165,6 +2165,9 @@ public sealed partial class ClaudeSessions : IDisposable
         // Task c454d19a: while the machine is busy, working background sessions are asked once to finish their step and
         // wait, and told to carry on, paced, once it calms down (ClaudeSessions.MachineBusy.cs).
         BusyPauseTick(listed, now);
+        // Task 4283d685: a task marked "Close when finished" whose turn is over by its hooks' word and that nothing holds is
+        // settled, in case its turn end came while Deskbar had paused it (ClaudeSessions.ReserveStop.cs, FinishedCloseTick).
+        FinishedCloseTick();
         // Task f60e7e6f: a carry-on either of the two above wrote, or one from earlier, says what holds it now, so the Inbox
         // files it by that and not by the hold that ended (ClaudeSessions.Pace.cs, Core's CarryOnWait).
         NoteCarryOnWaits();

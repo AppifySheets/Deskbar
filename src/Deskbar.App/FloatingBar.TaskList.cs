@@ -667,8 +667,10 @@ public partial class FloatingBar
         Func<TaskItem, TaskDelivery>? delivery = null, Func<TaskItem, bool>? opensSession = null) =>
         // A snoozed task is off the bar until it comes back (task 6da8d7eb, TaskItem.SnoozedUntil); the tasks panel's
         // "Snoozed" filter is where it can be found meanwhile.
+        // So is a task waiting for its "Close when finished" (Deskbar task 4283d685, TaskItem.AwaitsFinishedClose): out of
+        // view until its turn ends, and back only if it does not close.
         // The Done tasks show the full discs first, then the hollow rings (task a1debf34, TaskBoard.Pinned).
-        board.Pile(delivery is null ? null : t => delivery(t).Shipping).Where(t => !t.IsSnoozed).Select(t => new TaskLine(
+        board.Pile(delivery is null ? null : t => delivery(t).Shipping).Where(t => !t.IsOutOfView).Select(t => new TaskLine(
             t.Id,
             t.Title,
             DetailOf(t, withDescription: true, plain: true),

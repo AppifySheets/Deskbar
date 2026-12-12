@@ -2652,7 +2652,9 @@ public partial class TasksWindow : Window
         ChatStreamFor(row, shown, earlier > 0 && !open).ToList().ForEach(comment => panel.Children.Add(comment));
         // The task's Stop goes inside the box, beside send (task e58a63c4), while there is a turn to stop. The tick under the
         // box stays whether a turn runs or not (task b237f02f, TicksStopAndSend).
-        var box = CommentBox(row.Id, StopsClaude(row) ? StopInBox(row.Id) : null, TicksStopAndSend(row));
+        // "Close when finished" stands beside Stop (Deskbar task 4283d685, FinishInBox): while a turn runs, or as "Keep open"
+        // on a task already marked, whose page can still be reached by a search by id.
+        var box = CommentBox(row.Id, StopsClaude(row) ? StopInBox(row.Id) : null, TicksStopAndSend(row), FinishInBox(row));
         // On a task's page the box is kept aside for DrawInboxPage to dock (TasksWindow.DockedBox.cs); elsewhere it stays in the thread.
         var docked = KeepBoxForDock(box, row.Id);
         authors[row.Id] = shown.Select(c => c.Author).ToArray();
@@ -3290,7 +3292,8 @@ public partial class TasksWindow : Window
     // `stop`: the task's Stop (StopInBox), put in the box just left of send while Claude works on the task in the background;
     // none otherwise, and never in the manager's box. `tick`: whether "Stop Claude's turn and send now" sits under the box
     // (TicksStopAndSend); never in the manager's box either.
-    UIElement CommentBox(Guid id, Button? stop = null, bool tick = false)
+    // `finish`: "Close when finished" (FinishInBox), put just left of Stop; none otherwise.
+    UIElement CommentBox(Guid id, Button? stop = null, bool tick = false, Button? finish = null)
     {
         var box = new TextBox
         {
@@ -3373,12 +3376,20 @@ public partial class TasksWindow : Window
         // no room.
         inside.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         inside.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        if (stop is not null)
+        // Stop's column holds "Close when finished" too (Deskbar task 4283d685), left of Stop, so the two Claude buttons
+        // stand together and send stays last.
+        var claudeButtons = new[] { finish, stop }.Where(b => b is not null).Select(b => b!).ToArray();
+        if (claudeButtons.Length > 0)
         {
-            stop.VerticalAlignment = VerticalAlignment.Bottom;
-            stop.Margin = new Thickness(6, 0, 0, 0);
-            Grid.SetColumn(stop, 1);
-            inside.Children.Add(stop);
+            var pair = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Bottom };
+            claudeButtons.ToList().ForEach(b =>
+            {
+                b.VerticalAlignment = VerticalAlignment.Bottom;
+                b.Margin = new Thickness(6, 0, 0, 0);
+                pair.Children.Add(b);
+            });
+            Grid.SetColumn(pair, 1);
+            inside.Children.Add(pair);
         }
         // The tick's row, always built (task afeee4ef): a task page's mode pill joins the tick there (DockBottom, ModeLineFor).
         // With nothing joining it, it lays out as the tick alone did.
@@ -3505,6 +3516,55 @@ public partial class TasksWindow : Window
     }
 
     static readonly Brush StopDiscFill = Frozen(0xFF, 0x4A, 0x4D, 0x55);
+
+    // CLOSE WHEN FINISHED (Deskbar task 4283d685; the user: "add a button which will close the task after completing the last
+    // action, close, not done and remove the task from my view, unless it doesn't close for some reason, let's say it has a
+    // question, then show it again"). Stop's grey disc, Stop's size, with the menu's Close tick on it (TaskMenuIcons.Close),
+    // since a tick is what closes a task everywhere else in the app. Shown while Stop is (a turn runs), and on a task that
+    // already carries the mark, where it reads "Keep open" with the tick on blue and takes the mark back.
+    //
+    // A press marks the task (TaskService.SetCloseWhenFinished): it leaves the lists and the bar at once, and the page goes
+    // back to the list, since the task is no longer in view. The end of the turn closes it (TaskBoard.FinishedTurn); a turn
+    // that ends on a question brings it back with the question, the mark dropped.
+    internal const string CloseWhenFinishedText = "Close when finished";
+    internal const string KeepOpenText = "Keep open";
+
+    internal const string CloseWhenFinishedTip =
+        "Close when finished: close this task (not Done) as soon as Claude's turn ends, and keep it out of view until then. If Claude asks you something instead, it comes back with the question";
+
+    internal const string KeepOpenTip = "Keep open: this task closes when Claude's turn ends. Take that back and keep it open";
+
+    Button? FinishInBox(TaskRowView row)
+    {
+        if (Actions?.CloseWhenFinished is not { } set || row.Status == TaskStatus.Closed || row.Closing) return null;
+        var marked = row.CloseWhenFinished;
+        if (!marked && !StopsClaude(row)) return null;
+        var id = row.Id;
+        var button = Flat(new Border
+        {
+            Width = 22,
+            Height = 22,
+            CornerRadius = new CornerRadius(11),
+            Background = marked ? PickedFill : StopDiscFill,
+            Child = new TextBlock
+            {
+                Text = TaskMenuIcons.Close,
+                FontFamily = IconFont,
+                FontSize = 11,
+                Foreground = Brushes.White,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            },
+        }, marked ? KeepOpenText : CloseWhenFinishedText, () =>
+        {
+            // Marked and out of view: back to the list (or the parent's page), as the task has left it. Kept open again:
+            // the page stays, and the redraw turns the button back.
+            if (set(id, !marked) && !marked && inboxPage == id) BackFromPage();
+        }, new Thickness(0), ignoredWhen: ClickIgnored);
+        button.Background = Brushes.Transparent;
+        button.ToolTip = marked ? KeepOpenTip : CloseWhenFinishedTip;
+        return button;
+    }
 
     // The send button's face: an up arrow on a round blue disc, 22 DIP across.
     static UIElement SendArrow() => new Border
