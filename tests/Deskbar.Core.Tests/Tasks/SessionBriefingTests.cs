@@ -69,10 +69,11 @@ public sealed class SessionBriefingTests
         Assert.DoesNotContain(Dashes, text.Contains);
     }
 
-    // `task brief` (task-issue design spec): a session on a task is asked to keep its task's context current, and told
-    // which issue shows it when the task holds a Briefing one.
+    // `task brief` (task-issue design spec): a session on a task that holds a Briefing issue is asked to keep its task's
+    // context current, told which issue shows it, and given the command with its own session id (final review F9). A task
+    // without its own issue has nowhere the brief is published, so its briefing does not ask for one.
     [Fact]
-    public void The_briefing_asks_for_a_brief_and_names_the_issue()
+    public void The_briefing_asks_for_a_brief_only_when_the_task_has_its_own_issue()
     {
         var own = Task("Brief me");
         var issue = new IssueLink("octo-org", "briefs", 3);
@@ -81,9 +82,10 @@ public sealed class SessionBriefingTests
         var plain = SessionBriefing.Start(Start("resume"), own, []);
         var named = SessionBriefing.Start(Start("resume"), withIssue, []);
 
-        Assert.Contains("task brief", plain);
+        Assert.DoesNotContain("task brief -", plain);
         Assert.DoesNotContain("briefs/issues/3", plain);
-        Assert.Contains("task brief", named);
+        Assert.Contains($"task brief - --session {Sid}`", named);
+        Assert.DoesNotContain("--session <id>`", named.Split("task brief")[1].Split('`')[0]);
         Assert.Contains(issue.Url, named);
         Assert.DoesNotContain(Dashes, named.Contains);
     }

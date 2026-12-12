@@ -306,6 +306,8 @@ public partial class TasksWindow
         : $"|page{id}|{string.Join(',', inboxPageStack)}|" + string.Join(',', AllRows(view).Where(r => r.Id == id).SelectMany(r => r.PullRequests).Select(p => p.Key))
             // Its issue chips (task 4c1efc97): a new issue, or one that closed, redraws.
             + "|" + string.Join(',', AllRows(view).Where(r => r.Id == id).SelectMany(r => r.Issues).Select(i => i.Link.Key + (i.Closed ? "!" : "")))
+            // Its brief (final review F10, PageBrief): SetBrief stamps a new time on every new text, so the time is enough.
+            + "|brief" + string.Join(',', AllRows(view).Where(r => r.Id == id).Select(r => r.Brief is { } b ? b.At.UtcTicks.ToString(System.Globalization.CultureInfo.InvariantCulture) : ""))
             + PermissionSignature(id) + AnswersSignature(view, id)
             // Its Fixed by and Fixes bands (Deskbar task 29187cc1): a fixed task closing on another page changes this one.
             + "|" + string.Join(',', AllRows(view).Where(r => r.Id == id).Select(FixLinksSignature))
@@ -1104,6 +1106,41 @@ public partial class TasksWindow
         })
         + (issue.Closed ? ", closed" : issue.Side is IssueSide.Asked or IssueSide.Picked && issue.Link.Kind == IssueKind.PullRequest ? ", watched for replies" : ", watched for the other side's comments");
 
+    /// <summary>The Tag of the brief's rendered text on a task's page, for the tests.</summary>
+    internal const string PageBriefTag = "inbox-page-brief";
+
+    // The brief block of a page (PageBody): the heading TaskDetailWindow.DrawBrief writes, and the text in a box that
+    // takes clicks the way the page's description does (links open, text can be selected), in the page's ink.
+    UIElement PageBrief(TaskRowView row, TaskBrief brief)
+    {
+        var block = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
+        block.Children.Add(new TextBlock
+        {
+            Text = $"Brief · {brief.At.ToLocalTime():d MMM yyyy HH:mm}",
+            Foreground = InboxLook.Ink2,
+            FontSize = 11.5,
+            Margin = new Thickness(0, 0, 0, 4),
+        });
+        var document = MarkdownBlocks.Render(brief.Text, LinkOpener(row.Id), taskOf: Actions?.TaskOf, openInNewWorkspace: NewWorkspaceOpener(row.Id));
+        document.FontSize = 13;
+        document.Foreground = InboxLook.Ink2;
+        block.Children.Add(new RichTextBox
+        {
+            Tag = PageBriefTag,
+            Document = document,
+            IsReadOnly = true,
+            // Hyperlinks inside a read-only box are clickable only with this set (PageBody's description says why).
+            IsDocumentEnabled = true,
+            Template = (ControlTemplate)FindResource("BareRichTextBox"),
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            Foreground = InboxLook.Ink2,
+            Padding = new Thickness(0),
+            Cursor = Cursors.Arrow,
+        });
+        return block;
+    }
+
     FrameworkElement PageBody(TaskRowView row, InboxMark mark)
     {
         // The refusal is not drawn here any more: it is in the header (CloseBlockers, task 2106492b), which stays in sight.
@@ -1135,6 +1172,12 @@ public partial class TasksWindow
             }
             if (TaskImageRow.Of(StateDir, parts.Images, OpenImage) is { } pictures) body.Children.Add(pictures);
         }
+        // THE SESSION'S BRIEF (final review F10, spec docs/superpowers/specs/2026-12-10-task-issue-design.md): what the task's
+        // session wrote with `task brief`, its context and decisions, which also goes into the task's GitHub issue. Drawn
+        // as the task window draws it (TaskDetailWindow.DrawBrief): under the description, a small "Brief · date" heading
+        // in the same date style, then the text rendered as markdown, read only. A rewritten brief redraws the page
+        // (InboxPageSignature carries its time).
+        if (row.Brief is { } brief) body.Children.Add(PageBrief(row, brief));
         // THE QUESTION IS IN THE CHAT WHEN THE CHAT SHOWS IT (task 968c2216, on main): an ask writes the question into the
         // thread too, and an open line leaves it off while that comment is on show (DetailShown). The page follows the
         // same rule, so the question is never drawn twice: the bubble only for a question the chat does not carry (one
