@@ -390,6 +390,10 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         return result;
     }
 
+    // A pull request taken off a task (`task pr <url> --remove`, Deskbar-reports #59). The watch builds its list from the
+    // tasks on every poll, so once it is off no task asks about it and its nudges stop.
+    public Result RemovePullRequest(Guid id, PullRequestLink link) => ApplyIfChanged(Board.RemovePullRequest(id, link, now()));
+
     readonly Subject<Unit> pullRequestsAdded = new();
 
     /// <summary>
