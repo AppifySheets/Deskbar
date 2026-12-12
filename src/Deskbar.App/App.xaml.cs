@@ -56,6 +56,14 @@ public partial class App : Application
     // Sessions this PC runs for the paired client (remote sessions step 3, RemoteHosting). Built after claudeSessions,
     // which it reads; the hooks, the pipe and the keeper ask it through lambdas, so it may still be null when they first run.
     Deskbar.Hosting.RemoteHosting? remoteHosting;
+
+    // The private bytes under each Claude session on this PC, keyed by its short id (SessionMemory.ByShortId): one read of
+    // every process, the command line read only of claude ones. On the pool, from RemoteHosting's memory sample.
+    static IReadOnlyDictionary<string, long> SampleSessionMemory()
+    {
+        var processes = new Deskbar.Windows.Monitoring.ProcessMemory();
+        return Core.Tasks.SessionMemory.ByShortId(processes.Sample(), processes.CommandLineOf);
+    }
     // Starts this PC sends to the paired server (remote sessions step 3, HostedStarts); built after claudeSessions, asked
     // through a lambda from ClaudeSessions.Start.
     Remote.HostedStarts? hostedStarts;
@@ -2511,6 +2519,8 @@ public partial class App : Application
                 // here when this PC runs the session; shown as copies, and their dialogs led to the page, when this PC is
                 // the client.
                 RelaysQuestions = session => remoteHosting?.RelaysQuestions(session) ?? false,
+                // `remote hosted` (Deskbar task ee0bf0c4): what this PC runs for the paired client, as its bar and panel show it.
+                HostedSessions = () => remoteHosting?.View ?? Core.Remote.HostedView.Empty,
                 CardsRelayed = session => hostedQuestionMirror?.CardsRelayed(session) ?? false,
                 CardsUnsettled = session => hostedQuestionMirror?.CardsUnsettled(session) ?? false,
                 // `task manager`, the Manager button's twin (ManagerActions.Open), read when the command arrives.
@@ -2850,7 +2860,10 @@ public partial class App : Application
             // And carries out the client's comments, stops and ends for those sessions (remote sessions step 5, part A),
             // on the UI thread where ClaudeSessions lives (HostedSessionActs).
             act: new Remote.HostedSessionActs(claudeSessions, commentInbox,
-                work => Dispatcher.InvokeAsync(work).Task.Unwrap(), SessionProcesses.End, ClickTrace.Write).Carry);
+                work => Dispatcher.InvokeAsync(work).Task.Unwrap(), SessionProcesses.End, ClickTrace.Write).Carry,
+            // The memory under each Claude session, for this PC's own list of what it runs for the client (Deskbar task
+            // ee0bf0c4): claude and every process it started, read every half minute on the pool while one runs.
+            sessionMemory: SampleSessionMemory);
         // And relays a hosted session's permission questions to the client's task page, applying the clicks that come back.
         hostedQuestionRelay = new Deskbar.Hosting.HostedQuestionRelay(PermissionDesk, remoteLink!, remoteHosting.TaskOfSession,
             manager.StateChanged.StartWith(System.Reactive.Unit.Default).Select(_ => manager.State.ClaudePermissionsInEffect),

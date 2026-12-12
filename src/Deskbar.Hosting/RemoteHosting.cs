@@ -80,9 +80,13 @@ public sealed class RemoteHosting : IDisposable
     /// <param name="busyHold">The machine-busy hold's reason while it holds (ClaudeSessions.BusyHold).</param>
     /// <param name="relaysCards">Whether this PC's permission card is in effect (its setting on and its Claude Code able to
     /// run the hook), so a hosted session's questions register here and are relayed (HostedRows.RelaysCards).</param>
+    /// <param name="sessionMemory">The private bytes under each Claude session on this machine, keyed by SessionMemory.Key
+    /// (Deskbar task ee0bf0c4): read on the pool every MemoryEvery while a hosted session runs. None (the Linux host, the
+    /// tests) shows no memory.</param>
     public RemoteHosting(IHostSettings settings, HostPaths paths, IRemoteLink link, IClaudeCli claude, IGit git, string stateFolder,
         IObservable<IReadOnlyCollection<ClaudeAgent>> live, Func<Maybe<string>> busyHold, Action<string> trace, Func<bool>? relaysCards = null,
-        Func<HostedActRequest, Task<Result<string>>>? act = null)
+        Func<HostedActRequest, Task<Result<string>>>? act = null,
+        Func<IReadOnlyDictionary<string, long>>? sessionMemory = null)
     {
         this.relaysCards = relaysCards ?? (() => false);
         // Step 5, part A: without a way to carry an act out (a rig, a host that has none yet), every act is refused with
@@ -144,6 +148,83 @@ public sealed class RemoteHosting : IDisposable
         {
             if (outbox.Any) SendOutbox(0);
         }));
+
+        // WHAT THIS PC'S OWN DESKBAR SHOWS OF THE SESSIONS IT RUNS (Deskbar task ee0bf0c4, HostedView). Every change that can
+        // alter the view pulses `changed`: a record saved (Save), a task mirrored (Mirror), a memory sample, and the link
+        // (the client's machine name). The pulses are throttled so a poll that saves and mirrors at once builds one view,
+        // and the build runs on the throttle's own thread, outside `gate` (Build takes it briefly). Initial view at once.
+        subscriptions.Add(changed
+            .Throttle(ViewSettle)
+            .Merge(Observable.Return(Unit.Default))
+            .Subscribe(_ => shown.OnNext(Build())));
+        subscriptions.Add(link.Changed.Subscribe(_ => changed.OnNext(Unit.Default)));
+        // Memory: sampled only while something runs, since a sample reads every process on the machine.
+        if (sessionMemory is not null)
+            subscriptions.Add(Observable.Interval(MemoryEvery).Subscribe(_ =>
+            {
+                bool any;
+                lock (gate) any = book.Sessions.Any(s => s.State == HostedState.Running);
+                if (!any)
+                {
+                    if (memory.Count == 0) return;
+                    memory = EmptyMemory;
+                    Pulse();
+                    return;
+                }
+                try
+                {
+                    memory = sessionMemory();
+                    Pulse();
+                }
+                catch (Exception e)
+                {
+                    // Reading processes can fail in odd ways (access, a process gone mid-read); the last sample stays.
+                    trace($"remote hosting: session memory not read: {e.Message}");
+                }
+            }));
+    }
+
+    static readonly TimeSpan ViewSettle = TimeSpan.FromMilliseconds(250);
+    static readonly TimeSpan MemoryEvery = TimeSpan.FromSeconds(30);
+    static readonly IReadOnlyDictionary<string, long> EmptyMemory = new Dictionary<string, long>();
+    readonly System.Reactive.Subjects.Subject<Unit> changed = new();
+    readonly System.Reactive.Subjects.BehaviorSubject<HostedView> shown = new(HostedView.Empty);
+    // The last memory sample, swapped whole (read by Build on the throttle's thread).
+    volatile IReadOnlyDictionary<string, long> memory = EmptyMemory;
+    // The repo of each worktree, read once per folder from its .git (GitOrigin.OfFolder reads files, no git process).
+    readonly ConcurrentDictionary<string, string> repos = new(StringComparer.OrdinalIgnoreCase);
+
+    void Pulse() => changed.OnNext(Unit.Default);
+
+    // A worktree's repo, kept once found. A miss is not kept (CLAUDE.md, "never cache a lookup failure that can succeed
+    // later"): a folder being prepared has no .git yet.
+    Maybe<string> RepoOf(string folder)
+    {
+        if (repos.TryGetValue(folder, out var known)) return known;
+        var found = Directory.Exists(folder) ? GitOrigin.OfFolder(folder) : Maybe<string>.None;
+        if (found.HasValue) repos[folder] = found.Value;
+        return found;
+    }
+
+    /// <summary>
+    /// The sessions this PC runs for the paired client, as its own Deskbar shows them (Deskbar task ee0bf0c4): current at
+    /// once on subscribe, then after every change. Raised on a pool thread; the UI observes it on its dispatcher.
+    /// </summary>
+    public IObservable<HostedView> Shown => shown.AsObservable();
+
+    /// <summary>The view as it stands now (`remote hosted`).</summary>
+    public HostedView View => shown.Value;
+
+    HostedView Build()
+    {
+        HostedBook snapshot;
+        lock (gate) snapshot = book;
+        var mirrored = mirror;
+        // The paired client's name: the connected one's, else the name it paired with (LinkServer keeps both in the status).
+        return HostedViews.Of(link.Server.PeerMachine, snapshot,
+            id => mirrored.TryGetValue(id, out var m) ? Maybe.From(m.Record) : Maybe<string>.None,
+            RepoOf,
+            memory);
     }
 
     static readonly TimeSpan OutboxResend = TimeSpan.FromSeconds(30);
@@ -310,6 +391,11 @@ public sealed class RemoteHosting : IDisposable
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             trace($"remote hosting: {mirrorPath} not written: {e.Message}");
+        }
+        finally
+        {
+            // A new status line or question shows on this PC's list (Deskbar task ee0bf0c4).
+            Pulse();
         }
     }
 
@@ -721,6 +807,11 @@ public sealed class RemoteHosting : IDisposable
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             trace($"remote hosting: {path} not written: {e.Message}");
+        }
+        finally
+        {
+            // The view follows the book whether or not the file could be written (Deskbar task ee0bf0c4).
+            Pulse();
         }
     }
 

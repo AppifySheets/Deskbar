@@ -13,6 +13,7 @@ namespace Deskbar.Core.Control;
 //                                 its pairing); the outcome shows in `remote status`
 //   remote unpair [<server>]      client: drop the pairing with that server (machine name or id), or with the only one
 //   remote forget                 server: forget the paired client
+//   remote hosted                 server: the sessions it runs for the paired client, as its bar and panel show them
 //   remote root <path>|clear      server: "Root folder for remote work"
 //   remote repos <path>|clear     client: "Root folder for my repos" (AppState.ReposFolder)
 //   remote run-on <folder> here|server|busy
@@ -37,6 +38,9 @@ public sealed partial class RemoteControl
         ["unpair"] => WithLink(link => Done(link.Unpair(""))),
         ["unpair", var server] => WithLink(link => Done(link.Unpair(server))),
         ["forget"] => WithLink(link => Done(link.Forget())),
+        // What this PC runs for the paired client (Deskbar task ee0bf0c4): the remote twin of the bar's summary line and
+        // the tasks panel's section. Read-only, as they are.
+        ["hosted"] => Success(DescribeHosted(taskSessions?.HostedSessions() ?? HostedView.Empty)),
         ["root", var path] => Done(manager.SetRemoteWorkRoot(ClearOrPath(path))),
         ["repos", var path] => Done(manager.SetReposFolder(ClearOrPath(path))),
         // Where a repo's task sessions run (remote sessions step 3, SessionHosting); a preview until step 5's Manage control.
@@ -84,6 +88,28 @@ public sealed partial class RemoteControl
         peerVersion = link.Status.PeerVersion,
         lastSeen = link.Status.LastSeen,
         text = LinkStatusText.Describe(link.Status, now),
+    };
+
+    static object DescribeHosted(HostedView view) => new
+    {
+        client = view.Client,
+        summary = view.Summary().GetValueOrDefault(),
+        sessions = view.Lines.Select(l => new
+        {
+            taskId = l.TaskId,
+            title = l.Title,
+            statusLine = l.StatusLine,
+            state = l.State,
+            working = l.Busy,
+            shortId = l.ShortId,
+            sessionId = l.SessionId,
+            folder = l.Folder,
+            repo = l.Repo,
+            memory = l.MemoryBytes.HasValue ? HostedViews.Gb(l.MemoryBytes.Value) : null,
+            memoryBytes = l.MemoryBytes,
+            problem = l.Problem,
+            since = l.Since,
+        }).ToList(),
     };
 
     static object DescribeRemote(IRemoteLink link) => new
