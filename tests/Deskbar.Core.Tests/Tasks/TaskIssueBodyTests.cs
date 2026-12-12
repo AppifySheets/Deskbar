@@ -200,6 +200,93 @@ public sealed class TaskIssueBodyTests
         Assert.Contains("- Deployed: o/r#1\n", Render(task));
     }
 
+    // Final review F7: forward-slash drive paths, Git Bash paths, paths with spaces under Users, home and Program Files,
+    // and a user's folder name left over all go; a URL and ordinary slashes in prose survive.
+    [Theory]
+    [InlineData("see C:/work/log.txt now", "see (local file) now")]
+    [InlineData("in /c/Users/someone/repo/x.cs now", "in (local file) now")]
+    [InlineData("at C:\\Users\\Jane Doe\\Documents\\notes.txt for details", "at (local file) for details")]
+    [InlineData("run C:\\Program Files (x86)\\Some App\\tool.exe today", "run (local file) today")]
+    [InlineData("on /home/someone/src/app here", "on (user)/src/app here")]
+    [InlineData("on /Users/someone here", "on (user) here")]
+    public void Every_form_of_a_local_path_goes(string text, string expected)
+    {
+        var task = NewTask("Paths") with { StatusLine = text };
+
+        Assert.Contains($"- Status: In progress, {expected}\n", Render(task));
+    }
+
+    [Theory]
+    [InlineData("https://github.com/AppifySheets/Deskbar/pull/306")]
+    [InlineData("http://c/d and https://example.com/c/d")]
+    [InlineData("see https://example.com/home/someone/x")]
+    [InlineData("and/or the /a/ word and src/a/b and ./c/x")]
+    public void A_url_and_prose_survive(string text)
+    {
+        var task = NewTask("Links") with { StatusLine = text };
+
+        Assert.Contains($"- Status: In progress, {text}\n", Render(task));
+    }
+
+    // Final review F4: free text cannot open an HTML comment that would hide State and the hidden marker lines.
+    [Fact]
+    public void A_comment_opener_in_free_text_is_neutralised()
+    {
+        var task = NewTask("Hide", "before <!-- everything after this would vanish");
+
+        var body = Render(task);
+
+        Assert.Contains("before <!-\u200B- everything", body);
+        Assert.Equal(1, body.Split("<!--").Length - 1);
+        Assert.True(TaskIssueBody.CarriesMarker(body, task.Id));
+    }
+
+    // Final review F6: the issue title is the first line, scrubbed, collapsed and cut to GitHub's 256 characters.
+    [Fact]
+    public void The_title_is_the_first_line_cut_to_256_characters()
+    {
+        var task = NewTask(new string('t', 300) + "\nsecond line");
+
+        var title = TaskIssueBody.Title(task);
+
+        Assert.Equal(256, title.Length);
+        Assert.EndsWith("…", title);
+        Assert.DoesNotContain("second", title);
+        Assert.Equal("Fix @\u200Bsomeone's bug", TaskIssueBody.Title(NewTask("Fix\t @someone's bug")));
+    }
+
+    // Final review, minors: a pull request is its bare URL, so GitHub renders its state beside it.
+    [Fact]
+    public void A_pull_request_is_its_bare_url()
+    {
+        var task = NewTask("PR") with { PullRequests = [new PullRequestLink("o", "r", 5)] };
+
+        Assert.Contains("- Pull request: https://github.com/o/r/pull/5\n", Render(task));
+    }
+
+    // Final review F4: only the trailing hidden lines name the task, never a marker quoted earlier.
+    [Fact]
+    public void The_marker_counts_only_on_the_trailing_hidden_lines()
+    {
+        var id = Guid.NewGuid();
+
+        Assert.True(TaskIssueBody.CarriesMarker($"text\r\n\r\n<!-- deskbar:task {id} -->\r\n<!-- deskbar:repo o/r -->\r\n", id));
+        Assert.False(TaskIssueBody.CarriesMarker($"<!-- deskbar:task {id} -->\n\n## State\n\n- Owner: me\n", id));
+        Assert.False(TaskIssueBody.CarriesMarker($"text\n<!-- deskbar:task {Guid.NewGuid()} -->\n", id));
+    }
+
+    [Fact]
+    public void Found_issues_are_read_and_pull_requests_left_out()
+    {
+        var lines = "{\"number\":3,\"title\":\"A\",\"body\":\"b\",\"state\":\"closed\",\"pr\":false}\n"
+            + "{\"number\":4,\"title\":\"P\",\"body\":null,\"state\":\"open\",\"pr\":true}\n";
+
+        var found = TaskIssueBody.ParseFound("o/r", lines).Value;
+
+        Assert.Equal([new FoundIssue(new IssueLink("o", "r", 3), "A", "b", true)], found);
+        Assert.True(TaskIssueBody.ParseFound("o/r", "not json").IsFailure);
+    }
+
     [Fact]
     public void The_hash_changes_with_the_body_only()
     {
