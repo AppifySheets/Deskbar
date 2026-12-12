@@ -234,7 +234,7 @@ public sealed class HostedStarts : IDisposable
     /// Working for a session that this PC's own list never shows (TaskViews.SessionList).
     /// </summary>
     public bool Busy(string sessionId) =>
-        latest.Rows.Any(r => r.SessionId == sessionId && r.Busy && r.State is HostedState.Running);
+        latest.Values.SelectMany(rows => rows.Rows).Any(r => r.SessionId == sessionId && r.Busy && r.State is HostedState.Running);
 
     /// <summary>
     /// The session joined to its task now, on its first call, before the rows name it (they do only after the server's
