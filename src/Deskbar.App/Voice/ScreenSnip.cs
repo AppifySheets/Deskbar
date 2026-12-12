@@ -49,11 +49,19 @@ static class ScreenSnip
 
     static Session? open;
 
-    /// <summary>Whether the overlays are up, waiting for a drag.</summary>
-    public static bool Open => open is not null;
+    // Set while the screens are being copied, before any overlay exists: a Cancel in that time (the recording stopped
+    // during the copy's 100 ms or more) is remembered here, so no overlay opens over a note that has ended.
+    static CancellationTokenSource? grabbing;
 
-    /// <summary>Takes the overlays down without a picture (Esc in the box, the recording ending).</summary>
-    public static void Cancel() => open?.Finish(null);
+    /// <summary>Whether a snip is under way: the screens being copied, or the overlays up waiting for a drag.</summary>
+    public static bool Open => open is not null || grabbing is not null;
+
+    /// <summary>Ends a snip under way without a picture (Esc in the box, the recording ending).</summary>
+    public static void Cancel()
+    {
+        grabbing?.Cancel();
+        open?.Finish(null);
+    }
 
     /// <summary>
     /// Copies the screens and lets the user mark an area (see the header). The picture, or None when the user cancelled
@@ -61,21 +69,40 @@ static class ScreenSnip
     /// </summary>
     public static async Task<Result<Maybe<TaskImageFiles.Pending>>> Take()
     {
-        if (open is not null) return Result.Success(Maybe<TaskImageFiles.Pending>.None);
-        var grabbed = await Task.Run(ScreenGrab.Desktop);
-        if (grabbed.IsFailure) return Result.Failure<Maybe<TaskImageFiles.Pending>>(grabbed.Error);
-        if (open is not null) return Result.Success(Maybe<TaskImageFiles.Pending>.None);
-        var shot = grabbed.Value;
-        var desktop = BitmapSource.Create(shot.Bounds.Width, shot.Bounds.Height, 96, 96, PixelFormats.Bgr32, null, shot.Bgra, shot.Bounds.Width * 4);
-        desktop.Freeze();
-        var session = new Session(shot, desktop);
+        if (Open) return Result.Success(Maybe<TaskImageFiles.Pending>.None);
+        var token = grabbing = new CancellationTokenSource();
+        Result<FrozenDesktop> frozen;
+        try
+        {
+            frozen = await Freeze();
+        }
+        finally
+        {
+            grabbing = null;
+        }
+        if (frozen.IsFailure) return Result.Failure<Maybe<TaskImageFiles.Pending>>(frozen.Error);
+        if (token.IsCancellationRequested || open is not null) return Result.Success(Maybe<TaskImageFiles.Pending>.None);
+        var (desktop, bounds, monitors) = frozen.Value;
+        var session = new Session(bounds, monitors, desktop);
         open = session;
         var marked = await session.Answer;
         open = null;
         return marked is null
             ? Result.Success(Maybe<TaskImageFiles.Pending>.None)
-            : Result.Try(() => Picture(desktop, shot.Bounds, marked.Area), e => $"The screenshot could not be made: {e.Message}").Map(Maybe.From);
+            : Result.Try(() => Picture(desktop, bounds, marked.Area), e => $"The screenshot could not be made: {e.Message}").Map(Maybe.From);
     }
+
+    // The screens as one frozen bitmap. A method of its own so the copy's raw bytes (66 MB for two 4K screens) are not
+    // held by Take's state machine beside the bitmap's own copy for as long as the overlays are up.
+    sealed record FrozenDesktop(BitmapSource Desktop, PixelRect Bounds, IReadOnlyList<PixelRect> Monitors);
+
+    static async Task<Result<FrozenDesktop>> Freeze() =>
+        (await Task.Run(ScreenGrab.Desktop)).Map(shot =>
+        {
+            var desktop = BitmapSource.Create(shot.Bounds.Width, shot.Bounds.Height, 96, 96, PixelFormats.Bgr32, null, shot.Bgra, shot.Bounds.Width * 4);
+            desktop.Freeze();
+            return new FrozenDesktop(desktop, shot.Bounds, shot.Monitors);
+        });
 
     /// <summary>
     /// Where a rectangle dragged on a monitor's overlay lies on the desktop picture, in its pixels: the two corners as
@@ -138,17 +165,37 @@ static class ScreenSnip
     sealed class Session
     {
         readonly TaskCompletionSource<Marked?> done = new();
-        readonly List<Window> windows;
+        readonly List<Window> windows = [];
+        readonly System.Windows.Threading.DispatcherTimer onTop;
 
         // What was marked, or null for nothing taken (Esc, a right-click, Cancel).
         public Task<Marked?> Answer => done.Task;
 
-        public Session(DesktopShot shot, BitmapSource desktop) =>
-            windows = shot.Monitors.Select(monitor => Overlay(shot.Bounds, monitor, desktop)).ToList();
+        public Session(PixelRect bounds, IReadOnlyList<PixelRect> monitors, BitmapSource desktop)
+        {
+            // The floating bar re-asserts HWND_TOPMOST every second (CLAUDE.md: topmost is a shared band), and the last
+            // topmost window placed wins, so the overlays do the same, more often, for as long as they are up: the live
+            // bar must not sit on the frozen picture and take the drag.
+            onTop = new System.Windows.Threading.DispatcherTimer(TimeSpan.FromMilliseconds(250), System.Windows.Threading.DispatcherPriority.Normal,
+                (_, _) => windows.ForEach(w => SetWindowPos(new WindowInteropHelper(w).Handle, HwndTopmost, 0, 0, 0, 0, SwpNoActivate | SwpNoMove | SwpNoSize)),
+                System.Windows.Threading.Dispatcher.CurrentDispatcher);
+            try
+            {
+                monitors.ToList().ForEach(monitor => windows.Add(Overlay(bounds, monitor, desktop)));
+            }
+            catch
+            {
+                // An overlay that could not be made (window class slots run out, say) takes the ones already up with it.
+                Finish(null);
+                throw;
+            }
+            onTop.Start();
+        }
 
         public void Finish(Marked? answer)
         {
             if (!done.TrySetResult(answer)) return;
+            onTop.Stop();
             windows.ForEach(w => w.Close());
         }
 
@@ -193,12 +240,17 @@ static class ScreenSnip
                 // Placed in physical pixels once its handle exists (SourceInitialized below); this is only a start.
                 Left = 0, Top = 0, Width = 100, Height = 100,
             };
+            // Placed in physical pixels over its monitor. Placed again after Show and after every DPI change: a move onto a
+            // monitor of another scaling sends WM_DPICHANGED, and WPF then resizes the window by the DPI ratio
+            // (FloatingBar.xaml.cs records the same), which would leave part of the live screen uncovered.
+            void Place() => SetWindowPos(new WindowInteropHelper(window).Handle, HwndTopmost, monitor.Left, monitor.Top, monitor.Width, monitor.Height, SwpNoActivate);
             window.SourceInitialized += (_, _) =>
             {
                 var hwnd = new WindowInteropHelper(window).Handle;
                 SetWindowLongPtr(hwnd, GwlExStyle, GetWindowLongPtr(hwnd, GwlExStyle) | WsExNoActivate | WsExToolWindow);
-                SetWindowPos(hwnd, HwndTopmost, monitor.Left, monitor.Top, monitor.Width, monitor.Height, SwpNoActivate);
+                Place();
             };
+            window.DpiChanged += (_, _) => window.Dispatcher.BeginInvoke(Place);
             window.SizeChanged += (_, _) => whole.Rect = new Rect(0, 0, surface.ActualWidth, surface.ActualHeight);
 
             Point? from = null;
@@ -228,12 +280,22 @@ static class ScreenSnip
                 e.Handled = true;
                 Finish(new Marked(AreaOf(desktopBounds, monitor, Fraction(start), Fraction(e.GetPosition(surface)))));
             };
+            // The capture lost mid-drag (Alt+Tab, a system dialog): the drag is dropped, so the rectangle stops following a
+            // mouse with no button down.
+            surface.LostMouseCapture += (_, _) =>
+            {
+                if (from is null) return;
+                from = null;
+                edge.Visibility = Visibility.Collapsed;
+                hole.Rect = Rect.Empty;
+            };
             surface.MouseRightButtonUp += (_, e) =>
             {
                 e.Handled = true;
                 Finish(null);
             };
             window.Show();
+            Place();
             return window;
         }
     }
@@ -242,6 +304,8 @@ static class ScreenSnip
     const nint WsExNoActivate = 0x08000000;
     const nint WsExToolWindow = 0x00000080;
     const uint SwpNoActivate = 0x0010;
+    const uint SwpNoMove = 0x0002;
+    const uint SwpNoSize = 0x0001;
     static readonly nint HwndTopmost = -1;
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern nint GetWindowLongPtr(nint hwnd, int index);
