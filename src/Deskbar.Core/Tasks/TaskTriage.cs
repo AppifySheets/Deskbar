@@ -49,6 +49,16 @@ namespace Deskbar.Core.Tasks;
 // WHY ONLY THE SAME WORKSPACE. A workspace is in practice one repository, and a task of another repository is never the
 // same work. Leaving the others out also keeps the prompt small and the false matches few.
 //
+// TASKS FINISHED LATELY ARE SHOWN TOO, FOR A LINK ONLY (Deskbar task 64782c01, 2026-12-12). A scan of the board found
+// new tasks that repeated work finished days before (a 500 fixed and closed, then reported again as a new task), which
+// the triage could not see: it only knew the open tasks. Petre picked "Add finished tasks, last 30 days". So the prompt
+// carries a second list, the tasks of the same workspace finished (Done or Closed) in the last FinishedWindow, and the
+// triage may answer "related" with one of them. Never more than a link: a duplicate of finished work would close the
+// user's new words into a task nobody works on, and a subtask would hang open work under a finished parent. ApplyTriage
+// therefore turns any other verdict naming a finished task into "related", and writes no line in the finished task's
+// chat (the link shows on its page both ways; a fresh comment would only stir a task the user has put away). Closed
+// duplicates are left out: the task they were folded into is the one to link.
+//
 // UNDOING IT. Every decision is an ordinary link: a duplicate is reopened, a subtask moved out, a related link removed,
 // from the task's menu as before. The line in each chat says which.
 public static class TaskTriage
@@ -58,6 +68,18 @@ public static class TaskTriage
 
     /// <summary>The most open tasks put in front of the triage, the most recently changed first.</summary>
     public const int MaxCandidates = 80;
+
+    /// <summary>How far back a finished task is still shown (see "TASKS FINISHED LATELY ARE SHOWN TOO").</summary>
+    public static readonly TimeSpan FinishedWindow = TimeSpan.FromDays(30);
+
+    /// <summary>The most finished tasks put in front of the triage, the most recently finished first.</summary>
+    public const int MaxFinished = 60;
+
+    /// <summary>
+    /// The most characters of the open tasks' lines in one prompt: the open ones come first, and the finished ones get
+    /// what is left of <see cref="PromptBudget"/>, at least the rest of it.
+    /// </summary>
+    public const int OpenBudget = 15_000;
 
     /// <summary>
     /// The most characters of task lines in one prompt. The prompt travels as one command-line argument, and Windows caps
@@ -103,35 +125,69 @@ public static class TaskTriage
             .ToList();
 
     /// <summary>
-    /// The prompt: the new task, the open tasks one per line (each with its 8-character id), the four answers and the
-    /// JSON shape to answer in. The task lines stop at <see cref="PromptBudget"/> characters.
+    /// Whether a task is a finished one the triage may link a new task to (see "TASKS FINISHED LATELY ARE SHOWN TOO"):
+    /// Done or Closed, and not a closed duplicate (the task it was folded into is the one to link).
     /// </summary>
-    public static string Prompt(TaskItem fresh, IReadOnlyList<TaskItem> candidates)
+    public static bool IsFinished(TaskItem task) =>
+        (task.Status == TaskStatus.Done || !task.IsOpen) && task.DuplicateOf.HasNoValue;
+
+    /// <summary>
+    /// The finished tasks the new one is also shown: those of its workspace (or, with none, those with none) finished
+    /// within <see cref="FinishedWindow"/> of <paramref name="now"/> (TaskStats.FinishedAt), the most recently finished
+    /// first, at most <see cref="MaxFinished"/>. A recurring task between runs is left out: it is not finished, only
+    /// resting, and it takes nothing new either.
+    /// </summary>
+    public static IReadOnlyList<TaskItem> Finished(TaskBoard board, TaskItem fresh, DateTimeOffset now) =>
+        board.Tasks
+            .Where(t => t.Id != fresh.Id && IsFinished(t) && !t.IsBetweenRuns && t.WorkspaceId == fresh.WorkspaceId)
+            .Select(t => (Task: t, At: TaskStats.FinishedAt(t).Map(f => f.At)))
+            .Where(f => f.At.HasValue && now - f.At.Value <= FinishedWindow)
+            .OrderByDescending(f => f.At.Value)
+            .Take(MaxFinished)
+            .Select(f => f.Task)
+            .ToList();
+
+    /// <summary>
+    /// The prompt: the new task, the open tasks one per line (each with its 8-character id), then the tasks finished
+    /// lately the same way, the four answers and the JSON shape to answer in. The open lines stop at
+    /// <see cref="OpenBudget"/> characters and all lines together at <see cref="PromptBudget"/>.
+    /// </summary>
+    public static string Prompt(TaskItem fresh, IReadOnlyList<TaskItem> candidates, IReadOnlyList<TaskItem>? finished = null)
     {
-        var lines = candidates
-            .Select(Line)
-            .Aggregate((Text: new StringBuilder(), Full: false), (acc, line) =>
-                acc.Full || acc.Text.Length + line.Length > PromptBudget
-                    ? (acc.Text, true)
-                    : (acc.Text.AppendLine(line), false))
-            .Text.ToString().TrimEnd();
+        var open = Lines(candidates, OpenBudget);
+        var done = Lines(finished ?? [], PromptBudget - open.Length);
         var description = Description(fresh) is { Length: > 0 } text ? $"\nDescription: {text}" : "";
+        var finishedPart = done.Length > 0
+            ? "Tasks finished in the last 30 days (only \"related\" may name one of these; the same line shape):\n" + done + "\n\n"
+            : "";
         return
             "You sort a new task into a person's task list. Answer with one JSON object and nothing else.\n\n"
             + $"The new task:\nTitle: {Cut(fresh.Title, TitleLength * 4)}{description}\n\n"
             + "The open tasks (id, status, title, then its status line or the start of its description):\n"
-            + lines + "\n\n"
+            + open + "\n\n"
+            + finishedPart
             + "Choose one verdict:\n"
             + "- \"duplicate\": the new task asks for the same thing as one open task, or for a small change to what that "
             + "task is building, so one session doing both is natural.\n"
             + "- \"subtask\": the new task is a separate piece of work that clearly belongs under one open task, as one of "
             + "its steps.\n"
-            + "- \"related\": it touches the same feature as one open task but is its own work.\n"
-            + "- \"none\": no open task fits. Choose this whenever you are unsure: a wrong merge hides the person's words.\n\n"
-            + "Answer exactly in this shape, with the open task's 8-character id (empty for none) and one short sentence "
+            + "- \"related\": it touches the same feature as one open task but is its own work"
+            + (done.Length > 0 ? ", or it repeats, reopens or follows up one finished task" : "") + ".\n"
+            + "- \"none\": no task fits. Choose this whenever you are unsure: a wrong merge hides the person's words.\n\n"
+            + "Answer exactly in this shape, with the task's 8-character id (empty for none) and one short sentence "
             + "the person will read:\n"
             + "{\"verdict\":\"duplicate|subtask|related|none\",\"task\":\"1a2b3c4d\",\"reason\":\"...\"}";
     }
+
+    // The tasks' lines, one per line, stopping before the line that would pass `budget` characters.
+    static string Lines(IReadOnlyList<TaskItem> tasks, int budget) =>
+        tasks
+            .Select(Line)
+            .Aggregate((Text: new StringBuilder(), Full: false), (acc, line) =>
+                acc.Full || acc.Text.Length + line.Length > budget
+                    ? (acc.Text, true)
+                    : (acc.Text.AppendLine(line), false))
+            .Text.ToString().TrimEnd();
 
     /// <summary>
     /// The call's arguments to `claude`, the same lean one-shot as UsageLimitProbe's (see its header for each flag) with
@@ -146,7 +202,8 @@ public static class TaskTriage
 
     /// <summary>
     /// Reads the call's output: Claude Code's result document (`--output-format json`), whose `result` is the model's
-    /// text, and in it the JSON object asked for. The task it names must be one of <paramref name="candidates"/> (by a
+    /// text, and in it the JSON object asked for. The task it names must be one of <paramref name="candidates"/>, the open
+    /// and the finished tasks it was shown together (by a
     /// unique id prefix), or the verdict is a failure: a guess at a task the triage was never shown is never applied.
     /// "none" is a success with no target.
     /// </summary>
@@ -162,7 +219,7 @@ public static class TaskTriage
     /// TASKS WITH NO SESSION"): the triage's answer as a suggestion, with the command that would carry it out.
     /// </summary>
     public static string Suggestion(TaskItem task, TaskItem target, TriageVerdict verdict) =>
-        $"Deskbar's triage compared your task with the open ones and thinks it is {Phrase(verdict.Kind)} task "
+        $"Deskbar's triage compared your task with the open and lately finished ones and thinks it is {Phrase(verdict.Kind)} task "
         + $"{target.Id.ToString()[..8]} \"{Cut(target.Title, TitleLength)}\": {Cut(verdict.Reason, 300)} "
         + verdict.Kind switch
         {
@@ -180,11 +237,14 @@ public static class TaskTriage
                 + $"({target.Id.ToString()[..8]}): {Cut(reason, 300)} Reopen it if it is work of its own.",
             TriageKind.Subtask => $"Deskbar's triage made this a subtask of \"{Cut(target.Title, TitleLength)}\" "
                 + $"({target.Id.ToString()[..8]}): {Cut(reason, 300)} Move it out from its menu if it is work of its own.",
-            _ => $"Deskbar's triage linked this as related to \"{Cut(target.Title, TitleLength)}\" "
+            _ => $"Deskbar's triage linked this as related to {(CanTake(target) ? "" : "the finished task ")}\"{Cut(target.Title, TitleLength)}\" "
                 + $"({target.Id.ToString()[..8]}): {Cut(reason, 300)}",
         };
 
-    /// <summary>The line in the other task's chat for a decision that was applied.</summary>
+    /// <summary>
+    /// The line in the other task's chat for a decision that was applied (an open task only: TaskService.ApplyTriage
+    /// writes none into a finished one, see "TASKS FINISHED LATELY ARE SHOWN TOO").
+    /// </summary>
     public static string NoteOnTarget(TriageKind kind, TaskItem task, string reason) =>
         kind switch
         {
@@ -296,7 +356,7 @@ public static class TaskTriage
         var matches = candidates.Where(t => t.Id.ToString().StartsWith(key, StringComparison.Ordinal)).Take(2).ToList();
         return matches.Count == 1
             ? Result.Success(matches[0].Id)
-            : Result.Failure<Guid>($"the answer's task \"{key}\" is {(matches.Count == 0 ? "none of the open tasks it was shown" : "not unique")}");
+            : Result.Failure<Guid>($"the answer's task \"{key}\" is {(matches.Count == 0 ? "none of the tasks it was shown" : "not unique")}");
     }
 
     static string? Text(JsonElement root, string name) =>

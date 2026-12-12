@@ -11,7 +11,8 @@ namespace Deskbar.App;
 // untouched for TaskTriage.Settle with no start in flight or queued (Settled), and is then queued here; one triage call
 // runs at a time, so a burst of adds becomes a short row of calls rather than a burst of processes. Each call:
 //   * is skipped when the task is no longer one TaskTriage.Wanted takes (a session joined it, it was closed or moved
-//     under a parent before its turn came), when it has no open task to be compared with, when Claude tasks are off,
+//     under a parent before its turn came), when it has no open task and no task finished lately to be compared with
+//     (TaskTriage.Candidates, TaskTriage.Finished), when Claude tasks are off,
 //     or while the usage pace stops automatic work (StopsAutomaticWork: the triage spends usage like any other call,
 //     and a session's own start-of-work check still catches a duplicate later);
 //   * runs under a session id chosen here and kept in probeIds, like the usage probe, so `claude agents` listing the
@@ -66,27 +67,31 @@ public sealed partial class ClaudeSessions
             RunNextTriage();
             return;
         }
+        // The open tasks it may join, and the tasks finished lately it may only be linked to (TaskTriage, "TASKS FINISHED
+        // LATELY ARE SHOWN TOO"); with neither there is nothing to compare it with.
         var candidates = TaskTriage.Candidates(tasks.Board, task);
-        if (candidates.Count == 0)
+        var finished = TaskTriage.Finished(tasks.Board, task, scheduler.Now);
+        if (candidates.Count == 0 && finished.Count == 0)
         {
             RunNextTriage();
             return;
         }
+        var shown = candidates.Concat(finished).ToList();
 
         triageRunning = true;
         var now = scheduler.Now;
         var sessionId = Guid.NewGuid().ToString();
         probeIds = probeIds.Where(pair => now - pair.Value < ProbeKept).ToImmutableDictionary().SetItem(sessionId, now);
-        var arguments = TaskTriage.Arguments(TaskTriage.Prompt(task, candidates), sessionId);
+        var arguments = TaskTriage.Arguments(TaskTriage.Prompt(task, candidates, finished), sessionId);
         var seen = task.UpdatedAt;
-        trace?.Invoke($"claude sessions: triage of new task {id.ToString()[..8]} against {candidates.Count} open tasks");
+        trace?.Invoke($"claude sessions: triage of new task {id.ToString()[..8]} against {candidates.Count} open and {finished.Count} finished tasks");
         OffThread(() => cli.Run(arguments, Path.GetTempPath(), TaskTriage.Timeout))
             .TakeUntil(stopping)
             .Subscribe(
                 output =>
                 {
                     triageRunning = false;
-                    output.Bind(text => TaskTriage.Parse(text, candidates)).Match(
+                    output.Bind(text => TaskTriage.Parse(text, shown)).Match(
                         verdict =>
                         {
                             trace?.Invoke($"claude sessions: triage of {id.ToString()[..8]} answered {verdict.Kind}: {Clip(verdict.Reason)}".ReplaceLineEndings(" "));
