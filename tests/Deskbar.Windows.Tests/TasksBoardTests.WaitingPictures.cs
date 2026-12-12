@@ -37,32 +37,6 @@ public partial class TasksBoardTests
         Assert.Null(PictureViewer.Build([]));
     });
 
-    // The add box in the panel: a click on the thumbnail opens that picture and leaves the box as it was; the x still only removes.
-    [Fact]
-    public void A_click_on_a_picture_waiting_in_the_add_box_opens_it() => StaThread.Run(() =>
-    {
-        var opened = new List<byte[]>();
-        using var t = Build(openPendingImage: opened.Add);
-        t.Controller.Show();
-        Click(ButtonNamed(t.Window, "Add"));
-        t.Window.PasteIntoAdd(BitmapOfWidth(40));
-        t.Window.PasteIntoAdd(BitmapOfWidth(50));
-
-        var second = WaitingPictures(t.Window).ElementAt(1);
-        Assert.Equal("Enlarge picture", System.Windows.Automation.AutomationProperties.GetName(second));
-        Assert.Equal("Click to enlarge", second.ToolTip);
-        Assert.False(second.Focusable);
-        Click(second);
-
-        Assert.Equal([t.Window.AddBoxImages[1].Bytes], opened);
-        Assert.Equal(2, t.Window.AddBoxImages.Count);
-
-        Click(RemoveButtons(t.Window).First());
-
-        Assert.Single(t.Window.AddBoxImages);
-        Assert.Single(opened);
-    });
-
     // A comment box, the same; a comment draft's text and pictures are still there afterwards.
     [Fact]
     public void A_click_on_a_picture_waiting_in_a_comment_box_opens_it() => StaThread.Run(() =>

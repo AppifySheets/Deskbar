@@ -170,7 +170,7 @@ public partial class ManageWindow
 
     // A list's items: one per choice, its note dim beside it, with a separator and a dim head before the machines and the
     // labels. The separator sits in a disabled item of its own: a bare Separator in a ComboBox is wrapped in a selectable
-    // item. The task menu's Start on and the add box's pill draw the same list as menu items (TasksWindow.StartOn.cs).
+    // item. The task menu's Start on draws the same list as menu items (TasksWindow.StartOn.cs).
     internal static IEnumerable<ComboBoxItem> PlacementItems(IReadOnlyList<PlacementChoice> choices) =>
         choices.Select((choice, i) => (choice, head: i == 0 || choices[i - 1].Group != choice.Group ? HeadOf(choice.Group) : null))
             .SelectMany(x => (x.head is null ? Array.Empty<ComboBoxItem>() : [Rule(), Head(x.head)])

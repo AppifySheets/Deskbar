@@ -37,7 +37,7 @@ namespace Deskbar.App;
 // separate docked panel, as it was done before in the terminal version"). The page above moved out of the Inbox into a
 // second TasksWindow made with ManagerOnly set, which TasksBoard.DockManager docks on a strip of its own just inside the
 // tasks panel (inside the bar while the panel is closed): the slot the manager's terminal had (ManagerDock). That window
-// draws nothing but this page (DrawManagerOnly): no toolbar, no add row, no Inbox header or foot, no list. Its top has a
+// draws nothing but this page (DrawManagerOnly): no toolbar, no Inbox header or foot, no list. Its top has a
 // close × in place of the back arrow (there is nothing to go back to), Esc closes it as the × does unless the box has the
 // keyboard with words in it (CloseDockOnEscape, task dcfc8287), its grip resizes its own strip
 // (ResizeManagerDock) and Alt+F4 closes only it (CloseManagerDock). The tasks panel's own copy of this code is no longer
@@ -70,7 +70,6 @@ public partial class TasksWindow
         Background = InboxLook.Background;
         Board.Background = Background;
         Toolbar.Visibility = Visibility.Collapsed;
-        AddRow.Visibility = Visibility.Collapsed;
         ManagerLineHost.Visibility = Visibility.Collapsed;
         ColumnHeader.Visibility = Visibility.Collapsed;
         StatsScroller.Visibility = Visibility.Collapsed;

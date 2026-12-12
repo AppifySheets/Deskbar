@@ -5,7 +5,8 @@ using CSharpFunctionalExtensions;
 namespace Deskbar.App;
 
 // CTRL+V AND DROPS OF PICTURES ON A TEXT BOX, shared by every box that takes pictures: the tasks panel's comment boxes,
-// its description editor and its add box (TasksWindow.Images.cs), and the bar's own add box (FloatingBar.TaskPictures.cs).
+// its description editor (TasksWindow.Images.cs), the new-task window (AddTaskWindow), and the bar's own add box
+// (FloatingBar.TaskPictures.cs).
 // Design: docs/superpowers/specs/2026-11-24-task-images-design.md, PR 1.
 //
 // Take(box, take) wires both halves to one `take`, which answers whether the paste or drop held pictures. One that held

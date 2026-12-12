@@ -12,7 +12,8 @@ namespace Deskbar.App;
 // A TASK FROM THE WINDOW ON SCREEN (Deskbar task 494d34ee; Petre: "add a task from the window open on the screen as a
 // separate button near the urgent/important buttons, to start immediately in the current workspace").
 //
-// The add rows of the bar and of the tasks panel have a camera button beside the important and urgent toggles. It takes
+// The bar's add row has a camera button beside the important and urgent toggles (the tasks panel's add row had one too,
+// until the new-task window replaced it). It takes
 // a picture of the window Petre was working in (the one in front before he clicked Deskbar), adds a task with that
 // picture and whatever the box holds, and starts Claude on it in the background, exactly as the play button does. This
 // file is the half both rows share: which window counts, the picture, and the line that names the window in the task's
@@ -76,7 +77,7 @@ static class WindowShot
 
     /// <summary>
     /// The new task's description text with the caption under what was typed after the title (a blank line between),
-    /// or the caption alone when nothing was. The pictures follow it (TaskImages.Join). Shared by both add rows.
+    /// or the caption alone when nothing was. The pictures follow it (TaskImages.Join).
     /// </summary>
     internal static string WithCaption(string body, string caption) =>
         string.Join("\n\n", new[] { body, caption }.Where(part => part.Length > 0));

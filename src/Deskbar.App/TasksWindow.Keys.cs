@@ -23,7 +23,9 @@ namespace Deskbar.App;
 //   the menus       the menu key or Shift+F10 opens the task's "⋯" menu (OpenMenuFor), a WPF ContextMenu, which then walks
 //                   its items with the arrows by itself. W opens the workspace chip's move menu, P the pull request (a menu
 //                   when there are several).
-//   the actions     R rechecks (the recheck tile's Reevaluate), N opens the add box, C puts the keyboard in the comment box.
+//   the actions     R rechecks (the recheck tile's Reevaluate), N puts the keyboard in the bar's add box (the new-task
+//                   window when the bar shows none), Shift+N opens the new-task window, C puts the keyboard in the
+//                   comment box.
 //   switching       Left / Right walk the Inbox's tabs; Ctrl+1..4 the views (Inbox, List, Matrix, Stats).
 //
 // NEVER WHILE HE TYPES. The window's PreviewKeyDown runs before any box sees the key, so every plain key here first asks
@@ -36,7 +38,7 @@ namespace Deskbar.App;
 // A key that does nothing returns false, so it is not swallowed: an arrow in an empty view, a letter with no task.
 public partial class TasksWindow
 {
-    // Whether a text box has the keyboard: the search, add, comment, rename, link and subtask boxes are all TextBoxBase.
+    // Whether a text box has the keyboard: the search, comment, rename, link and subtask boxes are all TextBoxBase.
     // Only a box still on screen counts. Esc from a page takes the page, and its box with it, away while WPF can still
     // name that box as the focused element; counted as typing, it kept every arrow dead after the page closed (the
     // duplicate task bd149ac3: "after i leave the chat with an escape ... i can't navigate with arrow keys").
@@ -111,6 +113,9 @@ public partial class TasksWindow
             (Key.W, _) when plain || alt => OpenMoveKey(),
             (Key.R, _) when plain || alt => Recheck(),
             (Key.N, _) when plain || alt => AddKey(),
+            // Shift+N: the new-task window, as "+ New" and "+ Add" open it. Under plain N's own rule (no box has the
+            // keyboard, so it is not a capital N being typed), in every place N acts; it has no Alt form.
+            (Key.N, ModifierKeys.Shift) when !typing => NewTaskKey(),
             // The keys card: F1 from anywhere, ? (Shift and the / key) only where it is not being typed.
             (Key.F1, ModifierKeys.None) => ToggleKeysCard(),
             (Key.OemQuestion, ModifierKeys.Shift) when !typing => ToggleKeysCard(),
@@ -249,10 +254,21 @@ public partial class TasksWindow
         return true;
     }
 
-    // N: the add box, as "+ Add" opens it.
+    // N (the owner of the task: "plain N in the panel puts the keyboard in the BAR's add box, ready to type"): the bar's
+    // "Add to deskbar…" box takes the keyboard, the quick way to add. Where the bar shows no such box (its Tasks item
+    // hidden), the new-task window opens instead, so N is never dead.
     bool AddKey()
     {
-        ShowAdd();
+        if (Actions?.TypeInBar?.Invoke() == true) return true;
+        return NewTaskKey();
+    }
+
+    // Shift+N: the new-task window (AddTaskWindow), as "+ New" and "+ Add" open it.
+    bool NewTaskKey()
+    {
+        if (Actions?.OpenNewTask is not { } open) return false;
+        HideKeysCard();
+        open();
         return true;
     }
 

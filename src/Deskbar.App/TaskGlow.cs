@@ -7,7 +7,8 @@ namespace Deskbar.App;
 // THE GLOW OF A TASK JUST ADDED (task ee75f046, Petre: "adding a new task in the bar should highlight it when added").
 // He picked option A of the mockup (https://claude.ai/artifact/8r8fRpLoTqvrgpjELDgEd9): the new task becomes the
 // selected one, and its line starts in a blue glow that fades into the selected look (the lighter fill a click gives)
-// and then simply stays selected. Option 3 of the same mockup: the tasks panel's own add box does the same.
+// and then simply stays selected. Option 3 of the same mockup: the new-task window's "Add as a note" does the same in the tasks panel
+// while it is open ("Add and start Claude" leaves the panel's selection where it was).
 //
 // Both views paint a selected line with a frozen fill (FloatingBar.TaskSelectedFill, TasksWindow.SelectedFill); the glow
 // swaps in a fresh, unfrozen brush whose colour is animated from the glow's blue to that fill's colour. Once it has run
