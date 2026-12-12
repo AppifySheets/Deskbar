@@ -698,6 +698,15 @@ public sealed record TaskItem(
     public IReadOnlyList<string> DeployPullRequestsEnded { get; init; } = [];
 
     /// <summary>
+    /// The keys (PullRequestLink.Key) of the task's merged pull requests whose deploy it has been told about (Deskbar task
+    /// c5629563, DeployNotices: TOLD ONCE PER PULL REQUEST): a deploy another task reported at least DeployNotices.Margin
+    /// after the merge, so it held the pull request. No later deploy report tells the task about these again. Saved, so a
+    /// restart of Deskbar (several a day) does not tell every waiting session about the next deploy once more. Written by
+    /// TaskBoard.DeployNoticed; stored as an optional `deployNoticed` list.
+    /// </summary>
+    public IReadOnlyList<string> DeployNoticed { get; init; } = [];
+
+    /// <summary>
     /// The recorded pull requests reported running where their app is deployed, oldest first, each once (task 8470d176,
     /// phase 2; Petre: "it's not about deskbar only, but all other software tasks"). Deskbar checks its own repository by
     /// itself against the build it runs, but it cannot see another app's servers, so the session that did the work checks

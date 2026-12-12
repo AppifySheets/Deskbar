@@ -439,6 +439,45 @@ public sealed class TaskServiceTests
         Assert.False(s.StillWaitsOnDeploy(noticed[0]));
     }
 
+    // Deskbar task c5629563, the case it came from: "Advice requests round" merged its pull request, went on building and
+    // did not report it, and every later deploy of the repository woke it again. Now the first deploy reported well after
+    // the merge is the only one it hears of; the pull request is kept on the task, and a deploy hours later tells nobody.
+    [Fact]
+    public void A_task_hears_of_one_deploy_per_merged_pull_request()
+    {
+        var s = NewService();
+        var waiting = s.Create("Advice requests round", ws, Session("s2", clock)).Value.Id;
+        var theirs = new PullRequestLink("AppifySheets", "portal", 302);
+        s.AddPullRequest(waiting, theirs);
+        var states = new Dictionary<string, PullRequestArrival>
+        {
+            [theirs.Key] = new(PullRequestState.Merged, false) { MergedAt = clock.AddHours(-2) },
+        };
+        var noticed = new List<DeployNotice>();
+        using var _ = s.DeployNoticed.Subscribe(noticed.Add);
+
+        // Each report comes from a task of its own with a merged pull request of the same repository.
+        void Report(int number, string title)
+        {
+            var reporting = s.Create(title, ws, Session("r" + number, clock)).Value.Id;
+            var link = new PullRequestLink("AppifySheets", "portal", number);
+            s.AddPullRequest(reporting, link);
+            states[link.Key] = new(PullRequestState.Merged, false) { MergedAt = clock.AddMinutes(-45) };
+            s.Arrived(new RunningBuild("AppifySheets", "Deskbar", "2.6.70", "0123456789abcdef0123456789abcdef01234567"), states);
+            Assert.True(s.MarkDeployed(reporting, $"{title} runs").IsSuccess);
+        }
+
+        Report(401, "Messages page");
+        Assert.Equal([theirs.Key], Assert.Single(noticed).Covered);
+        Assert.Equal([theirs.Key], s.Board.Tasks.Single(t => t.Id == waiting).DeployNoticed);
+
+        clock = clock.AddHours(3);
+        Report(402, "Filter documents by upload date");
+        Assert.Single(noticed);
+        // A deploy question, had it one, would still be checked on DeployWaits' schedule: the task still waits on the deploy.
+        Assert.True(s.StillWaitsOnDeploy(noticed[0]));
+    }
+
     // Task 8710ac09: the session answers the ask with the status line it already had ("still waiting on CI"). The board
     // does not change, but the answer is heard, so the task stays with Claude.
     [Fact]

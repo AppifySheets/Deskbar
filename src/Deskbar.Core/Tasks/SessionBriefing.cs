@@ -518,7 +518,16 @@ public static class SessionBriefing
         + "A deploy ships what merged before it, so your merged change may be in it. Check where your change runs (the app's logs, health page or deploy output), not from memory, then:\n"
         + $"- if it runs: {Shim} task deployed - --session <your session id> with the evidence; if your question waited on that deploy, {Shim} task answered --session <your session id>; then finish as your briefing says (done once nothing waits on the user)\n"
         // No "then stop": a session that is mid-work reads this at its next turn's waiter and must go on with that work.
-        + "- if it does not run yet: change nothing and go on with what you were doing; do not comment or ask about this message\n";
+        + "- if it does not run yet: change nothing and go on with what you were doing; do not comment or ask about this message\n"
+        + OnlyNotice(notice);
+
+    // Deskbar task c5629563 (DeployNotices: TOLD ONCE PER PULL REQUEST): the pull requests this deploy is taken to hold are
+    // never noticed again, so the session hears it once, and a session that still waits on their deploy knows to keep
+    // checking itself. Nothing when the deploy came too soon after the merges to use any of them up.
+    static string OnlyNotice(DeployNotice notice) =>
+        notice.Covered.Count > 0
+            ? $"This is the only deploy notice Deskbar sends for {string.Join(", ", notice.Covered)}. If your change still has to go out after this deploy, hand that check over as your briefing says ({Shim} task deploy-check, or {Shim} task ask - --deploy when a person deploys).\n"
+            : "";
 
     const string StalledOpening = "Deskbar: no session has worked on your task ";
 

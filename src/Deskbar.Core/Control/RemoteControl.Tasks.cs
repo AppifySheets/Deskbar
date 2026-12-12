@@ -812,6 +812,8 @@ public sealed partial class RemoteControl
         // Its deploy pull requests (task 1565789d), as URLs, oldest first, and the keys of those whose end the session was told.
         deployPullRequests = task.DeployPullRequests.Select(p => p.Url).ToArray(),
         deployPullRequestsEnded = task.DeployPullRequestsEnded,
+        // The keys of the merged pull requests whose deploy the task was told about (Deskbar task c5629563, DeployNotices).
+        deployNoticed = task.DeployNoticed,
         // The GitHub issues and pull requests Deskbar watches for it (task 4c1efc97, TaskItem.Issues; PR comment watch),
         // oldest first, each as {url, side, closed}: side is "filed" (this end opened the issue), "picked" (this end works
         // on one another side filed), "author" (the task's own pull request, or one handed to it) or "asked" (a pull

@@ -411,6 +411,27 @@ public sealed class JsonTaskStoreTests : IDisposable
         Assert.False(new JsonTaskStore(dir).Load().Value.Tasks.Single().Adopted);
     }
 
+    // Deskbar task c5629563: the pull requests whose deploy a task was told about survive a restart (Deskbar restarts several
+    // times a day, and each would tell every waiting session about the next deploy again), and a file without them reads
+    // as none told.
+    [Fact]
+    public void The_told_deploy_pull_requests_round_trip_and_default_to_none()
+    {
+        var store = new JsonTaskStore(dir);
+        var board = Sample();
+        board = new TaskBoard(board.Tasks.Select((t, i) => i == 1 ? t with { DeployNoticed = ["appifysheets/portal#302"] } : t).ToArray());
+
+        Assert.True(store.Save(board).IsSuccess);
+        var loaded = store.Load().Value;
+
+        Assert.Equal(["appifysheets/portal#302"], loaded.Tasks[1].DeployNoticed);
+        Assert.Empty(loaded.Tasks[0].DeployNoticed);
+        Assert.Single(File.ReadAllText(TasksPath).Split("\"deployNoticed\"").Skip(1));
+
+        File.WriteAllText(TasksPath, Version2(status: "\"Backlog\""));
+        Assert.Empty(new JsonTaskStore(dir).Load().Value.Tasks.Single().DeployNoticed);
+    }
+
     // Deskbar task bfa53bb3: the move offer survives a restart, both the task's "offered once" mark and the comment's
     // target workspace, so a restart neither offers again nor loses the buttons. A file without them reads as never offered.
     [Fact]

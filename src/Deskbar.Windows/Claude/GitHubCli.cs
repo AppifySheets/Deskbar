@@ -75,13 +75,14 @@ public static class GitHubCli
                 // The tasks a merged pull request's body says it fixes ride along (FixLinks, Deskbar task 29187cc1), read
                 // from the same answer: an open one's body can still change, so only a merge's is read.
                 .Bind(json => RunningChanges.ParseMerge(json)
-                    .Map(pr => (pr.State, pr.MergeCommit, Fixes: pr.State == PullRequestState.Merged ? FixLinks.InPullJson(json) : [])))
+                    .Map(pr => (pr.State, pr.MergeCommit, pr.MergedAt, Fixes: pr.State == PullRequestState.Merged ? FixLinks.InPullJson(json) : [])))
                 .Bind(pr => pr.State == PullRequestState.Merged && runningCommit.HasValue
                     ? new ClaudeCli(gh.Value)
                         .Run(["api", $"repos/{link.Owner}/{link.Repo}/compare/{pr.MergeCommit.Value}...{runningCommit.Value}?per_page=1", "--jq", ".status"], null, Timeout)
                         .Bind(RunningChanges.Contains)
-                        .Map(running => new PullRequestArrival(pr.State, running) { Fixes = pr.Fixes })
-                    : Task.FromResult(Result.Success(new PullRequestArrival(pr.State, false) { Fixes = pr.Fixes })))
+                        .Map(running => new PullRequestArrival(pr.State, running) { Fixes = pr.Fixes, MergedAt = pr.MergedAt })
+                    // The merge time rides along for the deploy notices (DeployNotices.Margin, Deskbar task c5629563).
+                    : Task.FromResult(Result.Success(new PullRequestArrival(pr.State, false) { Fixes = pr.Fixes, MergedAt = pr.MergedAt })))
             : Task.FromResult(Result.Failure<PullRequestArrival>("gh.exe is not on the PATH or in %ProgramFiles%\\GitHub CLI"));
 
     /// <summary>

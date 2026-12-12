@@ -490,9 +490,12 @@ public sealed class RunningChangesTests
         var merged = RunningChanges.ParseMerge("""{"closedAt":"2026-11-25T17:53:11Z","mergeCommit":{"oid":"64599cabe05eb19aa6d6b026311003faafbcc9b8"},"state":"MERGED"}""");
         var open = RunningChanges.ParseMerge("""{"closedAt":null,"mergeCommit":null,"state":"OPEN"}""");
 
-        Assert.Equal((PullRequestState.Merged, Maybe.From("64599cabe05eb19aa6d6b026311003faafbcc9b8")), merged.Value);
+        Assert.Equal((PullRequestState.Merged, Maybe.From("64599cabe05eb19aa6d6b026311003faafbcc9b8"),
+            Maybe.From(new DateTimeOffset(2026, 11, 25, 17, 53, 11, TimeSpan.Zero))), merged.Value);
         Assert.Equal(PullRequestState.Open, open.Value.State);
         Assert.True(open.Value.MergeCommit.HasNoValue);
+        // Only a merge has a merge time (DeployNotices.Margin, Deskbar task c5629563).
+        Assert.True(open.Value.MergedAt.HasNoValue);
     }
 
     [Fact]
