@@ -118,7 +118,8 @@ public partial class TasksBoardTests
         // A task window starting or stopping to glow on the bar (task 65ddc874). None: nobody is told.
         Action? glowingChanged = null,
         // The sort-out session's start (sort-out session design). None: no "Sort it out" in the add chip's or a line's menu.
-        Func<Guid, Task<Result>>? startSortOut = null)
+        Func<Guid, Task<Result>>? startSortOut = null, Func<IReadOnlyList<Guid>>? servers = null,
+        Func<Guid, Maybe<string>>? machineOf = null)
     {
         var harness = Harness.Build();
         var minutes = 0;
@@ -156,7 +157,7 @@ public partial class TasksBoardTests
             taskSkills: taskSkills, startClaudeInBackground: startClaudeInBackground, startClaudeAndOpen: startClaudeAndOpen, shootWindow: shootWindow,
             enterStartsClaude: enterStartsClaude, compactSession: compactSession, clearSession: clearSession,
             stopsClaude: stopsClaude, stopClaude: stopClaude, startWhenRoom: startWhenRoom,
-            sessionModeOf: sessionModeOf, switchMode: switchMode, startSortOut: startSortOut)
+            sessionModeOf: sessionModeOf, switchMode: switchMode, startSortOut: startSortOut, machineOf: machineOf, servers: servers)
         {
             // The manager line's click (task 61e4d143); none by default, so no manager line is drawn.
             OpenManager = openManager,

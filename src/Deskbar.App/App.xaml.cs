@@ -4054,6 +4054,8 @@ public partial class App : Application
                 sortOutAvailable: () => claudeActions?.CanStartSortOut == true,
                 // A paired server's machine name for the server chips (Deskbar task 5602b339): MachineOf.
                 machineOf: MachineOf,
+                // And the paired servers, for the machine chips of the Inbox's workspace row (Deskbar task 5602b339).
+                servers: () => remoteLink?.Servers.Select(s => s.Id).ToArray() ?? [],
                 // The add box's camera (task 494d34ee): the window Petre was in before Deskbar, which only the bar's
                 // foreground hook knows (a click in the panel makes the panel the window in front). Read at the press.
                 shootWindow: () => WindowShot.Of(floatingBar?.WindowBeforeDeskbar ?? 0),

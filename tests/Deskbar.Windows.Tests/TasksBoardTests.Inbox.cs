@@ -1456,6 +1456,42 @@ public partial class TasksBoardTests
         Assert.Contains(k.Idle, t.Window.InboxShown!.Lines.Select(l => l.Id));
     });
 
+    // Deskbar task 5602b339, option B: with a server paired, the workspace row has a chip per machine, this PC first, each
+    // counting the tasks running there; a click lists only those, again lists every task. With none paired, no chips.
+    [Fact]
+    public void The_machine_chips_count_and_filter_the_tasks_by_machine() => StaThread.Run(() =>
+    {
+        var server = Guid.NewGuid();
+        var paired = new List<Guid>();
+        using var t = Build(workingOf: _ => 0, servers: () => paired, machineOf: id => id == server ? Maybe.From("IT-PC094") : Maybe<string>.None);
+        var k = InboxTasks(t);
+        var hosted = t.Tasks.Create("Runs on the server", t.Gepha, Session("s-hosted") with { Host = server }).Value.Id;
+        t.Controller.Show();
+        ChooseInbox(t);
+        var here = TasksWindow.MachineChipName("this PC");
+        var there = TasksWindow.MachineChipName("IT-PC094");
+        Assert.False(HasButtonNamed(t.Window.InboxHeaderShown!, here));
+
+        // Paired now; on and off again is a redraw that reads the server list afresh.
+        paired.Add(server);
+        t.Controller.FilterMachine(Machine.Of(server));
+        t.Controller.FilterMachine(Machine.Of(server));
+        Assert.True(HasButtonNamed(t.Window.InboxHeaderShown!, here));
+        Assert.Equal("1 task runs on IT-PC094. Click to list only those.", ButtonNamed(t.Window.InboxHeaderShown!, there).ToolTip);
+
+        Click(ButtonNamed(t.Window.InboxHeaderShown!, there));
+        Assert.Equal([hosted], t.Window.InboxShown!.Lines.Select(l => l.Id));
+        Assert.Equal("checked", AutomationProperties.GetItemStatus(ButtonNamed(t.Window.InboxHeaderShown!, there)));
+
+        Click(ButtonNamed(t.Window.InboxHeaderShown!, here));
+        Assert.DoesNotContain(hosted, t.Window.InboxShown!.Lines.Select(l => l.Id));
+        Assert.Contains(k.Idle, t.Window.InboxShown!.Lines.Select(l => l.Id));
+        Assert.DoesNotContain(k.Note, t.Window.InboxShown!.Lines.Select(l => l.Id));
+
+        Click(ButtonNamed(t.Window.InboxHeaderShown!, here));
+        Assert.Contains(k.Note, t.Window.InboxShown!.Lines.Select(l => l.Id));
+    });
+
     // Folded, the sheet names the chip under the header ("Only tasks waiting for a merge"), the Filter button counts it,
     // and the chip's × turns it off through the very action the sheet's chip calls.
     [Fact]

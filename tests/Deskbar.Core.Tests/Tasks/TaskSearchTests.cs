@@ -303,4 +303,21 @@ public class TaskSearchTests
         Assert.Equal(server, HostFilter.HostOf(hosted.Tasks.Single()).Value);
         Assert.Equal(Maybe<Guid>.None, HostFilter.HostOf(hosted.SessionEnded("s-hosted", clock).Tasks.Single()));
     }
+
+    // The machine chips (Deskbar task 5602b339): this PC runs a task with a live session that has no host; a task with
+    // live sessions on both runs on both.
+    [Fact]
+    public void This_pc_runs_the_tasks_with_a_live_local_session()
+    {
+        var server = Guid.NewGuid();
+        var board = TaskBoard.Empty.Create("Here", Maybe<Guid>.None, Session("s-local"), clock, Guid.NewGuid()).Value.Board;
+        board = board.Create("There", Maybe<Guid>.None, Session("s-hosted") with { Host = server }, clock, Guid.NewGuid()).Value.Board;
+        var both = board.Create("Both", Maybe<Guid>.None, Session("s-both-here"), clock, Guid.NewGuid()).Value;
+        board = both.Board.Join(both.Task.Id, Session("s-both-there") with { Host = server }, clock).Value;
+        IReadOnlyList<string> On(Machine m) => HostFilter.Narrow(board, Maybe.From(m)).Tasks.Select(t => t.Title).ToList();
+
+        Assert.Equal(["Here", "Both"], On(Machine.ThisPc));
+        Assert.Equal(["There", "Both"], On(Machine.Of(server)));
+        Assert.True(Machine.ThisPc.IsThisPc);
+    }
 }

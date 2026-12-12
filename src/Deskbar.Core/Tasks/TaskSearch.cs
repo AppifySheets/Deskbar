@@ -177,17 +177,30 @@ public static class ClaudeWorking
 public static class HostFilter
 {
     /// <param name="keep">A task shown whatever the filter says: the selected one, so it does not vanish from under the user.</param>
-    public static TaskBoard Narrow(TaskBoard board, Maybe<Guid> host, Maybe<Guid> keep = default) =>
-        host.HasNoValue ? board
-        : new TaskBoard(board.Tasks.Where(t => Admits(host, t) || keep.Map(id => id == t.Id).GetValueOrDefault(false)).ToArray());
+    public static TaskBoard Narrow(TaskBoard board, Maybe<Machine> machine, Maybe<Guid> keep = default) =>
+        machine.HasNoValue ? board
+        : new TaskBoard(board.Tasks.Where(t => Admits(machine, t) || keep.Map(id => id == t.Id).GetValueOrDefault(false)).ToArray());
 
-    /// <summary>Whether the filter shows the task: every task while it is off, else one with a live session on the server.</summary>
-    public static bool Admits(Maybe<Guid> host, TaskItem task) =>
-        host.Match(id => RunsOn(task, id), () => true);
+    /// <summary>The same, by a server's id (the chips on lines, the load button of task 12bb31f2).</summary>
+    public static TaskBoard Narrow(TaskBoard board, Maybe<Guid> host, Maybe<Guid> keep = default) =>
+        Narrow(board, host.Map(Machine.Of), keep);
+
+    /// <summary>Whether the filter shows the task: every task while it is off, else one with a live session on the machine.</summary>
+    public static bool Admits(Maybe<Machine> machine, TaskItem task) =>
+        machine.Match(m => RunsOn(task, m), () => true);
+
+    /// <summary>The same, by a server's id.</summary>
+    public static bool Admits(Maybe<Guid> host, TaskItem task) => Admits(host.Map(Machine.Of), task);
 
     /// <summary>Whether a live session of the task runs on the server <paramref name="host"/>.</summary>
-    public static bool RunsOn(TaskItem task, Guid host) =>
-        task.Sessions.Any(s => s.IsLive && s.Host.Map(h => h == host).GetValueOrDefault(false));
+    public static bool RunsOn(TaskItem task, Guid host) => RunsOn(task, Machine.Of(host));
+
+    /// <summary>
+    /// Whether a live session of the task runs on <paramref name="machine"/>: on this PC, a live session with no host; on
+    /// a server, one whose host is that server. A task with sessions on both runs on both.
+    /// </summary>
+    public static bool RunsOn(TaskItem task, Machine machine) =>
+        task.Sessions.Any(s => s.IsLive && s.Host == machine.Server);
 
     /// <summary>
     /// The server the task's newest live hosted session runs on, for the chip on its line; none while every live session of
@@ -195,6 +208,24 @@ public static class HostFilter
     /// </summary>
     public static Maybe<Guid> HostOf(TaskItem task) =>
         task.Sessions.Where(s => s.IsLive && s.Hosted).OrderByDescending(s => s.Joined).Select(s => s.Host).FirstOrDefault();
+}
+
+/// <summary>
+/// A machine Claude sessions run on (Deskbar task 5602b339): this PC (<see cref="ThisPc"/>, no server) or a paired server
+/// by its id (TaskSession.Host). The value the machine chips filter by: the chip on a line names a server, and the
+/// "workspace row" chips of the Inbox (Petre picked option B of https://claude.ai/artifact/1XjhT92txtWb32pmSBy4y9) name
+/// this PC and every server.
+/// </summary>
+public readonly record struct Machine(Maybe<Guid> Server)
+{
+    /// <summary>This PC.</summary>
+    public static Machine ThisPc => default;
+
+    /// <summary>A paired server.</summary>
+    public static Machine Of(Guid server) => new(server);
+
+    /// <summary>Whether this is this PC rather than a server.</summary>
+    public bool IsThisPc => Server.HasNoValue;
 }
 
 // The Filter sheet's "Waiting for merge" chip (Deskbar task 4d890f8c): only the tasks whose Inbox mark is

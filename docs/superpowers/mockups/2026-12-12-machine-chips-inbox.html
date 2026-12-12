@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Machine chips in the Inbox</title>
+<meta name="claude:search" content="A mockup of the top of a dark tasks panel, comparing two places for chips that count the tasks running on each machine, this PC and a paired server. Clicking a chip lists only that machine's tasks.">
+<link href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffe3dc,#1c1512);--ink:light-dark(#1a1817,#f3e9e4);--teal:#0d7680}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Libre Franklin",system-ui,sans-serif;overflow-x:clip}
+main{max-width:1240px;margin:auto;padding:24px 16px 48px}
+h1{font-size:clamp(30px,5vw,46px);line-height:1.05;font-weight:800;margin:0 0 10px}
+p{max-width:70ch;margin:0 0 10px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:14px;margin-top:14px}
+.opt{background:light-dark(#fff,#2a211d);border-radius:12px;padding:14px}
+.opt h3{margin:0 0 2px;font-size:17px}.why{font-size:14px;opacity:.8;margin:0 0 10px}
+.rec{outline:3px solid var(--teal)}
+.tag{display:inline-block;background:var(--teal);color:#fff;font-size:13px;border-radius:99px;padding:1px 9px;margin-left:6px;vertical-align:2px}
+.pn{background:#1b1f27;color:#e6e9ef;border-radius:10px;padding:10px;font:13px/1.35 "Segoe UI",system-ui,sans-serif;max-width:400px}
+.top{display:flex;align-items:center;gap:6px}.top b{font-size:16px;flex:1}
+.btn{background:#2a303b;border-radius:9px;padding:4px 10px;font-size:12px}
+.tabs{display:grid;grid-template-columns:1fr 1.5fr 1fr 1fr 1fr;gap:6px;margin-top:10px}
+.card{background:#232833;border-radius:9px;padding:6px;font-size:11px;color:#aab4c4}.card i{display:block;font-style:normal;font-size:17px;color:#e6e9ef;font-weight:600}
+.card.on{outline:1px solid #6fb3ff}
+.row{display:flex;align-items:center;gap:6px;margin-top:10px;flex-wrap:wrap}
+.seg{display:flex;background:#232833;border:1px solid #2f3542;border-radius:9px;padding:2px}
+.seg span{padding:3px 8px;border-radius:7px;font-size:12px;color:#aab4c4}.seg .on{background:#3a4252;color:#fff}
+.sp{flex:1}
+.mc{border:1px solid #7a8496;border-radius:99px;padding:1px 9px;font-size:12px;color:#c9d0db}
+.mc b{color:#fff;margin-left:4px}.mc.on{background:#3a4252;border-color:#c9d0db}
+.lbl{font-size:12px;color:#8a93a3}
+.line{margin-top:10px;padding:6px 4px;border-top:1px solid #2a303b;color:#c9d0db}
+</style></head><body><main>
+<h1>Count the running tasks per machine, at the top of the Inbox</h1>
+<p>A chip for each machine, this PC and every paired server, with how many tasks have a live session there. A click lists only that machine's tasks, the same filter as the chip on a line. Clicking the chip again shows every task. The chips show only while a server is paired, so a PC with no server looks as it does today.</p>
+<p>I recommend <b>A</b>, a row of its own under the tab cards. <b>B</b> fits the chips into the workspace row and saves a row, but at the panel's narrowest width that row is already full.</p>
+<div class="cols" id="c"></div>
+</main><script>
+{
+const head=`<div class="top"><b>Tasks</b><span class="btn">+ New</span><span class="btn">×</span></div><div class="tabs"><div class="card">Needs you<i>4</i></div><div class="card on">Claude<i>8</i></div><div class="card">Notes<i>12</i></div><div class="card">All<i>31</i></div><div class="card">Recent<i>6</i></div></div>`;
+const scope=extra=>`<div class="row"><div class="seg"><span>Deskbar</span><span class="on">Everywhere</span></div>${extra}<span class="sp"></span><span class="btn">Sort</span><span class="btn">Filter</span></div>`;
+const chips=`<span class="mc">This PC<b>6</b></span><span class="mc on">IT-PC094<b>2</b></span>`;
+const lines=`<div class="line">Start task sessions on the server first</div><div class="line">Recent misses newly added tasks</div>`;
+const o=[
+ {h:'A. A row of its own',rec:1,why:'"Running on" and a chip per machine, under the tab cards. Room for more servers later.',body:head+`<div class="row"><span class="lbl">Running on</span>${chips}</div>`+scope('')+lines},
+ {h:'B. In the workspace row',why:'No new row, but it crowds Sort and Filter, and a third machine wraps the row.',body:head+scope(chips)+lines},
+];
+document.getElementById('c').innerHTML=o.map(x=>`<section class="opt ${x.rec?'rec':''}"><h3>${x.h}${x.rec?'<span class="tag">recommended</span>':''}</h3><p class="why">${x.why}</p><div class="pn">${x.body}</div></section>`).join('');
+}
+</script></body></html>
