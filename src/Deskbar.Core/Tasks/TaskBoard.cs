@@ -950,18 +950,33 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
                 // session has no entry on the task it works for, so the one it left would be its newest and come back live.
                 ? (latest.Contains((t.Id, s.Id)) && s.Ended.HasValue && !s.EndedByUser && !s.Moved ? s with { Ended = Maybe<DateTimeOffset>.None } : s)
                 : (s.IsLive ? s with { Ended = now } : s)).ToArray())).ToArray();
-        // A task flagged SortingOut whose live session this sweep ended loses the flag (sort-out session design, step 9),
-        // as SessionEnded clears it. WHY HERE: the sort-out session runs in the background, and a background session's
-        // own SessionEnd hook is skipped (RemoteControl.Ended), so this sweep, not SessionEnded, is where its end reaches
-        // the board. Without this the task would stay flagged, and skipped by triage, after its sort-out session was gone.
-        return reconciled.All(x => x.Sessions.SequenceEqual(x.Old.Sessions))
+        // A task flagged SortingOut whose sort-out session is gone loses the flag (sort-out session design, step 9), as
+        // SessionEnded clears it. WHY HERE: the sort-out session runs in the background, and a background session's own
+        // SessionEnd hook is skipped (RemoteControl.Ended), so this sweep, not SessionEnded, is where its end reaches the
+        // board. Without this the task would stay flagged, and skipped by triage, after its sort-out session was gone.
+        // ONLY ON THE SECOND MISS IN A ROW (task review, Important finding): the list is read off the UI thread and applied
+        // here as it was when the read started, so a session that joined during the read is unlisted, ended by this very
+        // sweep, and revived by the next one (the flicker RemoteControl.Ended describes). Clearing on that first miss would
+        // drop the flag for good while the sort-out session works on: triage would take the task and HandingOff would
+        // refuse the hand-off. So the flag goes only when the session was ALREADY ended before this sweep (an earlier sweep
+        // ended it) and is still unlisted now.
+        var sortedOutGone = Tasks.Where(t => SortOutGoneTwice(t, listed)).Select(t => t.Id).ToHashSet();
+        return reconciled.All(x => x.Sessions.SequenceEqual(x.Old.Sessions)) && sortedOutGone.Count == 0
             ? this
-            : new TaskBoard(reconciled.Select(x => x.Sessions.SequenceEqual(x.Old.Sessions) ? x.Old : x.Old with
+            : new TaskBoard(reconciled.Select(x => x.Sessions.SequenceEqual(x.Old.Sessions) && !sortedOutGone.Contains(x.Old.Id) ? x.Old : x.Old with
             {
                 Sessions = x.Sessions, UpdatedAt = now,
-                SortingOut = x.Old.SortingOut && !x.Old.Sessions.Zip(x.Sessions).Any(p => p.First.IsLive && !p.Second.IsLive),
+                SortingOut = x.Old.SortingOut && !sortedOutGone.Contains(x.Old.Id),
             }).ToArray());
     }
+
+    // A task still flagged SortingOut whose newest session entry was already ended before this sweep, by no other end
+    // (moved, /clear, the user's End: those clear the flag themselves or are not the sort-out session's), and is still
+    // missing from the list. A hosted entry is never judged by this PC's list. Read on the board BEFORE the sweep.
+    static bool SortOutGoneTwice(TaskItem task, IReadOnlySet<string> listed) =>
+        task.SortingOut
+        && task.Sessions.Where(s => !s.Hosted).MaxBy(s => s.Joined) is { IsLive: false, Moved: false, Replaced: false, EndedByUser: false } newest
+        && !listed.Contains(newest.Id);
 
     /// <summary>
     /// A live session Claude Code lists that no task knows (started in a terminal, or by another tool): it becomes a

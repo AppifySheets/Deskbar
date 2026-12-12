@@ -395,17 +395,58 @@ public class JoinHandOverTests
         Assert.True(after.IsOpen);
     }
 
+    static ClaudeAgent Listed(string session) => new(session, Maybe<string>.None, SortOutFolder, Background: true, Busy: true, Name: "");
+
     // A background sort-out session (started with `claude --bg`) never reaches SessionEnded: its SessionEnd hook is skipped
-    // and the poll ends it once `claude agents` stops listing it (TaskBoard.Reconcile). That end clears the flag too.
+    // and the poll ends it once `claude agents` stops listing it (TaskBoard.Reconcile). Two polls in a row without it
+    // clear the flag.
     [Fact]
-    public void A_background_sort_out_session_gone_from_the_list_clears_the_flag()
+    public void A_background_sort_out_session_gone_from_two_lists_in_a_row_clears_the_flag()
     {
         var (_, task) = SortingOut();
 
         tasks.Reconcile(Array.Empty<ClaudeAgent>());
+        Assert.True(Task(task.Id).SortingOut);
+        tasks.Reconcile(Array.Empty<ClaudeAgent>());
 
         var after = Task(task.Id);
         Assert.False(after.Sessions.Single(s => s.Id == "so1").IsLive);
+        Assert.False(after.SortingOut);
+    }
+
+    // Task review, Important finding: a list read that started before the session joined misses it once, and the next
+    // poll lists it again. That one miss must not drop the flag, or triage takes the task and the hand-off is refused.
+    [Fact]
+    public void One_missed_poll_keeps_the_flag_and_the_hand_off_still_works()
+    {
+        var (manager, task) = SortingOut();
+        tasks.Reconcile(Array.Empty<ClaudeAgent>());
+        tasks.Reconcile([Listed("so1")]);
+
+        Assert.True(Task(task.Id).SortingOut);
+        Assert.True(Task(task.Id).Sessions.Single(s => s.Id == "so1").IsLive);
+        var started = new List<(Guid Task, string Folder, Maybe<string> Model)>();
+        Assert.Equal(ControlReply.Ok, HandedOff(manager, Recording(started), "so1", "Deskbar", Repo).ExitCode);
+        Assert.False(Task(task.Id).SortingOut);
+        Assert.Single(started);
+    }
+
+    // A start refused after the hand-off keeps the hand-off, and the reply says how to finish: the workspace by the name
+    // Deskbar knows (not as typed) and the task start command.
+    [Fact]
+    public void A_start_refused_after_the_hand_off_keeps_it_and_says_how_to_start()
+    {
+        var (manager, task) = SortingOut();
+        var commands = new TaskSessionCommands(_ => Result.Success(), _ => [], (_, _, _) => Result.Failure("claude is not installed"), (_, _) => Result.Success());
+
+        var reply = HandedOff(manager, commands, "so1", "deskbar", Repo);
+
+        Assert.Equal(ControlReply.Failed, reply.ExitCode);
+        Assert.Contains("Handed off to Deskbar,", reply.Output);
+        Assert.Contains("claude is not installed", reply.Output);
+        Assert.Contains($"task start {task.Id.ToString()[..8]} --folder \"{Repo}\"", reply.Output);
+        var after = Task(task.Id);
+        Assert.Equal(WorkspaceIdOf(manager, "Deskbar"), after.WorkspaceId.Value);
         Assert.False(after.SortingOut);
     }
 
@@ -414,7 +455,7 @@ public class JoinHandOverTests
     {
         var (_, task) = SortingOut();
 
-        tasks.Reconcile([new ClaudeAgent("so1", Maybe<string>.None, SortOutFolder, Background: true, Busy: true, Name: "")]);
+        tasks.Reconcile([Listed("so1")]);
 
         Assert.True(Task(task.Id).SortingOut);
     }

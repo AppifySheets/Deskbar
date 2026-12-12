@@ -1143,17 +1143,22 @@ public sealed partial class RemoteControl
                 ? Result.Success((Workspace: w, Folder: folder))
                 : Result.Failure<(Guid Workspace, string Folder)>($"The folder {folder} does not exist; pass --folder with the repo the work belongs in. Nothing was handed off."))
             .Bind(to => service.HandOff(session, to.Workspace).Map(task => (Task: task, to.Folder)))
-            .Match(handed => TaskStarted(service, commands, handed.Task.Id.ToString(), handed.Folder, Maybe<string>.None).Match(
-                    started =>
-                    {
-                        var reply = System.Text.Json.JsonSerializer.SerializeToNode(Describe(started), Json)!.AsObject();
-                        reply["outcome"] = $"Handed off to {WorkspaceNameOf(started.WorkspaceId) ?? workspace}; a Claude session is starting in {handed.Folder}. "
-                            + "This session is done with the task: end your turn.";
-                        return Success(reply);
-                    },
-                    error => ControlReply.Fail($"Handed off to {workspace}, but its session did not start: {error}. "
-                        + $"Start it with task start {handed.Task.Id.ToString()[..8]} --folder \"{handed.Folder}\".")),
+            .Match(handed => HandedOffReply(service, commands, handed.Task, handed.Folder, WorkspaceNameOf(handed.Task.WorkspaceId) ?? workspace),
                 ControlReply.Fail);
+
+    // The start after a hand-off, and its reply. Both replies name the workspace as Deskbar knows it (WorkspaceNameOf),
+    // not as the caller spelled it.
+    ControlReply HandedOffReply(TaskService service, TaskSessionCommands commands, TaskItem task, string folder, string named) =>
+        TaskStarted(service, commands, task.Id.ToString(), folder, Maybe<string>.None).Match(
+            started =>
+            {
+                var reply = System.Text.Json.JsonSerializer.SerializeToNode(Describe(started), Json)!.AsObject();
+                reply["outcome"] = $"Handed off to {named}; a Claude session is starting in {folder}. "
+                    + "This session is done with the task: end your turn.";
+                return Success(reply);
+            },
+            error => ControlReply.Fail($"Handed off to {named}, but its session did not start: {error}. "
+                + $"Start it with task start {task.Id.ToString()[..8]} --folder \"{folder}\"."));
 
     // The refusal of a start on a task a running session holds (TaskStart, Deskbar-reports #29): one line, naming it.
     static string HeldBySessionRefusal(TaskItem task, TaskSession holder) =>
