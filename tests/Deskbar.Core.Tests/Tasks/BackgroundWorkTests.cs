@@ -44,6 +44,35 @@ public sealed class BackgroundWorkTests
         Assert.False(BackgroundWork.Of([Job("agent1", BackgroundKind.Agent)], Wrote(null), t0).AgentsOut);
     }
 
+    // The second sign: a subagent's file written after the session's turn ended, within WroteWithin, counts as work
+    // (a subagent that carried on by itself after an interim report; the parent's transcript says nothing).
+    [Fact]
+    public void A_write_after_the_turn_ended_and_within_the_window_counts()
+    {
+        var ended = Maybe.From(t0);
+        Assert.True(BackgroundWork.WroteSinceTurnEnded([t0.AddMinutes(1)], ended, t0.AddMinutes(1) + BackgroundWork.WroteWithin));
+        Assert.True(BackgroundWork.WroteSinceTurnEnded([t0.AddMinutes(-5), t0.AddSeconds(30)], ended, t0.AddSeconds(40)));
+    }
+
+    // A write before the turn's end is the work the turn already knew of: a real finish starts a turn that ends after it.
+    [Fact]
+    public void A_write_before_the_turn_ended_does_not_count()
+    {
+        Assert.False(BackgroundWork.WroteSinceTurnEnded([t0.AddSeconds(-1), t0], Maybe.From(t0), t0.AddSeconds(10)));
+        Assert.False(BackgroundWork.WroteSinceTurnEnded([], Maybe.From(t0), t0.AddSeconds(10)));
+    }
+
+    [Fact]
+    public void A_write_older_than_the_window_does_not_count()
+    {
+        var wrote = t0.AddMinutes(1);
+        Assert.False(BackgroundWork.WroteSinceTurnEnded([wrote], Maybe.From(t0), wrote + BackgroundWork.WroteWithin + TimeSpan.FromSeconds(1)));
+    }
+
+    [Fact]
+    public void An_unknown_turn_end_never_counts() =>
+        Assert.False(BackgroundWork.WroteSinceTurnEnded([t0], Maybe<DateTimeOffset>.None, t0));
+
     // The page's words for an idle session's wait: a command first, then a Monitor still inside its timeout, else none.
     [Fact]
     public void Wait_words_name_a_command_first_then_a_monitor_else_none()

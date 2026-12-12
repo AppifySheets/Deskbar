@@ -8,7 +8,7 @@ namespace Deskbar.Core.Tasks;
 // A session that hands its work to background subagents ends its turn at once, and its subagents work on for ten or twenty
 // minutes. By the turn alone (ClaudeActivity) the task read idle all that time. This record says, for one such session,
 // what its transcript shows still running, read by the same ClaudeChatReader that draws the page's card, so the header and
-// the card cannot disagree:
+// the card agree, with one exception, the second sign below, where the header says agents work and the card shows none:
 //   * AGENTS OUT: a subagent launched (or started again with SendMessage) that has not reported back. That is work being
 //     spent, so ClaudeActivity counts the session working. Measured over this machine's subagent transcripts on 2026-12-12
 //     (110 runs, timestamps only): the gaps between a running subagent's writes are 0.5 s at the median and 57 s at p99, but
@@ -19,6 +19,15 @@ namespace Deskbar.Core.Tasks;
 //     last write and its launch. A subagent silent that long inside a live process is hung or blocked, and "working" over
 //     it would be the "stuck for an hour" complaint of task c33113c5 again. Ten of the 110 runs had a silence over 10
 //     minutes, so a shorter bound would cut real runs.
+//   * A SECOND SIGN, only where the first says nothing is out: a subagent's file written after the session's own turn
+//     ended, within WroteWithin (WroteSinceTurnEnded). Measured 2026-12-12 on a live run: a subagent started a build of its
+//     own in the background and stopped to wait for it. Claude Code wrote a report for it into the parent's transcript with
+//     "completed" (its summary said it was waiting on its own background work), and the parent's next turn line carried no
+//     pending agent count, so the first sign ended. Minutes later the build finished, the subagent carried on by itself and
+//     worked five more minutes, and nothing in the parent's transcript said so. Only its own file grew. Why after the
+//     turn's end: when a subagent really finishes, its report starts a turn of the parent, which ends later than the
+//     subagent's last write, so the sign goes off by itself and cannot hold the task "working" once the work is done. Why 2
+//     minutes: it is the owner's own test for "subagents still write" (ReserveStop.SubagentsWithin).
 //   * ONLY A COMMAND OR A MONITOR: not work (it waits, it spends nothing), so the session stays idle, as task c33113c5
 //     decided. But "idle" undersells it, as RepoWatch.RunWaitOf found for a session waiting on a CI run: the task's page
 //     names the wait in place of "Claude is idle" (WaitWords), "Command is running" while a background command runs,
@@ -37,6 +46,16 @@ public static class BackgroundWork
 {
     /// <summary>How long a subagent may show no life before it stops counting as working (see the header).</summary>
     public static readonly TimeSpan StaleAfter = TimeSpan.FromMinutes(30);
+
+    /// <summary>How recent a subagent's write must be for the second sign (see the header); the reserve stop's own test.</summary>
+    public static readonly TimeSpan WroteWithin = ReserveStop.SubagentsWithin;
+
+    /// <summary>
+    /// The second sign (see the header): true when the session's turn ended at a known time and some subagent file was
+    /// written after it and no longer ago than WroteWithin.
+    /// </summary>
+    public static bool WroteSinceTurnEnded(IEnumerable<DateTimeOffset> subagentWrites, Maybe<DateTimeOffset> turnEnded, DateTimeOffset now) =>
+        turnEnded.HasValue && subagentWrites.Any(wrote => wrote > turnEnded.Value && now - wrote <= WroteWithin);
 
     /// <summary>
     /// What the session's running jobs (ChatProgress.Background) mean for its state (see the header).
