@@ -2119,6 +2119,9 @@ public sealed partial class TasksBoard : IDisposable
     public Result Delete(Guid id)
     {
         expanded.Remove(id);
+        // A recording of this task playing from its chip holds its WAV open, and the delete removes the task's
+        // task-audio folder: the player lets go first (voice notes).
+        Voice.VoiceNotes.ReleaseTask(id);
         return Report(tasks.Delete(id), id);
     }
 

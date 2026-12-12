@@ -298,8 +298,9 @@ public static class TaskTriage
             _ => status.ToString().ToLowerInvariant(),
         };
 
-    // The description's text without its pictures' markdown (TaskImages), cut to DescriptionLength.
-    static string Description(TaskItem task) => Cut(TaskImages.Split(task.Description).Text, DescriptionLength);
+    // The description's text without its pictures' markdown (TaskImages) and its voice notes' recording lines (TaskAudio:
+    // the model cannot hear them, and the words are in the text already), cut to DescriptionLength.
+    static string Description(TaskItem task) => Cut(TaskImages.Split(TaskAudio.Strip(task.Description)).Text, DescriptionLength);
 
     // Claude Code's result document: its `result` string when the run succeeded, a failure naming what it was otherwise.
     static Result<string> ResultText(string output)

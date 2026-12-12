@@ -941,6 +941,10 @@ public partial class FloatingBar
             ToolTip = "Enter asks which workspace, then adds the task and starts Claude on it (where the workspace has a folder); Ctrl+Enter does the same without starting Claude; Shift+Enter starts a new line, Esc clears the box. The first line is the title, the rest the description. Ctrl+V or a drop adds a picture. Type / to pick one of the workspace's Claude Code skills",
         };
         AutomationProperties.SetName(taskAddBox, "New task");
+        // The microphone's keys before everything else (VoiceNote's KEYS FIRST), the "/" list below included: while
+        // listening, Enter stops and Esc throws away even with the list open. A handler that marks the key handled stops
+        // the ones attached after it.
+        taskAddBox.PreviewKeyDown += OnTaskAddVoiceKey;
         // The "/" list of skills (task 3a872301). Attached BEFORE OnTaskAddKey, so while the list is open its Enter, Tab
         // and Esc pick or close instead of adding the task or clearing the box. It lists the skills of the workspace on
         // the chip (taskAddTarget), under the subtask's parent when there is one, and only while a task can be handed to
@@ -2455,15 +2459,15 @@ public partial class FloatingBar
     // few enough that the docked bar keeps room for its task lines.
     const int TaskAddMaxLines = 6;
 
+    // The microphone first (VoiceNote's KEYS FIRST): Ctrl+M, and while listening Enter stops and Esc throws away, instead
+    // of picking from the "/" list, adding the task or emptying the box. Attached before both.
+    void OnTaskAddVoiceKey(object sender, KeyEventArgs e)
+    {
+        if (taskAddVoice?.Key(e.Key, Keyboard.Modifiers) == true) e.Handled = true;
+    }
+
     void OnTaskAddKey(object sender, KeyEventArgs e)
     {
-        // The microphone first (VoiceNote's KEYS FIRST): Ctrl+M, and while listening Enter stops and Esc throws away,
-        // instead of adding the task or emptying the box.
-        if (taskAddVoice?.Key(e.Key, Keyboard.Modifiers) == true)
-        {
-            e.Handled = true;
-            return;
-        }
         // Shift+Enter is a line break, left to the box (AcceptsReturn); the tasks panel's comment and description boxes
         // read the two keys the same way.
         if (e.Key == Key.Enter && Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) return;

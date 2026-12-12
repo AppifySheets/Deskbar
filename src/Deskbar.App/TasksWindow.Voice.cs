@@ -106,6 +106,12 @@ public partial class TasksWindow
         return voice;
     }
 
+    // The per-task notes that hold nothing any more (VoiceNote.Spent: at rest, nothing waiting, no box on screen) go, so
+    // the table does not keep one for every task whose comment box was ever drawn, closed and deleted ones included.
+    // Called at each redraw; a task drawn again simply gets a fresh note.
+    void PruneCommentVoices() =>
+        commentVoices.Where(pair => pair.Value.Spent).Select(pair => pair.Key).ToList().ForEach(id => commentVoices.Remove(id));
+
     // The comment box's microphone, for a box CommentBox just built; `edge` is the box's rounded border.
     Button CommentMic(Guid id, TextBox box, Border edge)
     {

@@ -20,7 +20,10 @@ namespace Deskbar.App.Voice;
 // which is the point: the model is native code's input, and only the measured one is trusted.
 //
 // ITS OWN HttpClient. The update service's has a 10 s timeout, which a 190 MB download over a slow line would hit
-// every time; this one has none of its own and is cancelled by the caller instead.
+// every time; this one has no overall timeout. Instead the download is cancelled when NOTHING ARRIVES FOR A MINUTE
+// (IdleLimit): a stalled connection would otherwise hang forever, and since every press joins the running download, the
+// microphone would be stuck on "Downloading" until a restart. Cancelled, the .part file is deleted and the next press
+// starts afresh.
 //
 // ONE DOWNLOAD AT A TIME, SHARED. Four boxes have a microphone, and two of them pressed on a fresh machine must not start
 // two downloads writing one .part file. The first press starts it; any press while it runs gets the same task.
@@ -42,6 +45,9 @@ static class SpeechModel
     public const string SizeText = "190 MB";
 
     static readonly HttpClient Http = new() { Timeout = Timeout.InfiniteTimeSpan };
+
+    // How long the download may go without a byte before it is given up (see ITS OWN HttpClient).
+    static readonly TimeSpan IdleLimit = TimeSpan.FromSeconds(60);
     static readonly object Gate = new();
     static Task<Result>? running;
 
@@ -90,16 +96,22 @@ static class SpeechModel
     {
         var target = PathIn(modelsDir);
         var partial = target + ".part";
+        // Armed for the first minute (the request and its headers) and pushed back a minute by every progress report.
+        using var idle = new CancellationTokenSource(IdleLimit);
         try
         {
             Directory.CreateDirectory(modelsDir);
-            using (var response = await Http.GetAsync(Source, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false))
+            using (var response = await Http.GetAsync(Source, HttpCompletionOption.ResponseHeadersRead, idle.Token).ConfigureAwait(false))
             {
                 response.EnsureSuccessStatusCode();
-                await using var source = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
+                await using var source = await response.Content.ReadAsStreamAsync(idle.Token).ConfigureAwait(false);
                 await using var file = File.Create(partial);
                 await UpdateService.CopyWithProgress(source, file, response.Content.Headers.ContentLength ?? Size,
-                    (copied, total) => Report(total > 0 ? (double)copied / total : 0), CancellationToken.None).ConfigureAwait(false);
+                    (copied, total) =>
+                    {
+                        idle.CancelAfter(IdleLimit);
+                        Report(total > 0 ? (double)copied / total : 0);
+                    }, idle.Token).ConfigureAwait(false);
             }
             var checkedFile = Check(partial);
             if (checkedFile.IsFailure)
@@ -110,7 +122,13 @@ static class SpeechModel
             File.Move(partial, target, overwrite: true);
             return Result.Success();
         }
-        catch (Exception e) when (e is HttpRequestException or IOException or UnauthorizedAccessException or TaskCanceledException)
+        catch (OperationCanceledException) when (idle.IsCancellationRequested)
+        {
+            Delete(partial);
+            return Result.Failure("The speech model download stalled (nothing arrived for a minute). Press the microphone to try again.");
+        }
+        // Everything else too: this runs unobserved on the pool behind an async void press, so nothing may escape it.
+        catch (Exception e)
         {
             Delete(partial);
             return Result.Failure($"The speech model could not be downloaded: {e.Message}");

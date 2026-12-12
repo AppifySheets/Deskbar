@@ -174,6 +174,20 @@ public class TaskSearchTests
         Assert.True(new TaskSearch("dark").Admits(pictured));
     }
 
+    // A voice note's recording line (TaskAudio) is not searched either: its label and path are Deskbar's, not words anyone
+    // said or typed. The note's words, in the text, still are.
+    [Fact]
+    public void A_recording_line_is_not_searched()
+    {
+        var (_, task) = StoreTask();
+        var line = "[Recording 0:14](task-audio/" + task.Id + "/20261212-050607-089.wav)";
+        var heard = task with { Description = "Fix the login page\n\n" + line };
+
+        Assert.False(new TaskSearch("050607").Admits(heard));
+        Assert.False(new TaskSearch("Recording").Admits(heard));
+        Assert.True(new TaskSearch("login").Admits(heard));
+    }
+
     // Everywhere groups every task in its own section, the closed and snoozed ones included, with no filter.
     [Fact]
     public void Everywhere_shows_every_section()

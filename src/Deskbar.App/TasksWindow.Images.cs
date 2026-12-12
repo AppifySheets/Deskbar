@@ -256,10 +256,15 @@ public partial class TasksWindow
     // Pictures written for a post or an edit that was then refused: deleted again, so a refusal leaves nothing behind. A
     // file that will not go (a viewer holding it) is left; it is harmless and goes with its task.
     // A voice note's copied recording (task-audio, TaskAudio) is forgotten the same way.
+    // A recording playing from a chip holds its file open, so the player lets go of it first (VoiceNotes.Release).
     void ForgetWritten(IReadOnlyList<string> written) =>
         written.Select(relative => TaskImages.Resolve(relative, StateDir).Or(() => TaskAudio.Resolve(relative, StateDir)))
             .Where(path => path.HasValue).ToList()
-            .ForEach(path => Result.Try(() => File.Delete(path.Value)));
+            .ForEach(path =>
+            {
+                Voice.VoiceNotes.Release(path.Value);
+                Result.Try(() => File.Delete(path.Value));
+            });
 
     // A WAITING PICTURE IS A CLICK TARGET (task f8325b75): `Open` is what a click on its thumbnail does, null for one that has
     // nothing to show. A picture with no file yet opens from its bytes (OpenPendingImage).

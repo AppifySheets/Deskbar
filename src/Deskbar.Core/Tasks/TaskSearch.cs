@@ -74,11 +74,12 @@ public sealed record TaskSearch(string Text)
                 .Any(field => field.Contains(word, StringComparison.OrdinalIgnoreCase))
             || new[] { task.Description }.Concat(task.Comments.Select(c => c.Markdown)).Any(markdown => Says(markdown, word)));
 
-    // Whether a markdown text holds the word outside its image lines. The raw Contains decides a miss without the regex;
-    // only a hit is checked again on the text with the image lines taken out (see the header).
+    // Whether a markdown text holds the word outside its image lines and its voice notes' recording lines (TaskAudio:
+    // "Recording" and a file name are not what anyone typed). The raw Contains decides a miss without the regex; only a
+    // hit is checked again on the text with those lines taken out (see the header).
     static bool Says(string markdown, string word) =>
         markdown.Contains(word, StringComparison.OrdinalIgnoreCase)
-        && TaskImages.Split(markdown).Text.Contains(word, StringComparison.OrdinalIgnoreCase);
+        && TaskImages.Split(TaskAudio.Strip(markdown)).Text.Contains(word, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The board with only the tasks this search admits; a blank search returns the same board.</summary>
     public TaskBoard Narrow(TaskBoard board) =>

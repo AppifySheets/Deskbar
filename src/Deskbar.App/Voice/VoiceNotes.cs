@@ -89,9 +89,52 @@ static class VoiceNotes
     internal static Result<string> Attach(string stateDir, Guid taskId, string markdown, IReadOnlyList<PendingRecording> recordings, DateTimeOffset at) =>
         Save(stateDir, taskId, recordings, at).Map(saved => TaskAudio.Join(markdown, saved));
 
-    /// <summary>Deletes waiting recordings' temp files (a post went through, or the box was emptied).</summary>
+    /// <summary>
+    /// Deletes waiting recordings' temp files (a post went through, or the box was emptied). One playing from its chip is
+    /// stopped first: MediaPlayer holds the file open while it plays, and the delete would fail.
+    /// </summary>
     internal static void Forget(IEnumerable<PendingRecording> recordings) =>
-        recordings.ToList().ForEach(r => Result.Try(() => { if (File.Exists(r.File)) File.Delete(r.File); }));
+        recordings.ToList().ForEach(r =>
+        {
+            Release(r.File);
+            Result.Try(() => { if (File.Exists(r.File)) File.Delete(r.File); });
+        });
+
+    /// <summary>
+    /// Leftovers in <see cref="TempDir"/> older than a day are deleted: a recording waiting under a box when Deskbar was
+    /// closed or crashed is never posted, and nothing else would ever remove it. A day, not "everything", so a second
+    /// copy of Deskbar started meanwhile (a Debug build beside the installed one) keeps what is waiting under its boxes.
+    /// Runs once at start, on the pool.
+    /// </summary>
+    internal static void SweepTemp() =>
+        Result.Try(() =>
+        {
+            if (!Directory.Exists(TempDir)) return;
+            var cutoff = DateTime.UtcNow.AddDays(-1);
+            Directory.EnumerateFiles(TempDir, "*.wav").Where(file => File.GetLastWriteTimeUtc(file) < cutoff).ToList()
+                .ForEach(file => Result.Try(() => File.Delete(file)));
+        });
+
+    /// <summary>
+    /// Stops the player when it is playing <paramref name="path"/> or anything under it (a task's task-audio folder), so the
+    /// file can be deleted: MediaPlayer keeps it open while it plays. Call on the UI thread, before deleting.
+    /// </summary>
+    internal static void Release(string path)
+    {
+        if (playing is { } now && (string.Equals(now, path, StringComparison.OrdinalIgnoreCase)
+                                   || now.StartsWith(path.TrimEnd('\\', '/') + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
+            Stop();
+    }
+
+    /// <summary>
+    /// Stops the player when it plays one of task <paramref name="taskId"/>'s saved recordings, before the task is deleted
+    /// and TaskService removes its task-audio folder (which a playing file would keep from going).
+    /// </summary>
+    internal static void ReleaseTask(Guid taskId)
+    {
+        var folder = $"{Path.DirectorySeparatorChar}{TaskAudio.Folder}{Path.DirectorySeparatorChar}{taskId}{Path.DirectorySeparatorChar}";
+        if (playing?.Contains(folder, StringComparison.OrdinalIgnoreCase) == true) Stop();
+    }
 
     // --- playing a recording ------------------------------------------------------------------------------------------
 

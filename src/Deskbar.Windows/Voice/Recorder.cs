@@ -83,7 +83,7 @@ public sealed class Recorder : IDisposable
     readonly WasapiRecorder recorder;
     readonly MemoryStream pcm = new();
     readonly Subject<float> levels = new();
-    readonly TaskCompletionSource<Result<Captured>> finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    readonly TaskCompletionSource<Result<Captured, MicrophoneProblem>> finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
     volatile bool discarded;
     int disposed;
 
@@ -102,8 +102,13 @@ public sealed class Recorder : IDisposable
     /// </summary>
     public IObservable<float> Levels => levels.AsObservable();
 
-    /// <summary>The recording once it has stopped, or why there is none (an error, or <see cref="Discard"/>).</summary>
-    public Task<Result<Captured>> Finished => finished.Task;
+    /// <summary>
+    /// The recording once it has stopped, or why there is none (an error, or <see cref="Discard"/>). A problem, not a bare
+    /// string, because Windows can refuse the microphone after the start succeeded (the privacy switch turned off while
+    /// recording, or a driver that reports E_ACCESSDENIED only on its first packet): RecordingStopped then carries the
+    /// access-denied error, and the box still owes the user the privacy line with "Open settings".
+    /// </summary>
+    public Task<Result<Captured, MicrophoneProblem>> Finished => finished.Task;
 
     /// <summary>How much has been recorded so far.</summary>
     public TimeSpan Elapsed
@@ -181,19 +186,26 @@ public sealed class Recorder : IDisposable
         byte[] bytes;
         lock (pcm) bytes = pcm.ToArray();
         finished.TrySetResult(
-            discarded ? Result.Failure<Captured>("The recording was thrown away.")
-            : error is not null ? Result.Failure<Captured>(Explain(error).Text)
-            : Result.Success(Captured.From(bytes)));
+            discarded ? Result.Failure<Captured, MicrophoneProblem>(new MicrophoneProblem("The recording was thrown away.", PrivacySwitch: false))
+            : error is not null ? Result.Failure<Captured, MicrophoneProblem>(Explain(error))
+            : Result.Success<Captured, MicrophoneProblem>(Captured.From(bytes)));
         Result.Try(() => levels.OnCompleted());
         _ = Task.Run(Dispose);
     }
 
     // Windows' failures in the words the box shows. The privacy switch and a missing microphone are named; anything else
     // says what Windows said, which is the most useful thing there is to say about it.
+    // The error and every exception it wraps are looked at, since NAudio may hand the COM failure on inside another one
+    // (from StartRecording or, later, through RecordingStopped).
     static MicrophoneProblem Explain(Exception e) =>
-        e is UnauthorizedAccessException || e.HResult == AccessDenied
+        Causes(e).Any(x => x is UnauthorizedAccessException || x.HResult == AccessDenied)
             ? new MicrophoneProblem("Windows is not letting Deskbar use the microphone. Turn on \"Let desktop apps access your microphone\".", PrivacySwitch: true)
-            : e is COMException { HResult: NotFound or DeviceInvalidated } || e.HResult is NotFound or DeviceInvalidated
+            : Causes(e).Any(x => x.HResult is NotFound or DeviceInvalidated)
                 ? new MicrophoneProblem("No microphone was found. Plug one in or pick a default one in Windows' sound settings.", PrivacySwitch: false)
-                : new MicrophoneProblem($"The microphone could not be started: {e.Message}", PrivacySwitch: false);
+                : new MicrophoneProblem($"The microphone stopped: {e.Message}", PrivacySwitch: false);
+
+    static IEnumerable<Exception> Causes(Exception e)
+    {
+        for (var x = e; x is not null; x = x.InnerException) yield return x;
+    }
 }

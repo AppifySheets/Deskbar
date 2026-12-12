@@ -104,6 +104,25 @@ public sealed class TaskTriageTests
         Assert.True(prompt.Length < TaskTriage.PromptBudget + 3000, $"prompt is {prompt.Length} characters");
     }
 
+    // A voice note's recording line (TaskAudio) never reaches `claude -p`: the model cannot hear it, and its words are in
+    // the description already.
+    [Fact]
+    public void The_prompt_leaves_out_recording_lines()
+    {
+        var s = NewService();
+        var fresh = s.AddNote("Bar flickers", ws).Value;
+        var task = s.Board.Tasks.Single(t => t.Id == fresh.Id) with
+        {
+            Description = $"It flickers on wake\n\n[Recording 0:09](task-audio/{fresh.Id}/20261212-050607-089.wav)",
+        };
+        var board = new TaskBoard(s.Board.Tasks.Select(t => t.Id == task.Id ? task : t).ToArray());
+
+        var prompt = TaskTriage.Prompt(task, TaskTriage.Candidates(board, task));
+
+        Assert.Contains("It flickers on wake", prompt);
+        Assert.DoesNotContain("task-audio", prompt);
+    }
+
     // --- reading the answer ---------------------------------------------------------------------------------------
 
     [Fact]
