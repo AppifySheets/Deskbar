@@ -42,18 +42,11 @@ public sealed class WhisperEngine : IDisposable
 {
     readonly string modelPath;
     readonly SemaphoreSlim gate = new(1, 1);
-    readonly Lazy<WhisperFactory> factory;
+    readonly object building = new();
+    WhisperFactory? factory;
 
     /// <param name="modelPath">The ggml model file (SpeechModel's path).</param>
-    public WhisperEngine(string modelPath)
-    {
-        this.modelPath = modelPath;
-        factory = new Lazy<WhisperFactory>(() =>
-        {
-            PointAtNativeLibraries();
-            return WhisperFactory.FromPath(this.modelPath);
-        }, LazyThreadSafetyMode.ExecutionAndPublication);
-    }
+    public WhisperEngine(string modelPath) => this.modelPath = modelPath;
 
     /// <summary>Half the logical processors, at least 1 and at most 16 (measured, see the header).</summary>
     public static int Threads => Math.Clamp(Environment.ProcessorCount / 2, 1, 16);
@@ -65,7 +58,7 @@ public sealed class WhisperEngine : IDisposable
     public Task<Result<Maybe<string>>> Detect(float[] samples, CancellationToken cancel) =>
         Gated(cancel, () =>
         {
-            using var processor = factory.Value.CreateBuilder().WithThreads(Threads).WithLanguage("auto").Build();
+            using var processor = Factory().CreateBuilder().WithThreads(Threads).WithLanguage("auto").Build();
             var detected = processor.DetectLanguageWithProbability(samples.AsSpan(), VoiceRoute.Candidates.ToArray().AsSpan());
             return Task.FromResult(Maybe.From(detected.language));
         });
@@ -74,7 +67,7 @@ public sealed class WhisperEngine : IDisposable
     public Task<Result<string>> Transcribe(float[] samples, string language, CancellationToken cancel) =>
         Gated(cancel, async () =>
         {
-            using var processor = factory.Value.CreateBuilder().WithThreads(Threads).WithLanguage(language).Build();
+            using var processor = Factory().CreateBuilder().WithThreads(Threads).WithLanguage(language).Build();
             var segments = new List<string>();
             await foreach (var segment in processor.ProcessAsync(samples, cancel).ConfigureAwait(false))
                 segments.Add(segment.Text);
@@ -83,8 +76,22 @@ public sealed class WhisperEngine : IDisposable
 
     public void Dispose()
     {
-        if (factory.IsValueCreated) Result.Try(() => factory.Value.Dispose());
+        lock (building) if (factory is { } made) Result.Try(made.Dispose);
         gate.Dispose();
+    }
+
+    // The factory, made on the first note and kept (ONE FACTORY FOR THE APP'S LIFE). Not a Lazy: a Lazy in
+    // ExecutionAndPublication mode caches the exception of a failed first load, so one bad start (the model file still
+    // being moved into place, a native library the antivirus held a moment) would break voice notes until a restart. Here a
+    // failure leaves the field empty and the next note tries again.
+    WhisperFactory Factory()
+    {
+        lock (building)
+        {
+            if (factory is not null) return factory;
+            PointAtNativeLibraries();
+            return factory = WhisperFactory.FromPath(modelPath);
+        }
     }
 
     // One note at a time, on the pool, with any exception (the model missing or corrupt, the native library not found)
@@ -117,8 +124,8 @@ public sealed class WhisperEngine : IDisposable
         }
     }
 
-    // See THE NATIVE DLLS IN THE SINGLE-FILE EXE in the header. Runs once, inside the factory's Lazy, before any
-    // WhisperFactory exists (RuntimeOptions is read only then).
+    // See THE NATIVE DLLS IN THE SINGLE-FILE EXE in the header. Runs before each attempt to make the factory (so at most
+    // once after a success), before any WhisperFactory exists (RuntimeOptions is read only then).
     static void PointAtNativeLibraries()
     {
         RuntimeOptions.RuntimeLibraryOrder = [RuntimeLibrary.Cpu, RuntimeLibrary.CpuNoAvx];

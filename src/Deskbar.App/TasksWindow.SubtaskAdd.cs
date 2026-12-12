@@ -74,6 +74,10 @@ public partial class TasksWindow
         subtaskUnder = lineId;
         subtaskTyped = "";
         subtaskImages.Clear();
+        // The one subtask box's voice note starts fresh with the box, like its pictures: a recording, late words or a
+        // waiting recording from another line's box must not land in this line's subtask. (ClearSubtaskBox does not
+        // reset it: AddSubtaskFromBox clears the box before the add and puts everything back on a refusal.)
+        subtaskVoice?.Reset();
         focusSubtaskBox = true;
         subtaskCaret = 0;
         if (latest is not null) Draw(latest);

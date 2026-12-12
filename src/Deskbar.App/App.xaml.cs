@@ -2090,6 +2090,8 @@ public partial class App : Application
         // Voice notes (docs/superpowers/specs/2026-12-12-voice-notes-design.md) read Manage's two settings at the moment a
         // note is turned into words, so a change in Manage applies to the next note without anything being rebuilt.
         Voice.VoiceNotes.Settings = () => (manager.State.VoiceLanguage, manager.State.VoiceKeepRecordings);
+        // Recordings left waiting under a box by an earlier run that closed or crashed are swept once, off the UI thread.
+        _ = Task.Run(Voice.VoiceNotes.SweepTemp);
 
         // Time tracking (#53). Its own file beside state.json, because this is the one thing the
         // app stores that grows without bound -- one row per workspace per day, forever -- and

@@ -572,6 +572,8 @@ public partial class TasksWindow : Window
         drawn = signature;
         Rebuilds++;
         drawing = true;
+        // Voice notes of comment boxes that hold nothing any more (TasksWindow.Voice.cs).
+        PruneCommentVoices();
         // The link picker (TasksWindow.Links.cs) is rebuilt with the rows; whether its box had the keyboard is noted first.
         ForgetLinkBox();
         // ...and the subtask box in a thread (TasksWindow.SubtaskAdd.cs), the same way.
@@ -3661,6 +3663,14 @@ public partial class TasksWindow : Window
         var text = CommentDraft(id);
         // A kept voice note alone (TasksWindow.Voice.cs) is something to post too, as a picture or a file alone is.
         if (string.IsNullOrWhiteSpace(text) && PendingImages(id).Count == 0 && PendingFiles(id).Count == 0 && PendingRecordings(id).Count == 0 || Actions is null) return false;
+        // A recording alone is refused: a session (the manager's too) reads the words, never the recording (TaskAudio),
+        // so such a post would wake it with an empty message. The words are usually in the box already; when Whisper
+        // could not make any, the user types them. A picture or a file goes with it is fine: the session gets those.
+        if (string.IsNullOrWhiteSpace(text) && PendingImages(id).Count == 0 && PendingFiles(id).Count == 0)
+        {
+            CommentVoice(id)?.Tell("The recording has no words yet. Type or say what it is about, then send.");
+            return false;
+        }
         // A dialog waits on the user (TasksWindow.DialogCard): the typed words go to it as the answer instead of into the
         // thread, where the session, blocked on the dialog, would read them only after it is answered (task c047d0a0, a
         // case measured by task c49adbe0: a reply sat ten hours in the chat). Only words, no pictures; when the dialog

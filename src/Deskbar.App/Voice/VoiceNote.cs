@@ -46,7 +46,21 @@ sealed record VoiceLook(Brush Ink, Brush DimInk, Brush Edge, double FontSize, do
 // KEYS FIRST. Each box's own key handler calls Key before doing anything else, so while listening its Enter stops the
 // recording instead of adding the task or posting the comment, and its Esc throws the recording away instead of
 // emptying the box. Ctrl+M is unbound everywhere else in Deskbar; handled here, it never reaches the box, and a guard on
-// the box's text input drops the carriage return a Ctrl+M can type in a box that accepts returns.
+// the box's text input drops the carriage return a Ctrl+M can type in a box that accepts returns (only while M is down,
+// so Ctrl+Enter's own return still reaches a box that wants it). While the words are being made, Enter is swallowed (an
+// add or post then would go without the words, which the box's reset would drop) and Esc throws the note away.
+//
+// A RECORDING WAITS ONLY WITH ITS WORDS. A kept recording joins Pending when its words land (or when no words could be
+// made, so it is not lost, and the line says so), never before: while it was being written down, a post could otherwise
+// carry the recording alone. A note in which no words were heard keeps nothing.
+//
+// A BOX THAT GOES AWAY STOPS THE MICROPHONE. A box unloaded or hidden (its thread folded, the Inbox page left, the panel hidden, the
+// bar's add row torn down) and not followed by a Bind within a dispatcher tick (a redraw binds its new box before the
+// old one unloads, and a box moved in the tree is loaded again by then) stops the recording rather than leaving the
+// microphone on unseen for up to five minutes. It STOPS rather than discards: the words are made and go into the box if
+// it is still in the tree (a hidden panel's box), or wait (unplaced) for the next box bound to this note or for this box
+// to be loaded again. The comment boxes' notes live per task across redraws, so the words reach that
+// task's box when its thread opens again; the add boxes' notes are reset by their own Esc or add, as before.
 //
 // THE STATE OUTLIVES THE BOX. The tasks panel rebuilds its comment boxes on every redraw (a session changing its status
 // line is enough), so the panel keeps one VoiceNote per task, like its drafts, and Bind hands it each new box: a
@@ -77,6 +91,7 @@ sealed class VoiceNote
     readonly Subject<float> levels = new();
     readonly List<PendingRecording> pending = [];
     readonly Stopwatch clock = new();
+    readonly System.Runtime.CompilerServices.ConditionalWeakTable<TextBox, VoiceNote> hooked = new();
 
     Phase phase = Phase.Idle;
     double downloaded;
@@ -100,6 +115,12 @@ sealed class VoiceNote
     public bool Listening => phase is Phase.Listening;
 
     /// <summary>
+    /// Whether dropping this note loses nothing: at rest, nothing waiting, no words parked, and no box on screen whose
+    /// pieces follow it. The panel prunes its per-task notes by this.
+    /// </summary>
+    public bool Spent => phase is Phase.Idle && pending.Count == 0 && unplaced is null && box is not { IsLoaded: true };
+
+    /// <summary>
     /// The box the words go into from now on. <paramref name="mark"/> paints the box's edge red while listening (true) and
     /// back (false); each box knows its own edge. Pieces built for the previous box stop following this note.
     /// </summary>
@@ -108,12 +129,32 @@ sealed class VoiceNote
         rebound.OnNext(Unit.Default);
         box = target;
         markListening = mark;
-        // A Ctrl+M can reach a box that accepts returns as a typed carriage return (ASCII 13 is Ctrl+M); it is never
-        // text the user meant (see KEYS FIRST).
-        target.PreviewTextInput += (_, e) =>
+        // Hooked once per box: the bar binds the same box again each time it rebuilds its add row.
+        if (!hooked.TryGetValue(target, out _))
         {
-            if (e.Text == "\r" && Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) e.Handled = true;
-        };
+            hooked.Add(target, this);
+            // A Ctrl+M can reach a box that accepts returns as a typed carriage return (ASCII 13 is Ctrl+M); it is never
+            // text the user meant (see KEYS FIRST). Only with M down, so Ctrl+Enter's return still reaches the box.
+            target.PreviewTextInput += (_, e) =>
+            {
+                if (e.Text == "\r" && Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && Keyboard.IsKeyDown(System.Windows.Input.Key.M))
+                    e.Handled = true;
+            };
+            // See A BOX THAT GOES AWAY STOPS THE MICROPHONE: looked at once the dispatcher has done the rebuild's work.
+            // Hidden counts as gone too (the panel hidden keeps its boxes loaded but out of sight).
+            target.Unloaded += (_, _) => dispatcher.BeginInvoke(DispatcherPriority.Background, () => Unbound(target));
+            target.IsVisibleChanged += (_, e) =>
+            {
+                if (e.NewValue is false) dispatcher.BeginInvoke(DispatcherPriority.Background, () => Unbound(target));
+            };
+            // Words made while the bound box was out of the tree waited (Put); the same box back in the tree takes them.
+            target.Loaded += (_, _) =>
+            {
+                if (!ReferenceEquals(box, target) || unplaced is not { } words) return;
+                unplaced = null;
+                Put(words);
+            };
+        }
         markListening?.Invoke(phase is Phase.Listening);
         if (unplaced is { } words)
         {
@@ -143,7 +184,10 @@ sealed class VoiceNote
             case Phase.Listening or Phase.Starting when escape:
                 Discard();
                 return true;
-            case Phase.Starting when enter:
+            case Phase.Starting or Phase.Writing when enter:
+                return true;
+            case Phase.Writing when escape:
+                Discard();
                 return true;
             case Phase.Asking when enter:
                 Download();
@@ -189,6 +233,17 @@ sealed class VoiceNote
         Changed();
     }
 
+    /// <summary>A line under the box from the box's owner, in red: why a post was refused, for instance.</summary>
+    public void Tell(string problem) => Say((problem, true, false));
+
+    // The box bound last went away and no other was bound (see A BOX THAT GOES AWAY STOPS THE MICROPHONE).
+    void Unbound(TextBox gone)
+    {
+        if (!ReferenceEquals(box, gone) || gone is { IsLoaded: true, IsVisible: true }) return;
+        if (phase is Phase.Listening) Stop();
+        else if (phase is Phase.Starting) Discard();
+    }
+
     // --- the flow -----------------------------------------------------------------------------------------------------
 
     void Start()
@@ -200,19 +255,30 @@ sealed class VoiceNote
         else _ = Listen();
     }
 
+    // An async void (a press's handler): everything is caught here, so no failure can reach the dispatcher and end the
+    // app; it is told in the line instead.
     async void Download()
     {
         var at = generation;
-        downloaded = 0;
-        Show(Phase.Downloading);
-        var done = await SpeechModel.Download(VoiceNotes.ModelsDir, fraction => dispatcher.BeginInvoke(() =>
+        try
         {
-            if (at != generation || phase is not Phase.Downloading) return;
-            downloaded = fraction;
-            Changed();
-        }));
-        if (at != generation) return;
-        said = done.IsSuccess ? ("The speech model is ready. Press the microphone again to speak.", false, false) : (done.Error, true, false);
+            downloaded = 0;
+            Show(Phase.Downloading);
+            var done = await SpeechModel.Download(VoiceNotes.ModelsDir, fraction => dispatcher.BeginInvoke(() =>
+            {
+                if (at != generation || phase is not Phase.Downloading) return;
+                downloaded = fraction;
+                Changed();
+            }));
+            if (at != generation) return;
+            said = done.IsSuccess ? ("The speech model is ready. Press the microphone again to speak.", false, false) : (done.Error, true, false);
+        }
+        catch (Exception e)
+        {
+            ClickTrace.Write($"voice: the model download failed: {e}");
+            if (at != generation) return;
+            said = ($"The speech model could not be downloaded: {e.Message}", true, false);
+        }
         Show(Phase.Idle);
     }
 
@@ -232,20 +298,31 @@ sealed class VoiceNote
             Show(Phase.Idle);
             return;
         }
-        recorder = started.Value;
-        clock.Restart();
-        levelFeed = recorder.Levels
+        // Locals, and the fields cleared only while they still name THIS recording: a continuation that resumes after a
+        // Discard and a new start must not dispose the newer recording's feed or forget its recorder (the microphone
+        // would then stay open, unstoppable, until the five-minute cap).
+        var mine = started.Value;
+        var feed = mine.Levels
             .Sample(TimeSpan.FromMilliseconds(60))
             .ObserveOn(new SynchronizationContextScheduler(new DispatcherSynchronizationContext(dispatcher)))
             .Subscribe(levels.OnNext);
+        recorder = mine;
+        levelFeed = feed;
+        clock.Restart();
         Show(Phase.Listening);
-        var captured = await recorder.Finished;
-        levelFeed.Dispose();
-        recorder = null;
+        var captured = await mine.Finished;
+        feed.Dispose();
+        if (ReferenceEquals(recorder, mine))
+        {
+            recorder = null;
+            levelFeed = null;
+        }
         if (at != generation) return;
         if (captured.IsFailure)
         {
-            said = (captured.Error, true, false);
+            // The privacy switch can refuse the microphone after the start too (Recorder.Finished), so its line and
+            // "Open settings" come from the problem either way.
+            said = (captured.Error.Text, true, captured.Error.PrivacySwitch);
             Show(Phase.Idle);
             return;
         }
@@ -258,14 +335,17 @@ sealed class VoiceNote
         Show(Phase.Writing);
     }
 
+    // Esc while starting, listening or writing: the recording and any words being made are thrown away.
     void Discard()
     {
         generation++;
         recorder?.Discard();
+        writing?.Cancel();
         Show(Phase.Idle);
     }
 
-    // The recording is kept (Keep recordings on) and turned into words, both off the UI thread.
+    // The recording is kept (Keep recordings on) and turned into words, both off the UI thread. It joins Pending only
+    // with its words, or with the news that none could be made (A RECORDING WAITS ONLY WITH ITS WORDS).
     async Task Write(Captured captured, int at)
     {
         Show(Phase.Writing);
@@ -276,32 +356,39 @@ sealed class VoiceNote
             return;
         }
         var (language, keep) = VoiceNotes.Settings();
-        if (keep)
+        var kept = keep ? await Task.Run(() => VoiceNotes.Keep(captured)) : Result.Failure<PendingRecording>("not kept");
+        if (keep && kept.IsFailure) ClickTrace.Write($"voice: {kept.Error}");
+        if (at != generation)
         {
-            var kept = await Task.Run(() => VoiceNotes.Keep(captured));
-            if (at != generation)
-            {
-                if (kept.IsSuccess) VoiceNotes.Forget([kept.Value]);
-                return;
-            }
-            if (kept.IsSuccess) pending.Add(kept.Value);
-            else ClickTrace.Write($"voice: {kept.Error}");
-            Changed();
+            if (kept.IsSuccess) VoiceNotes.Forget([kept.Value]);
+            return;
         }
         writing = new CancellationTokenSource();
         var words = await VoiceNotes.Words(captured.Samples, language, writing.Token);
-        if (at != generation) return;
-        said = words.IsFailure ? (words.Error, true, false)
-            : words.Value.Length == 0 ? ("No words were heard.", true, false)
+        if (at != generation)
+        {
+            if (kept.IsSuccess) VoiceNotes.Forget([kept.Value]);
+            return;
+        }
+        var heard = words.IsSuccess && words.Value.Length > 0;
+        // Words: the recording waits with them. No words could be made: it waits anyway, so the note is not lost, and the
+        // line says so. Nothing was heard: there is nothing worth keeping.
+        if (kept.IsSuccess && (heard || words.IsFailure)) pending.Add(kept.Value);
+        else if (kept.IsSuccess) VoiceNotes.Forget([kept.Value]);
+        said = words.IsFailure
+                ? (kept.IsSuccess ? $"{words.Error} The recording waits under the box." : words.Error, true, false)
+            : !heard ? ("No words were heard.", true, false)
             : null;
-        if (words.IsSuccess && words.Value.Length > 0) Put(words.Value);
+        if (heard) Put(words.Value);
         Show(Phase.Idle);
     }
 
     // The words at the caret of the box bound now, or kept for the next one (THE STATE OUTLIVES THE BOX).
     void Put(string words)
     {
-        if (box is null)
+        // A box out of the tree (A BOX THAT GOES AWAY STOPS THE MICROPHONE) would take the words with it: they wait for
+        // the next Bind, or for this box to be loaded again.
+        if (box is not { IsLoaded: true })
         {
             unplaced = words;
             return;

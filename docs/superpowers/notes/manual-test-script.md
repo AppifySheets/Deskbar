@@ -2923,3 +2923,7 @@ VN11. The manager's comment box: record, stop, Enter. The manager's page message
 VN12. Start recording in a task's comment box, then let the panel redraw (another task changes). The recording carries on in the new box and its words land there.
 VN13. The subtask box: record a note, add the subtask. The subtask's description has the chip; Esc on the subtask box while a recording waits drops it.
 VN14. Delete a task that has recordings: its `task-audio\<task id>` folder goes with it.
+VN15. Press Enter while "Writing it down…" shows: nothing is added or posted; the words land and a second Enter posts them with the recording. Esc while writing throws the note away and no chip waits.
+VN16. Start recording in a task's comment box, then fold the thread (or leave the Inbox page, or hide the panel). The microphone stops within a moment (the Windows microphone icon in the tray goes away); open the thread again and the words are in its box with the chip under it.
+VN17. Empty the comment box, leaving only a waiting recording, and press Enter: nothing is sent and the line says the recording has no words yet. The same in the manager's box.
+VN18. Pull the network cable during the model download and wait a minute: the line says the download stalled, the `.part` file is gone, and the next press asks again.
