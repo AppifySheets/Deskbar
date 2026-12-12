@@ -90,10 +90,11 @@ public partial class TasksWindow
         });
     }
 
-    // Ctrl+V and drops on a comment box (see the header). Hooked up by CommentBox.
+    // Ctrl+V and drops on a comment box (see the header), files other than pictures included (TasksWindow.Files.cs,
+    // Deskbar-reports #11). Hooked up by CommentBox.
     void TakePictures(TextBox box, Guid id)
     {
-        PicturePaste.Take(box, data => PasteImages(id, data));
+        PicturePaste.Take(box, data => AttachFrom(id, data), TaskFileChip.HoldsAttachments);
     }
 
     // Posting: the pending pictures are written first, then the comment goes with their lines after the text. A refusal

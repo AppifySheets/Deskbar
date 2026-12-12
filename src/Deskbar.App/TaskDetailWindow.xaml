@@ -104,14 +104,21 @@
                                 <StackPanel x:Name="ThreadHost"/>
                                 <Border Style="{StaticResource FieldEdge}" Padding="8,6" Margin="0,4,0,0">
                                     <Grid>
-                                        <TextBox x:Name="CommentBox" FontSize="12.5" Foreground="#FFE6E6E6" Background="Transparent"
+                                        <!-- The paperclip at the left (Deskbar-reports #11, TaskDetailWindow AttachButton). -->
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <ContentControl x:Name="AttachHost" Grid.Column="0" VerticalAlignment="Top" Margin="0,0,6,0" Focusable="False"/>
+                                        <TextBox x:Name="CommentBox" Grid.Column="1" FontSize="12.5" Foreground="#FFE6E6E6" Background="Transparent"
                                                  BorderThickness="0" CaretBrush="White" Padding="0" MinHeight="40" MaxHeight="260"
                                                  TextWrapping="Wrap" AcceptsReturn="True" Template="{StaticResource BareTextBox}"
                                                  AutomationProperties.Name="Comment"/>
-                                        <TextBlock x:Name="CommentPlaceholder" FontSize="12.5" Foreground="#FF8B8F99" IsHitTestVisible="False"
-                                                   Text="Write a comment. Ctrl+Enter posts; paste a picture to attach it"/>
+                                        <TextBlock x:Name="CommentPlaceholder" Grid.Column="1" FontSize="12.5" Foreground="#FF8B8F99" IsHitTestVisible="False"
+                                                   Text="Write a comment. Ctrl+Enter posts; paste or drop pictures and files to attach them"/>
                                     </Grid>
                                 </Border>
+                                <WrapPanel x:Name="CommentFiles" Margin="0,4,0,0" Visibility="Collapsed"/>
                                 <WrapPanel x:Name="CommentPictures" Margin="0,4,0,0" Visibility="Collapsed"/>
                                 <StackPanel x:Name="CommentEnd" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,6,0,0"/>
                             </StackPanel>
