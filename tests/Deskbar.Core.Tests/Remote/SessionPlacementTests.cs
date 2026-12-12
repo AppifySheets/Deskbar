@@ -287,6 +287,18 @@ public sealed class SessionPlacementTests
         Assert.IsType<Placed.Wait>(Place(servers, here: new ThisPcLoad(70.0, 85.0, 10), overflow: ordinary));
     }
 
+    // Second review, finding 4: a start this PC would only queue (no free slot under the pace, starts waiting, the reserve,
+    // a dead login) waits for a server instead, with the reason in its line.
+    [Fact]
+    public void A_start_this_pc_would_hold_waits_for_a_server()
+    {
+        var ordinary = new OverflowSettings(true, 80, 90, 10);
+        var servers = new[] { Server("FULL", working: 10, cap: 10) };
+
+        var placed = Assert.IsType<Placed.Wait>(Place(servers, here: new ThisPcLoad(10.0, 40.0, 1) { WouldWait = "no free slot, 2 of 2 running" }, overflow: ordinary));
+        Assert.Contains("this PC would hold it (no free slot, 2 of 2 running)", placed.Line);
+    }
+
     [Fact]
     public void A_line_without_its_numbers_keeps_the_machine_names()
     {

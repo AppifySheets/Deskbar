@@ -2926,7 +2926,12 @@ public partial class App : Application
             // Kept across a restart beside waiting-starts.json (review finding 2): the starts that waited for a server are
             // asked for again through Start, his clicks as clicks, and the sends not answered yet hold their tasks again.
             savedFile: Path.Combine(AppPaths.NewStateDir, Core.Remote.HostedStartsSaved.FileName),
-            restart: (task, folder, clicked) => _ = claudeSessions?.Start(task, folder, capped: !clicked));
+            restart: (task, folder, clicked) => claudeSessions?.RestartSaved(task, folder, clicked),
+            hereAgain: (task, folder, clicked) => claudeSessions?.StartSavedHere(task, folder, clicked)
+                ?? System.Threading.Tasks.Task.FromResult(CSharpFunctionalExtensions.Result.Failure<string>("Claude sessions are not running")),
+            // The restored waiting starts wait for this PC's first list read to settle and for the servers' reports, so
+            // they are not all placed here at once on every restart (second review, finding 1).
+            settled: () => claudeSessions?.SettledForStarts() ?? false);
         // And runs what those sessions report (their hooks and task commands, carried here by the server) against their
         // tasks, through the same gate and handlers as the pipe (remote sessions step 4).
         hostedCalls = new Remote.HostedCallRunner(tasks!, remoteLink!, hostedStarts, RunControl, Path.Combine(AppPaths.NewStateDir, "remote"),

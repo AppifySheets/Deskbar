@@ -77,6 +77,17 @@ public sealed class HostedStarts : IDisposable
     // memory only. `restart` asks for a saved start again (ClaudeSessions.Start), and `lastSaved` is what was last written.
     readonly string? savedFile;
     readonly Action<TaskItem, string, bool> restart;
+    // This PC's road for a restored pinned start that placement later puts here (ClaudeSessions.StartSavedHere): the Here
+    // delegate of an entry cannot be saved, so it is made again from the task, its folder and whether it was a click.
+    readonly Func<TaskItem, string, bool, Task<Result<string>>> hereAgain;
+    // Whether ClaudeSessions' first good list read has settled (ClaudeSessions.SettledForStarts): before it, this PC's load
+    // and running count are not known, and every restored start would place here at once (second review, finding 1).
+    readonly Func<bool> settled;
+    // When this run began, for the fallbacks that stop a silent server holding starts for good (ServerLoadViews.Stale).
+    readonly DateTimeOffset began;
+    // The starts that waited for a server when the app closed and were not asked for again yet (see Restore). Waits answers
+    // for them, so pickup and a capped start leave their tasks alone meanwhile; they are saved again as waiting.
+    ImmutableDictionary<Guid, SavedHostedStart> restoring = ImmutableDictionary<Guid, SavedHostedStart>.Empty;
     string? lastSaved;
     // His click on a task whose start is still in its git checks (review finding 3): the start that comes out of them is his.
     ImmutableDictionary<Guid, Func<Task<Result<string>>>> clickedWhileChecking = ImmutableDictionary<Guid, Func<Task<Result<string>>>>.Empty;
@@ -123,10 +134,14 @@ public sealed class HostedStarts : IDisposable
     }
 
     public HostedStarts(WorkspaceManager manager, TaskService tasks, IRemoteLink link, IGit git, Func<ThisPcLoad> thisPc,
-        IScheduler ui, Action<string> trace, string? savedFile = null, Action<TaskItem, string, bool>? restart = null)
+        IScheduler ui, Action<string> trace, string? savedFile = null, Action<TaskItem, string, bool>? restart = null,
+        Func<TaskItem, string, bool, Task<Result<string>>>? hereAgain = null, Func<bool>? settled = null)
     {
         this.savedFile = savedFile;
         this.restart = restart ?? ((_, _, _) => { });
+        this.hereAgain = hereAgain ?? ((_, _, _) => Task.FromResult(Result.Failure<string>("this PC's road is not wired")));
+        this.settled = settled ?? (() => true);
+        began = ui.Now;
         this.manager = manager;
         this.tasks = tasks;
         this.link = link;
@@ -141,33 +156,78 @@ public sealed class HostedStarts : IDisposable
         Restore();
     }
 
-    // What the last run kept (review finding 2): the unanswered sends hold their tasks again at once, so pickup and a new
-    // start leave them alone; the waiting starts are asked for again on the UI thread a moment later, once the app's wiring
-    // is done, through ClaudeSessions.Start, which places them afresh.
+    // WHAT THE LAST RUN KEPT (HostedStartsSaved). The sends' notes hold their tasks again at once. The pinned starts come
+    // back pinned to their server (second review, finding 2): sent again once that server's rows of this run have come,
+    // joined or placed again by its rows as before the restart, and with this PC's road made again for when placement
+    // later puts one here. The waiting starts are held (`restoring`), and asked for again by SendDue only once this PC's
+    // first list read has settled and every paired server has reported (finding 1): asked at once, with no load and no
+    // running count known yet and no server heard, every one of them placed here and launched up to the cap.
     void Restore()
     {
         if (savedFile is null) return;
         var saved = HostedStartsSaved.Read(savedFile);
         sent = saved.Sent.Aggregate(sent, (notes, note) => notes.SetItem(note.TaskId, (note.Server, note.At)));
-        if (saved.Waiting.Count == 0) return;
-        ui.Schedule(() => saved.Waiting.ToList().ForEach(start =>
+        entries = saved.Pinned.Aggregate(entries, (kept, pinned) => kept.SetItem(pinned.TaskId,
+            new Entry(new StartHosted(pinned.TaskId, pinned.Title, new HostedFolder(pinned.Relative, pinned.Origin, pinned.Branch),
+                    pinned.Arguments.ToValueList(), pinned.Briefing, pinned.TaskRecord),
+                pinned.Folder, ui.Now, pinned.Starting ? Phase.Starting : Phase.Waiting, "", pinned.Server)
+            {
+                Clicked = pinned.Clicked,
+                SentAt = pinned.SentAt,
+                Delivered = pinned.Delivered,
+                SawRows = pinned.SawRows,
+                RefusedBefore = pinned.RefusedBefore,
+                Here = HereAgain(pinned.TaskId, pinned.Folder, pinned.Clicked),
+            }));
+        restoring = saved.Waiting.Where(start => !entries.ContainsKey(start.TaskId))
+            .Aggregate(restoring, (held, start) => held.SetItem(start.TaskId, start));
+        if (saved.Pinned.Count + saved.Waiting.Count > 0)
+            trace($"hosted starts: kept from before the restart: {saved.Pinned.Count} sent to a server, {restoring.Count} waiting");
+    }
+
+    // This PC's road for a restored start, the task read from the board when it is taken.
+    Func<Task<Result<string>>> HereAgain(Guid taskId, string folder, bool clicked) => () =>
+        tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId) is { IsOpen: true } task
+            ? hereAgain(task, folder, clicked)
+            : Task.FromResult(Result.Failure<string>("the task is closed or gone"));
+
+    // Whether the restored waiting starts may be asked for again: this PC's first list read has settled, and every paired
+    // server has reported once, or a report's lifetime has passed since this run began (a server down stays down).
+    bool RestoredMayGo() =>
+        settled() && (link.Servers.All(s => s.LoadAt is not null) || ui.Now - began >= ServerLoadViews.Stale);
+
+    void AskRestored()
+    {
+        if (restoring.IsEmpty || !RestoredMayGo()) return;
+        var held = restoring.Values.ToList();
+        restoring = restoring.Clear();
+        held.ForEach(start =>
         {
             if (tasks.Board.Tasks.FirstOrDefault(t => t.Id == start.TaskId) is not { IsOpen: true } task
                 || task.Sessions.Any(s => s.IsLive) || entries.ContainsKey(task.Id)) return;
             trace($"hosted starts: {task.Id} waited for a server before the restart; asked for again");
             restart(task, start.Folder, start.Clicked);
-        }));
+        });
     }
 
-    // The waiting starts and the unanswered sends, written when they changed (HostedStartsSaved).
+    // The waiting starts, the pinned ones and the unanswered sends, written when they changed (HostedStartsSaved).
     void Save()
     {
         if (savedFile is null) return;
         var saved = new HostedStartsSaved(
-            entries.Values.Where(e => e.Server is null).OrderBy(e => e.Start.TaskId)
-                .Select(e => new SavedHostedStart(e.Start.TaskId, e.Folder, e.Clicked)).ToList(),
-            sent.Where(note => InFlight(note.Key)).OrderBy(note => note.Key)
-                .Select(note => new SavedHostedSend(note.Key, note.Value.Server, note.Value.At)).ToList());
+            entries.Values.Where(e => e.Server is null)
+                .Select(e => new SavedHostedStart(e.Start.TaskId, e.Folder, e.Clicked))
+                .Concat(restoring.Values)
+                .OrderBy(e => e.TaskId).ToList(),
+            sent.Where(note => InFlight(note.Key) && !entries.ContainsKey(note.Key)).OrderBy(note => note.Key)
+                .Select(note => new SavedHostedSend(note.Key, note.Value.Server, note.Value.At)).ToList())
+        {
+            Pinned = entries.Values.Where(e => e.Server is not null && e.SentAt is not null).OrderBy(e => e.Start.TaskId)
+                .Select(e => new SavedHostedPinned(e.Start.TaskId, e.Folder, e.Clicked, e.Server!.Value, e.SentAt!.Value, e.Delivered,
+                    e.Phase == Phase.Starting, e.SawRows, e.RefusedBefore, e.Start.Title, e.Start.Folder.Relative, e.Start.Folder.Origin,
+                    e.Start.Folder.Branch, e.Start.Arguments.ToList(), e.Start.Briefing, e.Start.TaskRecord))
+                .ToList(),
+        };
         var json = saved.ToJson();
         if (json == lastSaved) return;
         saved.Write(savedFile).Tap(() => lastSaved = json).TapError(e => trace($"hosted starts: {e}"));
@@ -200,7 +260,15 @@ public sealed class HostedStarts : IDisposable
                 trace($"hosted starts: {task.Id} starts here ({wanted.Kind}; {SessionHosting.Describe(manager.State.SessionHosts, folder)}"
                       + $"{task.StartOn.Map(on => $"; the task is pinned to {on}").GetValueOrDefault("")})");
             Drop(task.Id, "it now starts on this PC");
+            restoring = restoring.Remove(task.Id);
             return Maybe<Task<Result<string>>>.None;
+        }
+        // A start restored from before the restart and not asked for again yet: a start nobody clicked for gets it (it
+        // waits); his click takes its place and is placed now.
+        if (restoring.ContainsKey(task.Id))
+        {
+            if (!clicked) return Task.FromResult(Result.Success(Sent));
+            restoring = restoring.Remove(task.Id);
         }
         if (checking.TryGetValue(task.Id, out var already))
         {
@@ -327,6 +395,7 @@ public sealed class HostedStarts : IDisposable
     void SendDue()
     {
         EndUnpaired();
+        AskRestored();
         var servers = link.Servers;
         foreach (var entry in entries.Values.ToList())
         {
@@ -342,7 +411,9 @@ public sealed class HostedStarts : IDisposable
                 SendAgain(entry, sentTo, servers);
             // A start not sent yet that he held meanwhile goes (task baf83d68's hold says "not now" to every start Deskbar
             // makes): placing it later would start it here or there past his hold. Sent ones are the server's already.
-            else if (ReserveStop.HeldByHand(task.StatusLine))
+            // Not his own click (second review, finding 3): his start on a held task is his act, as on this PC, and
+            // ClaudeSessions.Start ended the hold when it went to a server.
+            else if (!entry.Clicked && ReserveStop.HeldByHand(task.StatusLine))
                 Drop(entry.Start.TaskId, "you held the task");
             else
                 PlaceWaiting(Current(entry.Start.TaskId), task);
@@ -386,6 +457,12 @@ public sealed class HostedStarts : IDisposable
         var skipped = entry.Skipped.RemoveRange(entry.Skipped.Where(kv => kv.Value <= ui.Now).Select(kv => kv.Key));
         switch (Place(task, entry.Folder, entry.Clicked, skipped, servers))
         {
+            // Not before the server's first rows of this run (second review, finding 5): only they tell which refused
+            // record it already lists for the task, so RefusedBefore is exact. Rows follow every poll on a server, so this
+            // waits seconds; a server that sends none is trusted after a report's lifetime, with the ClockSlack rule.
+            case Placed.Server(var unheard, var unheardMachine) when !RowsKnown(unheard):
+                Line(taskId, $"Waits for {unheardMachine} to start it.");
+                break;
             case Placed.Server(var id, var machine):
                 var latestRows = latest.TryGetValue(id, out var rows) ? rows : null;
                 entries = entries.SetItem(taskId, entry with
@@ -400,10 +477,8 @@ public sealed class HostedStarts : IDisposable
                     RefusedBefore = latestRows?.Rows.Where(r => r.TaskId == taskId && r.State == HostedState.Refused)
                         .Select(r => (DateTimeOffset?)r.Since).FirstOrDefault(),
                 });
-                // Noted before the send goes, on the UI thread: from here the server may start it at any moment (see `sent`).
-                // Once per server: resends to the same server every 30 s would keep the note fresh for good, and a repo
-                // turned back to this PC could then never start here again (review of the #78 fix).
-                if (!(sent.TryGetValue(taskId, out var note) && note.Server == id)) sent = sent.SetItem(taskId, (id, ui.Now));
+                // The note that holds the task for this server is written once the send went through (SendWent, second
+                // review finding 2); until then the entry itself holds it.
                 trace($"hosted starts: {taskId} goes to {machine}");
                 Line(taskId, $"Waits for {machine} to start it.");
                 _ = Send(id, entry.Start);
@@ -456,7 +531,7 @@ public sealed class HostedStarts : IDisposable
                     ? $"Waits for {machine}: it runs a Deskbar that cannot start sessions yet."
                     : $"Waits for {machine}: not connected. The start was sent there, so it stays with it."
                 : $"Waits for {machine} to start it.");
-        if (!up || entry.NextSend > ui.Now) return;
+        if (!up || entry.NextSend > ui.Now || !RowsKnown(server.Id)) return;
         entries = entries.SetItem(entry.Start.TaskId, Current(entry.Start.TaskId) with { NextSend = ui.Now + Resend });
         _ = Send(server.Id, entry.Start);
     }
@@ -477,6 +552,12 @@ public sealed class HostedStarts : IDisposable
         if (went.IsSuccess)
         {
             if (!entry.Delivered) entries = entries.SetItem(taskId, entry with { Delivered = true });
+            // From here the server may start it at any moment (see `sent`). Once per server: resends to the same server
+            // every 30 s would keep the note fresh for good, and a repo turned back to this PC could then never start here
+            // again (review of the #78 fix). Only after the send went (second review, finding 2): a send that never left
+            // held the task for five minutes, his click on it answered "sent".
+            if (!(sent.TryGetValue(taskId, out var note) && note.Server == server)) sent = sent.SetItem(taskId, (server, ui.Now));
+            Save();
             return;
         }
         trace($"hosted starts: {taskId} not sent: {went.Error}");
@@ -490,7 +571,7 @@ public sealed class HostedStarts : IDisposable
             Phase = Phase.Waiting,
             Skipped = entry.Skipped.SetItem(server, ui.Now + Resend),
         });
-        if (sent.TryGetValue(taskId, out var note) && note.Server == server) sent = sent.Remove(taskId);
+        if (sent.TryGetValue(taskId, out var noted) && noted.Server == server) sent = sent.Remove(taskId);
         SendDue();
     }
 
@@ -518,7 +599,11 @@ public sealed class HostedStarts : IDisposable
     /// answered yet even if its entry has gone since (InFlight). Pickup starts no such task here (report
     /// Deskbar-reports#78, fault 1), and HostedCallRunner takes the first calls of its session (fault 4).
     /// </summary>
-    public bool Waits(Guid taskId) => entries.ContainsKey(taskId) || checking.ContainsKey(taskId) || InFlight(taskId);
+    public bool Waits(Guid taskId) =>
+        entries.ContainsKey(taskId) || checking.ContainsKey(taskId) || restoring.ContainsKey(taskId) || InFlight(taskId);
+
+    // Whether the server's rows of this run have come, or a report's lifetime has passed without them (see PlaceWaiting).
+    bool RowsKnown(Guid server) => latest.ContainsKey(server) || ui.Now - began >= ServerLoadViews.Stale;
 
     // SENT AND NOT ANSWERED (report Deskbar-reports#78, faults 1 and 4). The server starts a start it got whatever this PC
     // does next, and its session's first hook calls can come before the row that names it: on the first real try the calls
@@ -610,6 +695,8 @@ public sealed class HostedStarts : IDisposable
                 ? row with { Warmth = facts with { Last = last with { At = ui.Now - TimeSpan.FromMilliseconds(ago) } } }
                 : row).ToValueList(),
         };
+        // The server's first rows of this run: starts that waited for them (RowsKnown) go now, not at the next tick.
+        var firstRows = !latest.ContainsKey(server);
         latest = latest.SetItem(server, rows);
         // The server's load (part B): its spell's start in this PC's time, kept while the spell lasts so it does not drift
         // with each set of rows (the pause is once per spell, judged against this start).
@@ -732,7 +819,7 @@ public sealed class HostedStarts : IDisposable
                 trace($"hosted starts: {gone.Task}'s session {gone.Id} is not among {machine}'s records any more; ended");
                 tasks.SessionEnded(gone.Id);
             });
-        if (refused) SendDue();
+        if (refused || firstRows) SendDue();
         else Save();
     }
 

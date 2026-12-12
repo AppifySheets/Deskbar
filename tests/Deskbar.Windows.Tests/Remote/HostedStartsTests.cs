@@ -1,3 +1,4 @@
+using System.IO;
 using System.Reactive;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
@@ -79,8 +80,12 @@ public class HostedStartsTests
         public ThisPcLoad ThisPc { get; set; } = new(5.0, 30.0, 0);
         public List<string> Traces { get; } = [];
         public HostedStarts Starts { get; }
+        // The restore path: what was asked for again, and whether this PC's first list read has settled.
+        public List<(Guid TaskId, string Folder, bool Clicked)> Restarted { get; } = [];
+        public List<Guid> StartedHere { get; } = [];
+        public bool Settled { get; set; } = true;
 
-        public Rig()
+        public Rig(string? savedFile = null, Func<Rig, IReadOnlyList<ServerLink>>? servers = null)
         {
             Clock.AdvanceTo(Origin.UtcTicks);
             var desktops = new PulsingDesktops { CurrentId = Guid.NewGuid() };
@@ -90,8 +95,20 @@ public class HostedStartsTests
             // Off unless a test turns it on, so a start no server takes waits instead of running here.
             Manager.SetOverflow(false);
             Tasks = new TaskService(new MemoryStore(), () => Clock.Now);
-            Starts = new HostedStarts(Manager, Tasks, Link, new CleanGit(), () => ThisPc, Clock, Traces.Add);
+            // Seeded before HostedStarts is made, so a restore test can write its saved file against them.
+            Link.Servers = servers?.Invoke(this) ?? [];
+            Starts = new HostedStarts(Manager, Tasks, Link, new CleanGit(), () => ThisPc, Clock, Traces.Add, savedFile,
+                restart: (task, folder, clicked) => Restarted.Add((task.Id, folder, clicked)),
+                hereAgain: (task, _, _) =>
+                {
+                    StartedHere.Add(task.Id);
+                    return System.Threading.Tasks.Task.FromResult(Result.Success("started here"));
+                },
+                settled: () => Settled);
         }
+
+        // The server's first rows of this run, with nothing in them: sends to it may go from here (second review, finding 5).
+        public void Hear(params ServerLink[] servers) => servers.ToList().ForEach(server => Rows(server));
 
         public TaskItem Task(string title) => Tasks.AddNote(title, Maybe<Guid>.None).Value;
 
@@ -135,6 +152,7 @@ public class HostedStartsTests
         var a = rig.Server("A", usedGb: 4);
         var b = rig.Server("B", usedGb: 8);
         rig.Link.Servers = [a, b];
+        rig.Hear(a, b);
         var task = rig.Task("Two servers");
 
         Assert.True(rig.Starts.Take(task, Folder, Maybe<string>.None, clicked: false, Counting([])).HasValue);
@@ -226,6 +244,7 @@ public class HostedStartsTests
         using var rig = new Rig();
         var a = rig.Server("A", working: 1, cap: 2);
         rig.Link.Servers = [a];
+        rig.Hear(a);
         var first = rig.Task("First");
         var second = rig.Task("Second");
 
@@ -248,6 +267,7 @@ public class HostedStartsTests
         var b = rig.Server("B", usedGb: 8);
         rig.Link.Servers = [a, b];
         rig.Link.Delivers = server => server != a.Id;
+        rig.Hear(a, b);
         var task = rig.Task("Failed send");
 
         rig.Starts.Take(task, Folder, Maybe<string>.None, clicked: false, Counting([]));
@@ -255,5 +275,117 @@ public class HostedStartsTests
 
         Assert.Equal([(a.Id, task.Id), (b.Id, task.Id)], rig.Link.Sends);
         Assert.True(rig.Starts.WaitsFor(task.Id, b.Id));
+    }
+
+    // Second review, finding 5: nothing goes to a server before its first rows of this run, which tell the refused record
+    // it already lists, so that record is never taken for the answer to this send.
+    [Fact]
+    public void Nothing_is_sent_to_a_server_before_its_first_rows()
+    {
+        using var rig = new Rig();
+        var a = rig.Server("A");
+        rig.Link.Servers = [a];
+        var task = rig.Task("Unheard");
+
+        rig.Starts.Take(task, Folder, Maybe<string>.None, clicked: false, Counting([]));
+        Assert.Empty(rig.Link.Sends);
+        Assert.True(rig.Starts.Waits(task.Id));
+
+        rig.Hear(a);
+        Assert.Equal([(a.Id, task.Id)], rig.Link.Sends);
+    }
+
+    // Second review, finding 3: his click on a task he held goes to a server; only a start nobody clicked for is dropped.
+    [Fact]
+    public void His_click_on_a_held_task_goes_to_a_server()
+    {
+        using var rig = new Rig();
+        var a = rig.Server("A");
+        rig.Link.Servers = [a];
+        rig.Hear(a);
+        var task = rig.Task("Held");
+        Assert.True(rig.Tasks.SetStatusLine(task.Id, ReserveStop.HeldLine).IsSuccess);
+        task = rig.Tasks.Board.Tasks.Single(t => t.Id == task.Id);
+
+        rig.Starts.Take(task, Folder, Maybe<string>.None, clicked: true, Counting([]));
+
+        Assert.Equal([(a.Id, task.Id)], rig.Link.Sends);
+    }
+
+    // Second review, finding 1: a start that waited for a server before the restart is held, so nothing else starts its
+    // task, and asked for again only once this PC's first list read has settled and the servers have reported.
+    [Fact]
+    public void A_restored_waiting_start_waits_for_the_first_read_and_the_servers_reports()
+    {
+        var file = Path.Combine(Path.GetTempPath(), "deskbar-hosted-starts-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            var taskId = Guid.Empty;
+            using var rig = new Rig(file, r =>
+            {
+                taskId = r.Task("Waited before the restart").Id;
+                Assert.True(new HostedStartsSaved([new SavedHostedStart(taskId, Folder, Clicked: false)], []).Write(file).IsSuccess);
+                // Paired, not reported yet this run.
+                return [r.Server("A") with { Load = Maybe<HostLoad>.None, LoadAt = null }];
+            });
+            rig.Settled = false;
+
+            Assert.True(rig.Starts.Waits(taskId));
+            rig.Run(TimeSpan.FromSeconds(16));
+            Assert.Empty(rig.Restarted);
+
+            // The first read settled; the server has still not reported.
+            rig.Settled = true;
+            rig.Run(TimeSpan.FromSeconds(15));
+            Assert.Empty(rig.Restarted);
+
+            // It reports: the start is asked for again, once.
+            rig.Link.Servers = [rig.Server("A")];
+            rig.Link.ChangedNow.OnNext(Unit.Default);
+            rig.Step();
+            rig.Run(TimeSpan.FromSeconds(30));
+            Assert.Equal([(taskId, Folder, false)], rig.Restarted);
+            Assert.False(rig.Starts.Waits(taskId));
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    // Second review, finding 2: a start sent before the restart comes back pinned to its server, is sent there again once
+    // its rows come, and a refusal from it places the start again, here to the other server.
+    [Fact]
+    public void A_restored_sent_start_is_sent_again_and_placed_again_on_a_refusal()
+    {
+        var file = Path.Combine(Path.GetTempPath(), "deskbar-hosted-starts-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            var taskId = Guid.Empty;
+            ServerLink a = null!, b = null!;
+            using var rig = new Rig(file, r =>
+            {
+                taskId = r.Task("Sent before the restart").Id;
+                a = r.Server("A", usedGb: 4);
+                b = r.Server("B", usedGb: 8);
+                var pinned = new SavedHostedPinned(taskId, Folder, Clicked: false, a.Id, r.Clock.Now - TimeSpan.FromMinutes(1),
+                    Delivered: true, Starting: false, SawRows: true, RefusedBefore: null, "Sent before the restart", null,
+                    "https://github.com/owner/work.git", "main", ["--bg"], "", "");
+                Assert.True((HostedStartsSaved.Empty with { Pinned = [pinned] }).Write(file).IsSuccess);
+                return [a, b];
+            });
+
+            Assert.True(rig.Starts.WaitsFor(taskId, a.Id));
+            rig.Hear(a, b);
+            Assert.Equal([(a.Id, taskId)], rig.Link.Sends);
+
+            rig.Rows(a, Rig.Refused(taskId, rig.Clock.Now));
+            Assert.Equal((b.Id, taskId), rig.Link.Sends[^1]);
+            Assert.True(rig.Starts.WaitsFor(taskId, b.Id));
+        }
+        finally
+        {
+            File.Delete(file);
+        }
     }
 }

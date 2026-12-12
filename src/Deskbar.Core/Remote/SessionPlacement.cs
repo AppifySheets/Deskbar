@@ -79,6 +79,14 @@ public sealed record OverflowSettings(bool On, int Cpu, int Memory, int Sessions
 /// </summary>
 public sealed record ThisPcLoad(Maybe<double> Cpu, Maybe<double> Memory, int SessionsInTurn)
 {
+    /// <summary>
+    /// Why a start nobody clicked for would wait on this PC right now, past the overflow line: starts already queued, no
+    /// free slot under the pace, the usage reserve or a dead Claude login (ClaudeSessions.StartHere's own gates). None when
+    /// it would launch at once. Placement waits on it (second review, finding 4): placed here, such a start would only sit
+    /// in "Waits to start" while a server might free up.
+    /// </summary>
+    public Maybe<string> WouldWait { get; init; }
+
     public static ThisPcLoad Unknown { get; } = new(Maybe<double>.None, Maybe<double>.None, 0);
 }
 
@@ -231,7 +239,7 @@ public static class SessionPlacement
         if (over.Count > 0) return $"this PC is over its overflow line ({string.Join(", ", over)})";
         if (load.SessionsInTurn >= overflow.Sessions)
             return Inv($"this PC has {load.SessionsInTurn} session{(load.SessionsInTurn == 1 ? "" : "s")} working, its overflow cap");
-        return Maybe<string>.None;
+        return load.WouldWait.Map(why => $"this PC would hold it ({why})");
     }
 
     // "Waits for a server: IT-PC094 is busy (CPU 92%, memory 40%), VPS-1 is unreachable, this PC is over its overflow line
