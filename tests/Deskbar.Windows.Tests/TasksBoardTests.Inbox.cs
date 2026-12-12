@@ -1481,6 +1481,9 @@ public partial class TasksBoardTests
 
         Click(ButtonNamed(t.Window.InboxHeaderShown!, there));
         Assert.Equal([hosted], t.Window.InboxShown!.Lines.Select(l => l.Id));
+        // On All, where the chip's count holds: the hosted task sits on Claude, not on the tab the Inbox opened on.
+        Assert.Equal(InboxTab.All, t.Window.InboxTabShown);
+        Assert.Contains(hosted, DrawnInboxLines(t));
         Assert.Equal("checked", AutomationProperties.GetItemStatus(ButtonNamed(t.Window.InboxHeaderShown!, there)));
 
         Click(ButtonNamed(t.Window.InboxHeaderShown!, here));
