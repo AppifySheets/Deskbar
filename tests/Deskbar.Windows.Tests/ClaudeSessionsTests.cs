@@ -734,6 +734,34 @@ public class ClaudeSessionsTests
         Assert.True(rig.Sessions!.TranscriptExists(rig.Task(moved.TaskId).Sessions.Single()));
     }
 
+    // Task df64db4f (2026-12-12): a miss used to sweep every project folder on every ask, 50 to 65 ms on the UI thread
+    // each time with 1,098 folders, which stalled the app. After a miss the sweep waits SweepEvery (30 s), but the joined
+    // folder's own path is still tried on every ask, so a session that has just started is found the moment its file is
+    // written; only a transcript filed under another folder (a worktree) can be found up to 30 s late.
+    [Fact]
+    public void After_a_miss_the_folder_sweep_waits_but_the_joined_folder_is_tried_every_time()
+    {
+        using var rig = new Rig();
+        var moved = rig.Dead("Went into a worktree later", folder: @"E:\repos\Work", transcript: false);
+        var fresh = rig.Dead("Starts writing later", folder: @"E:\repos\Work", transcript: false);
+        var sessions = rig.Begin();
+        TaskSession SessionOf(Guid task) => rig.Task(task).Sessions.Single();
+
+        Assert.False(sessions.TranscriptExists(SessionOf(moved.TaskId)));
+        Assert.False(sessions.TranscriptExists(SessionOf(fresh.TaskId)));
+
+        rig.WriteTranscript(moved.SessionId, @"E:\repos\Work\.claude\worktrees\fix", cutOff: false);
+        rig.WriteTranscript(fresh.SessionId, @"E:\repos\Work", cutOff: false);
+
+        // The joined folder's own file is found at once; the worktree's waits for the next sweep.
+        Assert.True(sessions.TranscriptExists(SessionOf(fresh.TaskId)));
+        Assert.False(sessions.TranscriptExists(SessionOf(moved.TaskId)));
+
+        rig.RunTo(Seconds(31));
+
+        Assert.True(sessions.TranscriptExists(SessionOf(moved.TaskId)));
+    }
+
     // Global Constraints: `claude --bg --resume` on a listed session starts a COPY. A listed session is never resumed,
     // even when the board had it ended, and a queued resume whose session turns up in the list before its turn is dropped.
     [Fact]

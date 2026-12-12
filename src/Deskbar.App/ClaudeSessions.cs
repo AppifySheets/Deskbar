@@ -3705,17 +3705,53 @@ public sealed partial class ClaudeSessions : IDisposable
     // TranscriptExists seam) and by CutOff, so all three find the same file.
     //
     // A found path is remembered per session, so the search over every project folder runs once per session rather than
-    // on every poll. A miss is NOT remembered (CLAUDE.md, "never cache a lookup failure that can succeed later"): a
-    // session that has just started has no file yet. A remembered path that has since gone is looked for afresh.
+    // on every poll. A miss is NOT remembered as an answer (CLAUDE.md, "never cache a lookup failure that can succeed
+    // later"): a session that has just started has no file yet. Only the costly sweep is spaced out after a miss (task
+    // df64db4f, below). A remembered path that has since gone is looked for afresh.
     // Concurrent, because CutOff runs off the UI thread when a resume is issued.
     readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> transcriptFound = new();
 
-    public Maybe<string> TranscriptOf(TaskSession session) =>
-        transcriptFound.TryGetValue(session.Id, out var known) && File.Exists(known)
-            ? known
-            : ClaudeTranscript.Candidates(claudeHome, session.Folder, session.Id, ProjectFolders())
-                .TryFirst(File.Exists)
-                .Tap(path => transcriptFound[session.Id] = path);
+    // TASK df64db4f ("deskbar is stalling while resources aren't used"), measured 2026-12-12 on Petre's PC: the UI thread
+    // of 2.6.212 ran at about 70% of one core for 24 minutes (800 of its 1,088 CPU seconds, so about 3% of the 32-thread
+    // machine, which reads as idle in Task Manager), and pipe commands and clicks queued behind it. 12 of 19 busy stack
+    // samples were here: a session with no transcript on this PC paid Directory.GetDirectories over 1,098 project folders
+    // plus a File.Exists in each, 50 to 65 ms, and paid it again on EVERY ask, because a miss is not remembered. The board
+    // asks per row on every refresh (CanOpen, GoesTo through Unbegun and TranscriptExists), the login and limit checks ask
+    // per open task on every `claude` list, so a handful of misses (closed tasks, sessions that ran on another PC) cost
+    // seconds a minute.
+    //
+    // So the sweep over every project folder runs at most once per SweepEvery for a session that missed. The cheap,
+    // likely places are still tried on every ask: the remembered path, and the joined folder's own project folder, where
+    // a session that has just started writes its file. So a new session is still found the moment its file appears, which
+    // is what "never cache a lookup failure that can succeed later" protects; only a session that went on into another
+    // folder (a worktree) can be found up to SweepEvery late, and nothing that reads a transcript is that urgent.
+    static readonly TimeSpan SweepEvery = TimeSpan.FromSeconds(30);
+
+    // When each missing session's last sweep found nothing, on `scheduler`'s clock. Concurrent for CutOff, as above.
+    readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> sweptInVain = new();
+
+    public Maybe<string> TranscriptOf(TaskSession session)
+    {
+        if (transcriptFound.TryGetValue(session.Id, out var known) && File.Exists(known)) return known;
+        var own = ClaudeTranscript.PathOf(claudeHome, session.Folder, session.Id);
+        if (File.Exists(own)) return Found(session, own);
+        var now = scheduler.Now;
+        if (sweptInVain.TryGetValue(session.Id, out var swept) && now - swept < SweepEvery) return Maybe<string>.None;
+        // Candidates puts `own` first; it was tried just above, so the sweep skips it.
+        var found = ClaudeTranscript.Candidates(claudeHome, session.Folder, session.Id, ProjectFolders())
+            .Skip(1)
+            .TryFirst(File.Exists);
+        if (found.HasNoValue) sweptInVain[session.Id] = now;
+        return found.Match(path => Found(session, path), () => Maybe<string>.None);
+    }
+
+    // Remembers where a session's transcript is and forgets that a sweep once missed it.
+    Maybe<string> Found(TaskSession session, string path)
+    {
+        transcriptFound[session.Id] = path;
+        sweptInVain.TryRemove(session.Id, out _);
+        return path;
+    }
 
     public bool TranscriptExists(TaskSession session) => TranscriptOf(session).HasValue;
 
