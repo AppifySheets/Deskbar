@@ -765,6 +765,22 @@ public class ClaudeSessionsTests
         Assert.True(sessions.TranscriptExists(SessionOf(moved.TaskId)));
     }
 
+    // Task e7bad4ac: a session on a paired server keeps its transcript on that machine, so it is never looked for here.
+    // A file under its folder on THIS PC (left from some other run) is not taken as its transcript, which is what shows
+    // no disk lookup happened.
+    [Fact]
+    public void A_hosted_session_is_never_looked_up_on_this_pc()
+    {
+        using var rig = new Rig();
+        var hosted = rig.Dead("Runs on the server", folder: @"E:\repos\Work", transcript: false);
+        var sessions = rig.Begin();
+        rig.WriteTranscript(hosted.SessionId, @"E:\repos\Work", cutOff: false);
+        var session = rig.Task(hosted.TaskId).Sessions.Single();
+
+        Assert.True(sessions.TranscriptExists(session));
+        Assert.False(sessions.TranscriptExists(session with { Host = Guid.NewGuid() }));
+    }
+
     // Global Constraints: `claude --bg --resume` on a listed session starts a COPY. A listed session is never resumed,
     // even when the board had it ended, and a queued resume whose session turns up in the list before its turn is dropped.
     [Fact]
