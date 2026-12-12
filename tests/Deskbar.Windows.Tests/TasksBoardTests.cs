@@ -116,7 +116,9 @@ public partial class TasksBoardTests
         Func<TaskItem, string, Maybe<SessionMode>, SessionModeView?>? sessionModeOf = null,
         Func<TaskItem, string, SessionMode, Result>? switchMode = null,
         // A task window starting or stopping to glow on the bar (task 65ddc874). None: nobody is told.
-        Action? glowingChanged = null)
+        Action? glowingChanged = null,
+        // The sort-out session's start (sort-out session design). None: no "Sort it out" in the add chip's or a line's menu.
+        Func<Guid, Task<Result>>? startSortOut = null)
     {
         var harness = Harness.Build();
         var minutes = 0;
@@ -154,7 +156,7 @@ public partial class TasksBoardTests
             taskSkills: taskSkills, startClaudeInBackground: startClaudeInBackground, startClaudeAndOpen: startClaudeAndOpen, shootWindow: shootWindow,
             enterStartsClaude: enterStartsClaude, compactSession: compactSession, clearSession: clearSession,
             stopsClaude: stopsClaude, stopClaude: stopClaude, startWhenRoom: startWhenRoom,
-            sessionModeOf: sessionModeOf, switchMode: switchMode)
+            sessionModeOf: sessionModeOf, switchMode: switchMode, startSortOut: startSortOut)
         {
             // The manager line's click (task 61e4d143); none by default, so no manager line is drawn.
             OpenManager = openManager,
@@ -2109,6 +2111,52 @@ public partial class TasksBoardTests
         var chip = Assert.Single(parts, e => Equals(e.Tag, TaskStatusMarks.ChipTag));
         Assert.Contains(Inside(chip).OfType<TextBlock>(), b => b.Text == "Can't check");
         Assert.True(t.Tasks.CanMarkDeployed(t.Tasks.Board.Tasks.Single(x => x.Id == done)));
+    });
+
+    // SORT-OUT SESSION DESIGN, steps 2 and 9, in the panel: while the sort-out session runs the task is a Claude task and
+    // usually not a line on the bar, so the panel's row is where it shows. Its workspace chip says "sorting out", and its
+    // menu offers "Sort it out" ("again" once a session has been on it, SortOutSession.MenuText), which starts the
+    // sort-out session. A task on a workspace, and a free task with an ordinary live session, are not offered it.
+    [Fact]
+    public void A_sorting_out_row_says_sorting_out_and_its_menu_sorts_it_out() => StaThread.Run(() =>
+    {
+        var started = new List<Guid>();
+        using var t = Build(startSortOut: id =>
+        {
+            started.Add(id);
+            return Task.FromResult(Result.Success());
+        });
+        var sorting = t.Tasks.AddSortOut("Reply to the landlord").Value.Id;
+        var filed = t.Tasks.AddNote("Book the flight", t.Gepha).Value.Id;
+        var working = t.Tasks.Create("free and at work", Maybe<Guid>.None, Session("s9")).Value.Id;
+        t.Controller.Show();
+        t.Window.UpdateLayout();
+
+        Assert.Contains(Inside(LineOf(t.Window, sorting)).OfType<TextBlock>(), b => b.Text == "sorting out");
+
+        void Shut(ContextMenu menu)
+        {
+            menu.IsOpen = false;
+            t.Window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+            t.Window.UpdateLayout();
+        }
+        MenuItem? SortItem(ContextMenu menu) =>
+            menu.Items.OfType<MenuItem>().SingleOrDefault(i => i.Header is TextBlock { Text: "Sort it out" or "Sort it out again" });
+
+        new[] { filed, working }.ToList().ForEach(id =>
+        {
+            var other = t.Window.OpenMenuFor(id);
+            Assert.Null(SortItem(other));
+            Shut(other);
+        });
+
+        var menu = t.Window.OpenMenuFor(sorting);
+        var item = Assert.IsType<MenuItem>(SortItem(menu));
+        Assert.Equal("Sort it out", ((TextBlock)item.Header).Text);
+        item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Shut(menu);
+
+        Assert.Equal([sorting], started);
     });
 
     // Task 8470d176, phase 2: a Done task whose pull request in ANOTHER repository is merged keeps the ring until a deploy

@@ -46,6 +46,20 @@ public class SortOutSessionTests
         Assert.False(SortOutSession.CanSortOutAgain(free with { Status = TaskStatus.Closed }));
     }
 
+    // The item's words: "Sort it out" on a note no session ever joined (it was never sorted out), "Sort it out again" on
+    // one that had a session, and nothing where the item is not offered.
+    [Fact]
+    public void MenuText_says_again_only_after_a_session()
+    {
+        var at = new DateTimeOffset(2026, 12, 12, 9, 0, 0, TimeSpan.Zero);
+        var free = TaskBoard.Empty.AddNote("Reply to the landlord", Maybe<Guid>.None, at, Guid.NewGuid()).Value.Task;
+        var ended = new TaskSession("s1", @"C:\state\sort-out", at, at.AddMinutes(5));
+
+        Assert.Equal("Sort it out", SortOutSession.MenuText(free).Value);
+        Assert.Equal("Sort it out again", SortOutSession.MenuText(free with { Sessions = [ended] }).Value);
+        Assert.True(SortOutSession.MenuText(free with { WorkspaceId = Guid.NewGuid() }).HasNoValue);
+    }
+
     [Fact]
     public void FolderIn_is_sort_out_under_the_state_directory() =>
         Assert.Equal(Path.Combine(@"C:\state", "sort-out"), SortOutSession.FolderIn(@"C:\state"));

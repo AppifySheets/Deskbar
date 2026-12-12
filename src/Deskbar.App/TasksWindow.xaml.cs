@@ -3941,6 +3941,13 @@ public partial class TasksWindow : Window
                     menu.Items.Add(Item(StartWhenRoomText, () => Dispatcher.BeginInvoke(() => whenRoom(id), System.Windows.Threading.DispatcherPriority.Input))
                         .WithIcon(TaskMenuIcons.StartAnyway));
             }
+            // SORT IT OUT (AGAIN) (sort-out session design, step 9), as on the bar's line menu: the short sort-out session
+            // on a free task, "again" once a session has been on it (TaskRowView.SortOutMenuText, Core's
+            // SortOutSession.MenuText). Never beside an ordinary live session, which the flag would brief as a sort-out
+            // session. Run once this menu has closed, as the Claude items are.
+            if (row.SortOutMenuText is { } sortOutText && Actions?.SortOut is { } sortOut)
+                menu.Items.Add(Item(sortOutText, () => Dispatcher.BeginInvoke(() => sortOut(id), System.Windows.Threading.DispatcherPriority.Input))
+                    .WithClaude(hasSession: false));
             // STOP CLAUDE (task e58a63c4), right under the Claude item while Claude is working on the task in the
             // background: its turn ends and the session waits, idle. Run once this menu has closed, as the items around it
             // are. After the if/else above, never between its two halves.
@@ -4487,6 +4494,8 @@ public partial class TasksWindow : Window
         // adds the note free and flagged and starts the sort-out session (Actions.AddSortOut). Without one (Ctrl+Enter,
         // "Add as a note") it is a plain note on no workspace: a flag with no session coming would only keep triage away,
         // and an ordinary start would open a folder pick list asking the very question the target leaves to Claude.
+        // The camera and the open-in-window button just sort out too: the picture goes in the description, `openWindow` is
+        // ignored and no task window opens (the sort-out session reaches Petre through the task's question).
         if (target is { SortOut: true })
         {
             var sorted = startClaude && Actions?.AddSortOut is { } sortOut
