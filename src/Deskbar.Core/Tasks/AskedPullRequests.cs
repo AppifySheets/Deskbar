@@ -20,8 +20,9 @@ namespace Deskbar.Core.Tasks;
 // that only MENTIONS a finished pull request ("now that [#500] is in, do you want A or B?") from vanishing the moment it
 // is asked: nothing linked closed after the ask, so it waits for Petre as before. A question that only asks for a merge
 // also settles on a merge from before the ask (task b7b41050, see Ended): a session can ask for a merge minutes after it
-// happened. A link to another task's pull request does not count unless the question only asks for a merge (task
-// 41201c83, see ANOTHER TASK'S PULL REQUEST): it was open at the ask, so the timing half lets its merge through.
+// happened. Unless the question only asks for a merge, a link counts only if the task records it as its own pull
+// request and the question asks no decision (task 41201c83 and Deskbar-reports #28, #53, #55, see ANOTHER TASK'S PULL
+// REQUEST): a link only mentioned may well be open at the ask, so the timing half alone lets its merge through.
 // Closed without a merge counts too: a
 // pull request someone closed is no longer something Petre can merge, so the question is moot either way, and the thread
 // line says which it was. A pull request GitHub cannot tell about (gh missing, offline, no access) blocks the settling:
@@ -108,15 +109,16 @@ public static class AskedPullRequests
     /// session of the deploy merge instead, and the session answers the question once the new version runs. The whole
     /// question, not just the deploy link (review finding): with the link filtered out, "merge #579 and stacks #309, then
     /// redeploy" settled on #579's merge alone while #309 and the redeploy still waited on him.
-    /// Another task's pull request, only mentioned, is left out of the links (task 41201c83, see ANOTHER TASK'S PULL
-    /// REQUEST below), and a question left with no links is not watched.
+    /// Unless the question only asks for a merge, a link counts only when this task records it as its own and the
+    /// question asks no decision (Deskbar-reports #28, #53, #55; see A PULL REQUEST NO TASK RECORDS below), and a
+    /// question left with no links is not watched.
     /// </summary>
     public static IReadOnlyList<(TaskItem Task, IReadOnlyList<PullRequestLink> Links)> Watched(TaskBoard board) =>
         board.Tasks
             .Where(t => t.IsOpen && t.Status == TaskStatus.WaitingOnYou && t.Question.HasValue)
             .Select(t => (Task: t, Links: In(t.Question.Value)))
             .Where(x => x.Links.All(l => x.Task.DeployPullRequests.All(d => d.Key != l.Key)))
-            .Select(x => (x.Task, Links: Settling(board, x.Task, x.Links)))
+            .Select(x => (x.Task, Links: Settling(x.Task, x.Links)))
             .Where(x => x.Links.Count > 0)
             .ToArray();
 
@@ -135,12 +137,32 @@ public static class AskedPullRequests
     // A question that only asks for a merge (AsksMerge) keeps every link: "Merge [#600] so I can rebase on it" asks Petre
     // for exactly that other task's merge, so the merge answers it (the case TaskService.SettleQuestion's OthersOwn was
     // written for, which then leaves the link off this task's record).
-    static IReadOnlyList<PullRequestLink> Settling(TaskBoard board, TaskItem task, IReadOnlyList<PullRequestLink> links) =>
-        AsksMerge(task) ? links : links.Where(link => !OthersOwn(board, task, link)).ToArray();
+    //
+    // A PULL REQUEST NO TASK RECORDS, AND A QUESTION THAT ASKS FOR DECISIONS (Deskbar-reports #28, #53 and #55, 2026-12-12).
+    // The rule above still let two kinds of mention settle a question:
+    //   * a link no task records at all. Report #53: a design question on task a0014b69 ("Tell me whether ... runs
+    //     Deskbar ... What's your question for her session?") quoted a colleague's gepha-geo/stock #724 as background; it
+    //     merged, Deskbar settled the question and then, having recorded #724, offered to move the task to that
+    //     repository's workspace. Report #55: a three-way choice on task c139c990 linked a rules pull request only to name
+    //     the rule it cited (personalized-health #845), and its merge settled a choice nobody had made;
+    //   * the task's OWN pull request in a question that also asks for decisions. Report #28: task debee034 asked "Merge
+    //     [Deskbar PR 901] once CI is green ... Three more need you ... Yes or no?", and #901's merge settled the decisions
+    //     with it. (Its second ask, settled by the running build, is RunningQuestions' half of the same reports.)
+    // So a link now counts only in one of two cases. The question only asks for a merge (AsksMerge): every link, whoever's
+    // it is, as above. Otherwise only the links this task records as its own pull requests (TaskItem.PullRequests or
+    // DeployPullRequests), and only while the question asks nothing besides (no answer buttons, no "?" outside its links):
+    // a "?" or a set of buttons is a decision, and no merge makes it. Nothing is lost by leaving such a question waiting:
+    // RepoWatch's minute poll wakes the session when its own pull request merges, and the session settles or re-asks.
+    // The board is no longer needed for this, so the old "another task records it" check went with it: another task's
+    // pull request is one this task does not record, so it was always the subset this rule leaves out.
+    static IReadOnlyList<PullRequestLink> Settling(TaskItem task, IReadOnlyList<PullRequestLink> links) =>
+        AsksMerge(task) ? links
+        : AsksOnlyForWork(task) ? links.Where(link => Records(task, link)).ToArray()
+        : [];
 
-    // Whether another task records the pull request as its own, and this one does not.
-    static bool OthersOwn(TaskBoard board, TaskItem task, PullRequestLink link) =>
-        !Records(task, link) && board.Tasks.Any(t => t.Id != task.Id && Records(t, link));
+    // Whether the task's question asks for no decision: no answer buttons and no "?" outside its links.
+    static bool AsksOnlyForWork(TaskItem task) =>
+        task.QuestionOptions.Count == 0 && !AsksSomethingElse(task.Question.Value);
 
     static bool Records(TaskItem task, PullRequestLink link) =>
         task.PullRequests.Concat(task.DeployPullRequests).Any(p => p.Key == link.Key);

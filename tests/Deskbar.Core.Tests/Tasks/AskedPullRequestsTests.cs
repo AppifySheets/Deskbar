@@ -114,7 +114,8 @@ public sealed class AskedPullRequestsTests
     [Fact]
     public void Only_the_tasks_own_pull_request_counts_when_a_question_also_mentions_another_tasks()
     {
-        var (board, id) = WaitingBesideOwnerOf504($"Try [Deskbar #505]({Url505}) live before it merges; it builds on [Deskbar #504]({Url504})");
+        var (asked, id) = WaitingBesideOwnerOf504($"Try [Deskbar #505]({Url505}) live before it merges; it builds on [Deskbar #504]({Url504})");
+        var board = asked.AddPullRequest(id, AskedPullRequests.In(Url505).Single(), Asked).Value;
         var theirsMerged = new Dictionary<string, PullRequestFacts> { [Key504] = Merged(Asked.AddMinutes(3)), [Key505] = Open };
         var mineMerged = new Dictionary<string, PullRequestFacts> { [Key504] = Open, [Key505] = Merged(Asked.AddMinutes(3)) };
 
@@ -127,11 +128,70 @@ public sealed class AskedPullRequestsTests
     [Fact]
     public void A_pull_request_this_task_records_too_is_its_own()
     {
-        var (board, id) = WaitingBesideOwnerOf504($"Decide A or B for [Deskbar #504]({Url504}) once it lands", "A", "B");
+        var (board, id) = WaitingBesideOwnerOf504($"Try [Deskbar #504]({Url504}) live once it lands");
         var shared = board.AddPullRequest(id, AskedPullRequests.In(Url504).Single(), Asked).Value;
         var merged = new Dictionary<string, PullRequestFacts> { [Key504] = Merged(Asked.AddMinutes(3)) };
 
         Assert.Equal(id, Assert.Single(AskedPullRequests.Settlements(shared, merged, Asked.AddMinutes(4))).TaskId);
+    }
+
+    // --- a link no task records, and a question that asks for decisions (Deskbar-reports #28, #53, #55) ---------------
+
+    // A board with one task waiting on `question`, which records `own` as its pull requests.
+    static (TaskBoard Board, Guid Id) WaitingWithOwn(string question, string[] options, params string[] own)
+    {
+        var (board, id) = Waiting("placeholder");
+        var recorded = own.Aggregate(board, (b, url) => b.AddPullRequest(id, AskedPullRequests.In(url).Single(), Asked.AddMinutes(-30)).Value);
+        return (recorded.Ask(id, question, Asked, default, options).Value, id);
+    }
+
+    // Report #53: a design question quoted a colleague's pull request, which no task recorded, as background. Its merge
+    // settled the question, though nobody had answered it.
+    [Fact]
+    public void A_question_that_only_quotes_a_pull_request_no_task_records_is_not_settled_by_its_merge()
+    {
+        var (board, id) = WaitingWithOwn($"Tell me whether she runs Deskbar. [Deskbar #504]({Url504}) has no comments yet. What's your question for her session?", []);
+        var merged = new Dictionary<string, PullRequestFacts> { [Key504] = Merged(Asked.AddMinutes(30)) };
+
+        Assert.DoesNotContain(AskedPullRequests.Watched(board), x => x.Task.Id == id);
+        Assert.Empty(AskedPullRequests.Settlements(board, merged, Asked.AddMinutes(31)));
+    }
+
+    // Report #55: a three-way choice written as lines, with no "?" and no buttons, linked a rules pull request only to name
+    // the rule it cited. A link the task does not record counts only in a question that only asks for its merge.
+    [Fact]
+    public void A_choice_linking_a_pull_request_the_task_does_not_record_is_not_settled_by_its_merge()
+    {
+        var (board, id) = WaitingWithOwn($"Choose what happens to the lab values.\n\nHold: leave both unfiled.\nFile the 23 now.\n\nThe labs were named by rule [R-values-0001]({Url504}).", []);
+        var merged = new Dictionary<string, PullRequestFacts> { [Key504] = Merged(Asked.AddMinutes(30)) };
+
+        Assert.Empty(AskedPullRequests.Settlements(board, merged, Asked.AddMinutes(31)));
+    }
+
+    // Report #28: "Merge #505 once CI is green ... Three more need you ... Yes or no?". #505 is the task's own, but its merge
+    // makes none of the decisions, so the question waits; the minute poll wakes the session on the merge.
+    [Fact]
+    public void A_question_that_also_asks_for_decisions_is_not_settled_by_its_own_pull_request()
+    {
+        var (withQuestionMark, a) = WaitingWithOwn($"Merge [Deskbar #505]({Url505}) once CI is green. Three more need you: build the window close, yes or no?", [], Url505);
+        var (withButtons, b) = WaitingWithOwn($"Decide A or B for [Deskbar #505]({Url505}) once it lands", ["A", "B"], Url505);
+        var merged = new Dictionary<string, PullRequestFacts> { [Key505] = Merged(Asked.AddMinutes(3)) };
+
+        Assert.Empty(AskedPullRequests.Settlements(withQuestionMark, merged, Asked.AddMinutes(4)));
+        Assert.Empty(AskedPullRequests.Settlements(withButtons, merged, Asked.AddMinutes(4)));
+    }
+
+    // What still settles: a question about the task's own pull request that asks no decision, and a merge-only question on
+    // a pull request nobody records.
+    [Fact]
+    public void The_tasks_own_pull_request_and_a_plain_merge_ask_still_settle()
+    {
+        var (own, a) = WaitingWithOwn($"Try [Deskbar #505]({Url505}) live once it lands", [], Url505);
+        var (mergeAsk, b) = WaitingWithOwn($"Merge [Deskbar #504]({Url504}), CI is green", []);
+        var merged = new Dictionary<string, PullRequestFacts> { [Key504] = Merged(Asked.AddMinutes(3)), [Key505] = Merged(Asked.AddMinutes(3)) };
+
+        Assert.Equal(a, Assert.Single(AskedPullRequests.Settlements(own, merged, Asked.AddMinutes(4))).TaskId);
+        Assert.Equal(b, Assert.Single(AskedPullRequests.Settlements(mergeAsk, merged, Asked.AddMinutes(4))).TaskId);
     }
 
     // --- when a question is settled ------------------------------------------------------------------------------------
@@ -547,7 +607,7 @@ public sealed class AskedPullRequestsTests
     [Fact]
     public void A_link_merged_before_the_ask_is_left_out()
     {
-        var (board, id) = Waiting($"Now that [Deskbar #505]({Url505}) is in, merge [Deskbar #504]({Url504})");
+        var (board, id) = WaitingWithOwn($"Now that [Deskbar #505]({Url505}) is in, merge [Deskbar #504]({Url504})", [], Url504);
         using var watch = new Watch(board);
         var heard = new List<WatchNudge>();
         using var _ = watch.Tasks.WatchNudges.Subscribe(heard.Add);
