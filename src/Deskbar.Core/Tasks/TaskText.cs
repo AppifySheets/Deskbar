@@ -11,13 +11,12 @@ namespace Deskbar.Core.Tasks;
 ///
 /// So the first line that is not blank is the title, and whatever follows it is the description, blank lines around it
 /// dropped. A one-line text is a title and nothing else, as before. The split is made on every form a pipe caller makes
-/// a task with (the four above); the user's own add box in the tasks panel does not come through here and keeps its
-/// lines in the title as it always has.
+/// a task with (the four above); the user's own boxes (the bar's add box, the new-task window) do not come through here.
 ///
 /// A SESSION'S TITLE IS ALSO KEPT SHORT (<see cref="ForSession"/>): one over <see cref="SessionTitleLimit"/> characters
 /// is refused with a message that says where the rest goes, so the session tries again with a short first line rather
 /// than having its title cut somewhere in the middle of a sentence. The script form of `task add` (no --session) is a
-/// person's script and is not limited, nor is the user's add box.
+/// person's script and is not limited, nor are the user's own boxes.
 /// </summary>
 public sealed record TaskText(string Title, string Description)
 {

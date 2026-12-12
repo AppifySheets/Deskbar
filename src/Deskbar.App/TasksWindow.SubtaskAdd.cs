@@ -12,14 +12,14 @@ namespace Deskbar.App;
 // the bar; make it right there, at the add subtask button", then "and then make that same space open and show the
 // subtask").
 //
-// "Add subtask" in an open thread, and "Add subtask…" on a line's menu, used to open the add box at the top of the panel
-// with the parent as a chip, far from where Petre clicked. Now the thread's "Add subtask" button opens a box right under
+// "Add subtask" in an open thread, and "Add subtask…" on a line's menu, used to open the panel's add box at its top (gone
+// since; the new-task window took its place) with the parent as a chip, far from where Petre clicked. Now the thread's "Add subtask" button opens a box right under
 // the row of buttons it sits in at the thread's top (task 1c17b7d6), and leaves that row while the box is open (the menu
 // opens the line's thread first, as "Related to…" does for its picker):
 //
 //   * Enter adds what is typed as a subtask (TasksBoard.AddSubtaskInThread): the first line is the title, the lines after
-//     it the description (TaskNote.Split, as in the add box); Shift+Enter starts a new line; pictures pasted or dropped on
-//     the box go with it, as in the add box. Under the line's task, or under its parent when the line is a subtask itself
+//     it the description (TaskNote.Split, as in the bar's add box); Shift+Enter starts a new line; pictures pasted or
+//     dropped on the box go with it, as in the bar's add box. Under the line's task, or under its parent when the line is a subtask itself
 //     (subtasks are one level deep), on the parent's workspace.
 //   * Then the thread the box was in closes and the new subtask's own thread opens. A subtask is drawn right under its
 //     parent, so it opens in the space the thread took: that is "that same space open and show the subtask". It is
@@ -181,7 +181,7 @@ public partial class TasksWindow
             BorderThickness = new Thickness(0),
             FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
-            // As in the add box: the box makes Shift+Enter's line break itself, and a pasted title with its description
+            // As in the bar's add box: the box makes Shift+Enter's line break itself, and a pasted title with its description
             // keeps every line (with AcceptsReturn off WPF cuts a paste at its first line break). Plain Enter is taken
             // first by PreviewKeyDown below, so it adds rather than breaks the line.
             AcceptsReturn = true,
@@ -205,7 +205,7 @@ public partial class TasksWindow
             placeholder.Visibility = box.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         };
         box.PreviewKeyDown += (_, e) => e.Handled = PressInSubtaskBox(lineId, e.Key, Keyboard.Modifiers) != KeyOutcome.Ignored;
-        // Ctrl+V and drops of pictures, as on the add box. After the handler above, which leaves every key but Enter alone.
+        // Ctrl+V and drops of pictures, as on the bar's add box. After the handler above, which leaves every key but Enter alone.
         PicturePaste.Take(box, PasteIntoSubtaskBox);
         subtaskBox = box;
         var pictures = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };

@@ -810,6 +810,23 @@ public partial class FloatingBarTaskListTests
         Assert.True(t.Bar.TaskListShown);
     });
 
+    // The tasks panel's N (TypeNewTask): the "Add to deskbar…" box takes the keyboard as a click in it does, and again
+    // when it already has it; with the list hidden there is no box to give, and the panel opens its window instead.
+    [Fact]
+    public void The_panels_N_puts_the_keyboard_in_the_add_box_while_the_list_shows() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        Assert.False(t.Bar.TaskListAdding);
+
+        Assert.True(t.Bar.TypeNewTask());
+        Assert.True(t.Bar.TaskListAdding);
+        Assert.True(t.Bar.TypeNewTask());
+        Assert.True(t.Bar.TaskListAdding);
+
+        t.Harness.Manager.SetHiddenStripItems([StripItem.Tasks]);
+        Assert.False(t.Bar.TypeNewTask());
+    });
+
     // A store whose load fails, for the failed-load line without a file on disk.
     sealed class UnreadableStore : ITaskStore
     {

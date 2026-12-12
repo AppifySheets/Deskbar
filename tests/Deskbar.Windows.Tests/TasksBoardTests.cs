@@ -102,10 +102,8 @@ public partial class TasksBoardTests
         Func<string, Maybe<string>>? askRepeat = null, Func<string, bool>? folderExists = null,
         Func<TaskSession, Maybe<string>>? transcriptOf = null,
         Func<Guid, Task<IReadOnlyList<SkillChoice>>>? taskSkills = null, Action<Guid>? startClaudeInBackground = null,
-        Action<Guid>? startClaudeAndOpen = null,
-        Func<Result<WindowShot.Shot>>? shootWindow = null,
         Func<string, Maybe<TaskItem>, Result>? sendToManager = null, Func<Result>? openManagerTerminal = null,
-        Func<ChatSource>? managerChat = null, Func<Maybe<Guid>, bool>? enterStartsClaude = null,
+        Func<ChatSource>? managerChat = null,
         Func<TaskItem, string, Result>? compactSession = null,
         Func<TaskItem, string, Result>? clearSession = null,
         // The Stop button (task e58a63c4): whether a task has a turn to stop, and the stop itself. None: no Stop is drawn.
@@ -116,7 +114,11 @@ public partial class TasksBoardTests
         Func<TaskItem, string, Maybe<SessionMode>, SessionModeView?>? sessionModeOf = null,
         Func<TaskItem, string, SessionMode, Result>? switchMode = null,
         // A task window starting or stopping to glow on the bar (task 65ddc874). None: nobody is told.
-        Action? glowingChanged = null)
+        Action? glowingChanged = null,
+        // The panel's N: the bar's add box taking the keyboard (TasksBoard.TypeInBar). None: the bar has no box to give.
+        Func<bool>? typeInBar = null,
+        // Whether Claude can start on a new task on a workspace (the App's EnterStartsClaude). None: wherever it can start.
+        Func<Maybe<Guid>, bool>? claudeStartsOn = null)
     {
         var harness = Harness.Build();
         var minutes = 0;
@@ -151,10 +153,10 @@ public partial class TasksBoardTests
         }, undoTimer: timers.Start, now: () => Start.AddHours(1), selection: selection,
             sessionsOf: sessionsOf, startClaude: startClaude, openSession: openSession, sessionsChanged: sessionsChanged,
             workingOf: workingOf, pickFolder: pickFolder, runNow: runNow, transcriptOf: transcriptOf,
-            taskSkills: taskSkills, startClaudeInBackground: startClaudeInBackground, startClaudeAndOpen: startClaudeAndOpen, shootWindow: shootWindow,
-            enterStartsClaude: enterStartsClaude, compactSession: compactSession, clearSession: clearSession,
+            taskSkills: taskSkills, startClaudeInBackground: startClaudeInBackground,
+            compactSession: compactSession, clearSession: clearSession,
             stopsClaude: stopsClaude, stopClaude: stopClaude, startWhenRoom: startWhenRoom,
-            sessionModeOf: sessionModeOf, switchMode: switchMode)
+            sessionModeOf: sessionModeOf, switchMode: switchMode, claudeStartsOn: claudeStartsOn)
         {
             // The manager line's click (task 61e4d143); none by default, so no manager line is drawn.
             OpenManager = openManager,
@@ -167,6 +169,7 @@ public partial class TasksBoardTests
             // Whether a repeat's folder still exists (task 0b78269e, final review, item 4); the disk's answer by default.
             FolderExists = folderExists ?? Directory.Exists,
             GlowingWindowsChanged = glowingChanged,
+            TypeInBar = typeInBar,
         };
         if (askRepeat is not null) window.AskRepeat = askRepeat;
         return new Board { Harness = harness, Window = window, Controller = controller, Panel = panel, Tasks = tasks, Timers = timers, WentTo = went };
@@ -614,78 +617,6 @@ public partial class TasksBoardTests
     });
 
     [Fact]
-    public void Add_is_one_button_that_opens_a_box() => StaThread.Run(() =>
-    {
-        using var t = Build();
-        t.Controller.Show();
-        Assert.False(t.Window.AddBoxShown);
-
-        Click(ButtonNamed(t.Window, "Add"));
-        Assert.True(t.Window.AddBoxShown);
-
-        Assert.True(t.Window.TypeNote("Call the bank", Key.Enter));
-        var task = Assert.Single(t.Tasks.Board.Tasks);
-        Assert.Equal("Call the bank", task.Title);
-        // On the workspace in front (GEPHA, the harness's current one).
-        Assert.Equal(t.Gepha, task.WorkspaceId.Value);
-        Assert.False(t.Window.AddBoxShown);
-    });
-
-    // THE WORKSPACE ASKED AT ENTER (task 6184e8bf): Enter with a note opens the chip's workspace menu on where the note
-    // would go and adds nothing yet; a pick of another chip adds it there. A menu closed without a pick adds nothing,
-    // and the text stays. A held Enter's repeat opens nothing.
-    [Fact]
-    public void Enter_asks_for_the_workspace_before_adding() => StaThread.Run(() =>
-    {
-        using var t = Build();
-        t.Controller.Show();
-        Click(ButtonNamed(t.Window, "Add"));
-
-        Assert.False(t.Window.PressNote("Call the bank", Key.Enter, isRepeat: true));
-        Assert.Null(t.Window.AddPickMenu);
-
-        Assert.True(t.Window.PressNote("Call the bank", Key.Enter));
-        var menu = Assert.IsAssignableFrom<ContextMenu>(t.Window.AddPickMenu);
-        Assert.Equal("GEPHA", AutomationProperties.GetName(WorkspaceChipMenu.StartChip(menu).Value));
-        Assert.Empty(t.Tasks.Board.Tasks);
-
-        menu.IsOpen = false;
-        t.Window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
-        Assert.Empty(t.Tasks.Board.Tasks);
-        Assert.Null(t.Window.AddPickMenu);
-        Assert.True(t.Window.AddBoxShown);
-
-        Assert.True(t.Window.PressNote("Call the bank", Key.Enter));
-        Click(WorkspaceChipMenu.Chips(t.Window.AddPickMenu!).Single(c => AutomationProperties.GetName(c) == "Sparrow"));
-        Assert.Equal(t.Sparrow, Assert.Single(t.Tasks.Board.Tasks).WorkspaceId.Value);
-        Assert.False(t.Window.AddBoxShown);
-    });
-
-    // Task ee75f046, option 3 of the mockup: the panel's add box highlights what it adds as the bar's does. The new task
-    // is picked (in both views, one selection), its line glows while Windows' animations are on (TaskGlow), and a
-    // search that would hide it is cleared so the line is there to see.
-    [Fact]
-    public void A_note_added_in_the_panel_is_selected_and_glows() => StaThread.Run(() =>
-    {
-        var selection = new TaskSelection();
-        using var t = Build(selection: selection);
-        var earlier = t.Tasks.AddNote("Pay rent", t.Gepha).Value.Id;
-        t.Controller.Show();
-        t.Controller.Pick(earlier);
-        t.Controller.Search("rent");
-
-        Click(ButtonNamed(t.Window, "Add"));
-        Assert.True(t.Window.TypeNote("Call the bank", Key.Enter));
-
-        var added = t.Tasks.Board.Tasks.Single(x => x.Title == "Call the bank").Id;
-        Assert.True(selection.IsSelected(added));
-        Assert.Contains(added, t.Window.Keys);
-        Assert.True(t.Window.IsSelected(added));
-        Assert.False(t.Window.IsSelected(earlier));
-        Assert.True(t.Window.IsGlowing(added), "the new line glows, animations on or off");
-    });
-
-    [Fact]
     public void The_window_opens_on_the_board_not_a_form() => StaThread.Run(() =>
     {
         using var t = Build();
@@ -693,7 +624,7 @@ public partial class TasksBoardTests
         t.Controller.Show();
 
         Assert.True(t.Window.IsOpen);
-        Assert.False(t.Window.AddBoxShown);
+        Assert.Null(t.Controller.AddTaskWindowShown);
         Assert.DoesNotContain(Inside(t.Window).OfType<TextBox>(), b => b.IsKeyboardFocused || b.IsFocused);
         Assert.Equal([id], t.Window.Keys);
 
@@ -3103,8 +3034,8 @@ public partial class TasksBoardTests
         Assert.Equal(200, t.Window.CellScroller(Quadrant.IV).VerticalOffset, 1);
     });
 
-    // A line's click switches workspace, which changes where a new note would go: that is the add box's chip alone,
-    // painted in place, and no line is drawn again.
+    // A line's click switches workspace, which changes where a new note would go: no line is drawn again for it, and the
+    // new-task window opened after it starts on the new workspace.
     [Fact]
     public void A_workspace_switch_redraws_no_row() => StaThread.Run(() =>
     {
@@ -3119,90 +3050,8 @@ public partial class TasksBoardTests
 
         Assert.Equal(sparrow.Id, t.Harness.Manager.CurrentWorkspaceId.Value);
         Assert.Equal(rebuilds, t.Window.Rebuilds);
-        Assert.Equal("Sparrow ▾", Inside(ButtonNamed(t.Window, "Add to workspace")).OfType<TextBlock>().Single().Text);
-    });
-
-    // (d) 2026-11-23, Petre, of the add row's "on Deskbar site ▾": "dropdown doesn't work". The chip is a flat button
-    // whose own Click handler marks the click handled, and the menu was opened from a second Click handler added after
-    // it, which WPF then never calls (a handler added with += is skipped once an earlier one on the same element has
-    // handled the event). A routed click on the real chip opens the menu, and a pick lands on the next note.
-    [Fact]
-    public void The_add_rows_workspace_chip_opens_its_menu_and_a_pick_lands() => StaThread.Run(() =>
-    {
-        using var t = Build();
-        t.Controller.Show();
         Click(ButtonNamed(t.Window, "Add"));
-
-        Click(ButtonNamed(t.Window, "Add to workspace"));
-
-        var menu = Assert.IsAssignableFrom<ContextMenu>(t.Window.OpenedMenu);
-        Assert.True(menu.IsOpen);
-        Click(WorkspaceChipMenu.Chips(menu).First(c => AutomationProperties.GetName(c) == "Sparrow"));
-        Assert.False(menu.IsOpen);
-        Assert.Equal("Sparrow ▾", Inside(ButtonNamed(t.Window, "Add to workspace")).OfType<TextBlock>().Single().Text);
-
-        Assert.True(t.Window.TypeNote("encrypt data", Key.Enter));
-        Assert.Equal(t.Sparrow, t.Tasks.Board.Tasks.Single(x => x.Title == "encrypt data").WorkspaceId.Value);
-    });
-
-    // Ruling 37 in the window's List: the add row has a line's two toggles; the note takes their flags and tops that
-    // quadrant, and they are off again after the add.
-    [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public void A_note_added_in_the_list_takes_the_toggles_flags(bool important, bool urgent) => StaThread.Run(() =>
-    {
-        using var t = Build();
-        t.Tasks.AddNote("already there", t.Gepha, QuadrantOf.Flags(important, urgent));
-        t.Controller.Show();
-        Click(ButtonNamed(t.Window, "Add"));
-
-        if (important) Click(ButtonNamed(t.Window, "Add as important"));
-        if (urgent) Click(ButtonNamed(t.Window, "Add as urgent"));
-        Assert.True(t.Window.TypeNote("Pay rent", Key.Enter));
-
-        var added = t.Tasks.Board.Tasks.Single(x => x.Title == "Pay rent");
-        Assert.Equal((important, urgent), (added.Important, added.Urgent));
-        Assert.Equal(added.Id, t.Tasks.Board.Group(QuadrantOf.Flags(important, urgent))[0].Id);
-        Click(ButtonNamed(t.Window, "Add"));
-        Assert.Equal("off", AutomationProperties.GetItemStatus(ButtonNamed(t.Window, "Add as important")));
-        Assert.Equal("off", AutomationProperties.GetItemStatus(ButtonNamed(t.Window, "Add as urgent")));
-    });
-
-    // Petre: "actually use the box which is active when adding through the matrix". In the Matrix the toggles are the
-    // active cell: quadrant II at first, outlined; a press in a cell makes it active and turns the toggles to its flags;
-    // a toggle moves the active cell; a new task lands at the top of the active cell.
-    [Fact]
-    public void In_the_matrix_a_note_goes_to_the_active_cell() => StaThread.Run(() =>
-    {
-        using var t = Build();
-        t.Tasks.AddNote("urgent one", t.Gepha, Quadrant.III);
-        Assert.True(t.Harness.Manager.SetTasksMatrix(true).IsSuccess);
-        t.Controller.Show();
-        Click(ButtonNamed(t.Window, "Add"));
-
-        Assert.Equal(Quadrant.II, t.Window.ActiveCell);
-        Assert.Equal(Quadrant.II, t.Window.HighlightedCell);
-        Assert.Equal("on", AutomationProperties.GetItemStatus(ButtonNamed(t.Window, "Add as important")));
-        Assert.Equal("off", AutomationProperties.GetItemStatus(ButtonNamed(t.Window, "Add as urgent")));
-
-        // A press in cell III makes it the active one.
-        t.Window.PressInCell(Quadrant.III);
-        Assert.Equal(Quadrant.III, t.Window.HighlightedCell);
-        Assert.Equal("off", AutomationProperties.GetItemStatus(ButtonNamed(t.Window, "Add as important")));
-        Assert.Equal("on", AutomationProperties.GetItemStatus(ButtonNamed(t.Window, "Add as urgent")));
-        Assert.True(t.Window.TypeNote("next urgent", Key.Enter));
-        var added = t.Tasks.Board.Tasks.Single(x => x.Title == "next urgent");
-        Assert.Equal(added.Id, t.Tasks.Board.Group(Quadrant.III)[0].Id);
-
-        // Turning important on moves the active cell to I, and the next note lands there.
-        Click(ButtonNamed(t.Window, "Add"));
-        Click(ButtonNamed(t.Window, "Add as important"));
-        Assert.Equal(Quadrant.I, t.Window.HighlightedCell);
-        Assert.True(t.Window.TypeNote("both", Key.Enter));
-        Assert.Equal(Quadrant.I, t.Tasks.Board.Tasks.Single(x => x.Title == "both").Quadrant);
+        Assert.Equal(sparrow.Id, t.Controller.AddTaskWindowShown!.Target!.Workspace.Value);
     });
 
     // Ruling 40, the window's half: "…"'s Close settles a Claude task that is still in progress, as the bar's tick does.
@@ -3941,13 +3790,11 @@ public partial class TasksBoardTests
     // screen reader or a keyboard-driven tool does reaches the same press.
     [Theory]
     [InlineData("Workspace filter")]
-    [InlineData("Add to workspace")]
     public void UI_Automation_Invoke_opens_a_toolbar_dropdown(string name) => StaThread.Run(() =>
     {
         using var t = Build();
         t.Tasks.AddNote("here", t.Gepha);
         t.Controller.Show();
-        if (name == "Add to workspace") Click(ButtonNamed(t.Window, "Add"));
         var button = ButtonNamed(t.Window, name);
 
         var invoke = (System.Windows.Automation.Provider.IInvokeProvider)System.Windows.Automation.Peers.UIElementAutomationPeer
@@ -5341,188 +5188,6 @@ public partial class TasksBoardTests
         Assert.DoesNotContain(TasksWindow.StartWhenRoomText, MenuWords(plain.Window.OpenMenuFor(other)));
     });
 
-    // Task 494d34ee (Petre: "add a task from the window open on the screen as a separate button near the urgent/important
-    // buttons, ..."): the panel's add box has the camera beside its toggles. A press adds the window's picture as a task,
-    // with the box's words as its title, and starts Claude on it; no window to take is said on the problem line and adds
-    // nothing. Without a way to start Claude there is no camera.
-    [Fact]
-    public void The_add_box_camera_adds_the_window_in_front_and_starts_Claude() => StaThread.Run(() =>
-    {
-        var stateDir = Directory.CreateTempSubdirectory("deskbar-shot-").FullName;
-        try
-        {
-            var started = new List<Guid>();
-            var window = Result.Failure<WindowShot.Shot>(WindowShot.NoWindowText);
-            using var t = Build(startClaude: started.Add, stateDir: stateDir, shootWindow: () => window);
-            t.Controller.Show();
-            Click(ButtonNamed(t.Window, "Add"));
-
-            // No window: the problem line says so, nothing is added, and the box stays open.
-            Click(ButtonNamed(t.Window, TasksWindow.AddFromWindowText));
-            Assert.Empty(t.Tasks.Board.Tasks);
-            Assert.True(t.Window.AddBoxShown);
-            Assert.Equal(WindowShot.NoWindowText, t.Window.ProblemText.Text);
-
-            window = Result.Success(FloatingBarTaskListTests.FakeShot("Picture of the window \"Inbox\" (Outlook) on screen."));
-            t.Window.AddBox.Text = "Answer this";
-            Click(ButtonNamed(t.Window, TasksWindow.AddFromWindowText));
-            var task = Assert.Single(t.Tasks.Board.Tasks);
-            Assert.Equal("Answer this", task.Title);
-            Assert.Contains("Picture of the window \"Inbox\" (Outlook) on screen.", task.Description);
-            Assert.Contains("task-images", task.Description);
-            Assert.False(t.Window.AddBoxShown);
-            Assert.Equal("", t.Window.ProblemText.Text);
-            t.Window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-            Assert.Equal([task.Id], started);
-
-            // A copy that cannot start Claude has no camera, even with a way to shoot.
-            using var plain = Build(shootWindow: () => window);
-            plain.Controller.Show();
-            Click(ButtonNamed(plain.Window, "Add"));
-            Assert.False(HasButtonNamed(plain.Window, TasksWindow.AddFromWindowText));
-        }
-        finally
-        {
-            Directory.Delete(stateDir, recursive: true);
-        }
-    });
-
-    // Task 3c40dec9 (Petre: "when adding a task, have a button to start immediately with claude"): the add box has a Start
-    // Claude button after its flag toggles, and Enter in the box does what it does (task 64c9eb8f, "switch enter vs
-    // ctrl+enter"; Ctrl+Enter did until then): the note is added, the box closes, and the new task goes to `startClaude`
-    // (the App's ClaudeTaskActions.Offer) once the key press is over. Ctrl+Enter only adds. An empty box adds and starts
-    // nothing. Without the seam there is no button and Enter only adds.
-    [Fact]
-    public void The_add_box_starts_Claude_on_the_note_with_its_button_or_Enter() => StaThread.Run(() =>
-    {
-        var started = new List<Guid>();
-        using var t = Build(startClaude: started.Add, enterStartsClaude: _ => true);
-        t.Controller.Show();
-        Click(ButtonNamed(t.Window, "Add"));
-
-        // The button on an empty box: nothing is added, nothing starts, and the box stays open.
-        Click(ButtonNamed(t.Window, TasksWindow.AddAndStartClaudeText));
-        t.Window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-        Assert.Empty(t.Tasks.Board.Tasks);
-        Assert.Empty(started);
-        Assert.True(t.Window.AddBoxShown);
-
-        Assert.True(t.Window.TypeNote("Fix the build", Key.Enter));
-        var task = Assert.Single(t.Tasks.Board.Tasks);
-        Assert.Equal("Fix the build", task.Title);
-        Assert.False(t.Window.AddBoxShown);
-        // Queued past the key press (an Input-priority dispatch): a lower priority runs after it.
-        t.Window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-        Assert.Equal([task.Id], started);
-
-        // Ctrl+Enter only adds.
-        Click(ButtonNamed(t.Window, "Add"));
-        Assert.True(t.Window.TypeNote("Pay rent", Key.Enter, ModifierKeys.Control));
-        t.Window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-        Assert.Equal(2, t.Tasks.Board.Tasks.Count);
-        Assert.Equal([task.Id], started);
-
-        // Without the seam (a copy without Claude sessions): no button, and Enter only adds, as Ctrl+Enter does.
-        using var plain = Build();
-        plain.Controller.Show();
-        Click(ButtonNamed(plain.Window, "Add"));
-        Assert.False(HasButtonNamed(plain.Window, TasksWindow.AddAndStartClaudeText));
-        Assert.True(plain.Window.TypeNote("Errand", Key.Enter));
-        Assert.Single(plain.Tasks.Board.Tasks);
-    });
-
-    // Task 567c28f9 (Petre: "two more buttons for adding a note and adding a task AND opening its window"). The note
-    // button adds and starts nothing, as Ctrl+Enter does; the open-in-window button adds and hands the task to the start
-    // that opens its window (`startClaudeAndOpen`), never to the plain one. Without that seam the open button is not
-    // drawn; the note button always is.
-    [Fact]
-    public void The_add_box_note_and_open_buttons_add_and_start_as_named() => StaThread.Run(() =>
-    {
-        var started = new List<Guid>();
-        var opened = new List<Guid>();
-        using var t = Build(startClaude: started.Add, startClaudeInBackground: started.Add, startClaudeAndOpen: opened.Add);
-        t.Controller.Show();
-
-        Click(ButtonNamed(t.Window, "Add"));
-        t.Window.AddBox.Text = "Call the bank";
-        Click(ButtonNamed(t.Window, TasksWindow.AddAsNoteText));
-        t.Window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-        Assert.Equal("Call the bank", Assert.Single(t.Tasks.Board.Tasks).Title);
-        Assert.False(t.Window.AddBoxShown);
-        Assert.Empty(started);
-        Assert.Empty(opened);
-
-        Click(ButtonNamed(t.Window, "Add"));
-        t.Window.AddBox.Text = "Fix the build";
-        Click(ButtonNamed(t.Window, TasksWindow.AddStartAndOpenText));
-        t.Window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-        Assert.Equal([t.Tasks.Board.Tasks.Single(x => x.Title == "Fix the build").Id], opened);
-        Assert.Empty(started);
-
-        using var plain = Build(startClaude: _ => { });
-        plain.Controller.Show();
-        Click(ButtonNamed(plain.Window, "Add"));
-        Assert.False(HasButtonNamed(plain.Window, TasksWindow.AddStartAndOpenText));
-        Assert.True(HasButtonNamed(plain.Window, TasksWindow.AddAsNoteText));
-    });
-
-    // Task 64c9eb8f: Enter starts Claude only where the App's rule says so (sessions on, Claude Code installed, a folder
-    // to start in), judged on the workspace the note goes to. Where it says no, Enter only adds, so a note on a
-    // workspace with no folder does not open a folder pick list on every add; the play button still starts it.
-    [Fact]
-    public void Enter_only_adds_where_Claude_cannot_start_on_the_workspace() => StaThread.Run(() =>
-    {
-        var started = new List<Guid>();
-        var asked = new List<Maybe<Guid>>();
-        using var t = Build(startClaude: started.Add, enterStartsClaude: workspace =>
-        {
-            asked.Add(workspace);
-            return false;
-        });
-        t.Controller.Show();
-        Click(ButtonNamed(t.Window, "Add"));
-        Assert.True(t.Window.TypeNote("Buy milk", Key.Enter));
-        t.Window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-        var task = Assert.Single(t.Tasks.Board.Tasks);
-        Assert.Empty(started);
-        // Asked about the workspace the note went to.
-        Assert.Equal([task.WorkspaceId], asked);
-
-        // The play button still starts Claude there: a press on it is a request for Claude.
-        Click(ButtonNamed(t.Window, "Add"));
-        t.Window.AddBox.Text = "Fix the build";
-        Click(ButtonNamed(t.Window, TasksWindow.AddAndStartClaudeText));
-        t.Window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-        Assert.Equal([t.Tasks.Board.Tasks.Single(x => x.Title == "Fix the build").Id], started);
-    });
-
-    // Task 7b17a573 (Petre: "only start a task and don't open a terminal. confirm it has started as a mild notification,
-    // don't even take me away from my current thread"): with the App's background start wired, Enter (Ctrl+Enter until
-    // task 64c9eb8f) hands the note
-    // to it and not to the line menu's start, and the note is not selected, so the panel stays on the task Petre had
-    // picked rather than scrolling to the new line.
-    [Fact]
-    public void Enter_starts_in_the_background_and_leaves_the_selection_alone() => StaThread.Run(() =>
-    {
-        var clicked = new List<Guid>();
-        var background = new List<Guid>();
-        var selection = new TaskSelection();
-        using var t = Build(selection: selection, startClaude: clicked.Add, startClaudeInBackground: background.Add,
-            enterStartsClaude: _ => true);
-        var picked = t.Tasks.AddNote("The thread I am reading", t.Gepha).Value.Id;
-        t.Controller.Show();
-        selection.Select(picked);
-
-        Click(ButtonNamed(t.Window, "Add"));
-        Assert.True(t.Window.TypeNote("Fix the build", Key.Enter));
-        t.Window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-
-        var task = t.Tasks.Board.Tasks.Single(x => x.Title == "Fix the build");
-        Assert.Equal([task.Id], background);
-        Assert.Empty(clicked);
-        Assert.Equal(picked, selection.Current.Value);
-    });
-
     // Spec, "Task history": the thread lists the task's sessions, newest first, each with when it joined and whether it
     // is working, idle, ended or expired, and an Open that does what going to that session does; an expired one (its
     // transcript gone) has no Open. A new list from `claude agents` redraws an open thread.
@@ -6593,136 +6258,6 @@ public partial class TasksBoardTests
         Assert.Single(t.Window.PendingImages(id));
     });
 
-    // --- pictures in the add box (task 5cc9f1d4: "paste an image into a new task ... as i can in comments") -------------
-
-    // + Add, Ctrl+V a screenshot, type a title, Enter: one new task, the words its title and the picture its description,
-    // saved as a file under the new task's own id. The box closes with nothing left waiting in it.
-    [Fact]
-    public void A_picture_pasted_into_the_add_box_becomes_the_new_tasks_description() => StaThread.Run(() =>
-    {
-        var root = ScratchRoot();
-        try
-        {
-            using var t = Build(stateDir: root);
-            t.Controller.Show();
-            Click(ButtonNamed(t.Window, "Add"));
-
-            Assert.True(t.Window.PasteIntoAdd(BitmapData()));
-            Assert.Single(RemoveButtons(t.Window));
-            Assert.True(t.Window.TypeNote("Bar looks wrong", Key.Enter));
-
-            var task = Assert.Single(t.Tasks.Board.Tasks);
-            Assert.Equal("Bar looks wrong", task.Title);
-            var parts = TaskImages.Split(task.Description);
-            Assert.Equal("", parts.Text);
-            var picture = Assert.Single(parts.Images);
-            Assert.StartsWith($"task-images/{task.Id}/", picture);
-            Assert.True(File.Exists(TaskImages.Resolve(picture, root).Value));
-            Assert.False(t.Window.AddBoxShown);
-            Assert.Empty(t.Window.AddBoxImages);
-        }
-        finally { Directory.Delete(root, true); }
-    });
-
-    // Petre: "also let me add just the image without a title too". Enter with only pictures adds a task called "Picture".
-    [Fact]
-    public void A_picture_alone_adds_a_task_called_picture() => StaThread.Run(() =>
-    {
-        var root = ScratchRoot();
-        try
-        {
-            using var t = Build(stateDir: root);
-            t.Controller.Show();
-            Click(ButtonNamed(t.Window, "Add"));
-
-            t.Window.PasteIntoAdd(BitmapData());
-            Assert.True(t.Window.TypeNote("", Key.Enter));
-
-            var task = Assert.Single(t.Tasks.Board.Tasks);
-            Assert.Equal("Picture", task.Title);
-            Assert.Single(TaskImages.Split(task.Description).Images);
-        }
-        finally { Directory.Delete(root, true); }
-    });
-
-    // Without pictures nothing changes: Enter on an empty box adds nothing and a plain note has no description.
-    [Fact]
-    public void The_add_box_without_pictures_adds_as_before() => StaThread.Run(() =>
-    {
-        using var t = Build();
-        t.Controller.Show();
-        Click(ButtonNamed(t.Window, "Add"));
-
-        Assert.False(t.Window.TypeNote("", Key.Enter));
-        Assert.Empty(t.Tasks.Board.Tasks);
-        Assert.False(t.Window.PasteIntoAdd(new DataObject(DataFormats.UnicodeText, "just words")));
-        Assert.True(t.Window.TypeNote("Call the bank", Key.Enter));
-        Assert.Equal("", Assert.Single(t.Tasks.Board.Tasks).Description);
-    });
-
-    // A note of several lines (task 98420dbc). The box wraps and takes line breaks; Shift+Enter is left to it, so it adds
-    // nothing, while Enter adds the first line as the title and the rest as the description.
-    [Fact]
-    public void A_note_of_several_lines_is_a_title_and_a_description() => StaThread.Run(() =>
-    {
-        using var t = Build();
-        t.Controller.Show();
-        Click(ButtonNamed(t.Window, "Add"));
-
-        Assert.False(t.Window.TypeNote("Fix the strip", Key.Enter, ModifierKeys.Shift));
-        Assert.Empty(t.Tasks.Board.Tasks);
-        Assert.True(t.Window.TypeNote("Fix the strip\nit overlaps the taskbar\non the second screen", Key.Enter));
-
-        var task = Assert.Single(t.Tasks.Board.Tasks);
-        Assert.Equal("Fix the strip", task.Title);
-        Assert.Equal("it overlaps the taskbar\non the second screen", task.Description);
-    });
-
-    // Lines after the title and pasted pictures together: the text comes first in the description, then the pictures.
-    [Fact]
-    public void A_note_of_several_lines_keeps_its_pictures_after_the_text() => StaThread.Run(() =>
-    {
-        var root = ScratchRoot();
-        try
-        {
-            using var t = Build(stateDir: root);
-            t.Controller.Show();
-            Click(ButtonNamed(t.Window, "Add"));
-
-            t.Window.PasteIntoAdd(BitmapData());
-            Assert.True(t.Window.TypeNote("Bar looks wrong\nsee the gap on the left", Key.Enter));
-
-            var task = Assert.Single(t.Tasks.Board.Tasks);
-            Assert.Equal("Bar looks wrong", task.Title);
-            var parts = TaskImages.Split(task.Description);
-            Assert.Equal("see the gap on the left", parts.Text);
-            Assert.Single(parts.Images);
-        }
-        finally { Directory.Delete(root, true); }
-    });
-
-    // Esc closes the box and the waiting pictures go with it: the next + Add starts empty, and no file was written.
-    [Fact]
-    public void Esc_drops_the_add_boxs_pictures() => StaThread.Run(() =>
-    {
-        var root = ScratchRoot();
-        try
-        {
-            using var t = Build(stateDir: root);
-            t.Controller.Show();
-            Click(ButtonNamed(t.Window, "Add"));
-            t.Window.PasteIntoAdd(BitmapData());
-
-            Assert.True(t.Window.Press(Key.Escape, ModifierKeys.None));
-            Click(ButtonNamed(t.Window, "Add"));
-
-            Assert.Empty(t.Window.AddBoxImages);
-            Assert.Empty(RemoveButtons(t.Window));
-            Assert.Empty(Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories));
-        }
-        finally { Directory.Delete(root, true); }
-    });
-
     // "Add subtask…" takes pictures too: the subtask gets them as its description, under its own id. The box is the one in
     // the thread (task 0eb943d8).
     [Fact]
@@ -6899,7 +6434,6 @@ public partial class TasksBoardTests
 
         Assert.True(t.Window.ThreadShown(parent.Id));
         Assert.NotNull(t.Window.SubtaskBoxShown);
-        Assert.False(t.Window.AddBoxShown);
         Assert.False(HasButtonNamed(t.Window, "Add subtask"));
         Assert.True(t.Window.TypeSubtask("Write the notes", Key.Enter));
 
@@ -6907,7 +6441,6 @@ public partial class TasksBoardTests
         Assert.Equal(Maybe.From(parent.Id), child.ParentId);
         Assert.Equal(t.Sparrow, child.WorkspaceId.Value);
         Assert.Null(t.Window.SubtaskBoxShown);
-        Assert.False(t.Window.AddBoxShown);
         Assert.Equal(child.Id, selection.Current.Value);
         Assert.False(t.Window.ThreadShown(parent.Id));
         Assert.True(t.Window.ThreadShown(child.Id));
@@ -7138,7 +6671,6 @@ public partial class TasksBoardTests
         // box right there.
         Click(ButtonNamed(t.Window, "Add subtask"));
         Assert.NotNull(t.Window.SubtaskBoxShown);
-        Assert.False(t.Window.AddBoxShown);
     });
 
     // Task a78ce57a ("i can't really tell the subtask is closed"). In its parent's thread a closed

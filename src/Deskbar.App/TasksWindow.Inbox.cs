@@ -17,14 +17,14 @@ namespace Deskbar.App;
 //
 //   THE FRAME   while the Inbox shows, the panel takes the mockup's colours (InboxLook), the toolbar's title line and chip
 //               rows give way to the Inbox's header (InboxHeader), and the view switch moves to a footer (InboxFooter):
-//                 1. "Tasks", then "+ New" (today's add box, under the header) and the panel's ×; the search box (today's,
+//                 1. "Tasks", then "+ New" (the new-task window, AddTaskWindow) and the panel's ×; the search box (today's,
 //                    Ctrl+F too) sits under the header, always on show over the lines (task b14e4203, PaintSearchRow);
 //                 2. the tabs, Needs you, Claude and Notes, then All (the three together), each with its mark and its
 //                    count;
 //                 3. "This workspace | Everywhere" (today's Current workspace checkbox, same memory), and Filter, which
 //                    unfolds a sheet under the header holding today's chip rows, every one of them: the very Filters panel
 //                    the toolbar draws (DrawFilters), moved into the sheet while the Inbox shows and back when it goes.
-//               Then the manager's violet line, the add box and the problem line, all as today, then the lines.
+//               Then the manager's violet line and the problem line, all as today, then the lines.
 //               Leaving the Inbox puts every one of these back as it was, so List, Matrix and Stats are drawn exactly as
 //               before, but for the footer: that one stays, as the panel's foot in every view (PaintInboxChrome).
 //   THE LINES   the chosen tab's lines under captions (TasksWindow.InboxLine.cs), drawn into the List's own panel (Rows),
@@ -297,7 +297,6 @@ public partial class TasksWindow
         EmptyText.Foreground = InboxLook.Ink3;
         EmptyText.Visibility = lines.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         PaintColumnHeader(false, view.Sort);
-        PaintAddPlace();
         PaintInboxSelection();
         ApplyInboxGlow();
         ApplyInboxReveal(); // a terminal in front that switched the tab (TasksWindow.InboxPage.cs, InboxFollowsSelection)
@@ -312,12 +311,12 @@ public partial class TasksWindow
     {
         InboxTab.NeedsYou => "Nothing needs you.",
         InboxTab.Claude => "Claude is not on any of these.",
-        InboxTab.Notes => "No notes here. \"+ New\" writes one.",
+        InboxTab.Notes => "No notes here. \"+ New\" writes a new task.",
         // All is empty only when the other three are, which the view's own empty text says first (DrawInbox reads it when
         // no group has a row); this is for a filter that leaves the groups but none of their lines on show.
         // Recent (task 21476d41) lists only what he added in the last week, so an empty one says that, not "nothing here".
-        InboxTab.Recent => $"Nothing you added in the last {InboxRecent.Days} days. \"+ New\" writes a note.",
-        _ => "Nothing here. \"+ New\" writes a note.",
+        InboxTab.Recent => $"Nothing you added in the last {InboxRecent.Days} days. \"+ New\" writes a new task.",
+        _ => "Nothing here. \"+ New\" writes a new task.",
     };
 
     // --- the header --------------------------------------------------------------------------------------------------
@@ -329,10 +328,10 @@ public partial class TasksWindow
         var top = new DockPanel { Height = 30, LastChildFill = true };
         var close = GlyphButton("x", ClosePanelText, () => Actions?.ClosePanel(), "Close the tasks panel");
         var add = InboxButton(Row(InboxMarks.Icon("plus", 14, InboxLook.Ink), Text("New", 12.5, InboxLook.Ink, FontWeights.SemiBold)),
-            "New", ShowAdd, new Thickness(8, 0, 11, 0), InboxLook.Raised, 9);
+            "New", () => Actions?.OpenNewTask?.Invoke(), new Thickness(8, 0, 11, 0), InboxLook.Raised, 9);
         add.Height = 30;
         add.Margin = new Thickness(4, 0, 4, 0);
-        add.ToolTip = "Write a note";
+        add.ToolTip = "Write a new task in its own window (Shift+N)";
         // No search button here any more: the search row under the header is always on show (PaintSearchRow).
         new[] { close, add }.ToList().ForEach(b =>
         {

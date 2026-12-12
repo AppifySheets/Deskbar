@@ -536,13 +536,13 @@ Claude: it is added and Claude starts on it in the background, in the workspace'
 has no folder to start in (a workspace with no repo, Claude sessions turned off, or Claude Code not installed), Enter only adds the note. To only
 add it anywhere, press Ctrl+Enter instead (it asks for the workspace the same way): the new note is selected and glows
 blue for a moment, so you can see where it landed. The play button after the flag toggles starts Claude as Enter does,
-and asks for a folder when the workspace has none; the tasks panel's own add box works the same. Two buttons sit just
+and asks for a folder when the workspace has none. Two buttons sit just
 before the play button: the note adds the task for you without Claude, as Ctrl+Enter does, and the window button adds it,
 starts Claude and then opens the task in a window of its own, for a task you want to follow from its first message. When Claude starts, no
 terminal or window opens, and the keyboard goes back to where you were typing: the task starts in the background. The
 "running · pending" chip after the kind buttons counts every task Claude runs or is about to run, whoever it is assigned
 to; click it for the list, pending first and the task you just started highlighted, and click a task to open it. The camera beside the flag toggles does the same with a picture of the window you were working in: the task gets the picture and the window's name, and Claude starts on it. Type `/` at the start of the box to pick one of the repo's own Claude Code
-skills for that workspace, the ones its repos keep in `.claude/skills` (the list comes from Claude Code itself), and the session starts by running it. The microphone at the box's right end (or Ctrl+M) records a voice note and writes its words into the box, on this PC, in English or Georgian; every task and comment box has one (see [Voice notes](docs/features/tasks.md#voice-notes)). A line on the bar has no tick box, so a long title
+skills for that workspace, the ones its repos keep in `.claude/skills` (the list comes from Claude Code itself), and the session starts by running it. The microphone at the box's right end (or Ctrl+M) records a voice note and writes its words into the box, on this PC, in English or Georgian; the new-task window and the tasks panel's subtask and comment boxes have one too (see [Voice notes](docs/features/tasks.md#voice-notes)). A line on the bar has no tick box, so a long title
 gets its whole second row; click a line to open its task in the tasks panel, and close it there or
 with Close in the line's right-click menu, with six seconds to undo. In the tasks panel a line you close
 keeps its place, struck through and with Undo, for as long as you keep working in the panel, so the lines
@@ -638,8 +638,9 @@ The panel works from the keyboard alone. Up and Down (Home, End) walk the lines,
 page in the Inbox (its thread in the List), and Esc goes back. Left and Right switch the Inbox's tabs, and Ctrl+1 to
 Ctrl+4 switch between Inbox, List, Matrix and Stats. The menu key or Shift+F10 opens the task's ... menu, then the
 arrows walk it. C goes to the comment box, P opens the task's pull request, W moves it to another workspace, R
-rechecks its state and N adds a task. A page opens with the keyboard in its comment box, so there the letters are
-Alt+P, Alt+W, Alt+R and Alt+N, and Page Up and Page Down scroll the page. Press ? or F1, or click "? keys" at the
+rechecks its state, N puts the keyboard in the bar's add box and Shift+N opens a window for writing a new task. A page
+opens with the keyboard in its comment box, so there the letters are Alt+P, Alt+W, Alt+R and Alt+N, and Page Up and Page
+Down scroll the page. Press ? or F1, or click "? keys" at the
 panel's foot, for a card listing the keys of the view you are in.
 
 In the tasks panel the menu's actions are also small buttons on the line itself, before its "⋯": Edit, Open in

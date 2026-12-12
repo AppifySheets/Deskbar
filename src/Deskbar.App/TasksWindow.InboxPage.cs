@@ -178,7 +178,7 @@ public partial class TasksWindow
         if (inboxPage is not { } id || latest?.Inbox is null || renaming is not null) return false;
         // A comment box with text in it keeps F2 (typing goes on); an empty one gives it up, since a page opens with the
         // keyboard in its box (TasksWindow.PageFocus.cs) and F2 must still rename the page's task from there.
-        if (AddBoxShown && AddBox.IsKeyboardFocusWithin || SearchBox.IsKeyboardFocusWithin || subtaskBox?.IsKeyboardFocusWithin == true
+        if (SearchBox.IsKeyboardFocusWithin || subtaskBox?.IsKeyboardFocusWithin == true
             || commentBoxes.Values.Any(box => box.IsKeyboardFocusWithin && box.Text.Length > 0)) return false;
         BeginRename(id);
         return true;
