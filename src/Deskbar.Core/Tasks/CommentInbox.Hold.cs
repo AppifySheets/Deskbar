@@ -53,8 +53,10 @@ public sealed partial class CommentInbox
         Away,
     }
 
-    /// <summary>The end of a hold, and the claimed message's bytes when it <see cref="HoldEnd.Woke"/> (empty otherwise).</summary>
-    public sealed record Held(HoldEnd End, byte[] Words);
+    /// <summary>The end of a hold, and the claimed message's bytes when it <see cref="HoldEnd.Woke"/> (empty otherwise).
+    /// <paramref name="Why"/> names which look ended an <see cref="HoldEnd.Ended"/> hold, for the client's trace line
+    /// (Deskbar task 9beb03dc, see WaiterHold.Run): empty for the other ends.</summary>
+    public sealed record Held(HoldEnd End, byte[] Words, string Why = "");
 
     /// <summary>The longest a hold goes between two looks without any change to the session's files.</summary>
     public static readonly TimeSpan HoldTick = TimeSpan.FromSeconds(2);
@@ -69,7 +71,12 @@ public sealed partial class CommentInbox
     // The waiter script names it too (ClaudeSkill.WaitScript), so the name must not change.
     public const string DeskbarMarkName = "deskbar.running";
 
-    static readonly Held Ended = new(HoldEnd.Ended, []);
+    // The quiet ends, each saying which look ended it (Deskbar task 9beb03dc): on 2026-12-11 a waiter that had registered
+    // went missing without a word, and nothing could tell which of these it was.
+    static readonly Held NotTheSessions = new(HoldEnd.Ended, [], "the session's gen file names another waiter, or none (retired or replaced)");
+    static readonly Held ClaudeGone = new(HoldEnd.Ended, [], "the session's Claude process or the waiter script has gone");
+    static readonly Held Cancelled = new(HoldEnd.Ended, [], "cancelled");
+    static readonly Held NotAName = new(HoldEnd.Ended, [], "the session id is not one the inbox takes");
 
     string DeskbarMarkPath => Path.Combine(folder, DeskbarMarkName);
 
@@ -81,7 +88,7 @@ public sealed partial class CommentInbox
     public async Task<Held> Hold(string sessionId, long generation, Func<bool> claudeRuns, Func<bool> deskbarRuns, TimeSpan tick,
         CancellationToken token = default)
     {
-        if (Named(sessionId) is not { IsSuccess: true, Value: var name }) return Ended;
+        if (Named(sessionId) is not { IsSuccess: true, Value: var name }) return NotAName;
 
         // Released once per change; a burst of changes only means a few extra looks, each of which is cheap. Never
         // disposed (review of the branch): a watcher's callback already running as the subscription goes (the claim's own
@@ -100,7 +107,7 @@ public sealed partial class CommentInbox
         }
         catch (OperationCanceledException)
         {
-            return Ended;
+            return Cancelled;
         }
     }
 
@@ -108,9 +115,9 @@ public sealed partial class CommentInbox
     // Orphans reads it (its comment has the measurement): a plain read holds it against Register's write and Retire's
     // delete, and a hold looks on every change, so it would collide with exactly the write that set it off.
     Held? Look(string name, long generation, Func<bool> claudeRuns, Func<bool> deskbarRuns) =>
-        !SharedGenerationOf(GenPath(name)).Map(found => found == generation).GetValueOrDefault(false) ? Ended
+        !SharedGenerationOf(GenPath(name)).Map(found => found == generation).GetValueOrDefault(false) ? NotTheSessions
         : Claimed(name, generation) is { HasValue: true } words ? new Held(HoldEnd.Woke, words.Value)
-        : !claudeRuns() ? Ended
+        : !claudeRuns() ? ClaudeGone
         : !deskbarRuns() ? new Held(HoldEnd.Away, [])
         : null;
 

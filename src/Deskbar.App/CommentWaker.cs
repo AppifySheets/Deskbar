@@ -521,6 +521,8 @@ sealed class CommentWaker : IDisposable
         // a restart dropped it. One arrival, one turn, so every delivery still gets exactly one.
         subscription = comments.Merge(reevaluations).Merge(stalled).Merge(regenerations).Merge(deploys).Merge(watched).Merge(deployChecks)
             .Merge(retries).Merge(released).Merge(typedRetries).Merge(unpicked).Merge(replayed)
+            // Messages a retired waiter left unread (Deskbar task 9beb03dc, Orphaned).
+            .Merge(leftovers)
             // His held comment sent now (Deskbar task 3fa342e8, SendHeld).
             .Merge(sentNow)
             .Where(_ => enabled())
@@ -1570,6 +1572,53 @@ sealed class CommentWaker : IDisposable
             .ToList();
         stranded = stranded.RemoveRange(due.Select(pair => pair.Key));
         return due.Select(pair => Unstranded(pair.Key, pair.Value));
+    }
+
+    // --- messages a retired waiter left unread (Deskbar task 9beb03dc) ----------------------------------------------------
+
+    // A WAITER RETIRED WITH MESSAGES STILL IN ITS INBOX. Measured on 2026-12-11, task 861bbb5a: its session asked for a
+    // deploy and stopped at 11:48:03, in the same second the user's update to 2.6.202 restarted Deskbar. Its waiter
+    // registered with the new Deskbar at 11:48:21, yet no client was holding after that, so the deploy settle (11:59), the
+    // stalled ask (12:14) and the manager's comment (12:48) all went into its inbox because a waiter was on the books. At
+    // 12:48 its Claude process ended, the minute sweep retired the waiter at 12:49 (CommentInbox.RetireOrphan), and nothing
+    // looked at the inbox again: a delivery only ever acts when a new message arrives, so the four messages sat there for a
+    // day under "Asleep, a comment wakes it", and the task was "Went quiet".
+    //
+    // So the sweep calls Orphaned for every waiter it retires (App.xaml.cs, the orphan sweep), and when the inbox still holds
+    // something and an open task has the session, the inbox is taken and delivered through the one queue like any other
+    // message: with the waiter retired and the process gone, the plan is a resume with the words. It is Deskbar's own
+    // message (ByUser false) even when the user's comment is among the words, as the stranded comment's retry counts the
+    // inbox by its first owner: the user's comments already took their own road when they arrived, and this is the late
+    // pickup of whatever went into a dead waiter's inbox. So it waits for a slot under the usage pace like the nudges in it
+    // would have, and is dropped when its turn comes if a new waiter has taken over meanwhile (a resume by the user, a
+    // typed turn) or the inbox emptied. Quiet: the thread already shows what each message said.
+    readonly System.Reactive.Subjects.Subject<Delivery> leftovers = new();
+
+    /// <summary>
+    /// A waiter of <paramref name="sessionId"/> was retired because its Claude process had gone (the orphan sweep): what
+    /// its inbox still holds is delivered by a resume. Nothing when the inbox is empty or no open task has the session.
+    /// </summary>
+    public void Orphaned(string sessionId)
+    {
+        if (!inbox.Waiting(sessionId)) return;
+        if (tasks.Board.Tasks.FirstOrDefault(t => t.IsOpen && t.Sessions.Any(session => session.Id == sessionId)) is not { } task) return;
+        trace?.Invoke($"comment waker: {sessionId}'s waiter was retired with messages in its inbox, so the session is resumed with them");
+        var taken = Maybe<string>.None;
+        leftovers.OnNext(new Delivery(task.Id, "messages left in a retired waiter's inbox", _ => "")
+        {
+            Reason = WakeReason.LeftInInbox,
+            Quiet = true,
+            // One per task while it waits for a slot: a second sweep retiring the same session's next waiter finds the same
+            // inbox, and the first delivery takes all of it.
+            HeldOnce = "left-in-inbox:" + sessionId,
+            StillDue = () => Open(task.Id) && inbox.Lapsed(sessionId) && inbox.Waiting(sessionId),
+            Compose = _ =>
+            {
+                taken = inbox.Take(sessionId);
+                return Task.FromResult(taken.GetValueOrDefault(""));
+            },
+            Undelivered = () => taken.Tap(text => inbox.Deliver(sessionId, text)),
+        });
     }
 
     // --- a comment taken but not picked up (task 9174d637) ---------------------------------------------------------------

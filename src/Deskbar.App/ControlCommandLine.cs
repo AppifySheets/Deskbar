@@ -45,7 +45,8 @@ static class ControlCommandLine
     // what its script reads (WaiterHold, task 10b92dfd); every other command is asked and printed as before.
     public static int Run(IReadOnlyList<string> args) =>
         WaiterHold.Wants(args.Skip(1).ToList()) is { HasValue: true } hold
-            ? WaiterHold.Run(hold.Value, rest => Asked(rest).Reply, Console.OpenStandardOutput, Console.OpenStandardError)
+            // ClickTrace.Write: the client's end goes into the trace log while tracing is on (Deskbar task 9beb03dc).
+            ? WaiterHold.Run(hold.Value, rest => Asked(rest).Reply, Console.OpenStandardOutput, Console.OpenStandardError, trace: ClickTrace.Write)
             : Printed(Asked(args.Skip(1).ToList()));
 
     // Off the UI thread and waited for synchronously. Nothing in the client needs the dispatcher,

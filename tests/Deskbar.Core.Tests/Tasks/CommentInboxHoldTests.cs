@@ -72,6 +72,8 @@ public sealed class CommentInboxHoldTests : IDisposable
         var held = await Held(old.Generation, Short);
 
         Assert.Equal(CommentInbox.HoldEnd.Ended, held.End);
+        // The end names its look, for the client's trace line (Deskbar task 9beb03dc).
+        Assert.StartsWith("the session's gen file", held.Why);
         Assert.True(File.Exists(old.InboxPath));
     }
 
@@ -119,6 +121,7 @@ public sealed class CommentInboxHoldTests : IDisposable
         var held = await hold.WaitAsync(TimeSpan.FromSeconds(10));
 
         Assert.Equal(CommentInbox.HoldEnd.Ended, held.End);
+        Assert.StartsWith("the session's Claude process", held.Why);
     }
 
     // A message already there is handed over even when the Claude process, or Deskbar, has just gone: the claim comes first.

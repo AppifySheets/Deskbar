@@ -86,10 +86,16 @@ public static class WaiterHold
     // `register` sends the claude-wait and returns the reply, shaped as for any hook. `claudeRuns`, `deskbarRuns` and `tick`
     // are seams for the tests; left null, the real checks: the Claude process above this one (ClaudeProcess.Above, the same
     // walk the registration makes), and the Deskbar that marked itself running in the inbox folder.
+    //
+    // `trace` (Deskbar task 9beb03dc) gets one line per end: a registration that was refused, and how the hold ended and
+    // why. On 2026-12-11 a session's waiter registered with a Deskbar that had just updated itself and then went missing:
+    // the watch's nudge, the stalled ask and the manager's comment all went into an inbox nobody read for an hour, and no
+    // log said whether the client ended quietly, stepped aside or never held at all. The GUI exe's `ctl` passes
+    // ClickTrace.Write (so the line lands in the same trace log, only while tracing is on); the Store console passes none.
     public static int Run(Request request, Func<IReadOnlyList<string>, ControlReply> register, Func<Stream> stdout, Func<Stream> stderr,
-        Func<bool>? claudeRuns = null, Func<bool>? deskbarRuns = null, TimeSpan? tick = null)
+        Func<bool>? claudeRuns = null, Func<bool>? deskbarRuns = null, TimeSpan? tick = null, Action<string>? trace = null)
     {
-        var waiter = request.Held.HasValue ? request.Held : Registered(register(request.Rest));
+        var waiter = request.Held.HasValue ? request.Held : Registered(register(request.Rest), trace);
         if (waiter.HasNoValue) return 0;
         var (sessionId, generation) = waiter.Value;
 
@@ -100,7 +106,9 @@ public static class WaiterHold
 
         var inbox = new CommentInbox(request.Folder, () => DateTimeOffset.UtcNow);
         var tree = new Monitoring.ProcessTree();
-        var runs = claudeRuns ?? Both(ClaudeRuns(tree), ScriptRuns(tree));
+        // Which of the two process checks said no, for the trace line: the hold itself only knows that one did.
+        var gone = "";
+        var runs = claudeRuns ?? Both(Named(ClaudeRuns(tree), () => gone = "its Claude process"), Named(ScriptRuns(tree), () => gone = "its waiter script"));
         var deskbar = deskbarRuns ?? (() => DeskbarRuns(inbox, tree));
         TrimMemory();
         // Again every minute for as long as the hold lasts (TrimMemory has why), on a pool thread beside the hold's own.
@@ -111,13 +119,35 @@ public static class WaiterHold
 
         // Words that cannot be written go back to the inbox, and the session is not woken with nothing: the claim already
         // deleted them, so a write that failed would otherwise lose them.
-        return held.End switch
+        var code = held.End switch
         {
             CommentInbox.HoldEnd.Woke => Written(stderr, held.Words) ? Woke : PutBack(inbox, sessionId, held.Words),
             CommentInbox.HoldEnd.Away => Away,
             _ => 0,
         };
+        trace?.Invoke($"claude-hold {sessionId} waiter {generation.ToString(CultureInfo.InvariantCulture)}"
+                      + (request.Held.HasValue ? " (held again)" : "")
+                      + $": {EndWords(held, code, gone)}, exit {code.ToString(CultureInfo.InvariantCulture)}");
+        return code;
     }
+
+    // The trace line's account of an end (Run's `trace`). Never the claimed words themselves: they are the user's comment.
+    static string EndWords(CommentInbox.Held held, int code, string gone) => held.End switch
+    {
+        CommentInbox.HoldEnd.Woke when code == Woke => $"woke the session with {held.Words.Length} bytes",
+        CommentInbox.HoldEnd.Woke => "claimed a message but could not write it, so it went back to the inbox",
+        CommentInbox.HoldEnd.Away => "Deskbar went away, stepping aside until it is back",
+        _ when gone.Length > 0 && held.Why.StartsWith("the session's Claude process", StringComparison.Ordinal) => $"ended, {gone} has gone",
+        _ => $"ended, {held.Why}",
+    };
+
+    // A check that also says, once, that it was the one to answer no.
+    static Func<bool> Named(Func<bool> check, Action said) => () =>
+    {
+        var runs = check();
+        if (!runs) said();
+        return runs;
+    };
 
     static int PutBack(CommentInbox inbox, string sessionId, byte[] words)
     {
@@ -128,12 +158,25 @@ public static class WaiterHold
     static Func<bool> Both(Func<bool> first, Func<bool> second) => () => first() && second();
 
     // The registration's answer, "<session id> <generation>" (RemoteControl.ClaudeWait); none for anything else.
-    static Maybe<(string SessionId, long Generation)> Registered(ControlReply reply) =>
-        reply.ExitCode == ControlReply.Ok
-        && reply.Output.Split((char[])[' ', '\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries) is [var session, var number]
-        && long.TryParse(number, NumberStyles.None, CultureInfo.InvariantCulture, out var generation)
+    // A refusal, or an answer that does not read, is traced (Run's `trace`) with the first line of what Deskbar said.
+    static Maybe<(string SessionId, long Generation)> Registered(ControlReply reply, Action<string>? trace)
+    {
+        var waiter = reply.ExitCode == ControlReply.Ok
+                     && reply.Output.Split((char[])[' ', '\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries) is [var session, var number]
+                     && long.TryParse(number, NumberStyles.None, CultureInfo.InvariantCulture, out var generation)
             ? Maybe.From((session, generation))
             : Maybe<(string, long)>.None;
+        if (waiter.HasNoValue)
+            trace?.Invoke($"claude-hold: not registered, Deskbar answered {reply.ExitCode.ToString(CultureInfo.InvariantCulture)}: "
+                          + FirstLine(reply.Output));
+        return waiter;
+    }
+
+    static string FirstLine(string text) => text.Split('\n', 2)[0].Trim() switch
+    {
+        { Length: > 160 } line => line[..160] + "...",
+        var line => line,
+    };
 
     // Whether the session's Claude process still runs. A waiter with none found above it (an older Claude Code, a hand-run
     // claude-hold) is held as the script held it: until a newer waiter or Deskbar's retire ends it.
