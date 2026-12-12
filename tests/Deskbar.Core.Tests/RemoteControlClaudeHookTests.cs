@@ -3086,4 +3086,82 @@ public class RemoteControlClaudeHookTests
 
         Assert.Equal("TaskSpaces", tasks.Adopt(agent, Maybe<Guid>.None).Value.Title);
     }
+
+    // --- the sort-out session's briefing (sort-out session design, steps 4 and 6) -------------------------------------
+
+    const string SortOutFolder = @"C:\Users\me\AppData\Roaming\Deskbar\sort-out";
+
+    [Fact]
+    public void A_sort_out_task_gets_the_sort_out_briefing()
+    {
+        var manager = Started();
+        var task = tasks.AddSortOut("Fix the tray icon").Value;
+        Assert.Equal(ControlReply.Ok, Said(manager, "s1", SortOutFolder, "join", task.Id.ToString()).ExitCode);
+
+        var briefing = Hooked(manager, "SessionStart", source: "resume", from: SortOutFolder);
+
+        Assert.Contains("task hand-off", briefing);
+        Assert.Contains("never edit", briefing);
+        Assert.DoesNotContain("Keep working on it", briefing);
+    }
+
+    // Final review, I1: the folder is the sort-out session's identity. A session from the sort-out folder on a free task
+    // whose flag is down (cleared by a reboot's two missed polls, say) still reads the sort-out briefing when it comes back.
+    [Fact]
+    public void A_session_from_the_sort_out_folder_on_a_free_task_gets_the_sort_out_briefing_with_the_flag_down()
+    {
+        var manager = Started();
+        var task = tasks.AddNote("Fix the tray icon", Maybe<Guid>.None).Value;
+        Assert.Equal(ControlReply.Ok, Said(manager, "s1", SortOutFolder, "join", task.Id.ToString()).ExitCode);
+        Assert.False(tasks.Board.Tasks.Single(t => t.Id == task.Id).SortingOut);
+        var commands = new TaskSessionCommands(_ => Result.Success(), _ => [], (_, _, _) => Result.Success(), (_, _) => Result.Success())
+        {
+            SortOutFolder = SortOutFolder,
+        };
+
+        var reply = new RemoteControl(manager, tasks: tasks, longPath: LongPath, taskSessions: commands)
+            .Execute(["claude-hook", "--entry", "claude-vscode", "--attended", "1", "--from", SortOutFolder, "--json", HookOf("SessionStart", "s1", "resume")]);
+
+        Assert.Equal(ControlReply.Ok, reply.ExitCode);
+        Assert.Contains("task hand-off", reply.Output);
+        Assert.DoesNotContain("Keep working on it", reply.Output);
+    }
+
+    [Fact]
+    public void An_ordinary_task_keeps_the_start_briefing()
+    {
+        var manager = Started();
+        tasks.Create("Card work", Maybe<Guid>.None, tasks.NewSession("s1", Repo));
+
+        var briefing = Hooked(manager, "SessionStart", source: "startup");
+
+        Assert.Contains("Your task is", briefing);
+        Assert.DoesNotContain("task hand-off", briefing);
+    }
+
+    // A fresh sort-out session has no task at its SessionStart: Deskbar joins it only once `claude --bg` has answered and
+    // the list shows it, and the session joins itself on its first message. That first message (ClaudeStart.FirstMessage)
+    // names the task, so its UserPromptSubmit is where the session learns it sorts the task out rather than works on it.
+    [Fact]
+    public void A_start_prompt_naming_a_sort_out_task_gets_the_sort_out_briefing()
+    {
+        var manager = Started();
+        var task = tasks.AddSortOut("Fix the tray icon").Value;
+
+        var reply = HookedAs(manager, "UserPromptSubmit", session: BackgroundId, background: true, prompt: ClaudeStart.FirstMessage(task));
+
+        Assert.Contains("task hand-off", reply);
+        Assert.Contains($"--session {BackgroundId}", reply);
+    }
+
+    [Fact]
+    public void A_start_prompt_naming_an_ordinary_task_gets_no_sort_out_briefing()
+    {
+        var manager = Started();
+        var task = tasks.AddNote("Fix the strip", IdOf(manager, "Deskbar")).Value;
+
+        var reply = HookedAs(manager, "UserPromptSubmit", session: BackgroundId, background: true, prompt: ClaudeStart.FirstMessage(task));
+
+        Assert.DoesNotContain("task hand-off", reply);
+    }
 }

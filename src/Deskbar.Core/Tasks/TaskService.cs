@@ -118,6 +118,38 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     public Result<TaskItem> AddNote(string title, Maybe<Guid> workspace, Quadrant quadrant = Quadrant.IV, Maybe<Guid> parent = default, string description = "") =>
         Made(at => Board.AddNote(title, workspace, at, makeId(), quadrant, parent), description);
 
+    // A FREE TASK TO BE SORTED OUT (the add boxes' "Sort it out" target, `task add --sort-out`). It is AddNote's board path
+    // with no workspace, and the SortingOut flag is set on the task BEFORE the board is committed: one save and one pulse,
+    // so there is no window in which the task exists unflagged and triage could take it.
+    public Result<TaskItem> AddSortOut(string title, Quadrant quadrant = Quadrant.IV, string description = "") =>
+        Made(at => Board.AddNote(title, Maybe<Guid>.None, at, makeId(), quadrant).Map(made => FlaggedSortingOut(made.Board, made.Task)), description);
+
+    // The same from an add box that holds pasted pictures (the bar's or the panel's "Sort it out" target): `describe` gets
+    // the new task's id, because the pictures are filed under it, and answers the description, as the AddNote overload with
+    // `describe` does. Flag, description and task are still one save and one pulse; a failed describe adds nothing.
+    public Result<TaskItem> AddSortOut(string title, Quadrant quadrant, Func<Guid, Result<string>> describe)
+    {
+        var at = now();
+        return Board.AddNote(title, Maybe<Guid>.None, at, makeId(), quadrant)
+            .Map(made => FlaggedSortingOut(made.Board, made.Task))
+            .Bind(added => describe(added.Task.Id)
+                .Bind(description => added.Board.Describe(added.Task.Id, description, at))
+                .Map(board => (Board: board, Task: board.Tasks.Single(t => t.Id == added.Task.Id))))
+            .Tap(r => Commit(r.Board))
+            .Map(r => r.Task);
+    }
+
+    // AN EXISTING TASK TO BE SORTED OUT (ClaudeTaskActions.StartSortOut, before it starts the sort-out session): flagged,
+    // its ended session entries marked moved in the same save, so no poll between this and the new session's join can
+    // read an old entry as the sort-out session gone (TaskBoard.SortOut has the why).
+    public Result SortOut(Guid id) => ApplyIfChanged(Board.SortOut(id, now()));
+
+    // The sort-out start failed: the flag goes unless a session is live on the task (TaskBoard.SortOutFailed).
+    public Result SortOutFailed(Guid id) => ApplyIfChanged(Board.SortOutFailed(id, now()));
+
+    static (TaskBoard Board, TaskItem Task) FlaggedSortingOut(TaskBoard board, TaskItem task) =>
+        (new TaskBoard(board.Tasks.Select(t => t.Id == task.Id ? t with { SortingOut = true } : t).ToArray()), task with { SortingOut = true });
+
     // A NEW TASK AND ITS DESCRIPTION IN ONE SAVE (Deskbar task b329f56a). The pipe's task-making forms split their text
     // into a title and a description (TaskText); the description goes on the new task before the board is committed, so
     // nothing (the panel, the bar, another session's `task list`) ever sees the task without it, and one pulse is sent.
@@ -170,7 +202,21 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     public Result<TaskItem> Create(string title, Maybe<Guid> workspace, TaskSession session, string description = "") =>
         Made(at => Board.Create(title, workspace, session, at, makeId()), description).Tap(_ => Forget(session.Id));
 
-    public Result Join(Guid id, TaskSession session) => Apply(Board.Join(id, session, now())).Tap(() => Forget(session.Id));
+    // A sort-out session joining its task flags it again if the flag was lost (SortOutsFlagged).
+    public Result Join(Guid id, TaskSession session) => Apply(Board.Join(id, session, now()).Map(SortOutsFlagged)).Tap(() => Forget(session.Id));
+
+    /// <summary>
+    /// Whether a session's recorded folder is the sort-out session's (SortOutSession.FolderIn under the state directory;
+    /// final review, I1). The app sets it once at start; the board itself does not know the state directory. The default
+    /// knows no sort-out folder, so tests and copies without one never flag a task by its session's folder.
+    /// </summary>
+    public Func<string, bool> InSortOutFolder { private get; set; } = _ => false;
+
+    // THE FOLDER IS THE SORT-OUT SESSION'S IDENTITY, THE FLAG THE BOARD'S VIEW OF IT (final review, I1). After a join, a
+    // rejoin and every poll's Reconcile, a free open task with a live session from the sort-out folder is flagged again
+    // (TaskBoard.WithSortOutSessionsFlagged), so a sort-out session that comes back after its flag was cleared (a reboot's
+    // two missed polls, then the user's answer resuming it) is briefed and allowed its hand-off as it was before.
+    TaskBoard SortOutsFlagged(TaskBoard board) => board.WithSortOutSessionsFlagged(InSortOutFolder, now());
 
     // --- a join onto a task another live session holds (Deskbar task dc117467) ------------------------------------------
     //
@@ -279,7 +325,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     void Forget(string sessionId) => ImmutableInterlocked.Update(ref said, map => map.Remove(sessionId));
 
     /// <summary>A session back on its own task, the task's status kept (TaskBoard.Rejoin, Ruling 34).</summary>
-    public Result Rejoin(Guid id, TaskSession session) => Apply(Board.Rejoin(id, session, now()));
+    public Result Rejoin(Guid id, TaskSession session) => Apply(Board.Rejoin(id, session, now()).Map(SortOutsFlagged));
 
     /// <summary>
     /// A live session joining now, for the control pipe, which has no clock of its own: the Claude hooks and the
@@ -723,6 +769,19 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     public Result SettleComment(Guid commentId, bool settle, string? bySession = null) => ApplyIfChanged(Board.SettleComment(commentId, settle, bySession, now()));
 
     public Result MoveTo(Guid id, Maybe<Guid> workspace) => Apply(Board.MoveTo(id, workspace, now()));
+
+    /// <summary>
+    /// The sort-out session hands its task off (`task hand-off`, TaskBoard.HandOff): moved to <paramref name="workspace"/>,
+    /// the SortingOut flag cleared and the session detached, in one save. The task as it is now, or the board's refusal
+    /// with nothing saved. Starting the repo session is the caller's next step (RemoteControl's hand-off arm).
+    /// <paramref name="inSortOutFolder"/> tells the sort-out folder (TaskSessionCommands.SortOutFolder): only a session
+    /// started there may hand off (TaskBoard.HandingOff).
+    /// </summary>
+    public Result<TaskItem> HandOff(string sessionId, Func<string, bool> inSortOutFolder, Guid workspace) =>
+        // The task is named before the change (TaskBoard.HandingOff, the one HandOff acts on): once handed off, the session
+        // is no longer live on it, so the session could not find it afterwards.
+        Board.HandingOff(sessionId, inSortOutFolder)
+            .Bind(task => Board.HandOff(sessionId, inSortOutFolder, workspace, now()).Tap(Commit).Map(board => board.Tasks.First(t => t.Id == task.Id)));
 
     /// <summary>
     /// The misfiled-task sweep (Deskbar tasks bfa53bb3 and 19b09bce): makes every move MisfiledTasks finds, each with a
@@ -1548,7 +1607,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// The board follows Claude Code's list of live sessions (TaskBoard.Reconcile). Called on every poll, nearly always
     /// with nothing to change, so it saves and pulses only when a session really changed.
     /// </summary>
-    public void Reconcile(IReadOnlyCollection<ClaudeAgent> live) => Automatically(null, () => CommitIfChanged(Board.Reconcile(live, now())));
+    public void Reconcile(IReadOnlyCollection<ClaudeAgent> live) => Automatically(null, () => CommitIfChanged(SortOutsFlagged(Board.Reconcile(live, now()))));
 
     // When each session last had a prompt submitted (its UserPromptSubmit hook), for RepliedTasks (task 8bd18246): a prompt
     // after a task began waiting is Petre replying in the terminal. In memory only, like the attended set above; a session

@@ -1074,6 +1074,11 @@ public sealed partial class RemoteControl
         return StartBriefing(service, hook, folder, reopened);
     }
 
+    // Whether the session's live entry on its free task was made from the sort-out folder (StartBriefing, final review I1).
+    bool OwnSortOutSession(TaskItem task, string sessionId) =>
+        task.WorkspaceId.HasNoValue
+        && task.Sessions.Any(s => s.Id == sessionId && s.IsLive && SortOutSession.InFolder(taskSessions?.SortOutFolder ?? "", s.Folder));
+
     // What SessionStarted answers a session that is not left out: its own task, or the tasks it is offered and how to join
     // one or create its own (SessionBriefing.Start). Also the briefing a session Deskbar opened in a terminal gets with its
     // first prompt, having been left out at its SessionStart (PromptReply). Start reads only the hook's session id, so it
@@ -1081,6 +1086,16 @@ public sealed partial class RemoteControl
     string StartBriefing(TaskService service, ClaudeHookEvent hook, string? folder, bool reopened)
     {
         var own = service.Board.TaskOf(hook.SessionId);
+        // A SORT-OUT SESSION ON ITS TASK (sort-out session design, step 6) reads the sort-out briefing instead: the start
+        // briefing says "Keep working on it", and this session must never do the work, only file the task and hand it off.
+        // Given when the task is flagged, AND when this session's own entry was made from the sort-out folder on a task with
+        // no workspace (final review, I1: the folder is a sort-out session's identity, the flag only the board's view of it).
+        // The second is the sort-out session resumed by the user's answer after a reboot's two missed polls cleared the
+        // flag: it must still be told to file the task, not to work on it. A task the hand-off filed has a workspace, so its
+        // next session is briefed as any task's. A fresh sort-out session is not on its task yet at SessionStart; its first
+        // prompt briefs it (SortOutStart).
+        if (own.HasValue && (own.Value.SortingOut || OwnSortOutSession(own.Value, hook.SessionId)))
+            return SessionBriefing.SortOut(hook, own.Value, expand: service.ExpandImages);
         // The workspace whose tasks are offered is found the way `task new` finds one (SessionWorkspace): the VS Code
         // window showing the folder, else the workspace of the latest task worked on in the session's repo. The window
         // alone left a session started in a terminal (no VS Code window on its folder) offered only the free Claude
@@ -1158,9 +1173,26 @@ public sealed partial class RemoteControl
     {
         var missedStart = HandStarted(service, hook) && hook.Prompt.Map(ClaudeStart.IsStartPrompt).GetValueOrDefault(false);
         var reminder = Prompted(Attended(service, hook), hook, folder);
-        var briefing = missedStart ? StartBriefing(service, hook, folder, reopened: false) : "";
+        // A sort-out session's first message names its task: the sort-out briefing comes with it (SortOutStart), ahead of
+        // any start briefing, which would tell it to do the work.
+        var briefing = SortOutStart(service, hook).GetValueOrDefault(() => missedStart ? StartBriefing(service, hook, folder, reopened: false) : "");
         return string.Join("\n\n", new[] { briefing, reminder, PlanLine(hook) }.Where(text => text.Length > 0));
     }
+
+    // THE FRESH SORT-OUT SESSION'S BRIEFING (sort-out session design, step 6). ClaudeTaskActions.StartSortOut starts the
+    // session with `claude --bg` and the task's start prompt (ClaudeStart.FirstMessage) as its first message. At its
+    // SessionStart the session is on no task yet: ClaudeSessions joins it only once `claude --bg` has answered and the
+    // list shows it, and the session joins itself when it reads that first message. So StartBriefing's sort-out branch
+    // does not reach it, and it would act on the first message's "start on it". That message names the task by its full
+    // id, so its UserPromptSubmit is where the sort-out briefing goes: a start prompt naming an open task flagged
+    // SortingOut. Every `claude --bg` start of a task sends that same prompt, so ANY session started on a flagged task is
+    // briefed as a sort-out session, whatever its folder. That is intended: the flag means the task is being sorted out,
+    // and no session should work on it meanwhile. The hand-off clears the flag before it starts the repo session, so that
+    // one is briefed as any task's. No folder check, then. None for any other prompt.
+    static Maybe<string> SortOutStart(TaskService service, ClaudeHookEvent hook) =>
+        hook.Prompt.Bind(ClaudeStart.StartPromptTask)
+            .Bind(id => service.Board.Tasks.TryFirst(t => t.Id == id && t.IsOpen && t.SortingOut))
+            .Map(task => SessionBriefing.SortOut(hook, task, expand: service.ExpandImages));
 
     string PlanLine(ClaudeHookEvent hook) =>
         manager.State.ClaudePlanChoiceInEffect && PlanExecution.Typed(hook.Prompt) ? PlanExecution.Text : "";
@@ -1298,6 +1330,9 @@ public sealed partial class RemoteControl
     //   task duplicate-of <id> --session <sid>  the session's own task closes as a duplicate of <id> (task links spec)
     //   task relate <id> --session <sid>        links the session's own task to <id> as related
     //   task unrelate <id> --session <sid>      removes that link
+    //   task hand-off <workspace> --folder <path> --session <sid>
+    //                                           a sort-out session files its task in the workspace, leaves it and starts its
+    //                                           session in the folder (sort-out session design, step 7; SessionHandOff)
     //
     // Everything but join, new, later and add acts on the session's OWN task (TaskBoard.TaskOf), which is the spec's rule that
     // a session only settles tasks it is working on: there is no id to point at someone else's. A session with no open
@@ -1422,6 +1457,13 @@ public sealed partial class RemoteControl
             ["new", var title] => Changed(TaskText.ForSession(title)
                 .Bind(text => service.Create(text.Title, Here(), service.NewSession(session, folder ?? ""), text.Description))),
             ["status-line", var text] => Changed(Own().Bind(t => service.SetStatusLine(t.Id, text).Map(() => t))),
+            // THE SORT-OUT SESSION HANDS ITS TASK OFF (sort-out session design, step 7; SessionHandOff in
+            // RemoteControl.Tasks.cs): files the task in the workspace, detaches this session and starts the repo session in
+            // the folder. Refused, changing nothing, for any session but the live sort-out session of a task being sorted out.
+            // The flag may come either side of the workspace.
+            ["hand-off", var workspace, "--folder", var path] => WithSessions(c => SessionHandOff(service, c, session, workspace, path)),
+            ["hand-off", "--folder", var path, var workspace] => WithSessions(c => SessionHandOff(service, c, session, workspace, path)),
+            ["hand-off", ..] => ControlReply.Fail($"task hand-off <workspace> --folder <path> --session {session}"),
             // `task brief <text>|-` (spec docs/superpowers/specs/2026-12-10-task-issue-design.md): the session rewrites its
             // task's "Context and decisions", a short current summary that replaces the last one. Own task only. Free text,
             // so it goes on stdin (ControlArguments.TextVerbs). Empty and over-long text are refused by the board.

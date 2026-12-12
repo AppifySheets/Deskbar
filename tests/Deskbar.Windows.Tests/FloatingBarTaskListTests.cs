@@ -117,7 +117,8 @@ public partial class FloatingBarTaskListTests
         Func<int, Result>? setSessionCap = null, Action<BarKind>? openKind = null, Action<byte[]>? openPendingImage = null,
         Func<bool>? knowsActivity = null, Func<TaskItem, bool>? claudeBusy = null, Func<TaskItem, bool>? claudeStarting = null,
         Func<Maybe<Guid>>? lastAddStart = null, Action<Guid>? openTaskWindow = null,
-        Func<Guid, Action, ContextMenu?>? startClaudeAndOpen = null)
+        Func<Guid, Action, ContextMenu?>? startClaudeAndOpen = null, Func<Guid, Task<Result>>? startSortOut = null,
+        Func<bool>? sortOutAvailable = null)
     {
         var harness = Harness.Build();
         var minutes = 0;
@@ -166,6 +167,11 @@ public partial class FloatingBarTaskListTests
             StartClaude = startClaude,
             StartClaudeInBackground = startClaudeInBackground,
             StartClaudeInBackgroundAndOpen = startClaudeAndOpen,
+            // The sort-out session's start (sort-out session design): none unless a test hands a probe in, and then the
+            // add chip's menus offer "Sort it out" and a line's menu "Sort it out again".
+            StartSortOut = startSortOut,
+            // Whether a sort-out session could start now (final review, M1): unset, whenever StartSortOut is set.
+            SortOutAvailable = sortOutAvailable,
             OpensClaudeSession = opensClaudeSession,
             OpenParentTask = openParent,
             // The camera never captures a real window in a test (task 494d34ee); without a probe it refuses.
@@ -1289,6 +1295,123 @@ public partial class FloatingBarTaskListTests
 
         Assert.Equal("Sparrow", ChipText(t));
         Assert.Equal("Add to Sparrow…", t.Bar.TaskAddPlaceholder);
+    });
+
+    // THE "SORT IT OUT" TARGET (sort-out session design). A probe for the App's StartSortOut, recording the tasks it was
+    // started on; the start answers at once.
+    static Func<Guid, Task<Result>> SortOutProbe(List<Guid> started) => id =>
+    {
+        started.Add(id);
+        return Task.FromResult(Result.Success());
+    };
+
+    // Final review, M1: while a sort-out session could not start (Claude sessions off) the chip's menu does not offer it.
+    [Fact]
+    public void Sort_it_out_is_not_offered_while_a_sort_out_session_could_not_start() => StaThread.Run(() =>
+    {
+        using var t = Build(startSortOut: SortOutProbe([]), sortOutAvailable: () => false);
+
+        Click(AddChip(t));
+
+        Assert.DoesNotContain(WorkspaceChipMenu.SortItOutText, WorkspaceChipMenu.Chips(t.Bar.TaskAddMenu!).Select(c => AutomationProperties.GetName(c)));
+        t.Bar.TaskAddMenu!.IsOpen = false;
+    });
+
+    // Step 1: "Sort it out" right after "none" in the chip's menu; picking it names it on the chip and the box says what
+    // Enter will do. Enter, Enter then adds the note free and flagged and starts the sort-out session on it, and the box
+    // goes back to the workspace in front.
+    [Fact]
+    public void Picking_sort_it_out_sets_the_placeholder() => StaThread.Run(() =>
+    {
+        var started = new List<Guid>();
+        using var t = Build(startSortOut: SortOutProbe(started));
+
+        Click(AddChip(t));
+        Assert.Equal(["none", WorkspaceChipMenu.SortItOutText, "GEPHA", "Sparrow"], WorkspaceChipMenu.Chips(t.Bar.TaskAddMenu!).Select(c => AutomationProperties.GetName(c)));
+        t.Bar.TaskAddMenu!.IsOpen = false;
+
+        PickTarget(t, WorkspaceChipMenu.SortItOutText);
+
+        Assert.Equal("Add, and Claude sorts out where…", t.Bar.TaskAddPlaceholder);
+        Assert.Equal(WorkspaceChipMenu.SortItOutText, ChipText(t));
+        Assert.True(t.Bar.TaskAddSortOut);
+        Assert.True(t.Bar.TaskAddTarget.HasNoValue);
+
+        t.Box.Text = "Reply to the landlord";
+        Press(t.Bar, t.Box, Key.Enter);
+        PumpBar(t);
+
+        var task = t.Tasks.Board.Tasks.Single(x => x.Title == "Reply to the landlord");
+        Assert.True(task.SortingOut);
+        Assert.True(task.WorkspaceId.HasNoValue);
+        Assert.Equal([task.Id], started);
+        Assert.False(t.Bar.TaskAddSortOut);
+        Assert.Equal("Add to GEPHA…", t.Bar.TaskAddPlaceholder);
+    });
+
+    // Review focus 5: "Sort it out" is a pick by hand, so a desktop switch while the note waits in the box leaves it alone,
+    // as it leaves a picked workspace alone (task 701c71a8), and the note is still sorted out.
+    [Fact]
+    public void Sort_it_out_survives_a_desktop_switch() => StaThread.Run(() =>
+    {
+        var started = new List<Guid>();
+        using var t = Build(startSortOut: SortOutProbe(started));
+        var sparrow = t.Harness.Manager.State.Workspaces.Single(w => w.Name == "Sparrow");
+
+        ClickBox(t);
+        t.Box.Text = "Find a plumber";
+        PickTarget(t, WorkspaceChipMenu.SortItOutText);
+        typeof(Window).GetMethod("OnDeactivated", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(t.Bar, [EventArgs.Empty]);
+        t.Harness.Desktops.CurrentId = sparrow.DesktopId!.Value;
+        ((Subject<Guid>)t.Harness.Desktops.CurrentChanged).OnNext(sparrow.DesktopId!.Value);
+        t.Bar.RequestRebuild();
+
+        Assert.True(t.Bar.TaskAddSortOut);
+        Assert.True(t.Bar.TaskAddTarget.HasNoValue);
+        Assert.Equal(WorkspaceChipMenu.SortItOutText, ChipText(t));
+
+        ClickBox(t);
+        Press(t.Bar, t.Box, Key.Enter);
+        PumpBar(t);
+
+        var task = t.Tasks.Board.Tasks.Single(x => x.Title == "Find a plumber");
+        Assert.True(task.SortingOut);
+        Assert.True(task.WorkspaceId.HasNoValue);
+        Assert.Equal([task.Id], started);
+    });
+
+    // Steps 2 and 9: a task being sorted out says "sorting out" on its chip in place of "none", and its menu offers
+    // "Sort it out again", which starts the sort-out session once more. A task already on a workspace is not offered it.
+    [Fact]
+    public void A_sorting_out_line_says_sorting_out_and_offers_sort_it_out_again() => StaThread.Run(() =>
+    {
+        var started = new List<Guid>();
+        using var t = Build(startSortOut: SortOutProbe(started));
+        var filed = t.Tasks.AddNote("Book the flight", t.Gepha).Value;
+        var sorting = t.Tasks.AddSortOut("Reply to the landlord").Value;
+
+        var line = t.Drawn.Single(b => ((TaskLine)b.Tag).Id == sorting.Id);
+        var chip = Inside(line).OfType<Border>().Single(b => Equals(b.Tag, "task-workspace"));
+        Assert.Equal(FloatingBar.SortingOutText, ((TextBlock)chip.Child).Text);
+        Assert.Equal("sorting out", FloatingBar.SortingOutText);
+
+        // The item's words follow SortOutSession.MenuText: "Sort it out" here, since no session has joined the task yet
+        // ("Sort it out again" once one has, pinned by the Core test MenuText_says_again_only_after_a_session).
+        static MenuItem? Again(ContextMenu menu) =>
+            menu.Items.OfType<MenuItem>().SingleOrDefault(i => i.Header is TextBlock { Text: "Sort it out" or "Sort it out again" });
+
+        var filedMenu = t.Bar.OpenTaskLineMenu(filed.Id)!;
+        Assert.Null(Again(filedMenu));
+        filedMenu.IsOpen = false;
+
+        var menu = t.Bar.OpenTaskLineMenu(sorting.Id)!;
+        var again = Assert.IsType<MenuItem>(Again(menu));
+        Assert.Equal("Sort it out", ((TextBlock)again.Header).Text);
+        again.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        menu.IsOpen = false;
+        PumpBar(t);
+
+        Assert.Equal([sorting.Id], started);
     });
 
     // A note added lands where the chip says.

@@ -15,7 +15,7 @@ namespace Deskbar.Core.Control;
 //   task list [--closed|--waiting]
 //   task overview                     (one line per open task, for the manager session: TaskOverview)
 //   task show <id>                    (one task as `list` prints it, thread text included)
-//   task add <title>|- [--workspace <name>|none] [--important] [--urgent] [--parent <id>] [--session <sid>]
+//   task add <title>|- [--workspace <name>|none] [--important] [--urgent] [--parent <id>] [--sort-out] [--session <sid>]
 //   task close <id> [--stop-claude|--anyway]
 //   task end-sessions <id> [<session>]  (End and End all sessions, Deskbar-reports #32)
 //   task reopen <id>
@@ -44,6 +44,7 @@ namespace Deskbar.Core.Control;
 //   task open <id> --new-workspace    (task fdbc8832: the same in a new throwaway workspace, "Open in a new workspace")
 //   task link <id>                    (task 5016d533: a markdown link that opens the task in Deskbar, "Copy link")
 //   task start <id> [--folder <path>] [--model <model>]
+//   task sort-out <id>                (the line menu's "Sort it out (again)": the sort-out session on a free task, TaskSortOut)
 //   task open-session <id> <session>
 //   task repeat <id> <schedule>|off [--model <model>] [--folder <path>]   (recurring tasks, task 0b78269e; TaskRepeatReply)
 //
@@ -168,7 +169,9 @@ public sealed partial class RemoteControl
             ["done"] or ["answered"] or ["join", _] or ["new", _] or ["status-line", _] or ["ask", _] or ["ask", _, "--deploy"] or ["ask", "--deploy", _] or ["later", _] or ["subtask", ..] or ["pr", _] or ["pr", _, "--deploy"]
                 or ["issue", _] or ["issue", _, "--filed"] or ["duplicate-of", _] or ["relate", _] or ["unrelate", _] or ["deployed", _]
                 or ["fixes", _] or ["fixed-by", _]
-                or ["batch"] or ["batch", "--off"] =>
+                or ["batch"] or ["batch", "--off"]
+                // The sort-out session's hand-off (SessionHandOff) is only ever a session's: it hands off the session's task.
+                or ["hand-off", ..] =>
                 ControlReply.Fail($"task {args[0]} is a session's form and needs --session <id>"),
             // In the bar's order, the Done tasks' full discs before their hollow rings (task a1debf34, TaskBoard.Pinned).
             ["list"] => Success(service.Board.Pile(t => service.DeliveryOf(t).Shipping).Select(Listed).ToArray()),
@@ -352,6 +355,9 @@ public sealed partial class RemoteControl
             // (TaskLink.Web), the one GitHub keeps; clicked, it opens the task in Deskbar through the deskbar: protocol.
             ["link", var id] => service.Board.Find(id).Match(t => Said(TaskLink.Markdown(t.Id)), ControlReply.Fail),
             ["start", var id] => WithSessions(c => TaskStart(service, c, id, Maybe<string>.None, Maybe<string>.None)),
+            // The line menu's "Sort it out" / "Sort it out again" (final review, I3; TaskSortOut): the sort-out session on an
+            // existing free task.
+            ["sort-out", var id] => WithSessions(c => TaskSortOut(service, c, id)),
             // Task baf83d68: the task goes now, past the usage pace and every hold, as the user's own click (the line menu's
             // Start anyway); and its session stopped and held until it is started again (the menu's Hold).
             ["start", var id, "--anyway"] => WithSessions(c => TaskStartAnyway(service, c, id, Maybe<string>.None)),
@@ -964,6 +970,9 @@ public sealed partial class RemoteControl
         public bool Important { get; init; }
 
         public bool Urgent { get; init; }
+
+        // --sort-out: a free task flagged to be sorted out by a session (the add boxes' "Sort it out" target).
+        public bool SortOut { get; init; }
     }
 
     // One positional title, then --workspace, --important and --urgent at most once each, in any order (Ruling 37: the
@@ -976,6 +985,7 @@ public sealed partial class RemoteControl
         ["--important", .. var more] when !o.Important => ParseAddFrom(more, o with { Important = true }),
         ["--urgent", .. var more] when !o.Urgent => ParseAddFrom(more, o with { Urgent = true }),
         ["--parent", var p, .. var more] when o.Parent is null => ParseAddFrom(more, o with { Parent = p }),
+        ["--sort-out", .. var more] when !o.SortOut => ParseAddFrom(more, o with { SortOut = true }),
         [var option, ..] when option.StartsWith("--", StringComparison.Ordinal) => o with { Bad = $"Unexpected {option}" },
         [var title, .. var more] when o.Title is null => ParseAddFrom(more, o with { Title = title }),
         [var extra, ..] => o with { Bad = $"Unexpected '{extra}': a title with spaces needs quotes" },
@@ -998,8 +1008,22 @@ public sealed partial class RemoteControl
             o.Bad is { } bad ? bad
             : o.Title is null ? "A task needs a title"
             : text.IsFailure ? text.Error
+            : o.SortOut && (o.Workspace is not null || o.Parent is not null) ? "--sort-out makes a free task: it takes no --workspace or --parent"
+            // A session's `task add` links the note as related to the session's own task, which a sort-out task would lose
+            // (TaskService.AddSortOut makes no link), and a session filing work for later wants `task later` anyway.
+            : o.SortOut && session is not null ? "--sort-out takes no --session: run task add --sort-out without it"
+            // The add and its sort-out session go together (final review, I3): with no way to start the session here,
+            // nothing is added, rather than a flagged task no session will ever sort out.
+            : o.SortOut && taskSessions is null ? "Claude sessions are not available in this copy of Deskbar, so nothing can sort a task out"
             : null;
         if (failure is not null) return ControlReply.Fail(failure);
+
+        // A task to be sorted out is free and flagged in one save (TaskService.AddSortOut); the session files it afterwards,
+        // so the caller's own workspace is deliberately NOT looked up. Then the sort-out session starts on it, as the add
+        // boxes' "Sort it out" does (SortOutStarted).
+        if (o.SortOut)
+            return service.AddSortOut(text.Value.Title, QuadrantOf.Flags(o.Important, o.Urgent), text.Value.Description)
+                .Match(task => SortOutStarted(service, taskSessions!, task, added: true), ControlReply.Fail);
 
         // With --parent and no --workspace the note goes where its parent is, not to the caller's workspace (subtasks
         // spec, after the builder check): a subtask belongs with its parent. `--workspace none` still means none (final
@@ -1013,6 +1037,28 @@ public sealed partial class RemoteControl
                     : service.AddNoteFrom(session, text.Value.Title, workspace, quadrant, up.Map(t => t.Id), text.Value.Description)))
             .Match(task => Success(Describe(task)), ControlReply.Fail);
     }
+
+    // THE SORT-OUT SESSION STARTS (final review, I3): after `task add --sort-out`, and for `task sort-out <id>`, the twin of
+    // the line menu's "Sort it out" and "Sort it out again". The start answers at once (TaskSessionCommands.StartSortOut):
+    // a refusal before anything launched fails the reply, which says what to run to try again; an added task stays (its
+    // flag was taken back by the start's own failure path, ClaudeTaskActions.SortOutFailed). Otherwise the reply is the
+    // task read back, flagged.
+    ControlReply SortOutStarted(TaskService service, TaskSessionCommands commands, TaskItem task, bool added) =>
+        commands.StartSortOut(task.Id).Match(
+            () => Success(Describe(service.Board.Tasks.FirstOrDefault(t => t.Id == task.Id) ?? task)),
+            error => ControlReply.Fail((added ? $"Added task {task.Id.ToString()[..8]}, but its sort-out session did not start: {error}. " : $"The sort-out session did not start: {error}. ")
+                + $"Try again with task sort-out {task.Id.ToString()[..8]}."));
+
+    // `task sort-out <id>`: refused, changing nothing, unless the line menu would offer the item (SortOutSession.CanSortOutAgain:
+    // an open, unfinished task on no workspace with no ordinary session live on it).
+    ControlReply TaskSortOut(TaskService service, TaskSessionCommands commands, string id) =>
+        service.Board.Find(id)
+            .Ensure(SortOutSession.CanSortOutAgain, task => task.WorkspaceId.HasValue
+                ? $"Task {task.Id.ToString()[..8]} is on a workspace, so it has been filed already; use task move to move it."
+                : !task.IsOpen || task.Status == TaskStatus.Done
+                    ? $"Task {task.Id.ToString()[..8]} is finished, so there is nothing to sort out."
+                    : $"Task {task.Id.ToString()[..8]} has a Claude session working on it, which a sort-out would take over; end it first.")
+            .Match(task => SortOutStarted(service, commands, task, added: false), ControlReply.Fail);
 
     // `none` is a free task, a name is looked up like every other command's, and no name asks the caller (only
     // `add` has a caller to ask; `move` always names its workspace). The caller is asked the way a session's own forms
@@ -1087,6 +1133,11 @@ public sealed partial class RemoteControl
     // asks it) gets no second one, and the refusal names it. Two starts quicker than
     // the first session's join still both go; the second then stands down at its own join (TaskService.JoinOrHandOver).
     ControlReply TaskStart(TaskService service, TaskSessionCommands commands, string id, Maybe<string> given, Maybe<string> model) =>
+        TaskStarted(service, commands, id, given, model).Match(task => Success(Describe(task)), ControlReply.Fail);
+
+    // TaskStart's checks and start, answering with the task read back, so `task hand-off` (SessionHandOff) starts its repo
+    // session down the very same road: closed, held by hand and held by a running session are all refused the same way.
+    Result<TaskItem> TaskStarted(TaskService service, TaskSessionCommands commands, string id, Maybe<string> given, Maybe<string> model) =>
         service.Board.Find(id)
             .Ensure(task => task.IsOpen, ClosedTaskRefusal)
             // Either kind of his hold (ReserveStop.HeldByHand): one until the limits are back is his "not now" too.
@@ -1101,8 +1152,69 @@ public sealed partial class RemoteControl
                 .Bind(named => given.Or(() => commands.Folders(task) is [var only] ? only : Maybe<string>.None)
                     .ToResult(FolderRefusal(commands.Folders(task)))
                     .Bind(folder => (commands.StartQuietly ?? commands.Start)(task, folder, named)))
-                .Map(() => service.Board.Tasks.First(t => t.Id == task.Id)))
-            .Match(task => Success(Describe(task)), ControlReply.Fail);
+                .Map(() => service.Board.Tasks.First(t => t.Id == task.Id)));
+
+    // `task hand-off <workspace> --folder <path> --session <id>` (sort-out session design, step 7): the sort-out session
+    // files its task and starts the session that does the work.
+    //
+    // ALL OR NOTHING UP TO THE START. Everything that can be refused is checked before the board changes: that the session
+    // is the live sort-out session of a free task, told by its folder (TaskBoard.HandingOff, final review I1), that the
+    // workspace exists (`none` is refused: a hand-off files the task somewhere), and that the folder is an absolute path
+    // that exists and is not the sort-out folder itself (final review, M4: a relative path would be read against
+    // Deskbar's own working directory, and the sort-out folder is where nothing is ever worked on). Any refusal exits
+    // non-zero and leaves the board as it was. Then one save moves the task, clears the flag and detaches the session (TaskService.HandOff),
+    // and the repo session starts through TaskStarted, the capped quiet start `task start` uses, on the default model:
+    // the sort-out session runs on Sonnet, the work does not. The detach is what keeps that start from being refused as
+    // held by the sort-out session, which is still running while it waits for this reply.
+    //
+    // A START REFUSED AFTER THE HAND-OFF (Petre's hold, a closed task, `claude` failing to launch) keeps the hand-off: the
+    // task is filed where it belongs, and the failing reply says so and gives the `task start` that finishes the job. The
+    // sort-out session cannot hand off again (it is detached), so the reply is its one chance to tell the user.
+    ControlReply SessionHandOff(TaskService service, TaskSessionCommands commands, string session, string workspace, string path)
+    {
+        Func<string, bool> inSortOut = f => SortOutSession.InFolder(commands.SortOutFolder, f);
+        return service.Board.HandingOff(session, inSortOut)
+            .Bind(_ => ResolveWorkspace(service, workspace, null))
+            .Bind(w => w.ToResult("task hand-off files the task in a workspace, and none is not one: name the workspace"))
+            .Bind(w => HandOffFolder(commands, path).Map(folder => (Workspace: w, Folder: folder)))
+            .Bind(to => service.HandOff(session, inSortOut, to.Workspace).Map(task => (Task: task, to.Folder)))
+            .Match(handed => HandedOffReply(service, commands, handed.Task, handed.Folder, WorkspaceNameOf(handed.Task.WorkspaceId) ?? workspace),
+                ControlReply.Fail);
+    }
+
+    // The folder a hand-off starts the repo session in (final review, M4), or why not: an absolute path (Path.IsPathFullyQualified,
+    // so neither "repo" nor "\repo" nor "C:repo" passes), not the sort-out folder, and existing.
+    Result<string> HandOffFolder(TaskSessionCommands commands, string path) =>
+        (Folder(path) ?? path) is var folder && !Path.IsPathFullyQualified(folder)
+            ? Result.Failure<string>($"The folder {folder} is not a full path; pass --folder with the repo's full path, such as C:\\repos\\name. Nothing was handed off.")
+            : SortOutSession.InFolder(commands.SortOutFolder, folder)
+                ? Result.Failure<string>("The folder is the sort-out folder itself, where no work is done; pass --folder with the repo the work belongs in. Nothing was handed off.")
+            : !commands.FolderExists(folder)
+                ? Result.Failure<string>($"The folder {folder} does not exist; pass --folder with the repo the work belongs in. Nothing was handed off.")
+            : folder;
+
+    // The start after a hand-off, and its reply. Both replies name the workspace as Deskbar knows it (WorkspaceNameOf),
+    // not as the caller spelled it.
+    //
+    // A START STILL IN FLIGHT (final review, M3). A quick sort-out session can hand off while Deskbar is still finding the
+    // session its own start launched (ClaudeSessions.Launch keeps the task "starting" until the list shows it). A repo
+    // start asked for then is answered with that in-flight start (AlreadyStarting), which is the sort-out session itself,
+    // so no repo session would ever start while the reply said one was. So with a start in flight on the task the repo
+    // start is not asked for at all: the hand-off stands and the reply is the refused-start one, with the `task start`
+    // that finishes the job once the sort-out session's start has been found (seconds later).
+    ControlReply HandedOffReply(TaskService service, TaskSessionCommands commands, TaskItem task, string folder, string named) =>
+        (commands.Starting(task.Id)
+            ? Result.Failure<TaskItem>("Deskbar is still finishing the start of this sort-out session, and a start now would only get this same session back")
+            : TaskStarted(service, commands, task.Id.ToString(), folder, Maybe<string>.None)).Match(
+            started =>
+            {
+                var reply = System.Text.Json.JsonSerializer.SerializeToNode(Describe(started), Json)!.AsObject();
+                reply["outcome"] = $"Handed off to {named}; a Claude session is starting in {folder}. "
+                    + "This session is done with the task: end your turn.";
+                return Success(reply);
+            },
+            error => ControlReply.Fail($"Handed off to {named}, but its session did not start: {error}. "
+                + $"Start it with task start {task.Id.ToString()[..8]} --folder \"{folder}\"."));
 
     // The refusal of a start on a task a running session holds (TaskStart, Deskbar-reports #29): one line, naming it.
     static string HeldBySessionRefusal(TaskItem task, TaskSession holder) =>
@@ -1240,6 +1352,30 @@ public sealed record TaskSessionCommands(
     /// property for the same reason as Transcript; "" means no manager, and matches no caller.
     /// </summary>
     public string ManagerFolder { get; init; } = "";
+
+    /// <summary>
+    /// The sort-out session's folder (SortOutSession.FolderIn; final review, I1): the identity of a sort-out session, so
+    /// `task hand-off` is allowed only for a session whose recorded folder is this one, and a session coming back here on a
+    /// free task is briefed as the sort-out session even after its flag was cleared. An init property for the same reason
+    /// as Transcript; "" means no sort-out folder, and matches no session (SortOutSession.InFolder).
+    /// </summary>
+    public string SortOutFolder { get; init; } = "";
+
+    /// <summary>
+    /// Starts the sort-out session on a task (the App's ClaudeTaskActions.StartSortOut; final review, I3): what `task add
+    /// --sort-out` does after the add and what `task sort-out &lt;id&gt;` does, the twins of the add boxes' "Sort it out"
+    /// and the line menu's "Sort it out (again)". Answers at once: a refusal before anything launched (Claude sessions off,
+    /// a closed task), else success, and a later failure is written to the task's thread by the start itself. The default
+    /// starts nothing.
+    /// </summary>
+    public Func<Guid, Result> StartSortOut { get; init; } = _ => Result.Failure("Sort-out sessions cannot be started in this copy of Deskbar");
+
+    /// <summary>
+    /// Whether a start of the task is in flight (ClaudeSessions.Starting: asked for, its session not yet found). Read by
+    /// `task hand-off` (final review, M3): a repo start asked for while the sort-out session's own start is still being
+    /// found would be answered with that same sort-out session, so the hand-off says so instead. The default knows none.
+    /// </summary>
+    public Func<Guid, bool> Starting { get; init; } = _ => false;
 
     /// <summary>
     /// Whether a session's folder (already normalised) is a throwaway one, a temp folder or a Claude job's tmp folder

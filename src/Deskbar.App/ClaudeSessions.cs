@@ -1213,8 +1213,19 @@ public sealed partial class ClaudeSessions : IDisposable
     // waiting-starts.json while it waited, wins over the folders known now, as long as it still exists. Only a start with
     // no saved folder (one queued before this file existed, or a file that could not be written) falls back to the one
     // known folder, and is dropped without one.
+    //
+    // A SORT-OUT START (final review, M2; ClaudeTaskActions.StartSortOut) goes back as it was asked for: in the sort-out
+    // folder, on SortOutSession.Model, never in a folder guessed for the task (the guesses leave the sort-out folder out on
+    // purpose, ClaudeTaskActions.Folders, so they would start the sort-out session in some repo, on the default model). A
+    // failure takes the flag back by the same rule StartSortOut's has (SortOutSession.StartErrorTakesFlagBack), so triage
+    // is not left skipping a task nothing will sort out.
     void RequeueStart(TaskItem task)
     {
+        if (task.SortingOut)
+        {
+            RequeueSortOutStart(task);
+            return;
+        }
         var saved = savedStartFolders.TryGetValue(task.Id, out var kept) && folderExists(kept) ? Maybe.From(kept) : Maybe<string>.None;
         if (saved.Or(() => FoldersOf(task) is [var only] ? Maybe.From(only) : Maybe<string>.None) is not { HasValue: true } known)
         {
@@ -1231,6 +1242,41 @@ public sealed partial class ClaudeSessions : IDisposable
         pendingStarts = pendingStarts.Enqueue(new PendingStart(task.Id, folder, Maybe<string>.None, done,
             task.Repeat.HasValue ? WakeReason.Recurring : WakeReason.QueuedStart, task.Created));
         trace?.Invoke($"claude sessions: the start of task {task.Id} waited when Deskbar closed, back in the queue for {folder}");
+    }
+
+    // RequeueStart's sort-out half (see there). The folder is made again if it went (it is Deskbar's own scratch folder);
+    // one that cannot be made drops the start as a real failure would.
+    void RequeueSortOutStart(TaskItem task)
+    {
+        var folder = SortOutSession.FolderIn(AppPaths.NewStateDir);
+        var made = Result.Try(() => System.IO.Directory.CreateDirectory(folder), e => $"Could not make the sort-out folder {folder}: {e.Message}");
+        if (made.IsFailure)
+        {
+            ClearStartLine(task);
+            SortOutRequeueFailed(task.Id, made.Error);
+            return;
+        }
+        var done = new TaskCompletionSource<Result<string>>();
+        done.Task.ToObservable()
+            .ObserveOn(scheduler)
+            .TakeUntil(stopping)
+            .Subscribe(went => went.TapError(error =>
+            {
+                // A session that waits on a question at its start, or was listed late, did start: only its line is said.
+                if (!SortOutSession.StartErrorTakesFlagBack(error)) Say(task.Id, error);
+                else SortOutRequeueFailed(task.Id, error);
+            }));
+        pendingStarts = pendingStarts.Enqueue(new PendingStart(task.Id, folder, Maybe.From(SortOutSession.Model), done,
+            WakeReason.QueuedStart, task.Created));
+        trace?.Invoke($"claude sessions: the sort-out start of task {task.Id} waited when Deskbar closed, back in the queue for {folder}");
+    }
+
+    // A sort-out start back after a restart that failed (RequeueSortOutStart): said in the thread, and the flag taken back
+    // (TaskService.SortOutFailed, which keeps it while a session is live on the task).
+    void SortOutRequeueFailed(Guid taskId, string error)
+    {
+        Say(taskId, $"The sort-out start that waited since before Deskbar restarted failed: {error}");
+        tasks.SortOutFailed(taskId).TapError(e => trace?.Invoke($"claude sessions: sort-out flag of {taskId} not taken back: {e}"));
     }
 
     readonly string? waitingStartsFile;

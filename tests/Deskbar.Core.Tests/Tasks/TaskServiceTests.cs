@@ -18,6 +18,45 @@ public sealed class TaskServiceTests
 
     TaskService NewService() => new(store, () => clock);
 
+    // A task added to be sorted out is free (no workspace) and flagged in the same save, so nothing sees it unflagged.
+    [Fact]
+    public void AddSortOut_makes_a_free_task_sorting_out()
+    {
+        var s = NewService();
+        var saves = store.Saves;
+
+        var task = s.AddSortOut("Reply to the landlord", Quadrant.IV, "about the deposit").Value;
+
+        Assert.True(task.SortingOut);
+        Assert.True(task.WorkspaceId.HasNoValue);
+        Assert.Equal("about the deposit", task.Description);
+        Assert.Equal(saves + 1, store.Saves);
+        Assert.True(Assert.Single(s.Board.Tasks).SortingOut);
+        Assert.True(store.Stored.Tasks.Single().SortingOut);
+    }
+
+    // From an add box with pasted pictures: the describe gets the new task's id and its answer is the description, in the
+    // same one save as the flag. A failed describe adds nothing at all.
+    [Fact]
+    public void AddSortOut_with_describe_flags_and_describes_in_one_save_or_adds_nothing()
+    {
+        var s = NewService();
+        var saves = store.Saves;
+        var seen = Guid.Empty;
+
+        var task = s.AddSortOut("Picture", Quadrant.IV, id => { seen = id; return Result.Success("the screenshot"); }).Value;
+
+        Assert.Equal(task.Id, seen);
+        Assert.True(task.SortingOut);
+        Assert.True(task.WorkspaceId.HasNoValue);
+        Assert.Equal("the screenshot", task.Description);
+        Assert.Equal(saves + 1, store.Saves);
+
+        Assert.True(s.AddSortOut("Another", Quadrant.IV, _ => Result.Failure<string>("disk full")).IsFailure);
+        Assert.Single(s.Board.Tasks);
+        Assert.Equal(saves + 1, store.Saves);
+    }
+
     static TaskSession Session(string id, DateTimeOffset at) => new(id, @"C:\repos\TaskSpaces", at, Maybe<DateTimeOffset>.None);
 
     // A session on the paired server keeps the server's id on every entry a handler makes for it (remote sessions step 4,

@@ -111,14 +111,16 @@ public static class ControlUsage
                 + "      closed, unknown); subtasks indented, snoozed ones counted. It opens with two lines: the machine's load\n"
                 + "      against the machine-busy thresholds, and the tasks that hold keeps back and how"),
             new("task", "show <id>", "one task in full, its thread included (the JSON of list, for one task)"),
-            new("task", "add <title>|- [--workspace <name>|none] [--important] [--urgent] [--parent <id>] [--session <session>]",
+            new("task", "add <title>|- [--workspace <name>|none] [--important] [--urgent] [--parent <id>] [--sort-out] [--session <session>]",
                 "add a note to the backlog (with --session, linked as related to that session's own task);\n"
                 + "      without --workspace it goes on the workspace of the VS Code window\n"
                 + "      whose folder holds the caller's own folder, else on the workspace of the\n"
                 + "      latest task worked on in that folder's repo; - reads the title from stdin;\n"
                 + "      the text's first line is the title and the lines below it the description (with --session\n"
                 + "      the title is at most 80 characters, as task new's);\n"
-                + "      --important and --urgent set its flags, and it goes to the top of the quadrant they give"),
+                + "      --important and --urgent set its flags, and it goes to the top of the quadrant they give;\n"
+                + "      --sort-out makes a free task flagged to be sorted out and starts its short sort-out session\n"
+                + "      (it files the task into the right workspace and repo), and takes no --workspace, --parent or --session"),
             new("task", "close <id> [--stop-claude|--anyway]", "close a task: it leaves the bar and the window's open tasks; one Claude is still working on needs --stop-claude, which stops its background sessions; one that still asks something or has a live session, and whose work is not merged, needs --anyway"),
             new("task", "stop-claude <id>", "stop the turn Claude is on for a task, as Esc does in a terminal: its background sessions end the turn and stay idle with their conversation, and the task stays open"),
             new("task", "mode <id> manual|acceptEdits|plan|auto|bypass", "switch the permission mode of the task's running background session, as Shift+Tab does in its terminal (the mode menu under a task page's comment box); refused while a Deskbar terminal window is open on it or a question waits in it"),
@@ -160,6 +162,11 @@ public static class ControlUsage
                 + "      you held is refused at once (use --anyway); without\n"
                 + "      --folder it starts where exactly one folder is known and otherwise names them;\n"
                 + "      --model names the model for this one session, otherwise it is the one claude-model holds"),
+            // The twin of the line menus' "Sort it out" and "Sort it out again" (sort-out session design, final review I3).
+            new("task", "sort-out <id>",
+                "start the short sort-out session on a task on no workspace: it asks you through the task where it\n"
+                + "      belongs, then hands it off to a fresh session in the right workspace and repo; refused for a task on\n"
+                + "      a workspace, a finished one, or one an ordinary Claude session is working on"),
             // Task baf83d68: the twins of a line menu's Start anyway and Hold (ClaudeSessions.Hold.cs).
             new("task", "start <id> --anyway [--folder <path>]",
                 "start or resume the task now, past the usage pace, the 85% reserve, the usage alarm's hold and a hold\n"
@@ -231,6 +238,7 @@ public static class ControlUsage
             new("task", "answered   (the manager session, from its folder)",
                 "the manager's question is settled and its line goes; the user's reply to the manager clears it too"),
             new("task", "done --session <session>", "a session marks its own task done; only you close it"),
+            new("task", "hand-off <workspace> --folder <path> --session <session>", "a sort-out session files its task in a workspace and starts its session in that folder"),
             new("task", "comment <markdown>|- --session <session>", "a comment on the session's own task, signed by the session"),
             new("task", "later <title>|- --session <session>",
                 "a backlog note on the caller's workspace, a follow-up for later, linked as related to the session's\n"

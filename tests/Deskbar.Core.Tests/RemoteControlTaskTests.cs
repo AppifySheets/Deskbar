@@ -90,6 +90,108 @@ public class RemoteControlTaskTests
         Assert.False(Json(reply).GetProperty("claudes").GetBoolean());
     }
 
+    // Commands whose sort-out start records the task it was asked for, and answers `answer` (success by default).
+    static TaskSessionCommands SortOutRecording(List<Guid> sortedOut, Result? answer = null) =>
+        new(_ => Result.Success(), _ => [], (_, _, _) => Result.Success(), (_, _) => Result.Success())
+        {
+            StartSortOut = id => { sortedOut.Add(id); return answer ?? Result.Success(); },
+        };
+
+    ControlReply RunWith(WorkspaceManager manager, TaskSessionCommands commands, params string[] args) =>
+        new RemoteControl(manager, tasks: tasks, goals: goals, taskSessions: commands).Execute(args);
+
+    // `task add --sort-out <title>`: the "Sort it out" target's pipe twin. A free task flagged for the sort-out session,
+    // answered as `task add` answers, whatever workspace the caller is in, and its sort-out session started (final review, I3).
+    [Fact]
+    public void Task_add_with_sort_out_adds_a_free_sorting_out_task_and_starts_its_session()
+    {
+        var manager = Started();
+        Editor(manager, 0x10, "TaskSpaces", "Deskbar");
+        var sortedOut = new List<Guid>();
+
+        var reply = RunWith(manager, SortOutRecording(sortedOut), "task", "add", "--sort-out", "Reply to the landlord", "--from", @"C:\repos\TaskSpaces\.claude\worktrees\x");
+
+        Assert.Equal(ControlReply.Ok, reply.ExitCode);
+        Assert.True(Only.SortingOut);
+        Assert.True(Only.WorkspaceId.HasNoValue);
+        Assert.Equal("Reply to the landlord", Only.Title);
+        Assert.Equal(JsonValueKind.Null, Json(reply).GetProperty("workspace").ValueKind);
+        Assert.Equal(Only.Id, Assert.Single(sortedOut));
+    }
+
+    [Fact]
+    public void Task_add_with_sort_out_refuses_a_workspace()
+    {
+        var manager = Started();
+        var before = tasks.Board;
+
+        AssertRefusedAndUnchanged(RunWith(manager, SortOutRecording([]), "task", "add", "--sort-out", "X", "--workspace", "Deskbar"), before);
+    }
+
+    // A session's `task add` would link the note to its own task, which a sort-out task cannot carry: refused.
+    [Fact]
+    public void Task_add_with_sort_out_refuses_a_session()
+    {
+        var manager = Started();
+        var before = tasks.Board;
+        var sortedOut = new List<Guid>();
+
+        AssertRefusedAndUnchanged(RunWith(manager, SortOutRecording(sortedOut), "task", "add", "--sort-out", "X", "--session", "s1"), before);
+        Assert.Empty(sortedOut);
+    }
+
+    // With no way to start the session, nothing is added: a flagged task nothing will sort out would sit there for good.
+    [Fact]
+    public void Task_add_with_sort_out_needs_claude_sessions()
+    {
+        var manager = Started();
+        var before = tasks.Board;
+
+        AssertRefusedAndUnchanged(Run(manager, "task", "add", "--sort-out", "X"), before);
+    }
+
+    // A start refused at once: the task stays added, and the reply says so and how to try again.
+    [Fact]
+    public void Task_add_with_sort_out_whose_start_is_refused_says_how_to_try_again()
+    {
+        var manager = Started();
+
+        var reply = RunWith(manager, SortOutRecording([], Result.Failure("Claude sessions are off")), "task", "add", "--sort-out", "X");
+
+        Assert.Equal(ControlReply.Failed, reply.ExitCode);
+        Assert.Contains("Claude sessions are off", reply.Output);
+        Assert.Contains($"task sort-out {Only.Id.ToString()[..8]}", reply.Output);
+    }
+
+    // `task sort-out <id>`, the twin of the line menu's "Sort it out (again)": on a free note it starts the session.
+    [Fact]
+    public void Task_sort_out_starts_the_sort_out_session_on_a_free_task()
+    {
+        var manager = Started();
+        var note = tasks.AddNote("Reply to the landlord", Maybe<Guid>.None).Value;
+        var sortedOut = new List<Guid>();
+
+        var reply = RunWith(manager, SortOutRecording(sortedOut), "task", "sort-out", note.Id.ToString()[..8]);
+
+        Assert.Equal(ControlReply.Ok, reply.ExitCode);
+        Assert.Equal(note.Id, Assert.Single(sortedOut));
+    }
+
+    // Refused where the menu would not offer it (SortOutSession.CanSortOutAgain): a filed task, an ordinary live session.
+    [Fact]
+    public void Task_sort_out_is_refused_unless_the_menu_would_offer_it()
+    {
+        var manager = Started();
+        var filed = tasks.AddNote("Fix the strip", WorkspaceId(manager, "Deskbar")).Value;
+        var working = tasks.Create("Card work", Maybe<Guid>.None, tasks.NewSession("s1", @"C:\repos\TaskSpaces")).Value;
+        var before = tasks.Board;
+        var sortedOut = new List<Guid>();
+
+        AssertRefusedAndUnchanged(RunWith(manager, SortOutRecording(sortedOut), "task", "sort-out", filed.Id.ToString()), before);
+        AssertRefusedAndUnchanged(RunWith(manager, SortOutRecording(sortedOut), "task", "sort-out", working.Id.ToString()), before);
+        Assert.Empty(sortedOut);
+    }
+
     [Fact]
     public void Add_with_none_makes_a_free_note()
     {
@@ -456,6 +558,16 @@ public class RemoteControlTaskTests
         AssertRefusedAndUnchanged(reply, before);
         Assert.Equal(ManagerQuestion.NoManager, reply.Output.Trim());
         Assert.Null(manager.State.Manager);
+    }
+
+    // The sort-out session's hand-off hands off the session's own task, so without --session there is nothing it can mean.
+    [Fact]
+    public void A_hand_off_without_its_session_is_refused()
+    {
+        var reply = Run(Started(), "task", "hand-off", "Deskbar", "--folder", @"C:\repos\TaskSpaces");
+
+        Assert.Equal(ControlReply.Failed, reply.ExitCode);
+        Assert.Contains("task hand-off is a session's form and needs --session <id>", reply.Output);
     }
 
     [Fact]
@@ -1504,7 +1616,7 @@ public class RemoteControlTaskTests
              // Task 57d6d241: what each session spent in the limit window, or since a time.
              "costs --window | --since <time>",
              "overview", "show <id>",
-             "add <title>|- [--workspace <name>|none] [--important] [--urgent] [--parent <id>] [--session <session>]", "close <id> [--stop-claude|--anyway]",
+             "add <title>|- [--workspace <name>|none] [--important] [--urgent] [--parent <id>] [--sort-out] [--session <session>]", "close <id> [--stop-claude|--anyway]",
              // Task e58a63c4: the Stop button's twin.
              "stop-claude <id>",
              // Task 423db406: the mode menu's twin.
@@ -1517,7 +1629,10 @@ public class RemoteControlTaskTests
              // Task dca4ebeb: `open` is the menus' "Open in window", between go and start.
              "go <id>", "open <id>", "open <id> --new-workspace",
              // Task 5016d533: "Copy link"'s twin.
-             "link <id>", "start <id> [--folder <path>] [--model <model>]", "start <id> --anyway [--folder <path>]", "hold <id>", "hold <id> --until-limits", "open-session <id> <session>",
+             "link <id>", "start <id> [--folder <path>] [--model <model>]",
+             // The sort-out session design, final review I3: the line menu's "Sort it out (again)".
+             "sort-out <id>",
+             "start <id> --anyway [--folder <path>]", "hold <id>", "hold <id> --until-limits", "open-session <id> <session>",
              // Task 3cd6deba: the session line's Compact and Clear, and the manager page's.
              "compact-session <id> <session>", "clear-session <id> <session>",
              // The manager session: the bar's Manager button's twin.
@@ -1528,7 +1643,10 @@ public class RemoteControlTaskTests
              "brief <markdown>|- --session <session>",
              "ask <question>|- --session <session>", "ask <text>|- --deploy --session <session>", "ask --again --session <session>", "answered --session <session>",
              "ask <question>|- [--task <id>]   (the manager session, from its folder)", "answered   (the manager session, from its folder)",
-             "done --session <session>", "comment <markdown>|- --session <session>",
+             "done --session <session>",
+             // The sort-out session design: a sort-out session files its task and starts the repo session.
+             "hand-off <workspace> --folder <path> --session <session>",
+             "comment <markdown>|- --session <session>",
              "later <title>|- --session <session>",
              // Subtasks: a session splits its work and reads its family.
              "subtask <title>|- [--no-start] [--model <model>] --session <session>", "batch [--off] --session <session>",

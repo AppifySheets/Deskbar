@@ -344,10 +344,18 @@ public static class ClaudeStart
     /// it has one, comes right after the parent's repo: the user named it, so it beats every guess.
     /// </summary>
     public static IReadOnlyList<string> Folders(TaskItem task, TaskBoard board, IEnumerable<string> editorFolders,
-        Maybe<string> workspaceFolder = default, IReadOnlyCollection<string>? hidden = null, bool guessAnyway = false) =>
-        task.Sessions.Where(s => s.Folder != "").OrderByDescending(s => s.Joined).FirstOrDefault() is { } latest
+        Maybe<string> workspaceFolder = default, IReadOnlyCollection<string>? hidden = null, bool guessAnyway = false,
+        IReadOnlyCollection<string>? neverStartIn = null) =>
+        // A session in a neverStartIn folder (the sort-out folder) is not where the task lives: the newest session
+        // elsewhere answers instead, and with none the task is guessed like a new one. This is NOT `hidden`: that is the
+        // user's "Don't offer this" guess list, which never meant an existing task does not live there.
+        task.Sessions.Where(s => s.Folder != "" && !IsHidden(s.Folder, neverStartIn) && !IsHidden(RepoOf(s.Folder), neverStartIn)).OrderByDescending(s => s.Joined).FirstOrDefault() is { } latest
             ? [RepoOf(latest.Folder)]
-            : NewTaskFolders(task.WorkspaceId, task.ParentId, board, editorFolders, workspaceFolder, hidden, guessAnyway);
+            : NewTaskFolders(task.WorkspaceId, task.ParentId, board, editorFolders, workspaceFolder,
+                [.. hidden ?? [], .. neverStartIn ?? []], guessAnyway);
+
+    static bool IsHidden(string folder, IReadOnlyCollection<string>? hidden) =>
+        (hidden ?? []).Any(h => FolderKey(h).Equals(FolderKey(folder), StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// The folders a task with no session yet would start in (the second half of <see cref="Folders"/>), for a task on
@@ -467,8 +475,16 @@ public static class ClaudeStart
     /// </summary>
     public static bool IsStartPrompt(string prompt) => StartPrompt.IsMatch(prompt);
 
+    /// <summary>
+    /// The task a start prompt (<see cref="IsStartPrompt"/>) names by its full id, none for any other prompt. Read by the
+    /// prompt hook to brief a fresh sort-out session (RemoteControl.SortOutStart), which has no task yet when its first
+    /// message arrives.
+    /// </summary>
+    public static Maybe<Guid> StartPromptTask(string prompt) =>
+        StartPrompt.Match(prompt) is { Success: true } match && Guid.TryParse(match.Groups["id"].Value, out var id) ? id : Maybe<Guid>.None;
+
     static readonly Regex StartPrompt = new(
-        @"\A\s*(?:/[^\r\n]*\s+)?Deskbar task [0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}[:.]",
+        @"\A\s*(?:/[^\r\n]*\s+)?Deskbar task (?<id>[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})[:.]",
         RegexOptions.CultureInvariant);
 
     static string[] Message(string? firstMessage) => string.IsNullOrWhiteSpace(firstMessage) ? [] : [firstMessage];

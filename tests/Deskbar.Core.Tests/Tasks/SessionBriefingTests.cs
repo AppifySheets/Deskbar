@@ -690,4 +690,39 @@ public sealed class SessionBriefingTests
 
         Assert.Contains($"answer them with `gh pr comment`, starting with the line `{TaskIssues.AuthorMarker}`", text);
     }
+
+    // The sort-out session (sort-out session design, step 4): it files the task and hands it off, and never does the work.
+    [Fact]
+    public void The_sort_out_briefing_names_hand_off_and_forbids_editing()
+    {
+        var task = Task("Fix the tray icon", TaskStatus.Backlog, Maybe<Guid>.None) with { SortingOut = true };
+
+        var text = SessionBriefing.SortOut(Start(), task);
+
+        Assert.Contains($"task hand-off <workspace> --folder <repo> --session {Sid}", text);
+        Assert.Contains("never edit", text);
+        Assert.Contains($"task show {task.Id.ToString()[..8]}", text);
+        Assert.Contains("deskbar.cmd workspaces", text);
+        Assert.Contains($"task ask - --session {Sid}", text);
+        Assert.Contains("--options", text);
+        Assert.Contains($"task brief - --session {Sid}", text);
+        Assert.Contains("task duplicate-of", text);
+        Assert.Contains("task relate", text);
+        // Final review, I2: a duplicate or a subtask stops; a merely related ask is linked and still handed off.
+        Assert.Contains($"task duplicate-of <id> --session {Sid} and stop", text);
+        Assert.Contains($"task parent {task.Id.ToString()[..8]} <parent-id> and stop", text);
+        Assert.Contains($"task relate <id> --session {Sid} and carry on to step 6", text);
+        Assert.Contains("Fix the tray icon", text);
+        Assert.DoesNotContain("Keep working on it", text);
+        Assert.DoesNotContain(Dashes, text.Contains);
+        Assert.True(text.Length < 4000, $"{text.Length} characters");
+    }
+
+    [Fact]
+    public void The_sort_out_briefing_says_the_shim_it_is_given()
+    {
+        var task = Task("Fix the tray icon") with { SortingOut = true };
+
+        Assert.Contains("deskbar workspaces", SessionBriefing.SortOut(Start(), task, "deskbar"));
+    }
 }

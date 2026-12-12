@@ -88,9 +88,17 @@ internal static class WorkspaceChipMenu
 
     /// <summary>
     /// A chip that is not a workspace, placed first (the window's workspace filter has "All workspaces"): its words,
-    /// whether it is the current choice, and what picking it does.
+    /// whether it is the current choice, and what picking it does. <see cref="AfterNone"/> places it right after the
+    /// "none" chip instead (the add boxes' "Sort it out", sort-out session design step 1), or first when the menu has no
+    /// "none".
     /// </summary>
-    internal sealed record Extra(string Name, bool Current, Action Pick);
+    internal sealed record Extra(string Name, bool Current, Action Pick, bool AfterNone = false);
+
+    /// <summary>
+    /// The add boxes' extra chip after "none" (sort-out session design, docs/superpowers/specs/2026-12-12-intake-session-design.md):
+    /// the note goes to no workspace and a short Claude session sorts out where it belongs, asking through the task.
+    /// </summary>
+    internal const string SortItOutText = "Sort it out";
 
     /// <summary>
     /// The menu's entries in the bar's order, with "none" first when <paramref name="withNone"/>. A workspace
@@ -161,12 +169,19 @@ internal static class WorkspaceChipMenu
         KeyboardNavigation.SetTabNavigation(menu, KeyboardNavigationMode.Cycle);
         KeyboardNavigation.SetDirectionalNavigation(menu, KeyboardNavigationMode.Cycle);
 
-        var first = (extra ?? []).Select(x => ChipButton(x.Name, null, false, x.Current, () =>
-            {
-                menu.IsOpen = false;
-                x.Pick();
-            }))
-            .Concat(entries.Where(e => !e.IsGroup && !e.InGroup).Select(e => Choice(e, current, pick, menu)))
+        Button ExtraChip(Extra x) => ChipButton(x.Name, null, false, x.Current, () =>
+        {
+            menu.IsOpen = false;
+            x.Pick();
+        });
+        // The first block: the extras placed first, then "none" and the ungrouped workspaces, with the extras that go
+        // AfterNone slotted in right after "none" (or ahead of the workspaces when there is no "none").
+        var plain = entries.Where(e => !e.IsGroup && !e.InGroup).ToArray();
+        var afterNone = plain.TakeWhile(e => e.Workspace.HasValue).Count() is var noneAt && noneAt < plain.Length ? noneAt + 1 : 0;
+        var first = (extra ?? []).Where(x => !x.AfterNone).Select(ExtraChip)
+            .Concat(plain.Take(afterNone).Select(e => Choice(e, current, pick, menu)))
+            .Concat((extra ?? []).Where(x => x.AfterNone).Select(ExtraChip))
+            .Concat(plain.Skip(afterNone).Select(e => Choice(e, current, pick, menu)))
             .ToArray();
         // The blocks wrap at the menu's inner width, given to them outright (review I-1): the menu's scroll viewer
         // measures its content at an infinite width, so a WrapPanel left to find its width never wraps and the menu's

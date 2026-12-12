@@ -2127,6 +2127,11 @@ public partial class App : Application
         // "Close when finished" waits past a turn Deskbar itself paused (Deskbar task 4283d685, TaskBoard.FinishedTurn): the
         // machine-busy pause and the usage reserve live in ClaudeSessions, made later, so it is read at each turn end.
         tasks.TurnPaused = sessionId => claudeSessions?.PausedByDeskbar(sessionId) ?? false;
+        // The sort-out session's folder (final review, I1): a session from it on a free task flags that task again when it
+        // joins, rejoins or is revived by a poll (TaskService.SortOutsFlagged). Read under AppPaths.NewStateDir, as the
+        // pipe's TaskSessionCommands.SortOutFolder and ClaudeTaskActions.StartSortOut read it.
+        var sortOutFolder = Core.Tasks.SortOutSession.FolderIn(AppPaths.NewStateDir);
+        tasks.InSortOutFolder = folder => Core.Tasks.SortOutSession.InFolder(sortOutFolder, folder);
         tasks.Load().TapError(err => ClickTrace.Write($"tasks not loaded: {err}"));
         // PR COMMENT WATCH: own pull requests recorded before this version become watched threads that only seed at their
         // first look, so comments already on them never flood a session (TaskBoard.SeedOwnPullThreads). Here at start,
@@ -2409,6 +2414,17 @@ public partial class App : Application
                 StartQuietly = (task, folder, model) => claudeActions?.Start(task, folder, model, quiet: true) ?? Result.Failure(ClaudeActionsNotReady),
                 // The manager session's folder, so a call from it is refused close, delete and done (manager session design).
                 ManagerFolder = Core.Tasks.ManagerSession.FolderIn(AppPaths.NewStateDir),
+                // The sort-out session's folder, its identity (final review, I1): only a session started there hands a task
+                // off, and one coming back there on a free task is briefed as the sort-out session.
+                SortOutFolder = Core.Tasks.SortOutSession.FolderIn(AppPaths.NewStateDir),
+                // `task add --sort-out` and `task sort-out <id>` (final review, I3), the twins of the add boxes' "Sort it out"
+                // and the line menus' "Sort it out (again)". The pipe answers at once, so only a refusal before anything
+                // launched (a start Task already complete) is its answer; a later failure goes to the task's thread.
+                StartSortOut = id => claudeActions?.StartSortOut(id) is { } going
+                    ? going.IsCompleted ? going.Result : Result.Success()
+                    : Result.Failure(ClaudeActionsNotReady),
+                // Whether the task's start is still in flight, for `task hand-off` (final review, M3).
+                Starting = id => claudeActions?.Starting(id) == true,
                 // The usage investigator's folder, so its SessionStart gets its own line (usage watch step 2), and the
                 // pipe's `usage investigate` and `usage alert`, read when the command arrives like the actions above.
                 InvestigatorFolder = Core.Tasks.UsageInvestigator.FolderIn(AppPaths.NewStateDir),
@@ -3462,6 +3478,11 @@ public partial class App : Application
                 StartClaudeInBackgroundAndOpen = (id, opened) => claudeActions?.OfferInBackgroundAndOpen(id, opened),
                 // Whether a plain Enter in the add box starts Claude (task 64c9eb8f): sessions on and a folder to start in.
                 EnterStartsClaude = (workspace, parent) => claudeActions?.EnterStartsClaude(workspace, parent) == true,
+                // The add chip's "Sort it out" and the line menu's "Sort it out again" (sort-out session design): the short
+                // sort-out session in Deskbar's own folder.
+                StartSortOut = id => claudeActions?.StartSortOut(id) ?? Task.FromResult(Result.Failure(ClaudeActionsNotReady)),
+                // The add chip offers "Sort it out" only while a sort-out session could start (final review, M1).
+                SortOutAvailable = () => claudeActions?.CanStartSortOut == true,
                 // The row menu's "Folder…" and the New workspace dialog's folder (task 50b61120): store and trust, and a
                 // terminal running claude there only when the trust could not be written (task e143f762).
                 ChooseClaudeFolder = id => claudeActions?.ChooseWorkspaceFolder(id),
@@ -3954,6 +3975,10 @@ public partial class App : Application
                 // Whether a plain Enter in the add box starts Claude (task 64c9eb8f), as the bar's; the panel's add box adds
                 // no subtasks, so no parent.
                 enterStartsClaude: workspace => claudeActions?.EnterStartsClaude(workspace, Maybe<Guid>.None) == true,
+                // The add chip's "Sort it out" (sort-out session design): the short sort-out session on the note just added.
+                startSortOut: id => claudeActions?.StartSortOut(id) ?? Task.FromResult(Result.Failure(ClaudeActionsNotReady)),
+                // And offered on the add chip only while one could start (final review, M1).
+                sortOutAvailable: () => claudeActions?.CanStartSortOut == true,
                 // The add box's camera (task 494d34ee): the window Petre was in before Deskbar, which only the bar's
                 // foreground hook knows (a click in the panel makes the panel the window in front). Read at the press.
                 shootWindow: () => WindowShot.Of(floatingBar?.WindowBeforeDeskbar ?? 0),

@@ -848,7 +848,7 @@ public partial class TasksWindow : Window
         string.Join('\u0004', r.PageSubtasks.Select(c => $"{c.Id}{c.Title}{c.Status}{c.StatusLine}{c.Mark}")) + "\u0005" +
         string.Join('\u0004', r.Subtasks.Select(c => $"{c.Id}{c.Title}{c.Status}{c.StatusLine}{c.HasLine}{c.Closing}{c.TickTip}{c.Quadrant}" + (c.Row is { } open ? "{" + ListRowSignature(open) + "}" : "")));
 
-    static string PlaceSignature(TaskPlaceChoice place) => $"{place.Workspace}{place.Name}{(place.Colour as SolidColorBrush)?.Color}";
+    static string PlaceSignature(TaskPlaceChoice place) => $"{place.Workspace}{place.Name}{(place.Colour as SolidColorBrush)?.Color}{place.SortOut}";
 
     // THE GAP BETWEEN WRAPPED ROWS OF CHIPS (the Task 7 review's deferred minor, fixed in Task 8): every chip has this
     // bottom margin, so on a narrow panel, where the chips wrap onto two or three rows, the rows stand 4 DIP apart as in
@@ -3941,6 +3941,13 @@ public partial class TasksWindow : Window
                     menu.Items.Add(Item(StartWhenRoomText, () => Dispatcher.BeginInvoke(() => whenRoom(id), System.Windows.Threading.DispatcherPriority.Input))
                         .WithIcon(TaskMenuIcons.StartAnyway));
             }
+            // SORT IT OUT (AGAIN) (sort-out session design, step 9), as on the bar's line menu: the short sort-out session
+            // on a free task, "again" once a session has been on it (TaskRowView.SortOutMenuText, Core's
+            // SortOutSession.MenuText). Never beside an ordinary live session, which the flag would brief as a sort-out
+            // session. Run once this menu has closed, as the Claude items are.
+            if (row.SortOutMenuText is { } sortOutText && Actions?.SortOut is { } sortOut)
+                menu.Items.Add(Item(sortOutText, () => Dispatcher.BeginInvoke(() => sortOut(id), System.Windows.Threading.DispatcherPriority.Input))
+                    .WithClaude(hasSession: false));
             // STOP CLAUDE (task e58a63c4), right under the Claude item while Claude is working on the task in the
             // background: its turn ends and the session waits, idle. Run once this menu has closed, as the items around it
             // are. After the if/else above, never between its two halves.
@@ -4368,6 +4375,8 @@ public partial class TasksWindow : Window
         if (AddAndStartClaudeButton() is { } start) AddEnd.Children.Add(start);
         var target = addChosen ?? latest?.AddTarget;
         if (target is null) return;
+        // "Sort it out" chosen (sort-out session design, step 1): the empty box says what Enter will do, as the bar's does.
+        if (target.SortOut) AddPlaceholder.Text = FloatingBar.SortOutPlaceholder;
         // DROPDOWN THAT DID NOT OPEN (2026-11-23, Petre: "dropdown doesn't work"). The menu used to open from a second
         // Click handler added after Flat's, and Flat's own handler marks the click handled, so WPF never called the
         // second one: a handler added with += is skipped for an event already handled, even on the same element. The
@@ -4393,18 +4402,27 @@ public partial class TasksWindow : Window
     {
         var places = latest?.Places ?? [];
         var picked = false;
-        var menu = WorkspaceChipMenu.Build(places, target.Workspace,
-            workspace =>
-            {
-                picked = true;
-                AddPickMenu = null;
-                addChosen = places.Where(p => !p.IsGroup && p.Workspace.Equals(workspace))
-                    .Select(p => new TaskPlaceChoice(p.Workspace, p.Name, p.Colour))
-                    .FirstOrDefault();
-                PaintAddPlace();
-                if (then is null) AddBox.Focus();
-                else then();
-            }, addChip);
+        void Chosen(TaskPlaceChoice? choice)
+        {
+            picked = true;
+            AddPickMenu = null;
+            addChosen = choice;
+            PaintAddPlace();
+            if (then is null) AddBox.Focus();
+            else then();
+        }
+        // "SORT IT OUT" right after "none" (sort-out session design, step 1), while the controller can start a sort-out
+        // session (Actions.AddSortOut). With it chosen the menu outlines an id no chip has, so "none" (also no workspace)
+        // is not outlined beside it. Not offered while a sort-out session could not start (Actions.SortOutAvailable, final
+        // review M1: Claude sessions off), since the pick could only be refused.
+        var sortOut = Actions?.AddSortOut is null || Actions.SortOutAvailable?.Invoke() == false ? null
+            : new[] { new WorkspaceChipMenu.Extra(WorkspaceChipMenu.SortItOutText, target.SortOut,
+                () => Chosen(new TaskPlaceChoice(Maybe<Guid>.None, WorkspaceChipMenu.SortItOutText, null, SortOut: true)), AfterNone: true) };
+        var menu = WorkspaceChipMenu.Build(places, target.SortOut ? Maybe.From(Guid.Empty) : target.Workspace,
+            workspace => Chosen(places.Where(p => !p.IsGroup && p.Workspace.Equals(workspace))
+                .Select(p => new TaskPlaceChoice(p.Workspace, p.Name, p.Colour))
+                .FirstOrDefault()),
+            addChip, extra: sortOut);
         menu.Closed += (_, _) => Dispatcher.BeginInvoke(() =>
         {
             if (AddPickMenu == menu) AddPickMenu = null;
@@ -4438,7 +4456,10 @@ public partial class TasksWindow : Window
         {
             AddPickMenu = OpenAddPlaceMenu(target, () =>
             {
-                addPickAdded = AddFromBox(startClaude: !onlyAdd && EnterStartsClaudeOn(addChosen ?? latest?.AddTarget));
+                // A "Sort it out" pick counts as "Enter starts Claude" with no folder to judge (controller ruling 1 of
+                // the sort-out build): its session runs in Deskbar's own folder, which EnterStartsClaude does not know.
+                addPickAdded = AddFromBox(startClaude: !onlyAdd
+                    && ((addChosen ?? latest?.AddTarget) is { SortOut: true } || EnterStartsClaudeOn(addChosen ?? latest?.AddTarget)));
                 if (!addPickAdded && AddBoxShown) AddBox.Focus();
             });
             return KeyOutcome.Posted;
@@ -4470,6 +4491,20 @@ public partial class TasksWindow : Window
         // the task is called "Picture".
         var (title, body) = TaskNote.Split(AddBox.Text, AddBoxImages.Count + (shot is null ? 0 : 1));
         var describe = AddDescription(body, shot);
+        // "SORT IT OUT" (sort-out session design): a start asked for (Enter, the play button, the camera, open-in-window)
+        // adds the note free and flagged and starts the sort-out session (Actions.AddSortOut). Without one (Ctrl+Enter,
+        // "Add as a note") it is a plain note on no workspace: a flag with no session coming would only keep triage away,
+        // and an ordinary start would open a folder pick list asking the very question the target leaves to Claude.
+        // The camera and the open-in-window button just sort out too: the picture goes in the description, `openWindow` is
+        // ignored and no task window opens (the sort-out session reaches Petre through the task's question).
+        if (target is { SortOut: true })
+        {
+            var sorted = startClaude && Actions?.AddSortOut is { } sortOut
+                ? sortOut(title, AddQuadrant, describe)
+                : Actions?.AddNote is { } plain && plain(title, Maybe<Guid>.None, AddQuadrant, describe);
+            if (sorted) HideAdd();
+            return sorted;
+        }
         var add = openWindow && Actions?.AddNoteStartClaudeAndOpen is { } andOpen ? andOpen
             : startClaude && Actions?.AddNoteAndStartClaude is { } andStart ? andStart
             : Actions?.AddNote;

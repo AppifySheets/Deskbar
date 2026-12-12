@@ -555,6 +555,33 @@ public sealed class JsonTaskStoreTests : IDisposable
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(TasksPath), "\"brief\""));
     }
 
+    // Sort-out session: a task being sorted out keeps the flag across a restart, so its add-box session is still known as
+    // the sorting one afterwards. Stored as an optional `sortingOut`.
+    [Fact]
+    public void A_sorting_out_flag_reads_back()
+    {
+        var store = new JsonTaskStore(dir);
+        var board = new TaskBoard(Sample().Tasks.Select((t, i) => i == 1 ? t with { SortingOut = true } : t).ToArray());
+
+        Assert.True(store.Save(board).IsSuccess);
+        var loaded = store.Load().Value;
+
+        Assert.True(loaded.Tasks[1].SortingOut);
+        Assert.False(loaded.Tasks[0].SortingOut);
+    }
+
+    // A task that is not being sorted out writes no field at all, so files stay as small as before and an older build
+    // reads them unchanged.
+    [Fact]
+    public void A_task_not_sorting_out_writes_no_flag()
+    {
+        var store = new JsonTaskStore(dir);
+
+        Assert.True(store.Save(Sample()).IsSuccess);
+
+        Assert.DoesNotContain("sortingout", File.ReadAllText(TasksPath), StringComparison.OrdinalIgnoreCase);
+    }
+
     // Ruling 19: a session /clear replaced keeps the mark across a restart, so the keeper still leaves it alone after a
     // reboot. A session without it writes no field, and a file written before it existed reads as not replaced.
     [Fact]
