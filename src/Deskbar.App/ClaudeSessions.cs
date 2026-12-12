@@ -369,10 +369,22 @@ public sealed partial class ClaudeSessions : IDisposable
     // Copy: the session is a copy a RESUME started (NoteCopy), which rejoins its task keeping the task's status, as the
     // prompt hook joins one (RemoteControl.Prompted): a comment that resumed a Done task's session must not reopen it.
     // Wake: for a fresh start, when it was issued and why (the wake ledger), recorded once the session joins its task.
+    // At: when the claim was made, so a fresh start's claim holds its task for LateListing.HoldsFor (Unlisted, task 2d7d202f).
     sealed record StartClaim(Guid TaskId, string Folder, bool Copy = false)
     {
         public Maybe<(DateTimeOffset At, WakeReason Reason)> Wake { get; init; }
+        public DateTimeOffset At { get; init; }
     }
+
+    /// <summary>
+    /// The short id of a session Deskbar started for the task that Claude Code has not listed yet, while its claim still
+    /// holds the task (LateListing.HoldsFor; Deskbar task 2d7d202f, LateListing's header). A capped start launches nothing
+    /// meanwhile (Start), and a comment starts and resumes nothing (CommentWaker.Unlisted, WakePlan.NotListedYet). A resume's
+    /// copy (StartClaim.Copy) is left out: the session it came from is on the task already, and the roads judge that one.
+    /// </summary>
+    public Maybe<string> Unlisted(Guid taskId) =>
+        claims.TryFirst(claim => claim.Value.TaskId == taskId && !claim.Value.Copy && LateListing.Holds(claim.Value.At, scheduler.Now))
+            .Map(claim => claim.Key);
 
     // Sessions a click is resuming right now (ResumeNow), apart from the queue's one in flight so neither ends the
     // other's turn: both count as queued, so no poll queues them meanwhile.
@@ -696,6 +708,10 @@ public sealed partial class ClaudeSessions : IDisposable
         // still going gets that one's session, here before the queue as much as in Launch, so a capped start cannot wait
         // its turn and launch a second session once the first is found.
         if (launching.TryGetValue(task.Id, out var going)) return AlreadyStarting(task.Id, going, reason);
+        // A START WHOSE SESSION IS NOT LISTED YET STILL HOLDS THE TASK (Deskbar task 2d7d202f, LateListing's header): the
+        // guard above ends with the start's wait, and a slow machine lists the session later, so a start nobody clicked for
+        // launches nothing for LateListing.HoldsFor after it. His click (uncapped) goes: the late line tells him to start again.
+        if (capped && Unlisted(task.Id) is { HasValue: true } coming) return StillComing(task.Id, coming.Value, reason);
         // A TASK A RUNNING SESSION HOLDS GETS NO SECOND ONE (task fedb7f9c, see RunningHolder): a start nobody clicked for
         // answers with the session already on it, whether a slot is free or not. His click (uncapped) asked first
         // (ClaudeTaskActions.AnotherSessionQuestion) and goes on.
@@ -786,6 +802,14 @@ public sealed partial class ClaudeSessions : IDisposable
     {
         trace?.Invoke($"claude sessions: task {taskId} is already starting a session, so this start ({reason}) gets that one");
         return going;
+    }
+
+    // A start asked for while the task's last start waits for its session to be listed (see Start, task 2d7d202f): nothing is
+    // launched. Answered with LateListing's marker, so every caller says it in the thread only, as it says the late line.
+    Task<Result<string>> StillComing(Guid taskId, string shortId, WakeReason reason)
+    {
+        trace?.Invoke($"claude sessions: task {taskId} waits for its started session {shortId} to be listed, so this start ({reason}) launches nothing");
+        return Task.FromResult(Result.Failure<string>(LateListing.StillComingLine(shortId)));
     }
 
     // A START ON A TASK A RUNNING SESSION ALREADY HOLDS (Deskbar task fedb7f9c). Measured on 2026-11-29: the manager's
@@ -3906,7 +3930,7 @@ public sealed partial class ClaudeSessions : IDisposable
     IObservable<Result<string>> Launched(TaskItem task, string folder, Result<string> launched, (DateTimeOffset At, WakeReason Reason) wake) =>
         launched
             .Bind(output => ClaudeAgents.ShortIdFromStart(output).ToResult($"Claude did not say which session it started: {output}"))
-            .Tap(shortId => claims = claims.SetItem(shortId, new StartClaim(task.Id, folder) { Wake = Maybe.From(wake) }))
+            .Tap(shortId => claims = claims.SetItem(shortId, new StartClaim(task.Id, folder) { Wake = Maybe.From(wake), At = scheduler.Now }))
             .TapError(_ => StartFailed(task.Id))
             .Match(shortId => Find(shortId, folder), error => Observable.Return(Result.Failure<string>(error)));
 

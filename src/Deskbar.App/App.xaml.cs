@@ -3003,6 +3003,9 @@ public partial class App : Application
             // Deskbar-reports #32: while a session of the task waits on a question at its start (the project's MCP servers to
             // approve, say), a comment starts and resumes nothing there and the thread says so once (WakePlan.WaitsAtStart).
             Unbegun = claudeSessions.Unbegun,
+            // Deskbar task 2d7d202f: while a session started for the task moments ago is not listed yet, a comment starts and
+            // resumes nothing beside it and the thread says so once (WakePlan.NotListedYet, LateListing's header).
+            Unlisted = claudeSessions.Unlisted,
         };
         // The bar's "4 wait" counts the deliveries the waker holds for a slot (usage pacing step 3).
         claudeSessions.HeldDeliveries = () => commentWaker?.HeldCount ?? 0;

@@ -40,6 +40,14 @@ public abstract record WakePlan
     /// task started yet another session into the same question.
     /// </summary>
     public sealed record WaitsAtStart(string SessionId) : WakePlan;
+
+    /// <summary>
+    /// Deskbar started a session for the task moments ago (LateListing.HoldsFor) and Claude Code has not listed it yet, and
+    /// none of the task's sessions runs (Deskbar task 2d7d202f, LateListing's header): nothing is sent, nothing is started or
+    /// resumed, and the thread says a session is on its way (LateListing.CommentLine, again after ten minutes). Before this,
+    /// a comment in that gap started yet another session, which was listed late in its turn.
+    /// </summary>
+    public sealed record NotListedYet(string ShortId) : WakePlan;
 }
 
 // A COMMENT WAKES ITS SESSION. Design: docs/superpowers/specs/2026-11-24-task-images-design.md, "PR 2: a comment wakes its
@@ -122,6 +130,12 @@ public abstract record WakePlan
 // and none runs, every message gets WaitsAtStart: nothing is sent, started or resumed, and the caller says so (again after ten minutes). Asked right after FreshRun (which never
 // applies here: that session is listed), so it comes before StartNew and before any resume of an older session, which
 // would stop at the same question in the same folder. Left out, `unbegun` says no session waits, as before.
+//
+// A SESSION STARTED MOMENTS AGO AND NOT LISTED YET IS WAITED FOR TOO (Deskbar task 2d7d202f, LateListing's header). `unlisted`
+// is the short id of a session Deskbar started for the task whose claim still holds (ClaudeSessions.Unlisted): it has not
+// joined the task, so `task.Sessions` does not show it, and every road below would start or resume a second session beside
+// it. While one is coming and none of the task's sessions runs, the plan is NotListedYet. Asked right after WaitsAtStart, for
+// the same reason. Left out, nothing is coming, as before.
 public static class CommentWake
 {
     /// <summary>What the thread says when a message finds only sessions the user ended (Deskbar-reports #32).</summary>
@@ -141,7 +155,7 @@ public static class CommentWake
 
     public static WakePlan Plan(TaskItem task, IReadOnlyList<ClaudeAgent> listed, Func<TaskSession, bool> hasTranscript, Func<string, bool> waiterLapsed,
         Func<TaskSession, bool>? toInbox = null, bool chrome = false, Func<TaskSession, bool>? compactFirst = null, bool startsNew = false,
-        Func<TaskSession, bool>? unbegun = null, DateTimeOffset now = default) =>
+        Func<TaskSession, bool>? unbegun = null, DateTimeOffset now = default, Maybe<string> unlisted = default) =>
         // A live session on the paired server holds the task (see HostedNote): nothing is resumed or started here beside it.
         task.Sessions.Any(session => session is { Hosted: true, IsLive: true })
             ? new WakePlan.Nothing(HostedNote)
@@ -154,6 +168,10 @@ public static class CommentWake
             // A session waiting on a question at its start, and none running (see the header, Deskbar-reports #32).
             : unbegun is not null && WaitingAtStart.Of(task, listed, unbegun, now) is { HasValue: true } waiting
                 ? new WakePlan.WaitsAtStart(waiting.Value.Id)
+            // A session started moments ago and not listed yet, and none running (see the header, task 2d7d202f).
+            : unlisted.HasValue && !task.Sessions.Any(session => !session.Replaced && !session.Moved
+                  && listed.Any(agent => agent.SessionId == session.Id && agent.HasProcess))
+                ? new WakePlan.NotListedYet(unlisted.Value)
             // Nothing left to wake but sessions the user ended (see the header, Deskbar-reports #32): nothing starts.
             : task.Sessions.Any(session => session.EndedByUser) && Chosen(task.Sessions, hasTranscript, task.Comments).HasNoValue
                 ? new WakePlan.Nothing(EndedByUserNote)
