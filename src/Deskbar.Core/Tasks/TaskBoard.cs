@@ -329,15 +329,17 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     /// For a Briefing issue a given <paramref name="since"/> means the opposite of new: an issue TaskIssueWriter ADOPTED
     /// (found already open on GitHub, final review F4) may carry comments from before, so it starts unlooked-at from
     /// <paramref name="since"/> as a picked-up issue does, and its old comments wake nobody.
+    /// <paramref name="clicked"/> marks a thread a click on the Start a Deskbar task button put on the task
+    /// (<see cref="TaskIssue.Clicked"/>, TaskService.TakeClicked), which decides the marker a picked-up pull request writes.
     /// </summary>
-    public Result<TaskBoard> AddIssue(Guid id, IssueLink link, IssueSide side, DateTimeOffset now, DateTimeOffset? since = null) =>
+    public Result<TaskBoard> AddIssue(Guid id, IssueLink link, IssueSide side, DateTimeOffset now, DateTimeOffset? since = null, bool clicked = false) =>
         Lookup(id).Map(task => task.Issues.Any(i => i.Link.Key == link.Key)
             ? this
             : Replaced(task with
             {
                 Issues = [.. task.Issues, side is IssueSide.Filed || side is IssueSide.Briefing && since is null
-                    ? new TaskIssue(link, side, 0, false)
-                    : new TaskIssue(link, side, null, false, since ?? now)],
+                    ? new TaskIssue(link, side, 0, false, Clicked: clicked)
+                    : new TaskIssue(link, side, null, false, since ?? now, clicked)],
                 UpdatedAt = now,
             }));
 

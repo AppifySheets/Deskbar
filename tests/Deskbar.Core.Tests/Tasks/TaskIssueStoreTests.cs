@@ -223,6 +223,32 @@ public sealed class TaskIssueStoreTests : IDisposable
         Assert.Equal(IssueKind.PullRequest, loaded.Link.Kind);
     }
 
+
+    // Final review of PR 2, I1: the click-origin bit (TaskIssue.Clicked) survives a save and a load, is written only when
+    // true, and anything but true reads as false.
+    [Fact]
+    public void A_clicked_thread_round_trips_and_only_true_is_written()
+    {
+        var (board, task) = Made();
+        var pull = new IssueLink("o", "r", 7, IssueKind.PullRequest);
+        var other = new IssueLink("o", "r", 8, IssueKind.PullRequest);
+        var saved = board.AddIssue(task.Id, pull, IssueSide.Picked, clock, null, clicked: true).Value
+            .AddIssue(task.Id, other, IssueSide.Picked, clock).Value;
+        var store = new JsonTaskStore(dir);
+
+        Assert.True(store.Save(saved).IsSuccess);
+        var issues = store.Load().Value.Tasks.Single().Issues;
+        Assert.True(issues.Single(i => i.Link.Number == 7).Clicked);
+        Assert.False(issues.Single(i => i.Link.Number == 8).Clicked);
+        var json = File.ReadAllText(Path.Combine(dir, "tasks.json"));
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(json, "\"clicked\""));
+
+        var odd = System.Text.RegularExpressions.Regex.Replace(json, "\"clicked\"\\s*:\\s*true", "\"clicked\":\"yes\"");
+        Assert.NotEqual(json, odd);
+        File.WriteAllText(Path.Combine(dir, "tasks.json"), odd);
+        Assert.False(new JsonTaskStore(dir).Load().Value.Tasks.Single().Issues.Single(i => i.Link.Number == 7).Clicked);
+    }
+
     [Fact]
     public void Stored_issue_reads_unchanged()
     {
