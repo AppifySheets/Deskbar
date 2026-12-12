@@ -216,6 +216,14 @@ public static class UsagePace
     static bool ClimbsAfterBusy(PaceDecision before) =>
         before.Mode == PaceMode.Busy || before.Why.EndsWith(AfterBusy, StringComparison.Ordinal);
 
+    /// <summary>
+    /// Whether the pace is still under what the usage allows only because it climbs back out of a busy spell (the rise
+    /// guard or RampAfterBusy, whose words end with " after the machine was busy"). What holds the work then is the
+    /// machine, not the usage: QueuedReason says so (Deskbar-reports #47).
+    /// </summary>
+    public static bool ClimbsBackAfterBusy(PaceDecision decision) =>
+        decision.Pace < decision.Target && decision.Why.EndsWith(AfterBusy, StringComparison.Ordinal);
+
     // The rise guard's words and step for a climb: faster while out of a busy spell and calm (see the header).
     static (TimeSpan Every, string Words) Rise(bool afterBusy, bool calm) =>
         afterBusy && calm ? (CalmRiseEvery, "rising to it by one every 15 seconds while the load stays low")
@@ -511,6 +519,14 @@ public static class UsagePace
         string At(string format) => until.Map(at => " " + string.Format(CultureInfo.InvariantCulture, format,
             TimeZoneInfo.ConvertTime(at, zone).ToString(decision.Mode == PaceMode.WeekReserve ? "ddd HH:mm" : "HH:mm", CultureInfo.InvariantCulture)))
             .GetValueOrDefault("");
+        // THE CLIMB AFTER A BUSY SPELL IS THE MACHINE'S (Deskbar-reports #47: "usage limit when i'm at 3%"). Coming out of
+        // a busy spell the pace climbs back from 0 one step at a time, under what the usage allows (Target). The words used
+        // to be the sum's, "usage pace allows 1 session now, 10 at most", which IsUsageReason reads as a usage reason, so a
+        // carry-on the machine had just released sat under the Inbox's "Usage limit" with the window at 2%. They now start
+        // with "machine busy" (CarryOnWait's and MachineLoadReport's machine words), so the task stays under "Machine busy"
+        // until the climb reaches what the usage allows; from there on, the sum's words, and the usage, hold it.
+        if (ClimbsBackAfterBusy(decision))
+            return Inv($"machine busy until just now, the pace climbs back: {decision.Pace} {(decision.Pace == 1 ? "session" : "sessions")} now, {decision.Max} at most");
         return decision.Mode switch
         {
             PaceMode.Held => AlarmWords + heldFor.Map(signals => $" ({signals})").GetValueOrDefault("") + At("until {0}"),

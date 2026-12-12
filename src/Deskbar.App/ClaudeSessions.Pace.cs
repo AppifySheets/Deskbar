@@ -148,8 +148,11 @@ public sealed partial class ClaudeSessions
     // The words after "Waits to start: " or "Waits to resume: ", and in the cap's trace: the pace's when it, not the
     // setting, holds the work (section 7), naming what holds it and until when (UsagePace.QueuedReason, task baf83d68),
     // else the plain cap's as before.
+    // With pacing off (or no reading) the plain cap's words stay, except while the pace climbs back out of a busy spell
+    // (RampAfterBusy climbs there too): then the machine holds the work, and "10 task sessions are running" would file it
+    // under "Waiting for a slot" while fewer run (Deskbar-reports #47).
     string HeldBecause(string verb) =>
-        CurrentPace() is { Binds: true } decision && decision.Mode is not (PaceMode.Off or PaceMode.NoReading)
+        CurrentPace() is { Binds: true } decision && (decision.Mode is not (PaceMode.Off or PaceMode.NoReading) || UsagePace.ClimbsBackAfterBusy(decision))
             ? UsagePace.QueuedReason(decision, HeldUntil(decision.Mode), TimeZoneInfo.Local,
                 // The hold's signals (task 3206e543): "usage held (reload-storm) until 20:36", so the time says what it ends.
                 decision.Mode == PaceMode.Held ? LiveHold(scheduler.Now).Map(h => string.Join(", ", h.Trips.Select(trip => trip.Signal))) : Maybe<string>.None)
