@@ -75,7 +75,9 @@ public static class SessionHosting
 
     // The facts about the start's folder, as git tells them. Origin is the origin URL (none: not a git repo, or no origin);
     // Upstream the current branch's upstream as `git rev-parse --abbrev-ref @{u}` prints it ("origin/feature"), none when it
-    // has none; Dirty whether `git status --porcelain` printed anything; Ahead the commits not on the upstream.
+    // has none; Dirty whether `git status --porcelain --untracked-files=no` printed anything (untracked files do not count,
+    // server-first placement PR 3: a main checkout's scratch files kept every task of its repo on this PC, and the server
+    // has no use for them); Ahead the commits not on the upstream.
     public sealed record FolderFacts(Maybe<string> Origin, Maybe<string> Upstream, bool Dirty, int Ahead);
 
     // The folder as the server is told it, or why the start cannot go there (plan, R10). The server works in its own clone,

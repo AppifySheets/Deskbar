@@ -160,7 +160,9 @@ public sealed class HostedStarts : IDisposable
     {
         var origin = await git.Run(folder, "remote", "get-url", "origin");
         var upstream = await git.Run(folder, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}");
-        var status = await git.Run(folder, "status", "--porcelain");
+        // Tracked files only (server-first placement PR 3): untracked scratch files in a main checkout kept every task of its
+        // repo on this PC, and the server's clone has no use for them anyway.
+        var status = await git.Run(folder, "status", "--porcelain", "--untracked-files=no");
         var ahead = upstream.IsSuccess ? await git.Run(folder, "rev-list", "--count", "@{u}..HEAD") : Result.Success("0");
         return new SessionHosting.FolderFacts(
             origin.IsSuccess && origin.Value.Trim().Length > 0 ? origin.Value.Trim() : Maybe<string>.None,
