@@ -930,6 +930,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // A priority task (Deskbar task 861bbb5a, TaskBoard.SetPriority): its session runs past the queue's holds.
     public Result SetPriority(Guid id, bool on) => ApplyIfChanged(Board.SetPriority(id, on, now()));
 
+    // Where the task's sessions start (server-first placement PR 3, TaskBoard.SetStartOn): a machine, a label, "here", or none.
+    public Result SetStartOn(Guid id, Maybe<string> on) => ApplyIfChanged(Board.SetStartOn(id, on));
+
     // CLOSE WHEN FINISHED (Deskbar task 4283d685; TaskItem.CloseWhenFinished, TaskBoard.FinishedTurn). `turnRunning`: whether
     // a turn of the task's session runs now, which only the app knows (its hooks' and the session list's word). Pressed
     // while none runs, there is no turn end to wait for, so the task is settled at once, as the end of a turn would.

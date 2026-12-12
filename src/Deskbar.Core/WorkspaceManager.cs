@@ -4993,8 +4993,9 @@ public sealed partial class WorkspaceManager(
             State.RemoteWorkRoot == full ? Result.Success() : Result.Success().Tap(() => Persist(State with { RemoteWorkRoot = full })));
 
     /// <summary>
-    /// `remote run-on <folder> here|server|busy` (remote sessions step 3, AppState.SessionHosts): where the task sessions
-    /// of the folder's repo run. "here" drops the entry, since this PC is the default.
+    /// `remote run-on <folder> <word>` (remote sessions step 3, reworded by server-first placement PR 3; AppState.SessionHosts,
+    /// SessionHosting's words): where the task sessions of the folder's repo run. "auto" (and the older "busy") drops the
+    /// entry, since auto is the default; "here", "server" and a machine name or label are stored.
     /// </summary>
     public Result SetSessionHost(string folder, string word) =>
         Remote.SessionHosting.Parse(word)
@@ -5004,13 +5005,48 @@ public sealed partial class WorkspaceManager(
             .Tap(set => Persist(State with { SessionHosts = HostsWith(State.SessionHosts, set.Key, set.Host) }))
             .Bind(_ => Result.Success());
 
-    // The hosts with the key set to host, or dropped for this PC (the default); null once none is left.
-    static IReadOnlyDictionary<string, string>? HostsWith(IReadOnlyDictionary<string, string>? hosts, string key, Remote.SessionHost host) =>
+    // The hosts with the key set to the word, or dropped for auto (the default); null once none is left.
+    static IReadOnlyDictionary<string, string>? HostsWith(IReadOnlyDictionary<string, string>? hosts, string key, string word) =>
         (hosts ?? new Dictionary<string, string>())
             // On KeyOf of the stored key: a key written before KeyOf turned slashes ("e:/repos/x") is the same repo and goes.
             .Where(kv => Remote.SessionHosting.KeyOf(kv.Key) != key)
-            .Concat(host == Remote.SessionHost.ThisPc ? [] : [new KeyValuePair<string, string>(key, Remote.SessionHosting.Word(host))])
+            .Concat(word == Remote.SessionHosting.Auto ? [] : [new KeyValuePair<string, string>(key, word)])
             .ToDictionary() is { Count: > 0 } left ? left : null;
+
+    // The overflow line (AppState.Overflow*, server-first placement PR 3): `remote overflow on|off` and its three lines, each
+    // refused outside OverflowSettings' range. An unchanged value writes nothing; placement reads the settings at every
+    // start and every 15 s while a start waits, so a change holds from the next one on.
+    public void SetOverflow(bool on)
+    {
+        if (State.OverflowOff == on) Persist(State with { OverflowOff = !on });
+    }
+
+    public Result SetOverflowCpu(int percent) =>
+        InRange(percent, Remote.OverflowSettings.MinCpu, Remote.OverflowSettings.MaxCpu, "The overflow CPU line", "a percent")
+            .Tap(() => { if (State.Overflow.Cpu != percent) Persist(State with { OverflowCpu = percent }); });
+
+    public Result SetOverflowMemory(int percent) =>
+        InRange(percent, Remote.OverflowSettings.MinMemory, Remote.OverflowSettings.MaxMemory, "The overflow memory line", "a percent")
+            .Tap(() => { if (State.Overflow.Memory != percent) Persist(State with { OverflowMemory = percent }); });
+
+    public Result SetOverflowSessions(int sessions) =>
+        InRange(sessions, Remote.OverflowSettings.MinSessions, Remote.OverflowSettings.MaxSessions, "The overflow cap", "a number of sessions")
+            .Tap(() => { if (State.Overflow.Sessions != sessions) Persist(State with { OverflowSessions = sessions }); });
+
+    /// <summary>
+    /// `remote labels <a,b,...>|clear` (AppState.RemoteLabels, server-first placement PR 3): this server's labels, lower case
+    /// and each once. Empty clears. A label is one word of letters, digits, dash, underscore or dot, as a machine name is,
+    /// so it can be typed after `task start --on`.
+    /// </summary>
+    public Result SetRemoteLabels(IEnumerable<string> labels)
+    {
+        var clean = labels.Select(l => l.Trim().ToLowerInvariant()).Where(l => l.Length > 0).Distinct().ToList();
+        return clean.FirstOrDefault(l => !Remote.SessionHosting.IsName(l)) is { } bad
+            ? Result.Failure($"A label is one word of letters, digits, dash, underscore or dot, not {bad}.")
+            : clean.SequenceEqual(State.RemoteLabels ?? [])
+                ? Result.Success()
+                : Result.Success().Tap(() => Persist(State with { RemoteLabels = clean.Count > 0 ? clean : null }));
+    }
 
     public Result SetReposFolder(string? path) =>
         FullPathOrNull(path).Bind(full =>

@@ -197,7 +197,7 @@ public class ClaudeSessionsTests
             Sessions = new ClaudeSessions(Tasks, Manager, Cli, Clock, WorkspaceOfFolder, Home, background: Scheduler.Immediate, trace: Traces.Add,
                 windowOpen: task => WindowOpen(task), managerFolder: ManagerFolder, folderExists: folder => !GoneFolders.Contains(folder),
                 throwaway: folder => ThrowawayFolders.Contains(folder),
-                toServer: ToServer is null ? null : (task, folder, model, here) => ToServer(task, folder, model, here),
+                toServer: ToServer is null ? null : (task, folder, model, _, here) => ToServer(task, folder, model, here),
                 windowInFront: task => WindowInFront(task), reopenWindow: (task, agent) => Reopened.Add((task.Id, agent.SessionId, Clock.Now)),
                 waitingStartsFile: WaitingStartsFile,
                 settleAfterStop: () => { Settles.Add(Cli.Calls.Count); return System.Threading.Tasks.Task.CompletedTask; });

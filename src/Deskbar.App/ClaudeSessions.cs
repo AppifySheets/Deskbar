@@ -170,7 +170,7 @@ public sealed partial class ClaudeSessions : IDisposable
 
     // Where a start goes when the task's repo runs its sessions on the paired server (remote sessions step 3,
     // HostedStarts.Take): the start's own task, or none to start here. Its last argument starts it here after all.
-    readonly Func<TaskItem, string, Maybe<string>, Func<Task<Result<string>>>, Maybe<Task<Result<string>>>> toServer;
+    readonly Func<TaskItem, string, Maybe<string>, bool, Func<Task<Result<string>>>, Maybe<Task<Result<string>>>> toServer;
 
     // Tasks the keeper's resumes leave alone (the constructor's `leaveAlone`): a usage investigator resting after its stop.
     readonly Func<Guid, bool> leaveAlone;
@@ -471,8 +471,9 @@ public sealed partial class ClaudeSessions : IDisposable
     /// Left out, no folder is.
     /// </param>
     /// <param name="toServer">
-    /// Sends a start to the paired server when the task's repo runs there (remote sessions step 3, HostedStarts.Take).
-    /// Left out, every start is this PC's.
+    /// Places a start (remote sessions step 3, server-first placement PR 3: HostedStarts.Take, SessionPlacement in Core): to
+    /// a server, kept waiting for one, or none for this PC. The bool is whether it is the user's own click (an uncapped start),
+    /// which goes here at once when no server has room. Left out, every start is this PC's.
     /// </param>
     /// <param name="hosted">
     /// Whether a listed session is one this PC runs for the paired PC (remote sessions step 3); never adopted. Left out,
@@ -489,7 +490,7 @@ public sealed partial class ClaudeSessions : IDisposable
         Func<string, bool>? folderExists = null, Action<string>? retireWaiter = null,
         Func<TaskItem, bool>? windowInFront = null, Action<TaskItem, ClaudeAgent>? reopenWindow = null,
         Func<string, bool>? throwaway = null, Action<WakeEntry>? recordWake = null, Func<ClaudeAgent, bool>? hosted = null,
-        Func<TaskItem, string, Maybe<string>, Func<Task<Result<string>>>, Maybe<Task<Result<string>>>>? toServer = null,
+        Func<TaskItem, string, Maybe<string>, bool, Func<Task<Result<string>>>, Maybe<Task<Result<string>>>>? toServer = null,
         KeepWarmDesk? keepWarm = null, CommentInbox? inbox = null, string? keepWarmFile = null,
         Func<Guid, bool>? leaveAlone = null, bool triageNewTasks = false, Action<string>? repoClosed = null,
         string? waitingStartsFile = null, Func<Task>? settleAfterStop = null)
@@ -511,7 +512,7 @@ public sealed partial class ClaudeSessions : IDisposable
         if (keepWarm is not null) subscriptions.Add(keepWarm.Replied.ObserveOn(scheduler).Subscribe(KeepWarmReplied));
         this.throwaway = throwaway ?? (_ => false);
         this.hosted = hosted ?? (_ => false);
-        this.toServer = toServer ?? ((_, _, _, _) => Maybe<Task<Result<string>>>.None);
+        this.toServer = toServer ?? ((_, _, _, _, _) => Maybe<Task<Result<string>>>.None);
         this.windowInFront = windowInFront ?? (_ => false);
         this.reopenWindow = reopenWindow ?? ((_, _) => { });
         this.retireWaiter = retireWaiter ?? (_ => { });
@@ -724,10 +725,11 @@ public sealed partial class ClaudeSessions : IDisposable
         // question about a run that only waits for him. His own click (uncapped) goes on: it is his act.
         if (capped && HeldByYou(task.Id))
             return HeldStartDropped(reason, ReserveStop.HeldStartRefusal(task.Id));
-        // A START FOR THE PAIRED SERVER (remote sessions step 3, HostedStarts): when the task's repo runs its sessions there,
-        // the start leaves this PC's path here, before the queue and the cap, which pace this PC's own sessions only. A
-        // folder the server cannot have starts here after all (StartHere).
-        if (toServer(task, folder, model, () => StartHere(task, folder, model, capped, reason)) is { HasValue: true } sent)
+        // A START FOR A SERVER (remote sessions step 3; server-first placement PR 3, HostedStarts and SessionPlacement): when
+        // placement sends the start to a server, or keeps it waiting for one, it leaves this PC's path here, before the
+        // queue and the cap, which pace this PC's own sessions only. A folder no server can have, and a start placed on
+        // this PC (at once or once it overflows here later), go through StartHere with its cap and busy hold.
+        if (toServer(task, folder, model, !capped, () => StartHere(task, folder, model, capped, reason)) is { HasValue: true } sent)
             return sent.Value;
         return StartHere(task, folder, model, capped, reason);
     }

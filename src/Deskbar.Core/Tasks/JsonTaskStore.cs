@@ -340,7 +340,12 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
         // TaskItem.Unclaimed (task-issue button spec): written only when true and read tolerantly like the other flags.
         // Still version 2: an older build drops it on its next save, which only makes Start skip the claim, never costs a task.
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantFlagConverter))]
-        bool? Unclaimed = null);
+        bool? Unclaimed = null,
+        // TaskItem.StartOn (server-first placement PR 3): the machine, label or "here" the task's sessions start on. Written
+        // only when set. Still version 2: an older build drops it on its next save, which only lets the repo's setting
+        // place the task's next session, never costs a task.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        string? StartOn = null);
 
     // TaskItem.Brief as stored.
     sealed record BriefDto(string? Text, DateTimeOffset At);
@@ -571,7 +576,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
                 ? new BriefingSyncDto(sync.Hash, sync.Title, sync.Finished, sync.At.ToUniversalTime())
                 : null,
             t.SortingOut ? true : null,
-            t.Unclaimed ? true : null);
+            t.Unclaimed ? true : null,
+            t.StartOn.GetValueOrDefault());
 
     // A recipe as stored: its state by name, with the time and note of a match or a drop.
     static DeployRecipeDto RecipeDtoOf(DeployRecipe r) =>
@@ -733,6 +739,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             SortingOut = d.SortingOut == true,
             // Task-issue button spec: absent, or anything but true, reads as a thread Start has nothing to claim on.
             Unclaimed = d.Unclaimed == true,
+            // Server-first placement PR 3: a blank word reads as none, the repo's setting then places the task.
+            StartOn = string.IsNullOrWhiteSpace(d.StartOn) ? Maybe<string>.None : d.StartOn.Trim(),
         };
 
     // A stored repeat as a TaskRepeat, or none (task 0b78269e). It needs a schedule that parses (so a minute-level hand edit

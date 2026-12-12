@@ -42,4 +42,10 @@ public interface IHostSettings
     /// machine runs that many, and the load report carries it (HostLoad.Cap), server-first placement PR 2.
     /// </summary>
     int ClaudeMaxSessions { get; }
+
+    /// <summary>
+    /// This server's labels (server-first placement PR 3, `remote labels`), sent in its Welcome's HostInfo so a client can
+    /// send a task here by label. A default member, so a host with no such setting (a test's fake) sends none.
+    /// </summary>
+    IReadOnlyList<string> RemoteLabels => [];
 }
