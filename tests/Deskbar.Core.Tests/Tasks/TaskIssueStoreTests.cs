@@ -96,6 +96,44 @@ public sealed class TaskIssueStoreTests : IDisposable
         Assert.DoesNotContain("briefingSync", File.ReadAllText(Path.Combine(dir, "tasks.json")));
     }
 
+    // Final review, minors: a record with no hash yet (only a close was written) keeps Finished across a restart, so the
+    // close is not sent again; the "creating" mark (final review F4) survives as any record does.
+    [Fact]
+    public void A_briefing_sync_without_a_hash_and_the_creating_mark_read_back()
+    {
+        var (board, task) = Made();
+        var closedOnly = new BriefingSync("", "", true, clock);
+        Directory.CreateDirectory(dir);
+        var store = new JsonTaskStore(dir);
+
+        Assert.True(store.Save(board.BriefingWritten(task.Id, closedOnly).Value).IsSuccess);
+        Assert.Equal(closedOnly, store.Load().Value.Tasks.Single().BriefingSync.Value);
+
+        var mark = BriefingSync.Creating("octo-org/briefs", "Shop task", clock);
+        Assert.True(store.Save(board.BriefingWritten(task.Id, mark).Value).IsSuccess);
+        var read = store.Load().Value.Tasks.Single().BriefingSync.Value;
+        Assert.Equal(mark, read);
+        Assert.Equal("octo-org/briefs", read.CreatingIn.Value);
+    }
+
+    // Final review F4: a Filed thread becomes Briefing in place, keeping where the comment watch stood; an issue the
+    // writer adopted starts unlooked-at from the given moment, so its old comments wake nobody.
+    [Fact]
+    public void A_filed_issue_is_resided_and_an_adopted_briefing_starts_unlooked_at()
+    {
+        var (board, task) = Made();
+        var filed = board.AddIssue(task.Id, Issue3, IssueSide.Filed, clock).Value
+            .RememberIssue(task.Id, new TaskIssue(Issue3, IssueSide.Filed, 12, false)).Value;
+
+        var resided = filed.ResideIssue(task.Id, Issue3, IssueSide.Briefing).Value;
+        Assert.Equal([new TaskIssue(Issue3, IssueSide.Briefing, 12, false)], resided.Tasks.Single().Issues);
+        Assert.Same(resided, resided.ResideIssue(task.Id, Issue3, IssueSide.Briefing).Value);
+        Assert.True(board.ResideIssue(task.Id, Issue3, IssueSide.Briefing).IsFailure);
+
+        var adopted = board.AddIssue(task.Id, Issue3, IssueSide.Briefing, clock, since: clock.AddMinutes(5)).Value;
+        Assert.Equal([new TaskIssue(Issue3, IssueSide.Briefing, null, false, clock.AddMinutes(5))], adopted.Tasks.Single().Issues);
+    }
+
     [Fact]
     public void A_picked_up_issue_starts_unlooked_at()
     {

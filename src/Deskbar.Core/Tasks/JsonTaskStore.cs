@@ -702,9 +702,12 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             Brief = d.Brief is { Text: { } briefText, At: var briefAt } && !string.IsNullOrWhiteSpace(briefText)
                 ? new TaskBrief(briefText, briefAt.ToUniversalTime())
                 : Maybe<TaskBrief>.None,
-            // Task-issue design spec: a sync record with no hash reads as none, so the writer writes the issue once more.
-            BriefingSync = d.BriefingSync is { Hash: { } syncHash, Title: var syncTitle, Finished: var syncFinished, At: var syncAt } && !string.IsNullOrWhiteSpace(syncHash)
-                ? new BriefingSync(syncHash, syncTitle ?? "", syncFinished == true, syncAt.ToUniversalTime())
+            // Task-issue design spec: a stored sync record reads back whole, even with a blank hash. The writer stores one
+            // when only the issue's state was written so far (a close before any edit, TaskIssueWriter.Wrote from
+            // Unwritten), and reading it as none would forget Finished and send the close again after every restart
+            // (final review, minors). A blank hash still differs from any rendered one, so the body is written once more.
+            BriefingSync = d.BriefingSync is { Hash: var syncHash, Title: var syncTitle, Finished: var syncFinished, At: var syncAt }
+                ? new BriefingSync(syncHash ?? "", syncTitle ?? "", syncFinished == true, syncAt.ToUniversalTime())
                 : Maybe<BriefingSync>.None,
         };
 
