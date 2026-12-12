@@ -4004,9 +4004,13 @@ public partial class App : Application
                 switchMode: (task, session, mode) => claudeActions?.SwitchMode(task, session, mode) ?? Result.Failure(ClaudeActionsNotReady),
                 // Start anyway and Hold on a line's menu (task baf83d68): the twins of `task start <id> --anyway` and
                 // `task hold <id>`, each offered only where it would act.
-                startsAnyway: task => claudeSessions?.WaitsToGo(task) ?? false,
+                // Also on an open Unclaimed task (final review of PR 2, M12): a click-made task whose Start lost its claim
+                // keeps the mark, and every later Start loses the same way, so the person's Start anyway is its way out.
+                startsAnyway: task => (task.IsOpen && task.Unclaimed) || (claudeSessions?.WaitsToGo(task) ?? false),
                 // The menu shows a refusal only; what went is the verb's reply, and the line itself shows it here.
-                startAnyway: task => claudeActions is { } actions ? (Result)actions.StartAnyway(task) : Result.Failure(ClaudeActionsNotReady),
+                // byPerson: this is the person's own click, which may start an Unclaimed task without a claim
+                // (ClaudeTaskActions.StartAnyway writes that on the task first); the pipe's twin may not.
+                startAnyway: task => claudeActions is { } actions ? (Result)actions.StartAnyway(task, byPerson: true) : Result.Failure(ClaudeActionsNotReady),
                 holds: task => claudeSessions?.CanHold(task) ?? false,
                 hold: task => claudeActions?.Hold(task) ?? Result.Failure(ClaudeActionsNotReady),
                 // "Hold until the limits are back" beside Hold (task baf83d68), the twin of `task hold <id> --until-limits`.

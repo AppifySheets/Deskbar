@@ -223,16 +223,29 @@ public sealed class ClaudeTaskActions : IDisposable
     //
     // THE ANSWER SAYS WHAT WENT (task baf83d68, 2026-11-30): the sentence `task start <id> --anyway` replies with, so a
     // caller (the manager above all) can tell a session that came up from one still on its way. See StartedAnywaySaid.
-    public Result<string> StartAnyway(TaskItem task, Maybe<string> folder = default) =>
+    //
+    // <paramref name="byPerson"/>: the line menu's own Start anyway, the person's click (final review of PR 2, M12). On an
+    // Unclaimed task (click-made, waiting for Start) it is the way out of a Start whose claim lost: TaskService.
+    // StartedWithoutClaim writes "Started without a claim: another Claude may be working on this thread." and clears the
+    // mark, and the start goes on without claiming. The pipe's twin (`task start <id> --anyway`) passes false and keeps
+    // refusing: a session must not override a claim another PC won.
+    public Result<string> StartAnyway(TaskItem task, Maybe<string> folder = default, bool byPerson = false) =>
         !manager.State.ClaudeTasksInEffect
             ? Result.Failure<string>(FeatureOff)
             // A click-made task waiting for Start (TaskItem.Unclaimed) is refused BEFORE seams.StartAnyway, which lifts the
             // task's holds: they must not go for a start that will not happen (review of Task 5, finding 2). Start anyway is
             // not the press that claims (see Start); the line menu shows this refusal on the line, the pipe's twin writes it
-            // on the task (SaidOnTask).
+            // on the task (SaidOnTask). The person's own click goes past the claim instead (byPerson, above).
             : Current(task.Id).GetValueOrDefault(task).Unclaimed
-                ? Result.Failure<string>(UnclaimedRefusal)
-            : seams.StartAnyway(task.Id).Bind(went => went switch
+                ? byPerson
+                    ? tasks.StartedWithoutClaim(task.Id).Bind(() => GoAnyway(task, folder))
+                    : Result.Failure<string>(UnclaimedRefusal)
+            : GoAnyway(task, folder);
+
+    // The roads Start anyway takes once nothing refuses it (task baf83d68): ClaudeSessions.StartAnyway's answer, and for a
+    // task with no session to bring back a new one in its folder.
+    Result<string> GoAnyway(TaskItem task, Maybe<string> folder) =>
+        seams.StartAnyway(task.Id).Bind(went => went switch
             {
                 StartedAnyway.NothingToBringBack => folder.Or(() => Folders(task) is [var only] ? only : Maybe<string>.None).Match(
                     where => Start(task, where, quiet: true, clicked: true)

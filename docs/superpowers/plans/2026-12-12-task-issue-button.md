@@ -47,7 +47,7 @@
 
 - [ ] **Step 1:** Copy the task page's structure, script loading and styles; replace the id parsing with the URL check above.
 - [ ] **Step 2:** Run the site's own check (`.github/workflows/check.yml` names it; run it locally the same way). Expected: pass.
-- [ ] **Step 3:** Commit `feat: a page that starts a Deskbar task from a GitHub issue or pull request, and its badge`, push, open the PR with the task link at the top. Merge is Petre's; it must merge before Task 7's PR ships.
+- [ ] **Step 3:** Commit `feat: a page that starts a Deskbar task from a GitHub issue or pull request, and its badge`, push, open the PR with the task link at the top. Merge is the user's; it must merge before Task 7's PR ships.
 
 ### Task 2: The `new` verb
 
@@ -191,4 +191,4 @@ public void Anything_but_a_github_issue_or_pull_request_is_refused(string link) 
 
 ## After the merge
 
-Once the release is installed: open one of Petre's task issues and one PR on GitHub, check the button, click it (opens his own task), then step TB2 with a colleague when one is available.
+Once the release is installed: open one of the user's task issues and one PR on GitHub, check the button, click it (opens their own task), then step TB2 with a colleague when one is available.

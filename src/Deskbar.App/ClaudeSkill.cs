@@ -939,8 +939,9 @@ static class ClaudeSkill
           the user.
         - Then end your turn. Deskbar wakes you with the answer, so do not poll.
         - A "Start a Deskbar task" button atop an issue or pull request gives anyone their own task for it: it starts
-          nothing, and only Start in Deskbar starts a session. To ask the owner of a task's own issue (its first
-          line is that button), comment on it, starting with `<!-- deskbar:executor -->`.
+          nothing, and only Start in Deskbar starts a session. To ask the owner of a task's own issue (its second
+          line, under the "Kept by Deskbar" line, is that button), comment on it, starting with
+          `<!-- deskbar:executor -->`.
 
         {{(tasks && hooksInstalled ? WithBlankLine(YourTask) : "")}}## Asking for the user
 

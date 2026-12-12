@@ -58,8 +58,7 @@ static class TaskLinkCommandLine
             return Tell($"This is not a link to a Deskbar task:\n\n{string.Join(" ", args)}", ControlReply.Failed);
         // Empty id means the new/ verb, which has no task id (Result words its failures in terms of the button).
         var id = taskId.GetValueOrDefault("");
-        // new-from takes the canonical thread url, never the raw argument. The running copy answers "unknown command"
-        // until the control command exists (a later task of the plan); the retry and not-running paths are the same.
+        // new-from takes the canonical thread url, never the raw argument; the retry and not-running paths are the same.
         string[] open = taskId.HasValue ? ["task", "open", id] : ["task", "new-from", thread.Value.Url];
 
         // The shell started this process from a click, so it may bring a window forward; the window to bring forward
@@ -84,19 +83,23 @@ static class TaskLinkCommandLine
     }
 
     // A reply worth no second try: the task opened, or a refusal that waiting will not change (an unknown task). Not
-    // settled: no Deskbar listening yet, or one listening whose task windows are not wired yet.
+    // settled: no Deskbar listening yet, or one listening whose task windows are not wired yet, or (the new/ verb, final
+    // review of PR 2, M5) one whose button task maker is not built yet and answers that it is still starting up.
     static bool Settled(ControlReply reply) =>
         reply.ExitCode != ControlReply.NotRunning
-        && !(reply.ExitCode != ControlReply.Ok && reply.Output.Contains(RemoteControl.TaskWindowUnavailable, StringComparison.Ordinal));
+        && !(reply.ExitCode != ControlReply.Ok
+            && (reply.Output.Contains(RemoteControl.TaskWindowUnavailable, StringComparison.Ordinal)
+                || reply.Output.Contains(RemoteControl.StillStartingUp, StringComparison.Ordinal)));
 
     static int Result(string id, ControlReply reply) =>
         reply.ExitCode == ControlReply.Ok
             ? reply.ExitCode
             // The new/ verb has no task id: say what failed in terms of the button.
             : id.Length == 0
+                // A click makes a task and starts nothing (spec "The button"), so the words are "made", never "started".
                 ? Tell(reply.ExitCode == ControlReply.NotRunning
-                    ? "Deskbar did not answer, so the task could not be started. Start Deskbar and click the button again."
-                    : $"Deskbar could not start a task from this thread.\n\n{reply.Output}", reply.ExitCode)
+                    ? "Deskbar did not answer, so no task was made. Start Deskbar and click the button again."
+                    : $"Deskbar could not make a task from this thread.\n\n{reply.Output}", reply.ExitCode)
             : Tell(reply.ExitCode == ControlReply.NotRunning
                 ? $"Deskbar did not answer, so task {id[..8]} could not be opened. Start Deskbar and click the link again."
                 // The board has no such task: most likely a link from someone else's pull request or issue, which
