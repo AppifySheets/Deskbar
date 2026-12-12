@@ -636,7 +636,8 @@ a message, and so is anything on another host. On a pull request the button sits
 first line, so Deskbar adds it once, and only to a pull request your own `gh` login opened. Next to it
 sits a link to the task's issue when that issue lives in the pull request's own repository (never one in a private
 companion, so a public pull request does not show the companion's name). A session that rewrites its pull request's
-description with `gh pr edit` gets the button put back. `deskbar.cmd task new-from <url>` does what the click does. A
+description with `gh pr edit` gets the button put back; a pull request recorded before this release gets it the next
+time its session edits it. `deskbar.cmd task new-from <url>` does what the click does. A
 session that picked up a colleague's task issue is told to ask there, as a comment that starts with
 `<!-- deskbar:executor -->`, which wakes the owner's session.
 A script can add and change tasks with `deskbar.cmd task`, and every Claude Code session keeps a task of

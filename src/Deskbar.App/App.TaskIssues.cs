@@ -63,7 +63,8 @@ public partial class App
     // the work runs on and its outcome is shown here. The window opens on the UI thread, as `task open` does.
     Result OpenThreadTask(Core.Tasks.IssueLink thread)
     {
-        if (taskFromThread is not { } fromThread) return Result.Failure("Deskbar is still starting up");
+        // The link client reads this answer and asks again until the maker is built (TaskLinkCommandLine.Settled).
+        if (taskFromThread is not { } fromThread) return Result.Failure(Core.Control.RemoteControl.StillStartingUp);
         _ = ShowThreadTask(fromThread, thread);
         return Result.Success();
     }
@@ -75,6 +76,9 @@ public partial class App
         try
         {
             var opened = await fromThread.Open(thread);
+            // The task may be made before the task windows exist (a click that arrived while Deskbar was starting): wait for
+            // them, so the person gets the task's window rather than "Task windows are not available" for a task that was made.
+            await TasksBoardReady();
             // Back on the UI thread whatever context the gh call left us on: the window and the message box belong to it.
             await Dispatcher.InvokeAsync(() => opened
                 .Bind(id => tasksBoard?.OpenWindow(id) ?? Result.Failure(Core.Control.RemoteControl.TaskWindowUnavailable))
@@ -85,6 +89,18 @@ public partial class App
             ClickTrace.Write($"task new-from {thread.Label}: {e}");
             await Dispatcher.InvokeAsync(() => MessageBox.Show($"Could not open a task for {thread.Label}: {e.Message}", "Deskbar", MessageBoxButton.OK, MessageBoxImage.Warning));
         }
+    }
+
+    // WAITING FOR THE TASK WINDOWS (final review of PR 2, M5). tasksBoard is built late in OnStartup, after the button's
+    // task maker, and only where the bar exists (not in compatibility mode). The App's own mark for "start-up is over" is
+    // startupFinished, set at ApplicationIdle once OnStartup has run (see its comment), so this waits, polling every 250 ms
+    // on the UI thread, until the board exists or start-up is over, bounded by 30 seconds like the link client's own wait.
+    // A board still missing after that is a copy without task windows, and the caller says so as before.
+    async Task TasksBoardReady()
+    {
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        while (await Dispatcher.InvokeAsync(() => tasksBoard is null && !startupFinished) && waited.Elapsed < TimeSpan.FromSeconds(30))
+            await Task.Delay(250);
     }
 
     // THE BUTTON ATOP A RECORDED PULL REQUEST (spec "The button"; PullRequestButtons in Core). Built beside the writer.
