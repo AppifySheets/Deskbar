@@ -253,7 +253,11 @@ static class ClaudeHooks
     // `gh pr edit*` (task issue button, spec docs/superpowers/specs/2026-12-10-task-issue-design.md, "The button"): a session
     // that rewrites its pull request's description drops the "Start a Deskbar task" button above it, so the hook offers a
     // pull request the task lists to PullRequestButtons again (TaskPullRequests.Edited checks the command again).
-    static readonly string[] CreatingCommands = ["gh pr create*", "gh pr edit*", "gh issue create*", "gh pr comment*", "gh issue comment*", "gh api*comments*", "*task ask*"];
+    // `*claude*--bg*` (Deskbar task 2cac9192, Core's StartedSessions): a session that starts another background session
+    // with `claude --bg` makes it its helper, a subtask Deskbar never writes into. Not a prefix, since the program can be
+    // named by a path or run by PowerShell's `&`; StartedSessions.In checks the command again and reads the
+    // "backgrounded · <short id> · <name>" line it printed.
+    static readonly string[] CreatingCommands = ["gh pr create*", "gh pr edit*", "gh issue create*", "gh pr comment*", "gh issue comment*", "gh api*comments*", "*task ask*", "*claude*--bg*"];
 
     static JsonObject ToolEntry(string tool, string created, string command) =>
         new()

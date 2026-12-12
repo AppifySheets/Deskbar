@@ -308,8 +308,10 @@ public sealed partial class RemoteControl
         // A reply that closes on a question to the user while the task has none open (AskedInChat, task 3255bcf5) comes
         // next: it names the miss, so it goes before the parked nudge and takes that nudge's place.
         // Whatever the reply, the turn's end is noted for the cap on running sessions unless the reply blocks it (TurnOver).
+        // A helper's session (Deskbar task 2cac9192, TaskItem.IsHelper) hears none of the three: Deskbar never writes into it.
         "Stop" => TurnOver(hook, Quietly(Attention(Folder(from), SessionTitle.Read(hook.Transcript.GetValueOrDefault()))) is var blinked
-            && SetAside(hook) is { HasValue: true } setAside ? Nudge(hook, SessionBriefing.SetAsideNudge(setAside.Value,
+            && IsHelper(hook) ? blinked
+            : SetAside(hook) is { HasValue: true } setAside ? Nudge(hook, SessionBriefing.SetAsideNudge(setAside.Value,
                 tasks?.Board.TaskOf(hook.SessionId).Map(t => t.QuestionIsDeploy).GetValueOrDefault(false) ?? false), blinked, WakeReason.SetAside)
             : AskedInChat(hook) ? Nudge(hook, SessionBriefing.QuestionNudge, blinked, WakeReason.ClosingQuestion)
             : Parked(hook) ? Nudge(hook, SessionBriefing.ParkedNudge, blinked, WakeReason.Parked) : blinked),
@@ -339,6 +341,10 @@ public sealed partial class RemoteControl
     ControlReply TaskEvent(TaskService service, ClaudeHookEvent hook, string? folder)
     {
         using var cause = HookCause(hook).Match(service.Because, () => System.Reactive.Disposables.Disposable.Empty);
+        // A session another session started (Deskbar task 2cac9192, StartedSessions) goes on its helper task at the first
+        // hook it sends after the starter's PostToolUse named it, before anything below reads its task. Its SessionStart
+        // usually comes before that PostToolUse (measured), so in practice its first prompt is where it happens.
+        if (hook.Event != "SessionEnd") service.TakeStarted(hook.SessionId, hook.Folder);
         return TaskEventNow(service, hook, folder);
     }
 
@@ -369,6 +375,9 @@ public sealed partial class RemoteControl
         // reminder line, not marked attended, Prompted does not run. Only the plan line stays, since it is a setting of its
         // own that does not touch tasks (PlanLine).
         "UserPromptSubmit" when IsLeftOut(service, hook) => Said(PlanLine(hook)),
+        // A helper's session (Deskbar task 2cac9192) is told nothing at its start or with its prompts: Deskbar never writes
+        // into it, and its starter, not the helper, answers for the work.
+        "SessionStart" or "UserPromptSubmit" when IsHelper(hook) => Quiet,
         "SessionStart" => Said(SessionStarted(service, hook, folder)),
         "UserPromptSubmit" => Said(PromptReply(service, hook, folder)),
         "SessionEnd" => Ended(service, hook),
@@ -570,7 +579,15 @@ public sealed partial class RemoteControl
 
     static readonly TimeSpan ToolCallMemory = TimeSpan.FromMinutes(10);
 
-    ControlReply ToolRan(TaskService service, ClaudeHookEvent hook, bool planChoice) =>
+    ControlReply ToolRan(TaskService service, ClaudeHookEvent hook, bool planChoice)
+    {
+        // A `claude --bg` the session ran (Deskbar task 2cac9192): the sessions it started become its helpers once they
+        // show up (TaskService.TakeStarted). Says nothing.
+        service.SessionsStarted(hook.SessionId, StartedSessions.In(hook.ToolCommand, hook.ToolOutput));
+        return ToolReply(service, hook, planChoice);
+    }
+
+    ControlReply ToolReply(TaskService service, ClaudeHookEvent hook, bool planChoice) =>
         new[] { PullRequestsOpened(service, hook), AskEndsTurn(service, hook), PlanChoice(hook, planChoice) }
             .Where(text => text.HasValue)
             .Select(text => text.Value)
@@ -720,6 +737,11 @@ public sealed partial class RemoteControl
     // The cost: one short extra turn on most replies of a session with a task, delivered quietly where it can be (Nudge,
     // task 8710ac09). What this misses, StalledTasks catches after 15 quiet minutes: it asks the session again, and hands
     // the task back to Petre only if the session does not answer.
+    // Whether the hook's session is on a helper task (Deskbar task 2cac9192, TaskItem.IsHelper): one another session
+    // started, which Deskbar never writes into.
+    bool IsHelper(ClaudeHookEvent hook) =>
+        tasks?.Board.TaskOf(hook.SessionId).Map(task => task.IsHelper).GetValueOrDefault(false) ?? false;
+
     bool Parked(ClaudeHookEvent hook) =>
         tasks is { } service
         && manager.State.ClaudeTasksInEffect

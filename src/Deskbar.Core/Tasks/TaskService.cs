@@ -1691,11 +1691,102 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// <summary>Whether a hook has said, since Deskbar started, that a person is at this session (Ruling 17).</summary>
     public bool WasAttended(string sessionId) => attended.Contains(sessionId);
 
+    // SESSIONS ANOTHER SESSION STARTED, NOT YET ON A TASK (Deskbar task 2cac9192, Core's StartedSessions). The starter's
+    // PostToolUse names a short id (SessionsStarted); the started session's own next hook, or the keeper's adoption
+    // step, then makes its helper task (TakeStarted). Keyed by the short id, lower case, the first eight characters of
+    // the session id. Kept in memory for StartedKept: a started session shows up within seconds (measured on the idle
+    // probes), and one that has not after that is not coming. A Deskbar restart in between forgets it, and the session
+    // is then adopted as before; that is the cost, and a rare one, since adoption waits two minutes anyway.
+    // Written by the control pipe and read by the poll, both on the UI thread, as `attended` above.
+    public sealed record StartedBy(Guid Task, string Session, string Name, DateTimeOffset At);
+
+    /// <summary>How long a started session's starter is remembered while the session has no task yet.</summary>
+    public static readonly TimeSpan StartedKept = TimeSpan.FromMinutes(30);
+
+    ImmutableDictionary<string, StartedBy> started = ImmutableDictionary<string, StartedBy>.Empty;
+
+    /// <summary>
+    /// A session on <paramref name="starterSessionId"/>'s open task ran `claude --bg` and these sessions came of it
+    /// (StartedSessions.In). Remembered until each shows up (TakeStarted) or StartedKept passes. A session with no open
+    /// task starts no helper: there is no parent to put it under, and the keeper adopts it as before.
+    /// </summary>
+    public void SessionsStarted(string starterSessionId, IReadOnlyList<StartedSessions.Started> sessions)
+    {
+        if (sessions.Count == 0) return;
+        Board.TaskOf(starterSessionId).Tap(task =>
+        {
+            var at = now();
+            ImmutableInterlocked.Update(ref started, book => sessions.Aggregate(
+                book.RemoveRange(book.Where(entry => at - entry.Value.At > StartedKept).Select(entry => entry.Key).ToArray()),
+                (kept, session) => kept.SetItem(session.ShortId, new StartedBy(task.Id, starterSessionId, session.Name, at))));
+            trace?.Invoke($"tasks: {Line(Board, task.Id)} started {string.Join(", ", sessions.Select(s => s.ShortId))} with claude --bg");
+        });
+    }
+
+    /// <summary>Whether a session with no task yet was started by a session Deskbar heard (SessionsStarted), lately.</summary>
+    public bool WasStarted(string sessionId) =>
+        sessionId.Length >= 8 && started.TryGetValue(sessionId[..8].ToLowerInvariant(), out var by) && now() - by.At <= StartedKept;
+
+    /// <summary>
+    /// The helper task for a session another session started (TaskBoard.AddHelper), made the first time the session shows
+    /// up with no task of its own: its own hook (<paramref name="name"/> empty, so the name the start printed titles it)
+    /// or the keeper's list row. None when the session was not started by a session Deskbar heard, when it already has a
+    /// task, or when the starter's task has closed meanwhile; the session is then left to the usual rules.
+    /// </summary>
+    public Maybe<TaskItem> TakeStarted(string sessionId, string folder, string name = "")
+    {
+        if (sessionId.Length < 8 || !started.TryGetValue(sessionId[..8].ToLowerInvariant(), out var by) || now() - by.At > StartedKept)
+            return Maybe<TaskItem>.None;
+        if (Board.Knows(sessionId))
+        {
+            ImmutableInterlocked.Update(ref started, book => book.Remove(sessionId[..8].ToLowerInvariant()));
+            return Maybe<TaskItem>.None;
+        }
+        var title = new[] { by.Name, name }.FirstOrDefault(n => !string.IsNullOrWhiteSpace(n) && !SessionBriefing.IsDeskbarPrompt(n))
+            ?? $"Started by {Board.Tasks.TryFirst(t => t.Id == by.Task).Map(t => t.Title).GetValueOrDefault("a session")}";
+        var made = Made(at => Board.AddHelper(by.Task, by.Session, title, new TaskSession(sessionId, folder, at, Maybe<DateTimeOffset>.None), at, makeId()), "");
+        ImmutableInterlocked.Update(ref started, book => book.Remove(sessionId[..8].ToLowerInvariant()));
+        made.Tap(task => trace?.Invoke($"tasks: {Line(Board, task.Id)} is the helper of {Line(Board, by.Task)}, started by its session"));
+        return made.IsSuccess ? made.Value : Maybe<TaskItem>.None;
+    }
+
     /// <summary>
     /// The board follows Claude Code's list of live sessions (TaskBoard.Reconcile). Called on every poll, nearly always
     /// with nothing to change, so it saves and pulses only when a session really changed.
     /// </summary>
-    public void Reconcile(IReadOnlyCollection<ClaudeAgent> live) => Automatically(null, () => CommitIfChanged(SortOutsFlagged(Board.Reconcile(live, now()))));
+    public void Reconcile(IReadOnlyCollection<ClaudeAgent> live) =>
+        Automatically(null, () => CommitIfChanged(HelpersEnded(SortOutsFlagged(Board.Reconcile(live, now())), live)));
+
+    // A HELPER CLOSES ONCE ITS SESSION IS GONE (Deskbar task 2cac9192, TaskItem.IsHelper). Nobody else ends it: the keeper
+    // leaves it alone (SessionKeeper.LeftAlone), so it neither resumes nor is handed to Petre, and without this it would
+    // stay open under its parent for good and hold the parent's done (SubtaskWait). Gone means no session of it runs: not
+    // listed, or listed without a process (a background session `claude stop` ended can stay in the list as a row with no
+    // pid; ClaudeSessions.KeeperOwedSessions). ONLY ON THE SECOND SWEEP IN A ROW that finds it so (helpersMissed), as the
+    // sort-out flag goes (TaskBoard.SortOutGoneTwice): the list is read off the UI thread, so a session that joined
+    // during the read is missing from that one read. And not within StartedSettle of its newest session joining. Closed
+    // with `anyway`: there is nothing left to finish, and its starter, the one that cared, has its own task.
+    TaskBoard HelpersEnded(TaskBoard after, IReadOnlyCollection<ClaudeAgent> live)
+    {
+        var running = live.Where(agent => agent.HasProcess).Select(agent => agent.SessionId).ToHashSet();
+        var missing = after.Tasks
+            .Where(t => t is { IsHelper: true, IsOpen: true } && t.Sessions.Count > 0
+                && t.Sessions.All(s => !running.Contains(s.Id))
+                && t.Sessions.Max(s => s.Joined) < now() - StartedSettle)
+            .Select(t => t.Id)
+            .ToImmutableHashSet();
+        var gone = missing.Intersect(helpersMissed).ToArray();
+        helpersMissed = missing.Except(gone);
+        return gone.Aggregate(after, (board, id) => board.Close(id, now(), anyway: true)
+            .Tap(_ => trace?.Invoke($"tasks: closed helper {Line(board, id)}, its session is gone"))
+            .GetValueOrDefault(board));
+    }
+
+    // The helpers the last sweep found with no running session (HelpersEnded). On the UI thread with the poll.
+    ImmutableHashSet<Guid> helpersMissed = ImmutableHashSet<Guid>.Empty;
+
+    /// <summary>How long a helper's newest session must have been on it before its absence closes it (HelpersEnded):
+    /// the list can trail a session that has just started by a poll or two.</summary>
+    public static readonly TimeSpan StartedSettle = TimeSpan.FromMinutes(2);
 
     // When each session last had a prompt submitted (its UserPromptSubmit hook), for RepliedTasks (task 8bd18246): a prompt
     // after a task began waiting is Petre replying in the terminal. In memory only, like the attended set above; a session

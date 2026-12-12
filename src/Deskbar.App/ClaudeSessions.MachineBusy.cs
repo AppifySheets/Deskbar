@@ -157,7 +157,8 @@ public sealed partial class ClaudeSessions
         var entries = WakeEntries();
         RecoverBusyTold(entries, now);
         var candidates = tasks.Board.Tasks
-            .Where(task => task.IsClaudes && task.IsOpen)
+            // Not a helper (Deskbar task 2cac9192): its starter decides when it runs, and Deskbar never writes into it.
+            .Where(task => task.IsClaudes && task.IsOpen && !task.IsHelper)
             .Select(task => (Task: task, Session: LatestSession(task)))
             .Where(pair => pair.Session.HasValue && !InKeepWarm(pair.Session.Value.Id))
             .Select(pair => (pair.Task, Session: pair.Session.Value, Agent: listed.TryFirst(agent => agent.SessionId == pair.Session.Value.Id)))

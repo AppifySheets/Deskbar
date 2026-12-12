@@ -528,6 +528,9 @@ sealed class CommentWaker : IDisposable
             // His held comment sent now (Deskbar task 3fa342e8, SendHeld).
             .Merge(sentNow)
             .Where(_ => enabled())
+            // A helper's session (Deskbar task 2cac9192, TaskItem.IsHelper) gets nothing Deskbar wrote on its own: no watch
+            // nudge, stalled ask, deploy check or carry-on. Petre's own comment on it still goes, since that is him asking.
+            .Where(delivery => delivery.ByUser || !tasks.Board.Tasks.Any(t => t.Id == delivery.TaskId && t.IsHelper))
             .Do(Queue)
             .Select(_ => Observable.Defer(() => Next() is not { } delivery
                 ? Observable.Empty<System.Reactive.Unit>()
