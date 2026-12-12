@@ -25,6 +25,7 @@ namespace Deskbar.Core.Remote;
 public sealed class LinkClient : IAsyncDisposable
 {
     const string CertificateChanged = "The server's certificate changed. If Deskbar on the server was reset, pair again.";
+    const string ServerIdChanged = "The server's id changed. If Deskbar on the server was reset, pair again.";
 
     readonly LinkIdentity me;
     readonly PairingStore store;
@@ -171,24 +172,24 @@ public sealed class LinkClient : IAsyncDisposable
     const string ServerUnproved = "That PC did not prove it showed this code. Check the address and try again.";
 
     // Stores the new pairing in place of this client's earlier one (a client paired again with a different server
-    // dials only the new one, so the old entry would be dialled by nobody) and of any entry for the same server,
-    // then dials it. Entries of other servers are left alone: other clients dial them.
+    // dials only the new one, so the old entry would be dialled by nobody) and of any entry it supersedes (the same
+    // server, or the same address: PairingList.Supersedes), then dials it. Other servers' entries are left alone.
     Result<Pairing> Keep(Pairing pairing)
     {
         var before = Current();
-        // The same server paired again keeps its place in the list (With replaces in place); only a different one's
-        // entry is taken out first.
-        return store.Change(list => before.Where(b => b.ServerId != pairing.ServerId)
-                .Match(b => list.Without(b.ServerId), () => list)
+        // An earlier pairing that With would replace keeps its place in the list; only one it would not is taken out.
+        return store.Change(list => before.Where(b => !PairingList.Supersedes(pairing, b))
+                .Match(list.Without, () => list)
                 .With(pairing))
             .Map(() => pairing)
             .Tap(p => Dial(p));
     }
 
-    // Forgets the server: its stored pairing is removed (and only its own), the link is closed, and Status says
-    // NotPaired. A client with no pairing has nothing to remove.
+    // Forgets the server: its stored pairing is removed (only this exact one, matched by id and key, so a newer pairing
+    // of the same server stays), the link is closed, and Status says NotPaired. A client with no pairing has nothing to
+    // remove.
     public Result Unpair() =>
-        Current().Match(p => store.Change(list => list.Without(p.ServerId)), () => Result.Success())
+        Current().Match(p => store.Change(list => list.Without(p)), () => Result.Success())
             .Tap(() => Dial(Maybe<Pairing>.None));
 
     Maybe<Pairing> Current()
@@ -338,6 +339,14 @@ public sealed class LinkClient : IAsyncDisposable
         var answer = await ReceiveFirst(ws, ct).ConfigureAwait(false);
         switch (answer.IsSuccess ? answer.Value : null)
         {
+            // A Welcome from a different machine id than the one paired: the server's Deskbar was reset (a new id) or
+            // another Deskbar now answers with this certificate. Either way this pairing no longer names the machine that
+            // answers, and the server id the host lists and the one sessions are marked with must never part, so it stops
+            // like the key refusal: only pairing again fixes it.
+            case Welcome w when w.ServerId != p.ServerId:
+                await LinkWire.Close(ws, ct).ConfigureAwait(false);
+                return new Outcome(true, ServerIdChanged, false);
+
             case Welcome w:
                 // The channel exists before anyone is told Connected, so an app send that reacts to
                 // Connected finds it. It is published only for this generation's connection.

@@ -49,7 +49,9 @@ public class ManageRemoteTests
     static IReadOnlyList<StackPanel> Rows(ManageWindow window) =>
         Named<StackPanel>(window, "RemoteServersPanel").Children.OfType<StackPanel>().ToList();
 
-    static IReadOnlyList<Button> UnpairButtons(ManageWindow window) => Rows(window).SelectMany(r => r.Children.OfType<Button>()).ToList();
+    // The Unpair buttons on show (a row keeps its button, collapsed, while its server is not paired).
+    static IReadOnlyList<Button> UnpairButtons(ManageWindow window) =>
+        Rows(window).SelectMany(r => r.Children.OfType<Button>()).Where(b => b.Visibility == Visibility.Visible).ToList();
 
     static IReadOnlyList<string> Lines(ManageWindow window) => Rows(window).SelectMany(r => r.Children.OfType<TextBlock>()).Select(t => t.Text).ToList();
 

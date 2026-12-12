@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.IO;
 using System.Security.Cryptography;
 using System.Text.Json;
 using CSharpFunctionalExtensions;
@@ -107,16 +108,34 @@ public sealed record PairingList(IReadOnlyList<Pairing> Items)
     public Result SaveTo(ISecretStore s) =>
         s.Save(SecretNames.Pairings, JsonSerializer.SerializeToUtf8Bytes(this, Json));
 
-    // The list with this pairing in it: in place of the entry with the same ServerId (keeping that entry's position,
-    // so the order the person sees does not jump), else added at the end.
-    public PairingList With(Pairing pairing) =>
-        Items.Any(p => p.ServerId == pairing.ServerId)
-            ? new PairingList(Items.Select(p => p.ServerId == pairing.ServerId ? pairing : p).ToList())
-            : new PairingList([.. Items, pairing]);
+    // The list with this pairing in it, in place of every entry it supersedes (Supersedes): the first of them keeps its
+    // position, so the order the person sees does not jump, and the rest go. With none, it is added at the end.
+    public PairingList With(Pairing pairing)
+    {
+        var first = Items.ToList().FindIndex(p => Supersedes(pairing, p));
+        return first < 0
+            ? new PairingList([.. Items, pairing])
+            : new PairingList(Items.Select((p, i) => (Pairing: p, Index: i))
+                .Where(x => x.Index == first || !Supersedes(pairing, x.Pairing))
+                .Select(x => x.Index == first ? pairing : x.Pairing)
+                .ToList());
+    }
+
+    // A new pairing takes the place of an entry for the same server (its id), and of one at the same address: a server
+    // whose Deskbar was reset comes back with a new machine id on the old endpoint, and its old entry could only ever be
+    // refused (a dead row in Manage, its hosted sessions never swept). Addresses compare in any case.
+    public static bool Supersedes(Pairing pairing, Pairing old) =>
+        old.ServerId == pairing.ServerId || string.Equals(old.Endpoint, pairing.Endpoint, StringComparison.OrdinalIgnoreCase);
 
     // The list without the server of this id. Removing one that is not there is fine: the wanted end state holds.
     public PairingList Without(Guid serverId) =>
         new(Items.Where(p => p.ServerId != serverId).ToList());
+
+    // The list without this exact pairing: the same server id AND the same client key. What a LinkClient removes for its
+    // own pairing, so a client that has meanwhile been replaced by a new pairing of the same server (a new key) cannot
+    // remove its successor's entry.
+    public PairingList Without(Pairing pairing) =>
+        new(Items.Where(p => !(p.ServerId == pairing.ServerId && p.ClientKey == pairing.ClientKey)).ToList());
 
     // The list without the server of this machine name (any case). A name that matches no entry, or several (two
     // servers whose machines share a name), changes nothing and says so; RemoteLinkHost picks by id instead.
@@ -141,9 +160,18 @@ public sealed class PairingStore(ISecretStore secrets)
         lock (gate) return PairingList.From(secrets);
     }
 
+    // Never throws for a store that cannot be read or written now (DpapiSecretStore lets a sharing violation or a denied
+    // file through): Unpair and Pair answer a Result, from a click or the pipe, and a throw there would escape it.
     public Result Change(Func<PairingList, PairingList> change)
     {
-        lock (gate) return change(PairingList.From(secrets)).SaveTo(secrets);
+        try
+        {
+            lock (gate) return change(PairingList.From(secrets)).SaveTo(secrets);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return Result.Failure($"Could not change the stored pairings: {e.Message}");
+        }
     }
 }
 

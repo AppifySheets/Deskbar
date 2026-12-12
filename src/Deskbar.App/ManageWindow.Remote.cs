@@ -107,30 +107,52 @@ public partial class ManageWindow
     // line were in the XAML. Paired means a stored key exists: the server is being dialled, is connected, or refused it,
     // and Unpair shows for each such one (Refused is the one state with the pair boxes too: Pair replaces the dead pairing,
     // Unpair just clears it). With no server, one line: "Not paired", or why the stored pairings could not be read.
+    //
+    // The rows are rebuilt only when the set of servers changes. Otherwise each row's line and button are updated in place:
+    // ShowRemote runs on every Changed and every 30 s, and a button replaced between press and release loses the click.
     void ShowServers(IRemoteLink link, IReadOnlyList<ServerLink> servers, DateTimeOffset now)
     {
-        RemoteServersPanel.Children.Clear();
-        var rows = servers.Count > 0
-            ? servers.Select(s => ServerRow(LinkStatusText.Describe(s.Status, now),
-                s.Status.State is LinkState.Connecting or LinkState.Connected or LinkState.Refused ? s.Id : Maybe<Guid>.None))
-            : [ServerRow(LinkStatusText.Describe(link.PairingsProblem.Match(
+        var ids = servers.Select(s => s.Id).ToList();
+        if (!ids.SequenceEqual(shownServers) || RemoteServersPanel.Children.Count == 0)
+        {
+            RemoteServersPanel.Children.Clear();
+            (ids.Count > 0 ? ids.Select(id => Maybe.From(id)) : [Maybe<Guid>.None])
+                .Select(ServerRow).ToList()
+                .ForEach(row => RemoteServersPanel.Children.Add(row));
+            shownServers = ids;
+        }
+
+        var rows = RemoteServersPanel.Children.OfType<StackPanel>().ToList();
+        if (servers.Count == 0)
+            Fill(rows[0], LinkStatusText.Describe(link.PairingsProblem.Match(
                 problem => new LinkStatus(LinkState.Problem, Problem: problem),
-                () => new LinkStatus(LinkState.NotPaired)), now), Maybe<Guid>.None)];
-        rows.ToList().ForEach(row => RemoteServersPanel.Children.Add(row));
+                () => new LinkStatus(LinkState.NotPaired)), now), paired: false);
+        else
+            servers.Zip(rows).ToList().ForEach(p => Fill(p.Second, LinkStatusText.Describe(p.First.Status, now),
+                paired: p.First.Status.State is LinkState.Connecting or LinkState.Connected or LinkState.Refused));
     }
 
-    // A server's row; `unpair` is the server the button drops, by id (two servers may share a machine name).
-    StackPanel ServerRow(string text, Maybe<Guid> unpair)
+    // The server ids the rows were last built for (UI thread).
+    IReadOnlyList<Guid> shownServers = [];
+
+    // A row: an Unpair button (for a server; it unpairs by id, since two servers may share a machine name), then the line.
+    StackPanel ServerRow(Maybe<Guid> server)
     {
         var row = new StackPanel();
-        unpair.Tap(id =>
+        server.Tap(id =>
         {
             var button = new Button { Content = "Unpair", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(60, 6, 0, 0), Padding = new Thickness(12, 0, 12, 0) };
             button.Click += (_, _) => remote?.Unpair(id.ToString("D")).TapError(Complain);
             row.Children.Add(button);
         });
-        row.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(60, 6, 0, 0) });
+        row.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(60, 6, 0, 0) });
         return row;
+    }
+
+    static void Fill(StackPanel row, string text, bool paired)
+    {
+        row.Children.OfType<Button>().ToList().ForEach(b => b.Visibility = paired ? Visibility.Visible : Visibility.Collapsed);
+        row.Children.OfType<TextBlock>().ToList().ForEach(t => t.Text = text);
     }
 
     // The role switch. The link host follows the setting; the server's own status arrives through Changed.
