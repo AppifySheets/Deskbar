@@ -1,52 +1,133 @@
 using CSharpFunctionalExtensions;
 using Deskbar.Core.Domain;
+using static Deskbar.Core.Tiling.TilePin;
 
 namespace Deskbar.Core.Tiling;
 
-// LOCKED TILES (docs/superpowers/specs/2026-11-22-tile-lock-and-other-screens-design.md). Petre: "i want to pin the
-// window so that it's not moving". Of the ways a tile moves, the one a lock answers is a new window taking half of it,
-// so a locked tile is never the tile an arrival splits (Tiler.Arrival.cs adds the locked tiles to the set
-// TileArrival.Choose skips). What the lock does NOT cover, on purpose (spec, non-goals): a locked tile still grows when
-// a neighbour in its split leaves, still follows a dragged separation, still takes part in "Even out tiles" and "Reset
-// to grid", still swaps when dragged, and still moves when a screen or its work area changes.
+// PINNED TILES. Petre, on task 44994962: "one option should be to pin that window there", "not let other windows
+// resize it". A pinned tile keeps its exact rectangle. New windows, closing windows and dragged separators tile around
+// it in the rest of its screen and never resize it; a separator dragged against it stops at its edge (it is put back
+// there). Set from the bar's window icon menu ("Pin here" / "Unpin", FloatingBar.Tiling.cs) and from the control pipe
+// (`pin-tile <hwnd> on|off`, with `lock-tile` kept as its old name).
 //
-// Set from the bar's window icon menu ("Don't split this tile") and from the control pipe (`lock-tile <hwnd> on|off`).
+// This replaced the LOCKED tile of docs/superpowers/specs/2026-11-22-tile-lock-and-other-screens-design.md ("Don't
+// split this tile"), which only kept a new window from halving the tile and left every other move alone. What the pin
+// keeps from it: a pinned tile is never the tile an arrival splits (Tiler.Arrival.cs adds the pinned tiles to the set
+// TileArrival.Choose and TileLanding skip, and BlockedReason ranks a screen of only pinned tiles last).
 //
-// Kept by window handle, in memory only. It is forgotten when the window closes (HandleWindowEvent's Disappeared calls
-// ForgetLock), because Windows reuses handles and a new window must not inherit an old one's lock; and it is forgotten
-// when Deskbar restarts. Writing handles to state.json would survive a Deskbar restart but not a reboot, after which a
-// stored handle can name an unrelated window; keying on the process and its start time would fix that and costs more
-// than the feature is worth until live use says losing the lock on a restart matters.
+// HOW THE RECTANGLE IS KEPT. Pinning reads the tile's span off the layout the screen shows (TilePin.SpanOf: its edges
+// as fractions of the screen's inner area). Every fit of a screen's layout (LayoutOn, Tiler.Resize.cs, which every
+// re-tile and every Settled goes through) then holds each pinned tile on that screen to its span (TilePin.HeldAll),
+// and a held layout that differs from the fit is stored, so a drop, an arrival or a minimized tile's spot read later
+// sees what the screen shows. TilePin's header says what the hold can and cannot keep.
 //
-// Neither method goes through Run: no re-tile follows a lock (it only changes what a LATER arrival chooses), and the
-// set is swapped whole rather than changed in place, so a call that lands while an evaluate is pumping messages leaves
-// that evaluate reading one consistent set.
+// What the pin does NOT stop, on purpose:
+//   - the user moving or resizing the pinned window ITSELF by hand. That is a new place for the pin: OnSettled takes
+//     the pin off for that Settled and puts it back read from where the window ended up (Repinned).
+//   - "Even out tiles" and "Reset to grid": both still run, and the hold then keeps the pinned tile as close to its
+//     span as the new shape allows.
+// What it refuses: a pinned tile is no drop target. A window dropped on it to swap, or on its edge to split it, goes
+// back to its slot (Checked, Tiler.cs), and the drag's preview shows that too.
+//
+// Kept by window handle, in memory only, as the lock was: forgotten when the window closes (HandleWindowEvent's
+// Disappeared calls ForgetLock) because Windows reuses handles, and when Deskbar restarts. A pinned window that is
+// minimized, maximized or floated keeps its pin, and it is held again once the window is a tile again.
+//
+// Neither public method goes through Run: pinning moves nothing (the span is read from where the tile is now), and
+// unpinning only stops holding it. The map is swapped whole rather than changed in place, so a call that lands while
+// an evaluate is pumping messages leaves that evaluate reading one consistent map.
 public sealed partial class Tiler
 {
-    // The locked windows. Replaced, never mutated, for the reason in the file header.
-    IReadOnlySet<WindowHandle> locked = new HashSet<WindowHandle>();
+    // The pinned windows and the span each is held to. Replaced, never mutated, for the reason in the file header.
+    IReadOnlyDictionary<WindowHandle, PinSpan> pins = new Dictionary<WindowHandle, PinSpan>();
 
     // None when the window is not a tile of the workspace being looked at (not on the current board), so the menu
-    // hides its item; otherwise whether it is locked.
+    // hides its item; otherwise whether it is pinned.
     public Maybe<bool> TileLockOf(WindowHandle window) =>
-        Board.ScreenOf(window).HasValue ? locked.Contains(window) : Maybe<bool>.None;
+        Board.ScreenOf(window).HasValue ? pins.ContainsKey(window) : Maybe<bool>.None;
 
-    // Locks or unlocks a tile. Locking needs the window to be a tile now; unlocking always succeeds, so a stale
-    // "off" from the pipe is harmless. Moves nothing.
+    // Pins or unpins a tile. Pinning needs the window to be a tile now, on a screen Windows reports, and takes the span
+    // it has there; unpinning always succeeds, so a stale "off" from the pipe is harmless. Moves nothing.
     public Result SetTileLocked(WindowHandle window, bool on)
     {
         if (disposed) return Result.Failure("Tiling is not running.");
-        if (on && !Board.ScreenOf(window).HasValue) return Result.Failure("That window is not in a tile.");
-        locked = on ? locked.Append(window).ToHashSet() : locked.Where(w => w != window).ToHashSet();
         var where = Acting().Map(w => w.Name).GetValueOrDefault("?");
-        trace?.Invoke($"tile: {where}: {window.Value:X} {(on ? "locked" : "unlocked")}");
-        return Result.Success();
+        if (!on)
+        {
+            pins = Without(window);
+            trace?.Invoke($"tile: {where}: {window.Value:X} unpinned");
+            return Result.Success();
+        }
+        if (!Board.ScreenOf(window).HasValue) return Result.Failure("That window is not in a tile.");
+        return SpanNow(window)
+            .ToResult("That window's tile could not be read.")
+            .Tap(span =>
+            {
+                pins = With(window, span);
+                trace?.Invoke($"tile: {where}: {window.Value:X} pinned at {Show(span)}");
+            })
+            .Bind(_ => Result.Success());
     }
 
-    // A window that is gone takes its lock with it: its handle may be handed to another window.
-    void ForgetLock(WindowHandle window) =>
-        locked = locked.Contains(window) ? locked.Where(w => w != window).ToHashSet() : locked;
+    // A window that is gone takes its pin with it: its handle may be handed to another window.
+    void ForgetLock(WindowHandle window) => pins = Without(window);
 
-    // The locked tiles among `windows`, for the arrival's skip set.
-    IReadOnlySet<WindowHandle> LockedAmong(IEnumerable<WindowHandle> windows) => windows.Where(locked.Contains).ToHashSet();
+    // The pinned tiles among `windows`, for the arrival's skip set.
+    IReadOnlySet<WindowHandle> LockedAmong(IEnumerable<WindowHandle> windows) => windows.Where(pins.ContainsKey).ToHashSet();
+
+    bool IsPinned(WindowHandle window) => pins.ContainsKey(window);
+
+    // `layout`, fitted for `windows` (in slot order) on one screen, with every pinned tile among them held to its span.
+    // Unchanged when none of them is pinned.
+    TileLayout PinsHeld(TileLayout layout, IReadOnlyList<WindowHandle> windows) =>
+        HeldAll(layout, windows
+            .Select((w, slot) => (Window: w, Slot: slot))
+            .Where(p => pins.ContainsKey(p.Window))
+            .Select(p => (TileArrange.LeafOf(layout, p.Slot, windows.Count), pins[p.Window]))
+            .ToList());
+
+    // Before a Settled by hand of the window itself: its pin comes off for the move (so the re-tiles the move makes do
+    // not push it back), handed to Repinned afterwards. None when it was not pinned.
+    Maybe<PinSpan> TakePin(WindowHandle window)
+    {
+        if (!pins.TryGetValue(window, out var span)) return Maybe<PinSpan>.None;
+        pins = Without(window);
+        return span;
+    }
+
+    // After that Settled: a window that was pinned is pinned again where it is now, so a move or resize by hand is a new
+    // place for the pin. When its new place cannot be read (it left the board: dropped on another workspace, minimized,
+    // maximized) it keeps the span it had.
+    void Repinned(WindowHandle window, Maybe<PinSpan> taken)
+    {
+        if (!taken.TryGetValue(out var before)) return;
+        var after = SpanNow(window).GetValueOrDefault(before);
+        pins = With(window, after);
+        if (after != before)
+            trace?.Invoke($"tile: {window.Value:X} moved by hand, pinned again at {Show(after)}");
+    }
+
+    // Where the tile of `window` sits now, as a span of its screen: its leaf in the layout the screen shows. None when it
+    // is not on the board of the workspace being looked at, or its screen is not reported.
+    Maybe<PinSpan> SpanNow(WindowHandle window)
+    {
+        if (!Acting().TryGetValue(out var workspace) || !Board.ScreenOf(window).TryGetValue(out var number))
+            return Maybe<PinSpan>.None;
+        if (!surface.Screens().TryFirst(s => s.Number == number).TryGetValue(out var screen))
+            return Maybe<PinSpan>.None;
+        var order = Board.On(number);
+        var layout = ShownLayout(workspace, screen, order.Count);
+        var leaf = TileArrange.LeafOf(layout, order.ToList().IndexOf(window), order.Count);
+        return leaf >= 0 && leaf < layout.Count ? SpanOf(layout, leaf) : Maybe<PinSpan>.None;
+    }
+
+    IReadOnlyDictionary<WindowHandle, PinSpan> Without(WindowHandle window) =>
+        pins.ContainsKey(window) ? pins.Where(p => p.Key != window).ToDictionary() : pins;
+
+    IReadOnlyDictionary<WindowHandle, PinSpan> With(WindowHandle window, PinSpan span) =>
+        pins.Where(p => p.Key != window).Append(new KeyValuePair<WindowHandle, PinSpan>(window, span)).ToDictionary();
+
+    // A span in the trace, as percentages of the screen.
+    static string Show(PinSpan span) =>
+        $"{span.Left:P0}-{span.Right:P0} across, {span.Top:P0}-{span.Bottom:P0} down";
 }

@@ -78,30 +78,37 @@ public partial class FloatingBar
             add("⊟", "Stop tiling", () => Report(manager.SetWorkspaceTiled(workspaceId, false)));
     }
 
-    // --- "Don't split this tile", on the window icon menu ----------------------------------------------------------
+    // --- "Pin here" / "Unpin", on the window icon menu ----------------------------------------------------------
     //
-    // Petre: "i want to pin the window so that it's not moving" (spec 2026-11-22-tile-lock-and-other-screens). A locked
-    // tile is never the one a new window halves (Tiler.Lock.cs). The Tiler lives in App and is built after the bar, so
-    // App hands in two lambdas that read it when asked, as it does for IsTiled; the defaults say "no tile, no tiler".
-    // `deskbar.cmd lock-tile <hwnd> on|off` is the pipe's twin.
+    // Petre, on task 44994962: "one option should be to pin that window there", "not let other windows resize it". A
+    // pinned tile keeps its exact rectangle while the other tiles of its screen are laid out around it (Tiler.Lock.cs,
+    // TilePin.cs). It replaced "Don't split this tile" (spec 2026-11-22-tile-lock-and-other-screens), which only kept a
+    // new window from halving the tile. The Tiler lives in App and is built after the bar, so App hands in two lambdas
+    // that read it when asked, as it does for IsTiled; the defaults say "no tile, no tiler". The seams keep their old
+    // names (TileLockOf, SetTileLocked). `deskbar.cmd pin-tile <hwnd> on|off` is the pipe's twin.
 
-    // None when the window is not a tile of the workspace being looked at; otherwise whether it is locked.
+    // None when the window is not a tile of the workspace being looked at; otherwise whether it is pinned.
     internal Func<WindowHandle, Maybe<bool>> TileLockOf { get; init; } = _ => Maybe<bool>.None;
 
     internal Func<WindowHandle, bool, Result> SetTileLocked { get; init; } = (_, _) => Result.Failure("Tiling is not running.");
 
+    // The item's two words, by whether the tile is pinned now: the item says what a click does.
+    internal const string PinHeader = "Pin here";
+    internal const string UnpinHeader = "Unpin";
+
     // The item, for IconMenu. The icon menu is built once and kept (FloatingBar.LazyMenus.cs) while the window can
-    // become a tile or stop being one, so the item is always there and its visibility and tick are read again each
-    // time the menu opens: collapsed unless the window is a tile. The click reads the lock at CLICK time and flips it,
-    // and uses Click rather than Checked/Unchecked for the reason KeepSpaceItem gives.
+    // become a tile or stop being one, so the item is always there and its visibility and words are read again each
+    // time the menu opens: collapsed unless the window is a tile, "Pin here" on an unpinned tile and "Unpin" on a
+    // pinned one (a plain item with a verb, not a tick box, as the mockup on task 124d6d06 has it). The click reads
+    // the pin at CLICK time and flips it.
     MenuItem TileLockItem(WindowHandle window, ContextMenu menu)
     {
-        var item = new MenuItem { Header = "Don't split this tile", IsCheckable = true, Icon = MenuGlyph("⊞") };
+        var item = new MenuItem { Header = PinHeader, Icon = MenuGlyph("⊡") };
         void Show()
         {
             var state = TileLockOf(window);
             item.Visibility = state.HasValue ? Visibility.Visible : Visibility.Collapsed;
-            item.IsChecked = state.GetValueOrDefault(false);
+            item.Header = state.GetValueOrDefault(false) ? UnpinHeader : PinHeader;
         }
         Show();
         menu.Opened += (_, _) => Show();

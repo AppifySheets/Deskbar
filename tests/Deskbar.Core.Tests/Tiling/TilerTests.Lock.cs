@@ -42,8 +42,10 @@ public sealed partial class TilerTests
         AssertArranged([W(1), W(3), W(2)], Columns([0.5, 0.5], [0.5, 0.5], [1.0]));
     }
 
-    // W1 | W2, both locked: both edge columns hold a tile to keep, so a new third-wide column opens at the right edge
-    // and the two old columns narrow by the same factor, a third each.
+    // W1 | W2, both locked: both edge columns hold a tile to keep, so a new column opens at the right edge. Since the
+    // lock became a PIN (task 124d6d06, Tiler.Lock.cs) the pinned tiles keep their size as far as there is room: W1 keeps
+    // its half, and holding W2's half as well would leave W3 a sliver (TilePin.HeldAll), so W2 is not held in this fit
+    // and shares the right half with W3.
     [Fact]
     public void Locked_tiles_in_both_edge_columns_open_a_new_column()
     {
@@ -54,7 +56,7 @@ public sealed partial class TilerTests
 
         Opens(W(3), alpha);
 
-        AssertArranged([W(1), W(2), W(3)], Columns([1 / 3.0, 1 / 3.0, 1 / 3.0], [1.0], [1.0], [1.0]));
+        AssertArranged([W(1), W(2), W(3)], Columns([0.5, 0.25, 0.25], [1.0], [1.0], [1.0]));
     }
 
     // Screen 1 has only a locked tile, screen 2 an unlocked one. The window still goes to screen 1, where the tile last
@@ -78,7 +80,8 @@ public sealed partial class TilerTests
     // Final review, M2. Screen 1 holds a locked W1 and W2, a maximized window the Tiler is un-maximizing itself (tiling
     // was just turned on and the restore has not landed), which keeps its slot but must not be landed beside. Both
     // columns on screen 1 hold a tile to keep, and W1 was used last there, so the new window opens a new third-wide
-    // column on screen 1 rather than going to screen 2, where W3 and W5 are.
+    // column on screen 1 rather than going to screen 2, where W3 and W5 are. W1 is pinned (task 124d6d06), so it keeps
+    // its half and the other two share the rest.
     [Fact]
     public void A_screen_of_locked_and_restoring_tiles_gets_a_new_column_for_the_window()
     {
@@ -100,11 +103,12 @@ public sealed partial class TilerTests
 
         Assert.Equal([W(1), W(2), W(4)], tiler.Board.On(1));
         Assert.Equal([W(3), W(5)], tiler.Board.On(2));
-        Same(Tree(Across(C(L, 1 / 3.0), C(L, 1 / 3.0), C(L, 1 / 3.0))), StoredOnAlpha().GetValueOrThrow());
+        Same(Tree(Across(C(L, 0.5), C(L, 0.25), C(L, 0.25))), StoredOnAlpha().GetValueOrThrow());
     }
 
     // Nothing anywhere is unlocked: a window still has to go somewhere. One locked window is one column, so the newcomer
-    // opens a new third-wide column beside it, and the locked tile keeps the other two thirds.
+    // opens a new third-wide column beside it, and the locked tile keeps the other two thirds: its pinned span is the
+    // whole screen, and holding it would leave the newcomer nothing (TilePin.HeldAll).
     [Fact]
     public void When_every_tile_is_locked_the_newcomer_opens_a_new_column_beside_them()
     {

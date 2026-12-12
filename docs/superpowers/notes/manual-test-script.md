@@ -1026,14 +1026,16 @@ T7. Half a line at a crossing. Tile four windows on one screen: A B on top, C D 
 Spec `docs/superpowers/specs/2026-11-22-tile-lock-and-other-screens-design.md`. Two screens, a tiled workspace, the
 trace on. `$ts` is `%APPDATA%\Deskbar\deskbar.cmd`.
 
-L1. Lock from the bar. One tile A on screen 1, one tile B on screen 2. Right-click A's icon on the bar: "Don't split
-    this tile" sits just above Close, unticked. Tick it; the trace has `tile: <workspace>: <hwnd> locked`. Right-click
-    an icon of a window on another workspace, or a floating dialog's: the item is not there.
+L1. Pin from the bar (replaced the lock, see "Pinned tiles" below). One tile A on screen 1, one tile B on screen 2.
+    Right-click A's icon on the bar: "Pin here" sits just above "Float this window". Choose it; the trace has
+    `tile: <workspace>: <hwnd> pinned at ...`, and the item now reads "Unpin". Right-click an icon of a window on
+    another workspace, or a floating dialog's: the item is not there.
 L2. A locked tile is not halved. Click A, then open a new window from it (Ctrl+N in a browser). It does not take half
     of A: the trace says every tile on screen 1 is locked and it goes to screen 2, where it splits B. Untick A and
     repeat: the new window halves A again.
-L3. Lock from the pipe. `$ts windows`, take A's hwnd, `$ts lock-tile 0x... on`: the reply is A's window; the bar's
-    item is ticked. `$ts lock-tile 0x... maybe` prints the usage line. On a window that is not a tile the reply is
+L3. Pin from the pipe. `$ts windows`, take A's hwnd, `$ts pin-tile 0x... on`: the reply is A's window; the bar's
+    item reads "Unpin". `$ts pin-tile 0x... maybe` prints the usage line; `$ts lock-tile 0x... off` (the old name)
+    unpins it. On a window that is not a tile the reply is
     "That window is not in a tile."
 L4. Empty screen first. Close or move everything of the workspace off screen 2, keep two tiles on screen 1, click one,
     open a new window. It fills all of screen 2; screen 1 does not change. The trace has `took empty screen 2`.
@@ -1043,15 +1045,33 @@ L6. An opening elsewhere. Turn on "Keep the space when a window closes", close o
     tile on screen 1 and open a new window: it fills screen 2's opening (`took the opening ... on another screen`).
 L7. A drop stays put. With screen 2 empty, drag a window from another workspace onto screen 1's half of this
     workspace's row: it splits a tile on screen 1 and screen 2 stays empty.
-L8. The lock goes with the window. Lock A, close it, open a new window that takes its place: its icon menu shows the
-    item unticked.
+L8. The pin goes with the window. Pin A, close it, open a new window that takes its place: its icon menu shows
+    "Pin here".
+
+## Pinned tiles
+
+Task 124d6d06 ("Pin here: a tile nothing resizes"). One screen, a tiled workspace, the trace on.
+
+P1. Three tiles: A on the left half, B over C on the right. Pin A. Open a new window from B: it lands on the right,
+    A keeps its exact rectangle. The trace may have `pinned tiles held`.
+P2. Close B and C one after the other: A keeps its half until it is the only tile, then it fills the screen. Open a
+    new window: A goes back to its half.
+P3. Four tiles in a 2x2 grid, pin the top left one. Drag the vertical separator between the two bottom tiles to the
+    left past the pinned tile's edge: when you let go, the separator stops at the pinned tile's edge. Drag the top
+    tile beside it by its left edge: it goes back, the pinned tile does not move.
+P4. Drag another window onto the pinned tile's middle (a swap) and onto its edge (a split): both times the dragged
+    window goes back where it was, and the drag's preview shows it going back.
+P5. Drag the pinned tile itself onto another tile: they swap, and the pin follows it (the trace has `moved by hand,
+    pinned again at ...`). Resize the pinned tile by its own edge: it keeps the new size from then on.
+P6. Minimize the pinned tile and restore it: it comes back to the same rectangle, still pinned.
+P7. Unpin it, open a new window from it: the new window halves it as before.
 
 ## Recent windows of an app split last
 
 Spec `docs/superpowers/specs/2026-11-23-split-recent-app-windows-last-design.md`. A tiled workspace with VS Code and a
 browser, the trace on.
 
-S1. Right-click a VS Code icon: "Split Code windows last" sits just above "Don't split this tile", unticked. Tick it.
+S1. Right-click a VS Code icon: "Split Code windows last" sits just above "Pin here", unticked. Tick it.
     A Store app (Calculator) and Deskbar's own windows do not offer it.
 S2. Click into VS Code, open a browser window from it (a link). VS Code keeps its size; the browser halves the other
     tile. The trace says `the largest free tile, the tile last used (...) is protected`.

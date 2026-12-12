@@ -6,14 +6,14 @@ using Deskbar.Core.Domain;
 
 namespace Deskbar.Windows.Tests;
 
-// The window icon menu's "Don't split this tile" (spec 2026-11-22-tile-lock-and-other-screens): a checkable item,
-// shown only while the window is a tile of the workspace being looked at, that locks or unlocks it in the Tiler. The
-// bar reaches the Tiler through two seams App wires (TileLockOf, SetTileLocked); these tests set them by hand.
+// The window icon menu's "Pin here" / "Unpin" (Tiler.Lock.cs, task 124d6d06; it replaced "Don't split this tile"): a
+// plain item, shown only while the window is a tile of the workspace being looked at, whose words say what a click
+// does, and which pins or unpins the tile in the Tiler. The bar reaches the Tiler through two seams App wires
+// (TileLockOf, SetTileLocked, named for the lock that came first); these tests set them by hand.
 //
 // The harness: GEPHA (current) and Sparrow, one window each (see Harness in FloatingBarRebuildTests).
 public class FloatingBarTileLockMenuTests
 {
-    const string Header = "Don't split this tile";
 
     static IReadOnlyList<Button> IconButtons(DependencyObject root)
     {
@@ -29,8 +29,10 @@ public class FloatingBarTileLockMenuTests
             });
     }
 
+    // The pin item, whichever words it shows now.
     static MenuItem LockItem(Button icon) =>
-        FloatingBar.MenuOf(icon)!.Items.OfType<MenuItem>().Single(i => i.Header?.ToString() == Header);
+        FloatingBar.MenuOf(icon)!.Items.OfType<MenuItem>()
+            .Single(i => i.Header?.ToString() is FloatingBar.PinHeader or FloatingBar.UnpinHeader);
 
     static BarUnderTest ShowBar(Harness harness, Func<WindowHandle, Maybe<bool>> lockOf,
         Func<WindowHandle, bool, Result>? setLocked = null)
@@ -47,7 +49,7 @@ public class FloatingBarTileLockMenuTests
     }
 
     [Fact]
-    public void A_tile_offers_an_unticked_Dont_split_this_tile() => StaThread.Run(() =>
+    public void A_tile_offers_Pin_here() => StaThread.Run(() =>
     {
         var harness = Harness.Build();
         using var bar = ShowBar(harness, _ => Maybe.From(false));
@@ -55,17 +57,17 @@ public class FloatingBarTileLockMenuTests
         var item = LockItem(IconButtons(bar.Rows).First());
 
         Assert.Equal(Visibility.Visible, item.Visibility);
-        Assert.True(item.IsCheckable);
-        Assert.False(item.IsChecked);
+        Assert.False(item.IsCheckable);
+        Assert.Equal(FloatingBar.PinHeader, item.Header);
     });
 
     [Fact]
-    public void A_locked_tile_shows_it_ticked() => StaThread.Run(() =>
+    public void A_pinned_tile_offers_Unpin() => StaThread.Run(() =>
     {
         var harness = Harness.Build();
         using var bar = ShowBar(harness, _ => Maybe.From(true));
 
-        Assert.True(LockItem(IconButtons(bar.Rows).First()).IsChecked);
+        Assert.Equal(FloatingBar.UnpinHeader, LockItem(IconButtons(bar.Rows).First()).Header);
     });
 
     // Review focus 5: a window that is not a tile shows nothing new. The item is still in the menu (the menu is built
@@ -79,7 +81,7 @@ public class FloatingBarTileLockMenuTests
         Assert.Equal(Visibility.Collapsed, LockItem(IconButtons(bar.Rows).First()).Visibility);
     });
 
-    // Clicking locks THAT icon's window: each icon's item names its own handle.
+    // Clicking pins THAT icon's window: each icon's item names its own handle.
     [Fact]
     public void Clicking_it_locks_the_icons_own_window() => StaThread.Run(() =>
     {

@@ -6,9 +6,10 @@ using Deskbar.Core.Persistence;
 
 namespace Deskbar.Core.Tests.Control;
 
-// `lock-tile <hwnd> on|off`: the pipe's twin of the window icon menu's "Don't split this tile" (spec
-// 2026-11-22-tile-lock-and-other-screens). The lock lives in the Tiler, which the app hands in as a delegate, as it
-// hands in everything else the pipe cannot reach from the manager; these tests stand in for it with a recorder.
+// `pin-tile <hwnd> on|off`, and its old name `lock-tile`: the pipe's twin of the window icon menu's "Pin here" /
+// "Unpin" (Tiler.Lock.cs, task 124d6d06; it replaced "Don't split this tile"). The pin lives in the Tiler, which the
+// app hands in as a delegate, as it hands in everything else the pipe cannot reach from the manager; these tests stand
+// in for it with a recorder.
 public class RemoteControlTileLockTests
 {
     static readonly WindowInfo Code =
@@ -88,4 +89,31 @@ public class RemoteControlTileLockTests
 
     [Fact]
     public void Help_lists_lock_tile() => Assert.Contains("lock-tile", ControlUsage.Text);
+
+    [Fact]
+    public void Pin_tile_on_pins_the_window_and_off_unpins_it()
+    {
+        var calls = new List<(WindowHandle Window, bool On)>();
+        var remote = new RemoteControl(Started(), setTileLocked: (w, on) => { calls.Add((w, on)); return Result.Success(); });
+
+        var on = remote.Execute(["pin-tile", "0x10", "on"]);
+        var off = remote.Execute(["pin-tile", "0x10", "off"]);
+
+        Assert.True(on.ExitCode == ControlReply.Ok, on.Output);
+        Assert.True(off.ExitCode == ControlReply.Ok, off.Output);
+        Assert.Equal([(Code.Handle, true), (Code.Handle, false)], calls);
+    }
+
+    // A wrong word is answered with the usage line of the name it came in by.
+    [Fact]
+    public void Pin_tile_with_a_wrong_word_gets_its_own_usage_line()
+    {
+        var reply = new RemoteControl(Started(), setTileLocked: (_, _) => Result.Success()).Execute(["pin-tile", "0x10", "maybe"]);
+
+        Assert.NotEqual(ControlReply.Ok, reply.ExitCode);
+        Assert.Contains(ControlUsage.LineFor("pin-tile"), reply.Output);
+    }
+
+    [Fact]
+    public void Help_lists_pin_tile() => Assert.Contains("pin-tile", ControlUsage.Text);
 }

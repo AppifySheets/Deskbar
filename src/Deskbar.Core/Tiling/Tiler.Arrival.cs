@@ -331,7 +331,7 @@ public sealed partial class Tiler
     }
 
     // Why screen `number` cannot take a split, or null when it can: it shows only a maximized window of the workspace
-    // (set aside, off the board), or every tile on it is locked, protected or still being restored from maximized, with
+    // (set aside, off the board), or every tile on it is locked (pinned, Tiler.Lock.cs), protected or still being restored from maximized, with
     // at least one locked or protected. Read by FewestWindows, to rank such a screen after every screen that can take
     // the window.
     string? BlockedReason(TileBoard board, int number, IReadOnlySet<WindowHandle> guarded)
@@ -339,8 +339,8 @@ public sealed partial class Tiler
         var here = board.On(number);
         return here.Count == 0
             ? aside.Any(w => surface.ScreenOf(w) == number) ? "shows only a maximized window" : null
-            : here.Any(w => locked.Contains(w) || guarded.Contains(w))
-              && here.All(w => locked.Contains(w) || guarded.Contains(w) || surface.IsMaximized(w))
+            : here.Any(w => pins.ContainsKey(w) || guarded.Contains(w))
+              && here.All(w => pins.ContainsKey(w) || guarded.Contains(w) || surface.IsMaximized(w))
                 ? here.Any(guarded.Contains) ? "has no free tile (protected or locked)" : "has every tile locked"
                 : null;
     }
