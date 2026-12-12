@@ -240,7 +240,10 @@ public partial class FloatingBar
             .Where(t => t.Element.IsVisible)
             .Select(t => (Target: t, Bounds: BoundsIn(t.Element, Root)))
             .Where(p => p.Bounds is not null)
-            .Select(p => (p.Target, p.Bounds!.Value))
+            // Only the part on show: a row scrolled out of sight (BarRowsPanel) is no target, and its bounds over the
+            // footer would turn a drop below the last row into one onto it.
+            .Select(p => (p.Target, Bounds: Rows.Shown(p.Target.Element, p.Bounds!.Value, Root)))
+            .Where(p => !p.Bounds.IsEmpty && p.Bounds.Height > 0)
             .ToList();
     }
 
@@ -297,6 +300,8 @@ public partial class FloatingBar
             if (ClickTrace.On) ClickTrace.Write($"arrange drag-start {DescribeRow(drag.Dragged)}");
         }
 
+        // Near the top or the foot of scrolled rows, the rows scroll so a row out of sight can be reached (BarRowsPanel).
+        if (Root.IsAncestorOf(Rows)) Rows.ScrollNear(Root.TranslatePoint(inRoot, Rows).Y);
         var (_, show) = ArrangePreviewAt(drag.Dragged, inRoot);
         arrangeDrag = drag with { At = inRoot };
         arrangePaint = PaintFor(drag, inRoot, show);

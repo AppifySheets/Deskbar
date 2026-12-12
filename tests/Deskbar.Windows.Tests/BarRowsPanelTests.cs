@@ -90,6 +90,34 @@ public class BarRowsPanelTests
         Assert.Equal(40, rows.Offset);
     });
 
+    // Review of this change: a long window list under the rows on a short screen left the rows less than the first row's
+    // height, and the first row carries Start, search and the bar's buttons. It keeps its height whatever is left.
+    [Fact]
+    public void The_first_row_keeps_its_height_when_the_list_under_the_rows_takes_nearly_all_of_it() => StaThread.Run(() =>
+    {
+        var (area, rows, under) = Build();
+        under.Height = 140;
+        Lay(area, 150);
+        Assert.Equal(20, rows.RenderSize.Height);
+        Assert.Equal(0, TopOf(rows.Children[0], rows));
+    });
+
+    // Review of this change: the row in front can be taller than the band under the first row (its titled window list).
+    // Brought into view, it shows its top, not its foot.
+    [Fact]
+    public void A_row_in_front_taller_than_the_band_shows_its_top() => StaThread.Run(() =>
+    {
+        var (area, rows, _) = Build();
+        var tall = (Border)rows.Children[6];
+        tall.Height = 150;
+        Lay(area, 150);
+        rows.KeepInView(tall, "tall");
+        area.UpdateLayout();
+        // Row 6 starts at 120 unscrolled; its top lands right under the first row's foot (20).
+        Assert.Equal(100, rows.Offset);
+        Assert.Equal(20, TopOf(tall, rows));
+    });
+
     [Fact]
     public void Rows_that_fit_and_a_floating_bar_never_scroll() => StaThread.Run(() =>
     {

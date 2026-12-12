@@ -91,7 +91,7 @@ public class FloatingBarPressTests
         // The whole point of the logical hop, and the half a "return false on text" fix would get
         // wrong: from a Run the walk must CROSS INTO the visual tree and carry on, not stop at the
         // text. This Run's TextBlock is inside Rows, so the answer has to be yes.
-        var rows = (StackPanel)bar.FindName("Rows")!;
+        var rows = (Panel)bar.FindName("Rows")!;
         var planted = new Run("planted");
         rows.Children.Add(new TextBlock { Inlines = { planted } });
         Assert.True(bar.StartedOnClickTarget(planted));

@@ -1989,8 +1989,10 @@ public partial class FloatingBar : Window
         if (dockedEdge is not ("left" or "right") || point.Y < 0 || point.Y > ActualHeight) return null;
         return RowBoxes()
             .Where(box => box.IsVisible)
-            .Select(box => (Box: box, Bounds: box.TransformToAncestor(this).TransformBounds(new Rect(box.RenderSize))))
-            .Where(x => point.Y >= x.Bounds.Top && point.Y < x.Bounds.Bottom)
+            // Only the part of the box on show: while the rows scroll (BarRowsPanel), a row out of sight is still laid out,
+            // under the pinned row or past the rows' foot beside the task list, and must not light or switch.
+            .Select(box => (Box: box, Bounds: Rows.Shown(box, box.TransformToAncestor(this).TransformBounds(new Rect(box.RenderSize)), this)))
+            .Where(x => !x.Bounds.IsEmpty && point.Y >= x.Bounds.Top && point.Y < x.Bounds.Bottom)
             .Where(x => dockedEdge == "left" ? point.X >= 0 && point.X < x.Bounds.Left : point.X > x.Bounds.Right && point.X <= ActualWidth)
             .Select(x => (Grid)x.Box.Child)
             .FirstOrDefault();

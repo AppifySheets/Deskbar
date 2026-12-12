@@ -125,7 +125,10 @@ public sealed class BarRowsPanel : Panel
         children.ForEach(child => child.Measure(new Size(available.Width, double.PositiveInfinity)));
         FullHeight = children.Sum(child => child.DesiredSize.Height);
         // Asking for more than there is would only get the panel laid out at that and clipped (see the top of the file).
-        return new Size(children.Select(child => child.DesiredSize.Width).DefaultIfEmpty(0).Max(), Math.Min(FullHeight, available.Height));
+        // But never less than the first row: it carries Start, search and the bar's buttons, and on a short screen with a
+        // long window list under the rows (RowsAreaPanel's other children) the height left could be less than it.
+        var first = children.Count > 0 ? children[0].DesiredSize.Height : 0;
+        return new Size(children.Select(child => child.DesiredSize.Width).DefaultIfEmpty(0).Max(), Math.Max(first, Math.Min(FullHeight, available.Height)));
     }
 
     protected override Size ArrangeOverride(Size final)
@@ -170,7 +173,12 @@ public sealed class BarRowsPanel : Panel
             if (clipped.Remove(child)) child.Clip = null;
             return;
         }
-        child.Clip = new RectangleGeometry(new Rect(0, Math.Min(hiddenTop, height), width, Math.Max(0, height - hiddenTop)));
+        // The clip is in the child's own space, which starts at its slot's top plus its top margin (a group's family box
+        // has 1, rows overlap by -1), and spans its rendered size.
+        var margin = (child as FrameworkElement)?.Margin ?? default;
+        var local = hiddenTop - margin.Top;
+        var size = child.RenderSize;
+        child.Clip = new RectangleGeometry(new Rect(-margin.Left, Math.Clamp(local, 0, size.Height), size.Width + margin.Left + margin.Right, Math.Max(0, size.Height - Math.Max(0, local))));
         clipped.Add(child);
     }
 
@@ -214,11 +222,40 @@ public sealed class BarRowsPanel : Panel
         if (row is null || overflow <= 0 || InternalChildren.Count == 0 || !row.IsDescendantOf(this) || row.IsDescendantOf(InternalChildren[0])) return;
         var top = TopOf(row) + offset;
         var bottom = top + row.RenderSize.Height;
-        // The smallest scroll that shows the whole row: up to it when it is above the cut, down to it when below.
-        var target = top - offset < fixedTop ? top - fixedTop
+        // The smallest scroll that shows the whole row: up to it when it is above the cut, down to it when below. A row
+        // taller than the band below the first row (the row in front with its titled window list) shows its top, its
+        // name and first icons, as FrameworkElement.BringIntoView would.
+        var tall = bottom - top >= viewport - fixedTop;
+        var target = top - offset < fixedTop || tall ? top - fixedTop
             : bottom - offset > viewport ? bottom - viewport
             : offset;
         ScrollTo(target);
+    }
+
+    /// <summary>
+    /// The part of <paramref name="bounds"/> (in <paramref name="ancestor"/>'s coordinates) that can be seen: inside the
+    /// panel, and for anything but the first row, below the first row's foot. Empty when none of it shows. For code that
+    /// finds rows by geometry rather than by hit test (the docked edge strip, arrange mode): a row scrolled out of sight
+    /// is still laid out, under the first row or past the panel's foot over the footer.
+    /// </summary>
+    public Rect Shown(Visual element, Rect bounds, Visual ancestor)
+    {
+        if (!element.IsDescendantOf(this) || !IsDescendantOf(ancestor)) return bounds;
+        var first = InternalChildren.Count > 0 ? InternalChildren[0] : null;
+        var top = first is not null && (element == first || element.IsDescendantOf(first)) ? 0 : Math.Min(fixedTop, RenderSize.Height);
+        var band = TransformToAncestor(ancestor).TransformBounds(new Rect(0, top, RenderSize.Width, Math.Max(0, RenderSize.Height - top)));
+        return Rect.Intersect(bounds, band);
+    }
+
+    /// <summary>
+    /// While something is dragged over the rows (arrange mode), a pointer within a row's height of the band's top or foot
+    /// scrolls that way, so a row out of sight can still be reached. <paramref name="y"/> is in the panel's coordinates.
+    /// </summary>
+    public void ScrollNear(double y)
+    {
+        if (overflow <= 0) return;
+        if (y < fixedTop + 20) ScrollTo(offset - 10);
+        else if (y > viewport - 20) ScrollTo(offset + 10);
     }
 
     /// <summary>Scrolls the rows under the first to <paramref name="target"/> DIP, clamped to what overflows.</summary>

@@ -79,7 +79,7 @@ public class FloatingBarRebuildTests
         bar.Top = -32000;
         bar.Show();
 
-        var rows = (StackPanel)bar.FindName("Rows")!;
+        var rows = (Panel)bar.FindName("Rows")!;
 
         // GroupRow builds a Border wrapping a Grid per group; Separator builds a childless
         // Border. Counting the Borders that CONTAIN a Grid counts the groups, independent of
