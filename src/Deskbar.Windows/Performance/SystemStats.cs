@@ -37,7 +37,9 @@ public interface ISystemStats
     IObservable<SystemSample> Samples { get; }
 }
 
-public sealed class SystemStats : ISystemStats, IDisposable
+// Also the Windows host's ILoadReadings (Core), the readings the server's load report is made from (server-first placement
+// PR 2, HostLoadReporter): the same samples, narrowed to what a Linux host can give too. No steal time on Windows.
+public sealed class SystemStats : ISystemStats, Deskbar.Core.Remote.ILoadReadings, IDisposable
 {
     static readonly TimeSpan Interval = TimeSpan.FromSeconds(1);
 
@@ -70,6 +72,9 @@ public sealed class SystemStats : ISystemStats, IDisposable
     }
 
     public IObservable<SystemSample> Samples { get; }
+
+    public IObservable<Deskbar.Core.Remote.LoadReading> Readings =>
+        Samples.Select(s => new Deskbar.Core.Remote.LoadReading(s.Cpu, (long)s.MemoryUsed, (long)s.MemoryTotal, s.Disk, null));
 
     Maybe<SystemSample> Read()
     {

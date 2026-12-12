@@ -12,9 +12,11 @@ namespace Deskbar.Core.Remote;
 // Who this Deskbar is, as it tells the other end: a stable id, the machine name people recognise,
 // and the app version (shown on the other side, and the first thing to check when the two disagree).
 // Features: the LinkFeatures this side has, sent in Hello or Welcome.
+// Host: what the server says about its machine in its Welcome (HostInfo, LinkFeatures.HostInfo); null sends none.
 public sealed record LinkIdentity(Guid MachineId, string Machine, string AppVersion)
 {
     public ValueList<string> Features { get; init; } = [];
+    public HostInfo? Host { get; init; }
 }
 
 // What the server and the client share once a WebSocket is open: framing, the heartbeat and the

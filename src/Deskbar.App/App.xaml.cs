@@ -53,6 +53,12 @@ public partial class App : Application
             ? Maybe.From(machine)
             : Maybe<string>.None;
 
+    // The Claude sessions running on this PC and the memory of all of Claude's processes (server-first placement PR 2):
+    // the load report's numbers and the hosted start's cap. The command line, which tells a session from Claude's helper
+    // processes, is read from each process itself (ProcessCommandLine, the reader the window list uses).
+    static Deskbar.Core.Remote.ClaudeTally ClaudeTallyNow() =>
+        Deskbar.Hosting.ClaudeProcessList.Now(pid => Deskbar.Windows.Monitoring.ProcessCommandLine.TryRead((uint)pid));
+
     // Sessions this PC runs for the paired client (remote sessions step 3, RemoteHosting). Built after claudeSessions,
     // which it reads; the hooks, the pipe and the keeper ask it through lambdas, so it may still be null when they first run.
     Deskbar.Hosting.RemoteHosting? remoteHosting;
@@ -64,6 +70,10 @@ public partial class App : Application
         var processes = new Deskbar.Windows.Monitoring.ProcessMemory();
         return Core.Tasks.SessionMemory.ByShortId(processes.Sample(), processes.CommandLineOf);
     }
+
+    // The server's load report to its client (server-first placement PR 2). Built with the stats counters it reads, so
+    // none in compatibility mode (no counters), where the client shows this PC as not reporting.
+    Deskbar.Hosting.HostLoadReporter? hostLoadReporter;
     // Starts this PC sends to the paired server (remote sessions step 3, HostedStarts); built after claudeSessions, asked
     // through a lambda from ClaudeSessions.Start.
     Remote.HostedStarts? hostedStarts;
@@ -2863,7 +2873,10 @@ public partial class App : Application
                 work => Dispatcher.InvokeAsync(work).Task.Unwrap(), SessionProcesses.End, ClickTrace.Write).Carry,
             // The memory under each Claude session, for this PC's own list of what it runs for the client (Deskbar task
             // ee0bf0c4): claude and every process it started, read every half minute on the pool while one runs.
-            sessionMemory: SampleSessionMemory);
+            sessionMemory: SampleSessionMemory,
+            // And refuses a start once this PC runs its cap of Claude sessions, its own and hosted ones (server-first
+            // placement PR 2). Counted from the processes at the start, by the same rule the load report counts with.
+            claudeSessions: () => ClaudeTallyNow().Sessions);
         // And relays a hosted session's permission questions to the client's task page, applying the clicks that come back.
         hostedQuestionRelay = new Deskbar.Hosting.HostedQuestionRelay(PermissionDesk, remoteLink!, remoteHosting.TaskOfSession,
             manager.StateChanged.StartWith(System.Reactive.Unit.Default).Select(_ => manager.State.ClaudePermissionsInEffect),
@@ -3367,6 +3380,12 @@ public partial class App : Application
             systemStats.Samples
                 .ObserveOn(new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)))
                 .Subscribe(sample => claudeSessions?.ObserveLoad(sample.Cpu, sample.Memory));
+            // The load report to the paired client, while this PC is a server and the client takes it (server-first
+            // placement PR 2, HostLoadReporter): the same counters, every 15 s and at once when the busy verdict flips.
+            // The verdict and the cap are this PC's own, read at each report.
+            if (remoteLink is { } reportLink && claudeSessions is { } sessionsForLoad)
+                hostLoadReporter = new Deskbar.Hosting.HostLoadReporter(reportLink, systemStats.Readings, ClaudeTallyNow,
+                    () => manager.State.ClaudeMaxSessionsInEffect, sessionsForLoad.BusyHold, ClickTrace.Write);
             // The screen strips (ScreenStrips), built BEFORE the bar because the bar's Strips reads them, and handed
             // the bar through the field: a strip's right-click and drop are the bar's (OpenStripMenu, DropOnStrip), and
             // no strip is created until the first Reconcile below, by which time the bar exists. The screens are the
@@ -3502,6 +3521,12 @@ public partial class App : Application
                 // A line's server chip (Deskbar task 5602b339): the panel listing only that server's tasks.
                 OpenServer = server => tasksBoard?.ShowOnServer(server),
                 MachineOf = MachineOf,
+                // The paired servers' load buttons at the right of the stats line (server-first placement PR 2,
+                // FloatingBar.ServerLoad.cs): the servers with their last reports, repainted when the link changes, and the
+                // tasks panel's server filter for the blue rim. A click is OpenServer above.
+                PairedServers = () => remoteLink?.Servers ?? [],
+                ServersChanged = remoteLink?.Changed,
+                ServerFilter = () => tasksBoard?.ServerFilter ?? Maybe<Guid>.None,
                 // The Manager button: today's manager session, on its page in the tasks panel (task 6c4c067f, OpenManagerPage).
                 // A refusal (Claude sessions off, not ready) is said at once in a message box, as the Start Claude menu says
                 // its own; a failure later is told by Open itself.
@@ -4927,6 +4952,8 @@ public partial class App : Application
         // Hosting stops taking starts before the link goes (a start already running finishes on the pool, or dies with us).
         remoteHosting?.Dispose();
         remoteHosting = null;
+        hostLoadReporter?.Dispose();
+        hostLoadReporter = null;
         hostedCalls?.Dispose();
         hostedCalls = null;
         hostedActs?.Dispose();

@@ -88,6 +88,28 @@ public sealed partial class RemoteControl
         peerVersion = link.Status.PeerVersion,
         lastSeen = link.Status.LastSeen,
         text = LinkStatusText.Describe(link.Status, now),
+        // What the server said about its machine in its last Welcome, or null before one carried it (an older server,
+        // read as Windows). Server-first placement PR 2.
+        host = link.Host.TryGetValue(out var host)
+            ? (object?)new { os = host.Os, machine = host.Machine, appVersion = host.AppVersion, labels = host.Labels }
+            : null,
+        // Its last load report (HostLoad), kept while the link is down, or null before the first. Memory in bytes, cpu and
+        // disk in percent, busy the server's own verdict (null when not busy), at the server's time of measuring.
+        load = link.Load.TryGetValue(out var load)
+            ? (object?)new
+            {
+                cpu = load.Cpu,
+                memoryUsed = load.MemoryUsed,
+                memoryTotal = load.MemoryTotal,
+                disk = load.Disk,
+                steal = load.Steal,
+                claudeSessions = load.ClaudeSessions,
+                claudeMemory = load.ClaudeMemory,
+                cap = load.Cap,
+                busy = load.Busy,
+                at = load.At,
+            }
+            : null,
     };
 
     static object DescribeHosted(HostedView view) => new

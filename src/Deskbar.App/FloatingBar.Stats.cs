@@ -110,13 +110,25 @@ public partial class FloatingBar
         detach.Click += (_, _) => DetachStats?.Invoke();
         menu.Items.Add(detach);
         statsButton.ContextMenu = menu;
-        StatsLine.Child = statsButton;
+        // This PC's cells fill the line; the paired servers' buttons (FloatingBar.ServerLoad.cs) dock at its right after a
+        // hairline, and take no room while no server is paired.
+        var line = new DockPanel { LastChildFill = true };
+        var servers = BuildServerLoad();
+        DockPanel.SetDock(servers, Dock.Right);
+        line.Children.Add(servers);
+        line.Children.Add(statsButton);
+        StatsLine.Child = line;
         ApplyStatsTextSize();
     }
 
     // The line's text follows the bar's text size like the rest of the footer (FloatingBar.TextSize.cs). The
     // cells are built once, so a change of setting reaches them through ApplyTextSize.
-    void ApplyStatsTextSize() => statsStrip?.ApplyTextSize(Text(7));
+    // The servers' tags follow it too.
+    void ApplyStatsTextSize()
+    {
+        statsStrip?.ApplyTextSize(Text(7));
+        serverButtons.ForEach(b => b.Tag.FontSize = Text(7));
+    }
 
     void PaintStats(SystemSample sample)
     {
@@ -127,6 +139,8 @@ public partial class FloatingBar
 
         statsArrived = true;
         ApplyStatsVisibility();
+        // Once a second with this PC's sample: the servers' buttons follow the tasks panel's filter and the clock too.
+        PaintServers();
         TraceStatsGeometry();
     }
 

@@ -25,7 +25,7 @@ public interface IRemoteLink
     // tries again every 30 s. None once they have been read.
     Maybe<string> PairingsProblem { get; }
 
-    // Fires whenever the server status, any server's dialling status, the list of servers, or LastPair changes, so Manage redraws its line without polling. Notifications are
+    // Fires whenever the server status, any server's dialling status, the list of servers, a server's load report (ServerLink.Load) or LastPair changes, so Manage and the bar redraw without polling. Notifications are
     // serialized (never two at once) but come from POOL threads, with the link's internal locks possibly held: a subscriber
     // must hop off at once with ObserveOn(dispatcher) or Dispatcher.BeginInvoke, and must never Dispatcher.Invoke (the UI
     // thread may be waiting on the very lock the notifier holds) or block. Read the statuses from the properties.
@@ -67,8 +67,19 @@ public interface IRemoteLink
 
 // One paired server as the client sees it: its id (the server's machine id, from the pairing and its Welcome), the machine
 // name it gave at pairing, and where dialling it stands.
+//
+// The three init properties are what the client remembers of the server across a dropped link (server-first placement PR 2),
+// which Status alone forgets: a redial starts from a fresh Connecting status with no LastSeen and no HostInfo.
+//   Host      the HostInfo of its last Welcome; None until it connected once with the feature (read it as Windows then).
+//   Load      its last HostLoad report; None until the first arrives. Kept while the link is down, so the bar can show
+//             the last readings of an unreachable server.
+//   LastSeen  when it was last heard while connected; null before it ever connected. "Unreachable since" reads it.
 public sealed record ServerLink(Guid Id, string Machine, LinkStatus Status)
 {
+    public Maybe<HostInfo> Host { get; init; }
+    public Maybe<HostLoad> Load { get; init; }
+    public DateTimeOffset? LastSeen { get; init; }
+
     // Connected, and its Welcome listed the feature.
     public bool Offers(string feature) => Status.State == LinkState.Connected && Status.PeerFeatures.Contains(feature);
 }

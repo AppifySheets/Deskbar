@@ -19,6 +19,11 @@ public sealed record LinkStatus(
     // The connected server's machine id, from its Welcome (client side only; null otherwise). A session started there is
     // marked with it (TaskSession.Host, remote sessions step 3).
     public Guid? PeerId { get; init; }
+
+    // What the connected server said about its machine in its Welcome (HostInfo, server-first placement PR 2). Client side
+    // only, and null from a server that predates it (read as Windows) or while not connected. The host keeps the last one
+    // per server across a dropped link (ServerLink.Host).
+    public HostInfo? PeerHost { get; init; }
 }
 
 // The link's clocks in one place so tests can run them fast. Order: heartbeat every, silence before the
