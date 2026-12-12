@@ -478,7 +478,7 @@ public sealed partial class RemoteControl
     // is no question asked. A `gh issue comment` is the same on an issue (task issue, spec
     // docs/superpowers/specs/2026-12-10-task-issue-design.md): another task's Briefing issue becomes Asked, while the
     // task's own Briefing issue is Known and adds nothing. The answer then names it with the marker its comments start with (SessionBriefing.Opened).
-    static Maybe<string> PullRequestsOpened(TaskService service, ClaudeHookEvent hook)
+    Maybe<string> PullRequestsOpened(TaskService service, ClaudeHookEvent hook)
     {
         var links = TaskPullRequests.Created(hook.ToolCommand, hook.ToolOutput);
         var issues = TaskIssues.Created(hook.ToolCommand, hook.ToolOutput);
@@ -498,7 +498,7 @@ public sealed partial class RemoteControl
             .GetValueOrDefault([]);
         target.Tap(task =>
             {
-                links.ToList().ForEach(link => service.AddPullRequest(task.Id, link));
+                links.ToList().ForEach(link => AddPullRequest(service, task.Id, link));
                 issues.ToList().ForEach(issue => service.AddIssue(task.Id, issue, IssueSide.Filed));
                 asked.ToList().ForEach(link => service.AddIssue(task.Id, link, IssueSide.Asked));
                 // After the threads went on, so a comment that just made its pull request an asked thread is kept too
@@ -512,6 +512,17 @@ public sealed partial class RemoteControl
             : own.Where(RepoWatch.Flying).Map(_ => SessionBriefing.Opened(links, issues, asked));
     }
 
+    // A pull request put on a task, and, when it is NEW there (not one the task already listed), the button's callback
+    // (pullRequestRecorded): the hook sees a `gh pr create` once, but `task pr` may repeat, and a description already
+    // carrying the button is never touched again (PullRequestButtons), so the repeat is cheap, yet it is not announced.
+    Result AddPullRequest(TaskService service, Guid id, PullRequestLink link)
+    {
+        var known = service.Board.Tasks.Any(t => t.Id == id && t.PullRequests.Any(p => p.Key == link.Key));
+        var added = service.AddPullRequest(id, link);
+        if (added.IsSuccess && !known) pullRequestRecorded?.Invoke(new IssueLink(link.Owner, link.Repo, link.Number, IssueKind.PullRequest), id);
+        return added;
+    }
+
     // Whether a pull request is on a task already in any role: a watched thread (own, asked or picked up) or one of its
     // pull requests or deploy pull requests. Keys are the lower-cased owner/repo#n on every side.
     static bool Known(TaskItem task, IssueLink link) =>
@@ -523,7 +534,7 @@ public sealed partial class RemoteControl
     // `gh pr create` or `gh issue create` opened (PullRequestsOpened), whether the command asked the user (AskEndsTurn),
     // and for a writing-plans load that the session picks the plan's execution method itself (PlanChoice), said together
     // as one additionalContext when more than one applies, and nothing at all when none does.
-    static ControlReply ToolRan(TaskService service, ClaudeHookEvent hook, bool planChoice) =>
+    ControlReply ToolRan(TaskService service, ClaudeHookEvent hook, bool planChoice) =>
         new[] { PullRequestsOpened(service, hook), AskEndsTurn(service, hook), PlanChoice(hook, planChoice) }
             .Where(text => text.HasValue)
             .Select(text => text.Value)
@@ -1461,7 +1472,7 @@ public sealed partial class RemoteControl
             // A pull request by its URL (task e7aa49b1). Anything that is not one GitHub pull request link is refused
             // before the task is touched.
             ["pr", var url] => AskedPullRequests.In(url) is [var link]
-                ? Changed(Own().Bind(t => service.AddPullRequest(t.Id, link).Map(() => t)))
+                ? Changed(Own().Bind(t => AddPullRequest(service, t.Id, link).Map(() => t)))
                 : ControlReply.Fail($"'{url}' is not a GitHub pull request link (https://github.com/<owner>/<repo>/pull/<n>)"),
             // A deploy pull request (task 1565789d, TaskItem.DeployPullRequests), checked the same way.
             ["pr", var url, "--deploy"] => AskedPullRequests.In(url) is [var link]

@@ -263,7 +263,7 @@ public sealed partial class RemoteControl
                 .Match(p => TaskChange(service, id, t => service.Place(t.Id, t.Quadrant, p)), ControlReply.Fail),
             // A pull request on a task by hand (task e7aa49b1, TaskPullRequests): the link is read before the task is looked up.
             ["pr", var id, var url] => AskedPullRequests.In(url) is [var link]
-                ? TaskChange(service, id, t => service.AddPullRequest(t.Id, link))
+                ? TaskChange(service, id, t => AddPullRequest(service, t.Id, link))
                 : ControlReply.Fail($"'{url}' is not a GitHub pull request link (https://github.com/<owner>/<repo>/pull/<n>)"),
             // The task's deploy pull request by hand (task 1565789d): the manager's or the user's way to register one.
             ["pr", var id, var url, "--deploy"] => AskedPullRequests.In(url) is [var link]

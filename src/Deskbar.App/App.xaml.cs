@@ -2380,6 +2380,8 @@ public partial class App : Application
             openTaskInNewWorkspace: task => tasksBoard?.OpenInNewWorkspace(task.Id) ?? Result.Failure(RemoteControl.TaskWindowUnavailable),
             // `task new-from <url>` (the "Start a Deskbar task" button, App.TaskIssues.cs): started in the background.
             openThreadTask: OpenThreadTask,
+            // The button atop a pull request newly put on a task (App.TaskIssues.cs, PullRequestButtons).
+            pullRequestRecorded: PullRequestRecorded,
             // `goal ...` and `task goal`, the planner's pipe twins (RemoteControl.Goals.cs).
             goals: goals,
             // `voice-microphone` (Deskbar task 7387962b): the microphones Windows has, listed when the command arrives.
@@ -2891,6 +2893,9 @@ public partial class App : Application
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)));
         // The "Start a Deskbar task" button's task maker (App.TaskIssues.cs, control command `task new-from`).
         StartTaskFromThread(manager, tasks!);
+        // The button atop a recorded pull request's description (App.TaskIssues.cs, PullRequestButtons).
+        StartPullRequestButtons(
+            new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)));
 
         commentWaker = new CommentWaker(tasks!, () => manager.State.ClaudeTasksInEffect, claudeSessions.Live, claudeSessions.Resumable, claudeSessions.EndedOnApiError, commentInbox,
             claudeSessions.ResumeWith, claudeSessions.StopForResume, ClickTrace.On ? ClickTrace.Write : null,
@@ -4307,6 +4312,7 @@ public partial class App : Application
             issueWatchPoll?.Dispose();
             claudeInbox?.Dispose();
             taskIssueWriter?.Dispose();
+        pullRequestButtons?.Dispose();
             worktreeCleanup?.Dispose();
             claudeSessions?.Dispose();
             // The tasks panel, before WPF's Shutdown closes its window (which follows this event when nothing cancels
@@ -4873,6 +4879,7 @@ public partial class App : Application
         issueWatchPoll?.Dispose();
         claudeInbox?.Dispose();
         taskIssueWriter?.Dispose();
+        pullRequestButtons?.Dispose();
         claudeSessions?.Dispose();
         monitor?.Dispose();
         hotkeys?.Dispose(); // unregisters RegisterHotKey chords before the process exits

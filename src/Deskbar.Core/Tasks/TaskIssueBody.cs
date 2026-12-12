@@ -9,9 +9,11 @@ namespace Deskbar.Core.Tasks;
 /// <summary>
 /// What the body renderer needs besides the task: the GitHub login written as the owner, the code repository when the
 /// issue lives in a companion repository (null otherwise), and a lookup from a task to its own Briefing issue, so a
-/// related task or a subtask is a link when it has one.
+/// related task or a subtask is a link when it has one. <c>Self</c> is the issue this body is written to, when it is
+/// known: the body then opens with the "Start a Deskbar task" button for that very thread (spec, "The button"). A
+/// brand-new issue has no address yet, so its first body has none and the writer's follow-up edit carries the button.
 /// </summary>
-public sealed record BodyContext(string Login, Maybe<string> CodeRepo, Func<Guid, Maybe<IssueLink>> BriefingOf);
+public sealed record BodyContext(string Login, Maybe<string> CodeRepo, Func<Guid, Maybe<IssueLink>> BriefingOf, Maybe<IssueLink> Self = default);
 
 /// <summary>An issue as the writer's look for an earlier one reads it (TaskIssueBody.ParseFound): where, its title and body, and whether closed.</summary>
 public sealed record FoundIssue(IssueLink Link, string Title, string Body, bool Closed);
@@ -138,15 +140,16 @@ public static class TaskIssueBody
     }
 
     static string Build(TaskItem task, TaskBoard board, BodyContext context, string briefText) =>
-        string.Join("\n\n", new[]
-        {
+        string.Join("\n\n", (string[])
+        [
             KeptBy,
+            .. context.Self.HasValue ? new[] { TaskLink.StartButton(context.Self.Value) } : [],
             TaskLink.Markdown(task.Id),
             "## Brief\n\n" + briefText,
             "## Context and decisions\n\n" + ContextText(task),
             "## State\n\n" + string.Join("\n", StateLines(task, board, context)),
             Hidden(task, context),
-        }) + "\n";
+        ]) + "\n";
 
     static string ContextText(TaskItem task) =>
         task.Brief.TryGetValue(out var brief) && Scrub(brief.Text).Trim().Length > 0

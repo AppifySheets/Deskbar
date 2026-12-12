@@ -192,7 +192,7 @@ public sealed class TaskIssueWriter : IDisposable
     // an earlier create may have opened is to be looked for (a Filed thread in the target, the repository a "creating"
     // mark names), when anywhere.
     sealed record Opening(TaskItem Task, string Repo, RepoKind Kind, string Target, string Title, string Body, string Hash,
-        Maybe<IssueLink> Filed, Maybe<string> Mark);
+        Maybe<IssueLink> Filed, Maybe<string> Mark, Func<IssueLink, string> BodyAt);
 
     void Tick()
     {
@@ -419,7 +419,7 @@ public sealed class TaskIssueWriter : IDisposable
         var title = TaskIssueBody.Title(task);
         var finished = Finished(task);
         if (finished && stored.Finished && title == stored.Title) return Maybe<Kept>.None;
-        var body = TaskIssueBody.Render(task, board, context);
+        var body = TaskIssueBody.Render(task, board, context with { Self = link });
         return new Kept(task, link, stored, title, body, HashOf(title, body), finished);
     }
 
@@ -454,7 +454,8 @@ public sealed class TaskIssueWriter : IDisposable
                 var body = TaskIssueBody.Render(x.Task, board, context(x.Kind == RepoKind.Public ? x.Repo : Maybe<string>.None));
                 var filed = x.Task.Issues.FirstOrDefault(i => i.Side == IssueSide.Filed && RepoKey(i.Link) == x.Target)?.Link;
                 return new Opening(x.Task, x.Repo, x.Kind, x.Target, title, body, HashOf(title, body),
-                    Maybe.From(filed), x.Task.BriefingSync.Bind(s => s.CreatingIn));
+                    Maybe.From(filed), x.Task.BriefingSync.Bind(s => s.CreatingIn),
+                    self => TaskIssueBody.Render(x.Task, board, context(x.Kind == RepoKind.Public ? x.Repo : Maybe<string>.None) with { Self = self }));
             })
             .Where(o => !Failed(o.Task.Id, Key(o.Hash, false)))
             .Select(o => Maybe.From(o))
@@ -545,10 +546,18 @@ public sealed class TaskIssueWriter : IDisposable
 
     // The issue itself. The "creating" mark is stored once the budget lets the write go and before gh is asked (final
     // review F4), so a lost answer is looked for next time instead of opening a second issue.
-    IObservable<Unit> Create(Opening o) =>
-        Write($"the issue of task {o.Task.Id:N} in {o.Target}", () => gh.Create(o.Target, o.Title, o.Body), answer => answer
+    //
+    // THE BUTTON (spec, "The button"): a new issue has no address until it exists, so the body it is created with has no
+    // button. Right after the create, one more edit writes the body with the button, a second budgeted write. Its hash is
+    // the one stored once it lands, so the next pass finds nothing to do. When that edit fails, the stored hash stays the
+    // button-less one and the normal hash-changed edit carries the button after EditGap.
+    IObservable<Unit> Create(Opening o)
+    {
+        IssueLink? opened = null;
+        return Write($"the issue of task {o.Task.Id:N} in {o.Target}", () => gh.Create(o.Target, o.Title, o.Body), answer => answer
             .Tap(link =>
             {
+                opened = link;
                 tasks.AddIssue(o.Task.Id, link, IssueSide.Briefing)
                     .TapError(error => trace?.Invoke($"task issues: could not record {link.Key} as task {o.Task.Id:N}'s issue: {error}"));
                 tasks.BriefingWritten(o.Task.Id, new BriefingSync(o.Hash, o.Title, false, scheduler.Now))
@@ -558,7 +567,20 @@ public sealed class TaskIssueWriter : IDisposable
             })
             .TapError(error => CreateRefused(o, error)),
             before: () => tasks.BriefingWritten(o.Task.Id, BriefingSync.Creating(o.Target, o.Title, scheduler.Now))
-                .TapError(error => trace?.Invoke($"task issues: could not mark task {o.Task.Id:N} as being opened: {error}")));
+                .TapError(error => trace?.Invoke($"task issues: could not mark task {o.Task.Id:N} as being opened: {error}"))
+            )
+            .SelectMany(_ => opened is { } link ? AddButton(o, link) : Observable.Return(Unit.Default));
+    }
+
+    // The edit right after a create that puts the issue's own button atop its body.
+    IObservable<Unit> AddButton(Opening o, IssueLink link)
+    {
+        var body = o.BodyAt(link);
+        var hash = HashOf(o.Title, body);
+        return Write($"the button on {link.Key}", () => Valueless(gh.Edit(link, o.Title, body)), answer => answer
+            .Tap(() => Wrote(o.Task.Id, sync => sync with { Hash = hash, Title = o.Title, At = scheduler.Now }))
+            .TapError(error => trace?.Invoke($"task issues: could not put the button on {link.Key}: {FirstLine(error)}")));
+    }
 
     // A refused create (final review F5): when the error is about the repository itself, the target is marked for the run
     // and the task that found out is told once; no other task tries it, and none is told. Otherwise it is an ordinary
