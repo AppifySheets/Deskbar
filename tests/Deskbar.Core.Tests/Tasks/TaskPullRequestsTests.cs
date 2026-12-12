@@ -234,10 +234,11 @@ public sealed class TaskPullRequestsTests : IDisposable
     // --- the hook's JSON ------------------------------------------------------------------------------
 
     // The shape measured on 2026-11-25 (Claude Code 2.1.332): tool_input.command and tool_response.stdout.
-    static string PostToolUse(string session, string command, string stdout) =>
+    static string PostToolUse(string session, string command, string stdout, string? toolUseId = null) =>
         System.Text.Json.JsonSerializer.Serialize(new
         {
             session_id = session,
+            tool_use_id = toolUseId,
             cwd = @"C:\repos\TaskSpaces",
             hook_event_name = "PostToolUse",
             tool_name = "Bash",
@@ -307,6 +308,28 @@ public sealed class TaskPullRequestsTests : IDisposable
         var context = output.GetProperty("additionalContext").GetString()!;
         Assert.Contains("Deskbar now watches Deskbar #523", context);
         Assert.Contains("Do not start a watch loop or Monitor of your own", context);
+    }
+
+    // Deskbar-reports #62: a command with a heredoc or a $VARIABLE makes Claude Code run every one of Deskbar's PostToolUse
+    // entries for the one call, all with the same tool_use_id. Only the first is answered; its copies say nothing, so the
+    // session reads "Deskbar now watches" once, not six times. Another call (a new tool_use_id) is answered again.
+    [Fact]
+    public void Copies_of_one_tool_calls_hook_are_answered_once()
+    {
+        var manager = Started();
+        Ran(manager, "task", "new", "Tasks search", "--session", "s1", "--from", @"C:\repos\TaskSpaces");
+        var control = new RemoteControl(manager, tasks: tasks, pullRequestRecorded: (link, _) => recorded.Add(link.Key));
+        ControlReply Hook(string id) =>
+            control.Execute(["claude-hook", "--entry", "claude-vscode", "--attended", "1", "--from", @"C:\repos\TaskSpaces", "--json",
+                PostToolUse("s1", "gh pr create --fill --body-file \"$CLAUDE_JOB_DIR/tmp/pr.md\"", Url523 + "\n", id)]);
+
+        var first = Hook("toolu_1");
+        var copies = Enumerable.Range(0, 5).Select(_ => Hook("toolu_1")).ToArray();
+
+        Assert.Contains("Deskbar now watches Deskbar #523", first.Output);
+        Assert.All(copies, copy => Assert.Equal((ControlReply.Ok, ""), (copy.ExitCode, copy.Output)));
+        Assert.Equal([Pr(523)], tasks.Board.Tasks.Single().PullRequests);
+        Assert.Contains("Deskbar now watches Deskbar #523", Hook("toolu_2").Output);
     }
 
     // A pull request opened after the task was marked done goes on it all the same, but the watch leaves a Done task

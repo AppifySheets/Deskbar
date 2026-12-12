@@ -82,6 +82,23 @@ public sealed record ClaudeHookEvent(string Event, string SessionId, string Fold
     public bool BackgroundAgent { get; init; }
 
     /// <summary>
+    /// A Stop hook's session_crons prompts (Deskbar-reports #39, #44, #45): the prompt each of the session's scheduled
+    /// wake-ups (CronCreate, ScheduleWakeup, /loop) submits when it fires. Claude Code's hooks reference documents each
+    /// entry's "prompt" as "Prompt submitted when the cron fires, capped at 1000 characters with the same `… [+N chars]`
+    /// marker". The prompt hook itself carries nothing that tells a scheduled prompt from a typed one, so Deskbar learns
+    /// them here, at the turn's end, and ScheduledPrompts recognises one when it arrives. Empty when there are none, the
+    /// field is missing, or an entry has no string prompt.
+    /// </summary>
+    public IReadOnlyList<string> ScheduledPrompts { get; init; } = [];
+
+    /// <summary>
+    /// A PreToolUse or PostToolUse hook's tool_use_id: the one tool call the hook is about, or none. Several of Deskbar's
+    /// PostToolUse entries can answer one call (Deskbar-reports #62, RemoteControl.ToolRanOnce), and this is what tells
+    /// they are the same call.
+    /// </summary>
+    public Maybe<string> ToolUseId { get; init; }
+
+    /// <summary>
     /// A PostToolUse hook's tool_input.command: the shell command the session ran (Bash or PowerShell), or none. Read so
     /// Deskbar can tell a `gh pr create` (task e7aa49b1, TaskPullRequests.Created).
     /// </summary>
@@ -208,6 +225,14 @@ public sealed record ClaudeHookEvent(string Event, string SessionId, string Fold
                 Background = OwnJob(job, session.Value),
                 StopHookActive = root.TryGetProperty("stop_hook_active", out var active) && active.ValueKind == JsonValueKind.True,
                 BackgroundWork = NonEmptyArray(root, "background_tasks") || NonEmptyArray(root, "session_crons"),
+                ScheduledPrompts = root.TryGetProperty("session_crons", out var crons) && crons.ValueKind == JsonValueKind.Array
+                    ? [.. crons.EnumerateArray()
+                        .Where(cron => cron.ValueKind == JsonValueKind.Object)
+                        .Select(cron => Text(cron, "prompt"))
+                        .Where(prompt => prompt.HasValue)
+                        .Select(prompt => prompt.Value)]
+                    : [],
+                ToolUseId = Text(root, "tool_use_id"),
                 BackgroundAgent = root.TryGetProperty("background_tasks", out var jobs) && jobs.ValueKind == JsonValueKind.Array
                     && jobs.EnumerateArray().Any(job => job.ValueKind == JsonValueKind.Object
                         && Text(job, "type").Map(type => type.Contains("agent", StringComparison.OrdinalIgnoreCase)).GetValueOrDefault(false)),

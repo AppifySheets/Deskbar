@@ -171,6 +171,23 @@ public class ClaudeHookEventTests
     public void Background_tasks_or_session_crons_mean_background_work(string json) =>
         Assert.True(Parsed(json).BackgroundWork);
 
+    // Deskbar-reports #39: a Stop names the prompt each scheduled wake-up will submit; entries without one are skipped.
+    [Fact]
+    public void Session_crons_prompts_are_read() =>
+        Assert.Equal(["check the build", "watch PR 12"],
+            Parsed("""{"session_id":"s","hook_event_name":"Stop","session_crons":[{"id":"a","prompt":"check the build"},{"id":"b"},{"id":"c","prompt":5},"odd",{"id":"d","prompt":"watch PR 12"}]}""").ScheduledPrompts);
+
+    [Theory]
+    [InlineData("""{"session_id":"s","hook_event_name":"Stop"}""")]
+    [InlineData("""{"session_id":"s","hook_event_name":"Stop","session_crons":{}}""")]
+    public void No_session_crons_means_no_scheduled_prompts(string json) =>
+        Assert.Empty(Parsed(json).ScheduledPrompts);
+
+    // Deskbar-reports #62: the tool call a PostToolUse hook is about.
+    [Fact]
+    public void Tool_use_id_is_read() =>
+        Assert.Equal("toolu_1", Parsed("""{"session_id":"s","hook_event_name":"PostToolUse","tool_use_id":"toolu_1"}""").ToolUseId.Value);
+
     [Theory]
     [InlineData("""{"session_id":"s","hook_event_name":"Stop"}""")]
     [InlineData("""{"session_id":"s","hook_event_name":"Stop","stop_hook_active":false,"background_tasks":[],"session_crons":[]}""")]

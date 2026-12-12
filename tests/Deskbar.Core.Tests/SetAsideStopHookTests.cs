@@ -56,10 +56,12 @@ public class SetAsideStopHookTests
 
     // One hook for session s1, as the script runs it for an attended VS Code session; `extra` is more of the hook's
     // fields, each with its leading comma.
-    string Hooked(WorkspaceManager manager, string hookEvent, string extra = "")
+    // `control` is the pipe's one RemoteControl, for a test whose hooks must share what it remembers between them (the
+    // app keeps one for its whole run); a fresh one per hook otherwise.
+    string Hooked(WorkspaceManager manager, string hookEvent, string extra = "", RemoteControl? control = null)
     {
         var json = $$"""{"session_id":"s1","cwd":"C:\\repos\\TaskSpaces","hook_event_name":"{{hookEvent}}"{{extra}}}""";
-        var reply = new RemoteControl(manager, tasks: tasks, longPath: p => p)
+        var reply = (control ?? new RemoteControl(manager, tasks: tasks, longPath: p => p))
             .Execute(["claude-hook", "--entry", "claude-vscode", "--attended", "1", "--from", Repo, "--json", json]);
         Assert.Equal(ControlReply.Ok, reply.ExitCode);
         return reply.Output;
@@ -258,6 +260,45 @@ public class SetAsideStopHookTests
         Assert.Equal(TaskStatus.WaitingOnYou, tasks.Board.Tasks.Single().Status);
 
         Hooked(manager, "UserPromptSubmit", ",\"prompt\":\"remove the footnote\"");
+        clock = clock.AddMinutes(1);
+        tasks.Stalled(S1Works, S1Works);
+        Assert.Equal(Question, tasks.Board.Tasks.Single().QuestionSetAside.Value);
+    }
+
+    // Deskbar-reports #39, #44, #45: the session's own cron fires its prompt as a UserPromptSubmit while its question waits.
+    // The Stop before it named that prompt in session_crons, so it is no reply of the user's and the question stays put;
+    // the user's own words after it still are.
+    [Fact]
+    public void A_prompt_the_sessions_cron_fired_does_not_set_the_question_aside()
+    {
+        var manager = Asked();
+        var control = new RemoteControl(manager, tasks: tasks, longPath: p => p);
+        const string Check = "Check the running version and report it";
+        Hooked(manager, "Stop", $$""","session_crons":[{"id":"c1","schedule":"*/10 * * * *","recurring":true,"prompt":"{{Check}}"}]""", control);
+        clock = clock.AddMinutes(10);
+        Hooked(manager, "UserPromptSubmit", $$""","prompt":"{{Check}}" """, control);
+        clock = clock.AddMinutes(1);
+        tasks.Stalled(S1Works, S1Works);
+        Assert.Equal(TaskStatus.WaitingOnYou, tasks.Board.Tasks.Single().Status);
+        Assert.Equal(Question, tasks.Board.Tasks.Single().Question.Value);
+
+        Hooked(manager, "Stop", $$""","session_crons":[{"id":"c1","schedule":"*/10 * * * *","recurring":true,"prompt":"{{Check}}"}]""", control);
+        Hooked(manager, "UserPromptSubmit", ",\"prompt\":\"remove the footnote\"", control);
+        clock = clock.AddMinutes(1);
+        tasks.Stalled(S1Works, S1Works);
+        Assert.Equal(Question, tasks.Board.Tasks.Single().QuestionSetAside.Value);
+    }
+
+    // A cron the session deleted is gone from the next Stop's session_crons, and its words typed after that are the user's.
+    [Fact]
+    public void A_deleted_crons_words_count_as_the_user_again()
+    {
+        var manager = Asked();
+        var control = new RemoteControl(manager, tasks: tasks, longPath: p => p);
+        Hooked(manager, "Stop", ""","session_crons":[{"id":"c1","prompt":"remove the footnote"}]""", control);
+        Hooked(manager, "Stop", ""","session_crons":[]""", control);
+        clock = clock.AddMinutes(1);
+        Hooked(manager, "UserPromptSubmit", ",\"prompt\":\"remove the footnote\"", control);
         clock = clock.AddMinutes(1);
         tasks.Stalled(S1Works, S1Works);
         Assert.Equal(Question, tasks.Board.Tasks.Single().QuestionSetAside.Value);
