@@ -1525,6 +1525,12 @@ public sealed partial class TasksBoard : IDisposable
         Refresh();
     }
 
+    /// <summary>
+    /// The server the panel lists only the tasks of, while it is open; none otherwise. The bar's server load button draws a
+    /// blue rim on that server (server-first placement PR 2, FloatingBar.ServerLoad.cs).
+    /// </summary>
+    public Maybe<Guid> ServerFilter => IsOpen ? hostFilter : Maybe<Guid>.None;
+
     /// <summary>The server filter's chip × (InboxFilter.Host): every task again.</summary>
     public void ClearServerFilter()
     {

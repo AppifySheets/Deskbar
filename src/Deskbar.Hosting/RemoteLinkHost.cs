@@ -60,17 +60,42 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
     // client's own Status stream writes it from a pool thread and Servers reads it from anywhere, so it is volatile and
     // belongs to this object alone. A client replaced or unpaired may still publish once while it winds down; that lands
     // in its own Dialer, which nothing lists any more, never in its successor's.
+    //
+    // What it remembers across a dropped link (server-first placement PR 2, ServerLink's init properties): the server's last
+    // HostInfo and the last moment it was heard, both taken from a Connected status as it passes (a redial's Connecting
+    // status carries neither), and its last HostLoad, from the messages. One immutable record swapped whole, so a reader
+    // on another thread never sees half of an update; the status thread and the receive loop both write it, and
+    // Interlocked keeps the one from losing the other's field.
     sealed class Dialer(Pairing pairing, LinkClient client)
     {
-        volatile LinkStatus status = new(LinkState.Connecting, pairing.Endpoint);
+        sealed record Memory(LinkStatus Status, HostInfo? Host, HostLoad? Load, DateTimeOffset? LastSeen);
+
+        Memory memory = new(new LinkStatus(LinkState.Connecting, pairing.Endpoint), null, null, null);
 
         public Pairing Pairing { get; } = pairing;
         public LinkClient Client { get; } = client;
         public SerialDisposable Watch { get; } = new();
         public Guid Id => Pairing.ServerId;
-        public LinkStatus Status => status;
-        public void Saw(LinkStatus now) => status = now;
-        public ServerLink Link => new(Id, Pairing.ServerMachine, status);
+        public LinkStatus Status => Volatile.Read(ref memory).Status;
+
+        public void Saw(LinkStatus now) =>
+            Update(m => m with { Status = now, Host = now.PeerHost ?? m.Host, LastSeen = now.LastSeen ?? m.LastSeen });
+
+        public void Loaded(HostLoad load) => Update(m => m with { Load = load });
+
+        void Update(Func<Memory, Memory> change)
+        {
+            while (true)
+            {
+                var was = Volatile.Read(ref memory);
+                if (Interlocked.CompareExchange(ref memory, change(was), was) == was) return;
+            }
+        }
+
+        public ServerLink Link => LinkOf(Volatile.Read(ref memory));
+
+        ServerLink LinkOf(Memory m) =>
+            new(Id, Pairing.ServerMachine, m.Status) { Host = m.Host.AsMaybe(), Load = m.Load.AsMaybe(), LastSeen = m.LastSeen };
     }
 
     readonly IHostSettings settings;
@@ -140,8 +165,18 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
         // it carries a hosted session's permission questions both ways (HostedQuestionRelay on the server, HostedQuestionMirror
         // on the client; plan docs/superpowers/plans/2026-12-11-hosted-permission-cards.md). And the client's comments, stops
         // and ends reach a hosted session (step 5, part A: HostedActs on the client, RemoteHosting.Act on the server).
+        // And, from server-first placement PR 2, its Welcome says what machine it is (HostInfo, host-info) and it reports its
+        // load (HostLoad, host-load): the server sends the report only to a client that listed host-load, and the client
+        // lists it because it keeps the reports (ServerLink.Load). Labels stay empty until PR 3's setting.
         identity = new LinkIdentity(settings.MachineId(), Environment.MachineName, appVersion)
-            { Features = [LinkFeatures.HostedStart, LinkFeatures.HostedProxy, LinkFeatures.HostedOutbox, LinkFeatures.HostedPermission, LinkFeatures.HostedActs] };
+        {
+            Features =
+            [
+                LinkFeatures.HostedStart, LinkFeatures.HostedProxy, LinkFeatures.HostedOutbox, LinkFeatures.HostedPermission, LinkFeatures.HostedActs,
+                LinkFeatures.HostInfo, LinkFeatures.HostLoad,
+            ],
+            Host = new HostInfo(HostOs.Current, Environment.MachineName, appVersion, []),
+        };
 
         StartClients();
 
@@ -239,7 +274,14 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
                 d.Saw(s);
                 Publish();
             }),
-            d.Client.Received.Subscribe(m => Forward(fromServer, new ServerMessage(d.Id, m))));
+            d.Client.Received.Subscribe(m => Forward(fromServer, new ServerMessage(d.Id, m))),
+            // The server's load report is kept on its Dialer (ServerLink.Load) and announced on Changed, so the bar and
+            // `remote status` read the last one without a subscriber of their own; it still goes to FromServer above.
+            d.Client.Received.OfType<HostLoad>().Subscribe(load =>
+            {
+                d.Loaded(load);
+                Publish();
+            }));
         return d;
     }
 

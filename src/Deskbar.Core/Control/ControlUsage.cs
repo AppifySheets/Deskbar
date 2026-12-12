@@ -619,7 +619,9 @@ public static class ControlUsage
             new("remote", "[status]",
                 "the link to another PC (docs/superpowers/specs/2026-12-07-remote-sessions-design.md): both sides' state, the\n"
                 + "      endpoint, the peer and its Deskbar version, when it was last seen, and the line Manage shows, as JSON.\n"
-                + "      The client side is servers, one entry per paired server with its id and machine name"),
+                + "      The client side is servers, one entry per paired server with its id and machine name, its host (os,\n"
+                + "      machine, Deskbar version, labels) and its last load report: cpu, memoryUsed and memoryTotal in bytes,\n"
+                + "      disk, claudeSessions, claudeMemory, cap, busy (the server's own verdict, null when not busy) and at"),
             new("remote", "server on|off",
                 "Manage's \"Run Claude sessions for another PC\": this PC listens, on the private address and port set in\n"
                 + "      Manage, for the other one to dial in. A setting; works without the link running"),

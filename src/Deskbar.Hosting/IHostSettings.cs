@@ -36,4 +36,10 @@ public interface IHostSettings
 
     /// <summary>Whether Claude tasks are on and able to run on this machine.</summary>
     bool ClaudeTasksInEffect { get; }
+
+    /// <summary>
+    /// The most Claude sessions this machine runs at once (ClaudeMaxSessions in effect). A hosted start is refused once the
+    /// machine runs that many, and the load report carries it (HostLoad.Cap), server-first placement PR 2.
+    /// </summary>
+    int ClaudeMaxSessions { get; }
 }

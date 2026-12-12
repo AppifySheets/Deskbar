@@ -494,7 +494,7 @@ public sealed class LinkServer : IAsyncDisposable
             // Welcome first, through the channel, and only then does the peer get its channel (see
             // Peer.Channel): nothing may reach the client before its Welcome. Connected is published
             // after that, so whoever reacts to Connected by sending finds the channel.
-            var welcome = new Welcome(me.MachineId, me.Machine, me.AppVersion) { Features = me.Features };
+            var welcome = new Welcome(me.MachineId, me.Machine, me.AppVersion) { Features = me.Features, Host = me.Host };
             if ((await channel.Send(welcome, stopping.Token).ConfigureAwait(false)).IsSuccess)
             {
                 lock (gate)

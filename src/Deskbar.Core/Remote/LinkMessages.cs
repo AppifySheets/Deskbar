@@ -38,6 +38,7 @@ public static class LinkProtocol
 [JsonDerivedType(typeof(HostedAnswered), "hosted-answered")]
 [JsonDerivedType(typeof(HostedAct), "hosted-act")]
 [JsonDerivedType(typeof(HostedActDone), "hosted-act-done")]
+[JsonDerivedType(typeof(HostLoad), "host-load")]
 public abstract record LinkMessage;
 
 // Client to server, first contact: proves the pairing code without sending it.
@@ -61,9 +62,28 @@ public sealed record Hello(int Protocol, string ClientKey, string Machine, strin
 }
 
 // Server to client, Hello accepted. Features as in Hello, for the server.
+// Host: what kind of machine the server is (LinkFeatures.HostInfo, server-first placement PR 2). An init property and
+// nullable, so a Welcome from a server that predates it still reads (as null), and the client takes such a server for
+// Windows, the only kind of server that existed before it.
 public sealed record Welcome(Guid ServerId, string Machine, string AppVersion) : LinkMessage
 {
     public ValueList<string> Features { get; init; } = [];
+    public HostInfo? Host { get; init; }
+}
+
+// What a server says about itself in its Welcome (docs/superpowers/specs/2026-12-12-server-first-placement-design.md, "Host
+// info and the load report (PR 2)", and the Linux host design's "The protocol: HostInfo and the load report"). Os is one of
+// HostOs. Machine and AppVersion repeat Welcome's own fields so the record can be kept on its own once the link is down.
+// Labels are words the person gives a server to steer placement (PR 3 adds the setting); empty until then.
+public sealed record HostInfo(string Os, string Machine, string AppVersion, ValueList<string> Labels);
+
+public static class HostOs
+{
+    public const string Windows = "windows";
+    public const string Linux = "linux";
+
+    // This process's OS as HostInfo names it. The link's code runs on the two only.
+    public static string Current => OperatingSystem.IsWindows() ? Windows : Linux;
 }
 
 // Either direction, the link is turned down. Reason is one of:
@@ -231,6 +251,28 @@ public static class HostedActRoad
     public const string None = "none";
 }
 
+// ---- the server's load (server-first placement PR 2) ----
+
+// Server to client, every 15 s while connected and at once when its busy verdict changes (HostLoadReporter), sent only to a
+// client that listed LinkFeatures.HostLoad. Cpu and Disk are percents (0..100) averaged over the readings since the last
+// report; MemoryUsed and MemoryTotal are bytes. Steal is the CPU steal percent where the OS reports one (a Linux VPS), else
+// null. ClaudeSessions counts the running `claude` sessions on the server, its own and hosted ones, and ClaudeMemory sums
+// the private memory of every `claude` process there (ClaudeProcesses). Cap is the server's session cap
+// (ClaudeMaxSessions). Busy is the server's own machine-busy verdict, its reason in words, or null when not busy: the
+// client never recomputes it, because the server samples every second and a 15 s report would give a coarser and later
+// verdict on the same thresholds. At is when the server measured it, on the server's clock.
+public sealed record HostLoad(
+    double Cpu,
+    long MemoryUsed,
+    long MemoryTotal,
+    double Disk,
+    double? Steal,
+    int ClaudeSessions,
+    long ClaudeMemory,
+    int Cap,
+    string? Busy,
+    DateTimeOffset At) : LinkMessage;
+
 public static class HostedState
 {
     public const string Starting = "starting";
@@ -262,6 +304,13 @@ public static class LinkFeatures
     // The server carries out HostedAct (comments, stop and end for a hosted session) and answers HostedActDone (step 5,
     // part A). The client sends an act only to a server that listed it; to an older server it says so on the task.
     public const string HostedActs = "hosted-acts";
+
+    // The server's Welcome carries HostInfo. Listed by the server; a server without it reads as Windows.
+    public const string HostInfo = "host-info";
+
+    // The client takes HostLoad. Listed by both (both ends run the same build), read by the server: it sends the load
+    // report only to a client that listed it, so an older client never has to skip it.
+    public const string HostLoad = "host-load";
 }
 
 // JSON in and out. Read never throws: a bad frame from the other PC is an expected situation.

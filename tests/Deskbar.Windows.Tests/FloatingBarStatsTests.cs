@@ -56,7 +56,9 @@ public class FloatingBarStatsTests(ITestOutputHelper output)
     }
 
     static Border Line(FloatingBar bar) => (Border)bar.FindName("StatsLine")!;
-    static Button Button(FloatingBar bar) => (Button)Line(bar).Child;
+    // The line is a DockPanel since server-first placement PR 2: the paired servers' buttons dock at its right, this PC's
+    // one big button fills the rest (its last child).
+    static Button Button(FloatingBar bar) => (Button)((DockPanel)Line(bar).Child).Children[^1];
     static UniformGrid Grid(FloatingBar bar) => (UniformGrid)Button(bar).Content;
 
     // The samples arrive through the dispatcher, as the real ones do from their pool thread.

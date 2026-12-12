@@ -94,6 +94,42 @@ public sealed class RemoteControlRemoteTests
         Assert.Equal("Connecting to 100.64.0.2:47821…", servers[1].GetProperty("text").GetString());
     }
 
+    // Server-first placement PR 2: each server's host info and last load report, null before either came.
+    [Fact]
+    public void Remote_status_carries_each_servers_host_and_last_load()
+    {
+        var at = new DateTimeOffset(2026, 12, 13, 10, 0, 0, TimeSpan.Zero);
+        var load = new HostLoad(37.5, 8L << 30, 32L << 30, 12, null, 3, 2L << 30, 8, "the machine is busy: CPU 96%", at);
+        var link = new FakeLink
+        {
+            Servers =
+            [
+                new(Guid.NewGuid(), "IT-PC094", new LinkStatus(LinkState.Connected, "100.64.0.1:47821", "IT-PC094", "2.6.300", at))
+                {
+                    Host = new HostInfo(HostOs.Windows, "IT-PC094", "2.6.300", []),
+                    Load = load,
+                },
+                new(Guid.NewGuid(), "VPS-1", new LinkStatus(LinkState.Connecting, "100.64.0.2:47821")),
+            ],
+        };
+
+        var servers = Json(new RemoteControl(Manager(), remote: link).Execute(["remote", "status"])).GetProperty("servers");
+
+        var first = servers[0].GetProperty("load");
+        Assert.Equal(37.5, first.GetProperty("cpu").GetDouble());
+        Assert.Equal(8L << 30, first.GetProperty("memoryUsed").GetInt64());
+        Assert.Equal(32L << 30, first.GetProperty("memoryTotal").GetInt64());
+        Assert.Equal(12, first.GetProperty("disk").GetDouble());
+        Assert.Equal(3, first.GetProperty("claudeSessions").GetInt32());
+        Assert.Equal(2L << 30, first.GetProperty("claudeMemory").GetInt64());
+        Assert.Equal(8, first.GetProperty("cap").GetInt32());
+        Assert.Equal("the machine is busy: CPU 96%", first.GetProperty("busy").GetString());
+        Assert.Equal(at, first.GetProperty("at").GetDateTimeOffset());
+        Assert.Equal("windows", servers[0].GetProperty("host").GetProperty("os").GetString());
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, servers[1].GetProperty("load").ValueKind);
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, servers[1].GetProperty("host").ValueKind);
+    }
+
     [Fact]
     public void Remote_status_reports_how_the_last_pairing_ended()
     {

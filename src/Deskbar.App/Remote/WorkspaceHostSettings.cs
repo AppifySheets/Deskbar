@@ -16,4 +16,5 @@ public sealed class WorkspaceHostSettings(WorkspaceManager manager) : IHostSetti
     public bool RemoteServer => manager.State.RemoteServer;
     public string? RemoteWorkRoot => manager.State.RemoteWorkRoot;
     public bool ClaudeTasksInEffect => manager.State.ClaudeTasksInEffect;
+    public int ClaudeMaxSessions => manager.State.ClaudeMaxSessionsInEffect;
 }

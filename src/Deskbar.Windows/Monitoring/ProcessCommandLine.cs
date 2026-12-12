@@ -35,7 +35,10 @@ namespace Deskbar.Windows.Monitoring;
 // internal. These offsets have been stable across every 64-bit Windows since Vista, and the code
 // treats every step as failable -- a layout change surfaces as null, which means "fall back to
 // WMI", not as a crash. That is the same posture the rest of this codebase takes towards the OS.
-static class ProcessCommandLine
+//
+// Public since server-first placement PR 2: the app hands TryRead to ClaudeProcessList (Deskbar.Hosting), which tells a
+// Claude session from Claude's helper processes by the command line.
+public static class ProcessCommandLine
 {
     const int ProcessBasicInformation = 0;
     const uint PROCESS_QUERY_INFORMATION = 0x0400, PROCESS_VM_READ = 0x0010;

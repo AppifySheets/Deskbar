@@ -360,6 +360,8 @@ public sealed class LinkClient : IAsyncDisposable
                         // A JSON null inside the list would read as a null element; none reach the app.
                         PeerFeatures = w.Features.OfType<string>().ToValueList(),
                         PeerId = w.ServerId,
+                        // What the server said about its machine (server-first placement PR 2); null from an older server.
+                        PeerHost = w.Host,
                     });
                     await LinkWire.Converse(channel, timings,
                         () => Set(gen, s => s.State == LinkState.Connected ? s with { LastSeen = DateTimeOffset.UtcNow } : s),
