@@ -174,7 +174,8 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
         // keeps the outbox (part B): the server queues for it while it is away, and both sides read it from the other. And
         // it carries a hosted session's permission questions both ways (HostedQuestionRelay on the server, HostedQuestionMirror
         // on the client; plan docs/superpowers/plans/2026-12-11-hosted-permission-cards.md). And the client's comments, stops
-        // and ends reach a hosted session (step 5, part A: HostedActs on the client, RemoteHosting.Act on the server).
+        // and ends reach a hosted session (step 5, part A: HostedActs on the client, RemoteHosting.Act on the server). And a
+        // hosted session's transcript is mirrored on the client (step 6: HostedTranscripts asks, RemoteHosting.Share answers).
         // And, from server-first placement PR 2, its Welcome says what machine it is (HostInfo, host-info) and it reports its
         // load (HostLoad, host-load): the server sends the report only to a client that listed host-load, and the client
         // lists it because it keeps the reports (ServerLink.Load). Labels stay empty until PR 3's setting.
@@ -183,7 +184,7 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
             Features =
             [
                 LinkFeatures.HostedStart, LinkFeatures.HostedProxy, LinkFeatures.HostedOutbox, LinkFeatures.HostedPermission, LinkFeatures.HostedActs,
-                LinkFeatures.HostInfo, LinkFeatures.HostLoad,
+                LinkFeatures.HostInfo, LinkFeatures.HostLoad, LinkFeatures.TranscriptMirror,
             ],
             Host = new HostInfo(HostOs.Current, Environment.MachineName, appVersion, []),
         };

@@ -98,7 +98,9 @@ public sealed class RemoteHosting : IDisposable
         Func<HostedActRequest, Task<Result<HostedActOutcome>>>? act = null,
         Func<IReadOnlyDictionary<string, long>>? sessionMemory = null,
         Func<int>? sessionsInTurn = null, Func<string, string, Maybe<HostedWarmth>>? warmth = null,
-        Func<HostedLoad>? load = null)
+        Func<HostedLoad>? load = null,
+        
+Func<string, string, Maybe<string>>? transcriptOf = null)
     {
         this.sessionsInTurn = sessionsInTurn ?? (() => 0);
         // Part B: this PC's machine-busy state, sent on every set of rows so the client pauses hosted sessions while this PC
@@ -107,6 +109,9 @@ public sealed class RemoteHosting : IDisposable
         // Step 5, part B: what keep-warm on the client judges a hosted session by, read from its transcript here (by its
         // session id and this PC's folder). None by default: the rows carry no facts, and the client keeps it no warmer.
         this.warmth = warmth ?? ((_, _) => Maybe<HostedWarmth>.None);
+        // Step 6: where a hosted session's transcript is on this PC, by its session id and the folder it was started in.
+        // Without one (a rig, a host that has none yet) every ask is answered with the reason, and the client stops asking.
+        this.transcriptOf = transcriptOf;
         this.relaysCards = relaysCards ?? (() => false);
         // Step 5, part A: without a way to carry an act out (a rig, a host that has none yet), every act is refused with
         // the reason, so the client says it on the task instead of waiting.
@@ -135,6 +140,10 @@ public sealed class RemoteHosting : IDisposable
         // own work (a resume, a stop) takes seconds and must not hold the link's receive loop.
         subscriptions.Add(link.FromClient.OfType<HostedAct>()
             .Subscribe(request => _ = Task.Run(() => Act(request))));
+        // The client's asks for a hosted session's transcript (step 6, TranscriptMirror): read and answered on the pool, since
+        // a catching-up answer reads up to TranscriptMirror.Budget from disk.
+        subscriptions.Add(link.FromClient.OfType<TranscriptWant>()
+            .Subscribe(want => _ = Task.Run(() => Share(want))));
 
         // Part B: the outbox and the mirror, kept beside hosted.json.
         outbox = new HostedOutbox(stateFolder, () => DateTimeOffset.Now, trace);
@@ -502,6 +511,39 @@ public sealed class RemoteHosting : IDisposable
         var sent = await link.ToClient(answer).ConfigureAwait(false);
         // Not sent (the link dropped): the client sends the act again, and the ledger answers it then.
         if (sent.IsFailure) trace($"remote hosting: answer to act {answer.Id:N} not sent: {sent.Error}");
+    }
+
+    // ---- a hosted session's transcript (remote sessions step 6, TranscriptMirror) ----
+
+    readonly Func<string, string, Maybe<string>>? transcriptOf;
+
+    // Answers one TranscriptWant: the bytes the client does not have yet, of a session this PC runs for that task. Only a
+    // session on the book, by its FULL id (the file names carry it, and a short id is a prefix that could match another
+    // session's file): the client is trusted with its own tasks' sessions, not with every transcript on this PC.
+    async Task Share(TranscriptWant want)
+    {
+        TranscriptParts Refused(string why) => new(want.TaskId, want.SessionId, [], false, why);
+        TranscriptParts answer;
+        try
+        {
+            var known = Known(want.TaskId, want.SessionId).Where(s => s.SessionId == want.SessionId);
+            answer = known.HasNoValue
+                ? Refused("the server has no record of this session")
+                : transcriptOf is not { } find
+                    ? Refused("this server's Deskbar cannot share transcripts")
+                    // No file yet (a session that has just started writes its first line with its first turn): nothing to
+                    // send, and no error, so the client asks again on its next round.
+                    : find(want.SessionId, known.Value.Folder).Match(
+                        main => TranscriptMirror.Read(want, main),
+                        () => new TranscriptParts(want.TaskId, want.SessionId, [], false, null));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            answer = Refused($"the transcript could not be read: {e.Message}");
+        }
+        var sent = await link.ToClient(answer).ConfigureAwait(false);
+        // Not sent (the link dropped): the client asks again once it is back.
+        if (sent.IsFailure) trace($"remote hosting: transcript of {want.SessionId} not sent: {sent.Error}");
     }
 
     // The record of the task's session with this id (or whose short id it starts with), in any state but refused: an
