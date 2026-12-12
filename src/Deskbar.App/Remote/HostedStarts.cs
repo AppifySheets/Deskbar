@@ -95,8 +95,22 @@ public sealed class HostedStarts : IDisposable
     /// </summary>
     public Maybe<Task<Result<string>>> Take(TaskItem task, string folder, Maybe<string> model, Func<Task<Result<string>>> here)
     {
-        if (!SessionHosting.ToServer(SessionHosting.Of(manager.State.SessionHosts, folder), busyHold().HasValue))
+        // A start already SENT is coming, whatever the setting says now: the server got it and starts it (its start is
+        // idempotent, nothing takes it back), so a start here would be the task's second session (report
+        // Deskbar-reports#78, fault 1).
+        if (InFlight(task.Id))
         {
+            trace($"hosted starts: {task.Id} was sent to the server already; no second start here");
+            return Task.FromResult(Result.Success(Sent));
+        }
+        var busy = busyHold().HasValue;
+        if (!SessionHosting.ToServer(SessionHosting.Of(manager.State.SessionHosts, folder), busy))
+        {
+            // Said in the trace whenever any repo is set to run elsewhere (report Deskbar-reports#78, fault 3): a start that
+            // was meant for the server and stays here would otherwise leave no sign at all. Quiet with no setting at all,
+            // which is every start on a PC that never paired.
+            if (manager.State.SessionHosts is { Count: > 0 } hosts)
+                trace($"hosted starts: {task.Id} starts here, {SessionHosting.WhyHere(hosts, folder, busy)}");
             // Starting here now: a start still waiting for the server would otherwise put a second session on the task
             // once the link came up (review finding 3).
             Drop(task.Id, "the setting now starts it on this PC");
@@ -133,6 +147,9 @@ public sealed class HostedStarts : IDisposable
             // The briefing and the task record are carried from step 4, which gives the session its task on the server.
             "", "");
         entries = entries.SetItem(task.Id, new Entry(start, folder, ui.Now, Phase.Waiting, null, ""));
+        // A new start: an older send's note (lapsed, or Take would have answered Sent) goes, so this start's first send is
+        // stamped afresh (see `sent`).
+        sent = sent.Remove(task.Id);
         trace($"hosted starts: {task.Id} waits for the server ({hosted.Value.Origin}, {hosted.Value.Relative ?? "outside the repos folder"}, {hosted.Value.Branch})");
         SendDue();
         return Result.Success(Sent);
@@ -188,6 +205,10 @@ public sealed class HostedStarts : IDisposable
                     : $"Waits for {status.PeerMachine ?? "the other PC"} to start it.");
             if (!up || entry.NextSend > ui.Now) continue;
             entries = entries.SetItem(entry.Start.TaskId, Current(entry.Start.TaskId) with { NextSend = ui.Now + Resend, Server = server.Id });
+            // Noted before the first send goes, on the UI thread: from here the server may start it at any moment (see
+            // `sent`). The FIRST send only (review of this fix): resends every 30 s, or two minutes after a refusal, would
+            // keep the note fresh for good, and a repo turned back to this PC could then never start here again.
+            if (!sent.ContainsKey(entry.Start.TaskId)) sent = sent.SetItem(entry.Start.TaskId, (server.Id, ui.Now));
             _ = Send(server.Id, entry.Start);
         }
     }
@@ -219,10 +240,34 @@ public sealed class HostedStarts : IDisposable
 
     /// <summary>
     /// Whether a start of this task is still waiting here (it has an entry) for this server: the one it was sent to, or
-    /// any server while it has not been sent yet.
+    /// any server while it has not been sent yet; or was sent to this server and its session has not joined yet (InFlight,
+    /// report Deskbar-reports#78, fault 4: the session's first calls come before the row that names it).
     /// </summary>
     public bool WaitsFor(Guid taskId, Guid server) =>
-        entries.TryGetValue(taskId, out var entry) && (entry.Server is null || entry.Server == server);
+        (entries.TryGetValue(taskId, out var entry) && (entry.Server is null || entry.Server == server)) || InFlightTo(taskId, server);
+
+    /// <summary>
+    /// Whether a start of this task is on its way to the server: in its git checks, waiting here (an entry), or sent and not
+    /// answered yet even if its entry has gone since (InFlight). Pickup starts no such task here (report
+    /// Deskbar-reports#78, fault 1), and HostedCallRunner takes the first calls of its session (fault 4).
+    /// </summary>
+    public bool Waits(Guid taskId) => entries.ContainsKey(taskId) || checking.ContainsKey(taskId) || InFlight(taskId);
+
+    // SENT AND NOT ANSWERED (report Deskbar-reports#78, faults 1 and 4). The server starts a start it got whatever this PC
+    // does next, and its session's first hook calls can come before the row that names it: on the first real try the calls
+    // came at 21:56:04 and the answer at 21:56:15. The entry alone could not cover that: it goes when the task gets a
+    // session here or the setting turns to this PC, and the calls were then refused as from a session this PC never sent.
+    // So each send is noted here, by task, and the note holds until its session joins (Join) or SentHolds passes, long
+    // enough for a clone and a `claude --bg` on the server. A refused or ended row does not clear it: the rows carry every
+    // record the server keeps, an older run's included (review finding 1), so such a row may not be this send's answer.
+    static readonly TimeSpan SentHolds = TimeSpan.FromMinutes(5);
+    // By task: the server it went to and when it first went.
+    ImmutableDictionary<Guid, (Guid Server, DateTimeOffset At)> sent = ImmutableDictionary<Guid, (Guid Server, DateTimeOffset At)>.Empty;
+
+    bool InFlight(Guid taskId) => sent.TryGetValue(taskId, out var note) && ui.Now - note.At < SentHolds;
+
+    // In flight to this server in particular: only its rows and its session's calls answer it.
+    bool InFlightTo(Guid taskId, Guid server) => InFlight(taskId) && sent[taskId].Server == server;
 
     /// <summary>Whether this server's latest rows say it runs this session for this task.</summary>
     public bool Runs(Guid taskId, string sessionId, Guid server) =>
@@ -263,6 +308,17 @@ public sealed class HostedStarts : IDisposable
         {
             if (!entries.TryGetValue(row.TaskId, out var entry) || entry.Server is { } sentTo && sentTo != server)
             {
+                // A sent start whose entry went before the answer (the task got a session here meanwhile, or the setting
+                // turned to this PC): its session runs on the server all the same, so it joins the task as the server's
+                // rather than running there unseen, every call of it refused (report Deskbar-reports#78, fault 4).
+                // Not onto a closed task (review of this fix): its entry went because it closed, and a closed task holds
+                // no live session.
+                if (row is { State: HostedState.Running, SessionId: { Length: > 0 } running } && InFlightTo(row.TaskId, server)
+                    && tasks.Board.Tasks.Any(t => t.Id == row.TaskId && t.IsOpen))
+                {
+                    JoinEarly(row.TaskId, running, server);
+                    continue;
+                }
                 if (row is { State: HostedState.Ended, SessionId: { Length: > 0 } ended } && LiveHosted(row.TaskId, ended))
                 {
                     trace($"hosted starts: {row.TaskId}'s session {ended} ended on {machine}");
@@ -325,6 +381,7 @@ public sealed class HostedStarts : IDisposable
     void Join(Entry entry, string sessionId, Guid server, string machine, bool running)
     {
         entries = entries.Remove(entry.Start.TaskId);
+        sent = sent.Remove(entry.Start.TaskId);
         var session = tasks.NewSession(sessionId, entry.Folder) with { Host = server };
         tasks.Join(entry.Start.TaskId, session)
             .Tap(() =>

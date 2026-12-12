@@ -173,6 +173,8 @@ public class ClaudeSessionsTests
         public string? WaitingStartsFile { get; init; }
         // Folders that count as a throwaway's (the temp folder, a job's tmp folder; task 98a6378a); no other does.
         public HashSet<string> ThrowawayFolders { get; } = [];
+        // Where a start goes when its repo runs on the paired server (HostedStarts.Take); none by default, every start is here.
+        public Func<TaskItem, string, Maybe<string>, Func<System.Threading.Tasks.Task<Result<string>>>, Maybe<System.Threading.Tasks.Task<Result<string>>>>? ToServer { get; set; }
 
         // When Begin ran: the first read happens then.
         public DateTimeOffset T0 { get; private set; }
@@ -195,6 +197,7 @@ public class ClaudeSessionsTests
             Sessions = new ClaudeSessions(Tasks, Manager, Cli, Clock, WorkspaceOfFolder, Home, background: Scheduler.Immediate, trace: Traces.Add,
                 windowOpen: task => WindowOpen(task), managerFolder: ManagerFolder, folderExists: folder => !GoneFolders.Contains(folder),
                 throwaway: folder => ThrowawayFolders.Contains(folder),
+                toServer: ToServer is null ? null : (task, folder, model, here) => ToServer(task, folder, model, here),
                 windowInFront: task => WindowInFront(task), reopenWindow: (task, agent) => Reopened.Add((task.Id, agent.SessionId, Clock.Now)),
                 waitingStartsFile: WaitingStartsFile,
                 settleAfterStop: () => { Settles.Add(Cli.Calls.Count); return System.Threading.Tasks.Task.CompletedTask; });
@@ -2683,6 +2686,39 @@ public class ClaudeSessionsTests
         Assert.Contains(TaskPickup.PickedUpLine, start.Arguments[^1]);
         Assert.Contains("Filed by a session", start.Arguments[^1]);
         Assert.NotEqual(TaskPickup.PickedUpLine, rig.Task(filed.Id).StatusLine);
+    }
+
+    // Report Deskbar-reports#78, fault 1: a task whose start is on its way to the paired server stays in the backlog until
+    // its session joins, and pickup gave it a second, local session ten seconds later. Pickup now leaves such a task alone,
+    // and a task it does pick goes through the same server check as Start, so a repo set to run on the server goes there.
+    [Fact]
+    public void Pickup_leaves_a_task_waiting_for_the_server_alone_and_sends_its_own_starts_through_the_server_check()
+    {
+        using var rig = new Rig();
+        var workspace = Maybe.From(Guid.NewGuid());
+        var waiting = rig.Tasks.AddNote("Waits for the server", workspace).Value;
+        Assert.True(rig.Tasks.Assign(waiting.Id, Assignee.Claude).IsSuccess);
+        var hostedOne = rig.Tasks.AddNote("Its repo runs on the server", workspace).Value;
+        Assert.True(rig.Tasks.Assign(hostedOne.Id, Assignee.Claude).IsSuccess);
+        var sentToServer = new List<Guid>();
+        rig.ToServer = (task, _, _, _) =>
+        {
+            sentToServer.Add(task.Id);
+            return Maybe<System.Threading.Tasks.Task<Result<string>>>.From(System.Threading.Tasks.Task.FromResult(Result.Success("sent-to-server")));
+        };
+        var sessions = rig.Begin();
+        sessions.FoldersOf = _ => [@"E:\repos\Work"];
+        // As HostedStarts.Waits: the waiting task, and any task pickup sent to the server since.
+        sessions.WaitsForServer = id => id == waiting.Id || sentToServer.Contains(id);
+        sessions.PickUpTasks = true;
+
+        rig.RunTo(SessionKeeper.Settle + Seconds(60));
+
+        // No local start at all: the waiting task is skipped, the other one went to the server.
+        Assert.DoesNotContain(rig.Cli.Calls, c => c.Arguments is ["--bg", ..]);
+        Assert.DoesNotContain(waiting.Id, sentToServer);
+        // Sent once: once on its way it waits like the other, so pickup does not send it again every poll.
+        Assert.Equal(hostedOne.Id, Assert.Single(sentToServer));
     }
 
     // Review of the fix: one task with a start already waiting gets that same start back, not a second one.

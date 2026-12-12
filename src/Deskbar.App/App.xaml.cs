@@ -2843,6 +2843,8 @@ public partial class App : Application
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
             ClickTrace.Write);
         // And sends the starts of repos set to run there (`remote run-on`) to the paired server, joining what it runs.
+        // Pickup leaves a task alone while its start is on the way to the server (report Deskbar-reports#78, fault 1).
+        claudeSessions.WaitsForServer = taskId => hostedStarts?.Waits(taskId) ?? false;
         hostedStarts = new Remote.HostedStarts(manager, tasks!, remoteLink!, new Deskbar.Windows.Claude.GitCli(), claudeSessions.BusyHold,
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
             ClickTrace.Write);
