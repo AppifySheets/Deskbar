@@ -30,9 +30,14 @@ public partial class FloatingBar
     // Built once by BuildTaskList, in the box's second column.
     Button TaskAddMicButton(TextBox box)
     {
+        // Screenshots taken while speaking (VoiceNote's SCREENSHOTS) wait under the box like pasted pictures.
         taskAddVoice = new VoiceNote(() =>
         {
             if (!taskTyping) BeginTyping();
+        }, taken =>
+        {
+            taskAddImages.AddRange(taken);
+            PaintTaskAddPictures();
         });
         // The box's edge goes red while listening; PaintInboxAdd paints the edge for both looks and knows to.
         taskAddVoice.Bind(box, _ => PaintInboxAdd());

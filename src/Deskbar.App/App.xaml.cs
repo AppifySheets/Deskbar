@@ -2095,6 +2095,8 @@ public partial class App : Application
         Voice.VoiceNotes.SetMicrophone = microphone => manager.SetVoiceMicrophone(microphone);
         // ...and the Gemini setting (pull request 2), the same way: which notes Google's Gemini CLI writes down.
         Voice.NoteWriter.Gemini = () => manager.State.VoiceGemini;
+        // Screenshots while a note is spoken (Deskbar task 7387962b), read when a note starts.
+        Voice.VoiceNotes.Screenshots = () => manager.State.VoiceScreenshots;
         // Recordings left waiting under a box by an earlier run that closed or crashed are swept once, off the UI thread.
         _ = Task.Run(Voice.VoiceNotes.SweepTemp);
 
