@@ -1994,6 +1994,9 @@ public sealed partial class TasksBoard : IDisposable
             MovedToLink = chosen.Until.HasValue && chosen.SessionId is { } movedId
                 ? tasks.Board.MovedTo(id, movedId).Map(TaskService.LinkTo)
                 : Maybe<string>.None,
+            // The machine an Expired source's session ran on (ChatSource.Host, Deskbar task 8a0fc428): the page names it,
+            // as the server chips do, instead of calling a record on another PC expired.
+            HostName = chosen.Host.Map(MachineName),
         };
     }
     /// <summary>
