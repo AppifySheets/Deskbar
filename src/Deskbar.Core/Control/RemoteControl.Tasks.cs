@@ -618,6 +618,7 @@ public sealed partial class RemoteControl
             IssueSide.Picked => "picked",
             IssueSide.Author => "author",
             IssueSide.Asked => "asked",
+            IssueSide.Briefing => "briefing",
             _ => throw new ArgumentOutOfRangeException(nameof(side), side, "a side every thread is on"),
         };
 

@@ -155,6 +155,33 @@ public sealed class TaskIssueHookTests
         Assert.Contains("`<!-- deskbar:asker -->`", context);
     }
 
+    // Task issue: `gh issue comment` on another task's Briefing issue is a question asked there; on the task's own
+    // Briefing issue it adds nothing (it is already held, in its own role).
+    [Fact]
+    public void Commenting_on_an_issue_records_it_as_asked()
+    {
+        var manager = Started();
+
+        Hooked(manager, PostToolUse("s1", "gh issue comment 7 --repo o/r --body-file f", "https://github.com/o/r/issues/7#issuecomment-99\n"));
+
+        var thread = Assert.Single(Issues());
+        Assert.Equal("o/r#7", thread.Link.Key);
+        Assert.Equal(IssueKind.Issue, thread.Link.Kind);
+        Assert.Equal(IssueSide.Asked, thread.Side);
+        Assert.Equal(clock, thread.Since);
+    }
+
+    [Fact]
+    public void Commenting_on_the_task_s_own_briefing_issue_adds_nothing()
+    {
+        var manager = Started();
+        tasks.AddIssue(tasks.Board.Tasks.Single().Id, new IssueLink("o", "r", 7), IssueSide.Briefing);
+
+        Hooked(manager, PostToolUse("s1", "gh issue comment 7 --repo o/r --body-file f", "https://github.com/o/r/issues/7#issuecomment-99\n"));
+
+        Assert.Equal(IssueSide.Briefing, Assert.Single(Issues()).Side);
+    }
+
     // Review focus 3: a session answering on its OWN pull request (already on its task, side Author since Task 3) adds no
     // asked entry beside it: the own thread stays the only one, in its role.
     [Fact]

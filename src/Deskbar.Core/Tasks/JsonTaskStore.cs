@@ -522,7 +522,7 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             t.AnsweredInReply.HasValue ? t.AnsweredInReply.Value.ToUniversalTime() : null,
             t.FirstWords.Length > 0 ? t.FirstWords : null,
             t.Issues.Count > 0
-                ? t.Issues.Select(i => new IssueDto(i.Link.Url, i.Side switch { IssueSide.Picked => "picked", IssueSide.Author => "author", IssueSide.Asked => "asked", _ => "filed" }, i.LastComment, i.Closed ? true : null, i.Since)).ToArray()
+                ? t.Issues.Select(i => new IssueDto(i.Link.Url, i.Side switch { IssueSide.Picked => "picked", IssueSide.Author => "author", IssueSide.Asked => "asked", IssueSide.Briefing => "briefing", _ => "filed" }, i.LastComment, i.Closed ? true : null, i.Since)).ToArray()
                 : null,
             t.WaitsForSubtasks ? true : null,
             t.HandedOver.Count > 0
@@ -655,7 +655,7 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             // is not one of the four strings reads as "filed", as it always did.
             Issues = (d.Issues ?? [])
                 .SelectMany(i => TaskIssues.Thread(i.Url).Take(1).Select(link => new TaskIssue(link,
-                    i.Side switch { "picked" => IssueSide.Picked, "author" => IssueSide.Author, "asked" => IssueSide.Asked, _ => IssueSide.Filed },
+                    i.Side switch { "picked" => IssueSide.Picked, "author" => IssueSide.Author, "asked" => IssueSide.Asked, "briefing" => IssueSide.Briefing, _ => IssueSide.Filed },
                     i.LastComment, i.Closed == true, i.Since)))
                 .DistinctBy(i => i.Link.Key)
                 .ToArray(),

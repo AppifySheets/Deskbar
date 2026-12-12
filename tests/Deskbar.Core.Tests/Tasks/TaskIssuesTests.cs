@@ -299,12 +299,52 @@ public sealed class TaskIssuesTests
         Assert.Equal("On [briefs#3](https://github.com/octo-org/briefs/issues/3#issuecomment-7), jane wrote:\n\nDone, see the PR.", note);
     }
 
+    // Task issue (spec docs/superpowers/specs/2026-12-10-task-issue-design.md): Briefing is the task's own issue and
+    // answers as Filed does.
+    [Fact]
+    public void A_briefing_issue_answers_with_the_filed_marker() =>
+        Assert.Equal(TaskIssues.BusinessMarker, TaskIssues.OwnMarker(IssueSide.Briefing));
+
+    [Fact]
+    public void A_briefing_issue_counts_comments_like_a_filed_one()
+    {
+        var comments = new[]
+        {
+            Comment(1, "bob", "a question from another login"),
+            Comment(2, "jane", "own login, unmarked, not posted by the task"),
+            Comment(3, "jane", TaskIssues.BusinessMarker + "\nown marker"),
+            Comment(4, "jane", TaskIssues.ExecutorMarker + "\nthe other side"),
+        };
+        var posted = new HashSet<long> { 2 };
+        comments.ToList().ForEach(c =>
+        {
+            Assert.Equal(TaskIssues.FromOtherSide(c, IssueSide.Filed, "jane"), TaskIssues.FromOtherSide(c, IssueSide.Briefing, "jane"));
+            Assert.Equal(TaskIssues.FromOtherSide(c, IssueSide.Filed, "jane", posted: posted), TaskIssues.FromOtherSide(c, IssueSide.Briefing, "jane", posted: posted));
+        });
+    }
+
+    // Ruling R1: a session that asked on another task's Briefing issue (Asked, kind Issue) writes the executor marker, so
+    // the briefing's business-marked comments are the other side and its own executor-marked ones are not.
+    [Fact]
+    public void An_asked_issue_writes_the_executor_marker_and_hears_the_business_one()
+    {
+        Assert.Equal(TaskIssues.ExecutorMarker, TaskIssues.OwnMarker(IssueSide.Asked, IssueKind.Issue));
+        Assert.True(TaskIssues.FromOtherSide(Comment(2, "jane", TaskIssues.BusinessMarker + "\nanswer"), IssueSide.Asked, "jane", IssueKind.Issue));
+        Assert.False(TaskIssues.FromOtherSide(Comment(3, "jane", TaskIssues.ExecutorMarker + "\nthe question"), IssueSide.Asked, "jane", IssueKind.Issue));
+    }
+
+    [Fact]
+    public void Gh_issue_comment_records_the_issue() =>
+        Assert.Equal([new IssueLink("o", "r", 7)], TaskIssues.Commented("gh issue comment 7 --repo o/r --body-file x",
+            "https://github.com/o/r/issues/7#issuecomment-123"));
+
     // PR comment watch: the two pull request sides write markers of their own, next to the issue ones.
     [Fact]
     public void Markers_by_side()
     {
         Assert.Equal("<!-- deskbar:author -->", TaskIssues.OwnMarker(IssueSide.Author));
-        Assert.Equal("<!-- deskbar:asker -->", TaskIssues.OwnMarker(IssueSide.Asked));
+        // Ruling R1: asked on a pull request keeps the asker marker; asked on an issue writes as the executor.
+        Assert.Equal("<!-- deskbar:asker -->", TaskIssues.OwnMarker(IssueSide.Asked, IssueKind.PullRequest));
         Assert.Equal(TaskIssues.BusinessMarker, TaskIssues.OwnMarker(IssueSide.Filed));
         Assert.Equal(TaskIssues.ExecutorMarker, TaskIssues.OwnMarker(IssueSide.Picked));
     }
@@ -369,8 +409,8 @@ public sealed class TaskIssuesTests
         var author = Comment(2, "p", TaskIssues.AuthorMarker + "\nThe first is per window.");
 
         Assert.True(TaskIssues.FromOtherSide(asker, IssueSide.Author, "p"));
-        Assert.False(TaskIssues.FromOtherSide(asker, IssueSide.Asked, "p"));
-        Assert.True(TaskIssues.FromOtherSide(author, IssueSide.Asked, "p"));
+        Assert.False(TaskIssues.FromOtherSide(asker, IssueSide.Asked, "p", IssueKind.PullRequest));
+        Assert.True(TaskIssues.FromOtherSide(author, IssueSide.Asked, "p", IssueKind.PullRequest));
         Assert.False(TaskIssues.FromOtherSide(author, IssueSide.Author, "p"));
     }
 

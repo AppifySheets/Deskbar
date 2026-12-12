@@ -330,7 +330,7 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     public Result<TaskBoard> AddIssue(Guid id, IssueLink link, IssueSide side, DateTimeOffset now, DateTimeOffset? since = null) =>
         Lookup(id).Map(task => task.Issues.Any(i => i.Link.Key == link.Key)
             ? this
-            : Replaced(task with { Issues = [.. task.Issues, new TaskIssue(link, side, side == IssueSide.Filed ? 0 : null, false, side == IssueSide.Filed ? null : since ?? now)], UpdatedAt = now }));
+            : Replaced(task with { Issues = [.. task.Issues, new TaskIssue(link, side, side is IssueSide.Filed or IssueSide.Briefing ? 0 : null, false, side is IssueSide.Filed or IssueSide.Briefing ? null : since ?? now)], UpdatedAt = now }));
 
     /// <summary>
     /// What the issue watch learned about one of the task's issues (TaskIssues.Step's issue): stored in place of the

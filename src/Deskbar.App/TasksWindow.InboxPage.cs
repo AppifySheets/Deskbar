@@ -758,7 +758,7 @@ public partial class TasksWindow
         row.Issues.Where(issue => issue.Side != IssueSide.Author).ToList().ForEach(issue =>
         {
             var ink = issue.Closed ? InboxLook.Ink2 : InboxLook.Blue;
-            var link = InboxButton(Row(InboxMarks.Icon(issue.Side == IssueSide.Asked ? "pr" : "issue", 13, ink), Text(issue.Link.Label, 12, ink)), issue.Link.Label,
+            var link = InboxButton(Row(InboxMarks.Icon(issue.Side == IssueSide.Asked && issue.Link.Kind == IssueKind.PullRequest ? "pr" : "issue", 13, ink), Text(issue.Link.Label, 12, ink)), issue.Link.Label,
                 () => Actions?.OpenLink?.Invoke(row.Id, new Uri(issue.Link.Url)), new Thickness(4, 1, 4, 1), Brushes.Transparent, 6, ignoredWhen: ClickIgnored);
             link.ToolTip = IssueTip(issue);
             link.Margin = new Thickness(0, 0, 6, 4);
@@ -1096,6 +1096,8 @@ public partial class TasksWindow
         {
             IssueSide.Filed => "Filed from this task",
             IssueSide.Asked => "Asked on from this task",
+            // The task's own issue (task issue, spec docs/superpowers/specs/2026-12-10-task-issue-design.md).
+            IssueSide.Briefing => "This task's issue, kept by Deskbar",
             // A pull request a colleague handed to this task (Claude inbox): its comments are replies to the task's answers.
             IssueSide.Picked when issue.Link.Kind == IssueKind.PullRequest => "Handed to this task",
             _ => "Picked up by this task",
