@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using CSharpFunctionalExtensions;
 
 namespace Deskbar.Core.Tasks;
@@ -20,9 +21,9 @@ namespace Deskbar.Core.Tasks;
 // younger than KeptFor. This mirrors PendingComments, the comments' own file; the two are apart because a comment is
 // looked up on the board by its id, while a nudge has no home on the board and is kept whole.
 //
-// Not kept (CommentWaker decides, KeepsAcrossRestart): a rebase nudge, which the repository watch tells again after a
-// restart anyway (its memory starts empty), and a mid-turn-only nudge (the machine-busy pause), which speaks to a turn
-// the restart has ended.
+// Only the watch's own news is kept (CommentWaker decides, KeepsAcrossRestart). Not a rebase nudge, which the repository
+// watch tells again after a restart anyway (its memory starts empty), not a mid-turn-only nudge (the machine-busy pause),
+// which speaks to a turn the restart has ended, and not the keepers' carry-ons, which their senders send again themselves.
 //
 // The file is watch-nudges.json in Deskbar's state folder. A file that is missing or cannot be read holds nothing: losing
 // it only loses what the waker lost before this file existed. Safe to call from any thread.
@@ -40,7 +41,9 @@ public sealed class PendingNudges(string path, Action<string>? trace = null)
     /// </summary>
     public static readonly TimeSpan KeptFor = TimeSpan.FromDays(1);
 
-    static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    // The nudge's WakeReason as its name, not its number (review of the branch): the file exists to outlive a self-update,
+    // and an update that adds a reason before an old one would otherwise read a kept nudge back as another reason.
+    static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter() } };
 
     readonly object gate = new();
 

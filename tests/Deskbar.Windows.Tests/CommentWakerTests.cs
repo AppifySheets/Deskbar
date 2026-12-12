@@ -158,7 +158,7 @@ public sealed partial class CommentWakerTests : IDisposable
     }
 
     // A nudge that went leaves no entry, and the two kinds a restart must not repeat are never written: a rebase nudge
-    // (the watch tells it again after a restart) and the machine-busy pause (its turn is over).
+    // (the watch tells it again after a restart), the machine-busy pause (its turn is over) and a keeper's carry-on.
     [Fact]
     public void A_delivered_watch_nudge_leaves_the_file_and_a_rebase_nudge_is_never_written()
     {
@@ -169,6 +169,8 @@ public sealed partial class CommentWakerTests : IDisposable
 
         tasks.SendWatchNudge(new WatchNudge(id, "the base main moved: rebase it") { Rebase = true, PullRequests = ["o/x#1"] });
         tasks.SendWatchNudge(new WatchNudge(id, "the machine is busy") { MidTurnOnly = true });
+        // A keeper's carry-on is sent again by its keeper after a restart, so it is not kept either.
+        tasks.SendWatchNudge(new WatchNudge(id, ReserveStop.CarryOnMessage) { Reason = WakeReason.ReserveResume });
         Assert.Empty(pendingNudges.Read());
 
         atCap = false;

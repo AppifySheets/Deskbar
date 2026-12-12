@@ -613,14 +613,19 @@ sealed class CommentWaker : IDisposable
             && (!nudge.Rebase || nudge.PullRequests.Count == 0 || Deskbar.Core.Tasks.RepoWatch.RebaseStillDue(tasks.Watch, nudge.PullRequests)),
     };
 
-    // WHICH WATCH NUDGES OUTLIVE A RESTART (Deskbar task 2d78c194, PendingNudges). Most do: the end of a followed merge's
-    // runs, an issue's news, a reserve or limit carry-on, a settled deploy question. None of those is sent twice, so one
-    // lost to a restart is lost for good, and the session waits for it. Two kinds are not kept:
+    // WHICH WATCH NUDGES OUTLIVE A RESTART (Deskbar task 2d78c194, PendingNudges): the watch's own news (WakeReason.WatchNudge:
+    // the end of a followed merge's runs, an issue's news, a settled deploy question, a folded-in duplicate). None of it is
+    // sent twice, so one lost to a restart is lost for good, and the session waits for it. Not kept:
     //   * a rebase nudge (WatchNudge.Rebase): the repository watch's memory starts empty after a restart, so its first poll
     //     tells a pull request GitHub still cannot land again; kept as well, the session would be told twice. Its StillDue
     //     reads that same memory (RebaseStillDue) and would drop a replayed one anyway until the poll had run.
     //   * a mid-turn-only nudge (the machine-busy pause): it speaks to a turn the restart has ended.
-    static bool KeepsAcrossRestart(WatchNudge nudge) => !nudge.Rebase && !nudge.MidTurnOnly;
+    //   * the keepers' carry-ons (limit-resume, reserve-resume, machine-busy-resume) and any nudge whose sender counted
+    //     its slot (SlotTaken): their senders keep what they sent in memory and send it again after a restart (ReserveStop's
+    //     "SENT AGAIN AFTER A RESTART", BusyPause's CarryOnLine, ClaudeSessions.NoteStopWakes), in other words, so a kept
+    //     copy would not be caught by HeldOnce and the session would be told to carry on twice (review of the branch).
+    static bool KeepsAcrossRestart(WatchNudge nudge) =>
+        nudge.Reason == WakeReason.WatchNudge && !nudge.Rebase && !nudge.MidTurnOnly && !nudge.SlotTaken;
 
     // --- the queue: the user's own first (THE USER'S OWN GO FIRST, above) --------------------------------------------
 
