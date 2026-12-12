@@ -11,6 +11,28 @@ namespace Deskbar.Core.Tasks;
 public sealed record ThreadFacts(string Title, string Body, string Author, string Association, bool Open,
     IReadOnlyList<string> Labels, IReadOnlyList<string> Assignees)
 {
+    /// <summary>The label that marks a thread as Claude's to take; the same one the inbox looks for.</summary>
+    const string ClaudeLabel = "claude";
+
+    /// <summary>
+    /// Whether the thread is the inbox's to give (spec "The button", step 4): it has the `claude` label, and either it is an
+    /// issue nobody is assigned to (<see cref="IsIntake"/>), or <paramref name="login"/> is its ONLY assignee.
+    /// </summary>
+    // One rule for both ends of a click-made task, so they cannot drift: the click marks the task Unclaimed with it
+    // (TaskFromThread), and Start's claim reads the thread again with it (ClaudeInbox.ClaimForStart), since the thread may
+    // have moved between the click and the press. A thread shared with someone else is theirs too, and Start must not claim
+    // it over them. A pull request with no assignees is not free: the inbox never takes an unassigned pull request as intake.
+    // Assignees are lower case in the facts; the login is compared the same way.
+    public bool FreeForClaude(IssueLink thread, Maybe<string> login) =>
+        Labels.Contains(ClaudeLabel)
+        && (IsIntake(thread) || login.Match(me => Assignees.Count == 1 && Assignees[0] == me.ToLowerInvariant(), () => false));
+
+    /// <summary>
+    /// Whether the thread reads as a team intake issue: an issue with no assignee, which a claim assigns this login to first
+    /// (as the inbox's intake take does), where a thread already assigned to this login is only posted on.
+    /// </summary>
+    public bool IsIntake(IssueLink thread) => thread.Kind == IssueKind.Issue && Assignees.Count == 0;
+
     /// <summary>The jq that turns <c>repos/o/r/issues/n</c> into one JSON line of the fixed shape <see cref="Parse"/> reads.</summary>
     public const string Jq = "{title, body, author: .user.login, association: .author_association, state, labels: [.labels[].name], assignees: [.assignees[].login]}";
 
@@ -49,9 +71,6 @@ public sealed record ThreadFacts(string Title, string Body, string Author, strin
 public sealed class TaskFromThread(TaskService tasks, Func<IssueLink, Task<Result<ThreadFacts>>> read, Func<Maybe<string>> login,
     Func<string, InboxPlace> place)
 {
-    /// <summary>The label that marks a thread as Claude's to take; the same one the inbox looks for.</summary>
-    const string ClaudeLabel = "claude";
-
     // Clicks whose read is still out, by thread key. A second click on the same thread (a double-click in the browser, the
     // link followed twice) awaits the first one's answer instead of starting its own, so one thread never yields two tasks.
     // Touched only on the UI thread (control commands and their continuations run there), so a plain dictionary is enough.
@@ -114,12 +133,6 @@ public sealed class TaskFromThread(TaskService tasks, Func<IssueLink, Task<Resul
             .Map(t => t.Id);
     }
 
-    // Step 4: the thread was free for Claude to take: it has the label, and either it is an issue nobody is assigned to, or
-    // this login is the ONLY assignee (a thread shared with someone else is theirs too, and Start must not claim it over them).
-    // A pull request with no assignees is not free: the inbox never takes an unassigned pull request as intake. Assignees are
-    // lower case in the facts; the login is compared the same way.
-    bool Unclaimed(IssueLink thread, ThreadFacts f) =>
-        f.Labels.Contains(ClaudeLabel)
-        && ((thread.Kind == IssueKind.Issue && f.Assignees.Count == 0)
-            || login().Match(me => f.Assignees.Count == 1 && f.Assignees[0] == me.ToLowerInvariant(), () => false));
+    // Step 4: the thread was free for Claude to take (ThreadFacts.FreeForClaude, the rule Start's claim reads it with again).
+    bool Unclaimed(IssueLink thread, ThreadFacts f) => f.FreeForClaude(thread, login());
 }

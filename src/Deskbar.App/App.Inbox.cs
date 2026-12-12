@@ -41,7 +41,10 @@ public partial class App
             start: StartInboxTask,
             scheduler: uiScheduler,
             trace: ClickTrace.On ? ClickTrace.Write : null,
-            enabled: () => workspaces.State.ClaudeTasksInEffect);
+            enabled: () => workspaces.State.ClaudeTasksInEffect,
+            // Start's claim on a click-made task reads the thread again first (labels, assignees), with the same gh read
+            // the Start a Deskbar task button uses (task issue spec, "The button" step 4; ClaudeInbox.ClaimForStart).
+            read: GitHubCli.Thread);
 
     // Where a thread of a repository goes, for the inbox and for the "Start a Deskbar task" button alike (one helper, so the two
     // cannot drift): InboxPlacement over the workspaces as the misfiled-task offer sees them and the board's session folders.
