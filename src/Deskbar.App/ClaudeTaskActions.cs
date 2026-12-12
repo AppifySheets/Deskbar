@@ -1930,7 +1930,9 @@ public sealed class ClaudeTaskActions : IDisposable
     /// </summary>
     public Maybe<ClaudeWakeStep> WakeStep(TaskItem task) =>
         Latest.HasValue
+            // A session that moved to another task is that task's to show (review of the branch).
             ? task.Sessions
+                .Where(s => !s.Moved)
                 .Select(s => seams.WakeStep(s.Id))
                 .Where(step => step.HasValue)
                 .Select(step => step.Value)
