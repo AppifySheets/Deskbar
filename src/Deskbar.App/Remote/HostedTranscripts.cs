@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.IO;
 using System.Reactive.Concurrency;
@@ -54,14 +53,11 @@ public sealed class HostedTranscripts : IDisposable
     readonly Action<string> trace;
     readonly CompositeDisposable subscriptions = new();
 
-    // UI thread only: the ask in flight per session (when it went), when an ended session was last found caught up (the
+    // UI thread only: the ask in flight per session (its id and when it went), when an ended session was last found caught up (the
     // moment the ask that found it went), and until when a refused session is left alone.
-    ImmutableDictionary<string, DateTimeOffset> inFlight = ImmutableDictionary<string, DateTimeOffset>.Empty;
+    ImmutableDictionary<string, (Guid Ask, DateTimeOffset At)> inFlight = ImmutableDictionary<string, (Guid Ask, DateTimeOffset At)>.Empty;
     ImmutableDictionary<string, DateTimeOffset> caughtUp = ImmutableDictionary<string, DateTimeOffset>.Empty;
     ImmutableDictionary<string, DateTimeOffset> heldOff = ImmutableDictionary<string, DateTimeOffset>.Empty;
-
-    // Any thread: a session's main transcript once found, checked on each use (PathOf).
-    readonly ConcurrentDictionary<string, string> found = new();
 
     /// <param name="root">The client's remote folder, %LOCALAPPDATA%\Deskbar\remote; each server's mirror is under it.</param>
     public HostedTranscripts(TaskService tasks, IRemoteLink link, string root, IScheduler ui, Action<string> trace)
@@ -81,18 +77,12 @@ public sealed class HostedTranscripts : IDisposable
 
     /// <summary>
     /// The mirrored main transcript of a hosted session, none for a session of this PC and until its first bytes arrived.
-    /// Cheap enough for every row of every repaint: a found path is remembered, and a miss lists one server's few project
-    /// folders.
+    /// Looked for on every call, not remembered: a session that went on into a worktree on the server gets a second project
+    /// folder, and the newest file must win (review of step 6, finding 4). Cheap enough for every row of every repaint: it
+    /// lists one server's few project folders and checks one file in each.
     /// </summary>
-    public Maybe<string> PathOf(TaskSession session)
-    {
-        if (session.Host.HasNoValue) return Maybe<string>.None;
-        var server = session.Host.Value;
-        if (found.TryGetValue(session.Id, out var known) && File.Exists(known)) return known;
-        var main = TranscriptMirror.MainIn(ProjectsOf(server), session.Id);
-        if (main.HasValue) found[session.Id] = main.Value;
-        return main;
-    }
+    public Maybe<string> PathOf(TaskSession session) =>
+        session.Host.HasValue ? TranscriptMirror.MainIn(ProjectsOf(session.Host.Value), session.Id) : Maybe<string>.None;
 
     // ---- the rounds (UI thread) ----
 
@@ -109,7 +99,7 @@ public sealed class HostedTranscripts : IDisposable
 
     bool Wanted(TaskSession session, DateTimeOffset now) =>
         Offers(session.Host.Value)
-        && !(inFlight.TryGetValue(session.Id, out var sent) && now - sent < InFlightFor)
+        && !(inFlight.TryGetValue(session.Id, out var sent) && now - sent.At < InFlightFor)
         && !(heldOff.TryGetValue(session.Id, out var until) && now < until)
         && session.Ended.Match(
             ended => now - ended < EndedFor && !(caughtUp.TryGetValue(session.Id, out var at) && at >= ended),
@@ -120,30 +110,40 @@ public sealed class HostedTranscripts : IDisposable
     void Ask(Guid taskId, TaskSession session, DateTimeOffset now)
     {
         var server = session.Host.Value;
-        inFlight = inFlight.SetItem(session.Id, now);
+        var ask = Guid.NewGuid();
+        inFlight = inFlight.SetItem(session.Id, (ask, now));
         _ = Task.Run(async () =>
         {
             // What this PC holds is read from the disk, off the UI thread: the files' lengths are the whole record.
             var have = TranscriptMirror.HaveIn(ProjectsOf(server), session.Id);
-            var sent = await link.ToServer(server, new TranscriptWant(taskId, session.Id, have.ToValueList())).ConfigureAwait(false);
+            var sent = await link.ToServer(server, new TranscriptWant(ask, taskId, session.Id, have.ToValueList())).ConfigureAwait(false);
             if (sent.IsFailure)
             {
                 trace($"hosted transcripts: ask for {session.Id} not sent: {sent.Error}");
-                ui.Schedule(() => inFlight = inFlight.Remove(session.Id));
+                ui.Schedule(() => Settle(session.Id, ask));
             }
         });
     }
 
-    // An answer, on the UI thread. Taken only for an ask in flight to that server for that session: a server writes nothing
-    // here that this PC did not ask it for.
+    // The ask is over, unless a newer one has taken its place meanwhile.
+    void Settle(string sessionId, Guid ask)
+    {
+        if (inFlight.TryGetValue(sessionId, out var now) && now.Ask == ask) inFlight = inFlight.Remove(sessionId);
+    }
+
+    // An answer, on the UI thread. Taken only for THE ask in flight for that session, by its id: a server writes nothing here
+    // that this PC did not ask it for, and a late answer to an older ask (one InFlightFor gave up on) can neither mark an
+    // ended session caught up for the newer ask nor write a file while the newer answer writes it (review of step 6,
+    // finding 2).
     void Answered(Guid server, TranscriptParts answer)
     {
-        if (!inFlight.TryGetValue(answer.SessionId, out var sent)) return;
+        if (!inFlight.TryGetValue(answer.SessionId, out var asked) || asked.Ask != answer.Ask) return;
+        var sent = asked.At;
         var session = tasks.Board.Tasks.SelectMany(t => t.Sessions).FirstOrDefault(s => s.Id == answer.SessionId && s.Host.HasValue && s.Host.Value == server);
         if (session is null) return;
         if (answer.Error is { } error)
         {
-            inFlight = inFlight.Remove(answer.SessionId);
+            Settle(answer.SessionId, answer.Ask);
             trace($"hosted transcripts: {answer.SessionId} refused: {error}");
             heldOff = heldOff.SetItem(answer.SessionId, ui.Now + Backoff);
             caughtUp = caughtUp.SetItem(answer.SessionId, sent);
@@ -153,7 +153,7 @@ public sealed class HostedTranscripts : IDisposable
         // Written off the UI thread; the ask stays in flight until then, so no second answer writes the same files.
         _ = Task.Run(() => Write(folder, answer)).ContinueWith(written => ui.Schedule(() =>
         {
-            inFlight = inFlight.Remove(answer.SessionId);
+            Settle(answer.SessionId, answer.Ask);
             if (written.IsFaulted || !written.Result)
             {
                 heldOff = heldOff.SetItem(answer.SessionId, ui.Now + Backoff);

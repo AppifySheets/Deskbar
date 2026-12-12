@@ -32,7 +32,7 @@ public sealed class TranscriptMirrorTests : IDisposable
     // One ask and its answer applied, as the client does it; the answer is returned for its More.
     TranscriptParts Sync(int budget = TranscriptMirror.Budget)
     {
-        var want = new TranscriptWant(task, Session, [.. TranscriptMirror.HaveIn(Mirror, Session)]);
+        var want = new TranscriptWant(Guid.NewGuid(), task, Session, [.. TranscriptMirror.HaveIn(Mirror, Session)]);
         var answer = TranscriptMirror.Read(want, Main, budget);
         Assert.Null(answer.Error);
         answer.Parts.ToList().ForEach(part => Assert.True(TranscriptMirror.Apply(Mirror, Session, part).IsSuccess));
@@ -56,7 +56,7 @@ public sealed class TranscriptMirrorTests : IDisposable
         // Only the new line crossed, from where the mirror ended.
         var part = Assert.Single(second.Parts);
         Assert.Equal(8, part.Offset);
-        Assert.Equal("{\"a\":2}\n", Encoding.UTF8.GetString(Convert.FromBase64String(part.Data)));
+        Assert.Equal("{\"a\":2}\n", Encoding.UTF8.GetString(TranscriptMirror.Decode(part.Data)));
         Assert.Equal("{\"a\":1}\n{\"a\":2}\n", Mirrored(Project, Session + ".jsonl"));
 
         // Nothing new: an empty answer, not More.
@@ -131,6 +131,31 @@ public sealed class TranscriptMirrorTests : IDisposable
         Assert.Equal(safe, TranscriptMirror.IsSafe(file, Session));
 
     [Fact]
+    public void An_answer_has_no_character_the_links_json_would_escape()
+    {
+        // Every byte value, so base64 would have both "+" and "/" (review of step 6, finding 1).
+        var all = Enumerable.Range(0, 256).Select(b => (byte)b).ToArray();
+        Directory.CreateDirectory(Path.GetDirectoryName(Main)!);
+        File.WriteAllBytes(Main, [.. all, .. all, .. all]);
+
+        var answer = TranscriptMirror.Read(new TranscriptWant(Guid.NewGuid(), task, Session, []), Main);
+        var data = Assert.Single(answer.Parts).Data;
+
+        Assert.DoesNotContain('+', data);
+        Assert.DoesNotContain('/', data);
+        Assert.DoesNotContain("\\u", LinkJson.Write(answer));
+        Sync();
+        Assert.Equal([.. all, .. all, .. all], File.ReadAllBytes(Path.Combine(Mirror, Project, Session + ".jsonl")));
+    }
+
+    [Theory]
+    [InlineData("COM1.jsonl")]
+    [InlineData("nul.jsonl")]
+    [InlineData("LPT9.x.jsonl")]
+    public void A_device_name_is_refused(string name) =>
+        Assert.False(TranscriptMirror.IsSafe($"{Project}/{Session}/subagents/{name}", Session));
+
+    [Fact]
     public void A_refused_name_writes_nothing()
     {
         var evil = new TranscriptPart("../../evil.jsonl", 0, Convert.ToBase64String("x"u8.ToArray()));
@@ -142,9 +167,10 @@ public sealed class TranscriptMirrorTests : IDisposable
     [Fact]
     public void The_messages_cross_the_wire()
     {
-        LinkMessage want = new TranscriptWant(task, Session, [new TranscriptHave($"{Project}/{Session}.jsonl", 42)]);
-        LinkMessage parts = new TranscriptParts(task, Session, [new TranscriptPart($"{Project}/{Session}.jsonl", 42, "eA==")], true, null);
-        LinkMessage refused = new TranscriptParts(task, Session, [], false, "no record");
+        var ask = Guid.NewGuid();
+        LinkMessage want = new TranscriptWant(ask, task, Session, [new TranscriptHave($"{Project}/{Session}.jsonl", 42)]);
+        LinkMessage parts = new TranscriptParts(ask, task, Session, [new TranscriptPart($"{Project}/{Session}.jsonl", 42, "eA==")], true, null);
+        LinkMessage refused = new TranscriptParts(ask, task, Session, [], false, "no record");
 
         Assert.Equal(want, LinkJson.Read(LinkJson.Write(want)).Value);
         Assert.Equal(parts, LinkJson.Read(LinkJson.Write(parts)).Value);
