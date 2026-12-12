@@ -102,6 +102,104 @@ public sealed class UsageAlarmTests
             storm.Summary);
     }
 
+    // Deskbar task 55a27e9a, the same 17:09 storm read call by call: four of the five reloads were subagents resumed by
+    // their parents after a review, the fifth the first call after an auto-compaction. Even in turns Deskbar woke, those
+    // are expected rewrites (AlarmInput.Rewrites), so they are named but not counted; a real cold reload still is.
+    [Fact]
+    public void Subagent_resumes_and_compaction_writes_do_not_make_a_storm()
+    {
+        var expected = new[] { ("a91-1", 143_000L), ("a41", 167_000L), ("a71", 267_000L), ("6cf-main", 114_000L), ("a91-2", 163_000L) }
+            .Select((r, i) => new DigestCall("s" + i, Call(r.Item1, At.AddMinutes(-9).AddMinutes(i * 2), written1h: r.Item2),
+                "queued-start", Maybe.From(At.AddMinutes(-10))))
+            .ToList();
+        var cold = Wake("q1", "queued-start", At.AddMinutes(-4), 400_000, 1).ToList();
+        var input = Input(expected.Concat(cold)) with { Rewrites = expected.Select(c => c.Call.Key).ToHashSet() };
+
+        var storm = Of(UsageAlarm.Check(input, null), UsageSignal.ReloadStorm);
+
+        Assert.False(storm.Tripped);
+        Assert.Equal(1, storm.Value);
+        Assert.Equal("1 cold reloads of 100K tokens or more in 10 minutes from Deskbar's own wakes "
+            + "(5 subagent or after-compaction writes, not counted)", storm.Summary);
+        // Without the rewrites named, the same calls trip it, as they did that day.
+        Assert.True(Of(UsageAlarm.Check(Input(expected.Concat(cold)), null), UsageSignal.ReloadStorm).Tripped);
+    }
+
+    // The first billed call after each compact_boundary is the compaction's own write; a boundary whose call comes in a
+    // later read carries over, a call that repeats over several lines (one per content block) counts once, and a user line
+    // that only quotes the word is no boundary.
+    [Fact]
+    public void The_first_call_after_each_compaction_is_found_across_reads()
+    {
+        var t = WindowStart;
+        var quoted = System.Text.Json.JsonSerializer.Serialize(new { type = "user", message = new { content = "\"subtype\":\"compact_boundary\"" } });
+
+        var first = ClaudeUsage.FirstCallsAfterCompaction(
+            [Assistant("m0", t, 50_000), quoted, Assistant("m1", t.AddMinutes(1), 1_000), Boundary(t.AddMinutes(2)), User("p", t.AddMinutes(2))],
+            pending: false);
+        var second = ClaudeUsage.FirstCallsAfterCompaction(
+            [Assistant("m2", t.AddMinutes(3), 114_000), Assistant("m2", t.AddMinutes(3), 114_000), Assistant("m3", t.AddMinutes(4), 3_000),
+                Boundary(t.AddMinutes(5)), Assistant("m4", t.AddMinutes(6), 90_000)],
+            first.Pending);
+
+        Assert.Empty(first.Keys);
+        Assert.True(first.Pending);
+        Assert.Equal(["m2|rm2", "m4|rm4"], second.Keys);
+        Assert.False(second.Pending);
+    }
+
+    // The reader names a session's rewrites as its files grow: every call in a subagent's file, and the first call after
+    // a compaction in the transcript, even when the boundary and its call arrive in different reads.
+    [Fact]
+    public void The_reader_names_subagent_calls_and_the_write_after_a_compaction()
+    {
+        var folder = Directory.CreateTempSubdirectory("deskbar-alarm-").FullName;
+        try
+        {
+            var t = WindowStart;
+            var transcript = Path.Combine(folder, "s1.jsonl");
+            Directory.CreateDirectory(Path.Combine(folder, "s1", "subagents"));
+            File.WriteAllText(Path.Combine(folder, "s1", "subagents", "agent-a1.jsonl"), Assistant("sub", t.AddMinutes(5), 160_000) + "\n");
+            File.WriteAllText(transcript, Assistant("m1", t, 200_000) + "\n" + Boundary(t.AddMinutes(2)) + "\n");
+            var reader = new UsageReader();
+
+            Assert.Equal(["sub|rsub"], reader.RewritesOf(transcript).Order());
+
+            File.AppendAllText(transcript, Assistant("m2", t.AddMinutes(3), 114_000) + "\n" + Assistant("m3", t.AddMinutes(4), 120_000) + "\n");
+            Assert.Equal(["m2|rm2", "sub|rsub"], reader.RewritesOf(transcript).Order());
+
+            // Forgetting the hours before the compaction's call lets its key go with it.
+            reader.ForgetBefore(t.AddMinutes(3).AddSeconds(30));
+            Assert.Equal(["sub|rsub"], reader.RewritesOf(transcript).Order());
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    static string Assistant(string id, DateTimeOffset at, long written1h) =>
+        System.Text.Json.JsonSerializer.Serialize(new
+        {
+            type = "assistant", timestamp = at.UtcDateTime.ToString("O"), requestId = "r" + id,
+            message = new
+            {
+                id, model = Opus, role = "assistant",
+                usage = new
+                {
+                    input_tokens = 1, cache_creation_input_tokens = written1h, cache_read_input_tokens = 0, output_tokens = 10,
+                    cache_creation = new { ephemeral_1h_input_tokens = written1h, ephemeral_5m_input_tokens = 0 },
+                },
+            },
+        });
+
+    static string Boundary(DateTimeOffset at) =>
+        System.Text.Json.JsonSerializer.Serialize(new
+        {
+            type = "system", subtype = "compact_boundary", content = "Conversation compacted", timestamp = at.UtcDateTime.ToString("O"),
+            compactMetadata = new { trigger = "auto", preTokens = 367_926, postTokens = 57_479 },
+        });
+
     [Fact]
     public void A_reload_older_than_ten_minutes_is_out_of_the_storm()
     {

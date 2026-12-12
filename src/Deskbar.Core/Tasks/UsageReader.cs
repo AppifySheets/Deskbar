@@ -21,7 +21,13 @@ public sealed class UsageReader
 {
     // A file read so far: whose session it belongs to, how far it was read, the calls found, and the user lines' promptIds
     // and times (ClaudeTurns.PromptsOf), from which the usage alarm tells when each of the session's turns began.
-    sealed record Seen(string Transcript, long Offset, IReadOnlyList<UsageCall> Calls, IReadOnlyList<(string PromptId, DateTimeOffset At)> Prompts);
+    // AfterCompaction holds the keys of the first call after each compact_boundary in the file, and Pending says a boundary
+    // was read whose first call has not been written yet (it may land in the next read), for the reload storm (task 55a27e9a).
+    sealed record Seen(string Transcript, long Offset, IReadOnlyList<UsageCall> Calls, IReadOnlyList<(string PromptId, DateTimeOffset At)> Prompts,
+        IReadOnlyList<string> AfterCompaction, bool Pending)
+    {
+        public static Seen Empty(string transcript) => new(transcript, 0, [], [], [], false);
+    }
 
     readonly ConcurrentDictionary<string, Seen> files = new(StringComparer.OrdinalIgnoreCase);
 
@@ -43,6 +49,19 @@ public sealed class UsageReader
     public IReadOnlyList<DateTimeOffset> TurnStartsOf(string transcript) => ClaudeTurns.StartsOf(Read(transcript, transcript).Prompts);
 
     /// <summary>
+    /// The keys of the session's calls whose big cache write is expected work rather than a context gone cold, which the
+    /// usage alarm's reload storm leaves out (Deskbar task 55a27e9a, UsageAlarm.ReloadStorm says why): every call in a
+    /// subagent's file, since a subagent writes to the 5-minute cache and a parent that resumes it after a pause rewrites
+    /// it whole, and the first call after each compaction in the transcript file, which writes the compacted context.
+    /// </summary>
+    public IReadOnlySet<string> RewritesOf(string transcript) =>
+        FilesOf(transcript)
+            .SelectMany(file => string.Equals(file, transcript, StringComparison.OrdinalIgnoreCase)
+                ? Read(transcript, file).AfterCompaction
+                : Read(transcript, file).Calls.Select(call => call.Key))
+            .ToHashSet(StringComparer.Ordinal);
+
+    /// <summary>
     /// Lets go of every call made before <paramref name="cutoff"/>, keeping each file's read position, so a reader that
     /// only ever needs the recent hours (the usage pacing's dead reckoning) does not hold a long transcript's whole history.
     /// Of the prompts before it, the last prompt's lines stay: a call after the cutoff may belong to a turn that began
@@ -54,6 +73,9 @@ public sealed class UsageReader
             {
                 Calls = entry.Value.Calls.Where(call => call.At >= cutoff).ToArray(),
                 Prompts = KeptPrompts(entry.Value.Prompts, cutoff),
+                // Only the keys of calls still kept: the others name calls no sum reads any more.
+                AfterCompaction = entry.Value.AfterCompaction
+                    .Where(key => entry.Value.Calls.Any(call => call.Key == key && call.At >= cutoff)).ToArray(),
             });
 
     // The prompts at or after the cutoff, and every line of the last prompt that began before it.
@@ -94,14 +116,16 @@ public sealed class UsageReader
     // was read from it, which still counts for its session (the stored cost never shrinks anyway, TaskBoard.RecordCosts).
     Seen Read(string transcript, string file)
     {
-        var had = files.TryGetValue(file, out var seen) ? seen : new Seen(transcript, 0, [], []);
+        var had = files.TryGetValue(file, out var seen) ? seen : Seen.Empty(transcript);
         var length = File.Exists(file) ? new FileInfo(file).Length : had.Offset;
-        var from = length < had.Offset ? new Seen(transcript, 0, [], []) : had;
+        var from = length < had.Offset ? Seen.Empty(transcript) : had;
         if (length == from.Offset)
             return from;
         var (lines, read) = WholeLinesFrom(file, from.Offset);
+        // A boundary read last time whose call comes in these lines still names that call (Pending carries it over).
+        var compacted = ClaudeUsage.FirstCallsAfterCompaction(lines, from.Pending);
         var now = new Seen(transcript, from.Offset + read, [.. from.Calls, .. ClaudeUsage.CallsOf(lines)],
-            [.. from.Prompts, .. ClaudeTurns.PromptsOf(lines)]);
+            [.. from.Prompts, .. ClaudeTurns.PromptsOf(lines)], [.. from.AfterCompaction, .. compacted.Keys], compacted.Pending);
         files[file] = now;
         return now;
     }

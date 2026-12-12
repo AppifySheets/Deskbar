@@ -65,7 +65,10 @@ public sealed partial class ClaudeSessions
         // The window's readings since the last window change; right after a start, before the meter has read again, the
         // stored reading stands in, so early limit still has something to look at.
         var readings = windowReadings.IsEmpty && manager.State.Usage?.FiveHour is { } stored ? [stored] : windowReadings.ToArray();
-        var checks = UsageAlarm.Check(new AlarmInput(now, rate, ledger, calls, readings), manager.State.UsageAlarm);
+        // The calls whose big write is expected work (a subagent's, the first after a compaction), which reload storm
+        // leaves out (task 55a27e9a).
+        var rewrites = turns.Values.SelectMany(session => session.Rewrites).ToHashSet(StringComparer.Ordinal);
+        var checks = UsageAlarm.Check(new AlarmInput(now, rate, ledger, calls, readings, rewrites), manager.State.UsageAlarm);
         var (trips, tripped) = UsageAlarm.Step(alarmTripped, checks, now);
         var changed = !tripped.SetEquals(alarmTripped);
         AlarmChecks = checks;
@@ -178,6 +181,9 @@ public sealed partial class ClaudeSessions
             new DigestCall(sessionId, call, WakeLedger.CauseName(cause.Cause), cause.Cause.Map(entry => entry.At)));
     }
 
-    /// <summary>A session's calls in the sum (its subagents' included) and when each of its turns began.</summary>
-    sealed record SessionTurns(IReadOnlyList<UsageCall> Calls, IReadOnlyList<DateTimeOffset> TurnStarts);
+    /// <summary>
+    /// A session's calls in the sum (its subagents' included), when each of its turns began, and the keys of its calls
+    /// that are expected rewrites rather than cold reloads (UsageReader.RewritesOf).
+    /// </summary>
+    sealed record SessionTurns(IReadOnlyList<UsageCall> Calls, IReadOnlyList<DateTimeOffset> TurnStarts, IReadOnlySet<string> Rewrites);
 }

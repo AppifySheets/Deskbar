@@ -142,7 +142,7 @@ public sealed partial class ClaudeSessions
     }
 
     // Off the UI thread: every call in the transcripts written since the look-back, each session's own calls, for the
-    // alarm each session's calls (its subagents' included) with its turn starts, and for `task costs --window` the same
+    // alarm each session's calls (its subagents' included) with its turn starts and expected rewrites, and for `task costs --window` the same
     // calls with the project folder each session's transcript is in.
     (UsageLedger Ledger, IReadOnlyDictionary<string, IReadOnlyList<UsageCall>> Sessions, IReadOnlyDictionary<string, SessionTurns> Turns,
         IReadOnlyDictionary<string, SessionCalls> Held)
@@ -176,7 +176,8 @@ public sealed partial class ClaudeSessions
             .ToDictionary(group => group.Key,
                 group => new SessionTurns(
                     group.SelectMany(transcript => transcript.Calls).OrderBy(call => call.At).ToArray(),
-                    group.SelectMany(transcript => reckoner.TurnStartsOf(transcript.Path)).Order().ToArray()),
+                    group.SelectMany(transcript => reckoner.TurnStartsOf(transcript.Path)).Order().ToArray(),
+                    group.SelectMany(transcript => reckoner.RewritesOf(transcript.Path)).ToHashSet(StringComparer.Ordinal)),
                 StringComparer.OrdinalIgnoreCase);
         var sessions = transcripts
             .Select(path => (Id: Path.GetFileNameWithoutExtension(path), Calls: reckoner.OwnCallsOf(path)))

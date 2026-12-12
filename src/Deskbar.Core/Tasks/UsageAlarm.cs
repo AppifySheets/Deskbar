@@ -17,7 +17,8 @@ namespace Deskbar.Core.Tasks;
 //   signal           trips when (the default, each a setting: `usage-alarm <signal> <value>|off`)
 //   fast-burn        15 points or more in the last 15 minutes, this machine's transcripts
 //   reload-storm     5 or more calls in 10 minutes that each wrote 100K tokens or more to the cache (cold reloads)
-//                    in turns Deskbar woke; reloads in turns Petre started are named but not counted (task 45dfd9b3)
+//                    in turns Deskbar woke; reloads in turns Petre started are named but not counted (task 45dfd9b3),
+//                    and so are a subagent's writes and the first write after a compaction (task 55a27e9a)
 //   runaway          one session spends 6 points or more in 15 minutes, its subagents' calls included
 //   empty-wakes      3 or more of Deskbar's own wakes issued in the last 30 minutes ended within 7 calls at a point or
 //                    more each (the digest's rule, UsageDigest.EmptyWakes, so both count the same wakes)
@@ -52,8 +53,11 @@ public enum UsageSignal
 /// <param name="Calls">The same calls, each with its session and the wake that started its turn
 /// (UsageDigest.CallsOf), reaching back at least <see cref="UsageAlarm.LookBack"/>.</param>
 /// <param name="Readings">The five-hour window's readings, of the latest reading's window, in any order.</param>
+/// <param name="Rewrites">The keys (UsageCall.Key) of calls whose big cache write is expected work, not a cold reload: every
+/// call of a subagent and the first call after a compaction (UsageReader.RewritesOf). None given: every call counts.</param>
 public sealed record AlarmInput(
-    DateTimeOffset At, ReckoningRate Rate, UsageLedger Ledger, IReadOnlyList<DigestCall> Calls, IReadOnlyList<UsageWindow> Readings);
+    DateTimeOffset At, ReckoningRate Rate, UsageLedger Ledger, IReadOnlyList<DigestCall> Calls, IReadOnlyList<UsageWindow> Readings,
+    IReadOnlySet<string>? Rewrites = null);
 
 /// <summary>One signal at one moment: what it measured, what it trips at (none: off), and both in words.</summary>
 public sealed record AlarmCheck(UsageSignal Signal, double Value, double? Threshold, string Summary)
@@ -191,6 +195,14 @@ public static class UsageAlarm
     // sessions he had typed into, and held three of Deskbar's queued tasks until 17:40 at 56% of the window. Holding
     // Deskbar's queue for reloads it did not cause stops nothing that made them, so the user's own reloads only show in the
     // words, not in the count. The digest's "cold reloads" line still counts every reload in the burst, his included.
+    //
+    // NOR EXPECTED REWRITES (Deskbar task 55a27e9a). The same storm at 17:09 on 2026-12-12, read call by call: four of the
+    // five were subagents a parent sent review fixes to after an idle stretch (143K, 163K, 167K and 267K written), and the
+    // fifth the first call after an auto-compaction (368K down to 57K, then 114K written). A subagent writes its context to
+    // the 5-minute cache (measured: ephemeral_5m only, every subagent call that day), so any parent that resumes one after
+    // a review rewrites it whole, and the call after a compact_boundary writes the new, smaller context by design. Neither
+    // is a context gone cold that a hold could save, so both are named in the words and left out of the count
+    // (AlarmInput.Rewrites, filled by UsageReader.RewritesOf).
     static AlarmCheck ReloadStorm(AlarmInput input, double? threshold)
     {
         var reloads = input.Calls
@@ -199,11 +211,21 @@ public static class UsageAlarm
             // or a fork's copied calls, list the same call twice in Calls.
             .DistinctBy(c => c.Call.Key)
             .ToList();
-        var own = reloads.Count(c => !UsageDigest.UsersOwn.Contains(c.Cause));
-        var yours = reloads.Count - own;
+        var rewrites = input.Rewrites ?? new HashSet<string>();
+        var expected = reloads.Count(c => rewrites.Contains(c.Call.Key));
+        var cold = reloads.Where(c => !rewrites.Contains(c.Call.Key)).ToList();
+        var own = cold.Count(c => !UsageDigest.UsersOwn.Contains(c.Cause));
+        var yours = cold.Count - own;
+        var notCounted = new[]
+            {
+                yours > 0 ? Inv($"{yours} more from turns you started") : "",
+                expected > 0 ? Inv($"{expected} subagent or after-compaction writes") : "",
+            }
+            .Where(part => part.Length > 0)
+            .ToList();
         return new(UsageSignal.ReloadStorm, own, threshold,
             Inv($"{own} cold reloads of {UsageDigest.ReloadTokens / 1000}K tokens or more in 10 minutes from Deskbar's own wakes")
-            + (yours > 0 ? Inv($" ({yours} more from turns you started, not counted)") : ""));
+            + (notCounted.Count > 0 ? $" ({string.Join(", ", notCounted)}, not counted)" : ""));
     }
 
     // The session that spent most in the last 15 minutes, its subagents included (their calls are the session's).
