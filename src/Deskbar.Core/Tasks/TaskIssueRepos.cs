@@ -63,6 +63,10 @@ public static class TaskIssueRepos
         task.Status is not (TaskStatus.Done or TaskStatus.Closed)
         && !task.Issues.Any(i => i.Side is IssueSide.Briefing or IssueSide.Picked);
 
+    /// <summary>What a click on a switch's three-state box does to the stored switch: none -> on -> off -> none.</summary>
+    public static Maybe<bool> NextSwitch(Maybe<bool> stored) =>
+        stored.HasValue ? stored.Value ? false : Maybe<bool>.None : true;
+
     /// <summary>A switch key, trimmed and lower case, or a failure naming the two accepted forms.</summary>
     public static Result<string> SwitchKey(string? word) =>
         (word ?? "").Trim().ToLowerInvariant() is var key && KeyShape.IsMatch(key)

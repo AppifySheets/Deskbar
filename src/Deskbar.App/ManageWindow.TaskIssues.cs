@@ -42,21 +42,28 @@ public partial class ManageWindow
         Closed += (_, _) => watch.Dispose();
     }
 
+    // What the panel last showed, as text. A redraw whose rows come out the same is skipped: StateChanged fires on every
+    // window move, and rebuilding the panel under the pointer could swallow a click.
+    string shownTaskIssues = "";
+
     void ShowTaskIssues()
     {
         if (taskIssues is null) return;
         var switches = manager.State.TaskIssueSwitches;
         var repos = taskIssues.OpenTaskRepos().Concat(switches.Repos.Keys).Distinct().Order().ToArray();
         var owners = repos.Select(r => r.Split('/')[0]).Concat(switches.Owners.Keys).Distinct().Order().ToArray();
+        var rows = owners
+            .SelectMany(owner => new[] { (Key: owner, Stored: switches.Owners, Note: OwnerNote(owner, switches), Indent: 0.0, Weight: FontWeights.SemiBold) }
+                .Concat(repos.Where(r => r.StartsWith(owner + "/", StringComparison.Ordinal))
+                    .Select(repo => (Key: repo, Stored: switches.Repos, Note: RepoNote(repo), Indent: 20.0, Weight: FontWeights.Normal))))
+            .ToArray();
+        var signature = string.Join('\n', rows.Select(r => $"{r.Key}|{(r.Stored.TryGetValue(r.Key, out var on) ? on.ToString() : "-")}|{r.Note}"));
+        if (signature == shownTaskIssues) return;
+        shownTaskIssues = signature;
         TaskIssuesPanel.Children.Clear();
-        if (owners.Length == 0)
+        if (rows.Length == 0)
             TaskIssuesPanel.Children.Add(new TextBlock { Text = "No open task works in a GitHub repository yet.", Opacity = 0.75 });
-        owners.ToList().ForEach(owner =>
-        {
-            TaskIssuesPanel.Children.Add(TaskIssueRow(owner, switches.Owners, OwnerNote(owner, switches), 0, FontWeights.SemiBold));
-            repos.Where(r => r.StartsWith(owner + "/", StringComparison.Ordinal)).ToList().ForEach(repo =>
-                TaskIssuesPanel.Children.Add(TaskIssueRow(repo, switches.Repos, RepoNote(repo), 20, FontWeights.Normal)));
-        });
+        rows.ToList().ForEach(r => TaskIssuesPanel.Children.Add(TaskIssueRow(r.Key, r.Stored, r.Note, r.Indent, r.Weight)));
     }
 
     // One three-state row: the box named by the key, and the grey note after it.
@@ -88,9 +95,11 @@ public partial class ManageWindow
     {
         var switches = manager.State.TaskIssueSwitches;
         var map = key.Contains('/') ? switches.Repos : switches.Owners;
-        Maybe<bool> next = map.TryGetValue(key, out var now) ? now ? false : Maybe<bool>.None : true;
+        var next = TaskIssueRepos.NextSwitch(map.TryGetValue(key, out var now) ? now : Maybe<bool>.None);
         manager.SetTaskIssueSwitch(key, next).TapError(Complain);
-        // Redrawn even when the write failed or changed nothing, so the box shows the stored state, not WPF's own cycle.
+        // Rebuilt even when the write failed or changed nothing (the signature is cleared), so the box shows the stored
+        // state, not WPF's own cycle.
+        shownTaskIssues = "";
         ShowTaskIssues();
     }
 
@@ -99,8 +108,12 @@ public partial class ManageWindow
         : taskIssues!.OwnerOn(owner) is { HasValue: true } mine ? (mine.Value ? "on for private repositories" : "off")
         : "not known yet";
 
+    // Unknown facts say "not known yet", except where the owner is known not to be mine: the repository has no switch (an
+    // explicit one would make it known), so it is off unless switched on.
     string RepoNote(string repo) =>
-        (taskIssues!.EffectiveOn(repo) is { HasValue: true } on ? (on.Value ? "on" : "off") : "not known yet")
+        (taskIssues!.EffectiveOn(repo) is { HasValue: true } on ? (on.Value ? "on" : "off")
+            : taskIssues.OwnerOn(repo.Split('/')[0]) is { HasValue: true, Value: false } ? "off unless switched on"
+            : "not known yet")
         + (taskIssues.KnownKind(repo) is { HasValue: true } kind && kind.Value == RepoKind.Public
             ? $", issues go to {TaskIssueRepos.Target(repo, RepoKind.Public)} (private)"
             : "");

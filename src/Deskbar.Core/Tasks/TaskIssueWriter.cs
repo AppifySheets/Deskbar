@@ -223,12 +223,22 @@ public sealed class TaskIssueWriter : IDisposable
     public IReadOnlyList<string> OpenTaskRepos() =>
         tasks.Board.Tasks
             .Where(t => t.Status is not (TaskStatus.Done or TaskStatus.Closed))
-            .Select(t => TaskIssueRepos.RepoOf(t, originOf))
+            .Select(t => TaskIssueRepos.RepoOf(t, CachedOriginOf))
             .Where(r => r.HasValue)
             .Select(r => r.Value)
             .Distinct()
             .Order()
             .ToArray();
+
+    // Manage redraws on every state change, so the git config of each session folder is read once and a FOUND origin is
+    // kept for the run (UI thread only). A folder with no origin is never kept: it may become a checkout later (the
+    // project's rule of never caching a failure that can succeed).
+    readonly Dictionary<string, string> foundOrigins = new(StringComparer.OrdinalIgnoreCase);
+
+    Maybe<string> CachedOriginOf(string folder) =>
+        foundOrigins.TryGetValue(folder, out var known)
+            ? known
+            : originOf(folder).Tap(origin => foundOrigins[folder] = origin);
 
     // Whether a repository could be on whatever GitHub says it is: TaskIssueRepos.IsOn with the kind that defaults on.
     bool CouldBeOn(string repo, IssueRepoSwitches now) => TaskIssueRepos.IsOn(repo, RepoKind.Private, now, Mine);
