@@ -37,10 +37,28 @@ public sealed class PullRequestButtons(
     readonly CompositeDisposable running = new();
 
     /// <summary>A pull request was newly put on a task; <paramref name="taskIssue"/> is the task's issue to link, or none.</summary>
-    public void Recorded(IssueLink pullRequest, Maybe<IssueLink> taskIssue) =>
-        running.Add(Observable.FromAsync(() => Put(pullRequest, taskIssue))
+    // Each call's subscription leaves `running` when the call ends, so the set does not grow for the app's lifetime; it
+    // stays there only while the call is out, so Dispose can still cancel it.
+    public void Recorded(IssueLink pullRequest, Maybe<IssueLink> taskIssue)
+    {
+        var call = new SingleAssignmentDisposable();
+        running.Add(call);
+        call.Disposable = Observable.FromAsync(() => Put(pullRequest, taskIssue))
             .SubscribeOn(background ?? scheduler)
-            .Subscribe(_ => { }, e => trace?.Invoke($"pull request button: {pullRequest.Key}: {e.Message}")));
+            .Finally(() => running.Remove(call))
+            .Subscribe(_ => { }, e => trace?.Invoke($"pull request button: {pullRequest.Key}: {e.Message}"));
+    }
+
+    /// <summary>
+    /// The task issue to link beside a pull request's button: the task's Briefing issue, and only when it lives in the
+    /// pull request's own repository (owner and repository compared without case). An issue in a private companion
+    /// repository would show the companion's name in a public pull request, so a companion gives none (spec
+    /// docs/superpowers/specs/2026-12-10-task-issue-design.md, "The button"). Here, in Core, so the rule is tested.
+    /// </summary>
+    public static Maybe<IssueLink> TaskIssueFor(IssueLink pullRequest, Maybe<IssueLink> briefing) =>
+        briefing.Where(issue =>
+            issue.Owner.Equals(pullRequest.Owner, StringComparison.OrdinalIgnoreCase)
+            && issue.Repo.Equals(pullRequest.Repo, StringComparison.OrdinalIgnoreCase));
 
     async Task<Unit> Put(IssueLink pullRequest, Maybe<IssueLink> taskIssue)
     {

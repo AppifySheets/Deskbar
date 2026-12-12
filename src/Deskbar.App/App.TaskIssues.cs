@@ -106,10 +106,12 @@ public partial class App
     void PullRequestRecorded(Core.Tasks.IssueLink pullRequest, Guid taskId)
     {
         if (pullRequestButtons is not { } buttons) return;
-        var issue = tasks?.Board.Tasks.FirstOrDefault(t => t.Id == taskId)?.Issues
-            .Where(i => i.Side == Core.Tasks.IssueSide.Briefing && i.Link.Key.Split('#')[0] == pullRequest.Key.Split('#')[0])
+        var briefing = tasks?.Board.Tasks.FirstOrDefault(t => t.Id == taskId)?.Issues
+            .Where(i => i.Side == Core.Tasks.IssueSide.Briefing)
             .Select(i => Maybe.From(i.Link))
             .FirstOrDefault(Maybe<Core.Tasks.IssueLink>.None) ?? Maybe<Core.Tasks.IssueLink>.None;
+        // The same-repository rule lives in Core (PullRequestButtons.TaskIssueFor), where it is tested.
+        var issue = Core.Tasks.PullRequestButtons.TaskIssueFor(pullRequest, briefing);
         _ = LearnLoginThen(() => buttons.Recorded(pullRequest, issue));
     }
 
@@ -123,6 +125,11 @@ public partial class App
         {
             ClickTrace.Write($"pull request button: could not learn the gh login: {e.Message}");
         }
-        then();
+        // `then` runs unobserved (the caller discards this Task), so a throw is traced here rather than lost.
+        try { then(); }
+        catch (Exception e)
+        {
+            ClickTrace.Write($"pull request button: {e}");
+        }
     }
 }

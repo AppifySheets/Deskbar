@@ -626,6 +626,19 @@ in public. Deskbar opens one issue a minute for the open tasks in the repositori
 what each is in effect; `deskbar.cmd task-issues on|off|clear <owner or owner/repo>` and `task-issues list` do the same
 from a script. A session's `task brief` text, its context and decisions, appears on the issue and on the task's page.
 Switching a repository off stops further edits and deletes nothing.
+Each of those issues, and each pull request a session records on its task, starts with a "Start a Deskbar task" button.
+Anyone with Deskbar who clicks it (the button lives on the thread, so a colleague sees it too) gets a task of their own for
+that thread, in the workspace whose folder is a clone of the repository; the click asks the browser to open
+`deskbar://new/<thread address>`, and the task is found if one already holds the thread, never made twice. A click
+starts nothing and writes nothing to GitHub: the task waits on your board until you press Start, and only Start
+claims the thread and starts a session. A thread that is not a plain GitHub issue or pull request address is refused with
+a message, and so is anything on another host. On a pull request the button sits in the description behind a hidden
+first line, so Deskbar adds it once, and only to a pull request your own `gh` login opened. Next to it
+sits a link to the task's issue when that issue lives in the pull request's own repository (never one in a private
+companion, so a public pull request does not show the companion's name). A session that rewrites its pull request's
+description with `gh pr edit` gets the button put back. `deskbar.cmd task new-from <url>` does what the click does. A
+session that picked up a colleague's task issue is told to ask there, as a comment that starts with
+`<!-- deskbar:executor -->`, which wakes the owner's session.
 A script can add and change tasks with `deskbar.cmd task`, and every Claude Code session keeps a task of
 its own here: it joins the task its work continues or creates one, keeps a short status line on it, asks
 you through it (the task waits on you, in orange, with the question, and the pull request or page it wants you to

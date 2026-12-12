@@ -54,13 +54,14 @@ public static class TaskIssueBody
     //   - any other drive path, with a backslash or a forward slash ("C:\x", "C:/x"); the drive letter must not follow a
     //     letter or digit, or "http://" would read as the drive "p:/";
     //   - a Git Bash drive path ("/c/Users/..."): one letter between two slashes, something after it, and the lookbehind
-    //     keeps a URL ("github.com/c/d", "http://c/d") and a relative path ("src/a/b", "./c/x") out of it;
+    //     keeps a URL ("github.com/c/d", "http://c/d"), a relative path ("src/a/b", "./c/x") and a markdown link
+    //     target ("[readme](/d/readme.md)", a link on the issue's own site) out of it;
     //   - UNC paths ("\\server\share\...").
     static readonly Regex LocalPath = new(
         @"file://[^\s)>\]]*"
         + @"|(?<![A-Za-z0-9])[A-Za-z]:[\\/](?:Users|home|Program Files(?: \(x86\))?)(?:[\\/][\w.()-]+(?: [\w.()-]+)*(?=[\\/]))*[\\/]?[^\s)>\]]*"
         + @"|(?<![A-Za-z0-9])[A-Za-z]:[\\/][^\s)>\]]*"
-        + @"|(?<![\w:/.])/[A-Za-z]/[^\s)>\]]+"
+        + @"|(?<![\w:/.])(?<!\]\()/[A-Za-z]/[^\s)>\]]+"
         + @"|\\\\[^\s\\]+\\[^\s)>\]]*",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 

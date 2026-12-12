@@ -847,9 +847,17 @@ public static class SessionBriefing
     // CLAUDE INBOX (spec step 10): a thread the task has Picked, whether the inbox took it or the session ran `task issue`,
     // is somebody else's request. The session may answer on the thread from the code and history, but the user decides
     // anything that changes the world, so it asks through `task ask` first. One sentence per open picked thread.
+    //
+    // A COLLEAGUE'S TASK ISSUE (spec docs/superpowers/specs/2026-12-10-task-issue-design.md, "Asking on another task's
+    // issue"): when the picked thread's body is another Deskbar task's own issue (the task's description, which the inbox
+    // took from the thread, ends in a `deskbar:task` marker), the thread is that task's briefing, and the owner's session is
+    // woken by a comment on it that starts with the Picked marker. Saying so lets the session ask its question there.
     static string ColleagueHint(TaskItem task) =>
         string.Concat(task.Issues.Where(i => !i.Closed && i.Side == IssueSide.Picked)
-            .Select(i => $" {i.Link.Label} is a colleague's request, not your user's: answer it on the thread from the code and history, and ask your user with task ask before changing code, pushing, closing or merging."));
+            .Select(i => $" {i.Link.Label} is a colleague's request, not your user's: answer it on the thread from the code and history, and ask your user with task ask before changing code, pushing, closing or merging."
+                + (TaskIssueBody.TaskIdOf(task.Description).HasValue
+                    ? $" {i.Link.Label} is the briefing of a colleague's Deskbar task: put questions about it there as comments, and start them with `{TaskIssues.OwnMarker(i.Side, i.Link.Kind)}`, which wakes the owner's session."
+                    : "")));
 
     static string Same(string markdown) => markdown;
 

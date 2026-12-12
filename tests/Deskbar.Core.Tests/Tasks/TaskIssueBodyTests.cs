@@ -245,6 +245,16 @@ public sealed class TaskIssueBodyTests
         Assert.Contains($"- Status: In progress, {text}\n", Render(task));
     }
 
+    // PR 1 parked minor: a root-relative markdown link target ("](/d/readme.md)") looks like a Git Bash drive path but is a
+    // link on the issue's own site, so the scrub leaves it alone; the same path as bare text still goes.
+    [Fact]
+    public void A_root_relative_markdown_link_survives_the_scrub()
+    {
+        var task = NewTask("Links") with { StatusLine = "read [the readme](/d/readme.md) and /d/notes.txt" };
+
+        Assert.Contains("- Status: In progress, read [the readme](/d/readme.md) and (local file)\n", Render(task));
+    }
+
     // Final review F4: free text cannot open an HTML comment that would hide State and the hidden marker lines.
     [Fact]
     public void A_comment_opener_in_free_text_is_neutralised()

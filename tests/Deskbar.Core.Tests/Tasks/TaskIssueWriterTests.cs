@@ -830,4 +830,91 @@ public sealed class TaskIssueWriterTests
         Assert.Empty(rig.GitHub.Of("create"));
         Assert.Empty(rig.Task(ids[0]).Issues);
     }
+
+    // PR 1 parked minor: the refusal line has its own kind, so a write line an earlier failure left on the task (said once
+    // per kind per run) does not swallow it.
+    [Fact]
+    public void A_refusal_line_is_not_swallowed_by_an_earlier_write_line()
+    {
+        var hub = new Hub { CreateError = "gh timed out after 20 s" };
+        var (board, ids) = Board(Shop);
+        using var rig = new Rig(board, hub: hub);
+        rig.First();
+        Assert.Single(rig.Lines(ids[0]));
+
+        hub.CreateError = "Issues are disabled for this repo (HTTP 410)";
+        rig.Next(10);
+
+        Assert.Equal(2, rig.Lines(ids[0]).Count);
+        Assert.Contains("octo-me/shop refuses new issues", rig.Lines(ids[0])[1]);
+    }
+
+    // PR 1 parked minor: an edit or a state change refused because of the repository (archived, 403, 404, 410) is
+    // remembered for the run as a create's refusal is: no task's issue there is written again, and one line is said.
+    [Fact]
+    public void An_archived_repository_stops_edits_for_the_run()
+    {
+        var hub = new Hub { EditAnswer = Result.Failure("Repository was archived so is read-only (HTTP 403)") };
+        var (made, ids) = Board(Shop, Shop);
+        var board = ids.Select((id, i) => (id, i)).Aggregate(made, (b, x) =>
+            b.AddIssue(x.id, new IssueLink("octo-me", "shop", 100 + x.i), IssueSide.Briefing, Made).Value
+                .BriefingWritten(x.id, new BriefingSync("old", $"Task {x.i + 1}", false, Made.AddHours(-1))).Value);
+        using var rig = new Rig(board, hub: hub);
+
+        rig.First();
+        rig.Next(30);
+
+        // The first edit found out; the second task's edit, due in the same tick, and every later one are held back.
+        Assert.Single(rig.GitHub.Of("edit"));
+        Assert.Single(rig.Lines(ids[0]));
+        Assert.Contains("octo-me/shop refuses", rig.Lines(ids[0])[0]);
+        Assert.Empty(rig.Lines(ids[1]));
+    }
+
+    // PR 1 parked minor: a task may hold several Filed threads in the target; every one is read before anything is created.
+    [Fact]
+    public void Every_filed_thread_in_the_target_is_checked_before_creating()
+    {
+        var (made, ids) = Board(Shop);
+        var first = new IssueLink("octo-me", "shop", 7);
+        var second = new IssueLink("octo-me", "shop", 8);
+        var board = made.AddIssue(ids[0], first, IssueSide.Filed, Made).Value.AddIssue(ids[0], second, IssueSide.Filed, Made).Value;
+        var hub = new Hub();
+        hub.Issues.Add(new FoundIssue(first, "Someone else's", "No marker here\n", false));
+        hub.Issues.Add(new FoundIssue(second, "Task 1", $"_Kept by Deskbar_\n\n<!-- deskbar:task {ids[0]} -->\n", false));
+        using var rig = new Rig(board, hub: hub);
+
+        rig.First();
+
+        Assert.Equal(["read octo-me/shop#7", "read octo-me/shop#8"], rig.GitHub.Of("read"));
+        Assert.Empty(rig.GitHub.Of("create"));
+        Assert.Contains(rig.Task(ids[0]).Issues, i => i.Link == second && i.Side == IssueSide.Briefing);
+    }
+
+    // PR 1 parked minor: the look's reads are gh calls against the same hourly limit, so they are counted, and a look the
+    // budget holds waits for a later tick (nothing is created blind).
+    [Fact]
+    public void Looking_for_an_earlier_issue_counts_against_the_budget()
+    {
+        // 60 tasks with issues whose bodies changed long ago spend the whole hour in edits; the last task wants a look
+        // (it holds a Filed thread) and then an issue. With every read counted the look is held and nothing is created.
+        var (made, ids) = Board(Enumerable.Repeat(Shop, 61).ToArray());
+        var filed = new IssueLink("octo-me", "shop", 7);
+        var board = ids.Take(60).Select((id, i) => (id, i)).Aggregate(made, (b, x) =>
+        {
+            var withIssue = b.AddIssue(x.id, new IssueLink("octo-me", "shop", 100 + x.i), IssueSide.Briefing, Made).Value;
+            return withIssue.BriefingWritten(x.id, new BriefingSync("old", $"Task {x.i + 1}", false, Made.AddHours(-1))).Value;
+        }).AddIssue(ids[60], filed, IssueSide.Filed, Made).Value;
+        var hub = new Hub();
+        hub.Issues.Add(new FoundIssue(filed, "Someone else's", "No marker\n", false));
+        using var rig = new Rig(board, hub: hub);
+
+        rig.First();
+
+        // The opening goes first in the tick: its read takes write number 1, its create number 2, its button edit 3, and
+        // the body edits fill the rest of the 60; the read being counted leaves one fewer edit than without it.
+        Assert.Single(rig.GitHub.Of("read"));
+        Assert.Equal(58, rig.GitHub.Of("edit").Count);
+        Assert.Single(rig.GitHub.Of("create"));
+    }
 }
