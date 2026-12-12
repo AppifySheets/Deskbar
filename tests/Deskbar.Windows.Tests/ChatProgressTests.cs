@@ -190,9 +190,14 @@ public class ChatProgressTests
         Assert.Equal(" · compacting the conversation before resuming · 42 s", line.WorkingWords);
         Assert.Equal("", line.BackgroundWords);
 
-        // The resume: no clock is known, and live with no turn yet still says it.
-        line.Show(ChatProgress.None, [], live: true, waking: new ClaudeWakeStep(ClaudeWakeStep.WakingWords, Maybe<DateTimeOffset>.None));
+        // The resume: no clock is known.
+        var waking = new ClaudeWakeStep(ClaudeWakeStep.WakingWords, Maybe<DateTimeOffset>.None);
+        line.Show(ChatProgress.None, [], live: false, waking: waking);
         Assert.Equal(" · waking the session", line.WorkingWords);
+
+        // Once the session runs its transcript decides: idle hides the line, however long the wake step lingers.
+        line.Show(ChatProgress.None, [], live: true, waking: waking);
+        Assert.Equal(Visibility.Collapsed, line.Visibility);
 
         // The turn has begun: the transcript's own words win.
         line.Show(Working(since: -5), [Run("r1", Step("a", "git fetch"))], live: true, waking: compacting);

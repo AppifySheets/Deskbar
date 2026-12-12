@@ -15,6 +15,6 @@ public sealed record ClaudeWakeStep(string Words, Maybe<DateTimeOffset> Since)
     /// <summary>The words while the conversation is compacted before its resume (ClaudeSessions.CompactBeforeWake).</summary>
     public const string CompactingWords = "compacting the conversation before resuming";
 
-    /// <summary>The words while Deskbar wakes the session otherwise: the resume itself, and until the list shows it busy.</summary>
+    /// <summary>The words while Deskbar wakes the session otherwise: the resume itself, until the session runs.</summary>
     public const string WakingWords = "waking the session";
 }

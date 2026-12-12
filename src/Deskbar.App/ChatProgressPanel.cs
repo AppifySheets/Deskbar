@@ -146,10 +146,12 @@ internal sealed class ChatProgressPanel : StackPanel
     public void Show(ChatProgress? progress, IReadOnlyList<ChatItem> items, bool live, ClaudeWakeStep? waking = null)
     {
         var p = progress ?? ChatProgress.None;
-        // WHILE DESKBAR WAKES THE SESSION (Deskbar task 05ff383d): the compaction before a resume and the resume itself,
-        // when the session is not live, or live with no turn yet (the resume went, the transcript has not shown its turn).
-        // A turn already under way says what it does itself, so the wake step gives way to it.
-        var wake = live && p.Working ? null : waking;
+        // WHILE DESKBAR WAKES THE SESSION (Deskbar task 05ff383d): the compaction before a resume and the resume itself, both
+        // while the session is not live. Once it runs, its transcript decides, turn or no turn: the wake step's own end is
+        // only seen at the next session list (up to a poll later), and a message's resume keeps counting as taken for two
+        // polls after it went (ClaudeSessions.MessageTail), so a live session's idle page would say "waking" under a reply
+        // already written (review of the branch).
+        var wake = live ? null : waking;
         var on = live && (p.Working || Running(p.Background, now()).Any()) || wake is not null;
         Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         if (!on)
