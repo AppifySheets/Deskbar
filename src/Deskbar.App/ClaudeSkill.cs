@@ -725,7 +725,7 @@ static class ClaudeSkill
           The user would rather click than type, so give every decision with a few short answers (a choice between
           options, yes or no) its answer buttons: end the stdin text with a line `--options`, then up to 4 answers, one
           per line, each at most 40 characters ("A (my pick)", "B", "Yes", "Not yet"). A question whose lines start
-          "A: ...", "B: ..." gets a button per letter even without them, but your own words are better. A pull request
+          "A: ...", "B. ..." or "C) ..." gets a button per letter even without them, but your own words are better. A pull request
           to merge gets no buttons: Deskbar gives it its own "To merge" section, which an ask with options leaves.
           Once you have asked, end your turn and wait for the answer. Do not build "the rest meanwhile": anything you
           build that the answer decides is a choice made without the user. Put the choices you would make into the
