@@ -2895,7 +2895,9 @@ public partial class App : Application
             // placement PR 2), counted as the local cap counts them.
             sessionsInTurn: () => claudeSessions.SessionsInTurn(),
             // And reads, for each of them, what this PC's keep-warm judges by (part B: the client decides, ClaudeSessions.Hosted.cs).
-            warmth: claudeSessions.WarmthOf);
+            warmth: claudeSessions.WarmthOf,
+            // And this PC's own machine-busy state, so the client pauses them while THIS PC is busy (part B).
+            load: claudeSessions.LoadNow);
         // And relays a hosted session's permission questions to the client's task page, applying the clicks that come back.
         hostedQuestionRelay = new Deskbar.Hosting.HostedQuestionRelay(PermissionDesk, remoteLink!, remoteHosting.TaskOfSession,
             manager.StateChanged.StartWith(System.Reactive.Unit.Default).Select(_ => manager.State.ClaudePermissionsInEffect),
@@ -2915,14 +2917,17 @@ public partial class App : Application
         // And sends them this PC's comments, Stop and End (remote sessions step 5, part A), queued while the server is away.
         hostedActs = new Remote.HostedActSender(tasks!, remoteLink!, hostedStarts, Path.Combine(AppPaths.NewStateDir, "remote"),
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
-            ClickTrace.Write);
+            ClickTrace.Write, wakes!.Record);
         // End on a hosted session crosses the link too.
         claudeSessions.EndHosted = hostedActs.End;
         // And keep-warm, judged here from the facts the server sends, its rounds carried out there (part B, "this PC decides").
         claudeSessions.HostedWarmthOf = session => session.Host.HasValue && hostedStarts is { } known
             ? known.WarmthOf(session.Host.Value, session.Id) : Maybe<Core.Remote.HostedWarmth>.None;
         claudeSessions.CanAskHosted = hostedActs.CanAsk;
-        claudeSessions.AskHosted = hostedActs.Ask;
+        // And the busy pause, by the server's own load (part B, "busy pause decided on the server").
+        claudeSessions.HostedLoadOf = server => hostedStarts?.LoadOf(server) ?? Maybe<(Maybe<DateTimeOffset>, string, bool)>.None;
+        claudeSessions.HostedBusy = sessionId => hostedStarts?.Busy(sessionId) ?? false;
+        claudeSessions.AskHosted = (taskId, session, kind, text, within) => hostedActs.Ask(taskId, session, kind, text, within);
         // And shows the questions those sessions ask as cards on their tasks' pages (copies of the server's), sending the
         // clicks back. RemoteControl decides which copies a card would show.
         hostedQuestionMirror = new Remote.HostedQuestionMirror(PermissionDesk, tasks!, remoteLink!, control.HostedQuestions,
@@ -3092,7 +3097,9 @@ public partial class App : Application
             // Remote sessions step 5, part A: a comment for a session the paired server runs crosses the link (WakePlan.Server)
             // instead of the old "comments do not reach it there yet".
             ToServerTakes = session => hostedActs?.Takes(session) ?? false,
-            ToServer = (taskId, session, message, comments) => hostedActs?.Comment(taskId, session, message, comments),
+            ToServer = (taskId, session, message, comments, reason, turnAge, intoTurnOnly) =>
+                hostedActs?.Comment(taskId, session, message, comments, reason, turnAge, intoTurnOnly),
+            ToServerInTurn = sessionId => hostedStarts?.Busy(sessionId) ?? false,
         };
         // The bar's "4 wait" counts the deliveries the waker holds for a slot (usage pacing step 3).
         claudeSessions.HeldDeliveries = () => commentWaker?.HeldCount ?? 0;

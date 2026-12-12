@@ -36,6 +36,21 @@ public sealed partial class ClaudeSessions
     public Maybe<UsageCall> CallAfter(string sessionId, string folder, DateTimeOffset since) =>
         HostedTail(sessionId, folder).Bind(tail => ResumeCompaction.FirstCallAfter(tail, since));
 
+    /// <summary>
+    /// This PC's machine-busy state for the paired client (part B, the busy pause decided on the server): how long its busy
+    /// spell has lasted, why, and whether it is still measuring. Read on the pool by RemoteHosting: `load` and the settings are
+    /// immutable values swapped whole on the UI thread, so a read sees one or the other, never half of one.
+    /// </summary>
+    public HostedLoad LoadNow()
+    {
+        var settings = manager.State.BusySettings;
+        var state = load;
+        var now = scheduler.Now;
+        return new HostedLoad(
+            settings.On && state.BusySince.TryGetValue(out var since) ? (long)Math.Max(0, (now - since).TotalMilliseconds) : null,
+            state.Why, state.Measuring(now, settings.Window));
+    }
+
     Maybe<IReadOnlyList<string>> HostedTail(string sessionId, string folder) =>
         Maybe.From(ClaudeTranscript.PathOf(claudeHome, folder, sessionId))
             .Where(File.Exists)
@@ -49,6 +64,19 @@ public sealed partial class ClaudeSessions
     // a KeepWarm act (HostedRound). The session's hooks reach this PC as for any hosted session, so the desk hears the round's
     // Stop as usual; then, or when the round times out, FinishRound ends it on the server (EndHostedRound), which answers with
     // the reply's call, and the round is measured with it here (Measured), as a local round is.
+
+    // ---- THE CLIENT'S SIDE: THE BUSY PAUSE BY THE SERVER'S LOAD (part B, BusyPauseTick) ----
+
+    /// <summary>The server's busy state as it last reported it (HostedStarts.LoadOf); none for a server that sent none.</summary>
+    public Func<Guid, Maybe<(Maybe<DateTimeOffset> Spell, string Why, bool Measuring)>> HostedLoadOf { get; set; } =
+        _ => Maybe<(Maybe<DateTimeOffset>, string, bool)>.None;
+
+    /// <summary>Whether the server's latest rows say this hosted session is busy in a turn (HostedStarts.Busy).</summary>
+    public Func<string, bool> HostedBusy { get; set; } = _ => false;
+
+    // A turn began by the session's hooks and has not ended (they reach this PC for a hosted session too).
+    bool HookTurn(string sessionId) =>
+        tasks.TurnsStarted.TryGetValue(sessionId, out var began) && !(tasks.TurnsEnded.TryGetValue(sessionId, out var ended) && ended >= began);
 
     /// <summary>The facts the server sent for a hosted session (HostedStarts.WarmthOf); none until they come.</summary>
     public Func<TaskSession, Maybe<HostedWarmth>> HostedWarmthOf { get; set; } = _ => Maybe<HostedWarmth>.None;

@@ -134,4 +134,25 @@ public sealed class HostedActsTests
 
         Assert.Null(((HostedRows)LinkJson.Read(json).Value).Rows[0].Warmth);
     }
+
+    // Part B, the busy pause: the server's load rides on its rows, and a message for the running turn carries its age.
+    [Fact]
+    public void The_servers_load_and_a_turns_age_survive_a_round_trip()
+    {
+        LinkMessage rows = new HostedRows([]) { Load = new HostedLoad(90_000, "CPU 91%", false) };
+        LinkMessage act = new HostedAct(Guid.NewGuid(), TaskId, "session-1", HostedActKind.Comment, "wait") { TurnAgeMs = 42_000, IntoTurnOnly = true };
+
+        Assert.Equal(new HostedLoad(90_000, "CPU 91%", false), ((HostedRows)LinkJson.Read(LinkJson.Write(rows)).Value).Load);
+        var back = (HostedAct)LinkJson.Read(LinkJson.Write(act)).Value;
+        Assert.Equal(42_000, back.TurnAgeMs);
+        Assert.True(back.IntoTurnOnly);
+    }
+
+    // An older server sends no load, and an older client no turn age: both read as none.
+    [Fact]
+    public void No_load_and_no_turn_age_read_as_none()
+    {
+        Assert.Null(((HostedRows)LinkJson.Read(LinkJson.Write(new HostedRows([]))).Value).Load);
+        Assert.Null(((HostedAct)LinkJson.Read(LinkJson.Write(new HostedAct(Guid.NewGuid(), TaskId, "s", HostedActKind.Comment, "x"))).Value).TurnAgeMs);
+    }
 }

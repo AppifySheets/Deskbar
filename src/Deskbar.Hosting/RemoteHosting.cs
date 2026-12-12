@@ -39,7 +39,8 @@ namespace Deskbar.Hosting;
 // One act the client asked for on a hosted session (remote sessions step 5, part A), as RemoteHosting hands it to the app
 // that carries it out: Kind is one of HostedActKind, SessionId the session's full id, ShortId the one `claude --bg` printed
 // (none when the record never learned it), Folder the server's own folder it runs in, Text the message of a comment.
-public sealed record HostedActRequest(string Kind, string SessionId, Maybe<string> ShortId, string Folder, string Text);
+public sealed record HostedActRequest(string Kind, string SessionId, Maybe<string> ShortId, string Folder, string Text, long? TurnAgeMs = null,
+    bool IntoTurnOnly = false);
 
 // What carrying an act out came to: the road (HostedActRoad), and for a keep-warm round's end the reply's call (part B).
 public sealed record HostedActOutcome(string Road, UsageCall? Reply = null);
@@ -96,9 +97,13 @@ public sealed class RemoteHosting : IDisposable
         IObservable<IReadOnlyCollection<ClaudeAgent>> live, Func<Maybe<string>> busyHold, Action<string> trace, Func<bool>? relaysCards = null,
         Func<HostedActRequest, Task<Result<HostedActOutcome>>>? act = null,
         Func<IReadOnlyDictionary<string, long>>? sessionMemory = null,
-        Func<int>? sessionsInTurn = null, Func<string, string, Maybe<HostedWarmth>>? warmth = null)
+        Func<int>? sessionsInTurn = null, Func<string, string, Maybe<HostedWarmth>>? warmth = null,
+        Func<HostedLoad>? load = null)
     {
         this.sessionsInTurn = sessionsInTurn ?? (() => 0);
+        // Part B: this PC's machine-busy state, sent on every set of rows so the client pauses hosted sessions while this PC
+        // is busy. None by default: the rows carry none, and no hosted session is paused.
+        this.load = load;
         // Step 5, part B: what keep-warm on the client judges a hosted session by, read from its transcript here (by its
         // session id and this PC's folder). None by default: the rows carry no facts, and the client keeps it no warmer.
         this.warmth = warmth ?? ((_, _) => Maybe<HostedWarmth>.None);
@@ -474,7 +479,8 @@ public sealed class RemoteHosting : IDisposable
             ? Result.Failure<HostedActOutcome>("the server has no record of this session any more")
             : request.Kind is HostedActKind.Comment or HostedActKind.Stop or HostedActKind.End or HostedActKind.KeepWarm or HostedActKind.KeepWarmEnd
                 ? await Carry(new HostedActRequest(request.Kind, known.Value.SessionId ?? request.SessionId,
-                    known.Value.ShortId.AsMaybe(), known.Value.Folder, request.Text)).ConfigureAwait(false)
+                    known.Value.ShortId.AsMaybe(), known.Value.Folder, request.Text, request.TurnAgeMs,
+                    request.IntoTurnOnly)).ConfigureAwait(false)
                 : Result.Failure<HostedActOutcome>($"this server does not know the act {request.Kind}");
         trace($"remote hosting: {request.Kind} {request.Id:N} for {request.SessionId} of task {request.TaskId}: {(done.IsSuccess ? done.Value.Road : done.Error)}");
         var reply = done.IsSuccess
@@ -782,6 +788,7 @@ public sealed class RemoteHosting : IDisposable
     }
 
     readonly Func<string, string, Maybe<HostedWarmth>> warmth;
+    readonly Func<HostedLoad>? load;
 
     // ONE SEND AT A TIME (review of the branch): the rows are taken, then the transcripts read for their warmth, which takes
     // a varying while; two polls close together could otherwise send their rows out of order, and the client would hold the
@@ -808,7 +815,7 @@ public sealed class RemoteHosting : IDisposable
         ValueList<HostedSession> sessions;
         lock (gate)
         {
-            rows = book.Rows() with { RelaysCards = relaysCards() };
+            rows = book.Rows() with { RelaysCards = relaysCards(), Load = Result.Try(() => load?.Invoke()).GetValueOrDefault() };
             sessions = book.Sessions;
         }
         // Each row with a session gets its warmth (part B), read on the pool: a transcript tail is a file read, and this

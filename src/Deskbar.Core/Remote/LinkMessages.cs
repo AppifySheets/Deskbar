@@ -131,7 +131,17 @@ public sealed record HostedRows(ValueList<HostedRow> Rows) : LinkMessage
     // which never comes (plan docs/superpowers/plans/2026-12-11-hosted-permission-cards.md, R3). An older server's rows
     // have no such field and read as false.
     public bool RelaysCards { get; init; }
+
+    // Step 5, part B: the server's own load, as its machine-busy hold reads it, so the client pauses hosted sessions while
+    // THE SERVER is busy (Petre: "busy pause decided on the server"). An older server's rows have none: no pause.
+    public HostedLoad? Load { get; init; }
 }
+
+// The server's machine-busy state (ClaudeSessions.MachineBusy on the server, judged by its own settings). BusyForMs: how long
+// its busy spell has lasted, none while it is calm or its setting is off. A length, never a moment: the two PCs' clocks need
+// not agree. Why: the spell's reason (the CPU or memory averages). Measuring: its Deskbar has not yet measured a whole window
+// since it started, so "calm" is not yet known and carry-ons wait (MachineLoadState.Measuring).
+public sealed record HostedLoad(long? BusyForMs, string Why, bool Measuring);
 
 // What keep-warm on the client needs to judge a hosted session (remote sessions step 5, part B; Petre's pick B: "this PC
 // decides"), read by the server from the session's transcript, which exists only there: the last billed call (none when the
@@ -240,7 +250,18 @@ public sealed record HostedAnswered(Guid Id, string Error) : LinkMessage;
 // for a comment, as the client's waker composed it; empty for a stop or an end. Id names the act: the client sends it again
 // until a HostedActDone with that Id comes back (the link may drop either message), and the server answers a repeat it has
 // already carried out with the first answer instead of doing it twice (HostedActs.Seen on the server).
-public sealed record HostedAct(Guid Id, Guid TaskId, string SessionId, string Kind, string Text) : LinkMessage;
+public sealed record HostedAct(Guid Id, Guid TaskId, string SessionId, string Kind, string Text) : LinkMessage
+{
+    // Step 5, part B: a message for the turn the session is in now (a busy pause, or a comment the user wrote while it
+    // works), with how long ago that turn began as this PC saw it from the session's hooks. The server puts it into the
+    // session's mid-turn file, which its mail hook hands over after the next tool call, and refuses it once the turn is
+    // over. None: a message for the session's next turn, as in part A.
+    public long? TurnAgeMs { get; init; }
+
+    // Only for that turn (a busy pause): refused once the turn is over, never left for the next one. Without it (a comment
+    // the user wrote while the session works) a turn that ended meanwhile takes the message by the usual road (review).
+    public bool IntoTurnOnly { get; init; }
+}
 
 // Server to client: what became of a HostedAct. Road is one of HostedActRoad when it was carried out; Error says why not,
 // and is then the line the client writes on the task.

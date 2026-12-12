@@ -282,6 +282,22 @@ public sealed class HostedStarts : IDisposable
     public Maybe<bool> Knows(Guid server, string sessionId) =>
         latest.TryGetValue(server, out var rows) ? rows.Rows.Any(r => r.SessionId == sessionId) : Maybe<bool>.None;
 
+    // The load each server last reported, by server (UI thread).
+    ImmutableDictionary<Guid, (Maybe<DateTimeOffset> Spell, string Why, bool Measuring)> loads =
+        ImmutableDictionary<Guid, (Maybe<DateTimeOffset> Spell, string Why, bool Measuring)>.Empty;
+
+    /// <summary>
+    /// The server's machine-busy state as it last reported it (part B): its spell's start in this PC's time (none while it is
+    /// calm), why, and whether it is still measuring. None for a server that sent no load (an older one, or none yet).
+    /// </summary>
+    // Only while the server is connected (review of the branch): a server that went away says nothing about its load now,
+    // and its last busy spell would go on pausing its sessions.
+    public Maybe<(Maybe<DateTimeOffset> Spell, string Why, bool Measuring)> LoadOf(Guid server) =>
+        loads.TryGetValue(server, out var load)
+            && link.Servers.FirstOrDefault(s => s.Id == server) is { Status.State: LinkState.Connected }
+            ? load
+            : Maybe<(Maybe<DateTimeOffset>, string, bool)>.None;
+
     /// <summary>
     /// The keep-warm facts the server sent for this session on its latest rows (remote sessions step 5, part B), none until
     /// a row with them comes.
@@ -328,6 +344,13 @@ public sealed class HostedStarts : IDisposable
                 : row).ToValueList(),
         };
         latest = latest.SetItem(server, rows);
+        // The server's load (part B): its spell's start in this PC's time, kept while the spell lasts so it does not drift
+        // with each set of rows (the pause is once per spell, judged against this start).
+        loads = loads.SetItem(server, rows.Load is { BusyForMs: { } busyFor } load
+            ? (Spell: loads.TryGetValue(server, out var before) && before.Spell.HasValue ? before.Spell : Maybe.From(ui.Now - TimeSpan.FromMilliseconds(busyFor)),
+                load.Why, load.Measuring)
+            : (Spell: Maybe<DateTimeOffset>.None, rows.Load?.Why ?? "", rows.Load?.Measuring ?? false));
+        if (rows.Load is null) loads = loads.Remove(server);
         var machine = MachineOf(server, "the other PC");
         foreach (var row in rows.Rows)
         {
