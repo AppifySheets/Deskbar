@@ -694,7 +694,7 @@ public static class SessionBriefing
     /// the limit-resume fix): it is told it continues that session's work and must not create a task (Continued).
     /// </remarks>
     public static string Start(ClaudeHookEvent e, Maybe<TaskItem> own, IReadOnlyList<TaskItem> offered, Func<string, string>? expand = null,
-        string family = "", bool reopened = false, bool continued = false)
+        string family = "", bool reopened = false, bool continued = false, bool held = false)
     {
         var head = Intro(e.SessionId)
             .Concat(own.HasValue
@@ -702,7 +702,13 @@ public static class SessionBriefing
                    LinkLine(own.Value, e.SessionId)]
                 : continued ? Continued(e.SessionId, offered) : Choice(e.SessionId, offered))
             .ToArray();
-        string[] tail = ["", .. Commands(e.SessionId)];
+        // A RESUME THAT STILL HOLDS ITS EARLIER BRIEFING (task c1c79bff, BriefingInTranscript) gets the own task, its link
+        // and its family as always, since those move while the session is away, but not the commands again: one line
+        // points at the copy already in its conversation. Only for a session on its own task, not one just reopened (that
+        // copy may predate the close): a session choosing a task needs the full text.
+        string[] tail = held && own.HasValue && !reopened
+            ? ["", HeldLine]
+            : ["", .. Commands(e.SessionId), DigestLine(e.SessionId)];
         // THE WHOLE BRIEFING IS BOUNDED, not only its blocks (task 8985ca7e). The family and the linked tasks are each cut
         // at FamilyLength, but the briefing carries both (RemoteControl.AroundOf) after the own task and before the
         // commands, so a subtask in a large family with many related tasks came to well over Claude Code's 10,000
@@ -716,6 +722,20 @@ public static class SessionBriefing
             : family;
         return Joined([.. head, .. around.Length > 0 ? [around] : Array.Empty<string>(), .. tail]);
     }
+
+    // What a resume that still holds its earlier briefing reads in place of the commands (Start, `held`).
+    internal const string HeldLine =
+        "The task commands and rules from Deskbar's earlier briefing in this conversation still apply, with this session's id.";
+
+    // THE COMMANDS' DIGEST, the last line of every full briefing and never of a held one (task c1c79bff, review of the
+    // branch). BriefingInTranscript counts an earlier briefing as still holding only when its digest is today's: a Deskbar
+    // release that changed a command or a rule changes the digest, and the next resume gets the full text again. Eight
+    // hex digits of a SHA-256 over the commands as this session reads them.
+    internal const string DigestPrefix = "Deskbar briefing ";
+
+    internal static string DigestLine(string sessionId) =>
+        DigestPrefix + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(Joined(Commands(sessionId)))))[..8] + ".";
 
     // The briefing's lines as Claude Code reads them: one per line, ending with a newline.
     static string Joined(IEnumerable<string> lines) => string.Join("\n", lines) + "\n";
@@ -1026,9 +1046,13 @@ public static class SessionBriefing
 
     static string Prefix(string id) => id.Length > 8 ? id[..8] : id;
 
+    // The part of the briefing's first line that names the session: BriefingInTranscript looks for it in the transcript to
+    // tell this session's own briefing from one a forked copy inherited.
+    internal static string IntroMarker(string sessionId) => $"this Claude Code session is {sessionId}.";
+
     static IEnumerable<string> Intro(string sessionId) =>
     [
-        $"Deskbar keeps the user's task list, and this Claude Code session is {sessionId}.",
+        $"Deskbar keeps the user's task list, and {IntroMarker(sessionId)}",
         $"Run every command below in your working folder through {Shim} (%APPDATA%\\Deskbar\\deskbar.cmd; in Git Bash \"$APPDATA/Deskbar/deskbar.cmd\").",
     ];
 

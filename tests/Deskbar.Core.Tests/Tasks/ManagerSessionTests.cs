@@ -476,9 +476,9 @@ public class ManagerSessionTests
         Assert.Contains($"{Shim} task ask -", text);
         Assert.Contains($"{Shim} task answered", text);
         Assert.Contains("Never relay a task's own question", text);
-        // Task 7290502b: a relay wake lifts that rule while the user is away, and the answer goes back on the task with
-        // the quote marker, which the task's session takes as the user's own reply. Still under the 40 line cap.
-        Assert.Contains("a Deskbar wake hands you them while the user is away", text);
+        // Task c1c79bff: the relay wake while away is off, so the briefing no longer promises one. An answer the user
+        // gives through the manager still goes back on the task with the quote marker. Still under the 40 line cap.
+        Assert.DoesNotContain("while the user is away", text);
         Assert.Contains($"Their answer to a task's question you relayed goes on that task: task comment <id> - starting \"{ManagerSession.QuoteMarker}\"", text);
         Assert.True(text.Split('\n').Length < 40);
     }

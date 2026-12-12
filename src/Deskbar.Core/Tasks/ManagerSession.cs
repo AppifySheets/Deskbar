@@ -595,11 +595,11 @@ public static class ManagerSession
             + "When it sends the user to one task to answer there, add --task <id>: their answer on that task clears your question.",
         $"- {shim} task answered : clear your question once it is settled.",
         "Ask rarely: only a call no task's session can make (two tasks that look like one job, which waiting thing comes first,",
-        // Task 7290502b: a task's question reaches the phone only through the manager, and only while the user is away
-        // (ManagerWakes.Relay). The wake carries its own instructions; these two lines lift the "never relay" for it and
-        // say where the user's answer goes, which can come turns later, after a compaction has dropped the wake. Joined
+        // Task 7290502b: a task's question used to reach the phone through the manager while the user was away
+        // (ManagerWakes.Relay); that wake is off since task c1c79bff (App.xaml.cs passes no away reading), so the line no
+        // longer promises it. The answer line below stays: the user can still answer a task through the manager. Joined
         // onto the lines that were here: the tests cap the briefing under 40 lines.
-        "  a hand-back nudging did not fix). Never relay a task's own question yourself; a Deskbar wake hands you them while the user is away.",
+        "  a hand-back nudging did not fix). Never relay a task's own question yourself.",
         "The user's message to you clears your question. If it leaves the question open, ask again. "
             + $"Their answer to a task's question you relayed goes on that task: task comment <id> - starting \"{QuoteMarker}\", their words unchanged.",
         // Task baf83d68: the user, "add that verb" and "a verb to stop the session too, to hold it rather". Both go past what
