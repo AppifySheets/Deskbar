@@ -31,6 +31,8 @@ namespace Deskbar.Core.Tasks;
 //     reported deployed). A task that also waits on another app's redeploy is not settled by Deskbar's own version;
 //   * every pull request the question links is one the task records (its own work, covered by the line above). A question
 //     linking anything else ("merge [#712] next") is about that link and is left to its own watch;
+//   * it asks nothing besides the update: no "?" outside its links (Deskbar-reports #28, see A QUESTION THAT ALSO ASKS
+//     FOR DECISIONS below);
 //   * the task began waiting BEFORE this Deskbar started (runningSince). The update is what restarted it, so a question
 //     asked before the start and a change running after it means the update landed after the ask. A question asked
 //     while this build already ran the change is about something else (a session should not ask the user to install what
@@ -45,6 +47,14 @@ namespace Deskbar.Core.Tasks;
 // such a question is settled whenever it was asked, as long as the version it names is the one this build runs. The
 // age rule still guards every unmarked question and every hand-over that names no version ("redeploy the site", asked by
 // a task that also records a Deskbar pull request, is not answered by Deskbar's own version).
+//
+// A QUESTION THAT ALSO ASKS FOR DECISIONS (Deskbar-reports #28, 2026-12-12). Task debee034 asked "Close the nine fixed
+// reports, then answer two decisions. All the fixes run in your 2.6.149 ... build it, yes or no? ... a mockup first, yes
+// or no?". It named a version only to say the fixes were already running, its task recorded two Deskbar pull requests,
+// and it linked no pull request, so every line of the rule held once 2.6.150 started: Deskbar settled it and told the
+// session not to ask again, and the closing and both decisions were dropped. The deploy hand-over already had to ask
+// nothing else; now every question does. One with a "?" outside its links asks for an answer, not an install, so the
+// running build leaves it waiting, and the deploy wake (DeployWaits) or the session itself takes it from there.
 //
 // WHAT FOLLOWS (TaskService.SettleRunning): the question is settled with a line in the thread naming the version and the
 // pull requests, and the session is woken through the watch's nudges to report the deploy and finish (deployed, done). Its
@@ -125,6 +135,9 @@ public static class RunningQuestions
         && (task.WaitingSince.GetValueOrDefault(task.Raised) < runningSince || NamesTheInstall(task, build))
         && Ours(task, build).Count > 0
         && AskedPullRequests.In(task.Question.Value).All(link => task.PullRequests.Any(p => p.Key == link.Key))
+        // A question that asks something besides the install (a "?" outside its links) is a decision, and no version
+        // makes it (Deskbar-reports #28, see A QUESTION THAT ALSO ASKS FOR DECISIONS above).
+        && !AskedPullRequests.AsksSomethingElse(task.Question.Value)
         // Arrived, not Of: whether the change runs, not whether the line shows the disc (Of takes it off a task the user
         // wrote on after an earlier deploy report, task b6c34eb5, and that task's update question must still settle).
         && RunningChanges.Arrived(task, build, facts).Stage == DeliveryStage.Running;

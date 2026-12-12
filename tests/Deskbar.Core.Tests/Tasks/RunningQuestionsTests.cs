@@ -289,6 +289,21 @@ public sealed class RunningQuestionsTests
         Assert.Equal(TaskStatus.WaitingOnYou, Task(s, id).Status);
     }
 
+    // Deskbar-reports #28: a question that named the running version only to say the fixes were in, then asked the user to
+    // close reports and answer two yes-or-no decisions, was settled once the build carried the task's pull requests. It
+    // names a version this build has reached and links no pull request, so only its "?" tells it is a decision.
+    [Fact]
+    public void A_question_that_names_a_running_version_but_asks_for_decisions_is_left_alone()
+    {
+        var (s, id, _) = Waiting("Close the nine fixed reports, then answer two decisions. All the fixes run in your 2.6.76.\n\n"
+            + "1. Close a task's own window when it is marked finished: build it, yes or no?\n2. A mockup first, yes or no?",
+            deploy: false, options: null, Pr697);
+
+        Updated(s, Facts((Pr697, Running)));
+
+        Assert.Equal(TaskStatus.WaitingOnYou, Task(s, id).Status);
+    }
+
     [Fact]
     public void A_question_with_answer_buttons_is_left_alone()
     {
