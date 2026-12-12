@@ -542,7 +542,7 @@ starts Claude and then opens the task in a window of its own, for a task you wan
 terminal or window opens, and the keyboard goes back to where you were typing: the task starts in the background. The
 "running · pending" chip after the kind buttons counts every task Claude runs or is about to run, whoever it is assigned
 to; click it for the list, pending first and the task you just started highlighted, and click a task to open it. The camera beside the flag toggles does the same with a picture of the window you were working in: the task gets the picture and the window's name, and Claude starts on it. Type `/` at the start of the box to pick one of the repo's own Claude Code
-skills for that workspace, the ones its repos keep in `.claude/skills` (the list comes from Claude Code itself), and the session starts by running it. A line on the bar has no tick box, so a long title
+skills for that workspace, the ones its repos keep in `.claude/skills` (the list comes from Claude Code itself), and the session starts by running it. The microphone at the box's right end (or Ctrl+M) records a voice note and writes its words into the box, on this PC, in English or Georgian; every task and comment box has one (see [Voice notes](docs/features/tasks.md#voice-notes)). A line on the bar has no tick box, so a long title
 gets its whole second row; click a line to open its task in the tasks panel, and close it there or
 with Close in the line's right-click menu, with six seconds to undo. In the tasks panel a line you close
 keeps its place, struck through and with Undo, for as long as you keep working in the panel, so the lines

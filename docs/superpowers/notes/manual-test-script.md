@@ -2898,3 +2898,22 @@ TI5. In Manage, untick the private repository (off). Rename one of its tasks: th
 TI6. Press the owner's box until it is filled, off and on in turn; each click writes the switch, and `deskbar.cmd task-issues list` shows it. `task-issues clear <owner>` puts the box back to filled.
 TI7. A repository that is not yours is off by default and its row says "off" or "not known yet". Tick it: its tasks get issues from the next tick.
 TI8. Have the task's session run `task brief -` with a few lines on stdin. The issue body shows the text, and the task's page shows it under the description with its time. A second `task brief -` replaces it on both. A task with no brief shows nothing under the description.
+
+## Voice notes
+
+(Design `docs/superpowers/specs/2026-12-12-voice-notes-design.md`, pull request 1: Whisper on this PC, no Gemini yet.) Needs a microphone. Run VN1 on the published single-file exe, not the Debug build: it is the one thing the build cannot prove.
+
+VN1. Publish the single-file exe as `release.yml` does and start it with `DESKBAR_APPDATA` on a scratch folder. Record a short English note. Words appear; the trace log (`%TEMP%\deskbar-trace.log`, with tracing on) has a "voice:" line naming the route. If instead the line under the box says the words could not be made with a DLL message, Whisper's native libraries were not found in the extraction folder (see the header of `src/Deskbar.Windows/Voice/WhisperEngine.cs`).
+VN2. First use with no model in `%LOCALAPPDATA%\Deskbar\models`: the line asks "Download the speech model (190 MB)?". Cancel leaves the box as it was. Download shows a percentage, then the line says the model is ready and the next click records (it does not start recording by itself, since you may have walked away). A second box asked during the download shares it rather than starting another. Cut the network halfway: the line says so in red and no `.part` file is left in the models folder.
+VN3. Turn off microphone access for apps in Windows Settings, then click the microphone. The line says microphone access is off, in red, with "Open settings", which opens Settings at Privacy, Microphone. Turn access back on and the next click records.
+VN4. In the bar's add box: Ctrl+M starts, the box edge turns red, the dot pulses, the clock counts and the meter moves when you talk. Enter stops and "Writing it down…" shows, then the words land at the caret with a space before them. Esc during recording throws it away and leaves the text; Esc afterwards clears the box as before.
+VN5. A note under half a second says it was too short. Silence says "No words were heard." Neither posts anything.
+VN6. Talk past five minutes: the recording stops by itself at 5:00 and its words are written.
+VN7. With Keep recordings on (the default), add a task from the panel's add box with a voice note. The task's description shows a play chip with the length; click plays, click again stops. The file is under `task-audio\<task id>` in the state folder. `task list` shows the description without the recording line.
+VN8. Post a comment with a voice note and no typed words. The comment is the words plus a chip. Drop the waiting chip with its x before posting instead: only the words post, and the temp file in `%TEMP%\Deskbar-voice` is gone.
+VN9. Untick Keep recordings in Manage. Record a note: words land, no chip waits under the box, and nothing is added under `task-audio`.
+VN10. Set Language to Georgian in Manage (or `deskbar.cmd voice-language georgian`) and say a Georgian sentence: Georgian script lands. Back to Detect: a Georgian note and an English note each come out in their own script.
+VN11. The manager's comment box: record, stop, Enter. The manager's page message carries the words and no recording line.
+VN12. Start recording in a task's comment box, then let the panel redraw (another task changes). The recording carries on in the new box and its words land there.
+VN13. The subtask box: record a note, add the subtask. The subtask's description has the chip; Esc on the subtask box while a recording waits drops it.
+VN14. Delete a task that has recordings: its `task-audio\<task id>` folder goes with it.
