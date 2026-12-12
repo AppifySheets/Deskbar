@@ -170,6 +170,10 @@ static class ClaudeHooks
         // print nothing, which leaves Claude Code's own dialog to decide.
         ("PermissionRequest", on && tasks ? [permissionCommand is not null ? PermissionEntry(permissionCommand) : Entry(taskCommand)] : []),
         ("Elicitation", on && tasks ? [Entry(taskCommand)] : []),
+        // Interrupt (Claude Code 2.1.335 and later): a turn stopped by Esc, a stop request or a refused permission runs no
+        // Stop hook, and this is how Deskbar hears it ended (task 5dd21d5c, RemoteControl.TurnInterrupted). No matcher, so
+        // every source (user, session, system) reaches it. An older Claude Code never fires it.
+        ("Interrupt", on && tasks ? [Entry(taskCommand)] : []),
     ];
 
     // Whether a refused call's retry asks the user (task 686bc5c6): the retry script is given, and the permission card's

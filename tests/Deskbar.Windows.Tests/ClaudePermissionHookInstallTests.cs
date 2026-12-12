@@ -111,4 +111,20 @@ public sealed class ClaudePermissionHookInstallTests : IDisposable
         Assert.Null(Entries());
         Assert.Null(JsonNode.Parse(File.ReadAllText(Settings))!["hooks"]!["Elicitation"]);
     }
+
+    // Task 5dd21d5c: the task events also hold one task-script entry on Interrupt, with no matcher so every source (user,
+    // session, system) reaches it, and the task events turned off take it out again.
+    [Fact]
+    public void The_task_events_hold_one_interrupt_entry()
+    {
+        JsonArray? Interrupt() => JsonNode.Parse(File.ReadAllText(Settings))!["hooks"]?["Interrupt"]?.AsArray();
+        ClaudeSkill.Sync(true, true, home, Deskbar);
+
+        var entry = Interrupt()!.Single()!.AsObject();
+        Assert.Null(entry["matcher"]);
+        Assert.Contains(ClaudeSkill.TaskHookScriptName, entry["hooks"]![0]!["command"]!.GetValue<string>());
+
+        ClaudeSkill.Sync(true, false, home, Deskbar);
+        Assert.Null(Interrupt());
+    }
 }

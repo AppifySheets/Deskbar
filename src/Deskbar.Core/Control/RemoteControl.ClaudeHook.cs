@@ -57,6 +57,9 @@ namespace Deskbar.Core.Control;
 //                        session picks the plan's execution method itself (task 1d9b2ce5, PlanChoice).
 //   PreToolUse           only for AskUserQuestion, Claude Code's multiple-choice dialog: its questions become the task's
 //                        question, as `task ask` would make them (task 493b7ba9, DialogQuestion). Nothing to read.
+//   Interrupt            a turn was stopped (Esc, a stop request, a refused permission, a rewind; Claude Code 2.1.335 and
+//                        later): the turn ends for the cap and the working halo, as a Stop ends it, and any question a
+//                        dialog of that turn left on a task is settled (task 5dd21d5c, TurnInterrupted). Nothing to read.
 //   PermissionDenied     auto mode refused a call: recorded, and answered `retry: true`, so the session's retry goes to the
 //                        user's approval instead (task 686bc5c6, RemoteControl.Refused.cs). Only while the card is on.
 //
@@ -307,6 +310,8 @@ public sealed partial class RemoteControl
                 tasks?.Board.TaskOf(hook.SessionId).Map(t => t.QuestionIsDeploy).GetValueOrDefault(false) ?? false), blinked, WakeReason.SetAside)
             : AskedInChat(hook) ? Nudge(hook, SessionBriefing.QuestionNudge, blinked, WakeReason.ClosingQuestion)
             : Parked(hook) ? Nudge(hook, SessionBriefing.ParkedNudge, blinked, WakeReason.Parked) : blinked),
+        // An interrupted turn ends here, as a Stop's would (TurnInterrupted). Claude Code ignores this hook's output.
+        "Interrupt" => TurnInterrupted(hook),
         _ => tasks is { } service && !hook.Headless && manager.State.ClaudeTasksInEffect
             ? TaskEvent(service, hook, Folder(from) ?? Folder(hook.Folder))
             : Quiet,
@@ -780,6 +785,23 @@ public sealed partial class RemoteControl
         return reply;
     }
 
+    // AN INTERRUPT ENDS THE TURN TOO (Deskbar task 5dd21d5c). A turn stopped by Esc, Ctrl+C, a stop request, a refused
+    // permission or a rewind runs no Stop hook, so before Claude Code 2.1.335 Deskbar never heard it end: TurnRunning stayed
+    // true until the session's next Stop (its old summary named "an Esc interrupt" as a known wrong answer), and the
+    // working halo kept the session busy until the next session list. 2.1.335 added the Interrupt event for exactly this
+    // turn; its `source` says who stopped it (user, session, system) and `reason` how (stop, permission_denied, rewind,
+    // other). Every one of them ends the turn, so neither field is read. The same two exceptions as TurnOver's: a subagent
+    // of the session's own still running in the background (if a later Claude Code sends background_tasks here), and a
+    // subagent's own hook (agent_id set), which is not the session's turn. It ends the turn without counting as a reply
+    // (TaskService.TurnEnded's `replied`): a turn stopped before Claude said anything answers no waiting question. A
+    // keep-warm round's interrupt never gets here (KeptWarm). Nothing comes back: Claude Code ignores this hook's output
+    // except terminalSequence.
+    ControlReply TurnInterrupted(ClaudeHookEvent hook)
+    {
+        if (!hook.BackgroundAgent && !hook.FromSubagent) tasks?.TurnEnded(hook.SessionId, replied: false);
+        return Quiet;
+    }
+
     // EVERY PROMPT STARTS A TURN for the cap (task 777a8519, review of the branch). Prompted marks it too, but only for the
     // prompts that reach TaskEvent: a headless run, a throwaway session and the manager are answered before it, while
     // TurnOver marks every Stop. Without this mark such a session, once its first Stop was heard, would read as idle on
@@ -839,6 +861,11 @@ public sealed partial class RemoteControl
                 desk.Stopped(hook.SessionId);
                 return true;
             case "Notification" when desk.InTurn(hook.SessionId):
+                return true;
+            // A round stopped mid-turn (task 5dd21d5c, Claude Code 2.1.335's Interrupt) ends the round as its Stop would,
+            // so the session's next real Stop is not eaten as the round's, and no rule takes it for a turn of work.
+            case "Interrupt" when desk.InTurn(hook.SessionId):
+                desk.Stopped(hook.SessionId);
                 return true;
             default:
                 return false;
