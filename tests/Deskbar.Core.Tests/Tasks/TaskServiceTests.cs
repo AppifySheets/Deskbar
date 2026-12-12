@@ -18,6 +18,23 @@ public sealed class TaskServiceTests
 
     TaskService NewService() => new(store, () => clock);
 
+    // A task added to be sorted out is free (no workspace) and flagged in the same save, so nothing sees it unflagged.
+    [Fact]
+    public void AddSortOut_makes_a_free_task_sorting_out()
+    {
+        var s = NewService();
+        var saves = store.Saves;
+
+        var task = s.AddSortOut("Reply to the landlord", Quadrant.IV, "about the deposit").Value;
+
+        Assert.True(task.SortingOut);
+        Assert.True(task.WorkspaceId.HasNoValue);
+        Assert.Equal("about the deposit", task.Description);
+        Assert.Equal(saves + 1, store.Saves);
+        Assert.True(Assert.Single(s.Board.Tasks).SortingOut);
+        Assert.True(store.Stored.Tasks.Single().SortingOut);
+    }
+
     static TaskSession Session(string id, DateTimeOffset at) => new(id, @"C:\repos\TaskSpaces", at, Maybe<DateTimeOffset>.None);
 
     // A session on the paired server keeps the server's id on every entry a handler makes for it (remote sessions step 4,

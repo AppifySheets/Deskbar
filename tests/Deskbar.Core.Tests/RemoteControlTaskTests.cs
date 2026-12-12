@@ -90,6 +90,32 @@ public class RemoteControlTaskTests
         Assert.False(Json(reply).GetProperty("claudes").GetBoolean());
     }
 
+    // `task add --sort-out <title>`: the "Sort it out" target's pipe twin. A free task flagged for the sort-out session,
+    // answered as `task add` answers, whatever workspace the caller is in.
+    [Fact]
+    public void Task_add_with_sort_out_adds_a_free_sorting_out_task()
+    {
+        var manager = Started();
+        Editor(manager, 0x10, "TaskSpaces", "Deskbar");
+
+        var reply = Run(manager, "task", "add", "--sort-out", "Reply to the landlord", "--from", @"C:\repos\TaskSpaces\.claude\worktrees\x");
+
+        Assert.Equal(ControlReply.Ok, reply.ExitCode);
+        Assert.True(Only.SortingOut);
+        Assert.True(Only.WorkspaceId.HasNoValue);
+        Assert.Equal("Reply to the landlord", Only.Title);
+        Assert.Equal(JsonValueKind.Null, Json(reply).GetProperty("workspace").ValueKind);
+    }
+
+    [Fact]
+    public void Task_add_with_sort_out_refuses_a_workspace()
+    {
+        var manager = Started();
+        var before = tasks.Board;
+
+        AssertRefusedAndUnchanged(Run(manager, "task", "add", "--sort-out", "X", "--workspace", "Deskbar"), before);
+    }
+
     [Fact]
     public void Add_with_none_makes_a_free_note()
     {
@@ -1504,7 +1530,7 @@ public class RemoteControlTaskTests
              // Task 57d6d241: what each session spent in the limit window, or since a time.
              "costs --window | --since <time>",
              "overview", "show <id>",
-             "add <title>|- [--workspace <name>|none] [--important] [--urgent] [--parent <id>] [--session <session>]", "close <id> [--stop-claude|--anyway]",
+             "add <title>|- [--workspace <name>|none] [--important] [--urgent] [--parent <id>] [--sort-out] [--session <session>]", "close <id> [--stop-claude|--anyway]",
              // Task e58a63c4: the Stop button's twin.
              "stop-claude <id>",
              // Task 423db406: the mode menu's twin.

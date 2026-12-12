@@ -118,6 +118,15 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     public Result<TaskItem> AddNote(string title, Maybe<Guid> workspace, Quadrant quadrant = Quadrant.IV, Maybe<Guid> parent = default, string description = "") =>
         Made(at => Board.AddNote(title, workspace, at, makeId(), quadrant, parent), description);
 
+    // A FREE TASK TO BE SORTED OUT (the add boxes' "Sort it out" target, `task add --sort-out`). It is AddNote's board path
+    // with no workspace, and the SortingOut flag is set on the task BEFORE the board is committed: one save and one pulse,
+    // so there is no window in which the task exists unflagged and triage could take it.
+    public Result<TaskItem> AddSortOut(string title, Quadrant quadrant = Quadrant.IV, string description = "") =>
+        Made(at => Board.AddNote(title, Maybe<Guid>.None, at, makeId(), quadrant).Map(made => FlaggedSortingOut(made.Board, made.Task)), description);
+
+    static (TaskBoard Board, TaskItem Task) FlaggedSortingOut(TaskBoard board, TaskItem task) =>
+        (new TaskBoard(board.Tasks.Select(t => t.Id == task.Id ? t with { SortingOut = true } : t).ToArray()), task with { SortingOut = true });
+
     // A NEW TASK AND ITS DESCRIPTION IN ONE SAVE (Deskbar task b329f56a). The pipe's task-making forms split their text
     // into a title and a description (TaskText); the description goes on the new task before the board is committed, so
     // nothing (the panel, the bar, another session's `task list`) ever sees the task without it, and one pulse is sent.

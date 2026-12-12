@@ -111,14 +111,16 @@ public static class ControlUsage
                 + "      closed, unknown); subtasks indented, snoozed ones counted. It opens with two lines: the machine's load\n"
                 + "      against the machine-busy thresholds, and the tasks that hold keeps back and how"),
             new("task", "show <id>", "one task in full, its thread included (the JSON of list, for one task)"),
-            new("task", "add <title>|- [--workspace <name>|none] [--important] [--urgent] [--parent <id>] [--session <session>]",
+            new("task", "add <title>|- [--workspace <name>|none] [--important] [--urgent] [--parent <id>] [--sort-out] [--session <session>]",
                 "add a note to the backlog (with --session, linked as related to that session's own task);\n"
                 + "      without --workspace it goes on the workspace of the VS Code window\n"
                 + "      whose folder holds the caller's own folder, else on the workspace of the\n"
                 + "      latest task worked on in that folder's repo; - reads the title from stdin;\n"
                 + "      the text's first line is the title and the lines below it the description (with --session\n"
                 + "      the title is at most 80 characters, as task new's);\n"
-                + "      --important and --urgent set its flags, and it goes to the top of the quadrant they give"),
+                + "      --important and --urgent set its flags, and it goes to the top of the quadrant they give;\n"
+                + "      --sort-out makes a free task flagged to be sorted out (a session files it into the right\n"
+                + "      workspace and repo), and takes no --workspace or --parent"),
             new("task", "close <id> [--stop-claude|--anyway]", "close a task: it leaves the bar and the window's open tasks; one Claude is still working on needs --stop-claude, which stops its background sessions; one that still asks something or has a live session, and whose work is not merged, needs --anyway"),
             new("task", "stop-claude <id>", "stop the turn Claude is on for a task, as Esc does in a terminal: its background sessions end the turn and stay idle with their conversation, and the task stays open"),
             new("task", "mode <id> manual|acceptEdits|plan|auto|bypass", "switch the permission mode of the task's running background session, as Shift+Tab does in its terminal (the mode menu under a task page's comment box); refused while a Deskbar terminal window is open on it or a question waits in it"),

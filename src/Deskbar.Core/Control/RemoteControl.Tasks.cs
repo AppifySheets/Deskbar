@@ -15,7 +15,7 @@ namespace Deskbar.Core.Control;
 //   task list [--closed|--waiting]
 //   task overview                     (one line per open task, for the manager session: TaskOverview)
 //   task show <id>                    (one task as `list` prints it, thread text included)
-//   task add <title>|- [--workspace <name>|none] [--important] [--urgent] [--parent <id>] [--session <sid>]
+//   task add <title>|- [--workspace <name>|none] [--important] [--urgent] [--parent <id>] [--sort-out] [--session <sid>]
 //   task close <id> [--stop-claude|--anyway]
 //   task end-sessions <id> [<session>]  (End and End all sessions, Deskbar-reports #32)
 //   task reopen <id>
@@ -964,6 +964,9 @@ public sealed partial class RemoteControl
         public bool Important { get; init; }
 
         public bool Urgent { get; init; }
+
+        // --sort-out: a free task flagged to be sorted out by a session (the add boxes' "Sort it out" target).
+        public bool SortOut { get; init; }
     }
 
     // One positional title, then --workspace, --important and --urgent at most once each, in any order (Ruling 37: the
@@ -976,6 +979,7 @@ public sealed partial class RemoteControl
         ["--important", .. var more] when !o.Important => ParseAddFrom(more, o with { Important = true }),
         ["--urgent", .. var more] when !o.Urgent => ParseAddFrom(more, o with { Urgent = true }),
         ["--parent", var p, .. var more] when o.Parent is null => ParseAddFrom(more, o with { Parent = p }),
+        ["--sort-out", .. var more] when !o.SortOut => ParseAddFrom(more, o with { SortOut = true }),
         [var option, ..] when option.StartsWith("--", StringComparison.Ordinal) => o with { Bad = $"Unexpected {option}" },
         [var title, .. var more] when o.Title is null => ParseAddFrom(more, o with { Title = title }),
         [var extra, ..] => o with { Bad = $"Unexpected '{extra}': a title with spaces needs quotes" },
@@ -998,8 +1002,15 @@ public sealed partial class RemoteControl
             o.Bad is { } bad ? bad
             : o.Title is null ? "A task needs a title"
             : text.IsFailure ? text.Error
+            : o.SortOut && (o.Workspace is not null || o.Parent is not null) ? "--sort-out makes a free task: it takes no --workspace or --parent"
             : null;
         if (failure is not null) return ControlReply.Fail(failure);
+
+        // A task to be sorted out is free and flagged in one save (TaskService.AddSortOut); the session files it afterwards,
+        // so the caller's own workspace is deliberately NOT looked up.
+        if (o.SortOut)
+            return service.AddSortOut(text.Value.Title, QuadrantOf.Flags(o.Important, o.Urgent), text.Value.Description)
+                .Match(task => Success(Describe(task)), ControlReply.Fail);
 
         // With --parent and no --workspace the note goes where its parent is, not to the caller's workspace (subtasks
         // spec, after the builder check): a subtask belongs with its parent. `--workspace none` still means none (final
