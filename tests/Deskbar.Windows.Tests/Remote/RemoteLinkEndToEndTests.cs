@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
 using Deskbar.App.Remote;
+using Deskbar.Hosting;
 using Deskbar.Core;
 using Deskbar.Core.Control;
 using Deskbar.Core.Remote;
@@ -24,7 +25,7 @@ public sealed class RemoteLinkEndToEndTests
 
         public Pc(string name)
         {
-            Host = new RemoteLinkHost(Manager, new MemorySecretStore(), "test-" + name,
+            Host = new RemoteLinkHost(new WorkspaceHostSettings(Manager), new MemorySecretStore(), "test-" + name,
                 addressesOnThisMachine: () => [IPAddress.Parse("192.168.1.5")], bindAs: _ => IPAddress.Loopback, trace: _ => { });
             Control = new RemoteControl(Manager, remote: Host);
         }
