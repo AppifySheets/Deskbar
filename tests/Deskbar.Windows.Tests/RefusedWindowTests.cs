@@ -69,13 +69,17 @@ public class RefusedWindowTests
     public void A_managed_out_of_memory_is_not_a_refusal() =>
         Assert.False(RefusedWindow.Is(new OutOfMemoryException()));
 
-    // The counts are real numbers from this test process, and far from the quota.
+    // The counts are real numbers from this test process. They are not asserted to be far from the quota: the test host
+    // is shared with every other test in this assembly, many of which build real WPF windows, and by the end of a CI run
+    // its count can pass 9,000 (Release run 49014674323 failed here on 2026-12-12). What this pins is that the counts
+    // read and that NearQuota is the 9,000 threshold applied to them; the quota itself is pinned by the tests above,
+    // which build their GuiObjects by hand.
     [Fact]
-    public void This_process_counts_are_readable_and_ordinary()
+    public void This_process_counts_are_readable_and_near_quota_follows_them()
     {
         var mine = GuiObjects.OfThisProcess();
-        Assert.True(mine.User >= 0 && mine.Gdi >= 0);
-        Assert.False(mine.NearQuota);
+        Assert.True(mine.User >= 0 && mine.Gdi >= 0, $"read {mine}");
+        Assert.Equal(mine.User >= GuiObjects.NearQuotaAt || mine.Gdi >= GuiObjects.NearQuotaAt, mine.NearQuota);
     }
 }
 
