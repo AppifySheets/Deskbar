@@ -1265,19 +1265,27 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
                 .ForEach(id => MarkFixedBy(id, fixer.Id));
         });
 
+    // A deleted task's files go with it: its pictures (task-images\<id>) and, since voice notes, its kept recordings
+    // (task-audio\<id>, TaskAudio). Each folder on its own, so one that cannot be removed does not keep the other.
     void DeleteImages(Guid id)
     {
         if (filesRoot is null) return;
-        var folder = Path.Combine(filesRoot, TaskImages.Folder, id.ToString());
-        Result.Try(() => { if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true); }, e => e.Message)
-            .TapError(e => trace?.Invoke($"tasks: the images of deleted task {id} were not removed: {e}"));
+        new[] { TaskImages.Folder, TaskAudio.Folder }.ToList().ForEach(kind =>
+        {
+            var folder = Path.Combine(filesRoot, kind, id.ToString());
+            Result.Try(() => { if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true); }, e => e.Message)
+                .TapError(e => trace?.Invoke($"tasks: the {kind} of deleted task {id} were not removed: {e}"));
+        });
     }
 
     /// <summary>
     /// The markdown with every image path of ours made absolute under the state folder, for a Claude session's Read
-    /// tool (TaskImages.Expand); as stored when there is no state folder.
+    /// tool (TaskImages.Expand); as stored when there is no state folder. Voice notes' recording lines are taken out
+    /// first (TaskAudio.Strip): a session cannot hear them, the note's words are already text, and this is the one door
+    /// every session-bound text goes through (`task list`, the briefings, a delivered comment, a fold-in nudge).
     /// </summary>
-    public string ExpandImages(string markdown) => filesRoot is null ? markdown : TaskImages.Expand(markdown, filesRoot);
+    public string ExpandImages(string markdown) =>
+        filesRoot is null ? TaskAudio.Strip(markdown) : TaskImages.Expand(TaskAudio.Strip(markdown), filesRoot);
 
     /// <summary>
     /// ExpandImages run backwards (task 98f5441f): a picture line written with the absolute path a session was given,

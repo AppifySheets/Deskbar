@@ -352,8 +352,11 @@ public static class TaskViews
     /// </summary>
     public static string PlainFirstLine(string markdown)
     {
-        var parts = TaskImages.Split(markdown ?? "");
+        // A voice note's recording line (TaskAudio) is not text either: a description of a recording alone reads "recording".
+        var heard = TaskAudio.Split(markdown ?? "");
+        var parts = TaskImages.Split(heard.Text);
         if (parts.Text.Trim().Length == 0 && parts.Images.Count > 0) return "image";
+        if (parts.Text.Trim().Length == 0 && heard.Recordings.Count > 0) return "recording";
         var line = parts.Text.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? "";
         line = System.Text.RegularExpressions.Regex.Replace(line, @"^(#{1,6}\s+|[-*+]\s+|>\s*|\d+[.)]\s+)", "");
         return PlainInline(line).Trim();

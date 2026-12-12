@@ -316,6 +316,11 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
         // The sound when a task asks the user something (Deskbar-reports #12, RemoteControl.ClaudeHook.cs): the setting.
         ("question-sound", []) => QuestionSoundCommand("status"),
         ("question-sound", [var questionSound]) => QuestionSoundCommand(questionSound),
+        // Voice notes' two settings in Manage (RemoteControl.Voice.cs): the language and whether recordings are kept.
+        ("voice-language", []) => VoiceLanguageCommand("status"),
+        ("voice-language", [var voiceLanguage]) => VoiceLanguageCommand(voiceLanguage),
+        ("voice-keep", []) => VoiceKeepCommand("status"),
+        ("voice-keep", [var voiceKeep]) => VoiceKeepCommand(voiceKeep),
         // Keeping the manager running for the phone app (task 21fa2d8a, RemoteControl.ClaudeHook.cs): the setting.
         ("manager-keep", []) => ManagerKeepCommand("status"),
         ("manager-keep", [var managerKeep]) => ManagerKeepCommand(managerKeep),

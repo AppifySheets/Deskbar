@@ -24,6 +24,14 @@
 
   <ItemGroup>
     <PackageReference Include="CSharpFunctionalExtensions" Version="3.7.0" />
+    <!-- Voice notes (docs/superpowers/specs/2026-12-12-voice-notes-design.md). NAudio.Wasapi (MIT)
+         records the microphone through WasapiRecorder, the non-obsolete capture API of NAudio 3.
+         Whisper.net (MIT) turns the recording into words with whisper.cpp; Whisper.net.Runtime is
+         its CPU build, four native DLLs for win-x64 (about 1.9 MB). WhisperEngine.cs says how they
+         are found inside the single-file exe. -->
+    <PackageReference Include="NAudio.Wasapi" Version="3.3.0" />
+    <PackageReference Include="Whisper.net" Version="1.9.1" />
+    <PackageReference Include="Whisper.net.Runtime" Version="1.9.1" />
     <PackageReference Include="Slions.VirtualDesktop" Version="6.9.2" />
     <PackageReference Include="System.Management" Version="10.0.10" />
     <PackageReference Include="System.Reactive" Version="7.0.0" />
