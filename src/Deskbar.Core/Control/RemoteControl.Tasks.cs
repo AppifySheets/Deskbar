@@ -774,7 +774,7 @@ public sealed partial class RemoteControl
         description = Expanded(task.Description),
         // The session's context and decisions (`task brief`, TaskItem.Brief): the text, or null for none.
         brief = task.Brief.HasValue ? task.Brief.Value.Text : null,
-        thread =task.Comments.Select(c => withText(c)
+        thread = task.Comments.Select(c => withText(c)
             ? (object)new
             {
                 id = c.Id,
