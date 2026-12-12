@@ -118,6 +118,33 @@ public class VoiceSettingsTests
         Assert.Contains("voice-language", ControlUsage.LineFor("voice-language"));
         Assert.Contains("voice-keep", ControlUsage.LineFor("voice-keep"));
         Assert.Contains("voice-microphone", ControlUsage.LineFor("voice-microphone"));
+        Assert.Contains("voice-screens", ControlUsage.LineFor("voice-screens"));
+    }
+
+    // --- screenshots while speaking (Deskbar task 7387962b) ---------------------------------------------------------------
+
+    [Fact]
+    public void Screenshots_are_off_until_turned_on_and_survive_a_save()
+    {
+        Assert.False(AppState.Empty.VoiceScreenshots);
+        var dir = Scratch();
+        Assert.True(new JsonPersistenceStore(dir).Save(AppState.Empty with { VoiceScreenshots = true }).IsSuccess);
+
+        Assert.True(new JsonPersistenceStore(dir).Load().Value.VoiceScreenshots);
+    }
+
+    [Fact]
+    public void Voice_screens_turns_screenshots_on_and_off()
+    {
+        var manager = Started();
+        Assert.Contains("\"voiceScreens\": \"off\"", Run(manager, "voice-screens").Output);
+
+        Assert.Equal(ControlReply.Ok, Run(manager, "voice-screens", "on").ExitCode);
+        Assert.True(manager.State.VoiceScreenshots);
+        Assert.Equal(ControlReply.Failed, Run(manager, "voice-screens", "sometimes").ExitCode);
+        Assert.True(manager.State.VoiceScreenshots);
+        Assert.Equal(ControlReply.Ok, Run(manager, "voice-screens", "off").ExitCode);
+        Assert.False(manager.State.VoiceScreenshots);
     }
 
     // --- the microphone (Deskbar task 7387962b) ---------------------------------------------------------------------------

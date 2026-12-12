@@ -321,6 +321,11 @@
                                   Checked="OnVoiceKeepToggled" Unchecked="OnVoiceKeepToggled"/>
                         <TextBlock TextWrapping="Wrap" Margin="20,2,0,0" Opacity="0.75"
                                    Text="A recording is saved with its task or comment and plays from a chip in the thread. Off, it is deleted as soon as its words are in the box."/>
+                        <!-- AppState.VoiceScreenshots (Deskbar task 7387962b, Voice/ScreenWatch.cs), twin `voice-screens`. -->
+                        <CheckBox x:Name="VoiceScreensBox" Margin="0,6,0,0" Content="Take screenshots while I speak"
+                                  Checked="OnVoiceScreensToggled" Unchecked="OnVoiceScreensToggled"/>
+                        <TextBlock TextWrapping="Wrap" Margin="20,2,0,0" Opacity="0.75"
+                                   Text="While a note records, Deskbar looks at every screen once a second and keeps the pictures that show something new, at most 10. They wait under the box with the words and go to Claude with the task, so it sees what you were talking about."/>
 
                         <!-- SECTION 2: THE BAR. -->
                         <TextBlock Text="The bar" FontSize="15" FontWeight="SemiBold" Margin="0,20,0,6"/>

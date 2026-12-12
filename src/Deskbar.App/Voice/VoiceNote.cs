@@ -69,6 +69,13 @@ sealed record VoiceLook(Brush Ink, Brush DimInk, Brush Edge, double FontSize, do
 // ready. Pieces built for an old box stop listening at the next Bind. Words ready while no box is bound wait and go into
 // the next one.
 //
+// SCREENSHOTS (Deskbar task 7387962b, ScreenWatch's header). With Manage's "Take screenshots while I speak" on, a
+// ScreenWatch runs beside the recorder from the moment it opens to the moment it stops, and its pictures go to the box's
+// own waiting pictures (the box hands over how, as `takePictures`) at the moment the words land, the way a paste puts
+// them there. A note whose words could not be made still hands them over, as its recording waits too; a note thrown
+// away, too short, silent or with no words heard keeps none. A box that takes no pictures passes no `takePictures`, and
+// nothing is grabbed for it.
+//
 // GENERATIONS. Reset (the box emptied by Esc or an add) and Discard bump a counter; every await checks it afterwards, so a
 // recording or transcription that finishes after the user moved on changes nothing.
 sealed class VoiceNote
@@ -86,6 +93,7 @@ sealed class VoiceNote
     internal const string Tooltip = "Speak a note (Ctrl+M). Enter or the microphone again stops, Esc throws it away. The words go in at the caret. Right-click picks the microphone";
 
     readonly Action? beforeStart;
+    readonly Action<IReadOnlyList<TaskImageFiles.Pending>>? takePictures;
     readonly Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
     readonly Subject<Unit> changed = new();
     readonly Subject<Unit> rebound = new();
@@ -108,7 +116,13 @@ sealed class VoiceNote
 
     /// <param name="beforeStart">Runs on a press that starts a note, before anything else: the bar opens its box for typing
     /// there (BeginTyping), so the words have an open box to land in and the keyboard goes back where it came from.</param>
-    public VoiceNote(Action? beforeStart = null) => this.beforeStart = beforeStart;
+    /// <param name="takePictures">Puts screenshots among the box's waiting pictures (see SCREENSHOTS); null for a box
+    /// that takes no pictures.</param>
+    public VoiceNote(Action? beforeStart = null, Action<IReadOnlyList<TaskImageFiles.Pending>>? takePictures = null)
+    {
+        this.beforeStart = beforeStart;
+        this.takePictures = takePictures;
+    }
 
     /// <summary>The recordings waiting to go with the task or comment.</summary>
     public IReadOnlyList<PendingRecording> Pending => pending;
@@ -312,10 +326,14 @@ sealed class VoiceNote
             .Subscribe(levels.OnNext);
         recorder = mine;
         levelFeed = feed;
+        // The screens are watched for exactly as long as the microphone is open (see SCREENSHOTS).
+        var watch = takePictures is not null && VoiceNotes.Screenshots() ? ScreenWatch.Start() : null;
         clock.Restart();
         Show(Phase.Listening);
         var captured = await mine.Finished;
         feed.Dispose();
+        // Finish encodes thumbnails and thins the shots: on the pool, off the UI thread.
+        IReadOnlyList<TaskImageFiles.Pending> shots = watch is null ? [] : await Task.Run(watch.Finish);
         if (ReferenceEquals(recorder, mine))
         {
             recorder = null;
@@ -330,7 +348,7 @@ sealed class VoiceNote
             Show(Phase.Idle);
             return;
         }
-        await Write(captured.Value, at);
+        await Write(captured.Value, at, shots);
     }
 
     void Stop()
@@ -350,7 +368,7 @@ sealed class VoiceNote
 
     // The recording is kept (Keep recordings on) and turned into words, both off the UI thread. It joins Pending only
     // with its words, or with the news that none could be made (A RECORDING WAITS ONLY WITH ITS WORDS).
-    async Task Write(Captured captured, int at)
+    async Task Write(Captured captured, int at, IReadOnlyList<TaskImageFiles.Pending> shots)
     {
         Show(Phase.Writing);
         if (captured.Duration < TimeSpan.FromSeconds(0.5))
@@ -394,6 +412,7 @@ sealed class VoiceNote
             : !heard ? ("No words were heard.", true, false)
             : null;
         if (heard) Put(words.Value);
+        if ((heard || words.IsFailure) && shots.Count > 0) takePictures?.Invoke(shots);
         Show(Phase.Idle);
     }
 

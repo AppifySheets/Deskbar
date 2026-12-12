@@ -106,6 +106,7 @@ public partial class ManageWindow : Window
         VoiceLanguageBox.SelectedIndex = (int)manager.State.VoiceLanguage;
         VoiceKeepBox.IsChecked = manager.State.VoiceKeepRecordings;
         FillVoiceMicrophones();
+        VoiceScreensBox.IsChecked = manager.State.VoiceScreenshots;
         // #82. Read from the assembly at runtime, never written as a literal here: the whole reason
         // the question needs answering in the UI is that #71 leaves several versioned exes side by
         // side, and a number typed into the source would report the build it was written in rather
@@ -597,6 +598,9 @@ public partial class ManageWindow : Window
         if (fillingMicrophones || VoiceMicrophoneBox.SelectedItem is not ComboBoxItem item) return;
         manager.SetVoiceMicrophone(item.Tag as Core.Voice.Microphone).TapError(Complain);
     }
+
+    // Voice notes' "Take screenshots while I speak" (AppState.VoiceScreenshots, Deskbar task 7387962b).
+    void OnVoiceScreensToggled(object s, RoutedEventArgs e) => manager.SetVoiceScreenshots(VoiceScreensBox.IsChecked == true).TapError(Complain);
 
     // Voice notes' "Keep recordings with the task" (AppState.VoiceKeepRecordings).
     void OnVoiceKeepToggled(object s, RoutedEventArgs e) => manager.SetVoiceKeepRecordings(VoiceKeepBox.IsChecked == true).TapError(Complain);

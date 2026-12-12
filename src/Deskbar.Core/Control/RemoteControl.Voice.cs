@@ -10,6 +10,7 @@ namespace Deskbar.Core.Control;
 //   voice-language [detect|english|georgian|status]   which language a note is in, or Detect to let Whisper choose
 //   voice-keep [on|off|status]                        keep each recording with its task, or delete it once transcribed
 //   voice-microphone [list|default|<name>|status]     which microphone a note records from (Deskbar task 7387962b)
+//   voice-screens [on|off|status]                     keep screenshots taken while a note is spoken (same task)
 //
 // No word, or status, says what is set. Anything else is a usage error that changes nothing. Recording itself has no
 // twin: it needs a person at the microphone, and a pipe command that switched a microphone on would be a strange door.
@@ -34,6 +35,17 @@ public sealed partial class RemoteControl
         };
 
     object DescribeVoiceKeep() => new { voiceKeep = manager.State.VoiceKeepRecordings ? "on" : "off" };
+
+    ControlReply VoiceScreensCommand(string word) =>
+        word.ToLowerInvariant() switch
+        {
+            "on" or "true" or "yes" => Reply(manager.SetVoiceScreenshots(true), DescribeVoiceScreens),
+            "off" or "false" or "no" => Reply(manager.SetVoiceScreenshots(false), DescribeVoiceScreens),
+            "" or "status" => Success(DescribeVoiceScreens()),
+            _ => ControlReply.Fail(ControlUsage.LineFor("voice-screens")),
+        };
+
+    object DescribeVoiceScreens() => new { voiceScreens = manager.State.VoiceScreenshots ? "on" : "off" };
 
     // `voice-microphone`: list shows what Windows has (and which is picked); default or a name sets it through
     // MicrophonePick, which refuses a word matching no microphone or several. A picked microphone that is unplugged
