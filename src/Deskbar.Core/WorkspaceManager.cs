@@ -5103,9 +5103,12 @@ public sealed partial class WorkspaceManager(
     // The usage meter's latest reading (AppState.Usage, UsageMeter), from ClaudeSessions each time the probe reads it. An
     // unchanged reading writes nothing; a new one is saved and pulses the state, which repaints the bar's usage line. At
     // most a few readings an hour while sessions run (UsageMeter.Due), so the pulse costs nothing worth counting.
-    public void RecordUsage(Tasks.UsageReading reading)
+    // The reckoning's memory (AppState.ReckoningMemory) comes with the reading that changed it, so a reading is still one
+    // write of state.json. None keeps the memory there is.
+    public void RecordUsage(Tasks.UsageReading reading, Tasks.ReckoningMemory? reckoning = null)
     {
-        if (State.Usage != reading) Persist(State with { Usage = reading });
+        if (State.Usage != reading || reckoning is not null)
+            Persist(State with { Usage = reading, ReckoningMemory = reckoning ?? State.ReckoningMemory });
     }
 
     // The usage investigator's model (AppState.UsageInvestigatorModel; step 2 of the usage watch): `usage-investigator-model

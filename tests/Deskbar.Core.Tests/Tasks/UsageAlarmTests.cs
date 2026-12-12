@@ -55,6 +55,19 @@ public sealed class UsageAlarmTests
         Assert.Equal(3.20 / 1.18, Of(checks, UsageSignal.Runaway).Value, 3);
     }
 
+    // A figure at the default rate can be several times off (Deskbar task 4ac85cbd), so its words say so; at a learned
+    // rate they do not.
+    [Fact]
+    public void A_burn_priced_at_the_default_rate_says_so()
+    {
+        var atDefault = UsageAlarm.Check(Input(Morning()) with { Rate = UsageReckoning.Default }, null);
+        var learned = UsageAlarm.Check(Input(Morning()) with { Rate = new ReckoningRate(3.4m, "learned over 36 min and 6 points") }, null);
+
+        Assert.Equal("21.7 points in 15 minutes, at the default rate", Of(atDefault, UsageSignal.FastBurn).Summary);
+        Assert.EndsWith(", at the default rate", Of(atDefault, UsageSignal.Runaway).Summary);
+        Assert.Equal("7.5 points in 15 minutes", Of(learned, UsageSignal.FastBurn).Summary);
+    }
+
     [Fact]
     public void One_session_spending_six_points_in_fifteen_minutes_is_a_runaway()
     {

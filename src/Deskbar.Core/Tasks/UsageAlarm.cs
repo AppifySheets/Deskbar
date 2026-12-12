@@ -178,7 +178,7 @@ public static class UsageAlarm
     static AlarmCheck FastBurn(AlarmInput input, double? threshold)
     {
         var points = PointsOf(input.Ledger.Units(input.At - BurnSpan, input.At), input.Rate);
-        return new(UsageSignal.FastBurn, points, threshold, Inv($"{points:0.0} points in 15 minutes"));
+        return new(UsageSignal.FastBurn, points, threshold, Inv($"{points:0.0} points in 15 minutes{Priced(input.Rate)}"));
     }
 
     // Calls in the last 10 minutes that wrote a whole conversation to the cache. The digest's ReloadTokens, so the digest's
@@ -199,7 +199,7 @@ public static class UsageAlarm
             .TryFirst()
             .Match(
                 worst => new AlarmCheck(UsageSignal.Runaway, worst.Points, threshold,
-                    Inv($"one session spent {worst.Points:0.0} points in 15 minutes ({Short(worst.Session)})")),
+                    Inv($"one session spent {worst.Points:0.0} points in 15 minutes ({Short(worst.Session)}){Priced(input.Rate)}")),
                 () => new AlarmCheck(UsageSignal.Runaway, 0, threshold, "no session spent anything in 15 minutes"));
 
     /// <summary>
@@ -293,6 +293,12 @@ public static class UsageAlarm
 
     static double PointsOf(decimal units, ReckoningRate rate) =>
         rate.DollarsPerPoint <= 0m ? 0 : (double)(units / rate.DollarsPerPoint);
+
+    // Said after a figure priced at the default rate, which no window has measured and which can be several times off
+    // (Deskbar task 4ac85cbd: $1.18 against the window's $3.4 after a restart), so the investigator and the trip's title
+    // tell such a figure from a measured one. Empty at a learned rate.
+    static string Priced(ReckoningRate rate) =>
+        rate.Source == UsageReckoning.Default.Source ? ", at the default rate" : "";
 
     // A reading in points, to the hundredth (UsageReckoning does the same).
     static double Points(UsageWindow window) => Math.Round(window.Utilization * 100, 2);

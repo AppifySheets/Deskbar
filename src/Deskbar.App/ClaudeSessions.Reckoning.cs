@@ -72,6 +72,20 @@ public sealed partial class ClaudeSessions
         untraced = untraced.Add(fiveHour);
     }
 
+    // At start: the readings of the window still running and the rate of the window before, as the last run left them
+    // (AppState.ReckoningMemory, UsageReckoning.Restore). The first sum then learns the window's rate from them, since its
+    // ledger reaches back to the window's start. Without this a restart priced points at the default rate until the window
+    // had 30 minutes and 5 points of new readings, and fast burn tripped on it twice on 2026-12-12 (Deskbar task 4ac85cbd).
+    void RestoreReckoning()
+    {
+        var (readings, before) = UsageReckoning.Restore(manager.State.ReckoningMemory, scheduler.Now);
+        windowReadings = readings.ToImmutableList();
+        rateBefore = before;
+    }
+
+    // What to keep of the reckoning in state.json with each reading (UsageReckoning.Remember).
+    ReckoningMemory ReckoningMemory() => UsageReckoning.Remember(windowReadings, rateOfWindow, rateBefore);
+
     // One busy sample a poll, an hour of them kept.
     void SampleBusy(DateTimeOffset now, int busy) =>
         busySamples = UsageReckoning.Recent(busySamples.Add(new BusySample(now, busy)), now).ToImmutableList();
