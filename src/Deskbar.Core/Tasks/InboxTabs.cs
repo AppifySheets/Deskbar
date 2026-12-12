@@ -301,11 +301,13 @@ public static class InboxTabs
     /// none leaves every such task idle, as before.</param>
     /// <param name="waitsForMachine">Whether the machine-busy hold keeps the task back (task 635f96d2,
     /// MachineLoadReport.WaitsForMachine); none leaves such a task where it was, idle or waiting for a slot.</param>
+    /// <param name="rechecking">Whether Claude is at work on a recheck he pressed (task d2ad43c0,
+    /// RepliedTasks.RecheckUnderWay): a deploy wait shows the working mark meanwhile. None: never.</param>
     public static InboxView Split(IReadOnlyList<TaskGroup> listed, IReadOnlySet<Guid> nested, TaskBoard board,
         Func<TaskItem, bool> stoppedOnLimit, Func<TaskItem, bool>? busy = null, Func<TaskItem, bool>? hollow = null, bool tabbed = true,
         Func<TaskItem, bool>? asksPermission = null, Func<TaskItem, bool>? @unchecked = null, Func<TaskItem, bool>? waitsForSlot = null,
         IReadOnlyDictionary<Guid, TaskGroupKind>? ownKinds = null, Func<TaskItem, bool>? replied = null, Func<TaskItem, bool>? waitsForMerge = null,
-        Func<TaskItem, bool>? waitsForMachine = null)
+        Func<TaskItem, bool>? waitsForMachine = null, Func<TaskItem, bool>? rechecking = null)
     {
         // A BLOCK LEAVES QUESTIONS ONLY WHEN NOTHING IN IT STILL ASKS (task 1500626c, review finding). A line drawn under
         // its parent goes where its parent's block goes, so a parent he replied to would take a subtask's unanswered
@@ -338,7 +340,7 @@ public static class InboxTabs
                 // A line drawn under its parent goes where its parent went; a parent (or a line with no parent above it in
                 // this group, which only a hand-edited file could make) is placed by its own state.
                 var under = nested.Contains(task.Id) && lines.Count > 0 && section != InboxSection.Matches;
-                var mark = MarkOf(task, stoppedOnLimit, busy, hollow, asksPermission, @unchecked, blockReplied, waitsForMerge, waitsForMachine, waitsForSlot);
+                var mark = MarkOf(task, stoppedOnLimit, busy, hollow, asksPermission, @unchecked, blockReplied, waitsForMerge, waitsForMachine, waitsForSlot, rechecking);
                 if (!under)
                 {
                     own = Place(group.Kind, task, mark);
@@ -401,6 +403,8 @@ public static class InboxTabs
     // section's comment). Asked of the mark, as ForDeploy is, so the section and the mark MarkOf gives a replied question
     // (working or idle, never the "?" bubble) cannot disagree. Only a question moves: a deploy wait he commented on stays
     // under To deploy, since the deploy is still his, and a permission question still holds Claude mid-step.
+    // The one exception is a recheck he pressed (task d2ad43c0, MarkOf's `rechecking`): while its turn runs the deploy wait
+    // wears the working mark and so sits here, and it goes back to To deploy when the turn ends.
     static InboxSection ForReply(InboxSection section, InboxMark mark) =>
         section == InboxSection.Questions && mark is InboxMark.Working or InboxMark.Idle ? InboxSection.Replied : section;
 
@@ -461,10 +465,12 @@ public static class InboxTabs
     // "Waiting for a slot" section, so the mark and the section agree). Asked right after the two holds, which name a
     // reason that outlasts a free slot, and for the same cause before Not started's ring: a queued start has no session
     // yet. A session the list shows working keeps the working mark, as with the machine.
+    // `rechecking` (task d2ad43c0): Claude is at work on a recheck he pressed (RepliedTasks.RecheckUnderWay). A deploy wait
+    // shows the working mark meanwhile; a question or merge ask already does through `replied`, which counts the press.
     public static InboxMark MarkOf(TaskItem task, Func<TaskItem, bool> stoppedOnLimit, Func<TaskItem, bool>? busy = null,
         Func<TaskItem, bool>? hollow = null, Func<TaskItem, bool>? asksPermission = null, Func<TaskItem, bool>? @unchecked = null,
         Func<TaskItem, bool>? replied = null, Func<TaskItem, bool>? waitsForMerge = null, Func<TaskItem, bool>? waitsForMachine = null,
-        Func<TaskItem, bool>? waitsForSlot = null) =>
+        Func<TaskItem, bool>? waitsForSlot = null, Func<TaskItem, bool>? rechecking = null) =>
         task.Status == TaskStatus.Closed ? InboxMark.Closed
         : task.IsSnoozed ? InboxMark.Snoozed
         : asksPermission?.Invoke(task) == true ? InboxMark.AsksPermission
@@ -474,7 +480,11 @@ public static class InboxTabs
             // A hand-over the session marked (`task ask --deploy`, task a87891ca) waits for the deploy too.
             // A deploy its session already said it cannot check (task 485ba96b) is not waiting for his deploy: a plain
             // question asked after it stays a question.
-            : DeployWait.Waits(task.Status, hollow?.Invoke(task) == true && @unchecked?.Invoke(task) != true, task.QuestionOptions.Count, task.AwaitsDeploy) ? InboxMark.WaitsForDeploy
+            : DeployWait.Waits(task.Status, hollow?.Invoke(task) == true && @unchecked?.Invoke(task) != true, task.QuestionOptions.Count, task.AwaitsDeploy)
+                // ...except while Claude is at work on a recheck he pressed (task d2ad43c0, RepliedTasks.RecheckUnderWay):
+                // the working mark, so the press shows. Only his recheck, not any reply: the deploy is still his step, and
+                // the wait's mark comes back the moment the recheck's turn ends.
+                ? rechecking?.Invoke(task) == true ? InboxMark.Working : InboxMark.WaitsForDeploy
             // TaskViews.AtWork leaves a waiting task out, so a live session is asked for here directly. With a busy test its
             // word decides alone: it counts a session Deskbar is taking his reply to (task 573d3323), which is not live yet
             // while its cold conversation is compacted first.

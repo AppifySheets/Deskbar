@@ -197,6 +197,126 @@ public class InboxRepliedTests
         Assert.Equal((InboxSection.Deploys, InboxMark.WaitsForDeploy), (line.Section, line.Mark));
     }
 
+    // A RECHECK UNDER WAY SHOWS (task d2ad43c0): his press of a waiting task's state tile counts as his word only while a
+    // turn begun since the press runs, or Deskbar is still taking the message to a session.
+    // The press as TaskService.Reevaluate writes it: Deskbar's line in the thread.
+    DateTimeOffset Recheck(Guid id)
+    {
+        var at = clock;
+        Change(b => b.Comment(id, Maybe.From(TaskComment.DeskbarAuthor), TaskService.ReevaluateNote, clock, Guid.NewGuid()));
+        return at;
+    }
+
+    [Fact]
+    public void A_recheck_shows_Claude_working_while_its_turn_runs_and_the_question_comes_back_after()
+    {
+        var task = Asking();
+        var pressed = Recheck(task);
+        var started = new Dictionary<string, DateTimeOffset>();
+        var ended = new Dictionary<string, DateTimeOffset>();
+        bool RepliedNow(TaskItem t) => RepliedTasks.LastWordIsYours(t, prompted, started, ended);
+        InboxLine LineNow()
+        {
+            var (listed, nested) = TaskViews.UnderParents(TaskViews.Grouped(board, TaskFilter.Open, TaskWorkspaceFilter.All, busy: _ => true));
+            return InboxTabs.Split(listed, nested, board, _ => false, busy: _ => true, replied: RepliedNow).Lines.Single(l => l.Id == task);
+        }
+
+        // Pressed, no turn yet: still the question (a press that reached no session must never hide it).
+        Assert.False(RepliedNow(Task(task)));
+        Assert.Equal(InboxMark.Asks, LineNow().Mark);
+        // The session took it and its turn runs: Claude working, under "Your reply".
+        started["s1"] = pressed.AddSeconds(1);
+        Assert.True(RepliedNow(Task(task)));
+        Assert.Equal((InboxSection.Replied, InboxMark.Working), (LineNow().Section, LineNow().Mark));
+        // The turn ended without a new ask: the question is back, as it was.
+        ended["s1"] = pressed.AddSeconds(14);
+        Assert.False(RepliedNow(Task(task)));
+        Assert.Equal((InboxSection.Questions, InboxMark.Asks), (LineNow().Section, LineNow().Mark));
+    }
+
+    [Fact]
+    public void A_turn_from_before_the_press_is_not_the_recheck()
+    {
+        var task = Asking();
+        var pressed = Recheck(task);
+        // A turn already running when he pressed (begun before it): not Claude at work on the recheck.
+        var started = new Dictionary<string, DateTimeOffset> { ["s1"] = pressed.AddSeconds(-30) };
+        var ended = new Dictionary<string, DateTimeOffset>();
+
+        Assert.False(RepliedTasks.RecheckUnderWay(Task(task), started, ended).HasValue);
+        Assert.False(RepliedTasks.LastWordIsYours(Task(task), prompted, started, ended));
+    }
+
+    [Fact]
+    public void A_recheck_whose_message_is_still_being_taken_shows_at_once()
+    {
+        var task = Asking();
+        var pressed = Recheck(task);
+        var none = new Dictionary<string, DateTimeOffset>();
+
+        // A cold resume compacts first and begins no turn for a while: Deskbar taking the message counts.
+        var soon = pressed.AddMinutes(1);
+        Assert.Equal(pressed, RepliedTasks.RecheckUnderWay(Task(task), none, none, _ => true, soon).Value);
+        Assert.True(RepliedTasks.LastWordIsYours(Task(task), prompted, none, none, _ => true, soon));
+        Assert.False(RepliedTasks.LastWordIsYours(Task(task), prompted, none, none, _ => false, soon));
+        // Past the window another message being taken is not the recheck, and with no time it is not asked at all.
+        Assert.False(RepliedTasks.LastWordIsYours(Task(task), prompted, none, none, _ => true, pressed + RepliedTasks.RecheckWindow + TimeSpan.FromSeconds(1)));
+        Assert.False(RepliedTasks.LastWordIsYours(Task(task), prompted, none, none, _ => true));
+    }
+
+    [Fact]
+    public void Only_the_first_turn_after_the_press_is_the_recheck()
+    {
+        var task = Asking();
+        var pressed = Recheck(task);
+        // The recheck's turn ran and ended (interrupted, no answer stored); a later turn is not the recheck.
+        var started = new Dictionary<string, DateTimeOffset> { ["s1"] = pressed.AddMinutes(1) };
+        var ended = new Dictionary<string, DateTimeOffset> { ["s1"] = pressed.AddSeconds(20) };
+        Assert.False(RepliedTasks.RecheckUnderWay(Task(task), started, ended).HasValue);
+        // A press that reached no session, and a turn long after it (a watch's wake): not the recheck either.
+        started["s1"] = pressed + RepliedTasks.RecheckWindow + TimeSpan.FromMinutes(1);
+        ended.Remove("s1");
+        Assert.False(RepliedTasks.RecheckUnderWay(Task(task), started, ended).HasValue);
+    }
+
+    [Fact]
+    public void A_press_from_before_the_question_never_counts()
+    {
+        var task = Asking();
+        var pressed = Recheck(task);
+        Change(b => b.Ask(task, "Install v2.6.86.", clock, deploy: true));
+        var started = new Dictionary<string, DateTimeOffset> { ["s1"] = pressed.AddSeconds(1) };
+
+        Assert.False(RepliedTasks.RecheckUnderWay(Task(task), started, new Dictionary<string, DateTimeOffset>()).HasValue);
+    }
+
+    [Fact]
+    public void A_recheck_pressed_before_the_ask_does_not_hide_the_new_question()
+    {
+        var task = Asking();
+        Recheck(task);
+        // The recheck's turn asks a new question and runs on for a moment: the new question stands.
+        Change(b => b.Ask(task, "Teal, then?", clock));
+        var started = new Dictionary<string, DateTimeOffset> { ["s1"] = clock };
+
+        Assert.False(RepliedTasks.RecheckUnderWay(Task(task), started, new Dictionary<string, DateTimeOffset>()).HasValue);
+        Assert.False(RepliedTasks.LastWordIsYours(Task(task), prompted, started, new Dictionary<string, DateTimeOffset>()));
+    }
+
+    [Fact]
+    public void A_deploy_wait_shows_Claude_working_only_while_a_recheck_runs()
+    {
+        var task = Asking();
+        Change(b => b.Ask(task, "Install v2.6.86.", clock, deploy: true));
+        var (listed, nested) = TaskViews.UnderParents(TaskViews.Grouped(board, TaskFilter.Open, TaskWorkspaceFilter.All, hollow: _ => true));
+        InboxMark MarkWhile(bool rechecking) =>
+            InboxTabs.Split(listed, nested, board, _ => false, hollow: _ => true, replied: Replied, rechecking: _ => rechecking)
+                .Lines.Single(l => l.Id == task).Mark;
+
+        Assert.Equal(InboxMark.WaitsForDeploy, MarkWhile(false));
+        Assert.Equal(InboxMark.Working, MarkWhile(true));
+    }
+
     [Fact]
     public void A_turn_the_session_ran_after_his_reply_answers_it()
     {
