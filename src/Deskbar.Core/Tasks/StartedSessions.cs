@@ -67,7 +67,8 @@ public static partial class StartedSessions
     [GeneratedRegex(@"(?<=\s)(?:--resume|-r|--continue|-c)(?=\s|=|$)")]
     private static partial Regex Resume();
 
-    // The line `claude --bg` prints. Any run of non-hex characters between the word and the id, as ClaudeAgents reads it.
-    [GeneratedRegex(@"backgrounded[^0-9a-f\n]+(?<id>[0-9a-f]{8})\b(?<rest>[^\n]*)", RegexOptions.IgnoreCase)]
+    // The line `claude --bg` prints. Any run of non-hex characters between the word and the id, as ClaudeAgents reads it,
+    // and the id ends where the hex digits do rather than at a word boundary: a mis-decoded "Â" right after it is a letter.
+    [GeneratedRegex(@"backgrounded[^0-9a-f\n]+(?<id>[0-9a-f]{8})(?![0-9a-z])(?<rest>[^\n]*)", RegexOptions.IgnoreCase)]
     private static partial Regex Backgrounded();
 }
