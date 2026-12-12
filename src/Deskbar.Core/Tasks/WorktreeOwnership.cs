@@ -116,6 +116,117 @@ public static class WorktreeOwnership
             .ToArray();
     }
 
+    // --- USE, as opposed to ownership (report Deskbar-reports#52, 2026-12-12) -----------------------------------------
+    //
+    // WHY. A shared worktree nobody owns in the sense above (a read-only mirror of origin/main that a repo's hook keeps
+    // and every session's project skills run scripts from) was removed three times in one evening: the closed tasks whose
+    // LAST worktree cwd it happened to be counted as its owners, and the open task that used it every morning only peeked,
+    // which by design owns nothing. Owning still decides who may close a worktree; USE decides who is still relying on it.
+    // A session USES a worktree when any of its lines has a cwd in it, or when one of its tool calls names a path in it
+    // (a skill can run `python .claude/worktrees/main-mirror/x.py` without ever changing directory). WorktreeSweep keeps
+    // a worktree an open task used lately (OpenUse), however briefly.
+
+    // A path in a tool call's text that goes into <somewhere>\.claude\worktrees\<name>: an optional drive (`E:`), or a
+    // Git Bash drive (`/e/`), then anything up to a separator, then the marker and the name. Quotes, spaces and shell
+    // characters end it. A relative one (`.claude/worktrees/x`) is resolved against the line's cwd by the caller.
+    static readonly System.Text.RegularExpressions.Regex MentionedPath = new(
+        @"(?:[A-Za-z]:)?(?:[^\s""'<>|*?:;&()`]*[\\/])?\.claude[\\/]worktrees[\\/][^\s\\/""'<>|:*?;&()`]+",
+        System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    // `/e/repos/x` (Git Bash) is `E:\repos\x`; anything else is returned as it was.
+    static string FromGitBash(string path) =>
+        path.Length >= 3 && path[0] == '/' && char.IsAsciiLetter(path[1]) && path[2] == '/'
+            ? $"{char.ToUpperInvariant(path[1])}:\\{path[3..]}"
+            : path;
+
+    // Every string value inside a JSON element, depth first (a tool call's input is an object of strings, arrays, objects).
+    static IEnumerable<string> Strings(JsonElement element) =>
+        element.ValueKind switch
+        {
+            JsonValueKind.String => [element.GetString()!],
+            JsonValueKind.Object => element.EnumerateObject().SelectMany(p => Strings(p.Value)),
+            JsonValueKind.Array => element.EnumerateArray().SelectMany(Strings),
+            _ => [],
+        };
+
+    // The inputs of the tool calls in an assistant line (message.content[] items of type tool_use), empty otherwise.
+    static IEnumerable<JsonElement> ToolInputs(JsonElement root) =>
+        root.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.Object
+        && message.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.Array
+            ? content.EnumerateArray()
+                .Where(c => c.ValueKind == JsonValueKind.Object
+                    && c.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String && type.GetString() == "tool_use"
+                    && c.TryGetProperty("input", out _))
+                .Select(c => c.GetProperty("input"))
+                .ToArray()
+            : [];
+
+    // The worktree roots one line uses, with the line's time: its cwd when that is in a worktree, and every worktree
+    // path its tool calls name. A line without a parseable timestamp says nothing (a use needs a when).
+    static IEnumerable<(string Root, DateTimeOffset At)> UsesOf(string line)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(line);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || !root.TryGetProperty("timestamp", out var stamp) || stamp.ValueKind != JsonValueKind.String
+                || !DateTimeOffset.TryParse(stamp.GetString(), System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.AssumeUniversal, out var at))
+                return [];
+            var cwd = root.TryGetProperty("cwd", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString()! : "";
+            var mentioned = ToolInputs(root)
+                .SelectMany(Strings)
+                .SelectMany(s => MentionedPath.Matches(s).Select(m => FromGitBash(m.Value)))
+                // A relative path counts from the line's cwd; without a cwd it cannot be placed, so it is dropped.
+                .Select(p => Path.IsPathRooted(p) ? p : cwd.Length > 0 ? Path.Combine(Slashes(cwd), Slashes(p)) : "")
+                .Where(p => p.Length > 0);
+            return (IsWorktree(cwd) ? [cwd] : Array.Empty<string>())
+                .Concat(mentioned)
+                .Where(IsWorktree)
+                .Select(p => (WorktreeRoot(p), at))
+                .ToArray();
+        }
+        catch (Exception e) when (e is JsonException or ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            // Not JSON, or a "path" Path cannot take (an odd character in a command): this line says nothing.
+            return [];
+        }
+    }
+
+    /// <summary>
+    /// The worktrees one session USED, each with the time of its latest use: any line whose cwd is in it, or whose tool
+    /// calls name a path in it. Unlike <see cref="WorkedIn"/> a single line counts: this is for "is anyone still relying
+    /// on it", never for "may it be removed".
+    /// </summary>
+    public static IReadOnlyList<(string Root, DateTimeOffset At)> Used(IEnumerable<string> transcriptLines) =>
+        transcriptLines
+            .SelectMany(UsesOf)
+            .GroupBy(u => Key(u.Root))
+            .Select(g => (g.First().Root, g.Max(u => u.At)))
+            .ToArray();
+
+    /// <summary>
+    /// For each worktree (by <see cref="Key"/>), the latest use by a session of a task that is NOT Closed, with that
+    /// task's title. <paramref name="used"/> reads a session's transcript (<see cref="Used"/>).
+    /// </summary>
+    public static IReadOnlyDictionary<string, WorktreeUse> OpenUse(TaskBoard board, Func<TaskSession, IReadOnlyList<(string Root, DateTimeOffset At)>> used) =>
+        board.Tasks
+            .Where(t => t.Status != TaskStatus.Closed)
+            .SelectMany(t => t.Sessions.SelectMany(s => used(s)).Select(u => (Key: Key(u.Root), Use: new WorktreeUse(t.Title, u.At))))
+            .GroupBy(x => x.Key)
+            .ToDictionary(g => g.Key, g => g.MaxBy(x => x.Use.At).Use);
+
+    /// <summary>The latest open-task use of the worktree git lists at <paramref name="gitPath"/>, nested names matched as <see cref="OwnersOf"/> does.</summary>
+    public static Maybe<WorktreeUse> OpenUseOf(IReadOnlyDictionary<string, WorktreeUse> uses, string gitPath) =>
+        Key(gitPath) is var p
+        && uses
+            .Where(kv => kv.Key == p || p.StartsWith(kv.Key + "\\", StringComparison.Ordinal) || kv.Key.StartsWith(p + "\\", StringComparison.Ordinal))
+            .Select(kv => kv.Value)
+            .MaxBy(u => u.At) is { } latest
+            ? latest
+            : Maybe<WorktreeUse>.None;
+
     // The last time the task moved to Closed (it can be closed, reopened and closed again), None if the log never says.
     static Maybe<DateTimeOffset> ClosedAt(TaskItem task) =>
         task.StatusLog.Where(c => c.To == TaskStatus.Closed).Select(c => c.At).Cast<DateTimeOffset?>().LastOrDefault() is { } at

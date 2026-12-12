@@ -85,8 +85,8 @@ public sealed class WorktreeCleanup : IDisposable
     bool draining;
     volatile bool disposed;
 
-    // WorkedIn per transcript path, by (length, last write time): a transcript that has not changed is not read again.
-    readonly ConcurrentDictionary<string, (long Length, DateTime Written, IReadOnlyList<string> Roots)> workedInCache = new();
+    // WorkedIn and Used per transcript path, by (length, last write time): a transcript that has not changed is not read again.
+    readonly ConcurrentDictionary<string, (long Length, DateTime Written, IReadOnlyList<string> Roots, IReadOnlyList<(string Root, DateTimeOffset At)> Used)> workedInCache = new();
 
     // The outcomes of each repo's latest real sweep, by repo key: what KeptLine counts (a triggered sweep of one repo
     // must not erase what the others kept).
@@ -285,6 +285,11 @@ public sealed class WorktreeCleanup : IDisposable
         // every worktree of that repo is kept this sweep.
         var unreadable = new ConcurrentBag<string>();
         var owners = WorktreeOwnership.Owners(board, session => WorkedIn(session, found, unreadable));
+        // Report Deskbar-reports#52: the latest use of each worktree by an open task's session, peeks included (a shared
+        // mirror is used, never owned, by the open tasks that rely on it). The same cached read of each transcript as above;
+        // an unreadable one already keeps every worktree of its repo through `unreadable`.
+        var openUse = WorktreeOwnership.OpenUse(board, session => transcriptOf(session).Map(p => Read(p).Used)
+            .GetValueOrDefault((IReadOnlyList<(string Root, DateTimeOffset At)>)[]));
         var unknownRepos = unreadable.ToHashSet();
         var agents = liveAgents();
 
@@ -299,7 +304,7 @@ public sealed class WorktreeCleanup : IDisposable
         foreach (var repo in repos)
         {
             if (disposed) break;
-            var ofRepo = await SweepRepo(repo, owners, agents, unknownRepos.Contains(WorktreeOwnership.Key(repo)), dryRun).ConfigureAwait(false);
+            var ofRepo = await SweepRepo(repo, owners, openUse, agents,unknownRepos.Contains(WorktreeOwnership.Key(repo)), dryRun).ConfigureAwait(false);
             outcomes.AddRange(ofRepo);
             if (!dryRun)
                 lock (pendingLock)
@@ -335,23 +340,27 @@ public sealed class WorktreeCleanup : IDisposable
     // an error: a session that never wrote one worked nowhere.
     IReadOnlyList<string> WorkedIn(TaskSession session, ConcurrentBag<string> found, ConcurrentBag<string> unreadable)
     {
-        var (roots, ok) = transcriptOf(session).Map(RootsOf).GetValueOrDefault((Roots: (IReadOnlyList<string>)[], Readable: true));
+        var (roots, _, ok) = transcriptOf(session).Map(Read)
+            .GetValueOrDefault((Roots: (IReadOnlyList<string>)[], Used: (IReadOnlyList<(string Root, DateTimeOffset At)>)[], Readable: true));
         if (!ok && session.Folder.Length > 0)
             unreadable.Add(WorktreeOwnership.Key(ClaudeStart.RepoOf(session.Folder)));
         roots.ToList().ForEach(found.Add);
         return roots;
     }
 
-    (IReadOnlyList<string> Roots, bool Readable) RootsOf(string path)
+    // One read of a transcript gives both what the session OWNS (WorkedIn, its worktree cwds) and what it USED (Used, any
+    // cwd or tool-call path in a worktree, with times), cached together.
+    (IReadOnlyList<string> Roots, IReadOnlyList<(string Root, DateTimeOffset At)> Used, bool Readable) Read(string path)
     {
         try
         {
-            if (!File.Exists(path)) return ([], true);
+            if (!File.Exists(path)) return ([], [], true);
             var file = new FileInfo(path);
             if (workedInCache.TryGetValue(path, out var known) && known.Length == file.Length && known.Written == file.LastWriteTimeUtc)
-                return (known.Roots, true);
+                return (known.Roots, known.Used, true);
             // Open for sharing: the session that owns the transcript may be writing it. Only lines that name a worktree can
-            // matter (the cwd of a line outside one is never kept), so the rest are not parsed.
+            // matter (the cwd or tool-call path of a line outside one is never kept), so the rest are not parsed. A path in
+            // a tool call written with JSON-escaped backslashes still contains the word, so the filter holds for both.
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             using var reader = new StreamReader(stream);
             var lines = new List<string>();
@@ -359,19 +368,20 @@ public sealed class WorktreeCleanup : IDisposable
                 if (line.Contains("worktrees", StringComparison.OrdinalIgnoreCase))
                     lines.Add(line);
             var roots = WorktreeOwnership.WorkedIn(lines);
-            workedInCache[path] = (file.Length, file.LastWriteTimeUtc, roots);
-            return (roots, true);
+            var used = WorktreeOwnership.Used(lines);
+            workedInCache[path] = (file.Length, file.LastWriteTimeUtc, roots, used);
+            return (roots, used, true);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            return ([], false);
+            return ([], [], false);
         }
     }
 
     // --- one repo --------------------------------------------------------------------------------------------------------
 
     async Task<IReadOnlyList<WorktreeOutcome>> SweepRepo(string repo, IReadOnlyDictionary<string, IReadOnlyList<WorktreeOwner>> owners,
-        IReadOnlyCollection<ClaudeAgent> agents, bool ownersUnknown, bool dryRun)
+        IReadOnlyDictionary<string, WorktreeUse> openUse, IReadOnlyCollection<ClaudeAgent> agents, bool ownersUnknown, bool dryRun)
     {
         // A repo whose folder is gone, or that git does not know, is skipped (a project that was deleted, a plain folder).
         if (!Directory.Exists(repo)) return [];
@@ -408,7 +418,7 @@ public sealed class WorktreeCleanup : IDisposable
         foreach (var worktree in candidates)
         {
             if (disposed) break;
-            outcomes.Add(await Handle(repo, defaultBranch, worktree, owners, agents, ownersUnknown, dryRun).ConfigureAwait(false));
+            outcomes.Add(await Handle(repo, defaultBranch, worktree, owners, openUse, agents,ownersUnknown, dryRun).ConfigureAwait(false));
         }
         return outcomes;
     }
@@ -428,9 +438,11 @@ public sealed class WorktreeCleanup : IDisposable
     // for the dearer facts (git status in a big tree, the gh call, the process scan). The order of Judge's rules is the
     // order of the stages, so stopping early gives the same reason the full set of facts would.
     async Task<WorktreeOutcome> Handle(string repo, string defaultBranch, GitWorktree worktree,
-        IReadOnlyDictionary<string, IReadOnlyList<WorktreeOwner>> owners, IReadOnlyCollection<ClaudeAgent> agents, bool ownersUnknown, bool dryRun)
+        IReadOnlyDictionary<string, IReadOnlyList<WorktreeOwner>> owners, IReadOnlyDictionary<string, WorktreeUse> openUse,
+        IReadOnlyCollection<ClaudeAgent> agents, bool ownersUnknown, bool dryRun)
     {
         var path = worktree.Path.Replace('/', '\\');
+        var used = WorktreeOwnership.OpenUseOf(openUse, path);
         var at = now();
         // OwnersOf, not a plain key lookup: owner keys stop at the first folder under worktrees\, git may list a nested
         // name (review finding 7).
@@ -454,7 +466,7 @@ public sealed class WorktreeCleanup : IDisposable
             // Stage 0: what needs no git. RealChanges, OnDefaultBranch and Processes hold their "all clear" values for now.
             var facts = new WorktreeFacts(path, repo, worktree.Branch, worktree.Locked, DeskbarRunsHere(path), owned,
                 LiveSessionThere(path, owned, agents), OtherActivity(path, owned), reflog, [], true, [],
-                Directory.Exists(path) ? Directory.GetCreationTimeUtc(path) : at) { Doubt = doubt };
+                Directory.Exists(path) ? Directory.GetCreationTimeUtc(path) : at) { Doubt = doubt, OpenUse = used };
             if (WorktreeSweep.Judge(facts, at) is WorktreeVerdict.Keep keep0) return Kept(facts, keep0);
 
             // Stage 1: uncommitted work. A failing git status keeps it (it may be a folder that is gone or damaged).

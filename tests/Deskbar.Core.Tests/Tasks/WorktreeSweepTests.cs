@@ -123,4 +123,30 @@ public class WorktreeSweepTests
         Assert.False(WorktreeSweep.KeptForYou(Facts(owners: [Owner(TaskStatus.Done)], created: old), keep, now));
         Assert.False(WorktreeSweep.KeptForYou(Facts(created: old), new WorktreeVerdict.Remove([]), now));
     }
+
+    // Report Deskbar-reports#52: a mirror that three closed tasks each "owned" was removed, and said so on all three.
+    [Fact]
+    public void Several_closed_owners_keep_it_as_shared() =>
+        AssertKept(WorktreeSweep.Judge(Facts(owners: [Owner(), Owner(), Owner()]), now), "shared: 3 tasks");
+
+    // Report Deskbar-reports#52: the open task that ran every morning only peeked in, which owns nothing, but it still
+    // relies on the mirror. Its use keeps it for a week, owners or none.
+    [Fact]
+    public void Open_task_use_within_a_week_keeps_it()
+    {
+        var used = Maybe<WorktreeUse>.From(new WorktreeUse("Morning run", now.AddDays(-6)));
+        AssertKept(WorktreeSweep.Judge(Facts() with { OpenUse = used }, now), "in use: task \"Morning run\"");
+        AssertKept(WorktreeSweep.Judge(Facts(owners: []) with { OpenUse = used }, now), "in use");
+        Assert.IsType<WorktreeVerdict.Remove>(WorktreeSweep.Judge(Facts() with { OpenUse = new WorktreeUse("Old", now.AddDays(-8)) }, now));
+    }
+
+    // In use is plainly in use, like an open owner: not a leftover for Petre to judge.
+    [Fact]
+    public void Open_task_use_is_not_kept_for_you()
+    {
+        var old = now.AddDays(-8);
+        var keep = new WorktreeVerdict.Keep("in use");
+        Assert.False(WorktreeSweep.KeptForYou(Facts(created: old) with { OpenUse = new WorktreeUse("T", now.AddDays(-1)) }, keep, now));
+        Assert.True(WorktreeSweep.KeptForYou(Facts(owners: [Owner(), Owner()], created: old), keep, now));
+    }
 }

@@ -119,4 +119,62 @@ public class WorktreeOwnershipTests
         Assert.Equal(clock.AddHours(3), owner.ClosedAt.Value);
         Assert.Equal(TaskStatus.Closed, owner.Status);
     }
+
+    // --- use (report Deskbar-reports#52) ---
+
+    const string Mirror = @"E:\repos\T\.claude\worktrees\main-mirror";
+
+    // A line with a cwd and a time, and optionally one tool call whose input is the given object.
+    static string Line(string cwd, DateTimeOffset at, object? toolInput = null) =>
+        JsonSerializer.Serialize(new
+        {
+            type = toolInput is null ? "user" : "assistant",
+            cwd,
+            timestamp = at.ToString("O"),
+            message = new { content = toolInput is null ? Array.Empty<object>() : [new { type = "tool_use", name = "Bash", input = toolInput }] },
+        });
+
+    [Fact]
+    public void One_cwd_line_is_a_use_with_its_latest_time()
+    {
+        var used = WorktreeOwnership.Used([Line(Mirror + @"\scripts", clock), Line(Mirror, clock.AddHours(2)), Line(@"E:\repos\T", clock.AddHours(3))]);
+
+        var (root, at) = Assert.Single(used);
+        Assert.Equal(WorktreeOwnership.Key(Mirror), WorktreeOwnership.Key(root));
+        Assert.Equal(clock.AddHours(2), at);
+    }
+
+    // A skill runs a script from the mirror without changing directory: the path in the tool call is the use.
+    [Theory]
+    [InlineData("python .claude/worktrees/main-mirror/scripts/check.py --all")]
+    [InlineData(@"python ""E:\repos\T\.claude\worktrees\main-mirror\scripts\check.py""")]
+    [InlineData("cd /e/repos/T/.claude/worktrees/main-mirror && ls")]
+    public void Tool_call_path_is_a_use(string command)
+    {
+        var used = WorktreeOwnership.Used([Line(@"E:\repos\T", clock, new { command })]);
+
+        Assert.Equal([WorktreeOwnership.Key(Mirror)], used.Select(u => WorktreeOwnership.Key(u.Root)).ToArray());
+    }
+
+    [Fact]
+    public void Lines_without_a_time_or_a_worktree_are_no_use() =>
+        Assert.Empty(WorktreeOwnership.Used([
+            JsonSerializer.Serialize(new { type = "user", cwd = Mirror }),
+            Line(@"E:\repos\T", clock, new { command = "git worktree list" }),
+            "not json",
+        ]));
+
+    [Fact]
+    public void Open_use_counts_only_tasks_that_are_not_closed()
+    {
+        var used = (IReadOnlyList<(string Root, DateTimeOffset At)>)[(Mirror, clock)];
+
+        var open = WorktreeOwnership.OpenUse(BoardOf(@"E:\repos\T"), _ => used);
+        var closed = WorktreeOwnership.OpenUse(BoardOf(@"E:\repos\T", t => t with { Status = TaskStatus.Closed }), _ => used);
+
+        Assert.Equal("Task one", WorktreeOwnership.OpenUseOf(open, Mirror).Value.Title);
+        Assert.True(WorktreeOwnership.OpenUseOf(open, Mirror + @"\nested").HasValue);
+        Assert.True(WorktreeOwnership.OpenUseOf(closed, Mirror).HasNoValue);
+        Assert.True(WorktreeOwnership.OpenUseOf(open, B).HasNoValue);
+    }
 }
