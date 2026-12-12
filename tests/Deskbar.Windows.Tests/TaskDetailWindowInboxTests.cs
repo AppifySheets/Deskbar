@@ -44,7 +44,10 @@ public partial class TaskDetailWindowInboxTests
         }
     }
 
-    static Rig Build(bool inbox = true, Func<Guid, Task<IReadOnlyList<SkillChoice>>>? taskSkills = null, Func<DateTime>? pageClock = null)
+    // `working`: every task's Claude has a turn running now (workingOf 1) and Stop is wired, so the comment box carries Stop
+    // and "Close when finished" beside it (Deskbar task 604c3fc6). Off, as before: no turn, no Stop.
+    static Rig Build(bool inbox = true, Func<Guid, Task<IReadOnlyList<SkillChoice>>>? taskSkills = null, Func<DateTime>? pageClock = null,
+        bool working = false)
     {
         var harness = Harness.Build();
         var minutes = 0;
@@ -59,7 +62,9 @@ public partial class TaskDetailWindowInboxTests
         var opened = new List<Uri>();
         var seconds = 0;
         var board = new TasksBoard(panel, rig.Panel, tasks, harness.Manager, _ => Result.Success(), now: () => Start.AddHours(1),
-            taskSkills: taskSkills)
+            taskSkills: taskSkills,
+            workingOf: working ? _ => 1 : null, stopsClaude: working ? _ => true : null,
+            stopClaude: working ? _ => Result.Success() : null)
         {
             // A scratch picture folder, a click on a picture recorded rather than opening a viewer, and a click a second
             // after the last one, so the click guard (a click right after a redraw is dropped) lets it by.
