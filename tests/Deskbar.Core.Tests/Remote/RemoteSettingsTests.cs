@@ -29,7 +29,7 @@ public sealed class RemoteSettingsTests
     public void A_relative_repos_folder_is_refused() =>
         Assert.Equal("Give a full path, like D:\\work.", Manager().SetReposFolder("repos").Error);
 
-    [Fact]
+    [WindowsFact]
     public void A_full_work_root_is_stored_and_null_clears_it()
     {
         var manager = Manager();

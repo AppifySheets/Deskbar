@@ -8,6 +8,7 @@ namespace Deskbar.Core.Tests;
 // named after the task, right below the one in front, the task's window moved in, a switch into it, and the link in a new
 // window of the default browser there. The launch is a fake that records what it was asked to start, and the default
 // browser is a fixed path, as in RemoteControlOpenTests.
+[Trait("Category", "WindowsOnly")]
 public class LinkWorkspaceTests
 {
     readonly FakeDesktops desktops = new();

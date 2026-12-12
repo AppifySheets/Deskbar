@@ -6,6 +6,7 @@ namespace Deskbar.Core.Tests.Control;
 // `folder <workspace> ...` on the control pipe (Deskbar task fa5dee8a): the twin of the workspace row menu's Folder
 // submenu. Each test checks the STATE the command left, not only its reply, as RemoteControlMenuTests does, since the
 // reply is read back from the state and a test of the reply alone could pass on a command that changed nothing.
+[Trait("Category", "WindowsOnly")]
 public sealed class RemoteControlFolderTests : IDisposable
 {
     // A real folder, because setting one refuses a path that does not exist (RemoteControl.Folder.cs).

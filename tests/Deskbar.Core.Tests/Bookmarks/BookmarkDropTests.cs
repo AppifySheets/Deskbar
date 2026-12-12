@@ -4,6 +4,7 @@ using Deskbar.Core.Bookmarks;
 namespace Deskbar.Core.Tests.Bookmarks;
 
 // Turning a drop (a URL, text or files) into a bookmark.
+[Trait("Category", "WindowsOnly")]
 public sealed class BookmarkDropTests
 {
     // Answers from dictionaries; counts every call so a test can assert that no IO happened.

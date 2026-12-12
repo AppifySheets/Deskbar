@@ -6,6 +6,7 @@ namespace Deskbar.Core.Tests.Tasks;
 // A comment waiter's hold inside its client (CommentInbox.Hold, task 10b92dfd): the old cmd loop's rules, now in C#, and the
 // running Deskbar's mark the hold watches. Each test registers a waiter for real (so the gen file is what Deskbar writes)
 // and holds it in a scratch folder.
+[Trait("Category", "WindowsOnly")]
 public sealed class CommentInboxHoldTests : IDisposable
 {
     readonly string folder = Path.Combine(Path.GetTempPath(), "deskbar-hold-" + Guid.NewGuid().ToString("N"));

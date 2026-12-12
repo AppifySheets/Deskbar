@@ -6,6 +6,7 @@ namespace Deskbar.Core.Tests;
 
 // The Run button beside a command (Deskbar task 5b367f87): which text is a command, which shell runs it, what the run
 // writes and opens, and the reply its output becomes.
+[Trait("Category", "WindowsOnly")]
 public class CommandRunTests
 {
     static readonly RunTools WithBash = new(@"C:\Program Files\PowerShell\7\pwsh.exe", @"C:\Program Files\Git\bin\bash.exe");

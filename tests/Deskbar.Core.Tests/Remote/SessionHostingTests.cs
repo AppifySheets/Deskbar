@@ -55,7 +55,7 @@ public class SessionHostingTests
 
     // ---- the folder ----
 
-    [Fact]
+    [WindowsFact]
     public void A_pushed_worktree_sends_its_repo_path_and_branch()
     {
         var folder = SessionHosting.Folder(Worktree, Repos, Facts(upstream: "origin/feature/x")).Value;
@@ -64,7 +64,7 @@ public class SessionHostingTests
     }
 
     // Review of PR C, finding 4: the main checkout must be pushed too, and sends its branch like a worktree.
-    [Fact]
+    [WindowsFact]
     public void The_main_checkout_sends_its_branch_and_needs_an_upstream()
     {
         Assert.Equal(new HostedFolder("Deskbar", Origin, "main"), SessionHosting.Folder(Repo, Repos, Facts(upstream: "origin/main")).Value);

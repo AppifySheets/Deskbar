@@ -317,7 +317,7 @@ public class RemoteControlTaskTests
     // Images in tasks (docs/superpowers/specs/2026-11-24-task-images-design.md): `task list` carries each comment's text, so
     // a session can read Petre's comments, with every image line's path made absolute for its Read tool; the description
     // the same way.
-    [Fact]
+    [WindowsFact]
     public void Task_list_thread_carries_each_comments_markdown_with_absolute_image_paths()
     {
         var manager = Started();

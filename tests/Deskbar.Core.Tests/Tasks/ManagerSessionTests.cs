@@ -5,6 +5,7 @@ namespace Deskbar.Core.Tests.Tasks;
 
 // The manager session's pure rules (design: docs/superpowers/specs/2026-11-25-manager-session-design.md): which step a
 // click takes, which folder is the manager's, and the exact claude arguments measured in the probe notes.
+[Trait("Category", "WindowsOnly")]
 public class ManagerSessionTests
 {
     static readonly DateOnly today = new(2026, 11, 25);

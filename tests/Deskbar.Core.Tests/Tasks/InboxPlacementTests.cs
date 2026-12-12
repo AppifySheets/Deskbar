@@ -6,6 +6,7 @@ namespace Deskbar.Core.Tests.Tasks;
 // InboxPlacement (part 2 of the PR comment watch, spec "The flow" steps 8 and 9; plan Task 4): the workspace and local
 // clone a thread the Claude inbox takes goes to. A workspace whose own Folder is a clone of the repository comes first,
 // then the newest session folder on the board that is one, then nothing (the task waits for its person).
+[Trait("Category", "WindowsOnly")]
 public class InboxPlacementTests
 {
     static readonly Guid Deskbar = Guid.NewGuid();

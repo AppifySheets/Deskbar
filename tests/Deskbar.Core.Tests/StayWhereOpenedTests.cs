@@ -17,6 +17,7 @@ namespace Deskbar.Core.Tests;
 // Same shape as ShellPlacementTests: every test that denies one of these windows something is paired
 // with proof that a real app (Beeper), or an installed web app, still gets it. Otherwise "memory is
 // off" would pass every test here, and that would be the wrong repair for a right complaint.
+[Trait("Category", "WindowsOnly")]
 public class StayWhereOpenedTests(ITestOutputHelper output)
 {
     readonly FakeDesktops desktops = new();

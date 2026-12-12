@@ -12,6 +12,7 @@ namespace Deskbar.Core.Tests;
 // works on does not join: the user's words from the joining session go into the thread as the user's comment (which the
 // comment road delivers to the holder), the joining session goes on the task ended and marked, and its reply tells it to
 // stand down. The prompts reach Deskbar through the UserPromptSubmit hook, as in the app.
+[Trait("Category", "WindowsOnly")]
 public class JoinHandOverTests
 {
     readonly FakeDesktops desktops = new();

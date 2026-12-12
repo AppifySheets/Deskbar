@@ -4,6 +4,7 @@ using Deskbar.Core.Persistence;
 
 namespace Deskbar.Core.Tests.Bookmarks;
 
+[Trait("Category", "WindowsOnly")]
 public sealed class BookmarkPersistenceTests : IDisposable
 {
     readonly string dir = Path.Combine(Path.GetTempPath(), $"deskbar-bookmark-tests-{Guid.NewGuid():N}");

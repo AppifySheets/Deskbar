@@ -8,6 +8,7 @@ namespace Deskbar.Core.Tests.Bookmarks;
 
 // The second bookmarks PR: a bookmark that remembers a screen, and a bookmark moved to another workspace. The manager's
 // MoveBookmark is what a chip drop and `bookmark move` both call; the opener puts a started window on the screen.
+[Trait("Category", "WindowsOnly")]
 public sealed class BookmarkScreenTests
 {
     readonly FakeDesktops desktops = new();

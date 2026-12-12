@@ -5,6 +5,7 @@ namespace Deskbar.Core.Tests.Tasks;
 // Images in a task's markdown (TaskImages; docs/superpowers/specs/2026-11-24-task-images-design.md, PR 1). An image is a
 // line of its own whose path is relative to Deskbar's state folder; these pin how such lines are told apart from text,
 // written, named and made absolute for a session, and that nothing outside task-images counts as one of ours.
+[Trait("Category", "WindowsOnly")]
 public class TaskImagesTests
 {
     static readonly Guid Task = Guid.Parse("d4ea6cbe-12ef-420c-8847-fa40c302ac48");

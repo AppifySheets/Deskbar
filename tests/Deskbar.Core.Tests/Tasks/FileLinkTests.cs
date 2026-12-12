@@ -5,6 +5,7 @@ namespace Deskbar.Core.Tests.Tasks;
 // A link to a file on this machine (FileLink; task f9f25172, "when giving file links, they should be clickable too").
 // The text holding the link may come from a session, so the tests are mostly about what a click must NOT do: start a
 // program, or reach out to a share.
+[Trait("Category", "WindowsOnly")]
 public class FileLinkTests
 {
     static readonly IReadOnlySet<string> Files = new HashSet<string>(StringComparer.OrdinalIgnoreCase)

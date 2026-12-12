@@ -7,6 +7,7 @@ namespace Deskbar.Core.Tests.QuickFind;
 // What quick find's Ctrl+Shift+Enter runs as administrator (AdminStart, Deskbar task 293be41a). The Start menu shapes
 // are the ones listed on Petre's machine on 2026-12-05: PowerShell 7's shortcut under an auto-generated id, Command
 // Prompt under the System32 known-folder id, and Terminal as a packaged app.
+[Trait("Category", "WindowsOnly")]
 public class AdminStartTests
 {
     const string Pwsh = @"C:\Program Files\PowerShell\7\pwsh.exe";

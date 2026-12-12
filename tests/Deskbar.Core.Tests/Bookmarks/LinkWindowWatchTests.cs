@@ -7,6 +7,7 @@ namespace Deskbar.Core.Tests.Bookmarks;
 
 // Which window a link went into (LinkWindowWatch.Receiver): the first window that receives links on the bookmark's
 // desktop to come to the front within the wait, else the one in front when the wait ends, else nothing.
+[Trait("Category", "WindowsOnly")]
 public sealed class LinkWindowWatchTests
 {
     static readonly Guid Desk = Guid.NewGuid();

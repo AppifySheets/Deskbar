@@ -5,6 +5,7 @@ namespace Deskbar.Core.Tests;
 
 // Task 6edcc65a, Petre: "New workspace: option to set its folder path; default to a single repos folder and offer a
 // subfolder in it". The rules (WorkspaceFolders) and what creating or changing a workspace stores (WorkspaceManager).
+[Trait("Category", "WindowsOnly")]
 public class WorkspaceFolderTests
 {
     readonly FakeDesktops desktops = new();

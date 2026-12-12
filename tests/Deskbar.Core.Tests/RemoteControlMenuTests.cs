@@ -17,6 +17,7 @@ namespace Deskbar.Core.Tests;
 //   row 1  Main            (holds a VS Code window)
 //   row 2  [EC]  Services, Alta2PG, UI
 //   row 3  Personal
+[Trait("Category", "WindowsOnly")]
 public class RemoteControlMenuTests
 {
     readonly FakeDesktops desktops = new();

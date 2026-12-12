@@ -12,6 +12,7 @@ namespace Deskbar.Core.Tests;
 //
 // The launch itself is a fake here, which records what it was asked to start and answers a process id; the
 // window then "appears" through the fake monitor, as the real one would raise it.
+[Trait("Category", "WindowsOnly")]
 public class RemoteControlStartTests
 {
     readonly FakeDesktops desktops = new();

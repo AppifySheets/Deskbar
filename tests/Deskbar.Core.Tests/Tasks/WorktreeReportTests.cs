@@ -8,6 +8,7 @@ namespace Deskbar.Core.Tests.Tasks;
 
 // What a worktree sweep says (Deskbar task f3a15645): chat lines, trace summary, CLI report and the overview line, made
 // from outcomes with no git or UI. Design: docs/superpowers/specs/2026-12-05-done-task-cleanup-design.md.
+[Trait("Category", "WindowsOnly")]
 public class WorktreeReportTests
 {
     static readonly DateTimeOffset now = new(2026, 12, 5, 12, 0, 0, TimeSpan.Zero);

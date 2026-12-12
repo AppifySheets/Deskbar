@@ -9,6 +9,7 @@ namespace Deskbar.Core.Tests.QuickFind;
 // packaged apps under versioned WindowsApps paths, Rider entries naming a solution each, Start menu shortcuts
 // that share one exe but carry their own arguments (testnet wallets, every Developer Command Prompt on cmd.exe),
 // and PWAs whose windows belong to the browser.
+[Trait("Category", "WindowsOnly")]
 public class LaunchCatalogTests
 {
     const string Teams = @"C:\Program Files\WindowsApps\MSTeams_25198.1112.3855.2_x64__8wekyb3d8bbwe\ms-teams.exe";

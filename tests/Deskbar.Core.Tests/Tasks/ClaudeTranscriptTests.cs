@@ -15,7 +15,7 @@ public class ClaudeTranscriptTests
     // Carries a message with a role, yet is not a user or assistant entry: only `type` decides.
     const string Blob = """{"type":"api-request-blob","message":{"role":"user","content":"x"}}""";
 
-    [Fact]
+    [WindowsFact]
     public void The_path_encodes_every_character_but_letters_and_digits_as_a_dash()
     {
         Assert.Equal(@"C:\h\projects\E--repos-TaskSpaces\6785e6b5.jsonl", ClaudeTranscript.PathOf(@"C:\h", @"E:\repos\TaskSpaces", "6785e6b5"));
@@ -27,7 +27,7 @@ public class ClaudeTranscriptTests
 
     // A session that joined from the repo and then entered a worktree writes its transcript under the worktree's
     // project folder (measured 2026-11-24), so after the joined folder's own path every project folder is a candidate.
-    [Fact]
+    [WindowsFact]
     public void The_joined_folder_comes_first_then_every_other_project_folder()
     {
         var candidates = ClaudeTranscript.Candidates(@"C:\h", @"E:\repos\TaskSpaces", "s1",
@@ -38,7 +38,7 @@ public class ClaudeTranscriptTests
             candidates);
     }
 
-    [Fact]
+    [WindowsFact]
     public void The_joined_folder_is_not_tried_twice() =>
         Assert.Single(ClaudeTranscript.Candidates(@"C:\h", @"E:\repos\TaskSpaces", "s1", [@"C:\h\projects\e--repos-taskspaces"]));
 

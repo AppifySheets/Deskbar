@@ -6,6 +6,7 @@ using Deskbar.Core.Persistence;
 namespace Deskbar.Core.Tests.Bookmarks;
 
 // Which bookmark a window's menu offers.
+[Trait("Category", "WindowsOnly")]
 public sealed class BookmarkCandidateTests
 {
     sealed class FakeSources : IBookmarkSources
