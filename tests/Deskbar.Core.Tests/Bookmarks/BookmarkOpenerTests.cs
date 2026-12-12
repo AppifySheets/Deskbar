@@ -9,6 +9,7 @@ namespace Deskbar.Core.Tests.Bookmarks;
 
 // Opening a bookmark and "Open all". The starts are fakes that record what they were asked, in order; the
 // program's window "appears" through the fake monitor as the real one would.
+[Trait("Category", "WindowsOnly")]
 public sealed class BookmarkOpenerTests
 {
     readonly FakeDesktops desktops = new();

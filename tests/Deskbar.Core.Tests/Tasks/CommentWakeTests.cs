@@ -8,6 +8,7 @@ namespace Deskbar.Core.Tests.Tasks;
 // How a comment Petre posts reaches the task's Claude session (CommentWake; docs/superpowers/specs/2026-11-24-task-images-design.md,
 // PR 2, and the plan docs/superpowers/plans/2026-11-24-comment-wakes-session.md): to which session, by which road, and
 // with what words.
+[Trait("Category", "WindowsOnly")]
 public sealed class CommentWakeTests
 {
     static readonly DateTimeOffset At = new(2026, 11, 24, 12, 0, 0, TimeSpan.Zero);

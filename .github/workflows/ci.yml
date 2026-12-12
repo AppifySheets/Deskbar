@@ -83,7 +83,9 @@ jobs:
   # Until this job nothing checked that they really work there: a backslash, a case-insensitive compare or a Windows-only
   # API in shared code would only have shown on the VPS. So their tests run here too, on ubuntu-latest, building just those
   # two projects (the WPF app and Deskbar.Windows target net10.0-windows and do not build on Linux). Tests that resolve
-  # Windows paths skip themselves here and Linux-path ones skip on Windows (tests/Deskbar.Core.Tests/OsFacts.cs). The
+  # Windows paths skip themselves here and Linux-path ones skip on Windows (tests/Deskbar.Core.Tests/OsFacts.cs). Whole
+  # classes of desktop-only features (bookmarks, placement, quick find, launching) are tagged WindowsOnly and filtered
+  # out here, see the same file. The
   # store tests run on the e_sqlite3 bundle here (Deskbar.Core.Tests.csproj picks the SQLite bundle by OS).
   linux:
     name: tests (linux, Core and Hosting)
@@ -101,10 +103,13 @@ jobs:
           dotnet-version: '10.0.x'
 
       - name: Test Deskbar.Core on Linux
-        # Same filter as the Windows runners: no Integration tests (they drive real virtual desktops).
-        run: dotnet test tests/Deskbar.Core.Tests/Deskbar.Core.Tests.csproj -c Release -warnaserror --filter "Category!=Integration"
+        # No Integration tests (they drive real virtual desktops), and no WindowsOnly classes (desktop-only features,
+        # see tests/Deskbar.Core.Tests/OsFacts.cs).
+        run: dotnet test tests/Deskbar.Core.Tests/Deskbar.Core.Tests.csproj -c Release -warnaserror --filter "Category!=Integration&Category!=WindowsOnly"
 
       - name: Test Deskbar.Hosting on Linux
+        # Runs even when the Core step failed, so one red run reports both projects (review of PR 1139).
+        if: ${{ !cancelled() }}
         run: dotnet test tests/Deskbar.Hosting.Tests/Deskbar.Hosting.Tests.csproj -c Release -warnaserror --filter "Category!=Integration"
 
   # THE ONE CHECK THAT MEANS "BUILT AND TESTED". release.yml asks GitHub whether a check run named

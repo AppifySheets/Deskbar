@@ -237,7 +237,7 @@ public sealed class PermissionDeskTests : IDisposable
         Assert.Empty(desk.All);
     }
 
-    [Fact]
+    [WindowsFact]
     public void A_slot_that_could_not_be_deleted_is_deleted_on_a_later_look()
     {
         var desk = Desk();

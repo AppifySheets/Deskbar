@@ -4,6 +4,7 @@ namespace Deskbar.Core.Tests.Updates;
 
 // Deskbar task 7dd83c89: a test build names itself, by its worktree when it has one, and offers a restart
 // into the newest installed release. These pin the name and the pick, the two decisions that live in Core.
+[Trait("Category", "WindowsOnly")]
 public class TestBuildTests
 {
     const string Worktree = @"E:\repos\TaskSpaces\.claude\worktrees\add-box-skills\src\Deskbar.App\bin\Debug\net10.0-windows10.0.19041.0\Deskbar.exe";

@@ -5,6 +5,7 @@ namespace Deskbar.Core.Tests;
 
 // Which session folders count as throwaway probes (task 98a6378a): the temp folder and a Claude job's tmp folder, and
 // everything below them, and nothing else.
+[Trait("Category", "WindowsOnly")]
 public class ThrowawayFolderTests
 {
     const string Temp = @"C:\Users\me\AppData\Local\Temp\";

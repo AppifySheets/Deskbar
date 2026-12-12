@@ -8,6 +8,7 @@ namespace Deskbar.Core.Tests;
 // mockup link while standing in Deskbar, which had no Edge window; Edge put the link in its window on iam.ge and Windows
 // took him there. Now a web link gets a new browser window when the default browser has plain windows only elsewhere,
 // and the usual open otherwise. The launch is a fake that records what it was asked to start, as in LinkWorkspaceTests.
+[Trait("Category", "WindowsOnly")]
 public class LinkHereTests
 {
     readonly FakeDesktops desktops = new();

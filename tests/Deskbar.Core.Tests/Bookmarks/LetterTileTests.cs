@@ -3,6 +3,7 @@ using Deskbar.Core.Bookmarks;
 namespace Deskbar.Core.Tests.Bookmarks;
 
 // The letter tile and the favicon cache key.
+[Trait("Category", "WindowsOnly")]
 public sealed class LetterTileTests
 {
     [Theory]

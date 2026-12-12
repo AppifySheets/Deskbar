@@ -4,6 +4,7 @@ using Deskbar.Core.Domain;
 namespace Deskbar.Core.Tests.Bookmarks;
 
 // When a bookmark's chip hides because its app is already running.
+[Trait("Category", "WindowsOnly")]
 public sealed class BookmarkRunningTests
 {
     static readonly IReadOnlySet<string> NoApps = new HashSet<string>();

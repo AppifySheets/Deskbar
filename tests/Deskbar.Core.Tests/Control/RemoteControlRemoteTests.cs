@@ -137,7 +137,7 @@ public sealed class RemoteControlRemoteTests
         Assert.True(manager.State.RemoteServer);
     }
 
-    [Fact]
+    [WindowsFact]
     public void Remote_root_sets_and_clears_the_work_root()
     {
         var manager = Manager();
@@ -150,7 +150,7 @@ public sealed class RemoteControlRemoteTests
         Assert.Null(manager.State.RemoteWorkRoot);
     }
 
-    [Fact]
+    [WindowsFact]
     public void Remote_repos_sets_the_repos_folder_and_refuses_a_relative_one()
     {
         var manager = Manager();
@@ -162,7 +162,7 @@ public sealed class RemoteControlRemoteTests
     }
 
     // Remote sessions step 3: where a repo's task sessions run, set by its folder (a worktree's repo), "here" the default.
-    [Fact]
+    [WindowsFact]
     public void Remote_run_on_sets_where_a_repos_sessions_run()
     {
         var manager = Manager();

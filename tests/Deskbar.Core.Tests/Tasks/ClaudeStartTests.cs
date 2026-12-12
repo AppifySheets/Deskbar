@@ -7,6 +7,7 @@ namespace Deskbar.Core.Tests.Tasks;
 
 // What Deskbar says to a new Claude session and where it starts it (design:
 // docs/superpowers/specs/2026-11-23-tasks-open-claude-sessions-design.md). Pure: nothing here starts a process.
+[Trait("Category", "WindowsOnly")]
 public class ClaudeStartTests
 {
     static readonly DateTimeOffset t0 = new(2026, 11, 23, 9, 0, 0, TimeSpan.Zero);

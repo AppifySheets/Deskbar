@@ -15,6 +15,7 @@ namespace Deskbar.Core.Tests;
 //
 // The rule these tests pin: placement memory restores where an app lives when it comes BACK,
 // so it must not herd additional windows of an app that is already open.
+[Trait("Category", "WindowsOnly")]
 public class SharedIdentityPlacementTests
 {
     const string EdgePath = @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe";

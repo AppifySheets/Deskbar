@@ -8,6 +8,7 @@ namespace Deskbar.Core.Tests;
 // "should in the same", then "placement memory has to always consider the context that the window is
 // in" and "let's keep memory, but only for specific apps". The rule itself is PlacementMemory.For;
 // these tests drive it through WorkspaceManager the way the icon menu and `remember-workspace` do.
+[Trait("Category", "WindowsOnly")]
 public class RememberWorkspaceTests
 {
     readonly FakeDesktops desktops = new();

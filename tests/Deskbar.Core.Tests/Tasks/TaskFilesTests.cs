@@ -6,6 +6,7 @@ namespace Deskbar.Core.Tests.Tasks;
 // angle brackets to a path on a drive of this machine; these pin how such lines are written, told apart from text, and
 // refused when they point at a share or climb with "..", and what a click on one does for the user's own comment and for
 // anyone else's.
+[Trait("Category", "WindowsOnly")]
 public class TaskFilesTests
 {
     [Fact]

@@ -5,6 +5,7 @@ using Deskbar.Core.Persistence;
 namespace Deskbar.Core.Tests.Bookmarks;
 
 // Adding, renaming and removing a workspace's bookmarks, and the rules that decide what may be added.
+[Trait("Category", "WindowsOnly")]
 public sealed class BookmarkEditTests : IDisposable
 {
     readonly FakeStore store = new();

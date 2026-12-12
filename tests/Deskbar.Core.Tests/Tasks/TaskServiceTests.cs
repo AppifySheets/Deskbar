@@ -645,7 +645,7 @@ public sealed class TaskServiceTests
         finally { Directory.Delete(root, true); }
     }
 
-    [Fact]
+    [WindowsFact]
     public void ExpandImages_makes_image_paths_absolute_under_the_files_root()
     {
         var s = new TaskService(store, () => clock, filesRoot: @"C:\S");
@@ -701,7 +701,7 @@ public sealed class TaskServiceTests
 
     // Task 98f5441f: a description, comment, comment edit or question written with the absolute picture path a session
     // was handed is stored relative, so the panel shows it as a thumbnail (TaskService.CompactImages).
-    [Fact]
+    [WindowsFact]
     public void Text_coming_in_stores_absolute_picture_paths_relative()
     {
         var s = new TaskService(store, () => clock, filesRoot: @"C:\S");

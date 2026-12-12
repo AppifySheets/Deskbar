@@ -9,6 +9,7 @@ namespace Deskbar.Core.Tests.Bookmarks;
 
 // A bookmark's own colour (Petre: "i want to be able to change color of the bookmark"): "#RRGGBB" or none, checked on
 // the way in and out of state.json, set from the chip menu and `bookmark color`.
+[Trait("Category", "WindowsOnly")]
 public sealed class BookmarkColourTests : IDisposable
 {
     readonly string dir = Path.Combine(Path.GetTempPath(), $"deskbar-bookmark-colour-{Guid.NewGuid():N}");

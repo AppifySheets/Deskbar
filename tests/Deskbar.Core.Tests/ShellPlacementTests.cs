@@ -16,6 +16,7 @@ namespace Deskbar.Core.Tests;
 //
 // Beeper's case is the control in both halves below: it is the app placement memory exists FOR, so
 // every test here that denies the shell something is paired with proof that a real app still gets it.
+[Trait("Category", "WindowsOnly")]
 public class ShellPlacementTests(ITestOutputHelper output)
 {
     readonly FakeDesktops desktops = new();

@@ -9,6 +9,7 @@ namespace Deskbar.Core.Tests;
 
 // Where a quick find launch would land, shown on its row before anything runs (Petre: "including which deskbar
 // it will run in, before it runs"), and the start itself, which holds the new window to that workspace.
+[Trait("Category", "WindowsOnly")]
 public class LaunchDestinationTests
 {
     const string Rider = @"C:\apps\rider64.exe";

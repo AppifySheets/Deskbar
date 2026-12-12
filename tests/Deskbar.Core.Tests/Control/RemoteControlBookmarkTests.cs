@@ -9,6 +9,7 @@ using Deskbar.Core.Persistence;
 namespace Deskbar.Core.Tests.Control;
 
 // The `bookmark` pipe commands: the remote twins of the bookmark chip menu and the row menu's bookmark items.
+[Trait("Category", "WindowsOnly")]
 public sealed class RemoteControlBookmarkTests
 {
     readonly FakeDesktops desktops = new();

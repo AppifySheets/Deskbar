@@ -125,7 +125,7 @@ public sealed class SqliteTaskStoreTests(Xunit.Abstractions.ITestOutputHelper ou
         Assert.Equal(4, new SqliteTaskStore(dir).Load().Value.Tasks.Count);
     }
 
-    [Fact]
+    [WindowsFact]
     public void A_database_that_cannot_be_opened_fails_the_load_and_is_left_alone()
     {
         Assert.True(Fresh().Save(Sample()).IsSuccess);

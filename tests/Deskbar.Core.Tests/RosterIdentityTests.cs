@@ -5,6 +5,7 @@ using Deskbar.Core.Rehydration;
 
 namespace Deskbar.Core.Tests;
 
+[Trait("Category", "WindowsOnly")]
 public class RosterIdentityTests
 {
     static WindowInfo Window(string path, string? cmd) =>

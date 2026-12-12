@@ -7,6 +7,7 @@ namespace Deskbar.Core.Tests.QuickFind;
 // Workspace bookmarks in quick find (Deskbar task 147fc721). Petre had a RustDesk bookmark on his Rustdesk workspace,
 // typed "rustdesk", and was offered only an Edge window that sat on that workspace. The rows, their ranking against
 // open windows and their group header, with the shapes from his state.json.
+[Trait("Category", "WindowsOnly")]
 public class BookmarkCatalogTests
 {
     static readonly Bookmark RustDesk = new(Guid.NewGuid(), "RustDesk Remote Desktop", BookmarkKind.Program, @"C:\program files\RustDesk\RustDesk.exe");

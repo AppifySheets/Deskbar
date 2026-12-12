@@ -25,6 +25,7 @@ namespace Deskbar.Core.Tests;
 //   * The folder BEATS the roster for that window. The token names one window; the roster names the
 //     app. The more specific answer wins, and the roster still answers for a bare editor with no
 //     folder open at all.
+[Trait("Category", "WindowsOnly")]
 public class ContainerPlacementTests
 {
     const string CodePath = @"C:\Users\p\AppData\Local\Programs\Microsoft VS Code\Code.exe";
