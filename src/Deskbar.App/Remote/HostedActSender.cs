@@ -45,10 +45,15 @@ public sealed class HostedActSender : IDisposable
     readonly Action<string> trace;
     readonly string path;
     readonly CompositeDisposable subscriptions = new();
+    readonly Action<WakeEntry> recordWake;
     HostedActQueue queue;
 
-    public HostedActSender(TaskService tasks, IRemoteLink link, HostedStarts starts, string stateFolder, IScheduler ui, Action<string> trace)
+    public HostedActSender(TaskService tasks, IRemoteLink link, HostedStarts starts, string stateFolder, IScheduler ui, Action<string> trace,
+        Action<WakeEntry>? recordWake = null)
     {
+        // Part B: a message the server delivered goes in the wake ledger with its reason, as CommentWaker records its own, so
+        // the busy pause sees its pause delivered (BusyCandidate.PauseDelivered) and its carry-on too.
+        this.recordWake = recordWake ?? (_ => { });
         this.tasks = tasks;
         this.link = link;
         this.starts = starts;
@@ -74,8 +79,33 @@ public sealed class HostedActSender : IDisposable
     /// A message for the hosted session (CommentWaker's WakePlan.Server): queued and sent. <paramref name="comments"/>: the
     /// user's comments it carries, marked once the server says where they went.
     /// </summary>
-    public void Comment(Guid taskId, TaskSession session, string message, IReadOnlyCollection<Guid> comments) =>
-        Queue(taskId, session, HostedActKind.Comment, message, comments);
+    public void Comment(Guid taskId, TaskSession session, string message, IReadOnlyCollection<Guid> comments,
+        WakeReason reason = WakeReason.UserComment, Maybe<TimeSpan> turnAge = default, bool intoTurnOnly = false)
+    {
+        if (intoTurnOnly) IntoTurn(taskId, session, message, reason, turnAge);
+        else Queue(taskId, session, HostedActKind.Comment, message, comments, reason, turnAge);
+    }
+
+    // A MESSAGE ONLY FOR THE TURN RUNNING NOW (a busy pause) IS NEVER QUEUED (review of the branch): queued while the server
+    // is away and sent hours later, it would land in some later turn, or as a new turn, and wake a session that finished
+    // on its own. So it goes now, to a connected server, once; the server refuses it if the turn has ended. Delivered, it
+    // goes in the wake ledger, so the busy pause sees it landed (BusyCandidate.PauseDelivered).
+    void IntoTurn(Guid taskId, TaskSession session, string message, WakeReason reason, Maybe<TimeSpan> turnAge)
+    {
+        if (!CanAsk(session) || turnAge.HasNoValue)
+        {
+            trace($"hosted acts: {reason} for {session.Id} dropped, its server is not connected or it is not in a turn");
+            return;
+        }
+        Observable.FromAsync(() => Ask(taskId, session, HostedActKind.Comment, message, IntoTurnWithin,
+                act => act with { TurnAgeMs = (long)turnAge.Value.TotalMilliseconds, IntoTurnOnly = true }))
+            .ObserveOn(ui)
+            .Subscribe(answer => answer.Match(
+                _ => recordWake(new WakeEntry(ui.Now, session.Id, Maybe.From(taskId), reason, IntoTurn: true)),
+                error => trace($"hosted acts: {reason} for {session.Id} not delivered: {error}")));
+    }
+
+    static readonly TimeSpan IntoTurnWithin = TimeSpan.FromSeconds(30);
 
     /// <summary>The Stop button for a hosted session: its turn stopped on the server, the session kept idle.</summary>
     public Result Stop(Guid taskId, TaskSession session) => Once(taskId, session, HostedActKind.Stop);
@@ -92,10 +122,12 @@ public sealed class HostedActSender : IDisposable
         return Result.Success();
     }
 
-    void Queue(Guid taskId, TaskSession session, string kind, string text, IReadOnlyCollection<Guid> comments)
+    void Queue(Guid taskId, TaskSession session, string kind, string text, IReadOnlyCollection<Guid> comments,
+        WakeReason reason = WakeReason.UserComment, Maybe<TimeSpan> turnAge = default)
     {
-        var act = new HostedAct(Guid.NewGuid(), taskId, session.Id, kind, text);
-        queue = queue.With(new PendingAct(act, session.Host.Value, comments.ToValueList(), ui.Now, ui.Now));
+        var act = new HostedAct(Guid.NewGuid(), taskId, session.Id, kind, text)
+            { TurnAgeMs = turnAge.HasValue ? (long)turnAge.Value.TotalMilliseconds : null };
+        queue = queue.With(new PendingAct(act, session.Host.Value, comments.ToValueList(), ui.Now, ui.Now) { Reason = reason.ToString() });
         Save();
         trace($"hosted acts: {kind} {act.Id:N} queued for {session.Id} of task {taskId} on {MachineOf(session.Host.Value)}");
         // Said on the task while the server is away, so a comment is not taken for lost.
@@ -147,10 +179,11 @@ public sealed class HostedActSender : IDisposable
     /// A keep-warm act (HostedActKind.KeepWarm or KeepWarmEnd) for a hosted session, answered by its server within
     /// <paramref name="within"/>, or a failure. Completes on the UI thread.
     /// </summary>
-    public Task<Result<HostedActDone>> Ask(Guid taskId, TaskSession session, string kind, string text, TimeSpan within)
+    public Task<Result<HostedActDone>> Ask(Guid taskId, TaskSession session, string kind, string text, TimeSpan within,
+        Func<HostedAct, HostedAct>? shape = null)
     {
         if (!CanAsk(session)) return Task.FromResult(Result.Failure<HostedActDone>("the other PC is not connected"));
-        var act = new HostedAct(Guid.NewGuid(), taskId, session.Id, kind, text);
+        var act = (shape ?? (a => a))(new HostedAct(Guid.NewGuid(), taskId, session.Id, kind, text));
         var answer = new TaskCompletionSource<Result<HostedActDone>>(TaskCreationOptions.RunContinuationsAsynchronously);
         asked = asked.SetItem(act.Id, answer);
         _ = link.ToServer(session.Host.Value, act).ContinueWith(sent =>
@@ -190,6 +223,9 @@ public sealed class HostedActSender : IDisposable
         trace($"hosted acts: {pending.Act.Kind} {done.Id:N} answered by {machine}: {done.Road} {done.Error}");
         if (done.Error is { } error)
         {
+            // Deskbar's own message refused (a pause for a turn that is over, say) is traced, not written on the task: only the
+            // user's comment, Stop and End say so there.
+            if (pending.Act.Kind == HostedActKind.Comment && pending.Comments.Count == 0) return;
             tasks.Note(taskId, pending.Act.Kind switch
             {
                 HostedActKind.Stop => $"Claude's turn on {machine} was not stopped: {error}",
@@ -203,6 +239,8 @@ public sealed class HostedActSender : IDisposable
             case HostedActKind.Comment:
                 // Into the inbox: sent, its waiter hands it over. By a resume: read, it was the resume's prompt.
                 tasks.MarkComments(pending.Comments, done.Road == HostedActRoad.Inbox ? CommentMark.Sent : CommentMark.Read);
+                if (Enum.TryParse<WakeReason>(pending.Reason, out var reason))
+                    recordWake(new WakeEntry(ui.Now, pending.Act.SessionId, Maybe.From(taskId), reason, IntoTurn: pending.Act.TurnAgeMs.HasValue));
                 break;
             case HostedActKind.Stop:
                 tasks.Note(taskId, $"Claude's turn on {machine} was stopped. The session waits there for the next comment.");

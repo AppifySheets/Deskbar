@@ -315,7 +315,19 @@ sealed class CommentWaker : IDisposable
     /// Sends a message to a hosted session's server (HostedActSender.Comment): the task, the session, the message as
     /// composed here, and the user's comments it carries (marked once the server answers where they went).
     /// </summary>
-    public Action<Guid, TaskSession, string, IReadOnlyCollection<Guid>>? ToServer { get; init; }
+    public Action<Guid, TaskSession, string, IReadOnlyCollection<Guid>, WakeReason, Maybe<TimeSpan>, bool>? ToServer { get; init; }
+
+    /// <summary>
+    /// Whether the server's rows say this hosted session is busy in a turn (HostedStarts.Busy, part B). None, never: no
+    /// message for a hosted session goes into its turn.
+    /// </summary>
+    public Func<string, bool>? ToServerInTurn { get; init; }
+
+    // How long ago a hosted session's running turn began, by its hooks here, when the server's rows say it is in one.
+    Maybe<TimeSpan> HostedTurnAge(TaskSession session) =>
+        ToServerInTurn?.Invoke(session.Id) == true && TurnRunning(session.Id) is { HasValue: true } began
+            ? DateTimeOffset.UtcNow - began.Value
+            : Maybe<TimeSpan>.None;
 
     // When the thread was last told each session waits at its start (WakePlan.WaitsAtStart), so a run of comments, or
     // Deskbar's own messages, does not write the same line each time. It is said again for a comment that arrives at least
@@ -1016,10 +1028,13 @@ sealed class CommentWaker : IDisposable
         // THE MACHINE-BUSY PAUSE (task c454d19a, MidTurnOnly): only into a running turn, the way a comment reaches one (the
         // Inbox case below, with a live waiter and a turn running). A session whose turn ended meanwhile is not woken to be
         // told to wait: the message is dropped, and BusyPause has nothing to carry on for it either.
+        // A hosted session's turn is the server's rows' word (ToServerInTurn) and its hooks' here (TurnRunning): the pause goes
+        // to the server for the turn it is in (part B), and the server refuses it if that turn has ended meanwhile.
         if (delivery.MidTurnOnly
             && !(plan is WakePlan.Inbox(var midTurnSession) && !Lapsed(midTurnSession)
                 && listed.Any(agent => agent.SessionId == midTurnSession && agent.HasProcess)
-                && MidTurnSince(midTurnSession, listed).HasValue))
+                && MidTurnSince(midTurnSession, listed).HasValue)
+            && !(plan is WakePlan.Server(var hostedInTurn) && HostedTurnAge(hostedInTurn).HasValue))
         {
             trace?.Invoke($"comment waker: {delivery.What} on {taskId} dropped, its session is not in a turn");
             return System.Reactive.Unit.Default;
@@ -1236,9 +1251,12 @@ sealed class CommentWaker : IDisposable
             // list (HostedSessionActs). HostedActSender marks the comment Sent or Read once the server says where it went,
             // and writes a refusal on the task. The usage pace and keep-warm for such sessions are the server's (part B),
             // so nothing is held here (StartsTurn says no for this plan).
+            // A message that may land mid-turn (a comment, a busy pause) carries the turn's age when the session is in one,
+            // so the server puts it into the mid-turn file, as CommentWaker does here (part B).
             case WakePlan.Server(var hostedSession):
-                trace?.Invoke($"comment waker: {delivery.What} on {taskId} goes to the server for {hostedSession.Id}");
-                ToServer?.Invoke(taskId, hostedSession, message, CommentOf(delivery));
+                var turnAge = delivery.MidTurn || delivery.MidTurnOnly ? HostedTurnAge(hostedSession) : Maybe<TimeSpan>.None;
+                trace?.Invoke($"comment waker: {delivery.What} on {taskId} goes to the server for {hostedSession.Id}{(turnAge.HasValue ? ", into its turn" : "")}");
+                ToServer?.Invoke(taskId, hostedSession, message, CommentOf(delivery), delivery.Reason, turnAge, delivery.MidTurnOnly);
                 break;
             case WakePlan.Nothing(var why):
                 delivery.Undelivered?.Invoke();

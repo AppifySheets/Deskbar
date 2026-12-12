@@ -135,6 +135,19 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
     async Task<Result<string>> Comment(HostedActRequest request)
     {
         var listed = await Listed();
+        // FOR THE TURN IT IS IN (part B, HostedAct.TurnAgeMs): a busy pause, or a comment written while it works, goes into
+        // its mid-turn file, which its mail hook hands over after the next tool call (CommentInbox.DeliverNow, which itself
+        // falls back to the inbox when a waiter registered after the turn began, i.e. the turn ended after all). A session
+        // whose turn is over refuses a pause (IntoTurnOnly): a pause must never wake a session that finished on its own. A
+        // comment whose turn ended meanwhile goes by the usual road below instead (review of the branch).
+        var inTurn = listed.Any(agent => agent.SessionId == request.SessionId && agent is { HasProcess: true, Busy: true });
+        if (request.IntoTurnOnly && !inTurn) return Result.Failure<string>("its turn is over");
+        if (request.TurnAgeMs is { } age && inTurn)
+        {
+            Touch(request.SessionId);
+            return inbox.DeliverNow(request.SessionId, request.Text, DateTimeOffset.UtcNow - TimeSpan.FromMilliseconds(age))
+                .Map(() => HostedActRoad.Inbox);
+        }
         var session = new TaskSession(request.SessionId, request.Folder, DateTimeOffset.MinValue, Maybe<DateTimeOffset>.None);
         var settling = TouchedLately(request.SessionId);
         var plan = settling

@@ -146,12 +146,19 @@ public sealed partial class ClaudeSessions
             .Select(item =>
             {
                 var told = busyTold.TryGetValue(item.Session.Id, out var toldAt) ? Maybe.From(toldAt) : Maybe<DateTimeOffset>.None;
-                return new BusyCandidate(item.Task.Id, item.Session.Id,
-                    item.Agent.Map(agent => agent.Background).GetValueOrDefault(false),
+                var hosted = item.Session.Hosted;
+                return (Host: hosted ? item.Session.Host : Maybe<Guid>.None, Candidate: new BusyCandidate(item.Task.Id, item.Session.Id,
+                    // A session on the paired server (part B) runs there as Deskbar started it, never in a terminal here: a
+                    // background one. Petre's terminal on its task still exempts it (OwnWakeAt below).
+                    hosted || item.Agent.Map(agent => agent.Background).GetValueOrDefault(false),
                     // In a turn by the hooks as well as the list (ClaudeRunning.InTurn, Deskbar-reports #20): a paused
                     // session that ends its turn with a background build or a Monitor still running stays listed WORKING
                     // until that job ends. By the list alone it was never marked, so never told to carry on.
-                    item.Agent.Map(agent => ClaudeRunning.InTurn(agent, tasks.TurnsStarted, tasks.TurnsEnded)).GetValueOrDefault(false),
+                    // A hosted session is in a turn when the server's rows say it is busy, or its hooks (which reach this PC)
+                    // say a turn began and has not ended.
+                    hosted
+                        ? HostedBusy(item.Session.Id) || HookTurn(item.Session.Id)
+                        : item.Agent.Map(agent => ClaudeRunning.InTurn(agent, tasks.TurnsStarted, tasks.TurnsEnded)).GetValueOrDefault(false),
                     item.Task.StatusLine,
                     // As the reserve stop: a Deskbar terminal on it is where Petre types, his own work now.
                     WindowOpenOn(item.Task.Id) ? Maybe.From(now) : ReserveStop.ExemptWakeAt(entries, item.Session.Id, now, TurnEndedOf(item.Session.Id)),
@@ -168,26 +175,48 @@ public sealed partial class ClaudeSessions
                     // (MemoryReap, Deskbar task c8277135); read from the transcript's tail, cached per file state. A stop
                     // this run already sent back is not waiting (reapSent): the ledger calls the carry-on delivered before
                     // the transcript holds its words, and in between the stop would read as untold (review of the branch).
-                    ReapWaitingTripping(item.Task, item.Session, now).Where(at => !reapSent.TryGetValue(item.Session.Id, out var sent) || sent != at),
+                    // Not for a hosted session: its transcript is on the server.
+                    hosted ? Maybe<DateTimeOffset>.None
+                        : ReapWaitingTripping(item.Task, item.Session, now).Where(at => !reapSent.TryGetValue(item.Session.Id, out var sent) || sent != at),
                     // Its work is merged (Deskbar task c200edf4, BusyPause's FINISHED TASKS): never paused, carried on at once.
                     tasks.Merged(item.Task),
                     // A priority task (Deskbar task 861bbb5a): never paused for the busy machine (BusyPause.Plan).
-                    item.Task.Priority);
+                    item.Task.Priority));
             })
             .ToList();
+        // A SESSION ON THE PAIRED SERVER IS PAUSED BY THE SERVER'S LOAD, NOT THIS PC'S (remote sessions step 5, part B;
+        // Petre: "busy pause decided on the server"). Its server sends its own busy spell on its rows (HostedLoad, judged by
+        // the server's own settings), and its sessions go through the same rules with that spell: paused once per spell,
+        // marked when the turn ends, told to carry on once the server is calm and has measured a whole window. Not this PC's
+        // usage pace, which is this PC's subscription, not necessarily the server's (Petre: "multi subscriptions"). A server
+        // that sends no load (an older one) pauses nothing, and a task marked under it is told to carry on.
+        var hostedSteps = candidates.Where(c => c.Host.HasValue)
+            .GroupBy(c => c.Host.Value)
+            .SelectMany(server =>
+            {
+                var serverLoad = HostedLoadOf(server.Key);
+                var steps = BusyPause.Plan(serverLoad.Bind(l => l.Spell), serverLoad.Map(l => !l.Measuring).GetValueOrDefault(true),
+                    server.Select(c => c.Candidate), reserveStopping.Union(reserveStopped.Keys), ReapRoom.None,
+                    finishedMayCarryOn: true, priorityMayCarryOn: PriorityHeld().HasNoValue && !LoginHoldsStarts());
+                var why = serverLoad.Map(l => l.Why).GetValueOrDefault("");
+                return steps.Select(step => (Step: step, Why: Maybe.From(why)));
+            })
+            .ToList();
+        var local = candidates.Where(c => c.Host.HasNoValue).Select(c => c.Candidate).ToList();
         // Carry-ons wait while Deskbar's own work may not go at all (the reserve, the usage hold), like the reserve's own,
         // and while the load since Deskbar started has not yet covered a window (MachineLoadState.Measuring, Deskbar task
         // d2952322): until then "not busy" is only the empty start, and a restart mid-spell sent four carry-ons into a CPU
         // at 82%.
         // A finished task's carry-on waits only for the usage (Deskbar task c200edf4): the pace with the machine's load set
         // aside (PaceBesideBusy), and no measuring window, since how busy the machine is does not matter to it.
-        var steps = BusyPause.Plan(spell, CurrentPace().Pace > 0 && !load.Measuring(now, manager.State.BusySettings.Window), candidates,
+        var steps = BusyPause.Plan(spell, CurrentPace().Pace > 0 && !load.Measuring(now, manager.State.BusySettings.Window), local,
             reserveStopping.Union(reserveStopped.Keys), ReapRoomNow(now), finishedMayCarryOn: PaceBesideBusy() > 0,
             // A priority task's carry-on waits only for the 5% usage line, his hold and the login (Deskbar task 861bbb5a).
             priorityMayCarryOn: PriorityHeld().HasNoValue && !LoginHoldsStarts());
         var paused = steps.OfType<BusyStep.Pause>().Count();
         if (paused > 0) NotePauseForProbe(paused, now);
         steps.ToList().ForEach(step => TakeBusyStep(step, now));
+        hostedSteps.ForEach(hosted => TakeBusyStep(hosted.Step, now, hosted.Why));
         // Pruned against the board, not the candidates, which leave out a session inside a keep-warm round: keep-warm keeps
         // exactly these sessions warm, and forgetting a carry-on during a round would send a second one (review). A pause
         // that never landed (the turn ended first) is forgotten after a while; a landed one stays until Mark takes it, while
@@ -246,14 +275,16 @@ public sealed partial class ClaudeSessions
     Maybe<TaskItem> LatestOfOpenTask(string sessionId) =>
         tasks.Board.Tasks.TryFirst(task => task.IsOpen && LatestSession(task).Map(session => session.Id == sessionId).GetValueOrDefault(false));
 
-    void TakeBusyStep(BusyStep step, DateTimeOffset now)
+    // why: the spell's reason when it is not this PC's (a hosted session paused for its server's load, part B).
+    void TakeBusyStep(BusyStep step, DateTimeOffset now, Maybe<string> why = default)
     {
+        var busyWhy = why.GetValueOrDefault(load.Why);
         switch (step)
         {
             case BusyStep.Pause pause:
                 busyTold = busyTold.SetItem(pause.SessionId, now);
-                trace?.Invoke($"claude sessions: {pause.SessionId} (task {pause.TaskId}) works while the machine is busy ({load.Why}); asked to finish its step and wait");
-                tasks.SendWatchNudge(new WatchNudge(pause.TaskId, BusyPause.PauseMessage(load.Why))
+                trace?.Invoke($"claude sessions: {pause.SessionId} (task {pause.TaskId}) works while {(why.HasValue ? "its server" : "the machine")} is busy ({busyWhy}); asked to finish its step and wait");
+                tasks.SendWatchNudge(new WatchNudge(pause.TaskId, BusyPause.PauseMessage(busyWhy))
                 {
                     Reason = WakeReason.MachineBusyPause,
                     MidTurnOnly = true,

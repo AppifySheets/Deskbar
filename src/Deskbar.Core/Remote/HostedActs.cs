@@ -20,7 +20,12 @@ namespace Deskbar.Core.Remote;
 // One act the client sent and has no answer for. Server: the paired server that runs the session. Comments: the user's
 // comments the act carries, marked Sent or Read once the answer says where they went (none for Deskbar's own messages, a
 // stop or an end). Queued: when it was first queued, for GiveUp. NextSend: when to send it (again).
-public sealed record PendingAct(HostedAct Act, Guid Server, ValueList<Guid> Comments, DateTimeOffset Queued, DateTimeOffset NextSend);
+public sealed record PendingAct(HostedAct Act, Guid Server, ValueList<Guid> Comments, DateTimeOffset Queued, DateTimeOffset NextSend)
+{
+    // Part B: the delivery's WakeReason by name, for the wake ledger once the server has delivered it. None for a stop or an
+    // end, and in a file an older build wrote.
+    public string? Reason { get; init; }
+}
 
 public sealed record HostedActQueue(ValueList<PendingAct> Pending)
 {
