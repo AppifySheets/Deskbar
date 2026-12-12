@@ -257,7 +257,9 @@ public static class HostedActRoad
 // client that listed LinkFeatures.HostLoad. Cpu and Disk are percents (0..100) averaged over the readings since the last
 // report; MemoryUsed and MemoryTotal are bytes. Steal is the CPU steal percent where the OS reports one (a Linux VPS), else
 // null. ClaudeSessions counts the running `claude` sessions on the server, its own and hosted ones, and ClaudeMemory sums
-// the private memory of every `claude` process there (ClaudeProcesses). Cap is the server's session cap
+// the private memory of every `claude` process there (ClaudeProcesses). ClaudeWorking counts the sessions in a turn, the
+// number the cap is about (ClaudeRunning.Count): idle sessions waiting for an answer take no slot. An init property so a
+// report from a build before it still reads (as 0). Cap is the server's session cap
 // (ClaudeMaxSessions). Busy is the server's own machine-busy verdict, its reason in words, or null when not busy: the
 // client never recomputes it, because the server samples every second and a 15 s report would give a coarser and later
 // verdict on the same thresholds. At is when the server measured it, on the server's clock.
@@ -271,7 +273,10 @@ public sealed record HostLoad(
     long ClaudeMemory,
     int Cap,
     string? Busy,
-    DateTimeOffset At) : LinkMessage;
+    DateTimeOffset At) : LinkMessage
+{
+    public int ClaudeWorking { get; init; }
+}
 
 public static class HostedState
 {

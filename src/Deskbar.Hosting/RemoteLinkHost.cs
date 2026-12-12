@@ -63,14 +63,17 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
     //
     // What it remembers across a dropped link (server-first placement PR 2, ServerLink's init properties): the server's last
     // HostInfo and the last moment it was heard, both taken from a Connected status as it passes (a redial's Connecting
-    // status carries neither), and its last HostLoad, from the messages. One immutable record swapped whole, so a reader
+    // status carries neither), and its last HostLoad, from the messages, with when it arrived on THIS PC's clock (the
+    // report's own At is the server's clock, which need not agree). The arrival is cleared when a new connection begins,
+    // so a report from before the reconnect never passes for current; the report itself stays for the tooltip's "last
+    // seen" readings. One immutable record swapped whole, so a reader
     // on another thread never sees half of an update; the status thread and the receive loop both write it, and
     // Interlocked keeps the one from losing the other's field.
     sealed class Dialer(Pairing pairing, LinkClient client)
     {
-        sealed record Memory(LinkStatus Status, HostInfo? Host, HostLoad? Load, DateTimeOffset? LastSeen);
+        sealed record Memory(LinkStatus Status, HostInfo? Host, HostLoad? Load, DateTimeOffset? LoadAt, DateTimeOffset? LastSeen);
 
-        Memory memory = new(new LinkStatus(LinkState.Connecting, pairing.Endpoint), null, null, null);
+        Memory memory = new(new LinkStatus(LinkState.Connecting, pairing.Endpoint), null, null, null, null);
 
         public Pairing Pairing { get; } = pairing;
         public LinkClient Client { get; } = client;
@@ -78,10 +81,17 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
         public Guid Id => Pairing.ServerId;
         public LinkStatus Status => Volatile.Read(ref memory).Status;
 
+        // A Connected status after one that was not is a new Welcome: the last report's arrival goes (see above).
         public void Saw(LinkStatus now) =>
-            Update(m => m with { Status = now, Host = now.PeerHost ?? m.Host, LastSeen = now.LastSeen ?? m.LastSeen });
+            Update(m => m with
+            {
+                Status = now,
+                Host = now.PeerHost ?? m.Host,
+                LastSeen = now.LastSeen ?? m.LastSeen,
+                LoadAt = now.State == LinkState.Connected && m.Status.State != LinkState.Connected ? null : m.LoadAt,
+            });
 
-        public void Loaded(HostLoad load) => Update(m => m with { Load = load });
+        public void Loaded(HostLoad load, DateTimeOffset at) => Update(m => m with { Load = load, LoadAt = at });
 
         void Update(Func<Memory, Memory> change)
         {
@@ -95,7 +105,7 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
         public ServerLink Link => LinkOf(Volatile.Read(ref memory));
 
         ServerLink LinkOf(Memory m) =>
-            new(Id, Pairing.ServerMachine, m.Status) { Host = m.Host.AsMaybe(), Load = m.Load.AsMaybe(), LastSeen = m.LastSeen };
+            new(Id, Pairing.ServerMachine, m.Status) { Host = m.Host.AsMaybe(), Load = m.Load.AsMaybe(), LoadAt = m.LoadAt, LastSeen = m.LastSeen };
     }
 
     readonly IHostSettings settings;
@@ -279,7 +289,7 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
             // `remote status` read the last one without a subscriber of their own; it still goes to FromServer above.
             d.Client.Received.OfType<HostLoad>().Subscribe(load =>
             {
-                d.Loaded(load);
+                d.Loaded(load, scheduler.Now);
                 Publish();
             }));
         return d;

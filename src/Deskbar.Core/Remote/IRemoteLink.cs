@@ -73,11 +73,14 @@ public interface IRemoteLink
 //   Host      the HostInfo of its last Welcome; None until it connected once with the feature (read it as Windows then).
 //   Load      its last HostLoad report; None until the first arrives. Kept while the link is down, so the bar can show
 //             the last readings of an unreachable server.
+//   LoadAt    when Load arrived, on this PC's clock (the report's At is the server's); null once a new connection
+//             begins, until that connection's first report. A report older than ServerLoadViews.Stale is not current.
 //   LastSeen  when it was last heard while connected; null before it ever connected. "Unreachable since" reads it.
 public sealed record ServerLink(Guid Id, string Machine, LinkStatus Status)
 {
     public Maybe<HostInfo> Host { get; init; }
     public Maybe<HostLoad> Load { get; init; }
+    public DateTimeOffset? LoadAt { get; init; }
     public DateTimeOffset? LastSeen { get; init; }
 
     // Connected, and its Welcome listed the feature.

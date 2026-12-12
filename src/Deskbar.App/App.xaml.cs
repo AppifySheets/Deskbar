@@ -54,7 +54,7 @@ public partial class App : Application
             : Maybe<string>.None;
 
     // The Claude sessions running on this PC and the memory of all of Claude's processes (server-first placement PR 2):
-    // the load report's numbers and the hosted start's cap. The command line, which tells a session from Claude's helper
+    // the load report's numbers (the cap counts sessions in a turn instead, ClaudeSessions.SessionsInTurn). The command line, which tells a session from Claude's helper
     // processes, is read from each process itself (ProcessCommandLine, the reader the window list uses).
     static Deskbar.Core.Remote.ClaudeTally ClaudeTallyNow() =>
         Deskbar.Hosting.ClaudeProcessList.Now(pid => Deskbar.Windows.Monitoring.ProcessCommandLine.TryRead((uint)pid));
@@ -2874,9 +2874,9 @@ public partial class App : Application
             // The memory under each Claude session, for this PC's own list of what it runs for the client (Deskbar task
             // ee0bf0c4): claude and every process it started, read every half minute on the pool while one runs.
             sessionMemory: SampleSessionMemory,
-            // And refuses a start once this PC runs its cap of Claude sessions, its own and hosted ones (server-first
-            // placement PR 2). Counted from the processes at the start, by the same rule the load report counts with.
-            claudeSessions: () => ClaudeTallyNow().Sessions);
+            // And refuses a start once this PC has its cap of Claude sessions in a turn, its own and hosted ones (server-first
+            // placement PR 2), counted as the local cap counts them.
+            sessionsInTurn: () => claudeSessions.SessionsInTurn());
         // And relays a hosted session's permission questions to the client's task page, applying the clicks that come back.
         hostedQuestionRelay = new Deskbar.Hosting.HostedQuestionRelay(PermissionDesk, remoteLink!, remoteHosting.TaskOfSession,
             manager.StateChanged.StartWith(System.Reactive.Unit.Default).Select(_ => manager.State.ClaudePermissionsInEffect),
@@ -3385,7 +3385,7 @@ public partial class App : Application
             // The verdict and the cap are this PC's own, read at each report.
             if (remoteLink is { } reportLink && claudeSessions is { } sessionsForLoad)
                 hostLoadReporter = new Deskbar.Hosting.HostLoadReporter(reportLink, systemStats.Readings, ClaudeTallyNow,
-                    () => manager.State.ClaudeMaxSessionsInEffect, sessionsForLoad.BusyHold, ClickTrace.Write);
+                    sessionsForLoad.SessionsInTurn, () => manager.State.ClaudeMaxSessionsInEffect, sessionsForLoad.BusyHold, ClickTrace.Write);
             // The screen strips (ScreenStrips), built BEFORE the bar because the bar's Strips reads them, and handed
             // the bar through the field: a strip's right-click and drop are the bar's (OpenStripMenu, DropOnStrip), and
             // no strip is created until the first Reconcile below, by which time the bar exists. The screens are the

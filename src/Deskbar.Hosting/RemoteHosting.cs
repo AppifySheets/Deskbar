@@ -57,9 +57,9 @@ public sealed class RemoteHosting : IDisposable
     readonly IClaudeCli claude;
     readonly IGit git;
     readonly Func<Maybe<string>> busyHold;
-    // How many Claude sessions run on this machine now (ClaudeProcesses.Count), for the cap's refusal. Zero when the host
-    // gave no counter, which leaves the cap to the client's own pace as before.
-    readonly Func<int> claudeSessions;
+    // How many Claude sessions on this machine are in a turn now (ClaudeRunning.Count, the local cap's own count), for the
+    // cap's refusal. Zero when the host gave no counter, which leaves the cap to the client's own pace as before.
+    readonly Func<int> sessionsInTurn;
     readonly Action<string> trace;
     readonly string path;
     readonly object gate = new();
@@ -86,15 +86,16 @@ public sealed class RemoteHosting : IDisposable
     /// <param name="sessionMemory">The private bytes under each Claude session on this machine, keyed by SessionMemory.Key
     /// (Deskbar task ee0bf0c4): read on the pool every MemoryEvery while a hosted session runs. None (the Linux host, the
     /// tests) shows no memory.</param>
-    /// <param name="claudeSessions">How many Claude sessions run on this machine now, its own and hosted ones (the load
-    /// report's count, ClaudeProcesses); a start is refused at the cap (IHostSettings.ClaudeMaxSessions).</param>
+    /// <param name="sessionsInTurn">How many Claude sessions on this machine are in a turn now, its own and hosted ones, as
+    /// the local cap counts them (ClaudeRunning.Count: busy, turn not over, the hooks' turn marks heeded); a start is refused
+    /// once that reaches the cap (IHostSettings.ClaudeMaxSessions). Idle sessions waiting for an answer take no slot.</param>
     public RemoteHosting(IHostSettings settings, HostPaths paths, IRemoteLink link, IClaudeCli claude, IGit git, string stateFolder,
         IObservable<IReadOnlyCollection<ClaudeAgent>> live, Func<Maybe<string>> busyHold, Action<string> trace, Func<bool>? relaysCards = null,
         Func<HostedActRequest, Task<Result<string>>>? act = null,
         Func<IReadOnlyDictionary<string, long>>? sessionMemory = null,
-        Func<int>? claudeSessions = null)
+        Func<int>? sessionsInTurn = null)
     {
-        this.claudeSessions = claudeSessions ?? (() => 0);
+        this.sessionsInTurn = sessionsInTurn ?? (() => 0);
         this.relaysCards = relaysCards ?? (() => false);
         // Step 5, part A: without a way to carry an act out (a rig, a host that has none yet), every act is refused with
         // the reason, so the client says it on the task instead of waiting.
@@ -544,9 +545,8 @@ public sealed class RemoteHosting : IDisposable
     // work to do. A start the settings or the machine refuse is recorded as refused with the reason, so the client shows it.
     Maybe<DateTimeOffset> Record(StartHosted start)
     {
-        // Counted before the lock: it reads every `claude` process, tens of milliseconds the UI thread (Hosted takes the
-        // same lock for every hook) should not wait behind.
-        var running = claudeSessions();
+        // Counted before the lock, so the count's own reads never run under it (Hosted takes the same lock for every hook).
+        var running = sessionsInTurn();
         lock (gate)
         {
             if (!book.WantsStart(start.TaskId)) return Maybe<DateTimeOffset>.None;
@@ -841,7 +841,7 @@ public sealed class RemoteHosting : IDisposable
 // the reasons before them need the person to change something.
 internal static class HostedRefusal
 {
-    internal static Maybe<string> Of(IHostSettings settings, StartHosted start, Func<Maybe<string>> busyHold, Func<int> claudeSessions,
+    internal static Maybe<string> Of(IHostSettings settings, StartHosted start, Func<Maybe<string>> busyHold, Func<int> sessionsInTurn,
         Func<string, bool> folderExists) =>
         !settings.RemoteServer ? "This PC no longer runs sessions for another PC."
         : string.IsNullOrWhiteSpace(settings.RemoteWorkRoot) ? "This PC has no folder for repos set (remote work-root)."
@@ -851,9 +851,9 @@ internal static class HostedRefusal
         : start.Arguments.FirstOrDefault() != "--bg" ? "The start is not a background session start."
         : busyHold().Map(reason => $"This PC is busy now ({reason}); the start is tried again later.")
             // THE CAP (server-first placement PR 2): the client paces its own starts, but this machine also runs the person's
-            // own sessions and maybe another client's, which that pace cannot see. Counted at the moment of the start, so a
-            // session that ended a second ago no longer counts.
-            .Or(() => claudeSessions() is var running && running >= settings.ClaudeMaxSessions
-                ? Maybe.From($"This PC already runs {running} Claude sessions, its cap of {settings.ClaudeMaxSessions}; the start is tried again later.")
+            // own sessions and maybe another client's, which that pace cannot see. Sessions IN A TURN, the meaning of the
+            // local cap: ten idle hosted sessions waiting for answers must not close the server. Counted at the start.
+            .Or(() => sessionsInTurn() is var working && working >= settings.ClaudeMaxSessions
+                ? Maybe.From($"This PC already has {working} Claude sessions in a turn, its cap of {settings.ClaudeMaxSessions}; the start is tried again later.")
                 : Maybe<string>.None);
 }

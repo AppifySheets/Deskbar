@@ -37,7 +37,7 @@ public sealed class HostLoadTests
     public void A_start_at_the_cap_is_refused_with_the_count_and_the_cap()
     {
         var refusal = Refusal(4, 4, Maybe<string>.None);
-        Assert.Equal("This PC already runs 4 Claude sessions, its cap of 4; the start is tried again later.", refusal.Value);
+        Assert.Equal("This PC already has 4 Claude sessions in a turn, its cap of 4; the start is tried again later.", refusal.Value);
     }
 
     // Busy is said first: it is the reason that lifts by itself soonest, and it was the only one before the cap.
@@ -83,7 +83,7 @@ public sealed class HostLoadTests
     {
         var scheduler = new TestScheduler();
         var readings = new Subject<LoadReading>();
-        var reporter = new HostLoadReporter(link, readings, () => new ClaudeTally(2, 1024), () => 6, busy, _ => { }, scheduler);
+        var reporter = new HostLoadReporter(link, readings, () => new ClaudeTally(2, 1024), () => 1, () => 6, busy, _ => { }, scheduler);
         return new Rig(scheduler, link, readings, reporter);
     }
 
@@ -98,7 +98,8 @@ public sealed class HostLoadTests
         rig.Scheduler.AdvanceBy(1);
 
         var first = Assert.Single(rig.Link.Loads);
-        Assert.Equal((30d, 20d, 2L, 2, 1024L, 6), (first.Cpu, first.Disk, first.MemoryUsed, first.ClaudeSessions, first.ClaudeMemory, first.Cap));
+        Assert.Equal((30d, 20d, 2L, 2, 1, 1024L, 6),
+            (first.Cpu, first.Disk, first.MemoryUsed, first.ClaudeSessions, first.ClaudeWorking, first.ClaudeMemory, first.Cap));
 
         rig.Readings.OnNext(new LoadReading(60, 3, 4, 50, null));
         rig.Scheduler.AdvanceBy(HostLoadReporter.Every.Ticks);
@@ -148,6 +149,23 @@ public sealed class HostLoadTests
         rig.Scheduler.AdvanceBy(1);
 
         Assert.Single(link.Loads);
+    }
+
+    // A PC that serves no client keeps only the newest reading, never a growing window: the report on connecting is that
+    // one reading, not an average of everything since start.
+    [Fact]
+    public void Readings_are_not_collected_while_no_client_takes_them()
+    {
+        var link = new FakeLink(LinkFeatures.HostLoad) { Server = new LinkStatus(LinkState.Listening) };
+        var rig = Make(link, () => Maybe<string>.None);
+        Enumerable.Range(0, 100).ToList().ForEach(i => rig.Readings.OnNext(new LoadReading(i % 2 == 0 ? 0 : 100, 1, 4, 0, null)));
+        rig.Readings.OnNext(new LoadReading(42, 1, 4, 7, null));
+
+        link.Server = new LinkStatus(LinkState.Connected) { PeerFeatures = [LinkFeatures.HostLoad] };
+        link.ChangedSubject.OnNext(Unit.Default);
+        rig.Scheduler.AdvanceBy(1);
+
+        Assert.Equal((42d, 7d), (Assert.Single(link.Loads).Cpu, link.Loads[0].Disk));
     }
 
     // Readings that stopped coming (counters gone) are not passed off as current: reports go while the newest reading is

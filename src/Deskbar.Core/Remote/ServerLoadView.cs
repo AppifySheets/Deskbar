@@ -12,7 +12,8 @@ namespace Deskbar.Core.Remote;
 //   * the tag, two characters from the machine name (TagOf);
 //   * three levels, CPU, memory and disk, 0..100, each drawn as a bar filled from the bottom in its stat's hue;
 //   * the look: Normal, Busy (the server's own busy verdict is set: amber wash and rim), or Unreachable (the link is not
-//     connected, or no report has come yet: greyed, hollow bars);
+//     connected, or no current report: none since this connection began, or the last one older than Stale; greyed,
+//     hollow bars);
 //   * whether the tasks panel's server filter is on this server (blue rim and tag), which overlays any look;
 //   * the tooltip's lines.
 public enum ServerLoadLook { Normal, Busy, Unreachable }
@@ -31,6 +32,13 @@ public static class ServerLoadViews
 {
     // The tooltip's last line, saying what the click does (TasksBoard.ShowOnServer).
     public const string ClickLine = "Click to show its tasks";
+
+    /// <summary>
+    /// How old a report may be, by its arrival on this PC (ServerLink.LoadAt), and still show as current. Three reports'
+    /// worth (one every 15 s), so one lost report does not grey the button, and a server that stopped reporting while its
+    /// link stays up (its counters gone, or a build that sends none) does not show a load from minutes ago as now.
+    /// </summary>
+    public static readonly TimeSpan Stale = TimeSpan.FromSeconds(45);
 
     /// <summary>
     /// The button's two-character tag, from the machine name, in capitals. A name ending in digits gives its last two
@@ -65,14 +73,16 @@ public static class ServerLoadViews
 
     /// <summary>
     /// The button for one paired server: its link, whether the tasks panel's server filter is on it now, and the time now
-    /// (for "Unreachable since", which names the day too once it is not today). A server not connected, or connected but
-    /// with no report yet, is Unreachable: there is nothing current to draw, and its last readings (if any) go in the tooltip.
+    /// (for "Unreachable since", which names the day too once it is not today, and for the report's age). A server not
+    /// connected, or connected with no current report (none since this connection began, or the last older than Stale), is
+    /// Unreachable: there is nothing current to draw, and its last readings (if any) go in the tooltip.
     /// </summary>
     public static ServerLoadView Of(ServerLink server, bool filtered, DateTimeOffset now)
     {
         var tag = TagOf(server.Machine);
         var connected = server.Status.State == LinkState.Connected;
-        if (!connected || server.Load.HasNoValue)
+        var current = server.LoadAt is { } arrived && now - arrived <= Stale;
+        if (!connected || server.Load.HasNoValue || !current)
             return new ServerLoadView(server.Id, tag, 0, 0, 0, ServerLoadLook.Unreachable, filtered, UnreachableTip(server, now));
         var load = server.Load.Value;
         return new ServerLoadView(server.Id, tag, Level(load.Cpu), Level(MemoryPercent(load)), Level(load.Disk),
@@ -88,8 +98,9 @@ public static class ServerLoadViews
             Inv($"Memory {MemoryPercent(load):0}%, {Gigabytes(load.MemoryUsed)} of {Gigabytes(load.MemoryTotal)} GB in use"),
             Inv($"Disk {load.Disk:0}% active"),
             load.Steal is { } steal ? Inv($"CPU steal {steal:0}%") : "",
-            Inv($"{Sessions(load.ClaudeSessions)}, {Gigabytes(load.ClaudeMemory)} GB of memory"),
-            load.ClaudeSessions >= load.Cap ? Inv($"At its cap of {load.Cap}: it takes no more sessions now") : "",
+            Inv($"{Sessions(load.ClaudeSessions)} ({load.ClaudeWorking} working), {Gigabytes(load.ClaudeMemory)} GB of memory"),
+            // The cap is about sessions in a turn, as on this PC: idle ones waiting for an answer take no slot.
+            load.ClaudeWorking >= load.Cap ? Inv($"At its cap of {load.Cap}: it takes no more sessions now") : "",
             load.Busy is { } busy ? $"Busy: {busy}" : "",
             ClickLine,
         }.Where(line => line.Length > 0).ToValueList();

@@ -35,13 +35,18 @@ public static class ClaudeProcesses
     // `claude daemon run` (the background supervisor), one `claude --bg-pty-host <pipe>` per background session (about 110
     // MB each, the terminal the session runs in), and the sessions themselves (`--session-id ...`, `--resume ...`, 300 to
     // 550 MB each). Counting processes would have reported about sixty sessions. The helpers and the short-lived commands
-    // Deskbar itself runs (`claude agents` every poll, `claude --version`) are not sessions; everything else is. A process
+    // Deskbar itself runs (`claude agents` every poll, `claude attach` from Open Claude, `claude stop`, `claude --version`,
+    // one-shot `-p` runs) are not sessions; everything else is. A process
     // whose command line could not be read counts as a session: overcounting can only make a server refuse a start it could
     // have taken, which the client retries, where undercounting would let the cap be passed.
     static readonly IReadOnlySet<string> NotSessions = new HashSet<string>(StringComparer.Ordinal)
     {
-        "daemon", "agents", "mcp", "update", "doctor", "config", "install", "plugin", "--version", "-v", "--help", "-h",
+        "daemon", "agents", "attach", "stop", "mcp", "update", "doctor", "config", "install", "plugin", "--version", "-v", "--help",
+        "-h",
     };
+
+    // A one-shot run (`claude -p "..."`, a script's or a hook's) answers and exits; it is not a session anyone works in.
+    static readonly IReadOnlySet<string> OneShot = new HashSet<string>(StringComparer.Ordinal) { "-p", "--print" };
 
     // A quoted token or a run of non-space characters: enough to find the arguments after the executable, quoted or not.
     static readonly Regex Token = new("\"[^\"]*\"|\\S+", RegexOptions.Compiled);
@@ -51,7 +56,7 @@ public static class ClaudeProcesses
     {
         if (commandLine is null) return true;
         var args = Token.Matches(commandLine).Select(m => m.Value.Trim('"')).Skip(1).ToList();
-        return !args.Contains("--bg-pty-host") && !(args.Count > 0 && NotSessions.Contains(args[0]));
+        return !args.Contains("--bg-pty-host") && !args.Any(OneShot.Contains) && !(args.Count > 0 && NotSessions.Contains(args[0]));
     }
 
     /// <summary>
@@ -71,7 +76,8 @@ public static class HostLoadReport
     /// in use now is what a placement decision wants). None with no reading at all, so a host whose counters do not work
     /// sends nothing rather than a report of zeros, and the client keeps showing it as not reporting.
     /// </summary>
-    public static Maybe<HostLoad> Of(IReadOnlyList<LoadReading> readings, ClaudeTally claude, int cap, Maybe<string> busy, DateTimeOffset at)
+    public static Maybe<HostLoad> Of(IReadOnlyList<LoadReading> readings, ClaudeTally claude, int working, int cap, Maybe<string> busy,
+        DateTimeOffset at)
     {
         if (readings.Count == 0) return Maybe<HostLoad>.None;
         var newest = readings[^1];
@@ -86,7 +92,7 @@ public static class HostLoadReport
             ClaudeMemory: claude.Memory,
             Cap: cap,
             Busy: busy.GetValueOrDefault(),
-            At: at);
+            At: at) { ClaudeWorking = Math.Max(0, working) };
     }
 
     // A percent the wire can carry: finite, 0..100, one decimal (the client shows whole numbers; the decimal keeps an

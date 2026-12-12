@@ -35,12 +35,18 @@ public sealed class HostLoadReporter : IDisposable
     // How often the busy verdict is looked at for a change: the hold itself moves at most once a second.
     static readonly TimeSpan BusyLook = TimeSpan.FromSeconds(1);
 
-    // A report of readings older than this is not sent: the source has stopped (counters gone, compatibility mode), and a
-    // load from minutes ago would pass for current. The client then shows the server as not reporting.
+    // A report of readings older than this is not sent: the source has stopped (counters gone), and a load from minutes ago
+    // would pass for current. The client greys the server out by itself once its last report is older than
+    // ServerLoadViews.Stale (45 s, timed by the client's own clock on arrival), so silence here reads as "no load report".
     static readonly TimeSpan Stale = TimeSpan.FromMinutes(1);
+
+    // The most readings a report averages: a minute's worth at one a second. A bound regardless of anything else, so the
+    // window cannot grow however long reports do not go.
+    const int MostReadings = 60;
 
     readonly IRemoteLink link;
     readonly Func<ClaudeTally> claude;
+    readonly Func<int> working;
     readonly Func<int> cap;
     readonly Func<Maybe<string>> busy;
     readonly Action<string> trace;
@@ -56,15 +62,17 @@ public sealed class HostLoadReporter : IDisposable
     /// <param name="link">The link; reports go to its client (ToClient).</param>
     /// <param name="readings">This machine's readings, one a second (ILoadReadings.Readings).</param>
     /// <param name="claude">The Claude sessions and their memory now (ClaudeProcessList.Now).</param>
+    /// <param name="working">How many Claude sessions are in a turn now, as the cap counts them (ClaudeRunning.Count).</param>
     /// <param name="cap">The session cap now (IHostSettings.ClaudeMaxSessions).</param>
     /// <param name="busy">The machine-busy verdict now, its reason while it holds.</param>
     /// <param name="trace">Where a failed send is said.</param>
     /// <param name="scheduler">The clock and the thread the work runs on; the pool by default, a test's virtual time in tests.</param>
-    public HostLoadReporter(IRemoteLink link, IObservable<LoadReading> readings, Func<ClaudeTally> claude, Func<int> cap,
-        Func<Maybe<string>> busy, Action<string> trace, IScheduler? scheduler = null)
+    public HostLoadReporter(IRemoteLink link, IObservable<LoadReading> readings, Func<ClaudeTally> claude, Func<int> working,
+        Func<int> cap, Func<Maybe<string>> busy, Action<string> trace, IScheduler? scheduler = null)
     {
         this.link = link;
         this.claude = claude;
+        this.working = working;
         this.cap = cap;
         this.busy = busy;
         this.trace = trace;
@@ -88,20 +96,26 @@ public sealed class HostLoadReporter : IDisposable
             .Where(takes => takes)
             .Select(_ => Unit.Default);
 
+        // No hop of its own: every source already runs on the scheduler, and Merge hands them on one at a time.
         subscriptions.Add(interval.Merge(busyTurned).Merge(clientCame)
-            .ObserveOn(this.scheduler)
             .Subscribe(_ => Report(), e => trace($"host load: the report stream ended with an error and no longer reports: {e}")));
     }
 
     // Whether a client is connected and takes the report.
     bool Takes() => link.Server.State == LinkState.Connected && link.Server.PeerFeatures.Contains(LinkFeatures.HostLoad);
 
+    // The newest reading is always kept (a client that connects gets a report from it at once), but the window collects
+    // only while a client takes the reports: a PC that serves no client (Petre's own, which builds the reporter too) must not
+    // gather a reading a second for ever. And never more than MostReadings, the oldest going first.
     void Read(LoadReading reading)
     {
+        var collect = Takes();
         lock (gate)
         {
-            window = window.Add(reading);
             newest = (reading, scheduler.Now);
+            window = !collect ? []
+                : window.Count >= MostReadings ? window.RemoveAt(0).Add(reading)
+                : window.Add(reading);
         }
     }
 
@@ -118,7 +132,7 @@ public sealed class HostLoadReporter : IDisposable
             window = [];
         }
         // Outside the lock: counting Claude's processes reads every one of them, which takes a few milliseconds.
-        if (HostLoadReport.Of(readings, claude(), cap(), busy(), scheduler.Now).TryGetValue(out var load)) _ = Send(load);
+        if (HostLoadReport.Of(readings, claude(), working(), cap(), busy(), scheduler.Now).TryGetValue(out var load)) _ = Send(load);
     }
 
     async Task Send(HostLoad load)

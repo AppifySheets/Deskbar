@@ -11,8 +11,8 @@ public sealed class HostLoadTests
     static readonly DateTimeOffset At = new(2026, 12, 13, 10, 0, 0, TimeSpan.Zero);
     static readonly Guid ServerId = Guid.Parse("11111111-2222-3333-4444-555555555555");
 
-    static HostLoad Load(double cpu = 37, double disk = 12, string? busy = null, int sessions = 3, int cap = 8) =>
-        new(cpu, 8L << 30, 32L << 30, disk, null, sessions, 2L << 30, cap, busy, At);
+    static HostLoad Load(double cpu = 37, double disk = 12, string? busy = null, int sessions = 3, int cap = 8, int working = 1) =>
+        new(cpu, 8L << 30, 32L << 30, disk, null, sessions, 2L << 30, cap, busy, At) { ClaudeWorking = working };
 
     // ---- the messages ----
 
@@ -23,6 +23,11 @@ public sealed class HostLoadTests
         Assert.Equal(load, LinkJson.Read(LinkJson.Write(load)).Value);
         Assert.StartsWith("{\"type\":\"host-load\"", LinkJson.Write(load));
     }
+
+    // A report from the first build of PR 2 has no claudeWorking: it reads, as 0.
+    [Fact]
+    public void A_load_report_without_claude_working_reads_it_as_zero() =>
+        Assert.Equal(0, ((HostLoad)LinkJson.Read(LinkJson.Write(Load(working: 0)).Replace(",\"claudeWorking\":0", "")).Value).ClaudeWorking);
 
     [Fact]
     public void A_load_report_without_steal_or_busy_reads_them_as_null()
@@ -84,7 +89,7 @@ public sealed class HostLoadTests
             new LoadReading(50, 3000, 4000, 40, 4),
         };
 
-        var load = HostLoadReport.Of(readings, new ClaudeTally(2, 500), 8, Maybe<string>.None, At).Value;
+        var load = HostLoadReport.Of(readings, new ClaudeTally(2, 500), 1, 8, Maybe<string>.None, At).Value;
 
         Assert.Equal(30, load.Cpu);
         Assert.Equal(20, load.Disk);
@@ -93,6 +98,7 @@ public sealed class HostLoadTests
         Assert.Equal(4000, load.MemoryTotal);
         Assert.Equal(2, load.ClaudeSessions);
         Assert.Equal(500, load.ClaudeMemory);
+        Assert.Equal(1, load.ClaudeWorking);
         Assert.Equal(8, load.Cap);
         Assert.Null(load.Busy);
         Assert.Equal(At, load.At);
@@ -101,14 +107,14 @@ public sealed class HostLoadTests
     [Fact]
     public void The_report_carries_the_busy_reason_and_no_steal_where_none_was_read()
     {
-        var load = HostLoadReport.Of([new LoadReading(99, 1, 2, 3, null)], ClaudeTally.None, 4, "the machine is busy", At).Value;
+        var load = HostLoadReport.Of([new LoadReading(99, 1, 2, 3, null)], ClaudeTally.None, 0, 4, "the machine is busy", At).Value;
         Assert.Equal("the machine is busy", load.Busy);
         Assert.Null(load.Steal);
     }
 
     [Fact]
     public void No_reading_makes_no_report() =>
-        Assert.True(HostLoadReport.Of([], ClaudeTally.None, 4, Maybe<string>.None, At).HasNoValue);
+        Assert.True(HostLoadReport.Of([], ClaudeTally.None, 0, 4, Maybe<string>.None, At).HasNoValue);
 
     // ---- Claude's processes ----
 
@@ -125,10 +131,14 @@ public sealed class HostLoadTests
             new ClaudeProcess($"{exe} --session-id faa3256b --model opus", 300),
             new ClaudeProcess($"\"{exe}\" --resume C:\\Users\\someone\\.claude\\x.jsonl", 400),
             new ClaudeProcess($"{exe} agents --json", 50),
+            new ClaudeProcess($"{exe} attach 1a2b3c4d", 60),
+            new ClaudeProcess($"{exe} stop 1a2b3c4d", 10),
+            new ClaudeProcess($"{exe} -p \"summarise this\" --output-format json", 80),
+            new ClaudeProcess($"{exe} --model haiku --print hello", 20),
             new ClaudeProcess(null, 200),
         ]);
         Assert.Equal(3, tally.Sessions);
-        Assert.Equal(1160, tally.Memory);
+        Assert.Equal(1330, tally.Memory);
     }
 
     [Fact]
@@ -157,7 +167,8 @@ public sealed class HostLoadTests
         Assert.Equal(tag, ServerLoadViews.TagOf(machine));
 
     static ServerLink Connected(Maybe<HostLoad> load) =>
-        new(ServerId, "IT-PC094", new LinkStatus(LinkState.Connected, "100.64.0.1:47821", "IT-PC094", "2.6.300", At)) { Load = load, LastSeen = At };
+        new(ServerId, "IT-PC094", new LinkStatus(LinkState.Connected, "100.64.0.1:47821", "IT-PC094", "2.6.300", At))
+            { Load = load, LoadAt = load.HasValue ? At : null, LastSeen = At };
 
     [Fact]
     public void A_connected_server_with_a_report_shows_its_levels_and_readings()
@@ -173,7 +184,8 @@ public sealed class HostLoadTests
         Assert.Equal(
             new[]
             {
-                "IT-PC094", "CPU 37%", "Memory 25%, 8.0 of 32.0 GB in use", "Disk 12% active", "3 Claude sessions, 2.0 GB of memory",
+                "IT-PC094", "CPU 37%", "Memory 25%, 8.0 of 32.0 GB in use", "Disk 12% active",
+                "3 Claude sessions (1 working), 2.0 GB of memory",
                 ServerLoadViews.ClickLine,
             }.ToValueList(),
             view.Tip);
@@ -192,9 +204,38 @@ public sealed class HostLoadTests
     [Fact]
     public void A_server_at_its_cap_says_so()
     {
-        var view = ServerLoadViews.Of(Connected(Load(sessions: 8, cap: 8)), false, At);
+        var view = ServerLoadViews.Of(Connected(Load(sessions: 9, cap: 8, working: 8)), false, At);
         Assert.Contains("At its cap of 8: it takes no more sessions now", view.Tip);
-        Assert.Contains("8 Claude sessions, 2.0 GB of memory", view.Tip);
+        Assert.Contains("9 Claude sessions (8 working), 2.0 GB of memory", view.Tip);
+    }
+
+    // The cap counts sessions in a turn: many idle sessions waiting for answers leave the server open.
+    [Fact]
+    public void Idle_sessions_do_not_put_a_server_at_its_cap() =>
+        Assert.DoesNotContain("At its cap of 8: it takes no more sessions now",
+            ServerLoadViews.Of(Connected(Load(sessions: 12, cap: 8, working: 2)), false, At).Tip);
+
+    // A report that has not been followed by another for longer than Stale is not current, though the link is up.
+    [Fact]
+    public void A_report_older_than_stale_greys_the_button_with_its_last_readings()
+    {
+        var view = ServerLoadViews.Of(Connected(Load()), false, At + ServerLoadViews.Stale + TimeSpan.FromSeconds(1));
+        Assert.Equal(ServerLoadLook.Unreachable, view.Look);
+        Assert.Equal("No load report yet", view.Tip[1]);
+        Assert.Equal("Last seen: CPU 37%, memory 25%, disk 12%", view.Tip[2]);
+    }
+
+    [Fact]
+    public void A_report_within_stale_is_current() =>
+        Assert.Equal(ServerLoadLook.Normal, ServerLoadViews.Of(Connected(Load()), false, At + ServerLoadViews.Stale).Look);
+
+    // After a reconnect the host clears the arrival (LoadAt) until the new connection's first report.
+    [Fact]
+    public void A_report_from_before_the_reconnect_is_not_current()
+    {
+        var view = ServerLoadViews.Of(Connected(Load()) with { LoadAt = null }, false, At);
+        Assert.Equal(ServerLoadLook.Unreachable, view.Look);
+        Assert.Equal("No load report yet", view.Tip[1]);
     }
 
     [Fact]
