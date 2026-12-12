@@ -336,7 +336,11 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
         // TaskItem.SortingOut (sort-out session design spec): written only when true. Still version 2: an older build
         // drops it on its next save, which costs the flag and never a task.
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        bool? SortingOut = null);
+        bool? SortingOut = null,
+        // TaskItem.Unclaimed (task-issue button spec): written only when true and read tolerantly like the other flags.
+        // Still version 2: an older build drops it on its next save, which only makes Start skip the claim, never costs a task.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantFlagConverter))]
+        bool? Unclaimed = null);
 
     // TaskItem.Brief as stored.
     sealed record BriefDto(string? Text, DateTimeOffset At);
@@ -563,7 +567,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             t.BriefingSync.TryGetValue(out var sync)
                 ? new BriefingSyncDto(sync.Hash, sync.Title, sync.Finished, sync.At.ToUniversalTime())
                 : null,
-            t.SortingOut ? true : null);
+            t.SortingOut ? true : null,
+            t.Unclaimed ? true : null);
 
     // A recipe as stored: its state by name, with the time and note of a match or a drop.
     static DeployRecipeDto RecipeDtoOf(DeployRecipe r) =>
@@ -723,6 +728,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
                 ? new BriefingSync(syncHash ?? "", syncTitle ?? "", syncFinished == true, syncAt.ToUniversalTime())
                 : Maybe<BriefingSync>.None,
             SortingOut = d.SortingOut == true,
+            // Task-issue button spec: absent, or anything but true, reads as a thread Start has nothing to claim on.
+            Unclaimed = d.Unclaimed == true,
         };
 
     // A stored repeat as a TaskRepeat, or none (task 0b78269e). It needs a schedule that parses (so a minute-level hand edit

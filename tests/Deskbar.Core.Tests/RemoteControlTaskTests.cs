@@ -1628,6 +1628,8 @@ public class RemoteControlTaskTests
              // Task 9: going to a task, starting Claude on it and opening one of its sessions.
              // Task dca4ebeb: `open` is the menus' "Open in window", between go and start.
              "go <id>", "open <id>", "open <id> --new-workspace",
+             // Deskbar task 05f05836: the "Start a Deskbar task" button.
+             "new-from <github issue or pull request url>",
              // Task 5016d533: "Copy link"'s twin.
              "link <id>", "start <id> [--folder <path>] [--model <model>]",
              // The sort-out session design, final review I3: the line menu's "Sort it out (again)".
