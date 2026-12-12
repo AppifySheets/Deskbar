@@ -2919,10 +2919,14 @@ public partial class App : Application
         claudeSessions.WaitsForServer = taskId => hostedStarts?.Waits(taskId) ?? false;
         // And picks up only a task whose start would go somewhere now, never one that would wait for a server (server-first
         // placement PR 3): pickup's starts go now or not at all.
-        claudeSessions.PlacesNow = (task, folder) => hostedStarts?.PlacesNow(task, folder) ?? true;
+        claudeSessions.PlaceFor = (task, folder) => hostedStarts?.PlaceFor(task, folder) ?? new Core.Remote.Placed.Here();
         hostedStarts = new Remote.HostedStarts(manager, tasks!, remoteLink!, new Deskbar.Windows.Claude.GitCli(), claudeSessions.PlacementLoad,
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
-            ClickTrace.Write);
+            ClickTrace.Write,
+            // Kept across a restart beside waiting-starts.json (review finding 2): the starts that waited for a server are
+            // asked for again through Start, his clicks as clicks, and the sends not answered yet hold their tasks again.
+            savedFile: Path.Combine(AppPaths.NewStateDir, Core.Remote.HostedStartsSaved.FileName),
+            restart: (task, folder, clicked) => _ = claudeSessions?.Start(task, folder, capped: !clicked));
         // And runs what those sessions report (their hooks and task commands, carried here by the server) against their
         // tasks, through the same gate and handlers as the pipe (remote sessions step 4).
         hostedCalls = new Remote.HostedCallRunner(tasks!, remoteLink!, hostedStarts, RunControl, Path.Combine(AppPaths.NewStateDir, "remote"),

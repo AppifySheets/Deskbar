@@ -90,16 +90,24 @@ public sealed partial class RemoteControl
             _ => ControlReply.Fail(ControlUsage.LineFor("remote")),
         };
 
-    ControlReply OverflowNumber(string line, string value) =>
-        int.TryParse(value.TrimEnd('%'), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n)
-            ? line.ToLowerInvariant() switch
+    // A number, or "default" for this PC's ordinary gate (the machine-busy threshold, the session cap).
+    ControlReply OverflowNumber(string line, string value)
+    {
+        var parsed = value.Equals("default", StringComparison.OrdinalIgnoreCase)
+            ? Result.Success<int?>(null)
+            : int.TryParse(value.TrimEnd('%'), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n)
+                ? Result.Success<int?>(n)
+                : Result.Failure<int?>(ControlUsage.LineFor("remote"));
+        return parsed.IsFailure
+            ? ControlReply.Fail(parsed.Error)
+            : line.ToLowerInvariant() switch
             {
-                "cpu" => Reply(manager.SetOverflowCpu(n), DescribeOverflow),
-                "memory" => Reply(manager.SetOverflowMemory(n), DescribeOverflow),
-                "sessions" => Reply(manager.SetOverflowSessions(n), DescribeOverflow),
+                "cpu" => Reply(manager.SetOverflowCpu(parsed.Value), DescribeOverflow),
+                "memory" => Reply(manager.SetOverflowMemory(parsed.Value), DescribeOverflow),
+                "sessions" => Reply(manager.SetOverflowSessions(parsed.Value), DescribeOverflow),
                 _ => ControlReply.Fail(ControlUsage.LineFor("remote")),
-            }
-            : ControlReply.Fail(ControlUsage.LineFor("remote"));
+            };
+    }
 
     // The labels go out in the server's Welcome, which a client reads when it connects, so the server restarts its listener
     // on a change (RemoteLinkHost) and the client reconnects within seconds. The reply says so.
@@ -124,6 +132,10 @@ public sealed partial class RemoteControl
             cpu = overflow.Cpu,
             memory = overflow.Memory,
             sessions = overflow.Sessions,
+            // Where each line comes from: set here, or this PC's ordinary gate while unset (Petre, 2026-12-13).
+            cpuFrom = manager.State.OverflowCpu is null ? "same as the busy hold" : "set",
+            memoryFrom = manager.State.OverflowMemory is null ? "same as the busy hold" : "set",
+            sessionsFrom = manager.State.OverflowSessions is null ? "same as the cap" : "set",
             now = new
             {
                 cpu = load.Cpu.HasValue ? Math.Round(load.Cpu.Value) : (double?)null,

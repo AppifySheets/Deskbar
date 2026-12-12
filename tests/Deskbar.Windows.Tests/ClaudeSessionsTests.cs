@@ -2794,6 +2794,46 @@ public class ClaudeSessionsTests
         Assert.Equal(1, starts);
     }
 
+    // Server-first placement, review finding 6: a start queued here behind the cap and then sent to a server (his click
+    // went there) launched a second session once a slot freed. The click takes the queued start out, and a queued start
+    // whose task waits for a server leaves the queue without launching.
+    [Fact]
+    public async System.Threading.Tasks.Task A_queued_start_does_not_launch_once_its_task_went_to_a_server()
+    {
+        using var rig = new Rig();
+        Assert.True(rig.Manager.SetClaudeMaxSessions(1).IsSuccess);
+        var (_, busyId) = rig.Running("Busy one");
+        rig.Cli.Busy.Add(busyId);
+        var clickedOne = rig.Tasks.AddNote("Clicked to a server", Maybe<Guid>.None).Value;
+        var placedOne = rig.Tasks.AddNote("Placed on a server", Maybe<Guid>.None).Value;
+        var toServer = false;
+        rig.ToServer = (_, _, _, _) => toServer
+            ? Maybe<System.Threading.Tasks.Task<Result<string>>>.From(System.Threading.Tasks.Task.FromResult(Result.Success("sent-to-server")))
+            : Maybe<System.Threading.Tasks.Task<Result<string>>>.None;
+        var sessions = rig.Begin();
+        var waitsForServer = new HashSet<Guid>();
+        sessions.WaitsForServer = waitsForServer.Contains;
+        rig.RunTo(Seconds(1));
+
+        var clickedQueued = sessions.Start(clickedOne, @"E:\repos\Work");
+        var placedQueued = sessions.Start(placedOne, @"E:\repos\Work");
+        Assert.False(clickedQueued.IsCompleted);
+        Assert.False(placedQueued.IsCompleted);
+
+        // His click goes to a server: the queued start is answered by it and leaves the queue.
+        toServer = true;
+        _ = sessions.Start(clickedOne, @"E:\repos\Work", capped: false);
+        Assert.True(clickedQueued.IsCompleted);
+        Assert.Equal("sent-to-server", (await clickedQueued).Value);
+        // The other task's start was placed on a server another way (HostedStarts.Waits).
+        waitsForServer.Add(placedOne.Id);
+
+        rig.Cli.Busy.Remove(busyId);
+        rig.RunTo(Seconds(70));
+        Assert.True(placedQueued.IsCompleted);
+        Assert.DoesNotContain(rig.Cli.Calls, c => c.Arguments is ["--bg", ..]);
+    }
+
     // Deskbar task fedb7f9c (2026-11-29, task a7604100): a start waited behind the cap, a session began work on the task
     // meanwhile, and when the start's turn came it launched a second session on it. Now the waiting start leaves the queue
     // as soon as a running session holds its task, launches nothing, takes its "Waits to start" line back and answers its

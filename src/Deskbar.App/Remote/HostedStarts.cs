@@ -60,6 +60,8 @@ public sealed class HostedStarts : IDisposable
     static readonly TimeSpan ClockSlack = TimeSpan.FromMinutes(2);
 
     static readonly TimeSpan Resend = TimeSpan.FromSeconds(30);
+    // How often a waiting line whose reasons stay the same is rewritten for new readings (review finding 8).
+    static readonly TimeSpan LineRefresh = TimeSpan.FromMinutes(1);
     static readonly TimeSpan Tick = TimeSpan.FromSeconds(15);
 
     readonly WorkspaceManager manager;
@@ -71,13 +73,23 @@ public sealed class HostedStarts : IDisposable
     readonly IScheduler ui;
     readonly Action<string> trace;
     readonly CompositeDisposable subscriptions = new();
+    // Where the waiting starts and the unanswered sends are kept across a restart (HostedStartsSaved); none keeps them in
+    // memory only. `restart` asks for a saved start again (ClaudeSessions.Start), and `lastSaved` is what was last written.
+    readonly string? savedFile;
+    readonly Action<TaskItem, string, bool> restart;
+    string? lastSaved;
+    // His click on a task whose start is still in its git checks (review finding 3): the start that comes out of them is his.
+    ImmutableDictionary<Guid, Func<Task<Result<string>>>> clickedWhileChecking = ImmutableDictionary<Guid, Func<Task<Result<string>>>>.Empty;
+    // Every server seen paired since this run began: a hosted session of one of them that is no longer paired has ended
+    // (review finding 4). Only servers once seen count, so a list not read yet at startup ends nothing.
+    ImmutableHashSet<Guid> seenPaired = [];
     ImmutableDictionary<Guid, Entry> entries = ImmutableDictionary<Guid, Entry>.Empty;
     // Starts in their git checks, before they have an entry (review finding 7): a second start of the task in that window
     // gets the first one's answer instead of running the checks, and maybe a start here, again.
     ImmutableDictionary<Guid, Task<Result<string>>> checking = ImmutableDictionary<Guid, Task<Result<string>>>.Empty;
 
     // Where a waiting start is: not sent or sent and not answered yet, or being started there. A refusal puts it back to
-    // Waiting and places it again (Rows); Entry.Refused keeps the refusal's time on the server, so each refusal counts once.
+    // Waiting and places it again (Rows); Entry.RefusedSince keeps each server's refusal time, so each refusal counts once.
     enum Phase { Waiting, Starting }
 
     // One start waiting for the server: what is sent, the local folder (the session joins with it), when to send next, its
@@ -89,11 +101,18 @@ public sealed class HostedStarts : IDisposable
     //   SentAt         when it was sent to Server;
     //   RefusedBefore  the Since of the refused record Server already listed for the task when it was sent, so that old
     //                  record, still listed until the server reads the send, is not taken for this send's answer;
-    //   SawRows        whether Server had sent any rows by then (without them RefusedBefore cannot be known);
-    //   LastRefusal    the last refusal's words, for the line when the start ends up here.
-    sealed record Entry(StartHosted Start, string Folder, DateTimeOffset NextSend, Phase Phase, DateTimeOffset? Refused, string Line,
-        Guid? Server = null)
+    //   SawRows        whether Server's rows have come since the send; the first that do fill RefusedBefore in when it
+    //                  could not be known at the send (review finding 10);
+    //   LastRefusal    the last refusal's words, for the line when the start ends up here;
+    //   RefusedSince   by server, the Since of the last refusal counted, so a refusal still listed is not counted again;
+    //   Delivered      whether a send to Server went through; a first send that failed unpins it and skips that server
+    //                  for a resend's interval (review finding 9);
+    //   LineAt         when the line was last written, for LineRefresh.
+    sealed record Entry(StartHosted Start, string Folder, DateTimeOffset NextSend, Phase Phase, string Line, Guid? Server = null)
     {
+        public ImmutableDictionary<Guid, DateTimeOffset> RefusedSince { get; init; } = ImmutableDictionary<Guid, DateTimeOffset>.Empty;
+        public bool Delivered { get; init; }
+        public DateTimeOffset? LineAt { get; init; }
         public bool Clicked { get; init; }
         public Func<Task<Result<string>>>? Here { get; init; }
         public ImmutableDictionary<Guid, DateTimeOffset> Skipped { get; init; } = ImmutableDictionary<Guid, DateTimeOffset>.Empty;
@@ -104,8 +123,10 @@ public sealed class HostedStarts : IDisposable
     }
 
     public HostedStarts(WorkspaceManager manager, TaskService tasks, IRemoteLink link, IGit git, Func<ThisPcLoad> thisPc,
-        IScheduler ui, Action<string> trace)
+        IScheduler ui, Action<string> trace, string? savedFile = null, Action<TaskItem, string, bool>? restart = null)
     {
+        this.savedFile = savedFile;
+        this.restart = restart ?? ((_, _, _) => { });
         this.manager = manager;
         this.tasks = tasks;
         this.link = link;
@@ -117,6 +138,39 @@ public sealed class HostedStarts : IDisposable
         subscriptions.Add(link.Changed.Select(_ => System.Reactive.Unit.Default)
             .Merge(Observable.Interval(Tick, ui).Select(_ => System.Reactive.Unit.Default))
             .ObserveOn(ui).Subscribe(_ => SendDue()));
+        Restore();
+    }
+
+    // What the last run kept (review finding 2): the unanswered sends hold their tasks again at once, so pickup and a new
+    // start leave them alone; the waiting starts are asked for again on the UI thread a moment later, once the app's wiring
+    // is done, through ClaudeSessions.Start, which places them afresh.
+    void Restore()
+    {
+        if (savedFile is null) return;
+        var saved = HostedStartsSaved.Read(savedFile);
+        sent = saved.Sent.Aggregate(sent, (notes, note) => notes.SetItem(note.TaskId, (note.Server, note.At)));
+        if (saved.Waiting.Count == 0) return;
+        ui.Schedule(() => saved.Waiting.ToList().ForEach(start =>
+        {
+            if (tasks.Board.Tasks.FirstOrDefault(t => t.Id == start.TaskId) is not { IsOpen: true } task
+                || task.Sessions.Any(s => s.IsLive) || entries.ContainsKey(task.Id)) return;
+            trace($"hosted starts: {task.Id} waited for a server before the restart; asked for again");
+            restart(task, start.Folder, start.Clicked);
+        }));
+    }
+
+    // The waiting starts and the unanswered sends, written when they changed (HostedStartsSaved).
+    void Save()
+    {
+        if (savedFile is null) return;
+        var saved = new HostedStartsSaved(
+            entries.Values.Where(e => e.Server is null).OrderBy(e => e.Start.TaskId)
+                .Select(e => new SavedHostedStart(e.Start.TaskId, e.Folder, e.Clicked)).ToList(),
+            sent.Where(note => InFlight(note.Key)).OrderBy(note => note.Key)
+                .Select(note => new SavedHostedSend(note.Key, note.Value.Server, note.Value.At)).ToList());
+        var json = saved.ToJson();
+        if (json == lastSaved) return;
+        saved.Write(savedFile).Tap(() => lastSaved = json).TapError(e => trace($"hosted starts: {e}"));
     }
 
     /// <summary>
@@ -134,17 +188,43 @@ public sealed class HostedStarts : IDisposable
             trace($"hosted starts: {task.Id} was sent to the server already; no second start here");
             return Task.FromResult(Result.Success(Sent));
         }
-        if (checking.TryGetValue(task.Id, out var already)) return already;
-        // One start per task, as on this PC: one already waiting, or a live session on the server, is the answer.
-        if (entries.ContainsKey(task.Id) || task.Sessions.Any(s => s is { Hosted: true, IsLive: true }))
-            return Task.FromResult(Result.Success(Sent));
-        if (Place(task, folder, clicked, ImmutableDictionary<Guid, DateTimeOffset>.Empty, link.Servers) is Placed.Here)
+        // THIS PC BY THE SETTING, decided first and answered as before placement (review finding 4): the task's pin or the
+        // repo's word says here, or auto has no server to go to. A start still waiting for a server goes, since this one
+        // replaces it; no entry or hosted-session check stands in the way, as none did then.
+        var wanted = Wanted(task, folder);
+        if (wanted.Kind == WantedKind.Here || (wanted.Kind == WantedKind.Auto && link.Servers.Count == 0))
         {
             // Said in the trace whenever a server is paired or any repo has a setting (report Deskbar-reports#78, fault 3):
             // a start that stays here would otherwise leave no sign at all. Quiet on a PC that never paired.
-            if (link.Servers.Count > 0 || manager.State.SessionHosts is { Count: > 0 })
-                trace($"hosted starts: {task.Id} starts here ({Wanted(task, folder).Kind}; {SessionHosting.Describe(manager.State.SessionHosts, folder)}"
+            if (link.Servers.Count > 0 || manager.State.SessionHosts is { Count: > 0 } || task.StartOn.HasValue)
+                trace($"hosted starts: {task.Id} starts here ({wanted.Kind}; {SessionHosting.Describe(manager.State.SessionHosts, folder)}"
                       + $"{task.StartOn.Map(on => $"; the task is pinned to {on}").GetValueOrDefault("")})");
+            Drop(task.Id, "it now starts on this PC");
+            return Maybe<Task<Result<string>>>.None;
+        }
+        if (checking.TryGetValue(task.Id, out var already))
+        {
+            // His click while the git checks run: the start that comes out of them is his (review finding 3).
+            if (clicked) clickedWhileChecking = clickedWhileChecking.SetItem(task.Id, here);
+            return already;
+        }
+        // One start per task, as on this PC: one already waiting, or a live session on the server, is the answer. His click
+        // on a start that waits and was not sent yet makes it his (review finding 3): it then goes to the best server or here
+        // at once, as a click does, instead of waiting on.
+        if (entries.TryGetValue(task.Id, out var waiting))
+        {
+            if (clicked && waiting.Server is null)
+            {
+                entries = entries.SetItem(task.Id, waiting with { Clicked = true, Here = here });
+                trace($"hosted starts: {task.Id} clicked while it waited for a server; placed again as a click");
+                SendDue();
+            }
+            return Task.FromResult(Result.Success(Sent));
+        }
+        if (task.Sessions.Any(s => s is { Hosted: true, IsLive: true })) return Task.FromResult(Result.Success(Sent));
+        if (Place(task, folder, clicked, ImmutableDictionary<Guid, DateTimeOffset>.Empty, View()) is Placed.Here)
+        {
+            trace($"hosted starts: {task.Id} starts here: no server can take it now and this PC is under its overflow line");
             return Maybe<Task<Result<string>>>.None;
         }
         var queued = Queue(task, folder, model, clicked, here);
@@ -153,11 +233,26 @@ public sealed class HostedStarts : IDisposable
     }
 
     /// <summary>
-    /// Whether a start of this task in this folder would go somewhere now, a server or this PC, rather than wait for a
-    /// server. Pickup asks it (ClaudeSessions.PlacesNow): its starts go now or not at all.
+    /// Where a start of this task in this folder would go now (ClaudeSessions.PlaceFor, for pickup): a server, this PC, or
+    /// nowhere yet. Pickup's starts go now or not at all, and only one placed here is held by this PC's own gates.
     /// </summary>
-    public bool PlacesNow(TaskItem task, string folder) =>
-        Place(task, folder, clicked: false, ImmutableDictionary<Guid, DateTimeOffset>.Empty, link.Servers) is not Placed.Wait;
+    public Placed PlaceFor(TaskItem task, string folder) =>
+        Place(task, folder, clicked: false, ImmutableDictionary<Guid, DateTimeOffset>.Empty, View());
+
+    // THE SERVERS AS PLACEMENT SEES THEM (review finding 7): each server's last report, plus the starts sent to it since that
+    // report was measured, which it will be running by its next one. Without them a pass with several waiting starts, or
+    // passes between two reports, would send them all to a server with one free slot.
+    IReadOnlyList<ServerLink> View() =>
+        link.Servers.Select(server => server.Load.TryGetValue(out var load)
+            ? server with
+            {
+                Load = load with
+                {
+                    ClaudeWorking = load.ClaudeWorking + entries.Values.Count(e =>
+                        e.Server == server.Id && e.SentAt is { } at && (server.LoadAt is not { } measured || at > measured)),
+                },
+            }
+            : server).ToList();
 
     // The wanted place for a start: the task's pin, the repo's word, auto (SessionPlacement.WantedFor).
     WantedPlace Wanted(TaskItem task, string folder) =>
@@ -182,6 +277,12 @@ public sealed class HostedStarts : IDisposable
         }
         if (hosted.IsFailure)
         {
+            // His click during the checks starts it here as his (uncapped), not as the start that began them.
+            if (clickedWhileChecking.TryGetValue(task.Id, out var clickedInstead))
+            {
+                here = clickedInstead;
+                clickedWhileChecking = clickedWhileChecking.Remove(task.Id);
+            }
             trace($"hosted starts: {task.Id} starts here: {hosted.Error}");
             tasks.SetStatusLine(task.Id, $"Started on this PC: {hosted.Error}").TapError(e => trace($"hosted starts: no status line on {task.Id}: {e}"));
             return await here();
@@ -190,7 +291,13 @@ public sealed class HostedStarts : IDisposable
             ClaudeStart.Arguments(task, model.GetValueOrDefault(manager.State.ClaudeTaskModelInEffect)).ToValueList(),
             // The briefing and the task record are carried from step 4, which gives the session its task on the server.
             "", "");
-        entries = entries.SetItem(task.Id, new Entry(start, folder, ui.Now, Phase.Waiting, null, "") { Clicked = clicked, Here = here });
+        // His click while the checks ran makes the start his (review finding 3).
+        if (clickedWhileChecking.TryGetValue(task.Id, out var clickedHere))
+        {
+            (clicked, here) = (true, clickedHere);
+            clickedWhileChecking = clickedWhileChecking.Remove(task.Id);
+        }
+        entries = entries.SetItem(task.Id, new Entry(start, folder, ui.Now, Phase.Waiting, "") { Clicked = clicked, Here = here });
         // A new start: an older send's note (lapsed, or Take would have answered Sent) goes, so this start's first send is
         // stamped afresh (see `sent`).
         sent = sent.Remove(task.Id);
@@ -219,6 +326,7 @@ public sealed class HostedStarts : IDisposable
     // time has come is sent again while the link to its server is up.
     void SendDue()
     {
+        EndUnpaired();
         var servers = link.Servers;
         foreach (var entry in entries.Values.ToList())
         {
@@ -237,23 +345,42 @@ public sealed class HostedStarts : IDisposable
             else if (ReserveStop.HeldByHand(task.StatusLine))
                 Drop(entry.Start.TaskId, "you held the task");
             else
-                servers = PlaceWaiting(entry, task, servers);
+                PlaceWaiting(Current(entry.Start.TaskId), task);
         }
+        Save();
     }
 
-    // A start not sent yet: placed again, then sent, started here, or left waiting with the placement's line. Returns the
-    // servers as the next start of the same pass should see them: one sent a start counts it as working already, so a
-    // pass with several waiting starts does not send them all to the one server with a single free slot (the report that
-    // would correct it is up to 15 s away).
-    IReadOnlyList<ServerLink> PlaceWaiting(Entry entry, TaskItem task, IReadOnlyList<ServerLink> servers)
+    // A live hosted session of a server that was paired in this run and is not now has ended (review finding 4): nothing
+    // else can end it, since only its own server's rows could, and Rows ends such sessions only when another server's rows
+    // happen to arrive. While the pairings cannot be read the empty list says nothing.
+    void EndUnpaired()
+    {
+        var paired = link.Servers.Select(s => s.Id).ToImmutableHashSet();
+        seenPaired = seenPaired.Union(paired);
+        if (link.PairingsProblem.HasValue) return;
+        tasks.Board.Tasks
+            .SelectMany(t => t.Sessions.Where(s => s is { Hosted: true, IsLive: true } && seenPaired.Contains(s.Host.Value) && !paired.Contains(s.Host.Value)))
+            .Select(s => s.Id)
+            .ToList()
+            .ForEach(gone =>
+            {
+                trace($"hosted starts: session {gone} ran on a server this PC is no longer paired with; ended");
+                tasks.SessionEnded(gone);
+            });
+    }
+
+    // A start not sent yet: placed again, then sent, started here, or left waiting with the placement's line. The servers
+    // are read afresh for each start (View), so one sent a start a moment ago counts it as working already.
+    void PlaceWaiting(Entry entry, TaskItem task)
     {
         var taskId = entry.Start.TaskId;
+        var servers = View();
         // While the stored pairings cannot be read the server list is empty, but nothing was unpaired: placement would read
         // that as "no server paired" and start it here. It waits for the read to succeed instead.
         if (servers.Count == 0 && link.PairingsProblem.TryGetValue(out var problem))
         {
             Line(taskId, $"Waits for a server: the pairings cannot be read now ({problem}).");
-            return servers;
+            return;
         }
         // Skips that have run out are dropped, so the entry does not carry them for good.
         var skipped = entry.Skipped.RemoveRange(entry.Skipped.Where(kv => kv.Value <= ui.Now).Select(kv => kv.Key));
@@ -268,6 +395,7 @@ public sealed class HostedStarts : IDisposable
                     Phase = Phase.Waiting,
                     Skipped = skipped,
                     SentAt = ui.Now,
+                    Delivered = false,
                     SawRows = latestRows is not null,
                     RefusedBefore = latestRows?.Rows.Where(r => r.TaskId == taskId && r.State == HostedState.Refused)
                         .Select(r => (DateTimeOffset?)r.Since).FirstOrDefault(),
@@ -279,9 +407,7 @@ public sealed class HostedStarts : IDisposable
                 trace($"hosted starts: {taskId} goes to {machine}");
                 Line(taskId, $"Waits for {machine} to start it.");
                 _ = Send(id, entry.Start);
-                return servers.Select(s => s.Id == id && s.Load.TryGetValue(out var load)
-                    ? s with { Load = load with { ClaudeWorking = load.ClaudeWorking + 1 } }
-                    : s).ToList();
+                break;
             case Placed.Here:
                 entries = entries.Remove(taskId);
                 trace($"hosted starts: {taskId} no longer waits for a server; placement puts it on this PC");
@@ -293,12 +419,11 @@ public sealed class HostedStarts : IDisposable
                 break;
             case Placed.Wait(var line):
                 if (skipped.Count != entry.Skipped.Count) entries = entries.SetItem(taskId, Current(taskId) with { Skipped = skipped });
-                // In the trace once per new line, so why a start waited can be read back afterwards.
-                if (Current(taskId).Line != line) trace($"hosted starts: {taskId} {line}");
+                // In the trace once per change of reasons, so why a start waited can be read back afterwards.
+                if (SessionPlacement.ReasonsOf(Current(taskId).Line) != SessionPlacement.ReasonsOf(line)) trace($"hosted starts: {taskId} {line}");
                 Line(taskId, line);
                 break;
         }
-        return servers;
     }
 
     // The start placed on this PC after it waited: down this PC's own road, whose answer only the trace needs (Take's caller
@@ -336,10 +461,37 @@ public sealed class HostedStarts : IDisposable
         _ = Send(server.Id, entry.Start);
     }
 
+    // The send's outcome is read back on the UI thread, where the entries live.
     async Task Send(Guid server, StartHosted start)
     {
-        var sent = await link.ToServer(server, start);
-        if (sent.IsFailure) trace($"hosted starts: {start.TaskId} not sent: {sent.Error}");
+        var went = await link.ToServer(server, start);
+        ui.Schedule(() => SendWent(server, start.TaskId, went));
+    }
+
+    // A send that went through marks the start delivered. A FIRST send that failed (the link dropped between placing and
+    // sending) unpins it (review finding 9): the server never had it, so it is placed again at once, perhaps elsewhere,
+    // instead of waiting for a server that may not come back. A failed resend changes nothing: an earlier one went.
+    void SendWent(Guid server, Guid taskId, Result went)
+    {
+        if (!entries.TryGetValue(taskId, out var entry) || entry.Server != server) return;
+        if (went.IsSuccess)
+        {
+            if (!entry.Delivered) entries = entries.SetItem(taskId, entry with { Delivered = true });
+            return;
+        }
+        trace($"hosted starts: {taskId} not sent: {went.Error}");
+        if (entry.Delivered) return;
+        // That server is skipped for a resend's interval, so the start goes elsewhere or waits with a line, rather than
+        // being sent to the same unreachable server on every pass.
+        entries = entries.SetItem(taskId, entry with
+        {
+            Server = null,
+            SentAt = null,
+            Phase = Phase.Waiting,
+            Skipped = entry.Skipped.SetItem(server, ui.Now + Resend),
+        });
+        if (sent.TryGetValue(taskId, out var note) && note.Server == server) sent = sent.Remove(taskId);
+        SendDue();
     }
 
     // The words for a server in a status line, as before several servers: its machine as its Welcome gave it, or the
@@ -441,7 +593,7 @@ public sealed class HostedStarts : IDisposable
         var folder = tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId)?.Sessions.MaxBy(s => s.Joined)?.Folder ?? "";
         var entry = entries.TryGetValue(taskId, out var waiting)
             ? waiting
-            : new Entry(new StartHosted(taskId, "", new HostedFolder(null, "", null), [], "", ""), folder, ui.Now, Phase.Starting, null, "");
+            : new Entry(new StartHosted(taskId, "", new HostedFolder(null, "", null), [], "", ""), folder, ui.Now, Phase.Starting, "");
         Join(entry, sessionId, server, machine, running: true);
     }
 
@@ -467,6 +619,19 @@ public sealed class HostedStarts : IDisposable
             : (Spell: Maybe<DateTimeOffset>.None, rows.Load?.Why ?? "", rows.Load?.Measuring ?? false));
         if (rows.Load is null) loads = loads.Remove(server);
         var machine = MachineOf(server, "the other PC");
+        // The first rows from a server since a start was sent to it, when none had come before the send (review finding
+        // 10): a refused record that predates the send by more than ClockSlack is that older record, and becomes the one
+        // to look past (RefusedBefore). From then on only a refusal with another Since counts, so a server whose clock lags
+        // cannot have every fresh refusal ignored: each resend makes it record a new one.
+        entries.Values.Where(e => e.Server == server && !e.SawRows).ToList().ForEach(e =>
+            entries = entries.SetItem(e.Start.TaskId, e with
+            {
+                SawRows = true,
+                RefusedBefore = rows.Rows
+                    .Where(r => r.TaskId == e.Start.TaskId && r.State == HostedState.Refused && e.SentAt is { } at && r.Since < at - ClockSlack)
+                    .Select(r => (DateTimeOffset?)r.Since)
+                    .FirstOrDefault(),
+            }));
         // Whether a start was refused by these rows: placed again once they are read.
         var refused = false;
         foreach (var row in rows.Rows)
@@ -514,16 +679,19 @@ public sealed class HostedStarts : IDisposable
                     break;
                 // A refusal (server-first placement PR 3): this server is skipped for the start for two minutes and the start is
                 // placed again at once, so it goes to another server with room, or here, or waits with a line that says
-                // this server refused it. Not on the refused record the server already listed when the start was sent: the
-                // server reads the send a moment later, and rows sent meanwhile still show that old record (RefusedBefore;
-                // with no rows seen from the server by then, a record older than the send by more than ClockSlack).
-                case HostedState.Refused when row.Since != entry.Refused && !OlderRefusal(entry, row):
+                // this server refused it. Only from the server the start is sent to now (review finding 1): another
+                // server's refused record is an older send's, and counting it would renew that server's skip for ever.
+                // Not on the refused record the server already listed when the start was sent (RefusedBefore): the server
+                // reads the send a moment later, and rows sent meanwhile still show it. Nor on one already counted.
+                case HostedState.Refused when entry.Server == server && entry.SentAt is not null && entry.RefusedBefore != row.Since
+                                              && !(entry.RefusedSince.TryGetValue(server, out var counted) && counted == row.Since):
                     trace($"hosted starts: {row.TaskId} refused by {machine}: {row.Problem}; placed again, {machine} skipped for two minutes");
                     entries = entries.SetItem(row.TaskId, entry with
                     {
                         Server = null,
                         Phase = Phase.Waiting,
-                        Refused = row.Since,
+                        SentAt = null,
+                        RefusedSince = entry.RefusedSince.SetItem(server, row.Since),
                         Skipped = entry.Skipped.SetItem(server, ui.Now + SessionPlacement.SkipAfterRefusal),
                         LastRefusal = $"{machine} did not start it: {row.Problem}",
                     });
@@ -565,12 +733,8 @@ public sealed class HostedStarts : IDisposable
                 tasks.SessionEnded(gone.Id);
             });
         if (refused) SendDue();
+        else Save();
     }
-
-    // Whether a refused row is the record the server listed before it read this send (see Rows' refusal case).
-    bool OlderRefusal(Entry entry, HostedRow row) =>
-        entry.SentAt is not { } sentAt
-        || (entry.SawRows ? entry.RefusedBefore == row.Since : row.Since < sentAt - ClockSlack);
 
     bool EndedHosted(Guid taskId, string sessionId, Guid server) =>
         tasks.Board.Tasks.Any(t => t.Id == taskId && t.IsOpen
@@ -605,6 +769,7 @@ public sealed class HostedStarts : IDisposable
         entries = entries.Remove(taskId);
         trace($"hosted starts: {taskId} no longer waits for the server: {why}");
         if (say) tasks.SetStatusLine(taskId, $"Not started on the other PC: {why}.").TapError(e => trace($"hosted starts: no status line on {taskId}: {e}"));
+        Save();
     }
 
     Entry Current(Guid taskId) => entries[taskId];
@@ -613,7 +778,10 @@ public sealed class HostedStarts : IDisposable
     void Line(Guid taskId, string line)
     {
         if (!entries.TryGetValue(taskId, out var entry) || entry.Line == line) return;
-        entries = entries.SetItem(taskId, entry with { Line = line });
+        // The same reasons with new readings (review finding 8): rewritten at most once a minute, since each write saves
+        // tasks.json and rebuilds the bar, and the readings change with every report.
+        if (SessionPlacement.ReasonsOf(entry.Line) == SessionPlacement.ReasonsOf(line) && entry.LineAt is { } at && ui.Now - at < LineRefresh) return;
+        entries = entries.SetItem(taskId, entry with { Line = line, LineAt = ui.Now });
         tasks.SetStatusLine(taskId, line).TapError(e => trace($"hosted starts: no status line on {taskId}: {e}"));
     }
 

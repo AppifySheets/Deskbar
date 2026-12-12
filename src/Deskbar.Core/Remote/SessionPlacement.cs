@@ -30,7 +30,9 @@ namespace Deskbar.Core.Remote;
 // the answer never depends on the order the servers were paired in.
 //
 // NO CANDIDATE: under auto the start runs here when overflow is on and this PC is under every overflow line (CPU and memory
-// averaged over the busy hold's window, and its sessions in a turn under the overflow cap); otherwise it waits. Under
+// averaged over the busy hold's window, and its sessions in a turn under the overflow cap); otherwise it waits. By default
+// those lines are this PC's ordinary gates (OverflowSettings), so a start no server can take now runs here whenever this PC
+// would run it anyway. Under
 // server, a machine or a task's StartOn it always waits: this PC was ruled out by whoever set that.
 //
 // HIS CLICK on Start skips the wait, as it passes the busy hold today: the best candidate if there is one, else this PC at
@@ -59,16 +61,15 @@ public sealed record WantedPlace(WantedKind Kind, string Name = "", bool FromTas
 
 /// <summary>
 /// The overflow line (AppState.Overflow*): whether a start under auto may run here when no server has room, and the CPU
-/// and memory averages (percent) and the count of sessions in a turn it must stay under.
+/// and memory averages (percent) and the count of sessions in a turn it must stay under. Unset, each line is this PC's
+/// ordinary gate (the machine-busy thresholds, the session cap; AppState.Overflow fills them in): Petre, 2026-12-13, "start
+/// sessions that are held when there's availability and don't wait for the remote server to be available". The settings
+/// stay so this PC can be made stricter later.
 /// </summary>
 public sealed record OverflowSettings(bool On, int Cpu, int Memory, int Sessions)
 {
-    public const int DefaultCpu = 50, DefaultMemory = 70, DefaultSessions = 3;
-
     /// <summary>The settings' ranges, which the pipe checks (anything outside is refused), as MachineLoad's are.</summary>
     public const int MinCpu = 10, MaxCpu = 100, MinMemory = 30, MaxMemory = 99, MinSessions = 1, MaxSessions = 50;
-
-    public static OverflowSettings Default { get; } = new(true, DefaultCpu, DefaultMemory, DefaultSessions);
 }
 
 /// <summary>
@@ -92,7 +93,7 @@ public abstract record Placed
 }
 
 /// <summary>Everything one placement reads (see the header).</summary>
-/// <param name="SkippedUntil">The servers that refused this start, each until when it is skipped.</param>
+/// <param name="SkippedUntil">The servers that refused this start, or that a send to failed, each until when it is skipped.</param>
 /// <param name="NeedsOs">The OS the repo needs (HostOs), none for any (OsNeededBy).</param>
 public sealed record PlacementAsk(
     WantedPlace Wanted,
@@ -197,7 +198,7 @@ public static class SessionPlacement
         if (!server.Offers(LinkFeatures.HostedStart)) return $"{name} does not take starts (its server role is off or its Deskbar is too old)";
         if (needsOs.TryGetValue(out var os) && !string.Equals(OsOf(server), os, StringComparison.OrdinalIgnoreCase))
             return $"{name} runs {OsOf(server)} and this repo needs {os}";
-        if (skippedUntil.TryGetValue(server.Id, out var until) && until > now) return $"{name} refused a start just now";
+        if (skippedUntil.TryGetValue(server.Id, out var until) && until > now) return $"{name} could not take this start just now";
         if (server.Load.HasNoValue || server.LoadAt is null) return $"{name} has sent no load report yet";
         if (now - server.LoadAt.Value > ServerLoadViews.Stale) return $"{name} has sent no load report lately";
         var load = server.Load.Value;
@@ -249,6 +250,16 @@ public static class SessionPlacement
             : "";
         return $"Waits for {what}: {string.Join(", ", (none.Length > 0 ? [none] : Array.Empty<string>()).Concat(reasons))}.";
     }
+
+    /// <summary>
+    /// A waiting line with its numbers taken out (review finding 8): two lines with the same reasons and other readings
+    /// give the same text here, so a line is rewritten (a tasks.json save, a bar rebuild, a trace line) when a reason
+    /// changes, and for new numbers only now and then.
+    /// </summary>
+    // Only readings go: percents and counts of sessions working. Digits in a machine name stay, so a line that moves from
+    // IT-PC094 to IT-PC095 is a new line.
+    public static string ReasonsOf(string line) =>
+        System.Text.RegularExpressions.Regex.Replace(line, @"\d+(\.\d+)?(?=%)|\b\d+(?= sessions? working)", "#");
 
     /// <summary>The name a server goes by in a line: the machine its Welcome gave, else the one it gave at pairing.</summary>
     public static string NameOf(ServerLink server) => server.Status.PeerMachine ?? server.Machine;

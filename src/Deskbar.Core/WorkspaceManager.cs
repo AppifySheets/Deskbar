@@ -5014,24 +5014,25 @@ public sealed partial class WorkspaceManager(
             .ToDictionary() is { Count: > 0 } left ? left : null;
 
     // The overflow line (AppState.Overflow*, server-first placement PR 3): `remote overflow on|off` and its three lines, each
-    // refused outside OverflowSettings' range. An unchanged value writes nothing; placement reads the settings at every
-    // start and every 15 s while a start waits, so a change holds from the next one on.
+    // refused outside OverflowSettings' range; null puts a line back to this PC's ordinary gate (`remote overflow cpu
+    // default`). An unchanged value writes nothing; placement reads the settings at every start and every 15 s while a
+    // start waits, so a change holds from the next one on.
     public void SetOverflow(bool on)
     {
         if (State.OverflowOff == on) Persist(State with { OverflowOff = !on });
     }
 
-    public Result SetOverflowCpu(int percent) =>
-        InRange(percent, Remote.OverflowSettings.MinCpu, Remote.OverflowSettings.MaxCpu, "The overflow CPU line", "a percent")
-            .Tap(() => { if (State.Overflow.Cpu != percent) Persist(State with { OverflowCpu = percent }); });
+    public Result SetOverflowCpu(int? percent) =>
+        (percent is { } n ? InRange(n, Remote.OverflowSettings.MinCpu, Remote.OverflowSettings.MaxCpu, "The overflow CPU line", "a percent") : Result.Success())
+            .Tap(() => { if (State.OverflowCpu != percent) Persist(State with { OverflowCpu = percent }); });
 
-    public Result SetOverflowMemory(int percent) =>
-        InRange(percent, Remote.OverflowSettings.MinMemory, Remote.OverflowSettings.MaxMemory, "The overflow memory line", "a percent")
-            .Tap(() => { if (State.Overflow.Memory != percent) Persist(State with { OverflowMemory = percent }); });
+    public Result SetOverflowMemory(int? percent) =>
+        (percent is { } n ? InRange(n, Remote.OverflowSettings.MinMemory, Remote.OverflowSettings.MaxMemory, "The overflow memory line", "a percent") : Result.Success())
+            .Tap(() => { if (State.OverflowMemory != percent) Persist(State with { OverflowMemory = percent }); });
 
-    public Result SetOverflowSessions(int sessions) =>
-        InRange(sessions, Remote.OverflowSettings.MinSessions, Remote.OverflowSettings.MaxSessions, "The overflow cap", "a number of sessions")
-            .Tap(() => { if (State.Overflow.Sessions != sessions) Persist(State with { OverflowSessions = sessions }); });
+    public Result SetOverflowSessions(int? sessions) =>
+        (sessions is { } n ? InRange(n, Remote.OverflowSettings.MinSessions, Remote.OverflowSettings.MaxSessions, "The overflow cap", "a number of sessions") : Result.Success())
+            .Tap(() => { if (State.OverflowSessions != sessions) Persist(State with { OverflowSessions = sessions }); });
 
     /// <summary>
     /// `remote labels <a,b,...>|clear` (AppState.RemoteLabels, server-first placement PR 3): this server's labels, lower case
