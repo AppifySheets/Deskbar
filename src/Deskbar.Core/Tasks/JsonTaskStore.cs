@@ -314,6 +314,11 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
         // the task back in the queue with the rest, and never costs a task.
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantFlagConverter))]
         bool? Priority = null,
+        // TaskItem.CloseWhenFinished (Deskbar task 4283d685, "Close when finished"). Written only when true and read
+        // tolerantly like the other flags. Still version 2: an older build drops it on its next save, which only puts
+        // the task back in view as an ordinary open task, and never costs a task.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantFlagConverter))]
+        bool? CloseWhenFinished = null,
         // TaskItem.DeployNoticed (Deskbar task c5629563): the keys of the merged pull requests whose deploy the task was
         // told about. Left out of the file while empty and read tolerantly like DeployPullRequestsEnded. Still version 2:
         // an older build drops it on its next save, which costs at most one more deploy notice per pull request, never a task.
@@ -548,6 +553,7 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             t.FixedBy.HasValue ? t.FixedBy.Value : null,
             t.FiledBySession ? true : null,
             t.Priority ? true : null,
+            t.CloseWhenFinished ? true : null,
             t.DeployNoticed.Count > 0 ? t.DeployNoticed : null,
             t.Brief.HasValue ? new BriefDto(t.Brief.Value.Text, t.Brief.Value.At.ToUniversalTime()) : null,
             t.BriefingSync.TryGetValue(out var sync)
@@ -696,6 +702,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             FiledBySession = d.FiledBySession == true,
             // Deskbar task 861bbb5a: absent, or anything but true, reads as an ordinary task that waits its turn.
             Priority = d.Priority == true,
+            // Deskbar task 4283d685: absent, or anything but true, reads as a task that stays in view.
+            CloseWhenFinished = d.CloseWhenFinished == true,
             // The told keys kept as written, lower case, like DeployPullRequestsEnded (Deskbar task c5629563).
             DeployNoticed = (d.DeployNoticed ?? []).Where(k => !string.IsNullOrWhiteSpace(k)).Select(k => k.ToLowerInvariant()).Distinct().ToArray(),
             // Task-issue design spec: a brief with no text reads as none.

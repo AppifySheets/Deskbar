@@ -1441,6 +1441,78 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             : on && !task.IsOpen ? Result.Failure<TaskBoard>(TaskIsClosed)
             : Result.Success(Replaced(task with { Priority = on, Adopted = false })));
 
+    // --- close when finished (Deskbar task 4283d685; TaskItem.CloseWhenFinished) -------------------------------------------
+    //
+    // Petre: "add a button which will close the task after completing the last action, close, not done and remove the task
+    // from my view, unless it doesn't close for some reason, let's say it has a question, then show it again". The button
+    // sets the mark (SetCloseWhenFinished), the mark takes the task out of view (TaskItem.AwaitsFinishedClose), and the end
+    // of its session's turn settles it (FinishedTurn): a close, or the mark dropped with the task back in view. The mark
+    // never outlives the task being open (FinishedCloseKept, run by every Change), so a task reopened later is not hidden.
+
+    /// <summary>The thread line Deskbar writes when a finished turn could not close the task (FinishedTurn): the refusal follows.</summary>
+    public const string FinishedCloseRefused = "Not closed when Claude finished: ";
+
+    /// <summary>
+    /// Petre presses "Close when finished" on the task, or "Keep open" to take it back. Setting what is already set
+    /// returns this same board. Refused on a closed task, which has nothing left to finish; clearing is always allowed.
+    /// UpdatedAt is left alone, as the priority mark leaves it: the mark changes when the task goes, not the work, and
+    /// moving it would cancel a standing stall ask.
+    /// </summary>
+    public Result<TaskBoard> SetCloseWhenFinished(Guid id, bool on) =>
+        Lookup(id).Bind(task =>
+            task.CloseWhenFinished == on ? Result.Success(this)
+            : on && !task.IsOpen ? Result.Failure<TaskBoard>(TaskIsClosed)
+            : Result.Success(Replaced(task with { CloseWhenFinished = on })));
+
+    /// <summary>
+    /// A turn of <paramref name="sessionId"/> ended with a reply (its Stop hook went through, TaskService.TurnEnded): if the
+    /// session's task carries "Close when finished", it is settled now. Returns this same board when there is nothing to do.
+    /// <list type="bullet">
+    /// <item><paramref name="paused"/>: Deskbar itself asked the session to stop for now (the machine-busy pause, the usage
+    /// reserve), so the work is not finished and will go on after "carry on". The mark stays for the turn after.</item>
+    /// <item>The task asks Petre something (waiting on him, or a question set): the mark goes and the task is back in view
+    /// with its question. That is the "it has a question, then show it again" case, and nothing is closed.</item>
+    /// <item>Otherwise it closes, as "Stop Claude and close" does (the session is idle now, and the keeper stops a Closed
+    /// task's session once its turn is over), past the "not finished" refusal because he asked for this close in so many
+    /// words. Done counts as finished too: he asked for closed, not Done. A close the board still refuses (an open
+    /// subtask) drops the mark and writes the refusal on the thread as Deskbar's line, so he sees why it came back.</item>
+    /// </list>
+    /// </summary>
+    public TaskBoard FinishedTurn(string sessionId, DateTimeOffset now, bool paused, Guid lineId, Func<TaskItem, bool>? merged = null) =>
+        TaskOf(sessionId) is { HasValue: true } found && found.Value is { CloseWhenFinished: true } task
+            ? paused ? this : SettledClose(task, now, lineId, merged)
+            : this;
+
+    /// <summary>
+    /// The last live session of a marked task ended without a turn end Deskbar heard (a killed process, a closed window):
+    /// there is no turn left to wait for, so it is settled as a finished turn would settle it. Called with the task's id
+    /// after the board recorded the end (TaskService.SessionEnded). A task with a session still live waits for that one.
+    /// </summary>
+    public TaskBoard FinishedSessions(Guid taskId, DateTimeOffset now, Guid lineId, Func<TaskItem, bool>? merged = null) =>
+        Tasks.FirstOrDefault(t => t.Id == taskId) is { HasLiveSession: false } ? FinishedNow(taskId, now, lineId, merged) : this;
+
+    /// <summary>
+    /// Settles a marked open task at once, with no turn to wait for: the button pressed while no turn of the task runs
+    /// (TaskService.SetCloseWhenFinished), or its last session gone (<see cref="FinishedSessions"/>). This same board for a
+    /// task without the mark.
+    /// </summary>
+    public TaskBoard FinishedNow(Guid taskId, DateTimeOffset now, Guid lineId, Func<TaskItem, bool>? merged = null) =>
+        Tasks.FirstOrDefault(t => t.Id == taskId) is { CloseWhenFinished: true, IsOpen: true } task
+            ? SettledClose(task, now, lineId, merged)
+            : this;
+
+    // The settling both of the above share: a task that asks keeps its question and comes back into view with the mark
+    // dropped; otherwise it closes, and a refused close comes back with the refusal as Deskbar's thread line.
+    TaskBoard SettledClose(TaskItem task, DateTimeOffset now, Guid lineId, Func<TaskItem, bool>? merged)
+    {
+        var kept = Replaced(task with { CloseWhenFinished = false });
+        return task.Status == TaskStatus.WaitingOnYou || task.Question.HasValue ? kept
+            : Close(task.Id, now, stoppingClaude: true, anyway: true, merged).Match(
+                closed => closed,
+                refusal => kept.Comment(task.Id, Maybe.From(TaskComment.DeskbarAuthor), FinishedCloseRefused + refusal, now, lineId, reply: false)
+                    .GetValueOrDefault(kept));
+    }
+
     // --- recurring tasks (spec docs/superpowers/specs/2026-11-26-recurring-tasks-design.md, task 0b78269e, Task 3) ----------
     // A repeating task sleeps (snoozed) between runs and wakes by the same WakeDue timer as any snooze; NextRun is the
     // occurrence it sleeps until. Every NextRun is worked out from NOW, never caught up. Each rule that moves the status
@@ -1580,6 +1652,9 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             // answered yet (RepliedDown). A session's comment, Deskbar's line or the manager's leaves the place alone,
             // and so does `task comment --from-claude` (reply false): stored as his, but a session wrote it.
             Pin = sessionId.HasNoValue && reply ? RepliedDown(t).Pin : t.Pin,
+            // His own comment means he wants the work to go on (Deskbar task 4283d685): "Close when finished" is taken
+            // back, and the task is in view again. A session's line, Deskbar's or the manager's leaves it.
+            CloseWhenFinished = t.CloseWhenFinished && !(sessionId.HasNoValue && reply),
         }));
 
     // HIS REPLY TAKES A QUESTION OFF THE TOP (task e7c8fe57, 2026-11-28, Petre: "when i answer a session and come back to
@@ -2631,9 +2706,15 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     // stretch while the session works after Petre's reply. An ask, done, a status by hand or a close moves the task on, and
     // the old question no longer stands for anything, so it goes.
     static TaskItem Unmarked(TaskItem was, TaskItem now) =>
-        Unduplicated(SetAsideKept(now.HandedBack.HasValue && (now.Assignee != was.Assignee || now.Status != was.Status)
+        FinishedCloseKept(Unduplicated(SetAsideKept(now.HandedBack.HasValue && (now.Assignee != was.Assignee || now.Status != was.Status)
             ? now with { HandedBack = Maybe<DateTimeOffset>.None, HandBackAsked = false }
-            : now));
+            : now)));
+
+    // "Close when finished" (TaskItem.CloseWhenFinished, Deskbar task 4283d685) belongs to an open task: once a change
+    // closes the task, by the finished turn or by hand, the mark goes, so a reopen or an undo never brings back a task
+    // that is still hidden.
+    static TaskItem FinishedCloseKept(TaskItem task) =>
+        task.CloseWhenFinished && !task.IsOpen ? task with { CloseWhenFinished = false } : task;
 
     static TaskItem SetAsideKept(TaskItem task) =>
         task.QuestionSetAside.HasValue && (task.Status != TaskStatus.InProgress || !task.IsOpen)

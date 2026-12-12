@@ -636,6 +636,28 @@ public sealed record TaskItem(
     public bool IsSnoozed => SnoozedUntil.HasValue;
 
     /// <summary>
+    /// Whether Petre pressed "Close when finished" on the task (Deskbar task 4283d685, "add a button which will close the
+    /// task after completing the last action, close, not done and remove the task from my view, unless it doesn't close
+    /// for some reason, let's say it has a question, then show it again"). While set, the task is out of the bar and the
+    /// panel's lists (<see cref="AwaitsFinishedClose"/>), and the end of its session's turn closes it
+    /// (TaskBoard.FinishedTurn): Closed, not Done. A turn that ends on a question, or a close the board refuses, drops the
+    /// mark instead and the task is back in view. His own comment, a reopen or a close by hand drop it too
+    /// (TaskBoard.WithoutFinishedClose). An init property like the flags, stored as an optional `closeWhenFinished`
+    /// written only when true.
+    /// </summary>
+    public bool CloseWhenFinished { get; init; }
+
+    /// <summary>
+    /// Whether the task is out of view waiting for its finished-turn close (<see cref="CloseWhenFinished"/>): marked, still
+    /// open, and not asking Petre anything. A task that asks while marked shows again at once, before its turn even ends,
+    /// because a question is exactly the "doesn't close for some reason" he wants to see.
+    /// </summary>
+    public bool AwaitsFinishedClose => CloseWhenFinished && IsOpen && Status != TaskStatus.WaitingOnYou && Question.HasNoValue;
+
+    /// <summary>Whether the bar and the panel's open views leave the task out: snoozed, or waiting for its finished-turn close.</summary>
+    public bool IsOutOfView => IsSnoozed || AwaitsFinishedClose;
+
+    /// <summary>
     /// The schedule this task comes round on, with the model and folder its runs use, or none (task 0b78269e, recurring
     /// tasks; spec docs/superpowers/specs/2026-11-26-recurring-tasks-design.md, plan task 2). While set, Deskbar starts
     /// a Claude session on the task each time <see cref="NextRun"/> passes. An init property like the flags, stored as

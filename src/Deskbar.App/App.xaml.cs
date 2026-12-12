@@ -2112,6 +2112,9 @@ public partial class App : Application
             zone: TimeZoneInfo.Local);
         // A status the user's own click or key moves is stamped as his (Deskbar task 7cbffc3d, TaskInputCause).
         tasks.UserActing = TaskInputCause.Watch();
+        // "Close when finished" waits past a turn Deskbar itself paused (Deskbar task 4283d685, TaskBoard.FinishedTurn): the
+        // machine-busy pause and the usage reserve live in ClaudeSessions, made later, so it is read at each turn end.
+        tasks.TurnPaused = sessionId => claudeSessions?.PausedByDeskbar(sessionId) ?? false;
         tasks.Load().TapError(err => ClickTrace.Write($"tasks not loaded: {err}"));
         // PR COMMENT WATCH: own pull requests recorded before this version become watched threads that only seed at their
         // first look, so comments already on them never flood a session (TaskBoard.SeedOwnPullThreads). Here at start,

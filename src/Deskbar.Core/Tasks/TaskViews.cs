@@ -236,7 +236,7 @@ public static class TaskViews
             : board.Pinned(hollow).Where(t => t.Quadrant == q.Quadrant)
                 .Concat(board.Group(q.Quadrant).Where(AtWork))
                 .Concat(board.Group(q.Quadrant).Where(t => !AtWork(t)))
-                .Where(t => where.Admits(t) && StatusesOf(filter).Contains(t.Status) && !t.IsSnoozed)
+                .Where(t => where.Admits(t) && StatusesOf(filter).Contains(t.Status) && !t.IsOutOfView)
                 .ToArray()))
             .ToArray();
 
@@ -265,7 +265,7 @@ public static class TaskViews
 
     // The pinned block (TaskBoard.Pinned: the questions, then the Done tasks, full discs before rings), narrowed by the filters.
     static TaskGroup Waiting(TaskBoard board, Admit where, Func<TaskItem, bool> shows, Func<TaskItem, bool>? hollow) =>
-        new(TaskGroupKind.WaitingOnYou, board.Pinned(hollow).Where(t => !t.IsSnoozed && where.Admits(t) && shows(t)).ToArray());
+        new(TaskGroupKind.WaitingOnYou, board.Pinned(hollow).Where(t => !t.IsOutOfView && where.Admits(t) && shows(t)).ToArray());
 
     /// <summary>
     /// Whether Claude is at work on the task (task 93fa0b9b, see the header): it is open, not Done and not waiting on
@@ -281,7 +281,7 @@ public static class TaskViews
     static IEnumerable<TaskGroup> Working(TaskBoard board, Admit where, Func<TaskItem, bool> shows, Func<TaskItem, bool>? busy)
     {
         var atWork = Quadrants.SelectMany(q => board.Group(q.Quadrant))
-            .Where(t => AtWork(t) && where.Admits(t) && !t.IsSnoozed && shows(t)).ToArray();
+            .Where(t => AtWork(t) && where.Admits(t) && !t.IsOutOfView && shows(t)).ToArray();
         return busy is null
             ? [new TaskGroup(TaskGroupKind.ClaudeWorking, atWork)]
             : [new TaskGroup(TaskGroupKind.ClaudeWorking, atWork.Where(busy).ToArray()),
@@ -296,12 +296,13 @@ public static class TaskViews
 
     // A quadrant's group leaves out the tasks Claude is at work on: they are in the Claude working block above.
     static IEnumerable<TaskGroup> QuadrantGroups(TaskBoard board, Admit where, Func<TaskItem, bool> shows) =>
-        Quadrants.Select(q => new TaskGroup(q.Kind, board.Group(q.Quadrant).Where(t => where.Admits(t) && !t.IsSnoozed && !AtWork(t) && shows(t)).ToArray()));
+        Quadrants.Select(q => new TaskGroup(q.Kind, board.Group(q.Quadrant).Where(t => where.Admits(t) && !t.IsOutOfView && !AtWork(t) && shows(t)).ToArray()));
 
     /// <summary>How many tasks a filter shows, for its chip: a snoozed task counts under Snoozed and nowhere else.</summary>
     public static int Count(TaskBoard board, TaskFilter filter, TaskWorkspaceFilter where, TaskAssigneeFilter? who = null) =>
         board.Tasks.Count(t => StatusesOf(filter).Contains(t.Status) && (filter == TaskFilter.Snoozed) == t.IsSnoozed
-            && where.Admits(t) && (who ?? TaskAssigneeFilter.All).Admits(t));
+            // A task out of view for its finished-turn close (Deskbar task 4283d685) counts nowhere, as it shows nowhere.
+            && !t.AwaitsFinishedClose && where.Admits(t) && (who ?? TaskAssigneeFilter.All).Admits(t));
 
     /// <summary>
     /// The session a click on a Claude task goes to (spec, "Going to a session": the one waiting on Petre, else the

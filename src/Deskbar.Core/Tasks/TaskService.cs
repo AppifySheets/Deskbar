@@ -786,6 +786,34 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // A priority task (Deskbar task 861bbb5a, TaskBoard.SetPriority): its session runs past the queue's holds.
     public Result SetPriority(Guid id, bool on) => ApplyIfChanged(Board.SetPriority(id, on, now()));
 
+    // CLOSE WHEN FINISHED (Deskbar task 4283d685; TaskItem.CloseWhenFinished, TaskBoard.FinishedTurn). `turnRunning`: whether
+    // a turn of the task's session runs now, which only the app knows (its hooks' and the session list's word). Pressed
+    // while none runs, there is no turn end to wait for, so the task is settled at once, as the end of a turn would.
+    // Stamped as his: he asked for the close, and the status log should say so rather than naming a hook or Deskbar.
+    public Result SetCloseWhenFinished(Guid id, bool on, bool turnRunning) =>
+        ApplyIfChanged(Board.SetCloseWhenFinished(id, on))
+            .Tap(() => { if (on && !turnRunning) AsHis(() => CommitIfChanged(Board.FinishedNow(id, now(), makeId(), Merged))); });
+
+    /// <summary>
+    /// Whether Deskbar itself asked the session to stop for now (the machine-busy pause, the usage reserve), so a turn it
+    /// ends is not the end of its work and "Close when finished" waits for the turn after (TaskBoard.FinishedTurn). The app
+    /// sets it once at start; tests and a copy with no sessions leave it false.
+    /// </summary>
+    public Func<string, bool> TurnPaused { private get; set; } = _ => false;
+
+    /// <summary>
+    /// Settles a marked task now (TaskBoard.FinishedNow): the app's poll, for a task whose turn is over and that nothing holds
+    /// (ClaudeSessions.FinishedCloseTick). Saves only when something changed.
+    /// </summary>
+    public void SettleFinishedClose(Guid id) => AsHis(() => CommitIfChanged(Board.FinishedNow(id, now(), makeId(), Merged)));
+
+    // The close a finished turn makes is his: he pressed the button. Outranks the hook's cause the Stop runs under.
+    void AsHis(Action act)
+    {
+        using var cause = Because(new StatusCause(StatusActor.You) { Why = "Close when finished" });
+        act();
+    }
+
     // Recurring tasks (spec 2026-11-26-recurring-tasks-design.md, task 0b78269e): the board's rules, with this service's
     // clock and zone. A change that leaves the board as it was saves and pulses nothing.
     public Result SetRepeat(Guid id, TaskRepeat repeat) => ApplyIfChanged(Board.SetRepeat(id, repeat, now(), Zone));
@@ -1403,8 +1431,16 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// </summary>
     public void Answered(string sessionId) => CommitIfChanged(Board.Answered(sessionId, now()));
 
-    public void SessionEnded(string sessionId) =>
+    public void SessionEnded(string sessionId)
+    {
+        // The task the session was on, read before the end takes it off (TaskOf only knows live sessions).
+        var task = Board.TaskOf(sessionId);
         Automatically("when its session ended", () => CommitIfChanged(Board.SessionEnded(sessionId, now())));
+        // "Close when finished" (Deskbar task 4283d685): its last session gone with no turn end heard leaves no turn to
+        // wait for, so the mark is settled now (TaskBoard.FinishedSessions). Not while Deskbar paused the session.
+        if (task.TryGetValue(out var was) && !TurnPaused(sessionId))
+            AsHis(() => CommitIfChanged(Board.FinishedSessions(was.Id, now(), makeId(), Merged)));
+    }
 
     /// <summary>A removed worktree's sessions move to the repo (TaskBoard.Refolder); saves only when a session was there.</summary>
     public void Refolder(string fromFolder, string toFolder) => CommitIfChanged(Board.Refolder(fromFolder, toFolder, now()));
@@ -1665,6 +1701,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         // working while its question is open (watching its pull request, say) saves once per turn it ends.
         if (replied && turnsStarted.TryGetValue(sessionId, out var started))
             CommitIfChanged(Board.AnsweredInReply(sessionId, started, at));
+        // "Close when finished" (Deskbar task 4283d685): a turn that ended with a reply settles its task's mark. An
+        // interrupted turn (Esc, a stop, Deskbar's reserve stop) is no finish, so the mark waits for a turn that is.
+        if (replied) AsHis(() => CommitIfChanged(Board.FinishedTurn(sessionId, at, TurnPaused(sessionId), makeId(), Merged)));
         turns.OnNext(sessionId);
     }
 

@@ -633,6 +633,11 @@ public sealed partial class TasksBoard : IDisposable
             // box posts it (Comment), with the stop asked for. Only where Stop is: it stops the same sessions. The box shows
             // the tick on every open Claude task, idle or working (task b237f02f, TasksWindow.TicksStopAndSend).
             CommentStoppingTurn = stopClaude is null ? null : (id, markdown) => Comment(id, markdown, stopsTurn: true).IsSuccess,
+            // "Close when finished" beside Stop (Deskbar task 4283d685): the mark, with whether a turn runs now by the same
+            // count the Stop button shows by (workingOf), so a press after the turn already ended closes at once instead of
+            // waiting for a turn end that will not come. A refusal shows on the task's line.
+            CloseWhenFinished = (id, on) => Report(tasks.Board.Tasks.TryFirst(t => t.Id == id).ToResult($"No task with id {id}")
+                .Bind(task => tasks.SetCloseWhenFinished(id, on, this.workingOf(task) > 0)), id).IsSuccess,
             // The mode line under a page's comment box (task 423db406): what it shows of the session the page follows, and
             // the menu's switch; a refusal shows on the task's line, a switch that fails says why in its thread.
             SessionModeOf = sessionModeOf is null ? null : (id, session, fromTranscript) =>
@@ -2653,6 +2658,7 @@ public sealed partial class TasksBoard : IDisposable
         SnoozedUntil = task.SnoozedUntil.Map(until => (DateTimeOffset?)until).GetValueOrDefault(),
         PinnedOnTop = task.PinnedOnTop,
         Priority = task.Priority,
+        CloseWhenFinished = task.CloseWhenFinished,
         // The repeat (task 0b78269e): the schedule's text (the menu's tick) and words (the line's mark, Task 9), and when
         // the next run is due.
         RepeatText = task.Repeat.Map(r => r.Schedule.Text).GetValueOrDefault(),
@@ -3170,6 +3176,12 @@ internal sealed record TaskRowView(Guid Id, string Title, string Detail, TaskSta
     /// line menu's item and the orange arrow on its line.
     /// </summary>
     public bool Priority { get; init; }
+
+    /// <summary>
+    /// Whether "Close when finished" is pressed on the task (Deskbar task 4283d685, TaskItem.CloseWhenFinished): its page's
+    /// button then reads "Keep open", which takes the mark back.
+    /// </summary>
+    public bool CloseWhenFinished { get; init; }
 
     /// <summary>The task's repeat (task 0b78269e) as `task repeat` takes it ("daily 09:00"), or null: the "Repeat" menu's tick.</summary>
     public string? RepeatText { get; init; }
@@ -3876,6 +3888,13 @@ internal sealed partial record TasksWindowActions(
     /// session idle (ClaudeTaskActions.StopTurn). None, no Stop button.
     /// </summary>
     public Action<Guid>? StopClaude { get; init; }
+
+    /// <summary>
+    /// "Close when finished" and its "Keep open" (Deskbar task 4283d685; TasksWindow.FinishInBox): sets or clears the mark
+    /// (TaskService.SetCloseWhenFinished), with whether a turn of the task runs now, so a press with none running closes at
+    /// once. Whether it took. None, no button.
+    /// </summary>
+    public Func<Guid, bool, bool>? CloseWhenFinished { get; init; }
 
     /// <summary>
     /// The mode line under a task page's comment box (task 423db406): what it shows of the running session the page follows,
