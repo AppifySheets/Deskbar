@@ -299,21 +299,30 @@ public partial class FloatingBar
     // The viewer, for the tests that scroll it.
     internal ScrollViewer? TaskLinesScroller => taskLinesScroller;
 
-    // Three lines, the number the spec gives ("the three most recent tasks"): always on a floating bar, and the least
-    // on a docked one.
+    // Three lines, the number the spec gives ("the three most recent tasks"): always on a floating bar, and on a docked
+    // one whenever the rows leave room for them.
     const int TaskListSlots = 3;
+
+    // THE LEAST A DOCKED LIST SHOWS: ONE LINE (Deskbar task 6f2f02d7, Petre's pick "A, with B as the backstop"). The
+    // floor used to be three, and on a docked bar with many rows the three lines won over the rows: the rows area was
+    // clipped at its foot with no sign (30 rows on two 4K screens: "freight" not drawn, "contabo" cut in half, the trace
+    // "fit slots 3 -> 3 room -29.1"). The rows keep priority, as ruling 23 meant, so the list now gives way down to one
+    // line and "+N more". Only when one line still leaves the rows short do the rows scroll (BarRowsPanel.cs).
+    // The kinds' fold keeps its own floor of three (LinesFit): folding kinds into buttons adds a row of buttons, which
+    // would take room from the rows it was meant to give them.
+    const int DockedLinesFloor = 1;
 
     // THE DOCKED BAR'S LIST FILLS THE FREE HEIGHT (Petre: "tasks list can grow all the way up to the available vertical
     // space when docked", then, of his docked bar with the whole screen empty above three lines and "+3 more": "use
     // entire height when available for tasks"; ruling 23). When the bar's height is not its content's (docked to an
     // edge, or across the seam: SizeToContent is Manual), the list shows as many lines as fit in the height the rows
-    // leave free, at least three; the rest stay behind "+N more". A floating bar keeps three.
+    // leave free, at least one (DockedLinesFloor); the rest stay behind "+N more". A floating bar keeps three.
     //
     // The rows keep priority, and nothing measures the list against itself (a layout loop). A pass after layout
     // (FitTaskListToFreeHeight, deferred to the dispatcher's Loaded priority) works out the ROOM the lines have: the
     // height the window gives the content, less what the rows need and what the footer needs apart from the lines
     // (LineRoom). That room does not depend on how many lines are on show, so the count is a function of it and of the
-    // lines' own heights: as many lines, from the top of the pile, as their heights fit in the room, at least three.
+    // lines' own heights: as many lines, from the top of the pile, as their heights fit in the room, at least one.
     //
     // THE LINES' HEIGHTS ARE EACH LINE'S OWN (review C-1 of 187cf4a). The first version took one line's height from the
     // first line and multiplied: with notes on top (17 DIP at text offset -2) and Claude lines under them carrying a
@@ -389,7 +398,7 @@ public partial class FloatingBar
     //     fit when they are no more than that;
     //   - a docked bar fits them in the room its last fit pass measured (taskLineRoom), each line at its own remembered
     //     height and one never drawn at the tallest one known, as LinesThatFit counts them; three lines always "fit", the
-    //     list's floor.
+    //     fold's floor (the list itself can show fewer, DockedLinesFloor).
     // WHY IT SETTLES (the C-1 freeze of 187cf4a is the warning: a count that flips on every pass queues passes for ever).
     // The room does not depend on which lines are drawn (LineRoom), only on the kind buttons' row above them: folding
     // shows that row, which leaves less room, which can only fold more; unfolding hides it, which leaves more, which can
@@ -468,7 +477,7 @@ public partial class FloatingBar
             sums.Add(sums.LastOrDefault() + h);
             return sums;
         });
-        return Math.Max(TaskListSlots, totals.Count(total => total <= room + 0.01));
+        return Math.Max(DockedLinesFloor, totals.Count(total => total <= room + 0.01));
     }
 
     // The room the lines have: the height the window gives the content, less what the rows need and what everything
@@ -488,7 +497,10 @@ public partial class FloatingBar
         // The content's height: the window's below BarContent's top, less the root's padding at the foot.
         var available = (ActualHeight - top) / unit - RootPadding - BarContent.Margin.Bottom;
         var others = BarContent.Children.OfType<UIElement>().Where(child => child != rowsArea).Sum(child => child.DesiredSize.Height);
-        var rowsNeed = rowsArea.Children.OfType<UIElement>().Sum(child => child.DesiredSize.Height) + rowsArea.Margin.Top + rowsArea.Margin.Bottom;
+        // The rows at their unscrolled height: their panel asks for no more than the height left (BarRowsPanel.cs), and
+        // counted at that, the room would always read as what the lines have now and the list would never give way.
+        var rowsNeed = rowsArea.Children.OfType<UIElement>().Sum(child => child is BarRowsPanel rows ? rows.FullHeight : child.DesiredSize.Height)
+            + rowsArea.Margin.Top + rowsArea.Margin.Bottom;
         // What the lines take of the footer is the viewer's height, not the lines' own: every line is drawn now and the
         // viewer shows only the ones that fit (THE LIST SCROLLS), so the lines' sum would count the scrolled ones too.
         var linesNow = taskLinesScroller?.DesiredSize.Height ?? 0;
