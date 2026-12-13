@@ -713,6 +713,12 @@ public sealed class HostedStarts : IDisposable
     // By task: the server it went to and when it first went.
     ImmutableDictionary<Guid, (Guid Server, DateTimeOffset At)> sent = ImmutableDictionary<Guid, (Guid Server, DateTimeOffset At)>.Empty;
 
+    // Whether a start is being checked before it goes to a server (`checking`, a Task held in memory only): work a restart
+    // would cut off half done. An update installing by itself waits while this is true (App.RestartIfAway). The notes of
+    // starts already sent (`sent`) and the starts waiting to be restored (`restoring`) are not counted: both are saved
+    // (Restore reads them back), so a restart loses neither.
+    internal bool StartsUnderWay => !checking.IsEmpty;
+
     bool InFlight(Guid taskId) => sent.TryGetValue(taskId, out var note) && ui.Now - note.At < SentHolds;
 
     // In flight to this server in particular: only its rows and its session's calls answer it.

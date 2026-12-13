@@ -592,6 +592,15 @@ public partial class App : Application
             return;
         }
 
+        // A download is under way (the offer's, or one installing by itself): decide nothing now. Stamping the day's offer
+        // or taking this release as announced here would strand it if that download then failed, since every later tick
+        // would call it already announced. The next tick asks again, once the download has ended one way or the other.
+        if (updating)
+        {
+            ClickTrace.Write($"update {release.Version} found while a download is under way, asking again next tick");
+            return;
+        }
+
         // Already announced this exact version. The daily tick would otherwise re-balloon the same
         // release every day for as long as the user chooses not to update, which is nagging.
         //
@@ -627,6 +636,15 @@ public partial class App : Application
                 // An earlier offer already said no and left its "Update to ..." item on the menus. Move that item up to
                 // this newer release quietly, with no dialog and no balloon, so taking it later installs the newest
                 // build rather than the one offered this morning. With no earlier offer there is no item to move.
+                // A copy that installs by itself and already has a download waiting keeps waiting for it, and does not
+                // fetch this newer one too: 75 MB per release for someone never away long enough would pile up exes, and
+                // the old-version cleanup at the next start would keep a never-run one as the way back. The restarted
+                // copy finds the newer release on its own checks.
+                if (readyRelease is not null)
+                {
+                    ClickTrace.Write($"update {release.Version}: {readyRelease.Version} is downloaded and waiting, leaving it at that");
+                    return;
+                }
                 if (availableUpdate is not null)
                 {
                     availableUpdate = release;
@@ -638,6 +656,15 @@ public partial class App : Application
             state.StampUpdateOffer(now, release.Version);
         }
         availableUpdate = release;
+
+        // Installed by itself instead of offered, when the owner ticked the box (AppState.AutoUpdate, AutoInstall): the
+        // same release, chosen by the same cadence, downloaded quietly and restarted into once the user is away. Its
+        // failures fall back to the offer below, so the box can only ever make an update quieter, never lose one.
+        if (AutoInstallApplies)
+        {
+            InstallWhenAway(release);
+            return;
+        }
 
         Announce(release.Version, $"Update to {release.Version}…", () => OfferUpdate(release));
 
@@ -770,12 +797,157 @@ public partial class App : Application
             return;
         }
 
+        // Already on its way through the quiet install (AppState.AutoUpdate): say so rather than download it a second
+        // time. Downloaded and waiting for the user to be away, it is offered as the restart it is; still downloading, the
+        // user is told that, since an offer now would be refused by ClearForOffer and show nothing at all.
+        if (readyRelease?.Version == release.Version)
+        {
+            if (!ClearForOffer(release.Version)) return;
+            Ask($"Deskbar {release.Version} is downloaded. Restart into it now?", "Restart", RestartIntoReady);
+            return;
+        }
+        if (updating)
+        {
+            MessageBox.Show(
+                $"Deskbar {release.Version} is available, and an update is downloading now.",
+                "Deskbar", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
         // Announced as well as offered, so declining the dialog leaves the news on the tray menu
         // rather than throwing it away. The version guard the background check uses is deliberately
         // not here: asking by hand should always answer, even for a release already announced.
         availableUpdate = release;
         Announce(release.Version, $"Update to {release.Version}…", () => OfferUpdate(release));
         OfferUpdate(release);
+    }
+
+    // --- installing updates by themselves (AppState.AutoUpdate) ------------------------------
+    //
+    // Opt-in, off by default: the rules (which copies, how long "away" is) are Deskbar.Core.Updates.AutoInstall's.
+    // CheckForUpdate hands a due release here instead of offering it; this downloads it with no window, puts "Restart to
+    // update" on the tray menu for anyone who wants it now, and otherwise restarts into it through the same HandOver the
+    // offer's button uses once nobody has touched the keyboard or mouse for AutoInstall.AwayFor.
+
+    // Read fresh every time rather than cached: the box in Manage can be ticked or unticked while the app runs.
+    bool AutoInstallApplies =>
+        AutoInstall.Applies(manager?.State.AutoUpdate == true, PackageIdentity.IsPackaged, IsTestBuild);
+
+    // The release downloaded and waiting for the user to be away, and where its exe is. Both null when nothing waits.
+    ReleaseInfo? readyRelease;
+    string? readyExe;
+
+    // Watches for the user being away while an update waits; started by the first quiet download, stopped by the restart.
+    System.Windows.Threading.DispatcherTimer? awayTimer;
+
+    // `async void` for the reason CheckForUpdate gives: fire-and-forget from the check, and DownloadAsync returns its
+    // failures as a Result rather than throwing.
+    async void InstallWhenAway(ReleaseInfo release)
+    {
+        // One download at a time, quiet or asked for: both write the same file beside the exe. CheckForUpdate already
+        // asks nothing while one runs (it would strand the release otherwise), so this is the belt to that brace.
+        if (updating)
+        {
+            ClickTrace.Write($"update {release.Version}: another download is under way, not installing it now");
+            return;
+        }
+
+        updating = true;
+        ClickTrace.Write($"update {release.Version}: installing by itself, downloading quietly");
+        var downloaded = await UpdateService.DownloadAsync(release).ConfigureAwait(true);
+        updating = false;
+
+        if (downloaded.IsFailure)
+        {
+            // Told the ordinary way instead, exactly as a copy without the box would have been: the menu item and the
+            // offer, whose Update retries the download with a progress window and explains a second failure.
+            ClickTrace.Write($"update {release.Version}: the quiet download failed ({downloaded.Error}), offering it instead");
+            Announce(release.Version, $"Update to {release.Version}…", () => OfferUpdate(release));
+            OfferUpdate(release);
+            return;
+        }
+
+        readyRelease = release;
+        readyExe = downloaded.Value;
+        ClickTrace.Write($"update {release.Version}: downloaded to {readyExe}, restarting into it once the user is away");
+
+        // No balloon and no dialog: this path is the quiet one. The tray item is there for someone who looks.
+        pendingUpdate = ($"Restart to update to {release.Version}", RestartIntoReady);
+        RefreshTrayMenu();
+
+        // Every 30 s: a restart a little late after three idle minutes is fine, and the check is one GetLastInputInfo.
+        if (awayTimer is null)
+        {
+            awayTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
+            awayTimer.Tick += (_, _) => RestartIfAway();
+        }
+        awayTimer.Start();
+    }
+
+    void RestartIfAway()
+    {
+        // Nothing waits, or a download (an offer's) is writing beside the exe right now.
+        if (readyRelease is null || updating) return;
+        var holds = RestartHolds();
+        if (!AutoInstall.MayRestart(manager?.State.AutoUpdate == true, manager?.State.CheckForUpdates == true,
+                new InputActivity().SinceLastInput(), holds.Count > 0))
+        {
+            // Traced only when the user IS away and something holds the restart, so the log says why an idle machine
+            // did not update without a line every 30 s while someone works.
+            if (holds.Count > 0 && new InputActivity().SinceLastInput() >= AutoInstall.AwayFor)
+                ClickTrace.Write($"update {readyRelease.Version}: away, but held by {string.Join(", ", holds)}");
+            return;
+        }
+        ClickTrace.Write($"update {readyRelease.Version}: the user is away, restarting into it");
+        RestartIntoReady();
+    }
+
+    // What a restart now would cut off or throw away, named for the trace; empty when nothing holds it (review of this
+    // change: three idle minutes alone are not enough). Each lives only in this process's memory:
+    //   - a modal dialog: a DispatcherTimer still ticks inside its nested loop, and the restart would tear the app down
+    //     under a question nobody has answered;
+    //   - the new-task window or its draft (TasksBoard.HoldsUnsavedWork);
+    //   - starts waiting under the usage pace (ClaudeSessions.HoldsStarts), which a close ends quietly;
+    //   - a start on its way to a paired server (HostedStarts.StartsUnderWay);
+    //   - a full-screen or presentation app, or "busy" (SHQueryUserNotificationState): someone watching a video, giving a
+    //     talk or sharing the screen does not touch the keyboard, and the bar's strips undocking and docking again would
+    //     move their work area twice in front of them.
+    IReadOnlyList<string> RestartHolds() =>
+        new (bool Holds, string Name)[]
+        {
+            (System.Windows.Interop.ComponentDispatcher.IsThreadModal, "a modal dialog"),
+            (tasksBoard?.HoldsUnsavedWork == true, "a new task being written"),
+            (claudeSessions?.HoldsStarts == true, "starts waiting to run"),
+            (hostedStarts?.StartsUnderWay == true, "a start on its way to a server"),
+            (UserIsPresenting(), "a full-screen or presentation app"),
+        }.Where(hold => hold.Holds).Select(hold => hold.Name).ToList();
+
+    // QUNS_BUSY (2), QUNS_RUNNING_D3D_FULL_SCREEN (3) and QUNS_PRESENTATION_MODE (4): the states in which Windows itself
+    // holds back notifications because someone is watching or presenting. Any failure to ask reads as not presenting.
+    static bool UserIsPresenting() =>
+        SHQueryUserNotificationState(out var state) == 0 && state is 2 or 3 or 4;
+
+    [System.Runtime.InteropServices.DllImport("shell32.dll")]
+    static extern int SHQueryUserNotificationState(out int state);
+
+    // The tray item's action and the away timer's. A dialog the user left open (an offer for this or an older version)
+    // is closed first: it would otherwise be the last thing of this copy on screen.
+    void RestartIntoReady()
+    {
+        // Not while a download is writing beside the exe (the offer's): HandOver's failure path would clear `updating`
+        // under it. The tray item stays, so it can be taken once that download has ended.
+        if (updating || readyRelease is not { } release || readyExe is not { } exe) return;
+        awayTimer?.Stop();
+        readyRelease = null;
+        readyExe = null;
+        if (openOffer is { IsLoaded: true } offer) offer.Close();
+
+        // Could not start it (the file was removed, or blocked): this copy carries on, and the update goes back to being
+        // offered the ordinary way rather than retried quietly every 30 s.
+        if (!HandOver(exe, release.Version, progress: null))
+        {
+            Announce(release.Version, $"Update to {release.Version}…", () => OfferUpdate(release));
+        }
     }
 
     // --- the Store copy's update path ------------------------------------------------------
@@ -1042,6 +1214,15 @@ public partial class App : Application
             return;
         }
 
+        HandOver(downloaded.Value, release.Version, progress);
+    }
+
+    // Starts the downloaded exe and stands down: the end of the offer's "Update" (DownloadAndRestart, with its progress
+    // window) and of an update installing by itself once the user is away (RestartIfAway, with no window: nobody is
+    // looking, and a quiet install must not pop up anything). False when the new exe could not be started and this copy
+    // carries on; true once it is standing down.
+    bool HandOver(string exe, string version, UpdateProgress? progress)
+    {
         // RELEASED BEFORE the new process starts, and this is the part that makes the handover work
         // at all. Both instances exist for a moment, and the single-instance guard is the first
         // thing the new one runs -- so a mutex still held here means the new version says
@@ -1057,7 +1238,7 @@ public partial class App : Application
         // "already running" dialog they would have got anyway.
         // Said out loud before it happens: the bar and this window are both about to vanish and be
         // replaced, and an app that disappears without a word looks like a crash rather than a handover.
-        progress.HandingOver(release.Version);
+        progress?.HandingOver(version);
 
         ReleaseInstanceMutexes();
 
@@ -1066,7 +1247,7 @@ public partial class App : Application
             // Belt and braces to the release above: a build that understands this switch will also
             // WAIT for the previous instance rather than trusting the timing (see OnStartup). Both
             // together mean the handover survives a slow shutdown and an old binary alike.
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(downloaded.Value)
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe)
             {
                 UseShellExecute = true,
                 Arguments = AwaitPreviousSwitch,
@@ -1074,10 +1255,17 @@ public partial class App : Application
         }
         catch (Exception e)
         {
-            MessageBox.Show(
-                $"Downloaded to:\n{downloaded.Value}\n\nbut could not start it:\n{e.Message}\n\nYou can run it yourself.",
-                "Deskbar", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
+            updating = false;
+            progress?.Close();
+            ClickTrace.Write($"update {version}: could not start {exe}: {e.Message}");
+            // Told only when somebody asked (a progress window is open). An update installing by itself while the user
+            // is away says nothing: a dialog would wait for them on a bar they did not touch, and the tray menu still
+            // offers the update the ordinary way (InstallWhenAway's failure path puts it there).
+            if (progress is not null)
+                MessageBox.Show(
+                    $"Downloaded to:\n{exe}\n\nbut could not start it:\n{e.Message}\n\nYou can run it yourself.",
+                    "Deskbar", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return false;
         }
 
         // Stand down so the new instance can take the mutex, through ExitApp, the ordinary exit path that Restart
@@ -1096,6 +1284,7 @@ public partial class App : Application
         restarting = true;
         ExitApp();
         EndIfShutdownHangs();
+        return true;
     }
 
     // #125, and it is evidence-driven rather than defensive: a plain process listing turned up

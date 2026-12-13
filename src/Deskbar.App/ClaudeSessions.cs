@@ -1006,6 +1006,10 @@ public sealed partial class ClaudeSessions : IDisposable
 
     ImmutableQueue<PendingStart> pendingStarts = ImmutableQueue<PendingStart>.Empty;
 
+    // Whether starts wait in memory (above: closing Deskbar ends them quietly and skips a recurring run). An update
+    // installing by itself does not restart while any does (App.RestartIfAway).
+    internal bool HoldsStarts => !pendingStarts.IsEmpty;
+
     // THE CAP'S BOOKKEEPING (C2 and C3). When Deskbar last woke or started each session (or "start:<task id>" for a start
     // whose session is not known yet), for ClaudeRunning: a session woken within the grace counts as running until the
     // list shows it. Entries older than the grace go on the next wake.

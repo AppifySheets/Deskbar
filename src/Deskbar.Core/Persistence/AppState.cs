@@ -739,6 +739,13 @@ public sealed record AppState(
     public DateTimeOffset? LastUpdateOffer { get; init; }
     public string? LastUpdateOfferVersion { get; init; }
 
+    // Install updates by themselves (Deskbar.Core.Updates.AutoInstall has the rules). OFF by default and opt-in, a box
+    // in Manage under the check: the app has never replaced itself without a yes, and a copy starts doing so only when
+    // its owner asks. On, a release the cadence above would offer is downloaded quietly and Deskbar restarts into it
+    // once the user has been away from the keyboard and mouse for a few minutes. It means nothing while CheckForUpdates
+    // is off, nor in the Store copy or a test build. A state.json without the key loads as off, so no migration.
+    public bool AutoUpdate { get; init; }
+
     // Whether the bar docks to a screen edge as an app bar, the way the taskbar does, so windows keep
     // clear of it (see the docking section of FloatingBar). Petre, once it worked: "make this a config
     // setting and disable by default" ("docking i mean").
