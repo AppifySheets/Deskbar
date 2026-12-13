@@ -130,7 +130,15 @@ public partial class TasksWindow
         var button = new Button
         {
             Tag = row.Id,
-            Content = new Border { Padding = new Thickness(8), Child = grid },
+            // A task running on a paired server sits on the server's wash (Deskbar task a4c8c3d2, InboxLook.ServerWash). It
+            // is painted on this inner border, not on the button: the template draws its opaque hover face over the button's
+            // own Background, and the selection and the glow paint that Background, so the wash, translucent and on top,
+            // stays under the hover, the selection and the glow alike, with nothing else to keep in step.
+            Content = new Border
+            {
+                Padding = new Thickness(8), Child = grid, CornerRadius = new CornerRadius(12),
+                Background = row.Host.HasValue ? InboxLook.ServerWash : null,
+            },
             Template = (ControlTemplate)FindResource("InboxLineButton"),
             Background = Brushes.Transparent,
             Margin = new Thickness(row.Nested ? 30 : 6, 0, 6, 1),

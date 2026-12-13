@@ -48,6 +48,14 @@ public partial class FloatingBar
     // What the selection and the glow paint on a line's content, in the look on show (PaintTaskSelection, GlowTaskLine).
     Brush SelectedLineFill => InboxBarOn ? InboxBarSelectedFill : TaskSelectedFill;
 
+    // A line's fill, selected or not (Deskbar task a4c8c3d2): in the Inbox look a task whose session runs on a paired
+    // server sits on the server's wash, and selected on the cyan-grey that stands for the selected fill (InboxLook.ServerWash).
+    // The old look keeps its plain fills. One place for the build, the selection's paint and the glow, so they agree.
+    Brush LineFillOf(TaskLine line, bool selected) =>
+        InboxBarOn && line.Host.HasValue
+            ? selected ? InboxLook.ServerPickedOnBar : InboxLook.ServerWash
+            : selected ? SelectedLineFill : Brushes.Transparent;
+
     internal const string InboxBarLineTag = "inbox-bar-line";
     internal const string InboxBarCaptionTag = "inbox-bar-caption";
     internal const string InboxBarMarkTag = "inbox-bar-mark";
@@ -190,7 +198,7 @@ public partial class FloatingBar
             // No edge of its own: the selection's brush is set on it as on today's frame, and stays invisible.
             BorderThickness = new Thickness(0),
             BorderBrush = selected ? TaskPickedEdge : Brushes.Transparent,
-            Background = selected ? InboxBarSelectedFill : Brushes.Transparent,
+            Background = LineFillOf(line, selected),
             CornerRadius = new CornerRadius(9),
             // 2 DIP above and below the text (was 4 and 5 while the chip had its own row): the denser line of task 891caa7c.
             Padding = new Thickness(5, 2, 6, 2),
