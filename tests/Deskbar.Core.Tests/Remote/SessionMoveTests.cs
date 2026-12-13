@@ -39,7 +39,9 @@ public sealed class SessionMoveTests : IDisposable
         {
             Asked.Add(repoOrWorktree);
             var (dirty, count) = folders[repoOrWorktree];
-            return Task.FromResult(arguments[0] == "status"
+            return Task.FromResult(arguments is ["rev-parse", ..]
+                ? Result.Success("true\n")
+                : arguments[0] == "status"
                 ? Result.Success(dirty ? " M a.cs\n" : "")
                 : count.Length > 0 ? Result.Success(count + "\n") : Result.Failure<string>("fatal: bad revision 'HEAD'"));
         }
@@ -126,7 +128,9 @@ public sealed class SessionMoveTests : IDisposable
     {
         Assert.True(SessionMove.NotPushed("C:\\r", new SessionMove.WorkFacts(false, 0)).HasNoValue);
         Assert.Contains("uncommitted changes", SessionMove.NotPushed("C:\\r", new SessionMove.WorkFacts(true, 0)).Value);
-        Assert.Contains("could not tell", SessionMove.NotPushed("C:\\r", new SessionMove.WorkFacts(false, Maybe<int>.None)).Value);
+        Assert.Contains("could not tell whether C:\\r holds work origin lacks (fatal: bad object)",
+            SessionMove.NotPushed("C:\\r", new SessionMove.WorkFacts(false, Maybe<int>.None) { Problem = "fatal: bad object" }).Value);
+        Assert.True(SessionMove.NotPushed("C:\\r", new SessionMove.WorkFacts(false, 0) { NotARepo = true }).HasNoValue);
         Assert.Contains("1 commit that no branch on origin has", SessionMove.NotPushed("C:\\r", new SessionMove.WorkFacts(false, 1)).Value);
         Assert.Contains("3 commits that no branch", SessionMove.NotPushed("C:\\r", new SessionMove.WorkFacts(false, 3)).Value);
     }

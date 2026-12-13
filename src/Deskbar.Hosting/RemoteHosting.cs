@@ -926,9 +926,12 @@ public sealed class RemoteHosting : IDisposable
             return Result.Failure<string>($"{folder} is not on branch {branch} any more; remove it on this PC first.");
         // Tracked files only (review of PR 3b): the leave act lets a session go with untracked files in its folder (they are
         // not work origin would carry), so the same folder must be usable again when the session comes back to this PC.
-        // And no commit that origin's branches lack: a detached worktree is moved to origin's copy below, which would drop it.
-        var work = await SessionMove.ReadWork(git, folder).ConfigureAwait(false);
-        if (SessionMove.NotPushed(folder, work) is { HasValue: true } held)
+        var status = await git.Run(folder, "status", "--porcelain", "--untracked-files=no").ConfigureAwait(false);
+        if (status.IsFailure) return Result.Failure<string>($"git status in {folder} failed: {status.Error}");
+        if (status.Value.Trim().Length > 0) return Result.Failure<string>($"{folder} has changes nobody committed; clean it up on this PC first.");
+        // A detached worktree is moved to origin's copy below, which would drop a commit no branch on origin has, so it is
+        // refused then (second review of PR 3b). A worktree on its branch only fast-forwards, which loses nothing.
+        if (detached && SessionMove.NotPushed(folder, await SessionMove.ReadWork(git, folder).ConfigureAwait(false)) is { HasValue: true } held)
             return Result.Failure<string>($"{held.Value} Clean it up on this PC first.");
         // A detached worktree moves to origin's copy as it is now; one on the branch only fast-forwards, losing nothing.
         var forward = detached

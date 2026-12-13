@@ -1065,6 +1065,12 @@ sealed class CommentWaker : IDisposable
         // machine. The thread says so once, and Released lets the message go once the session runs there.
         if (Moving?.Invoke(taskId) == true)
         {
+            // The same nudge once (HeldOnce, as Hold does): a sender that sends again on a schedule must not pile up copies.
+            if (delivery.HeldOnce is { } once && movingHeld.Any(h => h.TaskId == taskId && h.HeldOnce == once))
+            {
+                trace?.Invoke($"comment waker: {delivery.What} on {taskId} not held again, the same one waits for the move");
+                return System.Reactive.Unit.Default;
+            }
             trace?.Invoke($"comment waker: {delivery.What} on {taskId} waits, the task's session is moving to another machine");
             movingHeld = movingHeld.Add(delivery);
             Park(delivery);

@@ -38,6 +38,9 @@ public sealed record SavedHostedPinned(
     // Server-first placement PR 3b: the session a restart on another machine resumes (StartHosted.Resume), null for a fresh
     // start. An init property so a file from before it still reads.
     public string? Resume { get; init; }
+
+    // And the server the resumed session ran on before, null for this PC (second review of PR 3b): where it goes back.
+    public Guid? From { get; init; }
 }
 
 // A restart on another machine (server-first placement PR 3b) not sent yet: the whole start, since it cannot be asked for
@@ -55,6 +58,9 @@ public sealed record SavedHostedMove(
 {
     /// <summary>The server it resumes on (review of PR 3b): only its rows answer the restart. None in a file written before.</summary>
     public Guid? Target { get; init; }
+
+    /// <summary>The server the session ran on before, none for this PC: where it goes back if the restart never runs.</summary>
+    public Guid? From { get; init; }
 }
 
 public sealed record SavedHostedSend(Guid TaskId, Guid Server, DateTimeOffset At);

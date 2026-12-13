@@ -179,6 +179,89 @@ public class HostedStartsTests
         Assert.True(rig.Link.Sends.Count > afterRefusals);
     }
 
+    // ---- restart on another machine (server-first placement PR 3b, second review) ----
+
+    const string Moved = "0a1b2c3d-1111-2222-3333-444455556666";
+
+    // A task whose session ran on `from` and is now on its way to `target`, as SessionMover leaves it: the session's entries
+    // name the target, the task is pinned there, and the resume waits in HostedStarts.
+    static TaskItem Resuming(Rig rig, ServerLink from, ServerLink target)
+    {
+        var task = rig.Task("Moves");
+        Assert.True(rig.Tasks.Join(task.Id, rig.Tasks.NewSession(Moved, Folder) with { Host = from.Id }).IsSuccess);
+        rig.Tasks.SessionEnded(Moved);
+        Assert.True(rig.Tasks.MovedTo(task.Id, Moved, target.Id).IsSuccess);
+        Assert.True(rig.Tasks.SetStartOn(task.Id, target.Id.ToString()).IsSuccess);
+        var pinned = rig.Tasks.Board.Tasks.First(t => t.Id == task.Id);
+        rig.Starts.Resume(pinned, Folder, new HostedFolder(null, "https://github.com/owner/work.git", "main"),
+            Moved, ["--bg", "--resume", Moved, "moved"], target.Id, from.Id);
+        return pinned;
+    }
+
+    static TaskSession SessionOf(Rig rig, Guid taskId) => rig.Tasks.Board.Tasks.First(t => t.Id == taskId).Sessions.Single(s => s.Id == Moved);
+
+    // Finding 1: a target that keeps refusing would hold the restart, and every message of its task, for good. After three
+    // refusals it is given up: the session is back on the machine it left, nothing waits, and the thread says how to retry.
+    [Fact]
+    public void A_restart_its_target_refuses_three_times_goes_back_where_it_ran()
+    {
+        using var rig = new Rig();
+        var from = rig.Server("A");
+        var target = rig.Server("B");
+        rig.Link.Servers = [from, target];
+        rig.Hear(from, target);
+        var task = Resuming(rig, from, target);
+        Assert.Equal((target.Id, task.Id), rig.Link.Sends[^1]);
+        Assert.True(rig.Starts.Resuming(task.Id));
+
+        Enumerable.Range(0, 3).ToList().ForEach(round =>
+        {
+            Assert.True(rig.Starts.Resuming(task.Id), $"still waiting before refusal {round + 1}");
+            var sends = rig.Link.Sends.Count;
+            rig.Rows(target, Rig.Refused(task.Id, rig.Clock.Now));
+            if (round == 2) return;
+            // The skip lapses and the restart goes to its target again, never to A or here.
+            rig.Run(SessionPlacement.SkipAfterRefusal + TimeSpan.FromSeconds(20));
+            rig.Link.Servers = rig.Link.Servers.Select(s => s with { LoadAt = rig.Clock.Now - TimeSpan.FromSeconds(1) }).ToList();
+            rig.Run(TimeSpan.FromSeconds(20));
+            Assert.True(rig.Link.Sends.Count > sends);
+            Assert.All(rig.Link.Sends, send => Assert.Equal(target.Id, send.Server));
+        });
+
+        Assert.False(rig.Starts.Resuming(task.Id));
+        Assert.False(rig.Starts.Waits(task.Id));
+        Assert.Equal(from.Id, SessionOf(rig, task.Id).Host.Value);
+        Assert.Empty(rig.StartedHere);
+        Assert.Contains(rig.Tasks.Board.Tasks.First(t => t.Id == task.Id).Comments, c => c.Markdown.Contains("was given up") && c.Markdown.Contains("Restart on again"));
+    }
+
+    // Finding 2: a Running row of another session of the task on the target is not the restart's answer, and must not join
+    // that session in its place.
+    [Fact]
+    public void A_running_row_of_another_session_does_not_answer_a_restart()
+    {
+        using var rig = new Rig();
+        var from = rig.Server("A");
+        var target = rig.Server("B");
+        rig.Link.Servers = [from, target];
+        rig.Hear(from, target);
+        var task = Resuming(rig, from, target);
+
+        rig.Rows(target, new HostedRow(task.Id, HostedState.Running, "99999999", "99999999-aaaa-bbbb-cccc-dddddddddddd", false, null,
+            rig.Clock.Now - TimeSpan.FromHours(1)));
+        // Nor a row of A, where the session ran, still listing it running.
+        rig.Rows(from, new HostedRow(task.Id, HostedState.Running, "0a1b2c3d", Moved, false, null, rig.Clock.Now - TimeSpan.FromHours(1)));
+
+        Assert.True(rig.Starts.Resuming(task.Id));
+        Assert.DoesNotContain(rig.Tasks.Board.Tasks.First(t => t.Id == task.Id).Sessions, s => s.Id.StartsWith("99999999"));
+        Assert.Equal(target.Id, SessionOf(rig, task.Id).Host.Value);
+
+        // Its own record answers it.
+        rig.Rows(target, new HostedRow(task.Id, HostedState.Running, "0a1b2c3d", Moved, false, null, rig.Clock.Now));
+        Assert.False(rig.Starts.Resuming(task.Id));
+        Assert.True(SessionOf(rig, task.Id).IsLive);
+    }
+
     // Finding 3: a click on a task whose start waits for a server did nothing. Now it makes the start a click, which
     // starts it here when no server can take it.
     [Fact]

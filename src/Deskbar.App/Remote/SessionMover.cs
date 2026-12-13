@@ -102,7 +102,11 @@ public sealed class SessionMover : IDisposable
     /// one whose move is under way, or when no other machine can take it.
     /// </summary>
     public IReadOnlyList<MoveTarget> Targets(TaskItem task) =>
-        moving.Contains(task.Id) || starts.Waits(task.Id) ? [] : SessionMove.SessionOf(task).Map(s => SessionMove.Targets(s.Host, link.Servers)).GetValueOrDefault([]);
+        moving.Contains(task.Id) ? []
+        // A restart not sent yet may be replaced (second review of PR 3b): the targets are counted from where the session ran.
+        : starts.UnsentResume(task.Id, out var origin) ? SessionMove.SessionOf(task).Map(_ => SessionMove.Targets(origin, link.Servers)).GetValueOrDefault([])
+        : starts.Waits(task.Id) ? []
+        : SessionMove.SessionOf(task).Map(s => SessionMove.Targets(s.Host, link.Servers)).GetValueOrDefault([]);
 
     /// <summary>
     /// `task restart &lt;id&gt; --on &lt;where&gt;` and the menu's "Restart on": the refusals that need nothing slow, at once;
@@ -112,13 +116,19 @@ public sealed class SessionMover : IDisposable
     {
         if (moving.Contains(task.Id)) return Result.Failure<string>("A move of this task's session is under way already.");
         // A start or a restart on its way to a server (review of PR 3b, finding 3): a second restart now would put the
-        // session on two machines.
-        if (starts.Waits(task.Id))
+        // session on two machines. A restart not sent yet is the exception (second review, finding 1): the new one
+        // replaces it, so a target that cannot take it is not waited on for good. Its session counts as where it ran.
+        var replaces = starts.UnsentResume(task.Id, out var origin);
+        if (!replaces && starts.Waits(task.Id))
             return Result.Failure<string>("A start of this task is on its way to a server. Wait until it runs there, then restart it.");
         if (!task.IsOpen) return Result.Failure<string>("The task is closed; reopen it first.");
         if (SessionMove.SessionOf(task) is not { HasValue: true } found)
             return Result.Failure<string>($"The task has no session to restart. Start one where you want it: task start {task.Id} --on {where}");
-        var session = found.Value;
+        var session = replaces ? found.Value with { Host = origin } : found.Value;
+        // Only the latest session moves, so another one still running would be left behind, working beside the moved one
+        // (second review, finding 2): it is ended first, by him.
+        if (task.Sessions.FirstOrDefault(s => s.IsLive && s.Id != session.Id) is { } other)
+            return Result.Failure<string>($"Session {Short(other.Id)} of this task still runs{(other.Hosted ? $" on {MachineOf(other)}" : "")}. End it first, then restart.");
         var target = SessionMove.Resolve(where, session.Host, link.Servers);
         if (target.IsFailure) return Result.Failure<string>(target.Error);
         if (session.IsLive && working(task, session)) return Result.Failure<string>(SessionMove.InTurnRefusal);
@@ -127,6 +137,8 @@ public sealed class SessionMover : IDisposable
             return Result.Failure<string>($"{MachineOf(session)} is not connected (or runs an older Deskbar), so its folder cannot be checked and the session cannot leave it now.");
         if (session.Folder.Length == 0 || (!session.Hosted || target.Value.Here) && !Directory.Exists(session.Folder))
             return Result.Failure<string>($"The session's folder {session.Folder} is not on this PC any more, so it cannot move {(session.Hosted ? "here" : "from here")}.");
+        if (replaces && !starts.Withdraw(task.Id))
+            return Result.Failure<string>("The waiting restart was sent to its server just now. Wait until it runs there, then restart it.");
         moving = moving.Add(task.Id);
         Noted(task.Id, session.Id, MachineOf(session), target.Value.Label, under: true);
         trace($"session mover: {task.Id} moves {session.Id} from {MachineOf(session)} to {target.Value.Label}");
@@ -254,7 +266,8 @@ public sealed class SessionMover : IDisposable
             .Bind(() => tasks.SetStartOn(taskId, target.Word))
             .Map(() => tasks.Board.Tasks.First(t => t.Id == taskId))
             .Tap(pinned => starts.Resume(pinned, folder, hosted,
-                session.Id, SessionMove.ResumeArguments(session.Id, SessionMove.ResumeMessage(taskId, from, target.Label), model()), server))
+                session.Id, SessionMove.ResumeArguments(session.Id, SessionMove.ResumeMessage(taskId, from, target.Label), model()), server,
+                session.Host))
             .Map(_ => $"Session {Short(session.Id)} left {from} and is restarting on {target.Label} with its conversation. " +
                       $"The task's sessions start on {target.Label} from now on (task start {taskId} --on auto undoes that).");
     }
@@ -344,19 +357,28 @@ public sealed class SessionMover : IDisposable
 
     // ---- moves Deskbar's exit cut short (review of PR 3b) ----
 
-    sealed record UnderWay(Guid TaskId, string SessionId, string From, string To);
+    // Each entry names the Deskbar that wrote it (second review of PR 3b): its process and a run id, so a second Deskbar
+    // on the same profile (a test build beside the installed one) neither reports nor overwrites a move still running in
+    // the other.
+    sealed record UnderWay(Guid TaskId, string SessionId, string From, string To, Guid Run, int Process);
+
+    readonly Guid run = Guid.NewGuid();
+    static readonly int ThisProcess = Environment.ProcessId;
 
     // The file lists the moves under way; a move adds itself as it begins and takes itself out as it ends either way.
     void Noted(Guid taskId, string sessionId, string from, string to, bool under)
     {
-        var all = ReadUnderWay().Where(m => m.TaskId != taskId).ToList();
-        if (under) all.Add(new UnderWay(taskId, sessionId, from, to));
+        var all = ReadUnderWay().Where(m => !(m.Run == run && m.TaskId == taskId)).ToList();
+        if (under) all.Add(new UnderWay(taskId, sessionId, from, to, run, ThisProcess));
+        Write(all);
+    }
+
+    void Write(IReadOnlyList<UnderWay> all) =>
         Result.Try(() =>
         {
             Directory.CreateDirectory(Path.GetDirectoryName(underWayFile)!);
             File.WriteAllText(underWayFile, System.Text.Json.JsonSerializer.Serialize(all));
         }, e => e.Message).TapError(e => trace($"session mover: {underWayFile} not written: {e}"));
-    }
 
     IReadOnlyList<UnderWay> ReadUnderWay() =>
         Result.Try(() => File.Exists(underWayFile)
@@ -364,18 +386,36 @@ public sealed class SessionMover : IDisposable
                 : [], e => e.Message)
             .GetValueOrDefault([]);
 
-    // At start-up: each move left in the file was cut short by Deskbar's exit, and its thread says where to look; a resume
-    // already handed to HostedStarts carries on by itself (it is saved there), so its move is not said again.
+    // Whether the Deskbar that wrote an entry still runs: another process of the same name with that id.
+    static bool Alive(UnderWay move)
+    {
+        if (move.Process == ThisProcess) return false;
+        try
+        {
+            using var process = System.Diagnostics.Process.GetProcessById(move.Process);
+            using var self = System.Diagnostics.Process.GetCurrentProcess();
+            return !process.HasExited && process.ProcessName == self.ProcessName;
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return false;
+        }
+    }
+
+    // At start-up: each move left in the file by a Deskbar that no longer runs was cut short by its exit, and its thread
+    // says where to look; a resume already handed to HostedStarts carries on by itself (it is saved there), so its move is
+    // not said again. Moves of a Deskbar still running stay in the file, its own.
     void CutShort()
     {
-        var cut = ReadUnderWay();
-        if (cut.Count == 0) return;
+        var all = ReadUnderWay();
+        if (all.Count == 0) return;
+        var (live, cut) = (all.Where(Alive).ToList(), all.Where(m => !Alive(m)).ToList());
         cut.Where(m => !starts.Resuming(m.TaskId)).ToList().ForEach(m =>
         {
             trace($"session mover: the move of {m.SessionId} from {m.From} to {m.To} was cut short by Deskbar's exit");
             Say(m.TaskId, $"Deskbar stopped while it restarted session {Short(m.SessionId)} from {m.From} on {m.To}, so the move did " +
                 $"not finish. The session may have been ended on {m.From}: open it there, or use Restart on again.");
         });
-        Result.Try(() => File.Delete(underWayFile), e => e.Message);
+        Write(live);
     }
 }
