@@ -3977,6 +3977,10 @@ public partial class TasksWindow : Window
                 if (Actions.StartWhenRoom is { } whenRoom && !row.Claudes && !row.StartsAnyway && !row.Starting)
                     menu.Items.Add(Item(StartWhenRoomText, () => Dispatcher.BeginInvoke(() => whenRoom(id), System.Windows.Threading.DispatcherPriority.Input))
                         .WithIcon(TaskMenuIcons.StartAnyway));
+                // START ON (server-first placement PR 4), under the starts: the task pinned to a place and started there, as
+                // `task start <id> --on <where>`. Only while a server is paired (StartOnMenu). Run once this menu has closed.
+                if (StartOnMenu(Actions, id, act => Dispatcher.BeginInvoke(act, System.Windows.Threading.DispatcherPriority.Input)) is { } startOn)
+                    menu.Items.Add(startOn);
             }
             // SORT IT OUT (AGAIN) (sort-out session design, step 9), as on the bar's line menu: the short sort-out session
             // on a free task, "again" once a session has been on it (TaskRowView.SortOutMenuText, Core's
@@ -4351,6 +4355,8 @@ public partial class TasksWindow : Window
     void ShowAdd()
     {
         addChosen = null;
+        // The Start on pill applies to one task: a new box starts at Auto (TasksWindow.StartOn.cs).
+        addStartOn = Maybe<string>.None;
         AddRow.Visibility = Visibility.Visible;
         PaintAddPlace();
         AddBox.Focus();
@@ -4360,6 +4366,7 @@ public partial class TasksWindow : Window
     {
         AddBox.Text = "";
         addChosen = null;
+        addStartOn = Maybe<string>.None;
         ResetAddFlags();
         ClearAddPictures();
         // A voice note goes with the box: a recording thrown away, words still coming dropped, waiting recordings gone
@@ -4444,6 +4451,9 @@ public partial class TasksWindow : Window
             () => OpenAddPlaceMenu(target, then: null), new Thickness(8, 2, 8, 2));
         addChip.Margin = new Thickness(8, 0, 0, 0);
         AddEnd.Children.Add(addChip);
+        // The Start on pill after the workspace chip (server-first placement PR 4), while a server is paired. Not on a
+        // "Sort it out" note: its short session runs in Deskbar's own folder, on this PC.
+        if (!target.SortOut && AddStartOnPill() is { } startOnPill) AddEnd.Children.Add(startOnPill);
     }
 
     // The add box's workspace chip as last painted: where its menu opens, from its own press or from Enter.
@@ -4565,7 +4575,8 @@ public partial class TasksWindow : Window
         var add = openWindow && Actions?.AddNoteStartClaudeAndOpen is { } andOpen ? andOpen
             : startClaude && Actions?.AddNoteAndStartClaude is { } andStart ? andStart
             : Actions?.AddNote;
-        var added = add is not null && target is not null && add(title, target.Workspace, AddQuadrant, describe);
+        // The Start on pill's word goes with the add, so the new task is pinned before anything starts it.
+        var added = add is not null && target is not null && WithAddStartOn(() => add(title, target.Workspace, AddQuadrant, describe));
         if (!added) return false;
         HideAdd();
         return true;

@@ -439,9 +439,12 @@ public sealed partial class TasksBoard : IDisposable
         Func<Guid, Task<Result>>? startSortOut = null, Func<bool>? sortOutAvailable = null,
         Func<Guid, Maybe<string>>? machineOf = null, Func<IReadOnlyList<Guid>>? servers = null,
         Func<TaskItem, IReadOnlyList<MoveTarget>>? restartTargets = null, Func<TaskItem, string, Result<string>>? restartOn = null,
-        Func<Guid, string, Maybe<Result>>? deskbarAnswer = null)
+        Func<Guid, string, Maybe<Result>>? deskbarAnswer = null,
+        Func<IReadOnlyList<Core.Remote.ServerLink>>? pairedServers = null)
     {
         this.deskbarAnswer = deskbarAnswer ?? ((_, _) => Maybe<Result>.None);
+        // "Start on" (server-first placement PR 4, TasksBoard.StartOn.cs): the paired servers its list is made from.
+        this.pairedServers = pairedServers;
         this.restartTargets = restartOn is null ? _ => [] : restartTargets ?? (_ => []);
         this.restartOn = restartOn;
         this.machineOf = machineOf ?? (_ => Maybe<string>.None);
@@ -529,6 +532,12 @@ public sealed partial class TasksBoard : IDisposable
             FilterClaude: FilterClaude)
         {
             StartClaude = startClaude,
+            // "Start on" in the line menus and the add box's pill (server-first placement PR 4, TasksBoard.StartOn.cs), the
+            // twins of `task start <id> --on <where>`: none without the paired servers, and the menu's pick also needs a start.
+            StartOnChoices = pairedServers is null ? null : StartOnChoices,
+            StartOnOf = StartOnOf,
+            StartOn = startClaude is null || pairedServers is null ? null : (id, word) => StartOn(id, word, startClaude),
+            NextAddStartsOn = pairedServers is null ? null : NextAddStartsOn,
             // Send now under a held comment of his (Deskbar task 3fa342e8).
             SendHeldNow = comment => SendHeldNow(comment),
             // A page's look at its Sent comments (Deskbar task a34f181d, TaskService.CheckRead).
@@ -2257,6 +2266,8 @@ public sealed partial class TasksBoard : IDisposable
         Report((describe is null
             ? tasks.AddNote(title, workspace, quadrant, parent)
             : tasks.AddNote(title, workspace, quadrant, parent, describe))
+            // The add box's Start on pill (server-first placement PR 4): its pin before anything starts the task.
+            .Tap(task => PinAdded(task.Id))
             .Tap(task => { if (show) ShowAdded(task.Id); })
             .Tap(task => added?.Invoke(task.Id))
             .Bind(_ => Result.Success()));

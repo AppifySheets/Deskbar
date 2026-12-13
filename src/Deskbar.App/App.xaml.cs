@@ -4277,6 +4277,9 @@ public partial class App : Application
                 // machines the task's latest session can move to now, and the move.
                 restartTargets: task => sessionMover?.Targets(task) ?? [],
                 restartOn: (task, where) => sessionMover?.Restart(task, where) ?? Result.Failure<string>("Sessions can move to another machine only while the remote link runs."),
+                // "Start on" in both "⋯" menus and the add box's pill (server-first placement PR 4), the twins of
+                // `task start <id> --on <where>`: the paired servers its list is made from.
+                pairedServers: () => remoteLink?.Servers ?? [],
                 // A session line's Compact and Clear (task 3cd6deba): /compact on that session, or a fresh session on the task.
                 compactSession: (task, session) => claudeActions?.CompactSession(task, session) ?? Result.Failure(ClaudeActionsNotReady),
                 // Clear starts a fresh session, so inside the usage reserve it asks first (task 7b445bda, App.ReserveAsk.cs),

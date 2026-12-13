@@ -119,7 +119,9 @@ public partial class TasksBoardTests
         Action? glowingChanged = null,
         // The sort-out session's start (sort-out session design). None: no "Sort it out" in the add chip's or a line's menu.
         Func<Guid, Task<Result>>? startSortOut = null, Func<IReadOnlyList<Guid>>? servers = null,
-        Func<Guid, Maybe<string>>? machineOf = null)
+        Func<Guid, Maybe<string>>? machineOf = null,
+        // The paired servers the Start on list is made from (server-first placement PR 4). None: no Start on anywhere.
+        Func<IReadOnlyList<Deskbar.Core.Remote.ServerLink>>? pairedServers = null)
     {
         var harness = Harness.Build();
         var minutes = 0;
@@ -157,7 +159,8 @@ public partial class TasksBoardTests
             taskSkills: taskSkills, startClaudeInBackground: startClaudeInBackground, startClaudeAndOpen: startClaudeAndOpen, shootWindow: shootWindow,
             enterStartsClaude: enterStartsClaude, compactSession: compactSession, clearSession: clearSession,
             stopsClaude: stopsClaude, stopClaude: stopClaude, startWhenRoom: startWhenRoom,
-            sessionModeOf: sessionModeOf, switchMode: switchMode, startSortOut: startSortOut, machineOf: machineOf, servers: servers)
+            sessionModeOf: sessionModeOf, switchMode: switchMode, startSortOut: startSortOut, machineOf: machineOf, servers: servers,
+            pairedServers: pairedServers)
         {
             // The manager line's click (task 61e4d143); none by default, so no manager line is drawn.
             OpenManager = openManager,
@@ -5353,6 +5356,75 @@ public partial class TasksBoardTests
         plain.Controller.ToggleThread(other);
         Assert.DoesNotContain(plain.Window.OpenMenuFor(other).Items.OfType<MenuItem>(), i => i.Header is TextBlock { Text: "Start Claude on this" });
         Assert.DoesNotContain(Inside(plain.Window).OfType<Button>(), b => AutomationProperties.GetName(b) == "Start Claude on this");
+    });
+
+    // "Start on" (server-first placement PR 4): with a server paired, a note's menu has it under Start Claude on this, its
+    // list is Auto (ticked while the task has no pin), This PC, each machine (greyed while not connected) and each label,
+    // and a pick pins the task and starts it, as `task start <id> --on <where>`.
+    static IReadOnlyList<Deskbar.Core.Remote.ServerLink> TwoServers() =>
+    [
+        new(Guid.NewGuid(), "IT-PC094", new Deskbar.Core.Remote.LinkStatus(Deskbar.Core.Remote.LinkState.Connected, "10.0.0.1:47821", "IT-PC094")),
+        new(Guid.NewGuid(), "VPS-1", new Deskbar.Core.Remote.LinkStatus(Deskbar.Core.Remote.LinkState.Connecting, "10.0.0.2:47821"))
+        {
+            Host = new Deskbar.Core.Remote.HostInfo("linux", "VPS-1", "2.6.300", Deskbar.Core.Domain.ValueList.ToValueList(new[] { "gpu" })),
+        },
+    ];
+
+    [Fact]
+    public void Start_on_pins_the_task_and_starts_it() => StaThread.Run(() =>
+    {
+        var started = new List<Guid>();
+        using var t = Build(startClaude: started.Add, pairedServers: TwoServers);
+        var id = t.Tasks.AddNote("Migrate the order table", t.Gepha).Value.Id;
+        t.Controller.Show();
+
+        var menu = t.Window.OpenMenuFor(id);
+        var startOn = menu.Items.OfType<MenuItem>().Single(i => i.Header is TextBlock { Text: TasksWindow.StartOnText });
+        var choices = startOn.Items.OfType<MenuItem>().Where(i => i.Tag is Deskbar.Core.Remote.PlacementChoice).ToList();
+        Assert.Equal(["auto", "here", "IT-PC094", "VPS-1", "gpu"], choices.Select(i => ((Deskbar.Core.Remote.PlacementChoice)i.Tag).Word));
+        Assert.True(choices[0].IsChecked);
+        Assert.False(choices[3].IsEnabled);
+
+        choices[2].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        menu.IsOpen = false;
+        t.Window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        Assert.Equal("IT-PC094", t.Tasks.Board.Tasks.Single(x => x.Id == id).StartOn.GetValueOrDefault(""));
+        Assert.Equal([id], started);
+    });
+
+    [Fact]
+    public void No_server_paired_no_start_on() => StaThread.Run(() =>
+    {
+        using var t = Build(startClaude: _ => { }, pairedServers: () => []);
+        var id = t.Tasks.AddNote("Plain", t.Gepha).Value.Id;
+        t.Controller.Show();
+
+        var menu = t.Window.OpenMenuFor(id);
+        Assert.DoesNotContain(TasksWindow.StartOnText, MenuWords(menu));
+        menu.IsOpen = false;
+        Click(ButtonNamed(t.Window, "Add"));
+        Assert.False(HasButtonNamed(t.Window, TasksWindow.StartOnText));
+    });
+
+    // The add box's pill: Auto by default, a pick pins the task being added, and the next box starts at Auto again.
+    [Fact]
+    public void The_add_boxs_start_on_pill_pins_the_added_task() => StaThread.Run(() =>
+    {
+        using var t = Build(pairedServers: TwoServers);
+        t.Controller.Show();
+        Click(ButtonNamed(t.Window, "Add"));
+
+        Click(ButtonNamed(t.Window, TasksWindow.StartOnText));
+        var menu = t.Window.StartOnPillMenu!;
+        menu.Items.OfType<MenuItem>().Single(i => i.Tag is Deskbar.Core.Remote.PlacementChoice { Word: "here" })
+            .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        menu.IsOpen = false;
+        Assert.Equal("here", t.Window.AddStartOn.GetValueOrDefault(""));
+
+        Assert.True(t.Window.TypeNote("Run the live tests", Key.Enter, ModifierKeys.Control));
+        Assert.Equal("here", Assert.Single(t.Tasks.Board.Tasks).StartOn.GetValueOrDefault(""));
+        Click(ButtonNamed(t.Window, "Add"));
+        Assert.True(t.Window.AddStartOn.HasNoValue);
     });
 
     // Deskbar task a535cefa (Petre's pick B): a note's menu offers "Start when there's room" right under Start Claude on
