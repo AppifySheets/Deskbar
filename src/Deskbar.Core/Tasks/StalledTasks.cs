@@ -266,7 +266,9 @@ public static class StalledTasks
         // check over and stopped, and asking it whether it waits on the user would wake it for nothing. Read from the
         // board, so a recipe that matches or is dropped puts the task back under the usual rule at once.
         // A parent whose Done was refused for an unfinished subtask (Deskbar task a23a93e4, SubtaskWait.Waits) is quiet on
-        // purpose as well: it waits for its subtasks, which its status line says, and the last one to finish wakes it.
+        // purpose as well: it waits for its subtasks, which its status line says, and the last one to finish wakes it. So is
+        // a parent with a subtask in flight, refused Done or not (task 9169f018, report #79: asked every 15 minutes, it only
+        // rewrote the same "waiting on the subtask" line).
         // So is one waiting for a merge the user cannot make (task 4d890f8c, othersMerge).
         var followed = (following ?? new HashSet<Guid>())
             .Union(board.Tasks.Where(t => t.IsOpen && t.HasLiveRecipe).Select(t => t.Id))
