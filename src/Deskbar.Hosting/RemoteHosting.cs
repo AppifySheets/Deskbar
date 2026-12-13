@@ -40,10 +40,11 @@ namespace Deskbar.Hosting;
 // that carries it out: Kind is one of HostedActKind, SessionId the session's full id, ShortId the one `claude --bg` printed
 // (none when the record never learned it), Folder the server's own folder it runs in, Text the message of a comment.
 public sealed record HostedActRequest(string Kind, string SessionId, Maybe<string> ShortId, string Folder, string Text, long? TurnAgeMs = null,
-    bool IntoTurnOnly = false);
+    bool IntoTurnOnly = false, bool StopsTurn = false);
 
 // What carrying an act out came to: the road (HostedActRoad), and for a keep-warm round's end the reply's call (part B).
-public sealed record HostedActOutcome(string Road, UsageCall? Reply = null);
+// WithUnread: a stop and send that carried messages the session had not read yet (HostedActDone.WithUnread).
+public sealed record HostedActOutcome(string Road, UsageCall? Reply = null, bool WithUnread = false);
 
 // A question's Run button for a hosted session (server-first placement PR 3b), as RemoteHosting hands it to the app that
 // runs it: the shell's name (a CommandShell), the command as written, and the session's folder on this PC.
@@ -534,7 +535,7 @@ public sealed class RemoteHosting : IDisposable
             : request.Kind is HostedActKind.Comment or HostedActKind.Stop or HostedActKind.End or HostedActKind.KeepWarm or HostedActKind.KeepWarmEnd
                 ? await Carry(new HostedActRequest(request.Kind, known.Value.SessionId ?? request.SessionId,
                     known.Value.ShortId.AsMaybe(), known.Value.Folder, request.Text, request.TurnAgeMs,
-                    request.IntoTurnOnly)).ConfigureAwait(false)
+                    request.IntoTurnOnly, request.StopsTurn)).ConfigureAwait(false)
                 : Result.Failure<HostedActOutcome>($"this server does not know the act {request.Kind}");
         trace($"remote hosting: {request.Kind} {request.Id:N} for {request.SessionId} of task {request.TaskId}: {(done.IsSuccess ? done.Value.Road : done.Error)}");
         // A session that left its fresh worktree (task 12bb31f2) leaves it behind for good: it goes too (RemoveFresh), once
@@ -547,7 +548,7 @@ public sealed class RemoteHosting : IDisposable
                 await RemoveFresh(request.TaskId, known.Value.Folder, "its session left for another machine").ConfigureAwait(false);
             });
         var reply = done.IsSuccess
-            ? new HostedActDone(request.Id, done.Value.Road, null) { Reply = done.Value.Reply }
+            ? new HostedActDone(request.Id, done.Value.Road, null) { Reply = done.Value.Reply, WithUnread = done.Value.WithUnread }
             : new HostedActDone(request.Id, HostedActRoad.None, done.Error);
         acts.Finish(reply);
         await Answer(reply).ConfigureAwait(false);

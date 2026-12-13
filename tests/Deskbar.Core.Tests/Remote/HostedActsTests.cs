@@ -155,4 +155,26 @@ public sealed class HostedActsTests
         Assert.Null(((HostedRows)LinkJson.Read(LinkJson.Write(new HostedRows([]))).Value).Load);
         Assert.Null(((HostedAct)LinkJson.Read(LinkJson.Write(new HostedAct(Guid.NewGuid(), TaskId, "s", HostedActKind.Comment, "x"))).Value).TurnAgeMs);
     }
+
+    // Deskbar task 65bc7021: the "Stop Claude's turn and send now" tick crosses the link with the comment, and the server's
+    // answer says whether the resume carried messages the session had not read yet.
+    [Fact]
+    public void The_stop_tick_and_the_unread_answer_survive_a_round_trip()
+    {
+        LinkMessage act = new HostedAct(Guid.NewGuid(), TaskId, "session-1", HostedActKind.Comment, "hey") { StopsTurn = true };
+        LinkMessage done = new HostedActDone(Guid.NewGuid(), HostedActRoad.StoppedForComment, null) { WithUnread = true };
+
+        Assert.True(((HostedAct)LinkJson.Read(LinkJson.Write(act)).Value).StopsTurn);
+        var back = (HostedActDone)LinkJson.Read(LinkJson.Write(done)).Value;
+        Assert.Equal(HostedActRoad.StoppedForComment, back.Road);
+        Assert.True(back.WithUnread);
+    }
+
+    // An older client sends no tick, so its comments take the usual road; an older server's answer carries no unread flag.
+    [Fact]
+    public void No_tick_and_no_unread_read_as_false()
+    {
+        Assert.False(((HostedAct)LinkJson.Read(LinkJson.Write(new HostedAct(Guid.NewGuid(), TaskId, "s", HostedActKind.Comment, "x"))).Value).StopsTurn);
+        Assert.False(((HostedActDone)LinkJson.Read(LinkJson.Write(new HostedActDone(Guid.NewGuid(), HostedActRoad.Inbox, null))).Value).WithUnread);
+    }
 }

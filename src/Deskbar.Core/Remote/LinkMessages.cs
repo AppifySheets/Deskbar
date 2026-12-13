@@ -287,12 +287,23 @@ public sealed record HostedAct(Guid Id, Guid TaskId, string SessionId, string Ki
     // Only for that turn (a busy pause): refused once the turn is over, never left for the next one. Without it (a comment
     // the user wrote while the session works) a turn that ended meanwhile takes the message by the usual road (review).
     public bool IntoTurnOnly { get; init; }
+
+    // The user ticked "Stop Claude's turn and send now" under the comment box (Deskbar task 65bc7021, after task 060f6502
+    // built the tick for sessions of this PC). The server stops the session's turn, or restarts it when idle, and resumes it
+    // with everything its inbox still held and then this message (HostedSessionActs.StopAndSend), instead of leaving the
+    // message for the turn's next tool call or its end. A server older than this field ignores it and takes the usual
+    // road, which the client then says on the task (HostedActSender.Answered).
+    public bool StopsTurn { get; init; }
 }
 
 // Server to client: what became of a HostedAct. Road is one of HostedActRoad when it was carried out; Error says why not,
 // and is then the line the client writes on the task.
 public sealed record HostedActDone(Guid Id, string Road, string? Error) : LinkMessage
 {
+    // A stop and send (HostedActRoad.StoppedForComment or RestartedForComment) that carried messages the session had not
+    // read yet: the client then marks every comment of the task still Sent as Read, since the server's inbox is empty now.
+    public bool WithUnread { get; init; }
+
     // A keep-warm round's end (HostedActKind.KeepWarmEnd, part B): the call the round's reply made, read from the session's
     // transcript on the server, so the client measures the round as it measures its own. None when no reply was found.
     public UsageCall? Reply { get; init; }
@@ -329,6 +340,10 @@ public static class HostedActRoad
     public const string Resumed = "resumed";
     // The session was stopped (a lapsed waiter, or nothing else could reach it) and resumed with the message.
     public const string StoppedAndResumed = "stopped-and-resumed";
+    // The user's comment ticked "Stop Claude's turn and send now" (HostedAct.StopsTurn, Deskbar task 65bc7021): the turn
+    // the session was in was stopped, or the idle session restarted, and resumed with the comment at once.
+    public const string StoppedForComment = "stopped-for-comment";
+    public const string RestartedForComment = "restarted-for-comment";
     // A stop or an end went through.
     public const string Stopped = "stopped";
     public const string Ended = "ended";
