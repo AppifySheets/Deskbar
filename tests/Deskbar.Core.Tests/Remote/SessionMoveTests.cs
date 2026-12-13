@@ -200,6 +200,18 @@ public sealed class SessionMoveTests : IDisposable
 
         Assert.Contains("from IT-PC094 to this PC", message);
         Assert.EndsWith(SessionKeeper.TaskLine(task), message);
+        Assert.DoesNotContain("make a worktree of your own", message);
+    }
+
+    // Task 12bb31f2, review of PR 1209 finding 3: a session that began fresh resumes in a main checkout (or a fresh worktree)
+    // and is told to start from origin's default branch in a worktree of its own.
+    [Fact]
+    public void A_fresh_session_is_told_to_start_from_the_default_branch()
+    {
+        var message = SessionMove.ResumeMessage(task, "IT-PC094", "this PC", "main");
+
+        Assert.Contains("make a worktree of your own from origin/main", message);
+        Assert.EndsWith(SessionKeeper.TaskLine(task), message);
     }
 
     [Fact]

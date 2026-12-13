@@ -65,6 +65,12 @@ public sealed record SavedHostedMove(
 
     /// <summary>The server the session ran on before, none for this PC: where it goes back if the restart never runs.</summary>
     public Guid? From { get; init; }
+
+    /// <summary>
+    /// Task 12bb31f2: the restart lands in a worktree of the task's own on its target (HostedFolder.Fresh), as the session
+    /// began from a main checkout. False in a file written before.
+    /// </summary>
+    public bool Fresh { get; init; }
 }
 
 public sealed record SavedHostedSend(Guid TaskId, Guid Server, DateTimeOffset At);

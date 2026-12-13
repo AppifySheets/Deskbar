@@ -15,6 +15,11 @@ public sealed record HostedSession(
 
     // When a poll of `claude agents` last listed the session with a process; an ended verdict waits ListLag past it.
     public DateTimeOffset? LastListed { get; init; }
+
+    // Task 12bb31f2: the session runs in a worktree of the task's own (HostedFolder.Fresh), which the server removes once
+    // this record is gone and the folder holds nothing origin lacks (RemoteHosting.RemoveFresh). False in a book written
+    // before it, so no older folder is ever removed.
+    public bool Fresh { get; init; }
 }
 
 // One row of `claude agents` as the book needs it.

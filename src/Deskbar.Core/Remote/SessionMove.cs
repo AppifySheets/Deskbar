@@ -226,10 +226,19 @@ public static class SessionMove
     /// it brings its branch up to date before going on), and the task's line, so a copy the resume starts under a new id
     /// joins the task by its first prompt as any copy does (SessionKeeper.TaskLine).
     /// </summary>
-    public static string ResumeMessage(Guid taskId, string from, string to) =>
+    /// <param name="defaultBranch">
+    /// Task 12bb31f2: origin's default branch when the folder there is a repo's main checkout or a fresh worktree at that
+    /// branch (the session began from a main checkout), so the message says to start from it in a worktree of its own.
+    /// </param>
+    public static string ResumeMessage(Guid taskId, string from, string to, Maybe<string> defaultBranch = default) =>
         $"Deskbar moved this session from {from} to {to} (Restart on). Its folder here is a different checkout: your work " +
         $"reached it only through origin. Run git fetch and bring your branch up to date (git status, git pull --ff-only, or " +
-        $"check out the branch you pushed) before you go on, then carry on with the task.\n{SessionKeeper.TaskLine(taskId)}";
+        $"check out the branch you pushed) before you go on, then carry on with the task." +
+        defaultBranch.Match(
+            branch => $" This folder starts from origin/{branch}, not from the worktree you worked in on {from}: make a worktree of " +
+                      $"your own from origin/{branch}, or from the branch you pushed, before you change anything.",
+            () => "") +
+        $"\n{SessionKeeper.TaskLine(taskId)}";
 
     /// <summary>
     /// The arguments of the resume on a server: a background resume with the message, and the options a task session starts

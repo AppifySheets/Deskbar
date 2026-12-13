@@ -59,6 +59,8 @@ public sealed class RemoteHosting : IDisposable
     static readonly TimeSpan FetchTimeout = TimeSpan.FromMinutes(3);
     // `claude --bg` returns once the job is spawned; ClaudeSessions allows 30 s for the same call, this a little more.
     static readonly TimeSpan StartTimeout = TimeSpan.FromSeconds(60);
+    // How long after a leave its fresh worktree waits before it is removed: the ended session's process lets go of its files.
+    static readonly TimeSpan LeaveSettle = TimeSpan.FromSeconds(15);
     // How deep under the work root clones are looked for: <root>\<owner>\<repo> is two, a client path may add one.
     const int ScanDepth = 3;
 
@@ -523,6 +525,15 @@ public sealed class RemoteHosting : IDisposable
                     request.IntoTurnOnly)).ConfigureAwait(false)
                 : Result.Failure<HostedActOutcome>($"this server does not know the act {request.Kind}");
         trace($"remote hosting: {request.Kind} {request.Id:N} for {request.SessionId} of task {request.TaskId}: {(done.IsSuccess ? done.Value.Road : done.Error)}");
+        // A session that left its fresh worktree (task 12bb31f2) leaves it behind for good: it goes too (RemoveFresh), once
+        // the ended session's process has had a moment to let go of its files. A folder still held stays until the record
+        // is dropped, when RemoveFresh is asked again.
+        if (done.IsSuccess && request.Kind == HostedActKind.Leave && known.Value.Fresh)
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(LeaveSettle).ConfigureAwait(false);
+                await RemoveFresh(request.TaskId, known.Value.Folder, "its session left for another machine").ConfigureAwait(false);
+            });
         var reply = done.IsSuccess
             ? new HostedActDone(request.Id, done.Value.Road, null) { Reply = done.Value.Reply }
             : new HostedActDone(request.Id, HostedActRoad.None, done.Error);
@@ -769,7 +780,7 @@ public sealed class RemoteHosting : IDisposable
             var refusal = Refusal(start, running);
             var now = DateTimeOffset.Now;
             book = book.With(new HostedSession(start.TaskId, refusal.HasValue ? HostedState.Refused : HostedState.Starting,
-                null, null, "", start.Title, refusal.GetValueOrDefault(), now));
+                null, null, "", start.Title, refusal.GetValueOrDefault(), now) { Fresh = start.Folder.Fresh });
             Save();
             return refusal.HasValue ? Maybe<DateTimeOffset>.None : now;
         }
@@ -884,7 +895,9 @@ public sealed class RemoteHosting : IDisposable
             return Result.Failure<string>($"origin has no branch {branch}: push it from the other PC first.");
 
         if (Directory.Exists(folder))
-            return await Reuse(folder, branch, remote, taskId).ConfigureAwait(false);
+            return plan.Detached
+                ? await ReuseFresh(folder, remote, taskId).ConfigureAwait(false)
+                : await Reuse(folder, branch, remote, taskId).ConfigureAwait(false);
 
         // A worktree folder deleted by hand is still registered until pruned, and `worktree add` refuses its path.
         await git.Run(clone, "worktree", "prune").ConfigureAwait(false);
@@ -948,6 +961,96 @@ public sealed class RemoteHosting : IDisposable
         return forward.IsSuccess ? folder : Result.Failure<string>($"{folder} cannot be brought up to origin/{branch}: {forward.Error}");
     }
 
+    // A RE-START OF THE TASK IN ITS OWN FRESH FOLDER (review of PR 1209, finding 2; the rule is HostedClones.FreshReuseOf).
+    // Its session may have left it on a branch of its own, which Reuse would refuse for good. It is still refused while
+    // another hosted session runs in it, or when it is not a git worktree at all (git would then find the enclosing clone
+    // and move the person's main checkout, as Reuse explains). Otherwise it is brought up to origin's default branch when
+    // it holds nothing origin lacks, and used as it stands when it holds this task's own unpushed work.
+    async Task<Result<string>> ReuseFresh(string folder, string remote, Guid taskId)
+    {
+        bool inUse;
+        lock (gate)
+            inUse = book.Sessions.Any(s => s.TaskId != taskId && s.State is HostedState.Starting or HostedState.Running
+                && string.Equals(s.Folder, folder, paths.Comparison));
+        if (inUse) return Result.Failure<string>($"{folder} is in use by another hosted session.");
+        if (!File.Exists(Path.Combine(folder, ".git")))
+            return Result.Failure<string>($"{folder} is there but is not a git worktree; remove it on this PC first.");
+        var reuse = HostedClones.FreshReuseOf(folder, await SessionMove.ReadWork(git, folder).ConfigureAwait(false));
+        if (!reuse.BringUp)
+        {
+            trace($"remote hosting: {taskId} starts again in {folder} as it stands: {reuse.Why}");
+            return folder;
+        }
+        var moved = await git.Run(folder, "checkout", "--detach", remote).ConfigureAwait(false);
+        return moved.IsSuccess ? folder : Result.Failure<string>($"{folder} cannot be brought up to {remote}: {moved.Error}");
+    }
+
+    // REMOVING A FRESH WORKTREE (review of PR 1209, finding 1): nothing else would, since the server's own worktree sweep
+    // judges by its own task board, which has no hosted tasks. Asked for when the leave act let the session go, and when the
+    // record is dropped from the book (a day after it ended, HostedBook.KeepEnded). Not when the record merely ends: a
+    // comment resumes an ended session in the same folder (Known). The folder goes only when it holds nothing origin lacks
+    // (SessionMove.NotPushed: tracked changes, or commits no branch on origin has), no worktree of the clone lies inside it
+    // (a session that made its own would lose it), and no live record uses it; otherwise it stays and the trace says why.
+    // Under the repo's lock, as Prepare is, so a start of the same repo never sees it half removed.
+    async Task RemoveFresh(Guid taskId, string folder, string when)
+    {
+        try
+        {
+            if (folder.Length == 0 || !Directory.Exists(folder)) return;
+            bool inUse;
+            lock (gate)
+                inUse = book.Sessions.Any(s => s.State is HostedState.Starting or HostedState.Running && string.Equals(s.Folder, folder, paths.Comparison));
+            if (inUse)
+            {
+                trace($"remote hosting: {taskId}'s worktree {folder} stays ({when}): a hosted session runs in it");
+                return;
+            }
+            var held = SessionMove.NotPushed(folder, await SessionMove.ReadWork(git, folder).ConfigureAwait(false));
+            if (held.HasValue)
+            {
+                trace($"remote hosting: {taskId}'s worktree {folder} stays ({when}): {held.Value}");
+                return;
+            }
+            // The clone the worktree belongs to: <clone>\.claude\worktrees\<name> (HostedClones.WorktreeFolder).
+            var clone = Directory.GetParent(folder)?.Parent?.Parent?.FullName;
+            var origin = await git.Run(folder, "remote", "get-url", "origin").ConfigureAwait(false);
+            if (clone is null || origin.IsFailure)
+            {
+                trace($"remote hosting: {taskId}'s worktree {folder} stays ({when}): its clone or origin could not be read");
+                return;
+            }
+            var repoLock = repoLocks.GetOrAdd(GitOrigin.RepoOfUrl(origin.Value.Trim()).GetValueOrDefault(origin.Value.Trim()), _ => new SemaphoreSlim(1, 1));
+            await repoLock.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                var list = await git.Run(clone, "worktree", "list", "--porcelain").ConfigureAwait(false);
+                var inside = list.IsSuccess && list.Value.Split('\n')
+                    .Where(line => line.StartsWith("worktree ", StringComparison.Ordinal))
+                    .Select(line => Path.GetFullPath(line["worktree ".Length..].Trim()))
+                    .Any(path => !paths.SameFull(path, Path.GetFullPath(folder))
+                        && path.StartsWith(Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, paths.Comparison));
+                if (inside)
+                {
+                    trace($"remote hosting: {taskId}'s worktree {folder} stays ({when}): another worktree of the clone lies inside it");
+                    return;
+                }
+                // --force for the untracked files a session leaves (they are not work origin would carry, NotPushed above).
+                var removed = await git.Run(clone, FetchTimeout, "worktree", "remove", "--force", folder).ConfigureAwait(false);
+                trace(removed.IsSuccess
+                    ? $"remote hosting: {taskId}'s worktree {folder} removed ({when})"
+                    : $"remote hosting: {taskId}'s worktree {folder} stays ({when}): git worktree remove failed: {removed.Error}");
+            }
+            finally
+            {
+                repoLock.Release();
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            trace($"remote hosting: {taskId}'s worktree {folder} stays ({when}): {e.Message}");
+        }
+    }
+
     // Removes a folder this code made, read-only files included (git marks its objects read-only). Failure is traced only.
     void DeleteTree(string folder)
     {
@@ -1001,6 +1104,9 @@ public sealed class RemoteHosting : IDisposable
         lock (gate)
         {
             var next = book.Seen(listed, DateTimeOffset.Now);
+            // Fresh records the book drops now (a day after they ended): their worktrees may go (RemoveFresh), on the pool.
+            book.Sessions.Where(s => s.Fresh && s.Folder.Length > 0 && next.Of(s.TaskId).HasNoValue).ToList()
+                .ForEach(s => _ = Task.Run(() => RemoveFresh(s.TaskId, s.Folder, "its record ended a day ago")));
             if (next != book)
             {
                 book = next;

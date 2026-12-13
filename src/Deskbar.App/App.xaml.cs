@@ -2947,7 +2947,9 @@ public partial class App : Application
                 ?? System.Threading.Tasks.Task.FromResult(CSharpFunctionalExtensions.Result.Failure<string>("Claude sessions are not running")),
             // The restored waiting starts wait for this PC's first list read to settle and for the servers' reports, so
             // they are not all placed here at once on every restart (second review, finding 1).
-            settled: () => claudeSessions?.SettledForStarts() ?? false);
+            settled: () => claudeSessions?.SettledForStarts() ?? false,
+            // A fresh start from a main checkout first checks the task's earlier sessions' work folders (task 12bb31f2).
+            transcriptOf: session => claudeSessions?.TranscriptOf(session) ?? CSharpFunctionalExtensions.Maybe<string>.None);
         // And runs what those sessions report (their hooks and task commands, carried here by the server) against their
         // tasks, through the same gate and handlers as the pipe (remote sessions step 4).
         hostedCalls = new Remote.HostedCallRunner(tasks!, remoteLink!, hostedStarts, RunControl, Path.Combine(AppPaths.NewStateDir, "remote"),

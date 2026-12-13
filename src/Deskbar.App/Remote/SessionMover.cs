@@ -184,7 +184,14 @@ public sealed class SessionMover : IDisposable
         // The server prepares the folder the session last worked in when that is a worktree here, so it resumes on that
         // worktree's branch; otherwise the folder it joined from.
         var folder = WorkTree(lines).GetValueOrDefault(session.Folder);
-        var hosted = SessionHosting.Folder(folder, reposFolder(), await SessionHosting.ReadFacts(git, folder));
+        // A session that stayed in a repo's main checkout (one started there, task 12bb31f2): the checks above found its
+        // work on origin, so a checkout on a branch with no upstream, or with stray changes, goes on origin's default
+        // branch to a worktree of the task's own on the target (SessionHosting.FreshFolder), as a fresh start does. A main
+        // checkout Folder takes, and every linked worktree, keep Folder's answer (review of PR 1209, finding 3).
+        var facts = await SessionHosting.ReadFacts(git, folder);
+        var hosted = SessionHosting.GoesFresh(folder, reposFolder(), facts)
+            ? SessionHosting.FreshFolder(folder, reposFolder(), await SessionHosting.WithDefaultBranch(git, folder, facts))
+            : SessionHosting.Folder(folder, reposFolder(), facts);
         if (hosted.IsFailure) return Result.Failure<string>(hosted.Error);
         if (session.IsLive)
         {
@@ -214,7 +221,13 @@ public sealed class SessionMover : IDisposable
         if (!target.Here)
         {
             var facts = await SessionHosting.ReadFacts(git, session.Folder);
-            var folder = SessionHosting.Folder(session.Folder, reposFolder(), facts with { Dirty = false, Ahead = 0 });
+            // A session whose folder here is a main checkout worked on the server in a worktree of its own (it began fresh,
+            // task 12bb31f2), never on the main checkout's branch: it resumes on the target the same way, on origin's
+            // default branch in a worktree of the task's own, and the main checkout's branch, upstream and changes do not
+            // count (review of PR 1209, finding 3). A linked worktree here sends its branch as before.
+            var folder = facts.MainCheckout
+                ? SessionHosting.FreshFolder(session.Folder, reposFolder(), await SessionHosting.WithDefaultBranch(git, session.Folder, facts))
+                : SessionHosting.Folder(session.Folder, reposFolder(), facts with { Dirty = false, Ahead = 0 });
             if (folder.IsFailure) return Result.Failure<string>(folder.Error);
             hosted = folder.Value;
         }
@@ -266,7 +279,8 @@ public sealed class SessionMover : IDisposable
             .Bind(() => tasks.SetStartOn(taskId, target.Word))
             .Map(() => tasks.Board.Tasks.First(t => t.Id == taskId))
             .Tap(pinned => starts.Resume(pinned, folder, hosted,
-                session.Id, SessionMove.ResumeArguments(session.Id, SessionMove.ResumeMessage(taskId, from, target.Label), model()), server,
+                session.Id, SessionMove.ResumeArguments(session.Id, SessionMove.ResumeMessage(taskId, from, target.Label,
+                    hosted.Fresh && hosted.Branch is { } branch ? branch : Maybe<string>.None), model()), server,
                 session.Host))
             .Map(_ => $"Session {Short(session.Id)} left {from} and is restarting on {target.Label} with its conversation. " +
                       $"The task's sessions start on {target.Label} from now on (task start {taskId} --on auto undoes that).");
@@ -322,6 +336,15 @@ public sealed class SessionMover : IDisposable
         // fetch that fails (offline) only costs that; the session can fetch itself.
         var fetched = await git.Run(folder, "fetch", "origin");
         if (fetched.IsFailure) trace($"session mover: git fetch in {folder} failed: {fetched.Error}");
+        // The folder here is the one the session joined from. For a session that began fresh (task 12bb31f2) that is the
+        // repo's main checkout, while the folders its transcript names are the server's, which are not on this PC. It
+        // resumes in the main checkout as it stands (its branch, upstream and changes are no reason to refuse: the leave
+        // act found the work on origin), and its message says to start from origin's default branch in a worktree of its
+        // own (review of PR 1209, finding 3).
+        var facts = await SessionHosting.ReadFacts(git, folder);
+        var startsFrom = facts.MainCheckout
+            ? (await SessionHosting.WithDefaultBranch(git, folder, facts)).DefaultBranch
+            : Maybe<string>.None;
         var target = ClaudeTranscript.PathOf(claudeHome, folder, session.Id);
         var copied = await Task.Run(() => Result.Try(() =>
         {
@@ -336,7 +359,7 @@ public sealed class SessionMover : IDisposable
             .Bind(() => tasks.SetStartOn(taskId, SessionHosting.Here))
             .Bind(() => tasks.Join(taskId, here));
         if (joined.IsFailure) return Result.Failure<string>(joined.Error);
-        var resumed = await sessions.ResumeWith(taskId, here, SessionMove.ResumeMessage(taskId, from, "this PC"), reason: WakeReason.UserStart);
+        var resumed = await sessions.ResumeWith(taskId, here, SessionMove.ResumeMessage(taskId, from, "this PC", startsFrom), reason: WakeReason.UserStart);
         return resumed.IsFailure
             ? Result.Failure<string>($"its transcript is here, but the resume failed: {resumed.Error}. Open it to try again.")
             : $"Session {Short(session.Id)} left {from} and runs on this PC again, with its conversation. " +
