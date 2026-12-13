@@ -45,13 +45,13 @@ public partial class FloatingBar
 
     /// <summary>
     /// "Start Claude on this" (Task 9): the App's ClaudeTaskActions.Offer, which asks first on a task with a running
-    /// session, starts in the task's one folder or answers the pick list it opened. Unset, the item is not shown.
+    /// session, starts in the task's one folder or in the one picked in the folder pick window it opened (modal). Unset, the item is not shown.
     /// </summary>
-    internal Func<Guid, ContextMenu?>? StartClaude { get; init; }
+    internal Action<Guid>? StartClaude { get; init; }
 
     // "Start when there's room" under Start Claude on this (Deskbar task a535cefa): ClaudeTaskActions.OfferWhenRoom, which
-    // may open the folder pick list. None, the item does not show.
-    internal Func<Guid, ContextMenu?>? StartWhenRoom { get; init; }
+    // may open the folder pick window. None, the item does not show.
+    internal Action<Guid>? StartWhenRoom { get; init; }
 
     /// <summary>
     /// Whether Petre's own act on a task goes ahead (task 7b445bda, Core's ReserveAsk): the App asks him first inside the
@@ -64,7 +64,7 @@ public partial class FloatingBar
     /// ClaudeTaskActions.OfferInBackground, which starts the session with no terminal and opens nothing (Deskbar task
     /// bb7c200c: the bar's "running · pending" chip lists the task). Unset (the tests), the add box falls back to <see cref="StartClaude"/>.
     /// </summary>
-    internal Func<Guid, ContextMenu?>? StartClaudeInBackground { get; init; }
+    internal Action<Guid>? StartClaudeInBackground { get; init; }
 
     /// <summary>
     /// The add row's open-in-window button (Deskbar task 567c28f9): the App's ClaudeTaskActions.OfferInBackgroundAndOpen,
@@ -72,7 +72,7 @@ public partial class FloatingBar
     /// off. The action is run just before that window opens, and not at all when none does, so the add row knows whether
     /// to hand the keyboard back. Unset (the tests), the button is not shown.
     /// </summary>
-    internal Func<Guid, Action, ContextMenu?>? StartClaudeInBackgroundAndOpen { get; init; }
+    internal Action<Guid, Action>? StartClaudeInBackgroundAndOpen { get; init; }
 
     /// <summary>
     /// Whether a plain Enter in the add box starts Claude on the note it adds (task 64c9eb8f; Petre: "switch enter vs
@@ -84,7 +84,7 @@ public partial class FloatingBar
     internal Func<Maybe<Guid>, Maybe<Guid>, bool>? EnterStartsClaude { get; init; }
 
     // What the add box's start runs: the background start when the App gave one, else the line menu's.
-    Func<Guid, ContextMenu?>? AddedTaskStarter => StartClaudeInBackground ?? StartClaude;
+    Action<Guid>? AddedTaskStarter => StartClaudeInBackground ?? StartClaude;
 
     /// <summary>
     /// The add box's "/" list (task 3a872301, SkillCompletion): the Claude Code skills of the folders a task on this
@@ -172,7 +172,7 @@ public partial class FloatingBar
         {
             menu.Items.Add(TaskMenuItem(TasksWindow.StartClaudeText, () => Dispatcher.BeginInvoke(() =>
             {
-                if (start(id) is { } pick) HoldFadeWhileOpen(pick);
+                start(id);
             }, System.Windows.Threading.DispatcherPriority.Input)).WithClaude(hasSession: false));
             // START WHEN THERE'S ROOM (Deskbar task a535cefa, Petre's pick B), as in the panel's menu: the same start,
             // waiting its turn for a free slot. On a note only, as there. Left out while the line already says its start
@@ -184,7 +184,7 @@ public partial class FloatingBar
                 && !ReserveStop.HeldByHand(line.Detail))
                 menu.Items.Add(TaskMenuItem(TasksWindow.StartWhenRoomText, () => Dispatcher.BeginInvoke(() =>
                 {
-                    if (whenRoom(id) is { } pick) HoldFadeWhileOpen(pick);
+                    whenRoom(id);
                 }, System.Windows.Threading.DispatcherPriority.Input)).WithIcon(TaskMenuIcons.StartAnyway));
         }
         // SORT IT OUT AGAIN (sort-out session design, step 9): a free task whose sort-out session ended without a hand-off,

@@ -144,7 +144,7 @@ public sealed partial class TasksBoard : IDisposable
     //   pickFolder  the Start Claude folder pick (ClaudeTaskActions.PickFolder): the repeat's folder, when its words name none
     //   runNow      starts a recurring task's run at once (RecurringRunner.RunNow): "Wake now" on a task between runs
     // None for either: Repeat finds no folder, and Wake only ends the sleep.
-    readonly Func<TaskItem, Action<string>, ContextMenu?>? pickFolder;
+    readonly Action<TaskItem, Action<string>>? pickFolder;
     readonly Func<Guid, Result>? runNow;
     // Whether Petre's own comment or Reevaluate goes ahead (task 7b445bda, Core's ReserveAsk): inside the usage reserve the
     // App asks him first (App.ReserveAsk.cs). None (the tests): it always goes.
@@ -422,7 +422,7 @@ public sealed partial class TasksBoard : IDisposable
         Func<TaskItem, int>? workingOf = null, Func<TaskItem, Result>? stopClaudeAndClose = null, Func<bool>? knowsActivity = null,
         Func<TaskItem, bool>? opensSession = null,
         Func<Maybe<Guid>, Maybe<Guid>, Task<IReadOnlyList<SkillChoice>>>? workspaceSkills = null,
-        Func<TaskItem, Action<string>, ContextMenu?>? pickFolder = null, Func<Guid, Result>? runNow = null,
+        Action<TaskItem, Action<string>>? pickFolder = null, Func<Guid, Result>? runNow = null,
         Func<Guid, Task<IReadOnlyList<SkillChoice>>>? taskSkills = null,
         Func<Guid, Task<IReadOnlyList<SkillChoice>>>? taskMentions = null,
         Func<TaskSession, Maybe<string>>? transcriptOf = null, Action<Guid>? startClaudeInBackground = null,

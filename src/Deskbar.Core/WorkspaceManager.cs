@@ -1738,6 +1738,20 @@ public sealed partial class WorkspaceManager(
                     .Select(x => x.Id == id ? x with { HiddenFolders = [.. x.HiddenFolders, normal] } : x).ToList(),
             })));
 
+    // A tick put back in the folder pick window (Deskbar task 00a32cb6): one hidden folder is offered again, the others
+    // stay hidden, which "Offer hidden folders again" below cannot do. A folder not hidden, or a blank one, writes nothing.
+    public Result ShowWorkspaceFolder(Guid id, string folder) =>
+        Workspace(id).Bind(w => WorkspaceFolders.Normal(folder) is not { } normal
+                                || !w.HiddenFolders.Any(h => string.Equals(h, normal, StringComparison.OrdinalIgnoreCase))
+            ? Result.Success()
+            : Result.Success().Tap(() => Persist(State with
+            {
+                Workspaces = State.Workspaces
+                    .Select(x => x.Id == id
+                        ? x with { HiddenFolders = [.. x.HiddenFolders.Where(h => !string.Equals(h, normal, StringComparison.OrdinalIgnoreCase))] }
+                        : x).ToList(),
+            })));
+
     // "Offer hidden folders again": every folder "Don't offer this" hid on the workspace is guessed again. Nothing
     // hidden writes nothing.
     public Result ShowHiddenWorkspaceFolders(Guid id) =>
