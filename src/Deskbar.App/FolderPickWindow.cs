@@ -100,8 +100,10 @@ internal sealed class FolderPickWindow : Window
             e.Handled = true;
             Close();
         };
-        // Placed once it has a size (SizeToContent measured it) and a handle, before it is first drawn (see PlaceAtPointer).
-        SourceInitialized += (_, _) => PlaceAtPointer();
+        // Placed once its content is laid out (Loaded: SizeToContent has measured it, so its height is real), and again
+        // when the move lands it on a screen at another scaling, which resizes it after the first clamp (review).
+        Loaded += (_, _) => PlaceAtPointer();
+        DpiChanged += (_, _) => Dispatcher.BeginInvoke(PlaceAtPointer, System.Windows.Threading.DispatcherPriority.Loaded);
     }
 
     /// <summary>
@@ -111,10 +113,12 @@ internal sealed class FolderPickWindow : Window
     public static Maybe<string> Ask(FolderPick pick)
     {
         var window = new FolderPickWindow(pick);
-        // Owned by the app's window under the pointer, when there is one (see the header). Never by a window that is not
-        // shown: WPF refuses an owner that has not been shown.
-        if (OwnMenus.WindowUnderPointer() is { } under && Window.GetWindow(under) is { IsVisible: true } owner)
-            window.Owner = owner;
+        // Owned by the app's window under the pointer, else by the bar (review: an unowned modal window leaves the bar
+        // disabled with nothing of its own in front of it). Never by a window that is not shown: WPF refuses that owner.
+        var owner = (OwnMenus.WindowUnderPointer() is { } under ? Window.GetWindow(under) : null) is { IsVisible: true } found
+            ? found
+            : Application.Current?.Windows.OfType<FloatingBar>().FirstOrDefault(w => w.IsVisible);
+        if (owner is not null) window.Owner = owner;
         var release = OwnMenus.Hold();
         try
         {
@@ -183,6 +187,7 @@ internal sealed class FolderPickWindow : Window
     UIElement Row(string folder, bool offered)
     {
         var own = pick.OwnFolder.Map(o => Same(o, folder)).GetValueOrDefault(false);
+        var shown = offered && !pick.Hidden.Any(h => Same(h, folder));
         var grid = new Grid { Margin = new Thickness(0, 1, 0, 1) };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -198,7 +203,7 @@ internal sealed class FolderPickWindow : Window
             Background = Brushes.Transparent,
             BorderThickness = new Thickness(0),
             ToolTip = folder,
-            Opacity = offered ? 1 : 0.6,
+            Opacity = shown || !pick.CanForget ? 1 : 0.6,
         };
         name.Click += (_, _) => Answer(folder);
         Grid.SetColumn(name, 1);
@@ -208,11 +213,13 @@ internal sealed class FolderPickWindow : Window
 
         var box = new CheckBox
         {
-            IsChecked = offered || own,
+            // An offered folder can still be one hidden on the workspace (the task's own latest session's repo is offered
+            // whatever was hidden): its box says hidden, so a tick offers it again for the task's other notes (review).
+            IsChecked = own || shown,
             IsEnabled = !own,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 6, 0),
-            ToolTip = own ? OwnTip : offered ? OfferedTip : HiddenTip,
+            ToolTip = own ? OwnTip : shown ? OfferedTip : HiddenTip,
         };
         // Disabled controls show no tooltip unless told to.
         ToolTipService.SetShowOnDisabled(box, true);
@@ -284,8 +291,8 @@ internal sealed class FolderPickWindow : Window
         var info = new NativeMethods.MONITORINFO { cbSize = System.Runtime.InteropServices.Marshal.SizeOf<NativeMethods.MONITORINFO>() };
         if (!NativeMethods.GetMonitorInfo(NativeMethods.MonitorFromPoint(cursor, NativeMethods.MONITOR_DEFAULTTONEAREST), ref info)) return;
         // The window's size in device pixels at its current scaling: SizeToContent has measured it by now.
-        var scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
         UpdateLayout();
+        var scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
         var width = (int)Math.Ceiling(ActualWidth * scale);
         var height = (int)Math.Ceiling(ActualHeight * scale);
         var work = info.rcWork;
