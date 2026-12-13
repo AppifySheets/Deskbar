@@ -313,6 +313,14 @@ sealed class CommentWaker : IDisposable
     public Func<TaskSession, bool>? ToServerTakes { get; init; }
 
     /// <summary>
+    /// Whether the paired server's latest rows say this hosted session of the task runs there (HostedStarts.Runs; Deskbar
+    /// task 45474ac2): CommentWake.Plan then sends the message to it even when this PC no longer counts the entry live, as
+    /// after the Stop button's stop and resume there, instead of starting a new session the server would ignore. None,
+    /// never: only the live entry counts, as before.
+    /// </summary>
+    public Func<Guid, TaskSession, bool>? ServerRuns { get; init; }
+
+    /// <summary>
     /// Sends a message to a hosted session's server (HostedActSender.Comment): the task, the session, the message as
     /// composed here, the user's comments it carries (marked once the server answers where they went), and last whether the
     /// user ticked "Stop Claude's turn and send now" (Delivery.StopsTurn, Deskbar task 65bc7021), which the server carries out.
@@ -1125,7 +1133,8 @@ sealed class CommentWaker : IDisposable
         // Unbegun (Deskbar-reports #32): a session of the task waiting on a question at its start makes the plan WaitsAtStart.
         // Unlisted (task 2d7d202f): a session started moments ago and not listed yet makes the plan NotListedYet.
         var planned = Restrained(CommentWake.Plan(task, listed.ToList(), hasTranscript, Lapsed, ToInbox, delivery.Chrome || typed.HasValue, compactFirst, startsNew, Unbegun, tasks.Now,
-                Unlisted?.Invoke(task.Id) ?? Maybe<string>.None, ToServerTakes),
+                Unlisted?.Invoke(task.Id) ?? Maybe<string>.None, ToServerTakes,
+                ServerRuns is { } runs ? session => runs(task.Id, session) : null),
             delivery, Lapsed, typed.HasValue);
         // STOP AND SEND (task 060f6502): only a plan StopAndSend itself turned takes its road below, never one CommentWake
         // made a StopThenResume already (a lapsed waiter, a row with no process, @browser, compact first): those are not

@@ -164,10 +164,21 @@ public static class CommentWake
     public static WakePlan Plan(TaskItem task, IReadOnlyList<ClaudeAgent> listed, Func<TaskSession, bool> hasTranscript, Func<string, bool> waiterLapsed,
         Func<TaskSession, bool>? toInbox = null, bool chrome = false, Func<TaskSession, bool>? compactFirst = null, bool startsNew = false,
         Func<TaskSession, bool>? unbegun = null, DateTimeOffset now = default, Maybe<string> unlisted = default,
-        Func<TaskSession, bool>? toServer = null) =>
+        Func<TaskSession, bool>? toServer = null, Func<TaskSession, bool>? serverRuns = null) =>
         // A live session on the paired server holds the task: nothing is resumed or started here beside it. The message goes
         // to the server when it can take it (step 5, part A: `toServer`, HostedActs in the app), and the server picks the road.
-        task.Sessions.FirstOrDefault(session => session is { Hosted: true, IsLive: true }) is { } live
+        // So does one this PC no longer counts live but its server's latest rows still call running (`serverRuns`, Deskbar
+        // task 45474ac2; HostedStarts.Runs in the app): those rows are the truth about the server. The Stop button there is a
+        // `claude stop` and a bare resume, and on 2026-12-13 the comment sent ten seconds after one found no live hosted
+        // entry here and planned StartNew. The server ignored that start (its record of the task still ran,
+        // HostedBook.WantsStart), so the thread said "a new one is starting" while nothing started, and the comment, marked
+        // read for the new session to find in the thread, reached nobody. The newest such entry, never one the user ended, and
+        // only while its server can take the message (review): rows a server left behind when it was unpaired still say
+        // running, and must not turn a comment for a newer session of this PC into the hosted note.
+        (task.Sessions.FirstOrDefault(session => session is { Hosted: true, IsLive: true })
+            ?? task.Sessions.Where(session => session is { Hosted: true, EndedByUser: false, Replaced: false, Moved: false }
+                    && serverRuns?.Invoke(session) == true && toServer?.Invoke(session) == true)
+                .MaxBy(session => session.Joined)) is { } live
             ? toServer?.Invoke(live) == true ? new WakePlan.Server(live) : new WakePlan.Nothing(HostedNote)
         // The newest session ran on the server and ended: the work since lives there, so an older session of this PC is not
         // the one to wake (review of PR C, finding 6). While the server still keeps its record, it resumes the session with
