@@ -284,14 +284,15 @@ public sealed class SessionBriefingTests
     }
 
     // Task e52e33cb: a session is told to keep mechanical work out of its own conversation, on a cheaper model, and
-    // to have the strongest model review the diff before the pull request. No model is named in either line.
+    // to have the strongest model review the diff before the pull request, at high effort (task d9a3a078). No model is
+    // named in either line.
     [Fact]
     public void Mechanical_work_goes_to_a_cheaper_subagent_and_the_diff_is_reviewed_by_the_strongest()
     {
         var text = SessionBriefing.Start(Start(), Task("Tasks board"), []);
 
         Assert.Contains("give test runs, builds, broad searches, rebases and other mechanical work to a subagent on a cheaper model than yours", text);
-        Assert.Contains("Before you open a pull request, have a subagent on the strongest model you can use review the diff", text);
+        Assert.Contains("Before you open a pull request, have a subagent on the strongest model you can use review the diff for bugs at high effort;", text);
         Assert.DoesNotContain("opus", text, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("sonnet", text, StringComparison.OrdinalIgnoreCase);
     }
@@ -467,7 +468,7 @@ public sealed class SessionBriefingTests
         var link = new IssueLink("octo-org", "briefs", 3, IssueKind.PullRequest);
         var picked = SessionBriefing.Prompt(Sid, Task("Shop task") with { Issues = [new TaskIssue(link, IssueSide.Picked, 5, false)] }, Maybe<TaskItem>.None);
 
-        Assert.Contains("briefs#3 is a pull request assigned to your user: if the request asks a question, answer it on the thread from the code and history; otherwise review its diff and tell your user with task ask what to do next (approve, ask for changes, or what to check first), with buttons;", picked);
+        Assert.Contains("briefs#3 is a pull request assigned to your user: if the request asks a question, answer it on the thread from the code and history; otherwise have a subagent on the strongest model you can use review its diff at high effort, and tell your user with task ask what to do next (approve, ask for changes, or what to check first), with buttons;", picked);
         Assert.Contains("approving, requesting changes, changing code, pushing, closing or merging waits for their answer.", picked);
         Assert.DoesNotContain("colleague's", picked);
         Assert.Single(picked.Trim().Split('\n'));

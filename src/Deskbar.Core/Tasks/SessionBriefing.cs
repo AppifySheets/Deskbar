@@ -926,12 +926,14 @@ public static class SessionBriefing
     // with the label, then comment the question), and it can be the user's own pull request, which GitHub will not let
     // them approve. So a question is still answered on the thread, as before, and only otherwise is the diff reviewed.
     // Not called "a colleague's" pull request for the same reason.
+    // The review runs AT HIGH EFFORT, by a subagent on the strongest model (Deskbar task d9a3a078), the same as the one
+    // before a session's own pull request: a session cannot raise its own effort, only a subagent's.
     static string ColleagueHint(TaskItem task) =>
         string.Concat(task.Issues.Where(i => !i.Closed && i.Side == IssueSide.Picked)
             .Select(i => (i.Link.Kind == IssueKind.PullRequest
                     ? i.Clicked
                         ? $" {i.Link.Label} is a pull request your user clicked to ask its owner about: put your questions on the thread, and ask your user with task ask before changing code, pushing, closing or merging."
-                        : $" {i.Link.Label} is a pull request assigned to your user: if the request asks a question, answer it on the thread from the code and history; otherwise review its diff and tell your user with task ask what to do next (approve, ask for changes, or what to check first), with buttons; approving, requesting changes, changing code, pushing, closing or merging waits for their answer."
+                        : $" {i.Link.Label} is a pull request assigned to your user: if the request asks a question, answer it on the thread from the code and history; otherwise have a subagent on the strongest model you can use review its diff at high effort, and tell your user with task ask what to do next (approve, ask for changes, or what to check first), with buttons; approving, requesting changes, changing code, pushing, closing or merging waits for their answer."
                     : $" {i.Link.Label} is a colleague's request, not your user's: answer it on the thread from the code and history, and ask your user with task ask before changing code, pushing, closing or merging.")
                 + (TaskIssueBody.TaskIdOf(task.Description).HasValue
                     ? $" {i.Link.Label} is the briefing of a colleague's Deskbar task: put questions about it there as comments, and end them with the line `{TaskIssues.OwnMarker(i)}`, which wakes the owner's session."
@@ -1366,6 +1368,7 @@ public static class SessionBriefing
         // subagent, whose rewrite is cheap. The briefing reaches only the main session (subagents get no SessionStart
         // hook), so it is told to say so in the subagent's prompt; "reads a lot" is the size a subagent can be judged
         // by before it starts. Four minutes leaves a minute of margin for the turn around the wait.
+        // (The worst case measured 9,803 on 2026-12-13, with the review line's "at high effort".)
         // Paid for, at 9,999 of the 10,000 characters in the worst case, by tightening other lines with every rule
         // kept: "always", "its", "one short line" on the status-line command (the lean line's "one phrase, under about 60
         // characters" says it), "the work needed" on the review line, and shorter words on the intro, answered, link,
@@ -1377,7 +1380,10 @@ public static class SessionBriefing
         // Petre: "can we also add a review step at the end by a smarter model?". A review reads the diff, not the
         // session, so it costs a fraction of the work it checks. It finds faults in the change; it does not rescue
         // a wrong approach, which is why a plan gets the same look before the code is written.
-        "Before you open a pull request, have a subagent on the strongest model you can use review the diff for bugs; fix what it confirms. Have it read any plan before you write the code.",
+        // AT HIGH EFFORT (Deskbar task d9a3a078, Petre: "let's run reviews at high effort"). A subagent otherwise runs at
+        // its usual effort, and the Agent tool sets one only when instructions ask for it, so the briefing asks. "High"
+        // is the word the Agent tool's `effort` and /code-review's levels both take; max and ultra stay the user's call.
+        "Before you open a pull request, have a subagent on the strongest model you can use review the diff for bugs at high effort; fix what it confirms. Have it read any plan before you write the code.",
         // TASK LINKS (docs/superpowers/specs/2026-11-25-task-links-design.md; Petre: "when working on a task, claude should
         // examine what's related to it"). Task 64cb52ab asked for a button that a merged PR had shipped that morning; the
         // session only found out because Petre said "see if something like this has already been done". So every session
