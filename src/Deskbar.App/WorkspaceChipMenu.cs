@@ -358,21 +358,24 @@ internal static class WorkspaceChipMenu
     // readable, or the grey neutral chip. Its edge is always 1 DIP, blue on the current choice and white while the
     // keyboard is on it (the template), so nothing moves as focus walks. A TextBlock, so an underscore in a name is not
     // read as an access key. Its name is trimmed past ChipTextCeiling, the full name in its tooltip, so one very long
-    // workspace name cannot run past the menu's edge (review minor 4 of 187cf4a).
+    // workspace name cannot run past the menu's edge (review minor 4 of 187cf4a). Only a trimmed name gets that tooltip:
+    // on a chip that already shows its whole name the tooltip only repeated it and covered the chips beside it (task
+    // 37b7ecbe, "Don't show tooltip for the workspace").
     static Button ChipButton(string name, Brush? colour, bool isWorkspace, bool isCurrent, Action pick, Entry? entry = null)
     {
+        var text = new TextBlock
+        {
+            Text = name,
+            FontSize = 11,
+            Foreground = isWorkspace ? Ink : NoneInk,
+            MaxWidth = ChipTextCeiling,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
         var button = new Button
         {
             Tag = entry,
-            Content = new TextBlock
-            {
-                Text = name,
-                FontSize = 11,
-                Foreground = isWorkspace ? Ink : NoneInk,
-                MaxWidth = ChipTextCeiling,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-            },
-            ToolTip = name,
+            Content = text,
+            ToolTip = Trimmed(text) ? name : null,
             Template = ChipTemplate,
             Background = colour is SolidColorBrush { Color: var c } ? Frozen(0x66, c.R, c.G, c.B) : NoneFill,
             BorderBrush = isCurrent ? CurrentEdge : Brushes.Transparent,
@@ -390,6 +393,16 @@ internal static class WorkspaceChipMenu
             pick();
         };
         return button;
+    }
+
+    // Whether the chip's name is wider than ChipTextCeiling, so its TextBlock shows it cut with an ellipsis. Measured
+    // on a copy without the ceiling, in the same font and size, before the chip is shown: the menu is built afresh on
+    // every open, so a name cannot change under a chip that already decided.
+    static bool Trimmed(TextBlock text)
+    {
+        var probe = new TextBlock { Text = text.Text, FontSize = text.FontSize, FontFamily = text.FontFamily, FontWeight = text.FontWeight };
+        probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        return probe.DesiredSize.Width > ChipTextCeiling;
     }
 
     // The widest a chip's name may be in the menu: about twenty-four characters at its 11 DIP text, wider than any

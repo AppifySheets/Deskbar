@@ -171,6 +171,17 @@ public class WorkspaceChipMenuTests
         Assert.Equal(longName, chip.ToolTip);
     });
 
+    // Task 37b7ecbe: a chip that shows its whole name has no tooltip, which only repeated the name and covered the
+    // chips beside it.
+    [Fact]
+    public void A_name_that_fits_has_no_tooltip() => StaThread.Run(() =>
+    {
+        var harness = Harness.Build(grouped: true);
+        var menu = WorkspaceChipMenu.Build(WorkspaceChipMenu.Entries(harness.Manager.State, withNone: true), Maybe<Guid>.None, _ => { }, null);
+
+        Assert.All(WorkspaceChipMenu.Chips(menu), chip => Assert.Null(chip.ToolTip));
+    });
+
     // The keyboard still works without menu rows: the chips are focusable buttons the Tab key and the arrows walk in a
     // cycle, Enter on one picks it (a button's own Enter), and the menu opens with the keyboard on the current choice.
     [Fact]
