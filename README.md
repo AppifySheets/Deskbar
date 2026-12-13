@@ -277,7 +277,7 @@ here would do: "move to Work, screen 2".
 The bar does not appear in `Alt+Tab` or on the taskbar. It stays bright while you hold the chord,
 drag an icon or have one of its menus open; otherwise it holds full strength for ten seconds after
 the pointer leaves and then dims over four seconds to 35%. All four of those numbers are sliders
-on Manage → Settings. A fully opaque setting means it never dims.
+on Manage's The bar page. A fully opaque setting means it never dims.
 
 ### The workspace row menu
 
@@ -949,12 +949,13 @@ More in [Where windows go](docs/features/where-windows-go.md).
 
 ## Manage
 
-Left-click the tray icon. Four tabs, and Manage opens on the first: **Settings**, which holds
-every setting and applies each one as you change it, **Shortcuts**, **Time** and **Deskbar Pro**.
+Left-click the tray icon. Manage lists its pages down the left and opens on **General**: General,
+The bar, Windows and **Shortcuts**, then under Tasks the Claude Code, Usage, Servers, GitHub and
+Voice notes pages, then **Time** and **Deskbar Pro**. Every setting applies as you change it.
 Workspaces and rules are not managed here; the bar and its menus do that.
 
 <p align="center">
-  <img src="docs/images/manage-settings.png" alt="Manage on the Settings tab: an explanation that every change applies at once, the Dimming slider at 75 percent with its description, the start of the Before it starts dimming section, Reset to defaults, and below the tabs the three checkboxes for docking, starting with Windows and checking GitHub, with the version at bottom right." />
+  <img src="docs/images/manage-settings.png" alt="Manage on The bar page: the list of pages down the left (General, The bar, Windows, Shortcuts, then under Tasks Claude Code, Usage, GitHub and Voice notes, then Time and Deskbar Pro), and on the right the bar's three boxes, the bottom strip's items, the Dimming slider at 35 percent, the start of Before it starts dimming, Reset the bar's look to defaults, and a footer saying boxes and sliders apply at once." />
 </p>
 <p align="center">
   <img src="docs/images/manage-shortcuts.png" alt="Manage on the Shortcuts tab: a paragraph on global shortcuts being exclusive, the Switch workspaces section with the chord box reading Win+Ctrl+Tab, Apply and Reset to default, and the hint hold Win+Ctrl, tap Tab to walk forwards, add Shift to walk backwards." />

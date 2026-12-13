@@ -8,9 +8,12 @@ Manage is Deskbar's settings window. Left-click the tray icon to open it.
 
 ## How to use it
 
-Manage has five tabs and opens on the first:
+Manage lists its pages down the left, like Windows' own Settings, and opens on General. Every box and slider applies as you change it, and the version you are running is at the bottom right of every page.
 
-- Settings holds every setting, in three sections, and each applies as you change it. The version you are running is at the bottom right.
+- General starts Deskbar with Windows and checks for updates.
+- The bar holds the bar's boxes, what its bottom strip shows, and its sliders.
+- Windows holds what Deskbar does to other programs' windows.
+- Under Tasks: Claude Code teaches Claude Code about Deskbar and sets how task sessions behave; Usage sets how many may run at once and what holds them back; GitHub holds the team intake and task issues; Voice notes holds the microphone beside the task boxes.
 - Servers holds the PCs that run Claude sessions for this one, when this PC may take a session itself, where each repo's sessions run, and this PC's own side as a server. See [Claude sessions on another PC](#claude-sessions-on-another-pc).
 - Shortcuts rebinds the switcher's chord and quick find's.
 - Time reports how long you have spent in each workspace today, this week (since Monday) and over the last thirty days, by group and by workspace, sortable. Only input counts, keyboard or mouse. Two minutes without either is idle, so a workspace left on screen overnight accrues nothing, and a machine that slept is not credited for the gap. Time is counted in fifteen-second slices.
@@ -20,11 +23,11 @@ Workspaces and rules are not managed here. The bar adds, renames, deletes and re
 
 ## Settings
 
-The Settings tab has three sections, and each change applies at once.
+Each change applies at once.
 
-The Deskbar on this PC section has the boxes **Start Deskbar with Windows**, **Check GitHub for new versions** and **Teach Claude Code about Deskbar**. The GitHub copy's autostart records the path of the exe you ran it from, so pick a permanent home for the exe before you tick it. The Microsoft Store copy starts through a startup task instead, and its update box checks the Store rather than GitHub.
+General has the boxes **Start Deskbar with Windows** and **Check GitHub for new versions**; **Teach Claude Code about Deskbar** is the first box on the Claude Code page. The GitHub copy's autostart records the path of the exe you ran it from, so pick a permanent home for the exe before you tick it. The Microsoft Store copy starts through a startup task instead, and its update box checks the Store rather than GitHub.
 
-The section for the bar has **Dock the bar to the edge of its screen**, the see-through band behind the workspace rows and the bar's top (on unless you untick it; it shows your wallpaper blurred, docked or floating, and keeps 85% of the bar's colour where there is no single picture to show; the strips along the top of each screen show their screen's wallpaper blurred too, and turn flat with it off), what the bottom strip shows, and the sliders:
+The bar page has **Dock the bar to the edge of its screen**, the see-through band behind the workspace rows and the bar's top (on unless you untick it; it shows your wallpaper blurred, docked or floating, and keeps 85% of the bar's colour where there is no single picture to show; the strips along the top of each screen show their screen's wallpaper blurred too, and turn flat with it off), what the bottom strip shows, and the sliders:
 
 - how faint the bar goes once the pointer is elsewhere;
 - how long it waits before dimming, and how long the dimming takes;
@@ -33,11 +36,11 @@ The section for the bar has **Dock the bar to the edge of its screen**, the see-
 - the fewest lines the window list keeps;
 - how blurred your wallpaper is behind the rows while the bar is docked (**Wallpaper blur**, 8 screen pixels unless you move it).
 
-You choose a slider's value by watching the bar while you drag. **Reset the bar's look to defaults** puts the sliders and the bottom strip back.
+You choose a slider's value by watching the bar while you drag. **Reset the bar's look to defaults**, at the bottom of the page, puts the sliders and the bottom strip back.
 
-The Windows on the desktop section has the outline around the window you are in, which also outlines the window you were in before it in dashes and the one before that in dots, the way the bar rings the workspaces you came from. It also has **Stop apps flashing on Windows' taskbar while Deskbar runs**, and the gap between tiled windows, which takes effect when you press Apply.
+The Windows page has the outline around the window you are in, which also outlines the window you were in before it in dashes and the one before that in dots, the way the bar rings the workspaces you came from. It also has **Stop apps flashing on Windows' taskbar while Deskbar runs**, and the gap between tiled windows, which takes effect when you press Apply.
 
-**Show the previous workspace on the strips and the taskbar** is in Manage too.
+**Show the previous workspace on the strips and the taskbar** is on The bar page.
 
 ## From a script
 
@@ -45,9 +48,9 @@ Some settings have a command: `see-through on|off`, `previous-workspace on|off`,
 
 ## Claude sessions on another PC
 
-The Servers tab pairs this PC with always-on Windows machines over your private network and shows how each one is doing. Deskbar sends no Claude credential over it: the other PC needs its own Claude Code, signed in. The Settings tab keeps the session cap and the machine-busy hold, with a line that links to the Servers tab.
+The Servers tab pairs this PC with always-on Windows machines over your private network and shows how each one is doing. Deskbar sends no Claude credential over it: the other PC needs its own Claude Code, signed in. The session cap and the machine-busy hold are on the Usage page, just above it in the list.
 
-The tab has four cards:
+The page has four cards:
 
 - **Servers** lists each paired PC on a row: a dot (green connected, amber connecting, red refused), its name with its state under it ("Connected, last heard just now", "Connecting, last try timed out"), its OS and labels, its CPU, memory and disk as three small bars with the numbers beside them, and its sessions working out of its cap, for example "3 / 6 working" or "6 / 6, full". A busy or full server's bars get an amber ring. A server that has not reported in the last 45 seconds shows "no reading yet", or when it was last seen. **Unpair** removes one. **Add a server** opens a form: type the other PC's address (for example `100.88.1.2:47821`) and the code it shows, then press **Pair**. The form is open on its own while no server is paired. A server that turned this PC down for good, for example after **Forget paired PC** there or when its certificate changed, reads "Refused" and has **Pair again**, which opens the form with its address filled in. If a pairing fails, the reason shows under the form. This PC always dials the other one; it never waits for a call.
 - **Overflow to this PC** is on by default. Off, a start no server can take waits for one. Its **CPU**, **Memory** and **Sessions here** lines read "Same as the busy hold (90%)" or "Same as the cap (10)" while they follow this PC's ordinary gates. **Set stricter** opens a box for a number of your own, **Apply** stores it, and **Reset** goes back to the gate. **This PC now** shows this PC's CPU, memory and disk the same way as a server's, and whether a start could overflow here now, for example "2 running, under the line".

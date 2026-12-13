@@ -20,7 +20,8 @@ namespace Deskbar.App;
 //     (`remote code`) and the paired PC with Forget (`remote forget`).
 // The other two cards are ManageWindow.Overflow.cs (`remote overflow`) and ManageWindow.RunOn.cs (`remote run-on`, and the
 // client's `remote repos`). Before PR 4 all of this was the Settings tab's "Claude sessions on another PC" section; the
-// Settings tab now keeps the session cap and the busy hold, with a line pointing here (OnShowServersTab).
+// session cap and the busy hold are on the Usage page now (Deskbar task 9ad3f492 split the Settings tab into pages), one
+// entry above this one in Manage's page list, so no line points here any more.
 //
 // Every handler is a thin adapter onto WorkspaceManager's setters (the settings) or IRemoteLink (pairing); the link host
 // follows the settings by itself, so nothing here restarts anything.
@@ -51,14 +52,13 @@ public partial class ManageWindow
         return brush;
     }
 
-    // Fills the boxes once and starts keeping the tab fresh. The Servers tab and the Settings tab's pointer to it are hidden
-    // when no link was passed in (the tests that build this window without App).
+    // Fills the boxes once and starts keeping the tab fresh. The Servers page is hidden when no link was passed in (the
+    // tests that build this window without App).
     void StartRemote()
     {
         if (remote is not { } link)
         {
             ServersTabItem.Visibility = Visibility.Collapsed;
-            ServersPointer.Visibility = Visibility.Collapsed;
             return;
         }
 
@@ -82,9 +82,6 @@ public partial class ManageWindow
             timer.Stop();
         };
     }
-
-    // The Settings tab's "Servers and overflow: Servers tab" line.
-    void OnShowServersTab(object s, RoutedEventArgs e) => ServersTabItem.IsSelected = true;
 
     // The private addresses this PC could listen on, Tailscale's labelled as such, with the stored one (or the default
     // choice) selected. A stored address that is no longer on this PC stays in the list, marked, so Apply does not

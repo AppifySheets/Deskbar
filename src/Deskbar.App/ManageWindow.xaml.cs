@@ -499,11 +499,23 @@ public partial class ManageWindow : Window
 
     // "Keep waiting sessions' caches warm" (AppState.ClaudeKeepWarm, task c7626c04) follows the resume box as that one
     // follows the tasks box: greyed and unticked while the resume is not in effect (AppState.ClaudeKeepWarmInEffect).
+    // The box is on the Usage page and the boxes it waits for are on the Claude Code page, so while it is greyed a line
+    // under it names the first of them that is off (teaching, then tasks, then resume: unticking an earlier one greys
+    // the later ones, so naming a later one would send you to a box you cannot tick) and links to that page.
     void ShowClaudeKeepWarm()
     {
-        ClaudeKeepWarm.IsEnabled = manager.State.ClaudeResumeInEffect;
-        ClaudeKeepWarm.IsChecked = manager.State.ClaudeKeepWarmInEffect;
+        var state = manager.State;
+        ClaudeKeepWarm.IsEnabled = state.ClaudeResumeInEffect;
+        ClaudeKeepWarm.IsChecked = state.ClaudeKeepWarmInEffect;
+        ClaudeKeepWarmNeeds.Visibility = state.ClaudeResumeInEffect ? Visibility.Collapsed : Visibility.Visible;
+        ClaudeKeepWarmNeedsBox.Text =
+            !state.ClaudeSkill ? "Teach Claude Code about Deskbar"
+            : !state.ClaudeTasksInEffect ? "Claude Code sessions keep their tasks in the task list"
+            : "Resume the sessions of open tasks after a restart or a crash";
     }
+
+    // The keep-warm line's link: opens the Claude Code page, where the resume box is.
+    void OnShowClaudePage(object s, RoutedEventArgs e) => ClaudeTabItem.IsSelected = true;
 
     // ClaudeSessions reads the setting on every poll; a round under way finishes. SetClaudeKeepWarm ignores an unchanged
     // value, so ShowClaudeKeepWarm ticking the box writes nothing.
