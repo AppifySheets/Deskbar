@@ -2928,7 +2928,7 @@ public partial class App : Application
         // this app's settings through WorkspaceHostSettings and compares folders by Windows' rules (HostPaths.Windows).
         remoteHosting = new Deskbar.Hosting.RemoteHosting(hostSettings,
             Deskbar.Core.Control.HostPaths.Windows(Deskbar.Windows.Control.LongPath.Of), remoteLink!, new Deskbar.Windows.Claude.ClaudeCli(),
-            new Deskbar.Windows.Claude.GitCli(), Path.Combine(AppPaths.NewStateDir, "remote"), claudeSessions.Live,
+            new Deskbar.Windows.Claude.GitCli(), Path.Combine(AppPaths.NewStateDir, "remote"), claudeSessions.LiveRead,
             claudeSessions.BusyHold, ClickTrace.Write,
             // Its rows say whether its permission card is in effect, so the client knows a hosted dialog's card will come.
             relaysCards: () => manager.State.ClaudePermissionsInEffect && permissionHookSupported,

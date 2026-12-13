@@ -93,7 +93,8 @@ public sealed class RemoteHosting : IDisposable
     /// <param name="settings">The host's settings this reads at each start (the role switch, the work root, Claude tasks).</param>
     /// <param name="paths">This host's path rules (HostPaths): how its own folders are compared.</param>
     /// <param name="stateFolder">The remote state folder (…\Deskbar\remote); the records are kept in hosted.json there.</param>
-    /// <param name="live">Each successful poll of `claude agents` on this PC (ClaudeSessions.Live).</param>
+    /// <param name="live">Each successful poll of `claude agents` on this PC, with when it was asked for
+    /// (ClaudeSessions.LiveRead, Deskbar task 38c80a1e).</param>
     /// <param name="busyHold">The machine-busy hold's reason while it holds (ClaudeSessions.BusyHold).</param>
     /// <param name="relaysCards">Whether this PC's permission card is in effect (its setting on and its Claude Code able to
     /// run the hook), so a hosted session's questions register here and are relayed (HostedRows.RelaysCards).</param>
@@ -104,7 +105,7 @@ public sealed class RemoteHosting : IDisposable
     /// the local cap counts them (ClaudeRunning.Count: busy, turn not over, the hooks' turn marks heeded); a start is refused
     /// once that reaches the cap (IHostSettings.ClaudeMaxSessions). Idle sessions waiting for an answer take no slot.</param>
     public RemoteHosting(IHostSettings settings, HostPaths paths, IRemoteLink link, IClaudeCli claude, IGit git, string stateFolder,
-        IObservable<IReadOnlyCollection<ClaudeAgent>> live, Func<Maybe<string>> busyHold, Action<string> trace, Func<bool>? relaysCards = null,
+        IObservable<AgentsRead> live, Func<Maybe<string>> busyHold, Action<string> trace, Func<bool>? relaysCards = null,
         Func<HostedActRequest, Task<Result<HostedActOutcome>>>? act = null,
         Func<IReadOnlyDictionary<string, long>>? sessionMemory = null,
         Func<int>? sessionsInTurn = null, Func<string, string, Maybe<HostedWarmth>>? warmth = null,
@@ -1258,9 +1259,9 @@ public sealed class RemoteHosting : IDisposable
     // ---- rows ----
 
     // After every poll: records follow their sessions (HostedBook.Seen); then the client is sent every record.
-    void Polled(IReadOnlyCollection<ClaudeAgent> agents)
+    void Polled(AgentsRead read)
     {
-        var listed = agents.Select(a => new ListedSession(a.ShortId.GetValueOrDefault(), a.SessionId, a.Busy, a.HasProcess)).ToList();
+        var listed = read.Agents.Select(a => new ListedSession(a.ShortId.GetValueOrDefault(), a.SessionId, a.Busy, a.HasProcess)).ToList();
         // Which of our running or ended records are listed with no process but wait on a question at their start (Deskbar
         // task d077ef48, HostedBook.Seen): judged before the lock, since it reads files, and only for such rows (rare).
         HostedBook before;
@@ -1274,7 +1275,8 @@ public sealed class RemoteHosting : IDisposable
             .ToHashSet();
         lock (gate)
         {
-            var next = book.Seen(listed, now, (_, row) => waiting.Contains(row.SessionId));
+            // Judged as of when the list was read, not now (Deskbar task 38c80a1e, HostedBook.Seen): it can arrive minutes late.
+            var next = book.Seen(listed, now, (_, row) => waiting.Contains(row.SessionId), read.ReadAt);
             // Fresh records the book drops now (a day after they ended): their worktrees may go (RemoveFresh), on the pool.
             book.Sessions.Where(s => s.Fresh && s.Folder.Length > 0 && next.Of(s.TaskId).HasNoValue).ToList()
                 .ForEach(s => _ = Task.Run(() => RemoveFresh(s.TaskId, s.Folder, "its record ended a day ago")));

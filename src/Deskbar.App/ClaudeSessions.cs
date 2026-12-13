@@ -211,6 +211,9 @@ public sealed partial class ClaudeSessions : IDisposable
     readonly Action<string>? trace;
 
     readonly ReplaySubject<IReadOnlyCollection<ClaudeAgent>> live = new(1);
+    // The same lists with the moment each was asked for (Deskbar task 38c80a1e, AgentsRead): the list comes back through
+    // this (UI) scheduler, so a held-up thread can hand it on minutes after it was read.
+    readonly ReplaySubject<AgentsRead> liveRead = new(1);
     readonly Subject<System.Reactive.Unit> stopping = new();
     readonly SerialDisposable readCall = new();
     readonly SerialDisposable resumeCall = new();
@@ -564,6 +567,12 @@ public sealed partial class ClaudeSessions : IDisposable
 
     /// <summary>Every list `claude agents --json` gave that could be read, latest first to a new subscriber.</summary>
     public IObservable<IReadOnlyCollection<ClaudeAgent>> Live => live.AsObservable();
+
+    /// <summary>
+    /// Live's lists, each with when it was asked for (Deskbar task 38c80a1e). The hosting server judges its records by it
+    /// (HostedBook.Seen's readAt), so a list that arrives late does not end a session that started after it was read.
+    /// </summary>
+    public IObservable<AgentsRead> LiveRead => liveRead.AsObservable();
 
     /// <summary>
     /// Whether Deskbar is taking a message to this session right now (task 573d3323, see takingMessage): from the moment
@@ -2135,6 +2144,7 @@ public sealed partial class ClaudeSessions : IDisposable
         stopping.OnNext(System.Reactive.Unit.Default);
         subscriptions.Dispose();
         live.OnCompleted();
+        liveRead.OnCompleted();
         listProblem.OnCompleted();
         takingMessageChanged.OnCompleted();
     }
@@ -2145,13 +2155,15 @@ public sealed partial class ClaudeSessions : IDisposable
     {
         if (reading) return;
         reading = true;
+        // When the list is asked for, before the CLI runs: whatever the list says, it says as of no earlier than this.
+        var askedAt = scheduler.Now;
         // The error path matters (Ruling 13): a fault the CLI did not turn into a Result would otherwise be an unhandled
         // exception on the dispatcher, and `reading` would stay set, so no list would ever be read again.
         readCall.Disposable = OffThread(() => cli.Run(AgentsArguments, null, ReadTimeout)).Subscribe(
             read =>
             {
                 reading = false;
-                Heard(read);
+                Heard(read, askedAt);
             },
             error =>
             {
@@ -2177,7 +2189,7 @@ public sealed partial class ClaudeSessions : IDisposable
     static Maybe<string> Problem(string error) =>
         $"Claude Code's list of sessions cannot be read, so nothing is resumed: {string.Join(" ", error.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))}";
 
-    void Heard(Result<string> read)
+    void Heard(Result<string> read, DateTimeOffset askedAt)
     {
         // Turned off while the read was out: its answer is not wanted.
         if (!manager.State.ClaudeTasksInEffect) return;
@@ -2394,6 +2406,7 @@ public sealed partial class ClaudeSessions : IDisposable
             .ForEach(Stop);
 
         live.OnNext(listed);
+        liveRead.OnNext(new AgentsRead(listed, askedAt));
         Drain();
     }
 
