@@ -9,7 +9,7 @@ using Deskbar.Core.Remote;
 
 namespace Deskbar.Windows.Tests.Remote;
 
-// What Manage's "Claude sessions on another PC" section drives, end to end and without the window: two link hosts in one
+// What Manage's Servers tab (before server-first placement PR 4, the "Claude sessions on another PC" section) drives, end to end and without the window: two link hosts in one
 // process, each with its own settings and secret store, talking over loopback with real TLS. It stands in for the live
 // check the plan asked for (task 8, step 3), which would have meant starting a second Deskbar on the user's desktop.
 // Every wait is bounded and polls for the condition, so a slow machine slows the test but does not fail it.

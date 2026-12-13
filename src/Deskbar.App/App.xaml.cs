@@ -4730,8 +4730,12 @@ public partial class App : Application
             tools: new ManageWindow.ToolActions(
                 Deskbar.Windows.Claude.ToolLocator.Missing,
                 () => claudeActions?.InstallTools() ?? Result.Failure("Claude sessions are not ready yet. Try again in a moment.")),
-            // Plan task 8: the "Claude sessions on another PC" section pairs, shows and sets up the remote link.
+            // The Servers tab (server-first placement PR 4) pairs, shows and sets up the remote link, the overflow line and
+            // where each repo's sessions run.
             remote: remoteLink,
+            // Its "This PC now": the bar's shared readings, and this PC's load against the overflow line.
+            stats: systemStats,
+            placementLoad: () => claudeSessions?.PlacementLoad() ?? Core.Remote.ThisPcLoad.Unknown,
             // The task issue switches' effective state, from what the writer has learned (ManageWindow.TaskIssues.cs).
             taskIssues: taskIssueWriter);
         manageWindow.Closed += (_, _) => manageWindow = null;

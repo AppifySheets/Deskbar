@@ -169,6 +169,13 @@
                         </StackPanel>
                         <TextBlock TextWrapping="Wrap" Margin="60,2,0,0" Opacity="0.75"
                                    Text="It lets go once CPU is 20 points and memory 5 points under those. Your own clicks and comments are never held."/>
+                        <!-- Servers, overflow and Run sessions on moved to the Servers tab (server-first placement PR 4, layout B
+                             of the mockup .claude-mockups/manage-servers/index.html): the cap and the busy hold stay here, and
+                             this line points to the rest. Hidden with the tab when no remote link was passed in (the tests). -->
+                        <TextBlock x:Name="ServersPointer" TextWrapping="Wrap" Margin="60,6,0,0">
+                            <Run Text="Servers and overflow:"/>
+                            <Hyperlink Click="OnShowServersTab"><Run Text="Servers tab"/></Hyperlink>
+                        </TextBlock>
                         <!-- Why Claude Code's list of sessions cannot be read (Ruling 20; ClaudeSessions.ListProblem):
                              `claude` missing from the PATH, or a read that failed or could not be parsed. Then nothing is
                              resumed or adopted, and without this line nothing in Deskbar would say so. Hidden while the
@@ -241,58 +248,6 @@
                         <TextBlock TextWrapping="Wrap" Margin="40,6,0,0"
                                    Text="Deskbar opens one issue a minute for open tasks in the repositories that are on."/>
                         <StackPanel x:Name="TaskIssuesPanel" Margin="40,6,0,0"/>
-                        <!-- CLAUDE SESSIONS ON ANOTHER PC (docs/superpowers/specs/2026-12-07-remote-sessions-design.md, plan task 8;
-                             ManageWindow.Remote.cs). Two halves on one machine: "This PC" is the client that dials a server, the
-                             checkbox below it makes this PC the always-on server. Status lines are LinkStatusText, refreshed on the
-                             link's Changed and every 30 s. Text boxes apply with their button, like the session cap above. -->
-                        <StackPanel x:Name="RemoteSection">
-                        <TextBlock Text="Claude sessions on another PC" FontWeight="SemiBold" Margin="40,14,0,0"/>
-                        <TextBlock Text="This PC" Margin="40,6,0,0" Opacity="0.75"/>
-                        <StackPanel Orientation="Horizontal" Margin="60,4,0,0">
-                            <TextBlock Text="Root folder for my repos" VerticalAlignment="Center"/>
-                            <TextBox x:Name="RemoteReposBox" Width="260" Margin="8,0,0,0"/>
-                            <Button Content="Apply" Margin="8,0,0,0" Padding="12,0" Click="OnApplyRemoteRepos"/>
-                        </StackPanel>
-                        <StackPanel x:Name="RemotePairRow" Orientation="Horizontal" Margin="60,6,0,0">
-                            <TextBlock Text="Server" VerticalAlignment="Center"/>
-                            <TextBox x:Name="RemoteServerBox" Width="170" Margin="8,0,0,0"/>
-                            <TextBlock Text="Code" Margin="12,0,0,0" VerticalAlignment="Center"/>
-                            <TextBox x:Name="RemoteCodeBox" Width="130" Margin="8,0,0,0"/>
-                            <Button x:Name="RemotePairButton" Content="Pair" Margin="8,0,0,0" Padding="12,0" Click="OnRemotePair"/>
-                        </StackPanel>
-                        <!-- One row per paired server, built in code (ManageWindow.Remote.cs, ShowServers): its Unpair button
-                             above its status line, as the single Unpair button and line stood here before several servers. With
-                             no server, one row with the "Not paired" (or problem) line and no button. -->
-                        <StackPanel x:Name="RemoteServersPanel"/>
-                        <TextBlock x:Name="RemotePairResult" TextWrapping="Wrap" Margin="60,2,0,0" Opacity="0.75"/>
-                        <CheckBox x:Name="RemoteServerOnBox" Margin="40,10,0,0" Checked="OnRemoteServerToggled" Unchecked="OnRemoteServerToggled">
-                            <TextBlock TextWrapping="Wrap" Text="Run Claude sessions for another PC"/>
-                        </CheckBox>
-                        <TextBlock TextWrapping="Wrap" Margin="60,2,0,0" Opacity="0.75"
-                                   Text="Turn this on on the always-on machine. This PC then accepts one paired PC over your private network. Windows may ask whether Deskbar may accept connections: allow it. Sessions do not run there yet."/>
-                        <StackPanel x:Name="RemoteServerPanel">
-                            <StackPanel Orientation="Horizontal" Margin="60,6,0,0">
-                                <TextBlock Text="Root folder for remote work" VerticalAlignment="Center"/>
-                                <TextBox x:Name="RemoteWorkRootBox" Width="260" Margin="8,0,0,0"/>
-                                <Button Content="Apply" Margin="8,0,0,0" Padding="12,0" Click="OnApplyRemoteWorkRoot"/>
-                            </StackPanel>
-                            <StackPanel Orientation="Horizontal" Margin="60,6,0,0">
-                                <TextBlock Text="Listen on" VerticalAlignment="Center"/>
-                                <ComboBox x:Name="RemoteAddressBox" Width="230" Margin="8,0,0,0"/>
-                                <TextBlock Text="Port" Margin="12,0,0,0" VerticalAlignment="Center"/>
-                                <TextBox x:Name="RemotePortBox" Width="80" Margin="8,0,0,0"/>
-                                <Button Content="Apply" Margin="8,0,0,0" Padding="12,0" Click="OnApplyRemoteListen"/>
-                            </StackPanel>
-                            <StackPanel Orientation="Horizontal" Margin="60,6,0,0">
-                                <Button x:Name="RemoteShowCodeButton" Content="Show pairing code" Padding="12,0" Click="OnRemoteShowCode"/>
-                                <TextBlock x:Name="RemoteCodeText" Margin="8,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap" IsHitTestVisible="True"/>
-                            </StackPanel>
-                            <StackPanel Orientation="Horizontal" Margin="60,6,0,0">
-                                <TextBlock x:Name="RemoteServerText" TextWrapping="Wrap" VerticalAlignment="Center"/>
-                                <Button x:Name="RemoteForgetButton" Content="Forget paired PC" Margin="12,0,0,0" Padding="12,0" Click="OnRemoteForget"/>
-                            </StackPanel>
-                        </StackPanel>
-                        </StackPanel>
                         <!-- "Open a started task in its own window" (task bf20f870) stood here until task bb7c200c: an add
                              box's start now opens nothing, and the bar's "running · pending" chip lists the task. -->
 
@@ -501,6 +456,176 @@
                     </StackPanel>
                     </ScrollViewer>
                 </DockPanel>
+            </TabItem>
+            <!-- SERVERS (server-first placement PR 4, docs/superpowers/specs/2026-12-12-server-first-placement-design.md,
+                 "Manage"; Petre picked layout B of the mockup .claude-mockups/manage-servers/index.html). Everything about
+                 where task sessions run lives here, in four cards in the Windows Settings style:
+                   Servers              one grid row per paired server (state, OS and labels, load, sessions, Unpair) and
+                                        the Add a server form; the twin of `remote pair|unpair|status`
+                   Overflow to this PC  when a start no server can take may run here; `remote overflow`
+                   Run sessions on      one placement per repo folder; `remote run-on`, and the client's repos root
+                                        (`remote repos`)
+                   This PC as a server  the server role and its settings: `remote server|root|labels|code|forget`
+                 The rows and the overflow lines change with the link and the settings, so they are built in code
+                 (ManageWindow.Remote.cs, ManageWindow.Overflow.cs, ManageWindow.RunOn.cs); this XAML holds the frames.
+                 The cards take the Fluent theme's own card brushes, so they follow light and dark mode. -->
+            <TabItem x:Name="ServersTabItem" Header="Servers">
+                <ScrollViewer x:Name="ServersScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel x:Name="RemoteSection" Margin="16,8,16,14">
+                        <StackPanel.Resources>
+                            <Style x:Key="ServersCard" TargetType="Border">
+                                <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}"/>
+                                <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}"/>
+                                <Setter Property="BorderThickness" Value="1"/>
+                                <Setter Property="CornerRadius" Value="8"/>
+                                <Setter Property="Padding" Value="14,12"/>
+                                <Setter Property="Margin" Value="0,10,0,0"/>
+                            </Style>
+                            <!-- A card's subtitle and the grid's column heads: small and dim, as in the mockup. -->
+                            <Style x:Key="ServersNote" TargetType="TextBlock">
+                                <Setter Property="FontSize" Value="12"/>
+                                <Setter Property="Opacity" Value="0.65"/>
+                                <Setter Property="TextWrapping" Value="Wrap"/>
+                            </Style>
+                        </StackPanel.Resources>
+                        <TextBlock TextWrapping="Wrap" FontSize="13" Opacity="0.75"
+                                   Text="Task sessions start on a server first. This PC takes a start only when no server can, and only while it is under its overflow line."/>
+
+                        <!-- SERVERS: the grid (ShowServers) and the Add a server form. The form shows while no server is
+                             paired, after Add a server, and after a refused server's Pair again, which fills in its address. -->
+                        <Border Style="{StaticResource ServersCard}">
+                            <StackPanel>
+                                <DockPanel>
+                                    <Button x:Name="RemoteAddServerButton" DockPanel.Dock="Right" Content="Add a server" Padding="12,0"
+                                            Style="{DynamicResource AccentButtonStyle}" Click="OnRemoteAddServer"/>
+                                    <TextBlock Text="Servers" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                </DockPanel>
+                                <!-- Built in code: a head row, then one row per paired server, or one line when none is. -->
+                                <Grid x:Name="RemoteServersGrid" Margin="0,8,0,0"/>
+                                <Border x:Name="RemotePairRow" Margin="0,8,0,0" Padding="12,10" CornerRadius="6" Background="#2E000000">
+                                    <StackPanel>
+                                        <WrapPanel Orientation="Horizontal">
+                                            <TextBlock Text="Address" VerticalAlignment="Center"/>
+                                            <TextBox x:Name="RemoteServerBox" Width="170" Margin="8,0,0,0" ToolTip="host:port"/>
+                                            <TextBlock Text="Code" Margin="12,0,0,0" VerticalAlignment="Center"/>
+                                            <TextBox x:Name="RemoteCodeBox" Width="130" Margin="8,0,0,0" ToolTip="The code from the server"/>
+                                            <Button x:Name="RemotePairButton" Content="Pair" Margin="8,0,0,0" Padding="12,0"
+                                                    Style="{DynamicResource AccentButtonStyle}" Click="OnRemotePair"/>
+                                            <Button x:Name="RemotePairCancel" Content="Cancel" Margin="8,0,0,0" Padding="12,0" Click="OnRemotePairCancel"/>
+                                        </WrapPanel>
+                                        <TextBlock Style="{StaticResource ServersNote}" Margin="0,4,0,0"
+                                                   Text="Get the code on the server: Servers tab, This PC as a server, Show pairing code."/>
+                                    </StackPanel>
+                                </Border>
+                                <TextBlock x:Name="RemotePairResult" TextWrapping="Wrap" Margin="0,4,0,0" Opacity="0.75"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- OVERFLOW TO THIS PC (AppState.Overflow*): the switch, then the CPU, Memory and Sessions lines,
+                             each "Same as ..." while unset, and This PC now. The lines are built in code (ManageWindow.Overflow.cs). -->
+                        <Border Style="{StaticResource ServersCard}">
+                            <StackPanel>
+                                <DockPanel>
+                                    <CheckBox x:Name="OverflowOnBox" DockPanel.Dock="Right" Content="On" VerticalAlignment="Center"
+                                              Checked="OnOverflowToggled" Unchecked="OnOverflowToggled"/>
+                                    <StackPanel>
+                                        <TextBlock Text="Overflow to this PC" FontWeight="SemiBold"/>
+                                        <TextBlock x:Name="OverflowSubtitle" Style="{StaticResource ServersNote}"/>
+                                    </StackPanel>
+                                </DockPanel>
+                                <Grid x:Name="OverflowGrid" Margin="0,10,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="120"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- RUN SESSIONS ON (AppState.SessionHosts): one row per repo folder with a placement, built in code
+                             (ManageWindow.RunOn.cs), and the client's "Root folder for my repos" under it. -->
+                        <Border Style="{StaticResource ServersCard}">
+                            <StackPanel>
+                                <DockPanel>
+                                    <Button x:Name="RunOnAddFolderButton" DockPanel.Dock="Right" Content="Add folder" Padding="12,0" Click="OnRunOnAddFolder"/>
+                                    <StackPanel>
+                                        <TextBlock Text="Run sessions on" FontWeight="SemiBold"/>
+                                        <TextBlock Style="{StaticResource ServersNote}" Text="Per repo folder. A folder that is not listed runs Auto."/>
+                                    </StackPanel>
+                                </DockPanel>
+                                <Grid x:Name="RunOnGrid" Margin="0,8,0,0"/>
+                                <WrapPanel Orientation="Horizontal" Margin="0,10,0,0">
+                                    <TextBlock Text="Root folder for my repos" VerticalAlignment="Center"/>
+                                    <TextBox x:Name="RemoteReposBox" Width="260" Margin="8,0,0,0"/>
+                                    <Button Content="Apply" Margin="8,0,0,0" Padding="12,0" Click="OnApplyRemoteRepos"/>
+                                </WrapPanel>
+                                <TextBlock Style="{StaticResource ServersNote}" Margin="0,2,0,0"
+                                           Text="Where your repos sit on this PC, so a server puts each one at the same place under its own work folder."/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- THIS PC AS A SERVER: the role switch, and while it is on the server's own settings. -->
+                        <Border Style="{StaticResource ServersCard}">
+                            <StackPanel>
+                                <DockPanel>
+                                    <CheckBox x:Name="RemoteServerOnBox" DockPanel.Dock="Right" Content="On" VerticalAlignment="Center"
+                                              Checked="OnRemoteServerToggled" Unchecked="OnRemoteServerToggled"/>
+                                    <StackPanel>
+                                        <TextBlock Text="This PC as a server" FontWeight="SemiBold"/>
+                                        <TextBlock Style="{StaticResource ServersNote}" Text="Run Claude sessions for another PC"/>
+                                    </StackPanel>
+                                </DockPanel>
+                                <StackPanel x:Name="RemoteServerPanel">
+                                    <TextBlock Style="{StaticResource ServersNote}" Margin="0,6,0,0"
+                                               Text="Turn this on on the always-on machine. This PC then accepts paired PCs over your private network. Windows may ask whether Deskbar may accept connections: allow it."/>
+                                    <Grid Margin="0,10,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="120"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                        </Grid.RowDefinitions>
+                                        <TextBlock Grid.Row="0" Text="Work folder" VerticalAlignment="Center"/>
+                                        <WrapPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal">
+                                            <TextBox x:Name="RemoteWorkRootBox" Width="260"/>
+                                            <Button Content="Apply" Margin="8,0,0,0" Padding="12,0" Click="OnApplyRemoteWorkRoot"/>
+                                        </WrapPanel>
+                                        <TextBlock Grid.Row="1" Text="Listen on" VerticalAlignment="Center" Margin="0,6,0,0"/>
+                                        <WrapPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" Margin="0,6,0,0">
+                                            <ComboBox x:Name="RemoteAddressBox" Width="230"/>
+                                            <TextBlock Text="Port" Margin="12,0,0,0" VerticalAlignment="Center"/>
+                                            <TextBox x:Name="RemotePortBox" Width="80" Margin="8,0,0,0"/>
+                                            <Button Content="Apply" Margin="8,0,0,0" Padding="12,0" Click="OnApplyRemoteListen"/>
+                                        </WrapPanel>
+                                        <!-- The labels as chips (AppState.RemoteLabels, `remote labels`), built in code. -->
+                                        <TextBlock Grid.Row="2" Text="Labels" VerticalAlignment="Top" Margin="0,10,0,0"/>
+                                        <StackPanel Grid.Row="2" Grid.Column="1" Margin="0,8,0,0">
+                                            <WrapPanel x:Name="RemoteLabelsPanel" Orientation="Horizontal"/>
+                                            <TextBlock Style="{StaticResource ServersNote}" Margin="0,2,0,0"
+                                                       Text="Letters, digits and dashes. A paired PC can send a repo to &quot;Label: gpu&quot;. Its machine name and OS always match, so they are not labels."/>
+                                        </StackPanel>
+                                        <TextBlock Grid.Row="3" Text="Paired PC" VerticalAlignment="Top" Margin="0,10,0,0"/>
+                                        <StackPanel Grid.Row="3" Grid.Column="1" Margin="0,8,0,0">
+                                            <WrapPanel Orientation="Horizontal">
+                                                <Button x:Name="RemoteShowCodeButton" Content="Show pairing code" Padding="12,0" Click="OnRemoteShowCode"/>
+                                                <TextBlock x:Name="RemoteCodeText" Margin="8,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap" IsHitTestVisible="True"/>
+                                            </WrapPanel>
+                                            <WrapPanel Orientation="Horizontal" Margin="0,6,0,0">
+                                                <TextBlock x:Name="RemoteServerText" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                                <Button x:Name="RemoteForgetButton" Content="Forget paired PC" Margin="12,0,0,0" Padding="12,0" Click="OnRemoteForget"/>
+                                            </WrapPanel>
+                                        </StackPanel>
+                                    </Grid>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
             </TabItem>
             <!-- There is no Workspaces tab. Petre (2026-11-22): "managing workspaces from within settings is not needed
                  anymore". The bar adds, renames, deletes and reorders workspaces (its menus and its edit mode), and
