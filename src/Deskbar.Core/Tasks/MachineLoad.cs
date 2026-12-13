@@ -10,7 +10,7 @@ namespace Deskbar.Core.Tasks;
 // working, and two tasks stopped their test runs for it.
 //
 // This class decides ONE thing: whether the machine is busy now. ClaudeSessions feeds it the bar's own load readings
-// (Deskbar.Windows' SystemStats, one sample a second: CPU as Task Manager's % Processor Utility, memory as the share of RAM
+// (Deskbar.Windows' SystemStats, one sample a second: CPU as Task Manager's % Processor Time, memory as the share of RAM
 // in use), and while it says busy:
 //   * the pace (UsagePace, PaceMode.Busy) is 0 for Deskbar's own work, so task starts, subtasks, resumes, the keeper's
 //     limit resumes, the wrap_up and held wakes and Deskbar's own messages all wait in the queue the pace already uses.
@@ -22,7 +22,10 @@ namespace Deskbar.Core.Tasks;
 // Both thresholds and the window are Petre's settings (AppState.MachineBusy*, Manage's box, `machine-busy`).
 //
 // THE NUMBERS ARE MEASURED, NOT GUESSED (typeperf, one sample a second for three minutes on 2026-11-30, 11:55, on the
-// 32-thread, 64 GB PC this runs on, with Petre working and several sessions open):
+// 32-thread, 64 GB PC this runs on, with Petre working and several sessions open). The CPU figures below are % Processor
+// Utility, which the bar read until Deskbar task 1ebbfdac moved it to % Processor Time, Task Manager's figure since 2025.
+// On a boosting CPU the time share reads lower (43% against 72% on 2026-12-12), so the same load now averages lower and an
+// 80% two-minute average is, if anything, a later and surer sign of saturation than before:
 //   * CPU averaged 18%; a single second went past 100% (Processor Utility counts turbo) and six seconds passed 60%, but
 //     the highest 15-second average was 47%, the highest 30-second one 31% and the highest 60-second one 22%. A build's
 //     burst is seconds long, so a two-minute average sees through it, and 80% over two minutes means the machine is

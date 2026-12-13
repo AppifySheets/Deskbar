@@ -9,8 +9,14 @@ namespace Deskbar.Windows.Performance;
 //
 // Percentages are 0..100 and read the way Task Manager's Performance tab reads them, so the bar and the tab
 // it opens agree:
-//   CPU     \Processor Information(_Total)\% Processor Utility, Task Manager's own counter since Windows 8.
-//           It passes 100 on a boosting CPU and is clamped. Falls back to % Processor Time where it is missing.
+//   CPU     \Processor Information(_Total)\% Processor Time: the share of time the logical processors were not
+//           idle, which is what Task Manager shows since Windows 11 24H2's May 2025 update (KB5058411). Before it,
+//           Task Manager's Processes and Performance tabs read % Processor Utility, and so did the bar. Utility
+//           scales busy time by the clock against the base frequency, so on a boosting CPU it reads far above the
+//           time share: on the i9-14900K this runs on, 72% against Task Manager's 43% (typeperf, 2026-12-12).
+//           That was Deskbar task 1ebbfdac, "deskbar cpu and task manager cpu readings seem to diverge". The old
+//           figure is still in Task Manager as the hidden "CPU Utility" column on its Details tab. Falls back to
+//           \Processor(_Total), the same time share, on a Windows without Processor Information.
 //   Memory  in use over installed, from GlobalMemoryStatusEx.
 //   Disk    ACTIVE TIME, 100 minus % Idle Time, of the busiest physical disk. Task Manager shows one graph per
 //           disk; the bar has room for one, and the busiest is the one that explains a slow machine. A disk whose
@@ -51,7 +57,7 @@ public sealed class SystemStats : ISystemStats, Deskbar.Core.Remote.ILoadReading
     public SystemStats()
     {
         pdh = Pdh.Open().AsMaybe();
-        cpu = pdh.Bind(p => p.Add(@"\Processor Information(_Total)\% Processor Utility")
+        cpu = pdh.Bind(p => p.Add(@"\Processor Information(_Total)\% Processor Time")
             .Or(() => p.Add(@"\Processor(_Total)\% Processor Time")));
         disk = pdh.Bind(p => p.Add(@"\PhysicalDisk(*)\% Idle Time"));
         // The disk's own evidence of work, read in the same collection as its idle time, so a disk whose idle
