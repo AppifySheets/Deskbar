@@ -475,7 +475,7 @@ public class ClaudeTaskActionsTests
     public void Going_to_a_task_whose_session_runs_on_the_server_opens_an_ssh_terminal_on_it()
     {
         using var rig = new Rig();
-        var target = new Deskbar.Core.Remote.SshAttachTarget("10.0.0.5", Maybe.From(@"pharm\me"), @"C:\Users\me\.local\bin\claude.exe", "884c127f", Deskbar.Core.Remote.HostOs.Windows);
+        var target = new Deskbar.Core.Remote.SshAttachTarget("10.0.0.5", Maybe.From(@"corp\me"), @"C:\Users\me\.local\bin\claude.exe", "884c127f", Deskbar.Core.Remote.HostOs.Windows);
         rig.HostedTarget = _ => target;
         var task = rig.HostedTask();
         rig.Listed();
