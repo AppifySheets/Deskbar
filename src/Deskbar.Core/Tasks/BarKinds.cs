@@ -44,7 +44,7 @@ public static class BarKinds
         // A queued line (task 0a64f87a, InboxMark.WaitsForSlot) is Claude's work that runs by itself, as the two holds are.
         // A task Petre held by hand (task 5e98db4d, InboxMark.HeldByYou) falls under "working" as the idle or not-started line
         // it used to wear did, so the bar keeps or sheds it exactly as before (FloatingBar.KindLinesOf).
-        InboxMark.Working or InboxMark.Idle or InboxMark.UsageLimit or InboxMark.MachineBusy or InboxMark.WaitsForSlot or InboxMark.HeldByYou => BarKind.Working,
+        InboxMark.Working or InboxMark.Idle or InboxMark.MergedNotRunning or InboxMark.UsageLimit or InboxMark.MachineBusy or InboxMark.WaitsForSlot or InboxMark.HeldByYou => BarKind.Working,
         _ => Maybe<BarKind>.None,
     };
 

@@ -17,6 +17,8 @@ public class BarKindsTests
     [InlineData(InboxMark.DeployUnchecked, BarKind.Finished)]
     [InlineData(InboxMark.Working, BarKind.Working)]
     [InlineData(InboxMark.Idle, BarKind.Working)]
+    // Task 4eb1c69b: merged, not running yet, keeps the idle line's kind.
+    [InlineData(InboxMark.MergedNotRunning, BarKind.Working)]
     [InlineData(InboxMark.UsageLimit, BarKind.Working)]
     [InlineData(InboxMark.MachineBusy, BarKind.Working)]
     // Task 0a64f87a: a line queued for a free slot is Claude's work too.

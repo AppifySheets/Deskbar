@@ -157,7 +157,7 @@ public enum InboxSection { Pinned, Permissions, Questions, WentQuiet, Merges, De
 // eleven held tasks showed on no card. A hold until the limits are back (ReserveStop.LimitsHeldLine) is not this mark: it
 // is a wait for the usage and keeps UsageLimit. Its own raised-hand mark, so the card can count it beside the three
 // waits. Added last, as WaitsForSlot was.
-public enum InboxMark { Asks, WentQuiet, Finished, FinishedNotRunning, Working, Idle, UsageLimit, Note, Closed, Snoozed, AsksPermission, WaitsForDeploy, ReadyToMerge, DeployUnchecked, WaitsForMerge, NotStarted, MachineBusy, WaitsForSlot, HeldByYou }
+public enum InboxMark { Asks, WentQuiet, Finished, FinishedNotRunning, Working, Idle, UsageLimit, Note, Closed, Snoozed, AsksPermission, WaitsForDeploy, ReadyToMerge, DeployUnchecked, WaitsForMerge, NotStarted, MachineBusy, WaitsForSlot, HeldByYou, MergedNotRunning }
 
 /// <summary>
 /// One line of the Inbox: the task, its tab and section, its mark, when its state began (the time the line shows), whether
@@ -537,6 +537,14 @@ public static class InboxTabs
         : TaskViews.AtWork(task) && (busy?.Invoke(task) ?? true) ? InboxMark.Working
         // An open pull request and nothing asked of him: it waits for someone else's merge.
         : waitsForMerge?.Invoke(task) == true ? InboxMark.WaitsForMerge
+        // MERGED, NOT RUNNING YET (Deskbar task 4eb1c69b; Petre, on a merged task's pause ring: "this isn't the right
+        // icon; should be pr merged, waiting for deploy. maybe a green pr", then option A of the mockup,
+        // https://claude.ai/artifact/6AgPVhwjcdkMiYVwkWkvps). Its pull request merged and its change does not run yet
+        // (its release run or its deploy is still to come), nothing is asked of him and no turn is in flight: the green
+        // merged glyph instead of Idle's pause ring, which read as a parked session. `hollow` for a task that is not Done
+        // is true only for Merged (or Unchecked, merged too), never for an open pull request (RunningChanges.Arrived), so
+        // this cannot claim a merge that has not happened. The line keeps its Idle section: only the mark changes.
+        : hollow?.Invoke(task) == true ? InboxMark.MergedNotRunning
         : InboxMark.Idle;
 
     /// <summary>

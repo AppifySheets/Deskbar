@@ -503,6 +503,8 @@ public partial class TasksWindow
         : row.LiveCount > 0 && row.WorkingCount > 0 ? InboxMark.Working
         // An open pull request and nothing asked: waits for someone else's merge, as InboxTabs.MarkOf has it.
         : row.WaitsForMerge ? InboxMark.WaitsForMerge
+        // Merged, not running yet (task 4eb1c69b), as InboxTabs.MarkOf has it: a task not Done ships only when merged.
+        : row.Delivery.Shipping ? InboxMark.MergedNotRunning
         : InboxMark.Idle;
 
     /// <summary>The automation name of the page header's chip naming this PC (Deskbar task c853011f), for the tests.</summary>
@@ -546,6 +548,8 @@ public partial class TasksWindow
         // that is the thing to fix.
         InboxMark.Idle => row.NotPickedUp ?? row.WaitsForRuns?.Words ?? (row.LiveCount > 0 ? "Claude is idle" : "No live session"),
         InboxMark.WaitsForMerge => "Waits for merge",
+        // Merged, not running yet (task 4eb1c69b): the run it waits for when Deskbar follows one, as Idle's words did.
+        InboxMark.MergedNotRunning => row.NotPickedUp ?? row.WaitsForRuns?.Words ?? "Merged. Not running yet",
         InboxMark.UsageLimit => "Waits for the usage limit",
         InboxMark.MachineBusy => "Waits for the machine to calm down",
         // Queued under the cap (task 0a64f87a): it goes by itself, so the words say so rather than ask anything.
@@ -855,7 +859,7 @@ public partial class TasksWindow
         // The run the words name (task 6467ebcd), one click from its log, drawn as the pull request links beside it are.
         // Only while the words are the run's: an unpicked comment's words take the header and the run is not what they say.
         // A link gh gave that is not a URL draws no button rather than one that throws on the click.
-        if (mark == InboxMark.Idle && row.NotPickedUp is null && row.WaitsForRuns?.Run is { HasValue: true } seenRun
+        if (mark is InboxMark.Idle or InboxMark.MergedNotRunning && row.NotPickedUp is null && row.WaitsForRuns?.Run is { HasValue: true } seenRun
             && Uri.TryCreate(seenRun.Value.Url, UriKind.Absolute, out var runUri))
         {
             var run = seenRun.Value;

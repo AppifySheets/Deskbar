@@ -1300,9 +1300,10 @@ public partial class TasksBoardTests
 
     // Waits for merge, through the panel's own wiring: an in-progress Claude task, nothing asked, no turn running, is idle
     // until GitHub's answer says its pull request is open (TaskService.Arrived, as RunningChangeWatch hands it over), then
-    // waits for merge under the Claude tab's "Waiting for merge", in a quiet ink, and is idle again once it is merged.
+    // waits for merge under the Claude tab's "Waiting for merge", in a quiet ink, and once it is merged wears the green merged
+    // mark (task 4eb1c69b) under Idle, since its change does not run yet.
     [Fact]
-    public void A_task_whose_pull_request_is_open_waits_for_merge_until_it_merges() => StaThread.Run(() =>
+    public void A_task_whose_pull_request_is_open_waits_for_merge_then_shows_merged() => StaThread.Run(() =>
     {
         using var t = Build(workingOf: _ => 0);
         var id = t.Tasks.Create("Contributor change", t.Gepha, Session("s1")).Value.Id;
@@ -1322,7 +1323,9 @@ public partial class TasksBoardTests
 
         t.Tasks.Arrived(build, new Dictionary<string, PullRequestArrival> { [pr.Key] = new(PullRequestState.Merged, false) });
 
-        Assert.Equal((InboxSection.Idle, InboxMark.Idle), (Line().Section, Line().Mark));
+        // Merged and not running yet (task 4eb1c69b): the green merged glyph, still in the Idle section.
+        Assert.Equal((InboxSection.Idle, InboxMark.MergedNotRunning), (Line().Section, Line().Mark));
+        Assert.Same(InboxLook.Green, InboxMarks.InkOf(InboxMark.MergedNotRunning));
     });
 
     // THE "WAITING FOR MERGE" CHIP (Deskbar task 4d890f8c). Two tasks whose pull request is open, one whose pull request

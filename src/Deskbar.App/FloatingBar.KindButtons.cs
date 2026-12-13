@@ -126,7 +126,7 @@ public partial class FloatingBar
                 ? busy is not null && mark == InboxMark.Working ? KindFate.CountedAs(BarKind.Working) : KindFate.LeftAlone
                 // A held line (task 5e98db4d) is left alone on the same terms as the idle or not-started line it wore before
                 // it had a mark: with no session at work it keeps its line, with one it leaves the list like an idle one.
-                : mark is InboxMark.Idle or InboxMark.HeldByYou && !Replied(task) && !TaskViews.AtWork(task) ? KindFate.LeftAlone
+                : mark is InboxMark.Idle or InboxMark.MergedNotRunning or InboxMark.HeldByYou && !Replied(task) && !TaskViews.AtWork(task) ? KindFate.LeftAlone
                 : BarKinds.KindOf(mark) is { HasValue: true } kind
                     // Under "working" with no turn in flight: off the list, in no button (see above).
                     ? busy is not null && kind.Value == BarKind.Working && mark != InboxMark.Working ? KindFate.Off : KindFate.CountedAs(kind.Value)
