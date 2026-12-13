@@ -89,6 +89,9 @@ public partial class TasksWindow
     {
         var another = tab != inboxTab;
         inboxTab = tab;
+        // A tab picked, by him or by the window following him, means the person's own lines: the hosted filter goes off
+        // (TasksWindow.Hosted.cs, task 9f4dc9a5), or the tab would still show only the other PC's sessions.
+        hostedOnly = false;
         // The user picked a tab: a task just added is no longer followed into another (FollowAddedTask).
         inboxFollowed = null;
         // Another tab: the lines he closed on the one he left go with it (task 0469ea9b, TasksBoard.LineHold.cs). When there
@@ -247,10 +250,14 @@ public partial class TasksWindow
         // A task just added and followed, moved to another tab since (TasksWindow.InboxLine.cs): that tab, before the
         // header and the lines are drawn for the one on show.
         FollowAddedTask(view, inbox);
+        ForgetHostedOnly(view);
         InboxHeader.Child = InboxHeaderOf(view, inbox);
         InboxFooter.Child = InboxFooterOf(view);
         var rows = view.Groups.SelectMany(g => g.Rows).ToDictionary(r => r.Id);
-        var lines = (inbox.Tabbed ? inbox.In(inboxTab) : inbox.Lines).Where(l => rows.ContainsKey(l.Id)).ToArray();
+        // Under the hosted filter (task 9f4dc9a5, TasksWindow.Hosted.cs) none of the person's own lines is drawn: only the
+        // hosted section below.
+        var lines = HostedOnlyNow(view) ? Array.Empty<InboxLine>()
+            : (inbox.Tabbed ? inbox.In(inboxTab) : inbox.Lines).Where(l => rows.ContainsKey(l.Id)).ToArray();
         var captions = new List<string>();
         var folded = FoldedNow(view);
         // WORKSPACE FIRST, THEN THE SECTIONS (task f99d70e7; InboxWorkspaceGroups has the why). Grouped under "Everywhere",
@@ -306,7 +313,8 @@ public partial class TasksWindow
         Keys = lines.Where(l => !InboxWorkspaceGroups.Folded(l, folded)).Select(l => l.Id).ToArray();
         EmptyText.Text = !inbox.Tabbed || view.Groups.All(g => g.Rows.Count == 0) ? view.EmptyText : EmptyTabText(inboxTab);
         EmptyText.Foreground = InboxLook.Ink3;
-        EmptyText.Visibility = lines.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        // Not over the hosted section either: an empty tab of his own with sessions drawn below is not an empty list.
+        EmptyText.Visibility = lines.Length == 0 && HostedRowsShown.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         PaintColumnHeader(false, view.Sort);
         PaintAddPlace();
         PaintInboxSelection();
@@ -357,6 +365,8 @@ public partial class TasksWindow
     // on every tab (review of task 5602b339), and on Needs you or Notes the click would show only part of them.
     void PickMachine(MachineChip chip)
     {
+        // A machine chip is about the person's own tasks: the hosted filter (task 9f4dc9a5) gives way to it.
+        hostedOnly = false;
         Actions?.FilterMachine?.Invoke(chip.Machine);
         if (!chip.On && inboxTab != InboxTab.All) ChooseInboxTab(InboxTab.All);
     }
@@ -454,6 +464,9 @@ public partial class TasksWindow
         // tasks (TasksBoard.FilterMachine) on the All tab, where the count holds, and again lists every task; the one in
         // force is filled. None while no server is paired, so the row stays as it was.
         view.Machines.ToList().ForEach(m => left.Children.Add(MachineChipButton(m)));
+        // THE HOSTED FILTER'S CHIP (task 9f4dc9a5, TasksWindow.Hosted.cs): on a PC that runs sessions for another PC, one
+        // more chip after the machine chips lists only those sessions. None on a PC that hosts nothing.
+        if (view.Hosted is { Lines.Count: > 0 } hosted) left.Children.Add(HostedChipButton(hosted, HostedOnlyNow(view)));
         scope.LastChildFill = true;
         scope.Children.Add(left);
         header.Children.Add(scope);

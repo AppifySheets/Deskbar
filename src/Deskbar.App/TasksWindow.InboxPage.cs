@@ -241,6 +241,7 @@ public partial class TasksWindow
             {
                 var was = inboxTab;
                 inboxTab = tab.Value;
+                hostedOnly = false; // a follow to a line of his own ends the hosted filter (task 9f4dc9a5), or that line stays hidden
                 TabMovedFrom(was);
             }
             RedrawInbox();
@@ -264,6 +265,7 @@ public partial class TasksWindow
         {
             var was = inboxTab;
             inboxTab = holder.Value;
+            hostedOnly = false; // a follow to a line of his own ends the hosted filter (task 9f4dc9a5), or that line stays hidden
             TabMovedFrom(was);
             // Brought into view once its line is drawn: a redraw held by a press in flight (MustWait) draws it later.
             inboxRevealPending = id;

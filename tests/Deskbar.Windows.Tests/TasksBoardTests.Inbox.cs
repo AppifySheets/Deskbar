@@ -1537,6 +1537,43 @@ public partial class TasksBoardTests
         Assert.False(HasButtonNamed(t.Window, TasksWindow.HostedOpenClaudeName));
     });
 
+    // Deskbar task 9f4dc9a5: on the PC that runs them, a chip in the header lists only the hosted sessions, on any tab and
+    // without the person's own lines; a second click, or a tab picked, shows the own lines again.
+    [Fact]
+    public void The_hosted_chip_lists_only_the_sessions_run_for_another_pc() => StaThread.Run(() =>
+    {
+        using var t = Build(workingOf: _ => 0);
+        InboxTasks(t);
+        var at = new DateTimeOffset(2026, 12, 13, 9, 0, 0, TimeSpan.Zero);
+        var running = Guid.NewGuid();
+        var view = new Deskbar.Core.Remote.HostedView("DESKTOP-EUMPUNP",
+        [
+            new(running, "Server first", "Writing PR 3", Deskbar.Core.Remote.HostedState.Running, true, "aaaaaaaa", null, @"D:\w\a", "o/r", 2L << 30, null, at),
+        ]);
+        t.Controller.HostedSessions = () => view;
+        t.Controller.Show();
+        ChooseInbox(t);
+        t.Window.ChooseInboxTab(InboxTab.NeedsYou);
+        Assert.Empty(t.Window.HostedRowsShown);
+        Assert.NotEmpty(t.Window.Keys);
+
+        var chip = TasksWindow.HostedChipName("DESKTOP-EUMPUNP");
+        Click(ButtonNamed(t.Window.InboxHeaderShown!, chip));
+        Assert.True(t.Window.HostedOnlyShown);
+        Assert.Equal([running], t.Window.HostedRowsShown);
+        Assert.Empty(t.Window.Keys);
+
+        Click(ButtonNamed(t.Window.InboxHeaderShown!, chip));
+        Assert.False(t.Window.HostedOnlyShown);
+        Assert.Empty(t.Window.HostedRowsShown);
+        Assert.NotEmpty(t.Window.Keys);
+
+        Click(ButtonNamed(t.Window.InboxHeaderShown!, chip));
+        t.Window.ChooseInboxTab(InboxTab.All);
+        Assert.False(t.Window.HostedOnlyShown);
+        Assert.NotEmpty(t.Window.Keys);
+    });
+
     // Folded, the sheet names the chip under the header ("Only tasks waiting for a merge"), the Filter button counts it,
     // and the chip's × turns it off through the very action the sheet's chip calls.
     [Fact]

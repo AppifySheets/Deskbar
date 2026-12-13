@@ -624,6 +624,7 @@ public partial class TasksWindow
             inboxFollowed = null;
             return;
         }
+        hostedOnly = false; // a follow to a line of his own ends the hosted filter (task 9f4dc9a5), or that line stays hidden
         if (tab.Value == inboxTab) return;
         var was = inboxTab;
         inboxTab = tab.Value;
@@ -638,6 +639,7 @@ public partial class TasksWindow
         if (latest?.Inbox is not { } inbox) return false;
         inboxJustAdded = id;
         if (inboxPage is not null || managerPage) return true;
+        hostedOnly = false; // a follow to a line of his own ends the hosted filter (task 9f4dc9a5), or that line stays hidden
         // TabToShow: on All the line is on show already, so All stays (it holds the line in every tab it moves to).
         if (inbox.Tabbed && inbox.TabToShow(id, inboxTab) is { HasValue: true } tab)
         {
