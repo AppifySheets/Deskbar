@@ -56,6 +56,27 @@ public sealed class TaskTriageTests
         Assert.False(TaskTriage.Wanted(s.Board.Tasks.Single(t => t.Id == sub.Id)));
     }
 
+    // Task 09d9e800: a task the user added and started at once (here, or on another PC) is still triaged once its session
+    // is on it, its answer a suggestion to that session. WantedStarted is Wanted without "no session" and "the user's"
+    // (a start makes it Claude's), and still leaves out what a session filed itself, a subtask, a duplicate and a finished task.
+    [Fact]
+    public void A_started_task_the_user_made_is_still_triaged_and_a_session_s_own_follow_up_is_not()
+    {
+        var s = NewService();
+        var note = s.AddNote("Bar flickers", ws).Value;
+        s.Join(note.Id, Session("s1", clock));
+        var started = s.Board.Tasks.Single(t => t.Id == note.Id);
+        var later = s.AddNoteFrom("s1", "A follow-up", Maybe.From(ws)).Value;
+        var sub = s.AddNote("A piece", ws, parent: Maybe.From(note.Id)).Value;
+
+        Assert.False(TaskTriage.Wanted(started));
+        Assert.True(TaskTriage.WantedStarted(started));
+        Assert.False(TaskTriage.WantedStarted(s.Board.Tasks.Single(t => t.Id == later.Id)));
+        Assert.False(TaskTriage.WantedStarted(s.Board.Tasks.Single(t => t.Id == sub.Id)));
+        Assert.False(TaskTriage.WantedStarted(started with { DuplicateOf = Maybe.From(Guid.NewGuid()) }));
+        Assert.False(TaskTriage.WantedStarted(started with { Status = TaskStatus.Done }));
+    }
+
     // A task flagged SortingOut has its own short session deciding where it belongs; the triage must not also guess.
     [Fact]
     public void A_task_being_sorted_out_is_not_triaged()

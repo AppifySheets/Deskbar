@@ -725,7 +725,9 @@ the same way, so you can tell what it follows up. A Claude session looks for the
 what the linked tasks' sessions did, and closes its own task as a duplicate when the work is already done elsewhere.
 A task you add with no session on it is sorted by itself: one quick Claude call compares it with the open tasks of its
 workspace, and Deskbar closes it as a duplicate, makes it a subtask or links it as related when one fits, with a line in
-both chats saying why. Undo it as any link. The manager hears what the triage did on its next wake.
+both chats saying why. Undo it as any link. The manager hears what the triage did on its next wake. A task you add and
+start at once, here or on another PC, is compared the same way once its session is on it; then the answer goes to that
+session as a suggestion, and the session decides whether to close its task as a duplicate.
 
 One task's work can fix another. "Fixed by…" on a task's menu picks the task whose work fixed it, with the same
 picker. The fixed task's page then shows a green **Fixed by** band above its title, and the fixing task's page a

@@ -1243,6 +1243,32 @@ public class RemoteControlTaskTests
         Assert.Equal(["Still open"], Json(Run(manager, "task", "list")).EnumerateArray().Select(e => e.GetProperty("title").GetString()));
     }
 
+    // Task 09d9e800: the brief forms print one plain line per task (id, status, workspace, title, then the status line or
+    // the description's start), no threads, so a session on another PC can receive them and a duplicate check stays cheap.
+    [Fact]
+    public void Task_list_brief_prints_one_line_per_task_and_closed_brief_the_closed_ones()
+    {
+        var manager = Started();
+        var open = Prefix(Added(manager, "Still open"));
+        Run(manager, "task", "comment", open, new string('x', 5000));
+        clock = clock.AddMinutes(1);
+        var closed = Prefix(Added(manager, "Closed one"));
+        Run(manager, "task", "close", closed);
+
+        var brief = Run(manager, "task", "list", "--brief");
+        var closedBrief = Run(manager, "task", "list", "--closed", "--brief");
+
+        Ok(brief);
+        Assert.Single(brief.Output.Split('\n'));
+        Assert.StartsWith(open, brief.Output);
+        Assert.Contains("  Deskbar: Still open", brief.Output);
+        Assert.DoesNotContain("xxxxx", brief.Output);
+        Ok(closedBrief);
+        Assert.StartsWith(closed, closedBrief.Output);
+        Assert.Contains("closed  Deskbar: Closed one", closedBrief.Output);
+        Assert.Equal(closedBrief.Output, Run(manager, "task", "list", "--brief", "--closed").Output);
+    }
+
     // Task 0a64f87a: `task list` says why a start is queued (waitsToStart, from the "Waits to start: " status line) and
     // `--waiting` lists only those; a closed task's leftover line is not listed.
     [Fact]
@@ -1608,7 +1634,7 @@ public class RemoteControlTaskTests
     [Fact]
     public void Task_is_in_the_help() =>
         Assert.Equal(
-            ["list [--closed|--waiting]",
+            ["list [--closed|--waiting] [--brief]",
              // Task 521d2b07: the Stats view's numbers.
              "stats [--days <n>]",
              // Task b0fd7957: tokens and dollars per task.

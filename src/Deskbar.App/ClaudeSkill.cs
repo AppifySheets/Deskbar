@@ -822,8 +822,9 @@ static class ClaudeSkill
           blank line: a Claude session starts on it at once,
           in your repo, briefed on your work (`--model <name>` picks its model). Add `--no-start` only when the user
           asked for the piece to wait; it then sits in the backlog until a session takes it up.
-        - Related and duplicate tasks. Before you start, look through `deskbar.cmd task list` and `task list --closed`
-          for the same or related work, and read what their sessions did. Link a related task with `deskbar.cmd task
+        - Related and duplicate tasks. Before you start, look through `deskbar.cmd task list --brief` and `task list
+          --closed --brief` (one line per task; `task show <id>` gives one in full) for the same or related work, and
+          read what their sessions did. Link a related task with `deskbar.cmd task
           relate <task id> --session <id>` (`task unrelate` removes it); the join reply's `linked` and `task family`
           list the linked tasks with their sessions' transcripts. When your task is the same work as another, done or
           under way there, run `deskbar.cmd task duplicate-of <task id> --session <id>`: your task closes as its

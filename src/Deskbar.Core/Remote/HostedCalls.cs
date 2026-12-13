@@ -224,6 +224,34 @@ public static class HostedCallFallback
 
     static string CutJson(string json) => CutJson(json, CutStringsTo);
 
+    // AN ANSWER TOO BIG FOR THE LINK (Deskbar task 09d9e800, 2026-12-13). The other way round has the same 1 MB frame: the
+    // client's ProxyReply carries a command's whole output back. `task list` prints every open task with its whole thread,
+    // which on a long-used board is several MB, so a hosted session's `task list` (the one every session runs to look for a
+    // duplicate before it starts) went out as one frame the server refused. The server then cut the link, which took every
+    // other hosted session's calls with it, and the session that asked was told "the PC that owns the tasks is away": it
+    // never saw the list, so a duplicate started on another PC ran on. The client now measures the answer first (in UTF-8
+    // bytes, as the frame limit counts) and sends one over SendLimit as a short failure that names a smaller ask.
+    /// <summary>
+    /// The reply as it may go back over the link: as it is when it fits within <see cref="SendLimit"/>, else a failure in its
+    /// place naming the size and, for `task list`, the brief form that fits.
+    /// </summary>
+    public static ProxyReply Fitted(ProxyReply reply, IReadOnlyList<string> args)
+    {
+        var bytes = System.Text.Encoding.UTF8.GetByteCount(LinkJson.Write(reply));
+        if (bytes <= SendLimit) return reply;
+        var list = args is [var verb, "list", ..] && verb.Equals("task", StringComparison.OrdinalIgnoreCase);
+        var what = string.Join(' ', args.TakeWhile(a => !a.StartsWith("--json", StringComparison.Ordinal)).Take(3));
+        return reply with
+        {
+            ExitCode = ControlReply.Failed,
+            Output = $"The answer to `{what}` is {bytes / 1024} KB, more than the link between the two PCs carries "
+                + $"({SendLimit / 1024} KB), so it was not sent; nothing was changed by it. "
+                + (list
+                    ? "Ask for the brief form instead: `task list --brief` (and `task list --closed --brief`), one short line per task; `task show <id>` gives one task in full."
+                    : "Ask for less, one task at a time where the command allows it."),
+        };
+    }
+
     /// <summary>
     /// A hook's JSON with every string longer than <paramref name="to"/> cut to that with <see cref="CutMarker"/>; JSON that
     /// does not parse is cut whole. Also used for a relayed permission question (HostedQuestionSet), whose card then shows

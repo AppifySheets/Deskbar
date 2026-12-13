@@ -12,7 +12,7 @@ namespace Deskbar.Core.Control;
 // session acting for him. Design: docs/superpowers/specs/2026-11-22-tasks-board-design.md ("Left to the builder":
 // the pipe commands, and `task list` stays JSON).
 //
-//   task list [--closed|--waiting]
+//   task list [--closed|--waiting] [--brief]   (--brief: one plain line per task, for a duplicate check)
 //   task overview                     (one line per open task, for the manager session: TaskOverview)
 //   task show <id>                    (one task as `list` prints it, thread text included)
 //   task add <title>|- [--workspace <name>|none] [--important] [--urgent] [--parent <id>] [--sort-out] [--session <sid>]
@@ -192,6 +192,15 @@ public sealed partial class RemoteControl
             // The latest closed first: closing stamps UpdatedAt, and nothing but Petre's own edits moves it after that.
             ["list", "--closed"] => Success(service.Board.Tasks.Where(t => t.Status == TaskStatus.Closed)
                 .OrderByDescending(t => t.UpdatedAt).Select(Listed).ToArray()),
+            // THE BRIEF FORMS (Deskbar task 09d9e800): one short line per task, for the look a session takes through the
+            // list before it starts (SessionBriefing, "Before you start"). The full list carries every task's whole thread
+            // and status log, several MB on a long-used board: too big for the link a session on another PC talks over
+            // (HostedCallFallback.Fitted), and far more than a duplicate check needs. The closed ones are the latest
+            // BriefClosed, which reaches back weeks; `task show <id>` gives any one task in full.
+            ["list", "--brief"] => new ControlReply(ControlReply.Ok,
+                BriefLines(service.Board.Pile(t => service.DeliveryOf(t).Shipping))),
+            ["list", "--closed", "--brief"] or ["list", "--brief", "--closed"] => new ControlReply(ControlReply.Ok,
+                BriefLines(service.Board.Tasks.Where(t => t.Status == TaskStatus.Closed).OrderByDescending(t => t.UpdatedAt).Take(BriefClosed))),
             // The tasks queued to start or resume (task 0a64f87a: the manager started a task, it stayed in the backlog with no
             // session, and nothing said it was queued), in the bar's order, each with its waitsToStart reason.
             ["list", "--waiting"] => Success(service.Board.Pile(t => service.DeliveryOf(t).Shipping)
@@ -758,6 +767,26 @@ public sealed partial class RemoteControl
         : CarryOnWait.HeldBy(task.StatusLine, CarryOnHold.Turn) ? "told to carry on, waits for its turn"
         : task.Assignee.IsClaude && tasks?.WaitsForSlot(task.Id) == true ? "its wake waits for a free slot"
         : Maybe<string>.None;
+
+    // How many closed tasks `task list --closed --brief` prints, the latest closed first (see "THE BRIEF FORMS").
+    const int BriefClosed = 300;
+
+    // The brief form's lines: "<id8> <status> <workspace>: <title> | <status line, or the start of the description>",
+    // with a subtask's parent and a duplicate's original named at the end, so each line stands alone.
+    string BriefLines(IEnumerable<TaskItem> listed) =>
+        string.Join('\n', listed.Select(task =>
+        {
+            var detail = task.StatusLine.Trim() is { Length: > 0 } line
+                ? line
+                : TaskImages.Split(TaskAudio.Strip(task.Description)).Text;
+            var tail = BriefCut(detail, 120) is { Length: > 0 } text ? $" | {text}" : "";
+            var parent = task.ParentId.Map(p => $" (subtask of {p.ToString()[..8]})").GetValueOrDefault("");
+            var duplicate = task.DuplicateOf.Map(d => $" (duplicate of {d.ToString()[..8]})").GetValueOrDefault("");
+            return $"{task.Id.ToString()[..8]}  {StatusName(task.Status)}  {WorkspaceNameOf(task.WorkspaceId) ?? "-"}: {BriefCut(task.Title, 120)}{tail}{parent}{duplicate}";
+        }));
+
+    static string BriefCut(string text, int limit) =>
+        text.ReplaceLineEndings(" ").Trim() is var line && line.Length > limit ? line[..(limit - 1)].TrimEnd() + "…" : line;
 
     // `task show` alone carries the status log (Deskbar task 7cbffc3d): `task join` and the session forms print the task
     // on every call, and a long-lived task's history would cost tokens there for nothing.
