@@ -122,6 +122,10 @@ public partial class App : Application
     // badges.
     ShellHookAttentionMonitor? attentionMonitor;
     bool compatibilityMode;
+    // Windows 10 (WindowsRequirement.Support.WithoutDesktops): compatibility mode from the start, and the desktop service
+    // is NoDesktops, so the desktop API is never reached, because Deskbar was never built or tested against Windows 10's.
+    // Set in OnStartup.
+    bool withoutDesktops;
     ManageWindow? manageWindow; // single instance: a left-click on the tray opens this
     ReportWindow? reportWindow; // single instance too: "Report a problem…" brings an open one forward (ReportProblem)
     HotkeyService? hotkeys;
@@ -1804,17 +1808,19 @@ public partial class App : Application
         // Program.Main answers it before this Application is even made (before the single-instance guard this
         // process would trip, and before WPF loads App.xaml and its theme, which a hook on every prompt paid for).
 
-        // Windows 11 (build 22000 or later) or Server 2022 (20348), said out loud. The Store package's manifest already keeps
-        // it off older Windows, but the direct download had nothing that did, and on Windows 10 it started
-        // and ran half-working against a virtual-desktop API it was never built for. Checked before the
-        // single-instance guard, tracing, the 1.x migration and anything else that touches state, so a
-        // refused start leaves the machine exactly as it was. WindowsRequirement holds the cut-off and wording.
-        if (WindowsRequirement.Check(Environment.OSVersion.Version) is { IsFailure: true } unsupported)
+        // Which Windows this is, said out loud. Windows 11 or Server 2022 (20348) get the whole app; Windows 10 from 2004
+        // starts in compatibility mode WITHOUT touching the desktop API (task 86c23055: a Windows 10 PC as a server for
+        // Claude sessions, which needs no desktops); older Windows is refused. Checked before the single-instance guard,
+        // tracing, the 1.x migration and anything else that touches state, so a refused start leaves the machine exactly
+        // as it was. WindowsRequirement holds the cut-offs and wording; the verdict is read where desktops start.
+        var support = WindowsRequirement.Check(Environment.OSVersion.Version);
+        if (support.IsFailure)
         {
-            MessageBox.Show(unsupported.Error, "Deskbar", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(support.Error, "Deskbar", MessageBoxButton.OK, MessageBoxImage.Warning);
             Shutdown(1);
             return;
         }
+        withoutDesktops = support.Value == WindowsRequirement.Support.WithoutDesktops;
 
         // SINGLE INSTANCE, and it must be the very first thing that happens.
         //
@@ -2126,7 +2132,10 @@ public partial class App : Application
         // query asks both for every window on every rebuild, and two rebuilds follow each switch, which is
         // where the bar's wait after a click went. Two seconds covers a switch's rebuilds and the burst a
         // window event brings, and is the longest a change made outside this app can go unnoticed.
-        desktops = new PlacementCache(new VirtualDesktopService(ClickTrace.On ? ClickTrace.Write : null), TimeSpan.FromSeconds(2));
+        // On Windows 10 (withoutDesktops) the service is NoDesktops, so Slions.VirtualDesktop, which initialises itself on
+        // its first call, is never reached by anything later either (NoDesktops says why).
+        desktops = new PlacementCache(withoutDesktops ? new Core.Abstractions.NoDesktops()
+            : new VirtualDesktopService(ClickTrace.On ? ClickTrace.Write : null), TimeSpan.FromSeconds(2));
         monitor = new WindowMonitor(ClickTrace.On ? ClickTrace.Write : null);
         // The activator is what lets a desktop switch put focus back on the window that had it
         // last time you were there (WorkspaceManager.RestoreLastActive). Same WindowActivator
@@ -2256,6 +2265,8 @@ public partial class App : Application
 
         // Spec §Error handling: if the COM API is unrecognized (post-Windows-Update),
         // degrade to listing workspaces with a banner -- never crash, never move windows.
+        // On Windows 10 the service is NoDesktops (withoutDesktops, see WindowsRequirement), whose Initialize always fails:
+        // compatibility mode, where the server role, the tasks and the control pipe still run, is what Windows 10 gets.
         compatibilityMode = desktops.Initialize().IsFailure;
         if (compatibilityMode)
         {
@@ -3514,6 +3525,23 @@ public partial class App : Application
         // stayed accurate; the menu now holds neither, so it is built once and never needs
         // to change. One fewer thing reacting to every window event.
 
+        // The performance counters, built in compatibility mode too: on a Windows 10 server (task 86c23055) there is no
+        // bar to show them, but the machine-busy hold and the load report to the paired client read them all the same,
+        // and a server that sends no load report is one the client cannot place sessions on by load.
+        systemStats = new Windows.Performance.SystemStats();
+        // The machine-busy hold (task c454d19a, ClaudeSessions.MachineBusy.cs) reads the same counters as the bar's stats
+        // line, one sample a second, on the UI thread where ClaudeSessions lives. The samples arrive on a pool thread.
+        // It lives as long as the app, like the counters.
+        systemStats.Samples
+            .ObserveOn(new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)))
+            .Subscribe(sample => claudeSessions?.ObserveLoad(sample.Cpu, sample.Memory));
+        // The load report to the paired client, while this PC is a server and the client takes it (server-first
+        // placement PR 2, HostLoadReporter): the same counters, every 15 s and at once when the busy verdict flips.
+        // The verdict and the cap are this PC's own, read at each report.
+        if (remoteLink is { } reportLink && claudeSessions is { } sessionsForLoad)
+            hostLoadReporter = new Deskbar.Hosting.HostLoadReporter(reportLink, systemStats.Readings, ClaudeTallyNow,
+                sessionsForLoad.SessionsInTurn, () => manager.State.ClaudeMaxSessionsInEffect, sessionsForLoad.BusyHold, ClickTrace.Write);
+
         // Task 11 (spec §Floating icon bar): restore the bar's own on/off state across
         // restarts. Gated on !compatibilityMode for the same reason the hotkey is
         // are below -- every icon click calls JumpTo, which needs a real desktop to
@@ -3530,19 +3558,6 @@ public partial class App : Application
             // The volume dial's source, the default playback device's master volume (FloatingBar.Volume.cs).
             // ...and the dock line's, the taskbar's pinned apps (FloatingBar.Pins.cs).
             // ...and the tab counts and sound ring's (FloatingBar.Activity.cs).
-            systemStats = new Windows.Performance.SystemStats();
-            // The machine-busy hold (task c454d19a, ClaudeSessions.MachineBusy.cs) reads the same counters as the bar's stats
-            // line, one sample a second, on the UI thread where ClaudeSessions lives. The samples arrive on a pool thread.
-            // It lives as long as the app, like the counters.
-            systemStats.Samples
-                .ObserveOn(new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)))
-                .Subscribe(sample => claudeSessions?.ObserveLoad(sample.Cpu, sample.Memory));
-            // The load report to the paired client, while this PC is a server and the client takes it (server-first
-            // placement PR 2, HostLoadReporter): the same counters, every 15 s and at once when the busy verdict flips.
-            // The verdict and the cap are this PC's own, read at each report.
-            if (remoteLink is { } reportLink && claudeSessions is { } sessionsForLoad)
-                hostLoadReporter = new Deskbar.Hosting.HostLoadReporter(reportLink, systemStats.Readings, ClaudeTallyNow,
-                    sessionsForLoad.SessionsInTurn, () => manager.State.ClaudeMaxSessionsInEffect, sessionsForLoad.BusyHold, ClickTrace.Write);
             // The screen strips (ScreenStrips), built BEFORE the bar because the bar's Strips reads them, and handed
             // the bar through the field: a strip's right-click and drop are the bar's (OpenStripMenu, DropOnStrip), and
             // no strip is created until the first Reconcile below, by which time the bar exists. The screens are the
