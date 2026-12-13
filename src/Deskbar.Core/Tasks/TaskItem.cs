@@ -692,6 +692,43 @@ public sealed record TaskItem(
     /// </summary>
     public bool AwaitsFinishedClose => CloseWhenFinished && IsOpen && Status != TaskStatus.WaitingOnYou && Question.HasNoValue;
 
+    /// <summary>
+    /// Whether a comment of his still waits for Claude to read it (Deskbar task 8a32d629): held back until the limits are
+    /// back, posted and not handed to a session yet (no delivery mark: CommentWaker marks it only once its delivery goes
+    /// out, which can wait behind other deliveries for a minute or more, or for a typed "/skill" to come due), or sent to a
+    /// session's inbox and not taken yet. "Close when finished" pressed then must not close at once, nor at the end of a
+    /// turn that never saw the comment: the turn that reads it is the one to wait for (TaskService.SetCloseWhenFinished,
+    /// TaskBoard.FinishedTurn, the app's FinishedCloseTick).
+    /// <para>
+    /// An unmarked or Sent comment counts only for <see cref="UnreadWaitLimit"/>. A mark that never comes, or never turns
+    /// Read (a session that died with its inbox), would otherwise keep a marked task out of view for good, which is the
+    /// failure the close's safety net exists to prevent. A Held comment counts however old it is: it is waiting on purpose,
+    /// and the page offers Send now.
+    /// </para>
+    /// </summary>
+    public bool CommentWaitsForClaude(DateTimeOffset now) =>
+        Comments.Where(IsHisToDeliver).Any(c => c.Delivery.HasNoValue
+            ? now - c.At < UnreadWaitLimit
+            : c.Delivery.Value.Mark == CommentMark.Held
+              || c.Delivery.Value.Mark == CommentMark.Sent && now - c.Delivery.Value.At < UnreadWaitLimit);
+
+    /// <summary>
+    /// <see cref="CommentWaitsForClaude"/>, or a comment of his a session took AFTER <paramref name="turnEnded"/>, the last
+    /// turn end its hooks reported (Deskbar task 8a32d629, for the app's FinishedCloseTick). Read means the session's waiter
+    /// claimed the comment, not that a turn began: a claim that started no turn (TasksWindow's NotPickedUp case) leaves the
+    /// hooks' last word a turn end older than the claim, and the comment's turn still to come. Bounded as Sent is.
+    /// </summary>
+    public bool CommentAwaitsTurn(DateTimeOffset now, DateTimeOffset turnEnded) =>
+        CommentWaitsForClaude(now)
+        || Comments.Where(IsHisToDeliver).Any(c => c.Delivery is { HasValue: true } d && d.Value.Mark == CommentMark.Read
+            && d.Value.At > turnEnded && now - d.Value.At < UnreadWaitLimit);
+
+    // His own comment, the kind CommentWaker hands to Claude (TaskBoard.MarkComments marks only these).
+    static bool IsHisToDeliver(TaskComment c) => c.SessionId.HasNoValue && !c.FromClaude;
+
+    /// <summary>How long a comment marked Sent holds back a "Close when finished" (<see cref="CommentWaitsForClaude"/>).</summary>
+    public static readonly TimeSpan UnreadWaitLimit = TimeSpan.FromMinutes(30);
+
     /// <summary>Whether the bar and the panel's open views leave the task out: snoozed, or waiting for its finished-turn close.</summary>
     public bool IsOutOfView => IsSnoozed || AwaitsFinishedClose;
 

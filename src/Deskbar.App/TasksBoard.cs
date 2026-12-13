@@ -717,8 +717,11 @@ public sealed partial class TasksBoard : IDisposable
             // "Close when finished" beside Stop (Deskbar task 4283d685): the mark, with whether a turn runs now by the same
             // count the Stop button shows by (workingOf), so a press after the turn already ended closes at once instead of
             // waiting for a turn end that will not come. A refusal shows on the task's line.
+            // A message Deskbar is taking to the session counts as a turn under way too (Deskbar task 8a32d629, Busy): the
+            // button shows on an idle task now, and a press right after a comment, while its resume is still in flight,
+            // must wait for the turn that comment starts rather than close before Claude ever sees it.
             CloseWhenFinished = (id, on) => Report(tasks.Board.Tasks.TryFirst(t => t.Id == id).ToResult($"No task with id {id}")
-                .Bind(task => tasks.SetCloseWhenFinished(id, on, this.workingOf(task) > 0)), id).IsSuccess,
+                .Bind(task => tasks.SetCloseWhenFinished(id, on, Busy(task))), id).IsSuccess,
             // The mode line under a page's comment box (task 423db406): what it shows of the session the page follows, and
             // the menu's switch; a refusal shows on the task's line, a switch that fails says why in its thread.
             SessionModeOf = sessionModeOf is null ? null : (id, session, fromTranscript) =>

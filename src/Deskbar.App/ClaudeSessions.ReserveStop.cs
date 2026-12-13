@@ -322,13 +322,27 @@ public sealed partial class ClaudeSessions
     // marked with no turn to come would stay out of view for good, so each poll settles any marked task whose live sessions
     // all have their last turn ended by their hooks' own word, and that nothing holds any more. Only the hooks' maps are
     // read, never the session list: a session the hooks have not reported since Deskbar started is left to its own Stop.
+    //
+    // Not while one of his comments still waits for its turn (Deskbar task 8a32d629, TaskItem.CommentAwaitsTurn): the
+    // button can be pressed on an idle task right after the last message, and that message's turn has not begun yet. That
+    // covers a comment taken by the session's waiter after its last turn end too (taken, no turn yet). Nor while Deskbar
+    // is taking a message to one of its sessions (a resume in flight), for the same reason.
     void FinishedCloseTick() =>
         tasks.Board.Tasks
             .Where(task => task.AwaitsFinishedClose && task.HasLiveSession)
+            .Where(task => !task.CommentAwaitsTurn(scheduler.Now, LastTurnEnd(task)) && !task.Sessions.Any(s => TakingMessage(s.Id)))
             .Where(task => task.Sessions.Where(s => s.IsLive).All(s => TurnOverByHooks(s.Id) && !PausedByDeskbar(s.Id)))
             .Select(task => task.Id)
             .ToList()
             .ForEach(tasks.SettleFinishedClose);
+
+    // The latest turn end the hooks reported for any of the task's live sessions; the tick only asks this of a task whose
+    // live sessions all have one (TurnOverByHooks), so MinValue is only a fallback.
+    DateTimeOffset LastTurnEnd(TaskItem task) =>
+        task.Sessions.Where(s => s.IsLive)
+            .Select(s => tasks.TurnsEnded.TryGetValue(s.Id, out var ended) ? ended : DateTimeOffset.MinValue)
+            .DefaultIfEmpty(DateTimeOffset.MinValue)
+            .Max();
 
     // The session's last turn ended by its hooks: an end is recorded, and no turn started after it.
     bool TurnOverByHooks(string sessionId) =>

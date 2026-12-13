@@ -955,9 +955,19 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // a turn of the task's session runs now, which only the app knows (its hooks' and the session list's word). Pressed
     // while none runs, there is no turn end to wait for, so the task is settled at once, as the end of a turn would.
     // Stamped as his: he asked for the close, and the status log should say so rather than naming a hook or Deskbar.
+    //
+    // NOR WHILE A COMMENT OF HIS WAITS TO BE READ (Deskbar task 8a32d629). The button now shows on an idle task too, and
+    // the natural moment to press it is right after sending the last message ("i want to close the task when it is done"),
+    // before the session has taken it into a turn. Closing then would drop the very request he wanted finished, so a
+    // comment still Held or Sent (TaskItem.CommentWaitsForClaude) counts as work under way: the task is marked and waits
+    // for the turn that reads it.
     public Result SetCloseWhenFinished(Guid id, bool on, bool turnRunning) =>
         ApplyIfChanged(Board.SetCloseWhenFinished(id, on))
-            .Tap(() => { if (on && !turnRunning) AsHis(() => CommitIfChanged(Board.FinishedNow(id, now(), makeId(), Merged))); });
+            .Tap(() =>
+            {
+                if (on && !turnRunning && !Board.Tasks.Any(t => t.Id == id && t.CommentWaitsForClaude(now())))
+                    AsHis(() => CommitIfChanged(Board.FinishedNow(id, now(), makeId(), Merged)));
+            });
 
     /// <summary>
     /// Whether Deskbar itself asked the session to stop for now (the machine-busy pause, the usage reserve), so a turn it

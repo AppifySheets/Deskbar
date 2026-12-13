@@ -276,4 +276,93 @@ public sealed class CloseWhenFinishedTests : IDisposable
         Assert.True(kept.CloseWhenFinished);
         Assert.Same(listed, TaskViews.WithOpenPage(listed, board, Maybe<Guid>.None, new HashSet<Guid>()));
     }
+    // ---- a comment Claude has not read yet holds the close (Deskbar task 8a32d629) --------------------------------------
+    // The button shows on an idle task now, and the natural moment to press it is right after the last message, before the
+    // session has read it. Closing then would drop the request he wanted finished.
+
+    // His comment, posted, then marked Sent at `sentAt`, as CommentWaker marks one it put in a session's inbox.
+    Guid SentComment(Guid id, DateTimeOffset sentAt)
+    {
+        var commentId = Guid.NewGuid();
+        board = board.Comment(id, Maybe<string>.None, "One more thing, then close it", clock, commentId).Value;
+        board = board.MarkComments([commentId], CommentMark.Sent, sentAt);
+        return commentId;
+    }
+
+    [Fact]
+    public void Pressed_with_his_comment_unread_the_service_waits_for_the_turn_that_reads_it()
+    {
+        var service = new TaskService(new JsonTaskStore(dir), () => clock);
+        var id = service.AddNote("Idle, one message on its way", Free).Value.Id;
+        Assert.True(service.Comment(id, Maybe<string>.None, "Do this last thing").IsSuccess);
+        var commentId = service.Board.Tasks.Single(t => t.Id == id).Comments.Last().Id;
+        service.MarkComments([commentId], CommentMark.Sent);
+
+        Assert.True(service.SetCloseWhenFinished(id, true, turnRunning: false).IsSuccess);
+
+        Assert.True(service.Board.Tasks.Single(t => t.Id == id).IsOpen);
+        Assert.True(service.Board.Tasks.Single(t => t.Id == id).CloseWhenFinished);
+    }
+
+    [Fact]
+    public void A_turn_that_ends_with_his_comment_unread_keeps_the_mark_and_the_next_turn_end_closes()
+    {
+        var id = Working("Fix the bar");
+        var commentId = SentComment(id, clock);
+        board = board.SetCloseWhenFinished(id, true).Value;
+
+        board = board.FinishedTurn(Session, clock, paused: false, Guid.NewGuid());
+        Assert.True(Task(id).IsOpen);
+        Assert.True(Task(id).CloseWhenFinished);
+
+        // The next turn took the comment, and its end is the one that settles the task.
+        board = board.MarkComments([commentId], CommentMark.Read, clock);
+        board = board.FinishedTurn(Session, clock, paused: false, Guid.NewGuid());
+        Assert.Equal(TaskStatus.Closed, Task(id).Status);
+    }
+
+    // A Sent mark that never turns Read must not keep a marked task out of view for good.
+    [Fact]
+    public void A_comment_sent_longer_ago_than_the_limit_no_longer_holds_the_close()
+    {
+        var id = Working("Fix the bar");
+        SentComment(id, clock);
+        board = board.SetCloseWhenFinished(id, true).Value;
+
+        Assert.True(Task(id).CommentWaitsForClaude(clock));
+        Assert.False(Task(id).CommentWaitsForClaude(clock + TaskItem.UnreadWaitLimit));
+
+        board = board.FinishedTurn(Session, clock + TaskItem.UnreadWaitLimit, paused: false, Guid.NewGuid());
+        Assert.Equal(TaskStatus.Closed, Task(id).Status);
+    }
+    // Review of the branch, finding 1: a comment just posted has no delivery mark until CommentWaker's delivery goes out,
+    // which can wait behind others. Pressed in that gap, the task must still wait.
+    [Fact]
+    public void Pressed_before_his_comment_was_handed_over_the_service_still_waits()
+    {
+        var service = new TaskService(new JsonTaskStore(dir), () => clock);
+        var id = service.AddNote("Idle, message not handed over yet", Free).Value.Id;
+        Assert.True(service.Comment(id, Maybe<string>.None, "Do this last thing").IsSuccess);
+
+        Assert.True(service.SetCloseWhenFinished(id, true, turnRunning: false).IsSuccess);
+
+        Assert.True(service.Board.Tasks.Single(t => t.Id == id).IsOpen);
+        Assert.True(service.Board.Tasks.Single(t => t.Id == id).CloseWhenFinished);
+    }
+
+    // Review of the branch, finding 2: Read means the session's waiter claimed the comment, not that a turn began. A claim
+    // after the hooks' last turn end still has its turn to come; one before it was read by that turn.
+    [Fact]
+    public void A_comment_taken_after_the_last_turn_end_still_awaits_its_turn()
+    {
+        var id = Working("Fix the bar");
+        var commentId = SentComment(id, clock);
+        var turnEnded = clock;
+        board = board.MarkComments([commentId], CommentMark.Read, clock.AddSeconds(5));
+        var now = clock.AddSeconds(10);
+
+        Assert.False(Task(id).CommentWaitsForClaude(now));
+        Assert.True(Task(id).CommentAwaitsTurn(now, turnEnded));
+        Assert.False(Task(id).CommentAwaitsTurn(now, clock.AddSeconds(8)));
+    }
 }

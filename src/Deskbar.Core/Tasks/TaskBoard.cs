@@ -1748,9 +1748,11 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     /// subtask) drops the mark and writes the refusal on the thread as Deskbar's line, so he sees why it came back.</item>
     /// </list>
     /// </summary>
+    // A turn that ends with one of his comments still unread (Deskbar task 8a32d629, TaskItem.CommentWaitsForClaude) is not
+    // the last: the comment starts the next one, and that turn's end settles the task. Kept marked, as a paused turn is.
     public TaskBoard FinishedTurn(string sessionId, DateTimeOffset now, bool paused, Guid lineId, Func<TaskItem, bool>? merged = null) =>
         TaskOf(sessionId) is { HasValue: true } found && found.Value is { CloseWhenFinished: true } task
-            ? paused ? this : SettledClose(task, now, lineId, merged)
+            ? paused || task.CommentWaitsForClaude(now) ? this : SettledClose(task, now, lineId, merged)
             : this;
 
     /// <summary>
