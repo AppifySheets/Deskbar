@@ -129,17 +129,31 @@ public class SessionHostingTests
     }
 
     // Review of PR 1209, finding 5: a main checkout Folder takes (clean, pushed, on an origin branch) starts on that branch,
-    // as before; only one Folder refuses goes fresh, and only then is the default branch worth reading.
+    // as before, when that branch is not origin's default one; so does one whose default branch git could not say.
     [WindowsFact]
     public void A_clean_pushed_main_checkout_keeps_its_branch()
     {
         var clean = MainCheckout(upstream: "origin/feature/x", dirty: false);
 
         Assert.Equal(new HostedFolder("Deskbar", Origin, "feature/x"), SessionHosting.StartFolder(Repo, Repos, clean).Value);
-        Assert.False(SessionHosting.GoesFresh(Repo, Repos, clean));
-        Assert.True(SessionHosting.GoesFresh(Repo, Repos, MainCheckout()));
-        Assert.False(SessionHosting.GoesFresh(Worktree, Repos, Facts(dirty: true)));
-        Assert.False(SessionHosting.GoesFresh(Repo, Repos, MainCheckout() with { Origin = "https://gitlab.com/o/r.git" }));
+        Assert.Equal(new HostedFolder("Deskbar", Origin, "main"),
+            SessionHosting.StartFolder(Repo, Repos, MainCheckout(upstream: "origin/main", dirty: false, defaultBranch: null)).Value);
+    }
+
+    // Task fbaadca1, measured 2026-12-13 on 2.6.229: a clean main checkout on main was sent plainly, so the server put the
+    // session in its one shared remote-main worktree, and a second task of the repo was refused there ("in use by another
+    // hosted session") and waited for good. On the default branch it goes fresh, into a worktree of the task's own.
+    [WindowsFact]
+    public void A_clean_main_checkout_on_the_default_branch_goes_fresh()
+    {
+        var expected = new HostedFolder("Deskbar", Origin, "main") { Fresh = true };
+
+        Assert.Equal(expected, SessionHosting.StartFolder(Repo, Repos, MainCheckout(upstream: "origin/main", dirty: false)).Value);
+        Assert.Equal(new HostedFolder("Deskbar", Origin, "master") { Fresh = true },
+            SessionHosting.StartFolder(Repo, Repos, MainCheckout(upstream: "origin/master", dirty: false, defaultBranch: "master")).Value);
+        // A linked worktree on main is a task's own work, sent as its branch whatever origin's default is.
+        Assert.Equal(new HostedFolder("Deskbar", Origin, "main"),
+            SessionHosting.StartFolder(Worktree, Repos, Facts(upstream: "origin/main") with { DefaultBranch = "main" }).Value);
     }
 
     // A restart of a session that began fresh (SessionMover) builds its folder the same way.

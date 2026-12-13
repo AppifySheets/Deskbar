@@ -441,7 +441,7 @@ public sealed class HostedStarts : IDisposable
     }
 
     // THE FOLDER THE START SENDS (SessionHosting.StartFolder), awaited on the UI thread's context, as before. Origin's default
-    // branch is read only when the start goes fresh (review of PR 1209, finding 4). And a fresh start does not leave the
+    // branch is read only for a main checkout (review of PR 1209, finding 4; task fbaadca1). And a fresh start does not leave the
     // task's own earlier work behind (finding 5): every folder an earlier session of the task worked in on this PC, that
     // is still there, must hold nothing origin lacks (SessionMove.Unpushed, as a restart checks), or the start stays here
     // with that reason. A session on the server would begin from the default branch without that work.
@@ -449,7 +449,8 @@ public sealed class HostedStarts : IDisposable
     {
         var facts = await SessionHosting.ReadFacts(git, folder);
         var repos = manager.State.ReposFolder;
-        if (!SessionHosting.GoesFresh(folder, repos, facts)) return SessionHosting.StartFolder(folder, repos, facts);
+        // Every main checkout reads origin's default branch now (task fbaadca1: a clean one on that branch goes fresh too);
+        // WithDefaultBranch leaves a linked worktree's facts alone, so a worktree start reads nothing more than before.
         var hosted = SessionHosting.StartFolder(folder, repos, await SessionHosting.WithDefaultBranch(git, folder, facts));
         if (hosted.IsFailure || !hosted.Value.Fresh) return hosted;
         var earlier = await EarlierWorkFolders(task);
