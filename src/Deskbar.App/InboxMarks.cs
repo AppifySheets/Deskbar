@@ -15,7 +15,7 @@ namespace Deskbar.App;
 //
 // ONE SHAPE PER STATE, colour second (spec, "A line"; the user is colourblind): a bubble with "?" asks you, two joining
 // branches wait only for your merge, two branches reaching for a small clock wait for someone else's merge, a triangle
-// with "!" went quiet, a filled disc with a tick is finished, a ring with a tick is finished but not running here yet, a
+// with "!" went quiet, two branches joining into a filled node are merged and not running yet, a filled disc with a tick is finished, a ring with a tick is finished but not running here yet, a
 // dashed ring with a tick is finished but its session cannot check the deploy, an
 // arc turns while Claude works, a pause sign in a circle is idle, an arrow against a ceiling waits for the usage limit
 // (task ff885580), an empty rounded box is a
@@ -74,6 +74,11 @@ internal static class InboxMarks
         // small clock stands instead of the node, larger than the node and with two hands, so the merge has not happened and
         // is waited for. Told from "merge" by the clock's hands and its size, and from "idle" by having no pause bars and by
         // the branches: a shape of its own in grey.
+        // Merged, not running yet (Deskbar task 4eb1c69b, InboxMark.MergedNotRunning; Petre's pick A of
+        // https://claude.ai/artifact/6AgPVhwjcdkMiYVwkWkvps): the "merge" glyph with the node where the branches join
+        // FILLED and a little larger, as GitHub fills its merged icon, so the merge has happened. Green, never amber:
+        // nothing is his step yet. Told from "merge" in grey by the filled node.
+        ["merged"] = [Ring(4.5, 3.5, 1.75), Ring(4.5, 12.5, 1.75), Disc(11.5, 8, 2.25), S("M4.5 5.25v5.5M4.5 5.25c0 2 2.5 2.75 5.25 2.75")],
         ["mergeWait"] = [Ring(4, 3.5, 1.75), Ring(4, 12.5, 1.75), S("M4 5.25v5.5M4 5.25c0 2 2 2.75 4.25 2.75"),
             Ring(11.5, 8, 3.25), S("M11.5 6.3V8l1.2.8")],
         ["working"] = [Faint(Frozen(new EllipseGeometry(new Point(8, 8), 6, 6))), S("M8 2a6 6 0 0 1 6 6")],
@@ -242,6 +247,7 @@ internal static class InboxMarks
         InboxMark.Asks => "ask",
         InboxMark.ReadyToMerge => "merge",
         InboxMark.WaitsForMerge => "mergeWait",
+        InboxMark.MergedNotRunning => "merged",
         InboxMark.WentQuiet => "stuck",
         InboxMark.Finished => "doneFill",
         InboxMark.FinishedNotRunning => "done",
@@ -269,6 +275,7 @@ internal static class InboxMarks
         InboxMark.Asks => "Asks you",
         InboxMark.ReadyToMerge => "Ready to merge",
         InboxMark.WaitsForMerge => "Waits for merge",
+        InboxMark.MergedNotRunning => "Merged, not running yet",
         InboxMark.WentQuiet => "Went quiet",
         InboxMark.Finished => "Finished",
         InboxMark.FinishedNotRunning => "Finished, not running yet",
@@ -295,6 +302,8 @@ internal static class InboxMarks
         InboxMark.Asks or InboxMark.ReadyToMerge or InboxMark.WentQuiet or InboxMark.AsksPermission or InboxMark.WaitsForDeploy => InboxLook.Amber,
         InboxMark.Finished or InboxMark.FinishedNotRunning or InboxMark.DeployUnchecked => InboxLook.DoneInk,
         InboxMark.Working => InboxLook.Blue,
+        // Merged, not running yet (task 4eb1c69b, "maybe a green pr"): green says it landed and nothing is his to do.
+        InboxMark.MergedNotRunning => InboxLook.Green,
         // The usage line's red (task ff885580, the owner: "but of a different color"): the bar's usage figure turns this red
         // from 85%, where the reserve stop starts, so the mark and the meter agree. No other mark is red.
         InboxMark.UsageLimit => InboxLook.UsageRed,
