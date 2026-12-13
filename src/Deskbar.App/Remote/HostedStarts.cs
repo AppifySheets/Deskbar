@@ -169,7 +169,7 @@ public sealed class HostedStarts : IDisposable
         sent = saved.Sent.Aggregate(sent, (notes, note) => notes.SetItem(note.TaskId, (note.Server, note.At)));
         entries = saved.Pinned.Aggregate(entries, (kept, pinned) => kept.SetItem(pinned.TaskId,
             new Entry(new StartHosted(pinned.TaskId, pinned.Title, new HostedFolder(pinned.Relative, pinned.Origin, pinned.Branch),
-                    pinned.Arguments.ToValueList(), pinned.Briefing, pinned.TaskRecord),
+                    pinned.Arguments.ToValueList(), pinned.Briefing, pinned.TaskRecord) { Resume = pinned.Resume },
                 pinned.Folder, ui.Now, pinned.Starting ? Phase.Starting : Phase.Waiting, "", pinned.Server)
             {
                 Clicked = pinned.Clicked,
@@ -179,6 +179,12 @@ public sealed class HostedStarts : IDisposable
                 RefusedBefore = pinned.RefusedBefore,
                 Here = HereAgain(pinned.TaskId, pinned.Folder, pinned.Clicked),
             }));
+        // The restarts on another machine not sent yet (PR 3b) come back as they were: placed by the task's StartOn, which
+        // names their target, so they go to it once it has room.
+        entries = saved.Moves.Where(move => !entries.ContainsKey(move.TaskId)).Aggregate(entries, (kept, move) => kept.SetItem(move.TaskId,
+            new Entry(new StartHosted(move.TaskId, move.Title, new HostedFolder(move.Relative, move.Origin, move.Branch),
+                    move.Arguments.ToValueList(), "", "") { Resume = move.Resume },
+                move.Folder, ui.Now, Phase.Waiting, "") { Clicked = true }));
         restoring = saved.Waiting.Where(start => !entries.ContainsKey(start.TaskId))
             .Aggregate(restoring, (held, start) => held.SetItem(start.TaskId, start));
         if (saved.Pinned.Count + saved.Waiting.Count > 0)
@@ -215,7 +221,7 @@ public sealed class HostedStarts : IDisposable
     {
         if (savedFile is null) return;
         var saved = new HostedStartsSaved(
-            entries.Values.Where(e => e.Server is null)
+            entries.Values.Where(e => e.Server is null && e.Start.Resume is null)
                 .Select(e => new SavedHostedStart(e.Start.TaskId, e.Folder, e.Clicked))
                 .Concat(restoring.Values)
                 .OrderBy(e => e.TaskId).ToList(),
@@ -225,7 +231,11 @@ public sealed class HostedStarts : IDisposable
             Pinned = entries.Values.Where(e => e.Server is not null && e.SentAt is not null).OrderBy(e => e.Start.TaskId)
                 .Select(e => new SavedHostedPinned(e.Start.TaskId, e.Folder, e.Clicked, e.Server!.Value, e.SentAt!.Value, e.Delivered,
                     e.Phase == Phase.Starting, e.SawRows, e.RefusedBefore, e.Start.Title, e.Start.Folder.Relative, e.Start.Folder.Origin,
-                    e.Start.Folder.Branch, e.Start.Arguments.ToList(), e.Start.Briefing, e.Start.TaskRecord))
+                    e.Start.Folder.Branch, e.Start.Arguments.ToList(), e.Start.Briefing, e.Start.TaskRecord) { Resume = e.Start.Resume })
+                .ToList(),
+            Moves = entries.Values.Where(e => e.Server is null && e.Start.Resume is not null).OrderBy(e => e.Start.TaskId)
+                .Select(e => new SavedHostedMove(e.Start.TaskId, e.Folder, e.Start.Resume!, e.Start.Title, e.Start.Folder.Relative,
+                    e.Start.Folder.Origin, e.Start.Folder.Branch, e.Start.Arguments.ToList()))
                 .ToList(),
         };
         var json = saved.ToJson();
@@ -298,6 +308,23 @@ public sealed class HostedStarts : IDisposable
         var queued = Queue(task, folder, model, clicked, here);
         if (!queued.IsCompleted) checking = checking.SetItem(task.Id, queued);
         return queued;
+    }
+
+    /// <summary>
+    /// A RESTART ON ANOTHER MACHINE (server-first placement PR 3b, SessionMover): the task's session resumed on the server the
+    /// task's StartOn now names, its transcript already staged there. Kept as a waiting start of its own, his click (so his
+    /// hold does not drop it), and placed, sent, re-sent, refused and joined as every hosted start is; it waits while that
+    /// server has no room. Replaces any start of the task still waiting here. UI thread.
+    /// </summary>
+    public void Resume(TaskItem task, string folder, HostedFolder hosted, string sessionId, IReadOnlyList<string> arguments)
+    {
+        var start = new StartHosted(task.Id, task.Title, hosted, arguments.ToValueList(), "", "") { Resume = sessionId };
+        entries = entries.SetItem(task.Id, new Entry(start, folder, ui.Now, Phase.Waiting, "") { Clicked = true });
+        // A send note of an older start would answer this one as "sent already" (Take) and hold nothing it should.
+        sent = sent.Remove(task.Id);
+        restoring = restoring.Remove(task.Id);
+        trace($"hosted starts: {task.Id} resumes {sessionId} on a server ({hosted.Origin}, {hosted.Branch})");
+        SendDue();
     }
 
     /// <summary>
@@ -374,21 +401,8 @@ public sealed class HostedStarts : IDisposable
         return Result.Success(Sent);
     }
 
-    // The folder's git facts, each read on its own; a failure reads as "none" and SessionHosting.Folder says what is missing.
-    async Task<SessionHosting.FolderFacts> Facts(string folder)
-    {
-        var origin = await git.Run(folder, "remote", "get-url", "origin");
-        var upstream = await git.Run(folder, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}");
-        // Tracked files only (server-first placement PR 3): untracked scratch files in a main checkout kept every task of its
-        // repo on this PC, and the server's clone has no use for them anyway.
-        var status = await git.Run(folder, "status", "--porcelain", "--untracked-files=no");
-        var ahead = upstream.IsSuccess ? await git.Run(folder, "rev-list", "--count", "@{u}..HEAD") : Result.Success("0");
-        return new SessionHosting.FolderFacts(
-            origin.IsSuccess && origin.Value.Trim().Length > 0 ? origin.Value.Trim() : Maybe<string>.None,
-            upstream.IsSuccess && upstream.Value.Trim().Length > 0 ? upstream.Value.Trim() : Maybe<string>.None,
-            status.IsFailure || status.Value.Trim().Length > 0,
-            ahead.IsSuccess && int.TryParse(ahead.Value.Trim(), out var n) ? n : 0);
-    }
+    // The folder's git facts (SessionHosting.ReadFacts); awaited on the UI thread's context, as before.
+    Task<SessionHosting.FolderFacts> Facts(string folder) => SessionHosting.ReadFacts(git, folder);
 
     // Starts that no longer apply go; every start not sent yet is placed again (see the header); every sent start whose
     // time has come is sent again while the link to its server is up.
@@ -748,7 +762,7 @@ public sealed class HostedStarts : IDisposable
                         .TapError(e => trace($"hosted starts: {row.TaskId} could not take {back} back: {e}"));
                     continue;
                 }
-                if (row is { State: HostedState.Ended, SessionId: { Length: > 0 } ended } && LiveHosted(row.TaskId, ended))
+                if (row is { State: HostedState.Ended, SessionId: { Length: > 0 } ended } && LiveHosted(row.TaskId, ended, server))
                 {
                     trace($"hosted starts: {row.TaskId}'s session {ended} ended on {machine}");
                     tasks.SessionEnded(ended);
@@ -828,8 +842,10 @@ public sealed class HostedStarts : IDisposable
             && t.Sessions.Any(s => s.Id == sessionId && s.Host == server && !s.IsLive && !s.EndedByUser)
             && !t.Sessions.Any(s => s.Id == sessionId && s.IsLive));
 
-    bool LiveHosted(Guid taskId, string sessionId) =>
-        tasks.Board.Tasks.Any(t => t.Id == taskId && t.Sessions.Any(s => s is { Hosted: true, IsLive: true } && s.Id == sessionId));
+    // Only a session THIS server runs (server-first placement PR 3b): a session restarted on another server keeps its id, and
+    // the ended record the server it left still lists must not end it there.
+    bool LiveHosted(Guid taskId, string sessionId, Guid server) =>
+        tasks.Board.Tasks.Any(t => t.Id == taskId && t.Sessions.Any(s => s is { Hosted: true, IsLive: true } && s.Id == sessionId && s.Host == server));
 
     // The session joins its task marked with the server that runs it (TaskSession.Host), which every local sweep then leaves
     // alone. The id comes from the pairing, so it is known even before the server's Welcome.

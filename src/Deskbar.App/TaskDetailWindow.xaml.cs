@@ -1078,6 +1078,8 @@ public partial class TaskDetailWindow : Window
             if (row.EndableSessions > 0 && actions.EndSessions is { } endSessions)
                 menu.Items.Add(Item(TasksWindow.EndAllSessionsText(row.EndableSessions),
                     () => Later(() => TasksWindow.EndAllSessions(this, endSessions, row.Id, row.EndableSessions))).WithIcon(TaskMenuIcons.EndSessions));
+            // RESTART ON (server-first placement PR 3b), as on the panel's line menu (TasksWindow.RestartOnMenu).
+            if (TasksWindow.RestartOnMenu(actions, row.Id, Later) is { } restartOn) menu.Items.Add(restartOn);
             menu.Items.Add(new Separator());
         }
         var status = Item("Status").WithIcon(TaskMenuIcons.Status);

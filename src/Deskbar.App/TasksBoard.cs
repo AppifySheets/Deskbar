@@ -9,6 +9,7 @@ using Deskbar.Core;
 using Deskbar.Core.Goals;
 using WindowHandle = Deskbar.Core.Domain.WindowHandle;
 using Deskbar.Core.Persistence;
+using Deskbar.Core.Remote;
 using Deskbar.Core.Tasks;
 
 namespace Deskbar.App;
@@ -182,6 +183,10 @@ public sealed partial class TasksBoard : IDisposable
     // session or every one), the twin of `task end-sessions <id> [<session>]`. None (the tests): no End button, no item.
     readonly Func<TaskItem, int> endable;
     readonly Func<TaskItem, Maybe<string>, Result<int>>? endSessions;
+    // "Restart on" (server-first placement PR 3b, the App's SessionMover): the machines the task's latest session can move to
+    // now, read when a menu opens, and the move, the twin of `task restart <id> --on <where>`. None (the tests): no submenu.
+    readonly Func<TaskItem, IReadOnlyList<MoveTarget>> restartTargets;
+    readonly Func<TaskItem, string, Result<string>>? restartOn;
     readonly IDisposable subscriptions;
 
     // The lines closed in this window and still in their undo window: the status each had, and its timer.
@@ -428,8 +433,11 @@ public sealed partial class TasksBoard : IDisposable
         Func<TaskItem, string, Maybe<SessionMode>, SessionModeView?>? sessionModeOf = null,
         Func<TaskItem, string, SessionMode, Result>? switchMode = null,
         Func<Guid, Task<Result>>? startSortOut = null, Func<bool>? sortOutAvailable = null,
-        Func<Guid, Maybe<string>>? machineOf = null, Func<IReadOnlyList<Guid>>? servers = null)
+        Func<Guid, Maybe<string>>? machineOf = null, Func<IReadOnlyList<Guid>>? servers = null,
+        Func<TaskItem, IReadOnlyList<MoveTarget>>? restartTargets = null, Func<TaskItem, string, Result<string>>? restartOn = null)
     {
+        this.restartTargets = restartOn is null ? _ => [] : restartTargets ?? (_ => []);
+        this.restartOn = restartOn;
         this.machineOf = machineOf ?? (_ => Maybe<string>.None);
         this.servers = servers ?? (() => []);
         this.sessionModeOf = sessionModeOf;
@@ -580,6 +588,11 @@ public sealed partial class TasksBoard : IDisposable
             // no such session) shows on the task's line, as Compact's and Clear's do; each end's outcome lands in the thread.
             EndSessions = endSessions is null ? null : (id, session) => Report(tasks.Board.Tasks.TryFirst(t => t.Id == id)
                 .ToResult($"No task with id {id}").Bind(task => (Result)endSessions(task, session)), id),
+            // "Restart on" (PR 3b): the targets when a menu opens, and the move; a refusal shows on the task's line, the
+            // move's steps and outcome land in the thread.
+            RestartTargets = restartOn is null ? null : id => tasks.Board.Tasks.TryFirst(t => t.Id == id).Map(restartTargets).GetValueOrDefault([]),
+            RestartOn = restartOn is null ? null : (id, where) => Report(tasks.Board.Tasks.TryFirst(t => t.Id == id)
+                .ToResult($"No task with id {id}").Bind(task => (Result)restartOn(task, where)), id),
             // The manager page's Compact and Clear (task 3cd6deba), read when pressed, as OpenManagerTerminal is, since the
             // App sets them after this constructor. A refusal shows on the page.
             CompactManager = () => ReportManager(CompactManager?.Invoke() ?? Result.Failure("The manager is not available.")),
@@ -3908,6 +3921,16 @@ internal sealed partial record TasksWindowActions(
     /// None, no End buttons and no item.
     /// </summary>
     public Action<Guid, Maybe<string>>? EndSessions { get; init; }
+
+    /// <summary>
+    /// The "⋯" menus' "Restart on" submenu (server-first placement PR 3b): the machines the task's latest session can move to
+    /// now (connected servers that take a moved session, and This PC for a hosted one), asked when the menu opens. None, or
+    /// an empty list, no submenu.
+    /// </summary>
+    public Func<Guid, IReadOnlyList<MoveTarget>>? RestartTargets { get; init; }
+
+    /// <summary>"Restart on" a machine: the task's id and the target's word ("here" or the machine name). None, no submenu.</summary>
+    public Action<Guid, string>? RestartOn { get; init; }
 
     /// <summary>The manager page's Compact (task 3cd6deba). None, no Compact button on the page.</summary>
     public Action? CompactManager { get; init; }

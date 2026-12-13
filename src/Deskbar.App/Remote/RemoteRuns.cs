@@ -1,0 +1,222 @@
+using System.Collections.Immutable;
+using System.Diagnostics;
+using System.IO;
+using System.Reactive.Concurrency;
+using System.Reactive.Linq;
+using System.Text;
+using CSharpFunctionalExtensions;
+using Deskbar.Core.Domain;
+using Deskbar.Core.Remote;
+using Deskbar.Core.Tasks;
+using Deskbar.Hosting;
+
+namespace Deskbar.App.Remote;
+
+// A QUESTION'S RUN BUTTON ON THE SESSION'S MACHINE (server-first placement PR 3b, Petre's call 3; design
+// docs/superpowers/specs/2026-12-12-server-first-placement-design.md, "Restart on another machine (PR 3b)").
+//
+// A session that runs on a paired server asks its question about ITS machine: the migration it wants run reaches the
+// database only from there. So the Run button beside a command in such a task's text sends the command over the link
+// (RunCommand), the server runs it headless in the session's folder (HostedCommandRuns), and the output comes back in pieces
+// as it is written (RunOutput), the last one with the exit code. The task then gets the same reply a run on this PC posts
+// (CommandRun.Reply), so the session reads it as any reply.
+//
+// The run on the server writes the very scripts a run here writes (CommandRun.Files) and starts the same PowerShell wrapper,
+// only without a window: -NonInteractive, a hidden console, and stdin closed, so a command that waits for a key reads the
+// end of its input instead of waiting for good. Its output is read from the wrapper's output.txt as it grows, and its end
+// from exit.txt, as ClaudeTaskActions reads a local run's.
+
+/// <summary>
+/// The server's half: runs one command headless in a hosted session's folder (RemoteHosting.RunFor hands it the request)
+/// and answers with its output as it comes, ending with a piece that carries the exit code. Cold: each subscription is a run.
+/// </summary>
+public sealed class HostedCommandRuns(Func<RunTools> tools, Action<string> trace)
+{
+    static readonly TimeSpan Poll = TimeSpan.FromSeconds(1);
+    // As a local run is given up (ClaudeTaskActions.RunGivenUp): no run holds the link's bookkeeping for more than a day.
+    static readonly TimeSpan GivenUp = TimeSpan.FromHours(12);
+
+    public IObservable<HostedRunPiece> Run(HostedRunRequest request) =>
+        Observable.Create<HostedRunPiece>(async (observer, cancel) =>
+        {
+            var shell = Enum.TryParse<CommandShell>(request.Shell, ignoreCase: true, out var named) ? named : CommandShell.PowerShell;
+            var runTools = tools();
+            var runFolder = Path.Combine(Path.GetTempPath(), "Deskbar", "runs", Guid.NewGuid().ToString("N")[..12]);
+            Process? process = null;
+            try
+            {
+                Directory.CreateDirectory(runFolder);
+                CommandRun.Files(new CommandToRun(request.Command, shell), request.Folder, runFolder, runTools).ToList()
+                    .ForEach(file => File.WriteAllBytes(Path.Combine(runFolder, file.Name), CommandRun.BytesOf(file)));
+                // A hidden console of its own (CreateNoWindow), so the command's console calls work and nothing shows on
+                // this PC's desktop; stdin redirected and closed at once, so a prompt reads end of input.
+                var start = new ProcessStartInfo(runTools.PowerShell)
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardInput = true,
+                    WorkingDirectory = request.Folder,
+                };
+                new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(runFolder, CommandRun.WrapperFile) }
+                    .ToList().ForEach(start.ArgumentList.Add);
+                process = Process.Start(start) ?? throw new InvalidOperationException($"{runTools.PowerShell} did not start");
+                process.StandardInput.Close();
+
+                var output = Path.Combine(runFolder, CommandRun.OutputFile);
+                var exitFile = Path.Combine(runFolder, CommandRun.ExitFile);
+                // The output's tail: how far it was read, and a decoder that keeps a character split between two reads.
+                var read = 0L;
+                var decoder = new UTF8Encoding(false).GetDecoder();
+                string More()
+                {
+                    var (text, next) = Tail(output, read, decoder);
+                    read = next;
+                    return text;
+                }
+                var deadline = DateTimeOffset.UtcNow + GivenUp;
+                while (true)
+                {
+                    await Task.Delay(Poll, cancel).ConfigureAwait(false);
+                    var text = More();
+                    // The wrapper writes exit.txt after the output is complete, so whatever is left is read once more after it.
+                    var exit = ExitOf(exitFile)
+                        .Or(() => process.HasExited && ExitOf(exitFile).HasNoValue ? Maybe.From(process.ExitCode == 0 ? 1 : process.ExitCode) : Maybe<int>.None);
+                    if (exit.TryGetValue(out var code))
+                    {
+                        observer.OnNext(new HostedRunPiece(text + More(), code));
+                        break;
+                    }
+                    if (text.Length > 0) observer.OnNext(new HostedRunPiece(text, null));
+                    if (DateTimeOffset.UtcNow <= deadline) continue;
+                    observer.OnNext(new HostedRunPiece(More() + $"\n[given up after {GivenUp.TotalHours:0} hours]", 1));
+                    break;
+                }
+                observer.OnCompleted();
+            }
+            catch (OperationCanceledException)
+            {
+                // Unsubscribed (the link host stopping): nothing more to say.
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception)
+            {
+                trace($"hosted command runs: {e.Message}");
+                observer.OnError(e);
+            }
+            finally
+            {
+                // A run cut short leaves no command running here on its own.
+                if (process is { HasExited: false }) Result.Try(() => process.Kill(entireProcessTree: true));
+                process?.Dispose();
+                Result.Try(() => Directory.Delete(runFolder, recursive: true));
+            }
+        });
+
+    // The text added to the file since `from`, decoded, and the new length read. Nothing while the file is not there yet.
+    static (string Text, long Next) Tail(string path, long from, Decoder decoder)
+    {
+        try
+        {
+            if (!File.Exists(path)) return ("", from);
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (stream.Length <= from) return ("", from);
+            var bytes = new byte[stream.Length - from];
+            stream.Seek(from, SeekOrigin.Begin);
+            stream.ReadExactly(bytes);
+            var chars = new char[decoder.GetCharCount(bytes, 0, bytes.Length)];
+            decoder.GetChars(bytes, 0, bytes.Length, chars, 0);
+            return (new string(chars), from + bytes.Length);
+        }
+        catch (IOException)
+        {
+            return ("", from);
+        }
+    }
+
+    static Maybe<int> ExitOf(string path)
+    {
+        try
+        {
+            return File.Exists(path) && int.TryParse(File.ReadAllText(path).Trim(), out var code) ? code : Maybe<int>.None;
+        }
+        catch (IOException)
+        {
+            return Maybe<int>.None;
+        }
+    }
+}
+
+/// <summary>
+/// The client's half: sends a command to the server a hosted session runs on and answers with the reply its output makes,
+/// once, when the run ends (the shape ClaudeTaskActions.RunCommand answers with for a run here). Called on the UI thread.
+/// </summary>
+public sealed class RemoteRunSender(TaskService tasks, IRemoteLink link, IScheduler ui, Action<string> trace)
+{
+    static readonly TimeSpan GivenUp = TimeSpan.FromHours(12);
+
+    /// <summary>
+    /// Runs <paramref name="run"/> on the server <paramref name="session"/> runs on. A failure, before anything was sent,
+    /// says why it cannot (the server not paired, not connected, or an older Deskbar). A run the server could not start, or
+    /// whose link dropped, ends the observable with an error and says so in the task's thread.
+    /// </summary>
+    public Result<IObservable<string>> Run(Guid taskId, TaskSession session, CommandToRun run)
+    {
+        if (!session.Host.TryGetValue(out var serverId)) return Result.Failure<IObservable<string>>("This session runs on this PC.");
+        if (!link.Servers.Find(serverId).TryGetValue(out var server))
+            return Result.Failure<IObservable<string>>("The server this session runs on is no longer paired, so the command cannot run there.");
+        var name = SessionPlacement.NameOf(server);
+        if (server.Status.State != LinkState.Connected)
+            return Result.Failure<IObservable<string>>($"{name}, where this session runs, is not connected, so the command cannot run there now.");
+        if (!server.Offers(LinkFeatures.RemoteRun))
+            return Result.Failure<IObservable<string>>($"{name} runs a Deskbar that cannot run commands yet; update it there first.");
+        var id = Guid.NewGuid();
+        var command = new RunCommand(id, taskId, session.Id, run.Shell.ToString(), run.Command);
+        trace($"remote runs: {id:N} for task {taskId} goes to {name} ({run.Shell}, {run.Command.Length} characters)");
+        tasks.Note(taskId, $"Running the command on {name}, where this session runs, without a window. Its output comes back here when it ends.")
+            .TapError(e => trace($"remote runs: no note on {taskId}: {e}"));
+        return Result.Success(Observable.Create<string>(observer =>
+        {
+            void Fail(string why)
+            {
+                trace($"remote runs: {id:N} on {name}: {why}");
+                ui.Schedule(() => tasks.Note(taskId, $"The command did not finish on {name}: {why}").TapError(e => trace($"remote runs: no note on {taskId}: {e}")));
+                observer.OnError(new InvalidOperationException(why));
+            }
+            // The pieces of THIS run from THIS server; a link that drops mid-run ends it, since its pieces would never come.
+            var pieces = link.FromServer.Of<RunOutput>().Where(m => m.Server == serverId && m.Message.Id == id).Select(m => m.Message);
+            var dropped = link.Changed
+                .Where(_ => link.Servers.Find(serverId).Map(s => s.Status.State != LinkState.Connected).GetValueOrDefault(true))
+                .Select(_ => new RunOutput(id, long.MaxValue, "", null, $"the link to {name} dropped during the run, so the rest of its output did not come back"));
+            var subscription = pieces.Merge(dropped)
+                .Scan(ImmutableList<RunOutput>.Empty, (all, piece) => all.Add(piece))
+                .FirstAsync(all => all[^1].ExitCode.HasValue || all[^1].Error is not null)
+                .Timeout(GivenUp)
+                .Subscribe(all =>
+                {
+                    var last = all[^1];
+                    if (last.Error is { } error)
+                    {
+                        Fail(error);
+                        return;
+                    }
+                    // In the order the server wrote them (one socket keeps it, Seq says it anyway).
+                    var output = string.Concat(all.OrderBy(p => p.Seq).Select(p => p.Text));
+                    trace($"remote runs: {id:N} on {name} ended with {last.ExitCode}");
+                    observer.OnNext(CommandRun.Reply(output, last.ExitCode!.Value));
+                    observer.OnCompleted();
+                }, e => Fail(e is TimeoutException ? $"no end came within {GivenUp.TotalHours:0} hours" : e.Message));
+            // Sent only once the answer is listened for, so a quick run's pieces cannot come first.
+            _ = link.ToServer(serverId, command).ContinueWith(sent =>
+            {
+                if (sent.IsFaulted || sent.Result.IsFailure) Fail($"it was not sent: {(sent.IsFaulted ? sent.Exception?.GetBaseException().Message : sent.Result.Error)}");
+            }, TaskScheduler.Default);
+            return subscription;
+        }));
+    }
+
+    /// <summary>The Run button's hover text for a hosted session's command: which PC, which shell, no window, where the output goes.</summary>
+    public string Describe(TaskSession session, CommandToRun run) =>
+        $"Run on {session.Host.Bind(link.Servers.Find).Map(SessionPlacement.NameOf).GetValueOrDefault("the PC this session runs on")}, " +
+        $"where this session runs, in {CommandRun.NameOf(run.Shell)}, without a window\n" +
+        "Folder: the session's folder there; a prompt for a key gets none\n" +
+        "The output goes back to the session when it ends";
+}
