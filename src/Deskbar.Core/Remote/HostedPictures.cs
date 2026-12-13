@@ -127,11 +127,18 @@ public static class HostedPictures
     const string Sep = @"(?:\\\\|\\|/)";
 
     // The client's state folder, then task-images, then the picture's own segments. The first separator is captured as
-    // "sep", the form the rewrite repeats. Not preceded by a letter or digit, so C:\x\Deskbar does not match inside
+    // "sep", the form the rewrite repeats. The path ends at its picture extension, so JSON's "\u003E" for the closing ">"
+    // after it is not taken for one more segment, and JSON's "\u003C" for the "<" before it is allowed (`task show` writes
+    // both: review finding 1). Not preceded by a letter or digit, so C:\x\Deskbar does not match inside
     // AC:\x\Deskbar (a "/" may precede it: file:///C:/...); not followed by a name character, so a longer name is not cut short.
     static Regex Pattern(string clientFolder)
     {
-        var parts = Path.GetFullPath(clientFolder).Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries).Select(Regex.Escape).ToArray();
+        // Each part as it is, or as JSON writes it with its default encoder (a non-ASCII name becomes \uXXXX escapes).
+        var parts = Path.GetFullPath(clientFolder).Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries)
+            .Select(part => System.Text.Json.JsonEncodedText.Encode(part).Value is var json && json != part
+                ? $"(?:{Regex.Escape(part)}|{Regex.Escape(json)})"
+                : Regex.Escape(part))
+            .ToArray();
         // The first separator after the first part ("C:") is the captured one; the rest are plain Sep. A folder of one part
         // (a drive's root) has no separator before task-images but that one.
         var folder = parts.Length == 1
@@ -139,8 +146,8 @@ public static class HostedPictures
             : parts[0] + @"(?<sep>\\\\|\\|/)" + string.Join(Sep, parts.Skip(1));
         var beforeImages = parts.Length == 1 ? @"(?<sep>\\\\|\\|/)" : Sep;
         return new Regex(
-            @"(?<![A-Za-z0-9._-])" + folder + beforeImages + Regex.Escape(TaskImages.Folder) +
-            @"(?<rest>(?:" + Sep + @"[A-Za-z0-9._-]+)+)(?![A-Za-z0-9._-])",
+            @"(?:(?<=\\u003[Cc])|(?<![A-Za-z0-9._-]))" + folder + beforeImages + Regex.Escape(TaskImages.Folder) +
+            @"(?<rest>(?:" + Sep + @"[A-Za-z0-9._-]+)*?" + Sep + @"[A-Za-z0-9._-]+?\.(?:png|jpe?g))(?![A-Za-z0-9._-])",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     }
 

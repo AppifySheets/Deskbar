@@ -143,7 +143,9 @@ public sealed class HostedCallRunner : IDisposable
             // The id goes on disk only for a call answered late (review of PR B, finding 5): one the server may have given
             // up on and queued, so the replay must skip it. A call answered in time is never queued, and writing every
             // hook's id (one per tool call) would grow applied.json and fsync it on the UI thread for each.
-            var late = DateTimeOffset.Now - arrived > call.Budget / 2;
+            // The send below may wait up to PictureCarryingLink.ReplyWait for a task picture the answer names, so that wait
+            // counts towards "late" too.
+            var late = DateTimeOffset.Now + Core.Remote.PictureCarryingLink.ReplyWait - arrived > call.Budget / 2;
             if (prepared.Args.HasValue) await Observable.Start(() => Ran(call.Id, reply.Value, late), ui);
             // The answer goes back to the server the call came from, the one whose session waits for it.
             var sent = await link.ToServer(server, new ProxyReply(call.Id, reply.Value.ExitCode, reply.Value.Output)).ConfigureAwait(false);

@@ -36,6 +36,19 @@ public sealed class HostedPicturesTests : IDisposable
     }
 
     [Fact]
+    public void A_picture_in_task_shows_real_json_is_named_and_rewritten_to_valid_json()
+    {
+        // As `task show` prints it (RemoteControl's Web defaults): "<" and ">" written as \u003C and \u003E.
+        var json = System.Text.Json.JsonSerializer.Serialize(new { description = $"look\n![image](<{ClientPath}>)" },
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        Assert.Contains("\\u003C", json);
+        Assert.Equal([Relative], HostedPictures.Named(json, Client));
+        var rewritten = HostedPictures.Rewrite(json, Client, Server, _ => true, '\\');
+        var description = System.Text.Json.JsonDocument.Parse(rewritten).RootElement.GetProperty("description").GetString();
+        Assert.Equal($"look\n![image](<{ServerPath}>)", description);
+    }
+
+    [Fact]
     public void Nothing_outside_task_images_or_not_a_picture_is_named()
     {
         Assert.Empty(HostedPictures.Named(Path.Combine(Client, "tasks.json"), Client));
