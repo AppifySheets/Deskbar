@@ -117,15 +117,11 @@ public static class SessionHosting
     }
 
     /// <summary>
-    /// Whether a start from this folder would go fresh (StartFolder): a main checkout with a GitHub origin that Folder
-    /// refuses. Only then is origin's default branch worth reading (WithDefaultBranch).
-    /// </summary>
-    public static bool GoesFresh(string folder, string? reposFolder, FolderFacts facts) =>
-        facts.MainCheckout && OriginRefusal(folder, facts).HasNoValue && Folder(folder, reposFolder, facts).IsFailure;
-
-    /// <summary>
     /// The facts with origin's default branch filled in, for a main checkout with a GitHub origin (review of PR 1209,
-    /// finding 4: the origin is checked first, so no other remote is ever asked). Unchanged for anything else.
+    /// finding 4: the origin is checked first, so no other remote is ever asked). Unchanged for anything else, so a linked
+    /// worktree never reads it. StartFolder needs it for every main checkout, the clean one on the default branch included
+    /// (task fbaadca1); it is usually a local read (DefaultBranchOf), the network only when origin/HEAD, origin/main and
+    /// origin/master are all missing.
     /// </summary>
     public static async Task<FolderFacts> WithDefaultBranch(IGit git, string folder, FolderFacts facts) =>
         facts.MainCheckout && OriginRefusal(folder, facts).HasNoValue
@@ -196,14 +192,26 @@ public static class SessionHosting
     //   - a linked worktree is a task's own work and keeps every check (Folder);
     //   - a main checkout that Folder takes (clean, nothing unpushed, on a branch with an origin upstream) starts on that
     //     branch as before (review of PR 1209, finding 5): someone who checked a branch out there meant it;
+    //   - except when that branch IS origin's default branch (task fbaadca1): it goes fresh too. Sent as plain "main", the
+    //     server puts it in the one shared remote-main worktree of its clone, which takes a single session at a time, so
+    //     with one gepha task already running there a restart of another one from the same clean main checkout was refused
+    //     ("remote-main is in use by another hosted session", measured 2026-12-13 on 2.6.229) and waited forever, pinned
+    //     to that server. Fresh starts the same commit (origin's copy of the default branch) in a worktree of the task's
+    //     own, so nothing is lost, and the session makes its own branch to push instead of committing onto main;
     //   - any other main checkout goes on origin's DEFAULT branch with Fresh set (FreshFolder): the server starts it in a
     //     detached worktree of the task's own, and none of the dirty, upstream or ahead checks apply.
-    // The GitHub origin is required either way. The caller fills DefaultBranch in first (WithDefaultBranch, when GoesFresh).
+    // The GitHub origin is required either way. The caller fills DefaultBranch in first (WithDefaultBranch, which leaves a
+    // linked worktree's facts alone). With the default branch unknown, a main checkout Folder takes keeps its branch.
     public static Result<HostedFolder> StartFolder(string folder, string? reposFolder, FolderFacts facts)
     {
         var plain = Folder(folder, reposFolder, facts);
-        return plain.IsSuccess || !facts.MainCheckout || OriginRefusal(folder, facts).HasValue ? plain : FreshFolder(folder, reposFolder, facts);
+        if (!facts.MainCheckout || OriginRefusal(folder, facts).HasValue) return plain;
+        return plain.IsSuccess && !OnDefaultBranch(plain.Value, facts) ? plain : FreshFolder(folder, reposFolder, facts);
     }
+
+    // Whether the folder Folder made stands on origin's default branch, as far as the facts know it (none: not known).
+    static bool OnDefaultBranch(HostedFolder hosted, FolderFacts facts) =>
+        facts.DefaultBranch.TryGetValue(out var defaultBranch) && string.Equals(hosted.Branch, defaultBranch, StringComparison.Ordinal);
 
     /// <summary>
     /// A main checkout sent fresh, on origin's default branch (StartFolder, and a restart of a session that began fresh,

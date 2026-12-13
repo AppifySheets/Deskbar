@@ -186,12 +186,13 @@ public sealed class SessionMover : IDisposable
         var folder = WorkTree(lines).GetValueOrDefault(session.Folder);
         // A session that stayed in a repo's main checkout (one started there, task 12bb31f2): the checks above found its
         // work on origin, so a checkout on a branch with no upstream, or with stray changes, goes on origin's default
-        // branch to a worktree of the task's own on the target (SessionHosting.FreshFolder), as a fresh start does. A main
-        // checkout Folder takes, and every linked worktree, keep Folder's answer (review of PR 1209, finding 3).
+        // branch to a worktree of the task's own on the target (SessionHosting.FreshFolder), as a fresh start does. So does
+        // a clean one standing on the default branch itself (task fbaadca1): sent plainly it would queue for the server's
+        // one shared remote-<branch> worktree behind any other session of the repo. A main checkout on another branch
+        // Folder takes, and every linked worktree, keep Folder's answer (review of PR 1209, finding 3). One rule with a
+        // fresh start: SessionHosting.StartFolder.
         var facts = await SessionHosting.ReadFacts(git, folder);
-        var hosted = SessionHosting.GoesFresh(folder, reposFolder(), facts)
-            ? SessionHosting.FreshFolder(folder, reposFolder(), await SessionHosting.WithDefaultBranch(git, folder, facts))
-            : SessionHosting.Folder(folder, reposFolder(), facts);
+        var hosted = SessionHosting.StartFolder(folder, reposFolder(), await SessionHosting.WithDefaultBranch(git, folder, facts));
         if (hosted.IsFailure) return Result.Failure<string>(hosted.Error);
         if (session.IsLive)
         {
