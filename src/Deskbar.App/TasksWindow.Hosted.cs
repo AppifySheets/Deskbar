@@ -143,8 +143,11 @@ public partial class TasksWindow
 
     // The words after the title: the client's open question or status line, else what the record says (starting, refused
     // with its reason, ended).
+    // A session waiting on a question at its start (Deskbar task d077ef48, HostedBook.WaitingProblem) says that first: the
+    // client's line still reads "Starting on …", and the answer can only be given here, through Open Claude.
     static string Said(HostedLine line) =>
-        line.StatusLine.Length > 0 && line.State is not HostedState.Refused ? line.StatusLine
+        line.Running && HostedBook.Waits(line.Problem) ? "waits on a question at its start: unfold it and use Open Claude to answer"
+        : line.StatusLine.Length > 0 && line.State is not HostedState.Refused ? line.StatusLine
         : line.State switch
         {
             HostedState.Starting => "starting",

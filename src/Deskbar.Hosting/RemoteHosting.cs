@@ -109,8 +109,12 @@ public sealed class RemoteHosting : IDisposable
         Func<int>? sessionsInTurn = null, Func<string, string, Maybe<HostedWarmth>>? warmth = null,
         Func<HostedLoad>? load = null, Func<string, string, Maybe<string>>? transcriptOf = null,
         Func<string, string, string>? transcriptPathFor = null, Func<HostedRunRequest, IObservable<HostedRunPiece>>? run = null,
-        Func<string, Maybe<HostedOutcome>>? outcomeOf = null)
+        Func<string, Maybe<HostedOutcome>>? outcomeOf = null, Func<string, Maybe<DateTimeOffset>>? jobBegan = null)
     {
+        // Deskbar task d077ef48: when a background job began, by its short id (the job folder's creation time), for the
+        // waiting-at-start test (WaitsAtStart). None by default: no session is ever taken for waiting, and a session
+        // listed with no process ends as before.
+        this.jobBegan = jobBegan ?? (_ => Maybe<DateTimeOffset>.None);
         // Server-first placement PR 3b: where Claude Code reads a session's transcript in a folder of this PC (ClaudeTranscript.
         // PathOf under its claude home), so a moved session's staged transcript is put there before its resume. Without one
         // (a rig) a resume start is refused with the reason.
@@ -1109,9 +1113,20 @@ public sealed class RemoteHosting : IDisposable
     void Polled(IReadOnlyCollection<ClaudeAgent> agents)
     {
         var listed = agents.Select(a => new ListedSession(a.ShortId.GetValueOrDefault(), a.SessionId, a.Busy, a.HasProcess)).ToList();
+        // Which of our running or ended records are listed with no process but wait on a question at their start (Deskbar
+        // task d077ef48, HostedBook.Seen): judged before the lock, since it reads files, and only for such rows (rare).
+        HostedBook before;
+        lock (gate) before = book;
+        var now = DateTimeOffset.Now;
+        var waiting = before.Sessions
+            .Where(s => s.State is HostedState.Running or HostedState.Ended)
+            .Select(s => (Record: s, Row: listed.FirstOrDefault(l => (s.ShortId is not null && l.ShortId == s.ShortId) || (s.SessionId is not null && l.SessionId == s.SessionId))))
+            .Where(x => x.Row is { HasProcess: false } && WaitsAtStart(x.Record, x.Row, now))
+            .Select(x => x.Row!.SessionId)
+            .ToHashSet();
         lock (gate)
         {
-            var next = book.Seen(listed, DateTimeOffset.Now);
+            var next = book.Seen(listed, now, (_, row) => waiting.Contains(row.SessionId));
             // Fresh records the book drops now (a day after they ended): their worktrees may go (RemoveFresh), on the pool.
             book.Sessions.Where(s => s.Fresh && s.Folder.Length > 0 && next.Of(s.TaskId).HasNoValue).ToList()
                 .ForEach(s => _ = Task.Run(() => RemoveFresh(s.TaskId, s.Folder, "its record ended a day ago")));
@@ -1126,6 +1141,17 @@ public sealed class RemoteHosting : IDisposable
         // On the pool: the rows read each session's transcript tail for its warmth (part B), never on the poll's thread.
         _ = Task.Run(SendRows);
     }
+
+    readonly Func<string, Maybe<DateTimeOffset>> jobBegan;
+
+    // The files' half of HostedBook.Seen's waiting test, for a record whose session is listed with no process: no
+    // transcript where Claude Code writes it for the record's folder, a job record that is not final, a job begun within a
+    // day (HostedBook.WaitsAtStart). Without a transcript path (a rig) nothing waits. A read that throws counts as no.
+    bool WaitsAtStart(HostedSession record, ListedSession row, DateTimeOffset now) =>
+        transcriptPathFor is { } pathFor
+        && JobOf(record.ShortId, row.SessionId) is { Length: > 0 } job
+        && Result.Try(() => HostedBook.WaitsAtStart(outcomeOf(job), jobBegan(job), File.Exists(pathFor(row.SessionId, record.Folder)), now))
+            .GetValueOrDefault(false);
 
     readonly Func<string, string, Maybe<HostedWarmth>> warmth;
     readonly Func<HostedLoad>? load;
@@ -1184,9 +1210,11 @@ public sealed class RemoteHosting : IDisposable
 
     // The name of a session's job folder: the short id `claude --bg` printed, or, for a record that never learned it, the
     // first eight characters of the full id, which is what Claude Code names the folder by (its record's "daemonShort").
-    static string? JobOf(HostedRow row) =>
-        row.ShortId is { Length: > 0 } shortId ? shortId
-        : row.SessionId is { Length: >= 8 } id ? id[..8]
+    static string? JobOf(HostedRow row) => JobOf(row.ShortId, row.SessionId);
+
+    static string? JobOf(string? shortId, string? sessionId) =>
+        shortId is { Length: > 0 } known ? known
+        : sessionId is { Length: >= 8 } id ? id[..8]
         : null;
 
     // Applies f to the task's record while it is still this starting attempt; whether it did.

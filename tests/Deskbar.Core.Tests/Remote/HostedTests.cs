@@ -277,6 +277,70 @@ public class HostedTests
         Assert.Single(ended.Seen([new("abcd1234", "abcd1234-full", false, false)], T0 + HostedBook.KeepEnded + TimeSpan.FromHours(1)).Sessions);
     }
 
+    // Deskbar task d077ef48: a session stuck at its start (unapproved .mcp.json servers) is listed with no process, but its
+    // process runs and it waits on a question; it stays running with the waiting problem until it gets a process.
+    [Fact]
+    public void A_session_waiting_at_its_start_stays_running_with_the_question_as_its_problem()
+    {
+        var a = Guid.NewGuid();
+        var book = HostedBook.Empty.With(Session(a, HostedState.Running, shortId: "abcd1234"));
+        ListedSession noProcess = new("abcd1234", "abcd1234-full", false, false);
+
+        var waiting = book.Seen([noProcess], T0.AddSeconds(15), (_, _) => true);
+        var s = Assert.Single(waiting.Sessions);
+        Assert.Equal(HostedState.Running, s.State);
+        Assert.Equal("abcd1234-full", s.SessionId);
+        Assert.True(HostedBook.Waits(s.Problem));
+        Assert.True(WaitingAtStart.Says(s.Problem!));
+        Assert.Equal(T0, s.Since);
+
+        // Answered: it gets a process, and the problem goes.
+        var running = waiting.Seen([new("abcd1234", "abcd1234-full", false, true)], T0.AddSeconds(30), (_, _) => false);
+        Assert.Equal(HostedState.Running, running.Sessions[0].State);
+        Assert.Null(running.Sessions[0].Problem);
+
+        // No longer waiting and still no process (its job finished): it ends, and the waiting problem does not linger.
+        var ended = waiting.Seen([noProcess], T0.AddSeconds(30), (_, _) => false);
+        Assert.Equal(HostedState.Ended, ended.Sessions[0].State);
+        Assert.Null(ended.Sessions[0].Problem);
+    }
+
+    // A record an older version ended while its session waited comes back as running once the rule sees it waiting.
+    [Fact]
+    public void An_ended_record_whose_session_waits_at_its_start_runs_again()
+    {
+        var book = HostedBook.Empty.With(Session(Guid.NewGuid(), HostedState.Ended, shortId: "abcd1234"));
+
+        var back = book.Seen([new("abcd1234", "abcd1234-full", false, false)], T0.AddMinutes(5), (_, _) => true);
+
+        Assert.Equal(HostedState.Running, back.Sessions[0].State);
+        Assert.Equal(T0.AddMinutes(5), back.Sessions[0].Since);
+        Assert.True(HostedBook.Waits(back.Sessions[0].Problem));
+    }
+
+    [Theory]
+    // A job record mid-way, no transcript, begun an hour ago: waiting.
+    [InlineData("working", false, 1, true)]
+    [InlineData("blocked", false, 1, true)]
+    // A transcript means it began; a final record means it is over; a job older than KeepEnded is not taken for waiting.
+    [InlineData("working", true, 1, false)]
+    [InlineData("done", false, 1, false)]
+    [InlineData("failed", false, 1, false)]
+    [InlineData("working", false, 25, false)]
+    public void Waiting_at_start_needs_no_transcript_an_unfinished_job_and_a_recent_start(string state, bool transcript, int hoursAgo, bool waits)
+    {
+        var job = Maybe.From(new HostedOutcome(state, "stuck on a startup dialog", null));
+        Assert.Equal(waits, HostedBook.WaitsAtStart(job, T0.AddHours(-hoursAgo), transcript, T0));
+    }
+
+    [Fact]
+    public void Waiting_at_start_needs_a_job_record_and_its_start()
+    {
+        var job = Maybe.From(new HostedOutcome("working", null, null));
+        Assert.False(HostedBook.WaitsAtStart(Maybe<HostedOutcome>.None, T0.AddHours(-1), false, T0));
+        Assert.False(HostedBook.WaitsAtStart(job, Maybe<DateTimeOffset>.None, false, T0));
+    }
+
     // The ended verdict counts from the last listing, not from the start: a long-running session missed by one poll stays.
     [Fact]
     public void One_missed_poll_does_not_end_a_session()
