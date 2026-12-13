@@ -1280,7 +1280,8 @@ public sealed partial class ClaudeSessions : IDisposable
         if (queue.IsEmpty || (!AtCap() && spread.HasNoValue)) return;
         tasks.Board.Tasks
             .Where(task => lined.Contains(task.Id) && task.IsOpen && task.StatusLine != line
-                && (task.StatusLine.Length == 0 || task.StatusLine.StartsWith(ResumeQueuedLine, StringComparison.Ordinal)))
+                // A "Working on it" line a session that ended never replaced is Deskbar's too (WorkingLine, task 4d3c26c6).
+                && (task.StatusLine.Length == 0 || WorkingLine.Is(task.StatusLine) || task.StatusLine.StartsWith(ResumeQueuedLine, StringComparison.Ordinal)))
             .ToList()
             .ForEach(task => tasks.SetStatusLine(task.Id, line)
                 .TapError(e => trace?.Invoke($"claude sessions: no status line on {task.Id}: {e}")));
