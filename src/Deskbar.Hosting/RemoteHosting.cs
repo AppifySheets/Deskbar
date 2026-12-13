@@ -45,6 +45,13 @@ public sealed record HostedActRequest(string Kind, string SessionId, Maybe<strin
 // What carrying an act out came to: the road (HostedActRoad), and for a keep-warm round's end the reply's call (part B).
 public sealed record HostedActOutcome(string Road, UsageCall? Reply = null);
 
+// A question's Run button for a hosted session (server-first placement PR 3b), as RemoteHosting hands it to the app that
+// runs it: the shell's name (a CommandShell), the command as written, and the session's folder on this PC.
+public sealed record HostedRunRequest(string Shell, string Command, string Folder);
+
+// One piece of a run's output as it came; the last one carries the exit code (and may carry no text).
+public sealed record HostedRunPiece(string Text, int? ExitCode);
+
 public sealed class RemoteHosting : IDisposable
 {
     // A first clone of a big repo over a slow link honestly takes minutes; fetch and the rest are quicker.
@@ -98,8 +105,17 @@ public sealed class RemoteHosting : IDisposable
         Func<HostedActRequest, Task<Result<HostedActOutcome>>>? act = null,
         Func<IReadOnlyDictionary<string, long>>? sessionMemory = null,
         Func<int>? sessionsInTurn = null, Func<string, string, Maybe<HostedWarmth>>? warmth = null,
-        Func<HostedLoad>? load = null, Func<string, string, Maybe<string>>? transcriptOf = null)
+        Func<HostedLoad>? load = null, Func<string, string, Maybe<string>>? transcriptOf = null,
+        Func<string, string, string>? transcriptPathFor = null, Func<HostedRunRequest, IObservable<HostedRunPiece>>? run = null)
     {
+        // Server-first placement PR 3b: where Claude Code reads a session's transcript in a folder of this PC (ClaudeTranscript.
+        // PathOf under its claude home), so a moved session's staged transcript is put there before its resume. Without one
+        // (a rig) a resume start is refused with the reason.
+        this.transcriptPathFor = transcriptPathFor;
+        movesFolder = Path.Combine(stateFolder, "moves");
+        // And how a question's Run button runs here for a hosted session (HostedCommandRuns in the app): headless, its
+        // output as it comes. Without one every RunCommand is answered with the reason.
+        this.run = run;
         this.sessionsInTurn = sessionsInTurn ?? (() => 0);
         // Part B: this PC's machine-busy state, sent on every set of rows so the client pauses hosted sessions while this PC
         // is busy. None by default: the rows carry none, and no hosted session is paused.
@@ -144,6 +160,12 @@ public sealed class RemoteHosting : IDisposable
         // a catching-up answer reads up to TranscriptMirror.Budget from disk.
         subscriptions.Add(link.FromClient.OfType<TranscriptWant>()
             .Subscribe(want => _ = Task.Run(() => Share(want))));
+        // PR 3b: the chunks of a moved session's transcript, staged until its start (on the pool: a file write), and the
+        // Run button's commands for hosted sessions, run headless with their output streamed back.
+        subscriptions.Add(link.FromClient.OfType<TranscriptPut>()
+            .Subscribe(put => _ = Task.Run(() => Staged(put))));
+        subscriptions.Add(link.FromClient.OfType<RunCommand>()
+            .Subscribe(command => _ = Task.Run(() => RunFor(command))));
 
         // Part B: the outbox and the mirror, kept beside hosted.json.
         outbox = new HostedOutbox(stateFolder, () => DateTimeOffset.Now, trace);
@@ -486,6 +508,11 @@ public sealed class RemoteHosting : IDisposable
         var known = Known(request.TaskId, request.SessionId);
         var done = known.HasNoValue
             ? Result.Failure<HostedActOutcome>("the server has no record of this session any more")
+            // PR 3b: the session moves to another machine. Its work must be on origin first (SessionMove.NotPushed, read in
+            // this PC's folder); then it is ended as End ends it, so two copies never run.
+            : request.Kind == HostedActKind.Leave
+                ? await Leave(new HostedActRequest(HostedActKind.End, known.Value.SessionId ?? request.SessionId,
+                    known.Value.ShortId.AsMaybe(), known.Value.Folder, "")).ConfigureAwait(false)
             : request.Kind is HostedActKind.Comment or HostedActKind.Stop or HostedActKind.End or HostedActKind.KeepWarm or HostedActKind.KeepWarmEnd
                 ? await Carry(new HostedActRequest(request.Kind, known.Value.SessionId ?? request.SessionId,
                     known.Value.ShortId.AsMaybe(), known.Value.Folder, request.Text, request.TurnAgeMs,
@@ -497,6 +524,80 @@ public sealed class RemoteHosting : IDisposable
             : new HostedActDone(request.Id, HostedActRoad.None, done.Error);
         acts.Finish(reply);
         await Answer(reply).ConfigureAwait(false);
+    }
+
+    // THE LEAVE ACT (PR 3b): refused with the reason while the folder holds work origin does not have, else the session ends.
+    // A session in a turn is the client's to refuse (it sees the turn by the session's hooks); ending it here would cut the
+    // turn off, which End does too and which the client asked for only once it found no turn under way.
+    async Task<Result<HostedActOutcome>> Leave(HostedActRequest end)
+    {
+        // A folder that is gone holds no work to lose; the session is ended all the same.
+        if (Directory.Exists(end.Folder)
+            && SessionMove.NotPushed(end.Folder, await SessionHosting.ReadFacts(git, end.Folder).ConfigureAwait(false)) is { HasValue: true } why)
+            return Result.Failure<HostedActOutcome>(why.Value);
+        return await Carry(end).ConfigureAwait(false);
+    }
+
+    // ---- a moved session's transcript, staged (PR 3b) ----
+
+    readonly Func<string, string, string>? transcriptPathFor;
+    readonly string movesFolder;
+
+    // One chunk written into the staged file and answered, the error said when it was not (the client then stops the move).
+    async Task Staged(TranscriptPut put)
+    {
+        var staged = SessionMove.Stage(movesFolder, put);
+        if (staged.IsFailure) trace($"remote hosting: a moved transcript of {put.SessionId} not staged: {staged.Error}");
+        else if (put.Last) trace($"remote hosting: the moved transcript of {put.SessionId} is staged, {staged.Value} bytes");
+        var sent = await link.ToClient(new TranscriptPutDone(put.Move, staged.GetValueOrDefault(0), staged.IsFailure ? staged.Error : null))
+            .ConfigureAwait(false);
+        if (sent.IsFailure) trace($"remote hosting: answer to a moved transcript chunk not sent: {sent.Error}");
+    }
+
+    // The staged transcript of a resume start put where Claude Code reads it for the folder the start prepared.
+    Result PlaceMoved(string sessionId, string folder) =>
+        transcriptPathFor is not { } pathFor
+            ? Result.Failure("this server's Deskbar cannot resume a moved session")
+            : !TranscriptMirror.IsSessionId(sessionId)
+                ? Result.Failure($"refused the session id {sessionId}")
+                : SessionMove.Place(SessionMove.StagedPath(movesFolder, sessionId), pathFor(sessionId, folder));
+
+    // ---- the Run button for a hosted session (PR 3b) ----
+
+    readonly Func<HostedRunRequest, IObservable<HostedRunPiece>>? run;
+
+    // Runs the command in the hosted session's folder and streams its output back, each piece numbered so the client keeps
+    // them in order; the last one carries the exit code. Only for a session this PC hosts FOR THAT TASK, as an act is.
+    async Task RunFor(RunCommand command)
+    {
+        var seq = 0L;
+        async Task Send(string text, int? exit, string? error)
+        {
+            var sent = await link.ToClient(new RunOutput(command.Id, seq++, text, exit, error)).ConfigureAwait(false);
+            if (sent.IsFailure) trace($"remote hosting: output of run {command.Id:N} not sent: {sent.Error}");
+        }
+        var known = Known(command.TaskId, command.SessionId);
+        if (known.HasNoValue || run is null || !Directory.Exists(known.Value.Folder))
+        {
+            await Send("", 1, known.HasNoValue ? "the server has no record of this session"
+                : run is null ? "this server's Deskbar cannot run commands for its sessions"
+                : $"the session's folder {known.Value.Folder} is not there any more").ConfigureAwait(false);
+            return;
+        }
+        trace($"remote hosting: running a {command.Shell} command for task {command.TaskId} in {known.Value.Folder}");
+        try
+        {
+            // One piece at a time, in order: Concat over the pieces' sends keeps Seq and the arrival order the same.
+            await run(new HostedRunRequest(command.Shell, command.Command, known.Value.Folder))
+                .Select(piece => Observable.FromAsync(() => Send(piece.Text, piece.ExitCode, null)))
+                .Concat()
+                .DefaultIfEmpty()
+                .LastOrDefaultAsync();
+        }
+        catch (Exception e)
+        {
+            await Send("", 1, $"the command could not run: {e.Message}").ConfigureAwait(false);
+        }
     }
 
     // The app's work, its faults turned into a refusal: an act must always be answered.
@@ -701,6 +802,12 @@ public sealed class RemoteHosting : IDisposable
         // only traced: the start then fails with Claude's own words, which say more than ours would.
         ClaudeTrustFile.Accept(ClaudeTrustFile.DefaultPath, folder.Value).TapError(e => trace($"remote hosting: trust {folder.Value}: {e}"));
 
+        // A RESUME (PR 3b, StartHosted.Resume): the transcript the client sent ahead goes where Claude Code reads it for this
+        // folder, or the start is refused with the reason (nothing to resume). Before the launch window opens: the resumed
+        // session's first hook may come at once.
+        if (start.Resume is { } resumed && PlaceMoved(resumed, folder.Value) is { IsFailure: true } notPlaced)
+            return Result.Failure<Ran>(notPlaced.Error);
+
         lock (gate) launching = launching.SetItem(start.TaskId, folder.Value);
         try
         {
@@ -710,7 +817,11 @@ public sealed class RemoteHosting : IDisposable
                 started = await claude.Run(ClaudeStart.WithoutBypass(start.Arguments), folder.Value, StartTimeout).ConfigureAwait(false);
             // The short id goes on the record before the launch window closes, so no hook falls between the two.
             return started
-                .Bind(stdout => ClaudeAgents.ShortIdFromStart(stdout).ToResult($"claude started but printed no session id: {stdout}"))
+                // A resume (PR 3b) may print no "backgrounded" line (what a resume prints was never measured, ClaudeSessions.
+                // NoteCopy): it then keeps the resumed session's id, whose first eight characters are its short id.
+                .Bind(stdout => ClaudeAgents.ShortIdFromStart(stdout)
+                    .Or(() => start.Resume is { Length: >= 8 } resumed ? Maybe.From(resumed[..8]) : Maybe<string>.None)
+                    .ToResult($"claude started but printed no session id: {stdout}"))
                 .Map(shortId => new Ran(folder.Value, shortId))
                 .Tap(ran => Attempt(start.TaskId, attempt, s => s with { ShortId = ran.ShortId }))
                 // The hooks the session made while it launched (its SessionStart, most of all) go now, if they are its own.
