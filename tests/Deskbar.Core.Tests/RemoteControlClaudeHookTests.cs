@@ -2322,6 +2322,35 @@ public class RemoteControlClaudeHookTests
         finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
     }
 
+    // Deskbar task 2a40fdf5: the client stamps every attempt with --sent. An attempt Deskbar reaches only after the client
+    // stopped waiting for its answer registers nothing AND retires the waiter on the books (the previous turn's, whose
+    // gen file outlived it), so the session reads as lapsed instead of trusting an inbox nobody reads. One in time
+    // registers as usual.
+    [Fact]
+    public void Claude_wait_refuses_an_attempt_its_client_stopped_waiting_for_and_retires_the_old_waiter()
+    {
+        try
+        {
+            var inbox = new CommentInbox(InboxFolder, () => DateTimeOffset.UtcNow);
+            var control = new RemoteControl(Started(), tasks: tasks, longPath: LongPath, inbox: inbox);
+            ControlReply Ask(DateTimeOffset sent) =>
+                control.Execute(["claude-wait", "--entry", "claude-vscode", "--attended", "1", "--from", Repo, "--json", HookOf("Stop", "s1", null),
+                    "--sent", sent.ToUnixTimeMilliseconds().ToString()]);
+
+            var inTime = Ask(DateTimeOffset.UtcNow);
+            Assert.StartsWith("s1 ", inTime.Output);
+            Assert.False(inbox.Lapsed("s1"));
+
+            var late = Ask(DateTimeOffset.UtcNow - CommentInbox.LateAfter - TimeSpan.FromSeconds(5));
+
+            Assert.Equal(string.Empty, late.Output.Trim());
+            Assert.False(File.Exists(Path.Combine(InboxFolder, "s1.gen")));
+            Assert.True(inbox.Lapsed("s1"));
+            Assert.Equal(1797190028300L, ControlArguments.ParseClaudeHook(["--sent", "1797190028300", "--json", "{}"]).Value.Sent);
+        }
+        finally { if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true); }
+    }
+
     // The waiter script reads three lines: the inbox it watches, the gen file it checks, and its own generation.
     [Fact]
     // Final review, C1 and I2: ONE line of ASCII, the session id and the generation. The script builds the two paths

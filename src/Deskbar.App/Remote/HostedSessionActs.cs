@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Reactive.Concurrency;
+using System.Reactive.Linq;
 using System.Reactive.Threading.Tasks;
 using CSharpFunctionalExtensions;
 using Deskbar.Core.Remote;
@@ -291,6 +292,8 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
                 // With no turn left to read it (midTurnLive above), anything in the mid-turn file is stranded: it goes into
                 // the inbox ahead of this comment and the waiter hands both over at once (Deskbar task 9bb5abef).
                 .Bind(() => midTurnLive ? inbox.Deliver(id, request.Text) : inbox.DeliverAfterTurn(id, request.Text))
+                // An idle session's waiter is trusted to claim it at once; WatchPickup checks that it did (task 2a40fdf5).
+                .Tap(() => WatchPickup(request, settling, row))
                 .Map(() => HostedActRoad.Inbox),
             WakePlan.Resume => await ResumedWithStranded(request, HostedActRoad.Resumed),
             WakePlan.StopThenResume(_, var shortId) => await StopFirst(shortId) is { IsFailure: true } notStopped
@@ -300,6 +303,68 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
             WakePlan.Nothing(var why) => Result.Failure<string>(why),
             var road => Result.Failure<string>($"no road for {road.GetType().Name}"),
         };
+    }
+
+    // ---- a hand-over nobody claimed (Deskbar task 2a40fdf5; InboxPickup in Core has the measurement and the rule) ----
+
+    // After a message went into the inbox of an idle background session whose waiter looked alive, look again
+    // InboxPickup.Within later. Nothing to watch for a session that is settling (this server resumed or stopped it a moment
+    // ago, and the turn under way reads its inbox at its Stop), one whose waiter has lapsed (the plan did not trust the
+    // inbox to begin with), or one that is not idle in the background with a short id (Missed's own conditions, asked of
+    // the hand-over's row with nothing unread yet in question). Fire and forget, as the keep-warm round's own end is: a
+    // restart of Deskbar forgets the watch, and the next comment plans afresh.
+    void WatchPickup(HostedActRequest request, bool settling, Maybe<ClaudeAgent> row)
+    {
+        var id = request.SessionId;
+        var handedTo = inbox.Generation(id);
+        if (settling || inbox.Lapsed(id) || !InboxPickup.Missed(unread: true, handedTo, handedTo, row)) return;
+        Observable.Timer(InboxPickup.Within)
+            .SelectMany(_ => Observable.FromAsync(() => ui(() => Unclaimed(request, handedTo))))
+            .Subscribe(
+                outcome => outcome.TapError(e => trace($"hosted acts: {id} had an unclaimed inbox, and its restart failed: {e}")),
+                e => trace($"hosted acts: the pickup check of {id} failed: {e.Message}"));
+    }
+
+    // The look itself, on the UI thread. Still unclaimed under the same waiter, and the session still idle: the waiter is
+    // dead, so the session is stopped and resumed with what its inbox holds, the way StopAndSend restarts an idle one.
+    //   * Retired BEFORE the take, so a waiter that is alive after all (slower than any measured) ends at its next look;
+    //     anything it already claimed is gone from the inbox, the take finds nothing, and nothing is stopped.
+    //   * The take comes before the stop, so a stop is only spent on words that are really there; a comment arriving
+    //     during the stop counts as settling (`stopping`), goes into the inbox and is read at the resumed turn's Stop.
+    //   * A stop or a resume that fails puts the words back, so none is lost; the waiter is retired by then, so the next
+    //     comment finds the session lapsed and takes the stop-and-resume road with them (ResumedWithStranded).
+    async Task<Result<HostedActOutcome>> Unclaimed(HostedActRequest request, Maybe<long> handedTo)
+    {
+        var id = request.SessionId;
+        var nothing = Result.Success(new HostedActOutcome(HostedActRoad.None));
+        if (!inbox.Unread(id)) return nothing;
+        var listed = await Listed();
+        // Checked after the list's await: a ticked comment's stop or a resume of this server's may have started meanwhile.
+        if (stopping.Contains(id) || ResumedLately(id)) return nothing;
+        var row = listed.TryFirst(agent => agent.SessionId == id);
+        if (!InboxPickup.Missed(inbox.Unread(id), handedTo, inbox.Generation(id), row)) return nothing;
+        trace($"hosted acts: the inbox of {id} went unclaimed for {InboxPickup.Within.TotalSeconds:0} s while it was idle, so its waiter is gone; restarting it with the inbox");
+        stopping = stopping.Add(id);
+        try
+        {
+            inbox.Retire(id);
+            // A keep-warm round's lone "reply OK" is not worth a restart, and must not ride one (as in StopAndSend).
+            inbox.TakeKeepWarm(id);
+            var words = inbox.Take(id);
+            if (words.HasNoValue) return nothing;
+            var stopped = await StopFirst(row.Value.ShortId.Value);
+            if (stopped.IsFailure)
+            {
+                inbox.Deliver(id, words.Value);
+                return Result.Failure<HostedActOutcome>($"its stop failed, the words are back in its inbox: {stopped.Error}");
+            }
+            MarkResumed(id);
+            var resumed = await ResumedWith(request with { Text = words.Value.TrimEnd() + "\n\n" + SessionBriefing.RestartedForUnread },
+                HostedActRoad.StoppedAndResumed);
+            if (resumed.IsFailure) inbox.Deliver(id, words.Value);
+            return resumed.Map(road => new HostedActOutcome(road));
+        }
+        finally { stopping = stopping.Remove(id); }
     }
 
     // Esc: the turn stopped, the session brought back idle with its conversation (no prompt, so no turn and no model call).

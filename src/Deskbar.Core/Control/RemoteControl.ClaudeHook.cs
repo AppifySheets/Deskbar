@@ -234,7 +234,10 @@ public sealed partial class RemoteControl
                     // that process is gone (CommentInbox.Orphans) instead of polling for as long as the machine runs.
                     // A start's own waiter is never the replaced process's (atStart, task 26b050e2), so a retire by the same
                     // start's task hook, which can reach the pipe first, does not refuse it.
-                    ? box.Register(found.hook.SessionId, found.request.Asked, found.request.Claude, atStart: found.hook.Event == "SessionStart")
+                    // An ask that reaches this only after its client stopped waiting for the answer (`sent`, Deskbar task
+                    // 2a40fdf5) registers nothing and retires the session's old waiter (CommentInbox.Register has why).
+                    ? box.Register(found.hook.SessionId, found.request.Asked, found.request.Claude, atStart: found.hook.Event == "SessionStart",
+                            sent: found.request.Sent)
                         .Tap(_ => { if (found.hook.Event == "SessionStart") startWaiters = startWaiters.SetItem(found.hook.SessionId, HookNow); })
                         .Match(
                             waiter => Said($"{found.hook.SessionId} {waiter.Generation}\r\n"),

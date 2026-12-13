@@ -57,8 +57,11 @@ public sealed record OpenRequest(string Url, string? From);
 // Claude: claude-wait only, `--claude <pid>:<started>`: the Claude process above the waiter's client, which the client
 // adds itself (ControlClient.RegisterWaiterAsync, task adccefa9), so Deskbar can retire the waiter once that process is
 // gone (CommentInbox.Orphans). None when the client found no Claude above it or the value does not parse.
+// Sent: claude-wait only, `--sent <ms since 1970>`: when the client sent THIS attempt (Asked is the first one's), which the
+// client adds itself (ControlClient.RegisterWaiterAsync, Deskbar task 2a40fdf5), so Deskbar refuses an ask it reaches only
+// after the client stopped waiting for the answer (CommentInbox.Register's `sent`).
 public sealed record ClaudeHookRequest(string? Entrypoint, string? Attended, string? From, string? Json, string? Job = null, string? Slot = null,
-    bool Fetch = false, long? Asked = null, string? Claimed = null, Tasks.ClaudeProcess? Claude = null);
+    bool Fetch = false, long? Asked = null, string? Claimed = null, Tasks.ClaudeProcess? Claude = null, long? Sent = null);
 
 // The command line after `ctl`, with the parsing kept apart from the doing so both halves can be tested
 // without a pipe or a running app.
@@ -459,6 +462,8 @@ public static class ControlArguments
         // claude-wait only: when its client first asked, in milliseconds since 1970 (ClaudeHookRequest.Asked). A value that
         // is not a number is dropped, so the registration goes ahead as it did before the option existed.
         ["--asked", var value, .. var tail] => HookOptions(so with { Asked = long.TryParse(value, out var ms) ? ms : null }, tail),
+        // claude-wait only: when the client sent this attempt (ClaudeHookRequest.Sent). Dropped when not a number, as --asked.
+        ["--sent", var value, .. var tail] => HookOptions(so with { Sent = long.TryParse(value, out var ms) ? ms : null }, tail),
         // claude-mail only (task 7bd78518): the name the mail script gave the inbox file it claimed (CommentInbox.ReadClaim).
         ["--claimed", var value, .. var tail] => HookOptions(so with { Claimed = value }, tail),
         // claude-wait only (task adccefa9): the Claude process above the waiter's client (ClaudeHookRequest.Claude). A value
@@ -474,7 +479,7 @@ public static class ControlArguments
         [var unknown, ..] => Result.Failure<ClaudeHookRequest>($"'{unknown}' is not an option of claude-hook, or it is missing its value."),
     };
 
-    static readonly IReadOnlyList<string> HookOptionNames = ["--entry", "--attended", "--job", "--from", "--json", "--slot", "--fetch", "--asked", "--claimed", "--claude"];
+    static readonly IReadOnlyList<string> HookOptionNames = ["--entry", "--attended", "--job", "--from", "--json", "--slot", "--fetch", "--asked", "--claimed", "--claude", "--sent"];
 
     // `create <name> [--group <g> | --position <n> | --before <ws> | --after <ws>] [--folder <path>]`
     //
