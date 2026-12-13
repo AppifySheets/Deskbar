@@ -4212,6 +4212,11 @@ public partial class App : Application
                 machineOf: MachineOf,
                 // And the paired servers, for the machine chips of the Inbox's workspace row (Deskbar task 5602b339).
                 servers: () => remoteLink?.Servers.Select(s => s.Id).ToArray() ?? [],
+                // The start-again question's buttons after a hosted session's silent end (Deskbar task 6841a606): pin the
+                // task here or to the server, settle the question and start it, as his own start in the task's folder.
+                deskbarAnswer: (id, option) => hostedStarts is { } hosted && claudeActions is { } actions
+                    ? hosted.AnswerStartAgain(id, option, actions.StartForComment)
+                    : Maybe<Result>.None,
                 // The add box's camera (task 494d34ee): the window Petre was in before Deskbar, which only the bar's
                 // foreground hook knows (a click in the panel makes the panel the window in front). Read at the press.
                 shootWindow: () => WindowShot.Of(floatingBar?.WindowBeforeDeskbar ?? 0),

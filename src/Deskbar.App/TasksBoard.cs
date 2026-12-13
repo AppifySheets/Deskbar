@@ -210,6 +210,10 @@ public sealed partial class TasksBoard : IDisposable
     // A paired server's machine name by its id (TaskSession.Host), for the chips and the filter's own chip; none while
     // the name is not known (the App reads it from the link, or the saved pairing while the link is down).
     readonly Func<Guid, Maybe<string>> machineOf;
+    // An answer button on a question Deskbar itself asked and acts on (Deskbar task 6841a606: the start-again question after
+    // a hosted session's silent end, HostedStarts.AnswerStartAgain in the App): the task and the option's words; a value
+    // when Deskbar took the click itself, none when the answer goes on as the person's comment. None given, always none.
+    readonly Func<Guid, string, Maybe<Result>> deskbarAnswer;
     // The paired servers' ids, in the link's order, for the machine chips in the Inbox's workspace row: none, no chips.
     readonly Func<IReadOnlyList<Guid>> servers;
     // Whether the Stats view shows in place of the List or the Matrix (task 521d2b07, TasksWindow.Stats.cs). Not
@@ -434,8 +438,10 @@ public sealed partial class TasksBoard : IDisposable
         Func<TaskItem, string, SessionMode, Result>? switchMode = null,
         Func<Guid, Task<Result>>? startSortOut = null, Func<bool>? sortOutAvailable = null,
         Func<Guid, Maybe<string>>? machineOf = null, Func<IReadOnlyList<Guid>>? servers = null,
-        Func<TaskItem, IReadOnlyList<MoveTarget>>? restartTargets = null, Func<TaskItem, string, Result<string>>? restartOn = null)
+        Func<TaskItem, IReadOnlyList<MoveTarget>>? restartTargets = null, Func<TaskItem, string, Result<string>>? restartOn = null,
+        Func<Guid, string, Maybe<Result>>? deskbarAnswer = null)
     {
+        this.deskbarAnswer = deskbarAnswer ?? ((_, _) => Maybe<Result>.None);
         this.restartTargets = restartOn is null ? _ => [] : restartTargets ?? (_ => []);
         this.restartOn = restartOn;
         this.machineOf = machineOf ?? (_ => Maybe<string>.None);
@@ -2373,7 +2379,10 @@ public sealed partial class TasksBoard : IDisposable
     /// it, nothing is sent and the refusal is shown on the line like any other (Report).
     /// </summary>
     public Result AnswerWithOption(Guid id, int index, IReadOnlyList<string> drawn) =>
-        tasks.Board.OptionText(id, index, drawn).Match(text => Comment(id, text), refusal => Report(Result.Failure(refusal), id));
+        tasks.Board.OptionText(id, index, drawn).Match(
+            // A question Deskbar acts on itself takes the click first (deskbarAnswer); every other answer is his comment.
+            text => deskbarAnswer(id, text).Match(own => Report(own, id), () => Comment(id, text)),
+            refusal => Report(Result.Failure(refusal), id));
 
     public void Dispose()
     {
