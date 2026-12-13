@@ -22,12 +22,23 @@ public sealed class PictureCarryingLink : IRemoteLink, IDisposable
     // How long one chunk may wait for its answer before the upload is given up (and the message goes without it).
     public static readonly TimeSpan ChunkWithin = TimeSpan.FromSeconds(30);
 
+    // How long a ProxyReply waits for its pictures before it goes anyway (review finding 2). A hook's answer has a budget of
+    // a few seconds (HostedCalls), and the call runner answers one call at a time, so a picture of some megabytes must not
+    // hold it: the reply goes, naming this PC's path for a picture still on its way, and the upload carries on, so the
+    // next read finds it. The pictures a session reads were mostly carried earlier anyway, with the task's record
+    // (HostedTask, sent whenever the task changes) and the comment that brought them (HostedAct).
+    public static readonly TimeSpan ReplyWait = TimeSpan.FromSeconds(1);
+
     readonly IRemoteLink inner;
     readonly string stateFolder;
     readonly Action<string> trace;
     readonly IDisposable subscriptions;
     // Uploads by server and relative path, started or done: a done one is a picture the server holds.
     ImmutableDictionary<(Guid Server, string Relative), Task<bool>> uploads = ImmutableDictionary<(Guid, string), Task<bool>>.Empty;
+    // The last act sent to each server, so acts go in the order they were sent (review finding 4): a comment waiting for
+    // its picture must not be overtaken by the Stop or End queued after it.
+    ImmutableDictionary<Guid, Task<Result>> actTails = ImmutableDictionary<Guid, Task<Result>>.Empty;
+    readonly object actLock = new();
     // Chunks waiting for their answer, by the transfer's id.
     ImmutableDictionary<Guid, TaskCompletionSource<TaskPicturePutDone>> waiting = ImmutableDictionary<Guid, TaskCompletionSource<TaskPicturePutDone>>.Empty;
 
@@ -49,12 +60,31 @@ public sealed class PictureCarryingLink : IRemoteLink, IDisposable
             inner.Changed.Subscribe(_ => ForgetDisconnected()));
     }
 
-    public async Task<Result> ToServer(Guid server, LinkMessage message)
+    public Task<Result> ToServer(Guid server, LinkMessage message)
+    {
+        if (message is not HostedAct) return Carried(server, message);
+        // Acts one after another per server, each after the previous one's send finished (whatever its outcome).
+        lock (actLock)
+        {
+            var previous = actTails.TryGetValue(server, out var tail) ? tail : Task.FromResult(Result.Success());
+            var next = previous.ContinueWith(_ => Carried(server, message), CancellationToken.None,
+                TaskContinuationOptions.None, TaskScheduler.Default).Unwrap();
+            actTails = actTails.SetItem(server, next);
+            return next;
+        }
+    }
+
+    // The message's pictures to the server first (a ProxyReply waits for them only ReplyWait), then the message.
+    async Task<Result> Carried(Guid server, LinkMessage message)
     {
         if (HostedPictures.CarriedTexts(message) is { Count: > 0 } texts && Offers(server))
         {
             var named = texts.SelectMany(text => HostedPictures.Named(text, stateFolder)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-            if (named.Count > 0) await Task.WhenAll(named.Select(relative => Upload(server, relative))).ConfigureAwait(false);
+            if (named.Count > 0)
+            {
+                var all = Task.WhenAll(named.Select(relative => Upload(server, relative)));
+                await (message is ProxyReply ? Task.WhenAny(all, Task.Delay(ReplyWait)) : (Task)all).ConfigureAwait(false);
+            }
         }
         return await inner.ToServer(server, message).ConfigureAwait(false);
     }
@@ -71,13 +101,28 @@ public sealed class PictureCarryingLink : IRemoteLink, IDisposable
         if (current != fresh.Task) return current;
         _ = Task.Run(async () =>
         {
-            var sent = await Send(server, relative).ConfigureAwait(false);
-            if (sent.IsFailure)
+            // Nothing may escape, or the upload's task never completes and every message naming the picture waits for it
+            // (review finding 3): a picture deleted mid-way, a throwing send.
+            var sent = Result.Failure("not sent");
+            try
             {
-                trace($"task pictures: {relative} not carried to {server:N}: {sent.Error}");
-                ImmutableInterlocked.TryRemove(ref uploads, key, out _);
+                sent = await Send(server, relative).ConfigureAwait(false);
             }
-            fresh.TrySetResult(sent.IsSuccess);
+            catch (Exception e)
+            {
+                sent = Result.Failure(e.Message);
+            }
+            finally
+            {
+                if (sent.IsFailure)
+                {
+                    trace($"task pictures: {relative} not carried to {server:N}: {sent.Error}");
+                    // Only this upload: a newer one for the same picture (after a reconnect) stays (review finding 5).
+                    ImmutableInterlocked.Update(ref uploads, all =>
+                        all.TryGetValue(key, out var stored) && stored == fresh.Task ? all.Remove(key) : all);
+                }
+                fresh.TrySetResult(sent.IsSuccess);
+            }
         });
         return fresh.Task;
     }
