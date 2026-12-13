@@ -94,6 +94,8 @@ public class ClaudeTaskActionsTests
         // unless a test gives one.
         public Func<TaskSession, Result<Deskbar.Core.Remote.SshAttachTarget>> HostedTarget { get; set; } =
             _ => Result.Failure<Deskbar.Core.Remote.SshAttachTarget>("not paired");
+        // Whether the paired server's rows say a hosted session is busy (seams.HostedBusy); none is, unless a test says.
+        public Func<string, bool> ServerBusy { get; set; } = _ => false;
         public Maybe<nint> Editor { get; set; } = Maybe<nint>.None;
         // The console or terminal window an interactive session's process runs in (task 0045ddbf, seams.SessionWindow);
         // none unless a test gives one, and each agent asked about is recorded.
@@ -223,6 +225,7 @@ public class ClaudeTaskActionsTests
                     return Result.Success<int?>(5432);
                 },
                 HostedAttach = session => HostedTarget(session),
+                HostedBusy = id => ServerBusy(id),
                 Home = () => Home,
             }, Clock);
 
@@ -303,6 +306,22 @@ public class ClaudeTaskActionsTests
 
         Assert.Equal(0, rig.Actions.WorkingCount(rig.TaskOf(task.Id)));
         Assert.Equal(SessionState.Ended, rig.Actions.SessionsOf(rig.TaskOf(task.Id)).Single().State);
+    }
+
+    // Deskbar task c19e78c1: a session on the paired server is never in this PC's list, so by the list alone its task sat
+    // under Idle in the tasks panel while its page, by the server's rows, said Working. The count goes by the same rows.
+    [Fact]
+    public void A_hosted_session_the_server_calls_busy_is_working_though_this_PCs_list_lacks_it()
+    {
+        using var rig = new Rig();
+        var task = rig.HostedTask();
+        rig.Listed();
+        Assert.Equal(0, rig.Actions.WorkingCount(rig.TaskOf(task.Id)));
+
+        rig.ServerBusy = id => id == SessionId;
+
+        Assert.Equal(1, rig.Actions.WorkingCount(rig.TaskOf(task.Id)));
+        Assert.Equal(SessionState.Working, rig.Actions.SessionsOf(rig.TaskOf(task.Id)).Single().State);
     }
 
     // Spec, "Where the clicks are": a running background session is shown by a terminal attached to it, on the task's
