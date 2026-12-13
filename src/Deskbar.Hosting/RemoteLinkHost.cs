@@ -199,6 +199,8 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
                 LinkFeatures.SessionMove, LinkFeatures.RemoteRun,
                 // Task 12bb31f2: a start from the client's main checkout gets a worktree of the task's own here.
                 LinkFeatures.FreshStart,
+                // Task pictures: the client's pictures are written here and its paths to them rewritten (HostedPictures).
+                LinkFeatures.TaskPictures,
             ],
             Host = new HostInfo(HostOs.Current, Environment.MachineName, appVersion, []),
         };
