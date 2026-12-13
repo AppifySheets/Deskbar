@@ -84,6 +84,8 @@ public class HostedStartsTests
         public List<(Guid TaskId, string Folder, bool Clicked)> Restarted { get; } = [];
         public List<Guid> StartedHere { get; } = [];
         public bool Settled { get; set; } = true;
+        // Sessions of this PC with words waiting in their inbox here (HostedStarts' waitsHere).
+        public HashSet<string> WaitingHere { get; } = [];
 
         public Rig(string? savedFile = null, Func<Rig, IReadOnlyList<ServerLink>>? servers = null)
         {
@@ -104,7 +106,8 @@ public class HostedStartsTests
                     StartedHere.Add(task.Id);
                     return System.Threading.Tasks.Task.FromResult(Result.Success("started here"));
                 },
-                settled: () => Settled);
+                settled: () => Settled,
+                waitsHere: id => WaitingHere.Contains(id));
         }
 
         // The server's first rows of this run, with nothing in them: sends to it may go from here (second review, finding 5).
@@ -804,6 +807,43 @@ public class HostedStartsTests
 
         rig.Run(TimeSpan.FromSeconds(20));
         rig.Rows(a, Reading(task.Id, rig.Clock.Now, unread));
+
+        Assert.Equal(CommentMark.Sent, MarkOf(rig, task.Id, comment));
+    }
+
+    // Review: a comment on a batch's subtask goes to the batch's session, so the batch's row reads it too.
+    [Fact]
+    public void A_comment_on_a_batchs_subtask_is_read_by_the_batchs_row()
+    {
+        var (rig, a, batch, _) = SentToServer();
+        using var owned = rig;
+        var sub = rig.Task("Subtask");
+        Assert.True(rig.Tasks.SetParent(sub.Id, batch.Id).IsSuccess);
+        Assert.True(rig.Tasks.SetBatch(batch.Id, true).IsSuccess);
+        Assert.True(rig.Tasks.Comment(sub.Id, Maybe<string>.None, "and this one").IsSuccess);
+        var comment = TaskOf(rig, sub.Id).Comments.Last().Id;
+        rig.Tasks.MarkComments([comment], CommentMark.Sent);
+
+        rig.Run(TimeSpan.FromSeconds(20));
+        rig.Rows(a, Reading(batch.Id, rig.Clock.Now, false));
+
+        Assert.Equal(CommentMark.Read, MarkOf(rig, sub.Id, comment));
+    }
+
+    // Review: words a session of this PC still holds in its inbox here (the task moved to the server before it took them)
+    // are not read because the server's inbox is empty.
+    [Fact]
+    public void Words_still_waiting_for_a_session_of_this_pc_stay_sent()
+    {
+        var (rig, a, task, comment) = SentToServer();
+        using var owned = rig;
+        const string localId = "44444444-0000-0000-0000-000000000004";
+        Assert.True(rig.Tasks.Join(task.Id, rig.Tasks.NewSession(localId, Folder)).IsSuccess);
+        rig.Tasks.SessionEnded(localId);
+        rig.WaitingHere.Add(localId);
+
+        rig.Run(TimeSpan.FromSeconds(20));
+        rig.Rows(a, Reading(task.Id, rig.Clock.Now, false));
 
         Assert.Equal(CommentMark.Sent, MarkOf(rig, task.Id, comment));
     }
