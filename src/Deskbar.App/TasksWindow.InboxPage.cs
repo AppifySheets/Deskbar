@@ -508,13 +508,15 @@ public partial class TasksWindow
     /// <summary>The automation name of the page header's chip naming this PC (Deskbar task c853011f), for the tests.</summary>
     internal const string LocalMachineChipName = "Runs on this PC";
 
-    // The page header's machine chip (see "WHERE IT RUNS" in the header): the server chip (HostChip) for a session on a
-    // paired server, else this PC's name in the same outlined pill with no click (there is no server to list), else none.
+    // The page header's machine chip for THIS PC (see "WHERE IT RUNS" in the header): this PC's name in an outlined pill
+    // with no click (there is no server to list), else none. A session on a paired server draws nothing here: the bright
+    // server chip right after the state words (Deskbar task f5789254, PageServerChipTag) already names that machine, and
+    // returning a second HostChip here drew the server twice side by side (Deskbar task d0db52bd, "two chips").
     UIElement? PageMachineChip(TaskRowView row)
     {
-        var margin = new Thickness(0, 0, 8, 4);
-        if (row.Host.HasValue && row.HostMachine is { } server) return HostChip(row.Host.Value, server, row.Closing, margin);
+        if (row.Host.HasValue && row.HostMachine is not null) return null;
         if (row.LocalMachine is not { } here) return null;
+        var margin = new Thickness(0, 0, 8, 4);
         var chip = new Border
         {
             Child = Text(here, 11, InboxLook.Ink2), Padding = new Thickness(6, 0, 6, 0), CornerRadius = new CornerRadius(9),
@@ -865,9 +867,9 @@ public partial class TasksWindow
             second.Children.Add(runLink);
         }
         // WHERE IT RUNS (Deskbar task c853011f, Petre on a page that named nothing: "where is it running? ... i want it shown
-        // here"). The machine its live session runs on, left of the workspace chip as on the task's Inbox line
-        // (WithHostChip): a server's name in the same chip, whose click lists the tasks running there, or, once a server is
-        // paired, this PC's name in a quiet one, since then a task's session can be on either machine. Nothing with no live
+        // here"). Once a server is paired, a task whose live session runs on this PC names this PC in a quiet chip, left of
+        // the workspace chip, since then a task's session can be on either machine. A task on a server is named once, by the
+        // bright server chip above (Deskbar task d0db52bd: both used to draw, two identical chips). Nothing with no live
         // session, or with no server paired (everything runs here, so there is nothing to tell apart).
         if (PageMachineChip(row) is FrameworkElement machineChip) second.Children.Add(machineChip);
         if (InboxChip(row) is FrameworkElement chip)

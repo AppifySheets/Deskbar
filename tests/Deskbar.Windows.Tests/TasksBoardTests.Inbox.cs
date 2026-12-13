@@ -1479,6 +1479,9 @@ public partial class TasksBoardTests
         var chip = Assert.Single(Inside(t.Window.InboxPage).OfType<Button>(), b => Equals(b.Tag, TasksWindow.PageServerChipTag));
         Assert.Equal(TasksWindow.HostChipName, AutomationProperties.GetName(chip));
         Assert.Equal("Runs on the server. Click to list only the tasks running there.", chip.ToolTip);
+        // Named once in the header row (Deskbar task d0db52bd, "two chips"): the machine chip beside the workspace chip does
+        // not repeat it. Scoped to the chip's own row, since the session line in the thread below has its own server chip.
+        Assert.Single(Inside((FrameworkElement)chip.Parent).OfType<FrameworkElement>(), e => AutomationProperties.GetName(e) == TasksWindow.HostChipName);
         // Bright: the pill's face is the cyan tint, its words the cyan (InboxLook.ServerCyan).
         Assert.Contains(Inside(chip).OfType<Border>(), b => b.Background == InboxLook.ServerFill && b.BorderBrush == InboxLook.ServerCyan);
         Assert.Contains(Inside(chip).OfType<TextBlock>(), b => b.Foreground == InboxLook.ServerCyan);
