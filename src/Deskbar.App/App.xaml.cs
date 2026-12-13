@@ -66,12 +66,13 @@ public partial class App : Application
     Deskbar.Hosting.RemoteHosting? remoteHosting;
 
     // Open Claude on a session this PC runs for another PC (task ee0bf0c4, TasksWindow.Hosted.cs): the same attached terminal
-    // a task's background session gets (ClaudeTaskActions.AttachTo), titled for the other PC, on the desktop in front.
+    // a task's background session gets (ClaudeTaskActions.AttachTo), titled for the other PC, on the desktop in front. The
+    // title goes through ClaudeStart.HostedAttachTitle, never raw: wt splits its command line at every ';' (task 153d9ac4).
     void OpenHostedClaude(Core.Remote.HostedLine line, string client)
     {
         if (claudeActions is null || string.IsNullOrEmpty(line.ShortId)) return;
         var agent = new Core.Tasks.ClaudeAgent(line.SessionId ?? line.ShortId, line.ShortId, line.Folder, true, line.Busy, line.Title);
-        claudeActions.AttachTo($"For {client}: {line.Title}", Maybe<Guid>.None, agent,
+        claudeActions.AttachTo(Core.Tasks.ClaudeStart.HostedAttachTitle(client, line.Title), Maybe<Guid>.None, agent,
             error => MessageBox.Show(error, "Deskbar", MessageBoxButton.OK, MessageBoxImage.Warning));
     }
 

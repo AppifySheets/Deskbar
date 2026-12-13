@@ -687,6 +687,19 @@ public class ClaudeStartTests
         Assert.True(ClaudeStart.IsSessionWindow(Terminal, ClaudeStart.AttachTitle("Fix the bar", id)));
     }
 
+    // Task 153d9ac4: Open Claude on a "Running for" row passed the title to wt raw, and wt split it at its ';' into a
+    // second command that failed to launch. The hosted window's title is cleaned as every session window's is, and the
+    // wt command built from it carries no ';' at all.
+    [Fact]
+    public void A_hosted_window_title_has_no_semicolon_for_wt_to_split_at()
+    {
+        var title = ClaudeStart.HostedAttachTitle("DESKTOP-EUMPUNP", "Hosted sessions missing on both machines; server filter shows pinned");
+
+        Assert.Equal("For DESKTOP-EUMPUNP: Hosted sessions missing on both machines, server filter sho · Claude", title);
+        Assert.True(ClaudeStart.IsSessionWindow(Terminal, title));
+        Assert.DoesNotContain(ClaudeStart.AttachWindow("7fcc05a3", @"D:\repos\x", title).Arguments, a => a.Contains(';'));
+    }
+
     // "Open a terminal there so you can trust it?": plain `claude` in the folder, a new window, no profile, so Petre
     // answers the trust prompt himself.
     [Fact]
