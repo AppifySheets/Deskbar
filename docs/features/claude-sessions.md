@@ -216,6 +216,8 @@ Every live session line on a task's page, working or idle, has a red **End**. Th
 
 End runs `claude stop` for a background session and then ends every Claude process running that session, including windowless ones and the Claude of a VS Code or terminal session. The line then reads "ended by you" and the thread says so. From then on nothing wakes or resumes that session on its own: not keep-warm, not the session keeper, not a comment, not a limit restart. A comment on a task whose sessions were all ended is saved but not sent, and the thread says to use **Open** or **Start Claude**. **Open** on the session brings it back and clears the mark. The task keeps its status.
 
+**Restart on**, below **End all sessions** in the same menus when a server is paired, moves the task's latest session to another machine with its conversation: Deskbar ends it where it runs, copies it over and resumes it there. Its work must be committed and pushed, and Claude not in a turn. See [Manage](manage.md#claude-sessions-on-another-pc).
+
 ## A session that waits on a question at its start
 
 A background session can stop before its first turn to ask something it has no screen for. The usual case is a repository whose `.mcp.json` lists MCP servers you have not approved yet; trusting a new folder is another. Such a session never runs and writes no conversation, and `claude agents` lists it under "Needs input" (for example "approve 8 new project MCP servers").
@@ -397,6 +399,7 @@ The double-click, "Start Claude on this" and a thread's Open have script forms t
 & $ts task open-session <id> <session id or short id>
 & $ts task compact-session <id> <session id or short id>   # a session line's Compact
 & $ts task end-sessions <id> [<session id or short id>]    # End; with no session, End all sessions
+& $ts task restart <id> --on <machine or here>             # Restart on: move the latest session, conversation and all
 & $ts task clear-session <id> <session id or short id>     # a session line's Clear
 ```
 
