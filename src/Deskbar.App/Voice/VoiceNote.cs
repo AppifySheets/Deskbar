@@ -77,6 +77,13 @@ sealed record VoiceLook(Brush Ink, Brush DimInk, Brush Edge, double FontSize, do
 // An overlay still open when the recording stops or is thrown away is taken down without a picture, and Esc with one
 // open cancels the snip, not the recording. A box that passes no `takePictures` gets no camera.
 //
+// LIVE WORDS (Deskbar task b735ed8c; the rules and the reasons are VoicePreview's header in Core). While listening,
+// Preview runs Whisper on the recording so far about every two seconds and the listening line shows the draft under its
+// clock, dim and italic. The draft goes the moment listening ends (stopped, thrown away, reset): the final pass writes
+// the box's words as before. The draft has its own feed (drafts), not Changed, so a new draft does not rebuild the
+// listening row and restart its pulsing dot. A pass still running when listening ends is cancelled (how far that reaches
+// into whisper.cpp is in VoicePreview's header).
+//
 // GENERATIONS. Reset (the box emptied by Esc or an add) and Discard bump a counter; every await checks it afterwards, so a
 // recording or transcription that finishes after the user moved on changes nothing.
 sealed class VoiceNote
@@ -100,6 +107,7 @@ sealed class VoiceNote
     readonly Subject<Unit> changed = new();
     readonly Subject<Unit> rebound = new();
     readonly Subject<float> levels = new();
+    readonly Subject<string> drafts = new();
     readonly List<PendingRecording> pending = [];
     readonly Stopwatch clock = new();
     readonly System.Runtime.CompilerServices.ConditionalWeakTable<TextBox, VoiceNote> hooked = new();
@@ -110,6 +118,9 @@ sealed class VoiceNote
     Recorder? recorder;
     IDisposable? levelFeed;
     CancellationTokenSource? writing;
+    // The live words (LIVE WORDS): the draft shown now, and the passes' stop for the note being recorded.
+    string draft = "";
+    CancellationTokenSource? previewing;
     TextBox? box;
     Action<bool>? markListening;
     string? unplaced;
@@ -251,6 +262,7 @@ sealed class VoiceNote
         shots.Clear();
         recorder?.Discard();
         writing?.Cancel();
+        EndPreview();
         VoiceNotes.Forget(pending);
         pending.Clear();
         unplaced = null;
@@ -345,9 +357,15 @@ sealed class VoiceNote
         recorder = mine;
         levelFeed = feed;
         clock.Restart();
+        EndPreview();
+        var stop = previewing = new CancellationTokenSource();
         Show(Phase.Listening);
+        _ = Preview(mine, at, stop.Token);
         var captured = await mine.Finished;
         feed.Dispose();
+        // The draft goes with the listening (LIVE WORDS), and only this recording's passes are stopped.
+        stop.Cancel();
+        if (ReferenceEquals(previewing, stop)) EndPreview();
         if (ReferenceEquals(recorder, mine))
         {
             recorder = null;
@@ -369,6 +387,7 @@ sealed class VoiceNote
     void Stop()
     {
         if (ScreenSnip.Open) ScreenSnip.Cancel();
+        EndPreview();
         recorder?.Stop();
         Show(Phase.Writing);
     }
@@ -381,7 +400,65 @@ sealed class VoiceNote
         shots.Clear();
         recorder?.Discard();
         writing?.Cancel();
+        EndPreview();
         Show(Phase.Idle);
+    }
+
+    // The live words' passes for one recording (LIVE WORDS; VoicePreview has the rules). Started on the UI thread and
+    // resumed on it after each await, so draft and the feed are only touched there. Never throws: a cancelled delay ends
+    // it, and a failed pass (the model unreadable, say) ends the drafts for this note quietly, since the final pass will
+    // say the same thing in the line where it belongs.
+    async Task Preview(Recorder mine, int at, CancellationToken stop)
+    {
+        try
+        {
+            var setting = VoiceNotes.Settings().Language;
+            var language = VoicePreview.Pinned(setting);
+            while (true)
+            {
+                await Task.Delay(VoicePreview.Every, stop);
+                var (samples, peak) = await Task.Run(() =>
+                {
+                    var tail = mine.SoFar(VoicePreview.Tail);
+                    return (tail, tail.Length == 0 ? 0f : tail.Max(Math.Abs));
+                }, stop);
+                var heard = TimeSpan.FromSeconds(samples.Length / (double)Captured.SampleRate);
+                if (!VoicePreview.Worth(heard, peak, language.HasValue)) continue;
+                if (language.HasNoValue)
+                {
+                    var detected = await VoiceNotes.Whisper.Detect(samples, stop);
+                    if (detected.IsFailure) return;
+                    language = VoicePreview.Detected(detected.Value);
+                    ClickTrace.Write($"voice: live words in {language.Value}");
+                }
+                var words = await VoiceNotes.Whisper.Transcribe(samples, language.Value, stop);
+                if (stop.IsCancellationRequested || at != generation || phase is not Phase.Listening) return;
+                if (words.IsFailure)
+                {
+                    ClickTrace.Write($"voice: the live words stopped: {words.Error}");
+                    return;
+                }
+                draft = VoicePreview.Shown(words.Value);
+                drafts.OnNext(draft);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception e)
+        {
+            ClickTrace.Write($"voice: the live words failed: {e}");
+        }
+    }
+
+    // Stops the passes for the note being recorded and takes the draft off the line.
+    void EndPreview()
+    {
+        previewing?.Cancel();
+        previewing = null;
+        if (draft.Length == 0) return;
+        draft = "";
+        drafts.OnNext(draft);
     }
 
     // The camera, or Ctrl+Shift+M, while listening (SCREENSHOTS WHILE SPEAKING). An async void (a press's handler):
@@ -657,10 +734,38 @@ sealed class VoiceNote
             time.Text = TaskAudio.ClockOf(clock.Elapsed), dispatcher);
         ticking.Start();
         // The camera (SCREENSHOTS WHILE SPEAKING), with the count of pictures taken so far, for a box that takes pictures.
-        if (takePictures is null) return Row(dot, time, meter, Words("Enter stops, Esc throws it away", look.DimInk, look));
+        if (takePictures is null) return WithDraft(Row(dot, time, meter, Words("Enter stops, Esc throws it away", look.DimInk, look)), look);
         var camera = Link(shots.Count == 0 ? "Screenshot" : $"Screenshot ({shots.Count})", look, Snap);
         camera.ToolTip = "Mark an area on your screens: it is outlined on a picture of both screens that goes with the words (Ctrl+Shift+M)";
-        return Row(dot, time, meter, camera, Words("   Enter stops, Esc throws it away", look.DimInk, look));
+        return WithDraft(Row(dot, time, meter, camera, Words("   Enter stops, Esc throws it away", look.DimInk, look)), look);
+    }
+
+    // The listening row with the live words under it (LIVE WORDS): a dim, italic block with a hairline at its left, as in
+    // the mockup, collapsed until there is a draft. It follows the drafts until the row is rebuilt or the box rebound.
+    FrameworkElement WithDraft(FrameworkElement row, VoiceLook look)
+    {
+        var words = Words(draft, look.DimInk, look);
+        words.FontStyle = FontStyles.Italic;
+        words.Tag = "voice-draft";
+        var block = new Border
+        {
+            BorderBrush = look.Edge,
+            BorderThickness = new Thickness(1.5, 0, 0, 0),
+            Padding = new Thickness(6, 0, 0, 0),
+            Margin = new Thickness(0, 3, 0, 0),
+            Child = words,
+        };
+        void Paint(string text)
+        {
+            words.Text = text;
+            block.Visibility = text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        }
+        Paint(draft);
+        drafts.TakeUntil(rebound).TakeUntil(changed).Subscribe(Paint);
+        var panel = new StackPanel();
+        panel.Children.Add(row);
+        panel.Children.Add(block);
+        return panel;
     }
 
     static FrameworkElement Spinner(VoiceLook look)
