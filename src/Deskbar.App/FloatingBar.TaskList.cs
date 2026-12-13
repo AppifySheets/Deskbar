@@ -191,10 +191,15 @@ public partial class FloatingBar
         BringSelectedIntoSight();
     }
 
-    // For the tests: whether a line on show is drawn as selected.
+    // For the tests: whether a line on show is drawn as selected. Most lines say it by their edge, which is clear unless
+    // selected. A server line's edge is its cyan ring whether or not it is selected (task 01a5a5b8, LineEdgeOf), so there
+    // the fill says it: clear unless selected, the selected fill or the glow fading to it (LineFillOf, GlowTaskLine).
     internal bool TaskLineSelected(Guid id) =>
         (taskLinesPanel?.Children.OfType<Button>() ?? []).Any(b => b.Tag is TaskLine line && line.Id == id
-            && b.Content is Border { BorderBrush: SolidColorBrush { Color.A: > 0 } });
+            && b.Content is Border frame
+            && (WearsServerRing(line)
+                ? frame.Background is not null and not SolidColorBrush { Color.A: 0 }
+                : frame.BorderBrush is SolidColorBrush { Color.A: > 0 }));
 
     // What "+N more" / "All tasks" does: toggles the docked tasks panel (TasksBoard.Toggle, set by the App; plan
     // 2026-11-23-tasks-panel, Task 6: it used to open the floating tasks window). While it is set, the button is always
