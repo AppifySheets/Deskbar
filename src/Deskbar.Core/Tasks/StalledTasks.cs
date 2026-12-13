@@ -117,12 +117,22 @@ namespace Deskbar.Core.Tasks;
 //     a time wants. The ask itself now says so: for a wait on a time more than an
 //     hour away, snooze the task until then (SessionBriefing.StalledNudge).
 //   * Each ask a session answers without working in between makes the next wait twice as long (Streaks, StalledStep.Streaks):
-//     15 minutes, then 30, 60, 120 and at most MaxAfter. The streak goes on only while the asks come back to back, that is
+//     15 minutes, then 30, 50 (not 60, see below), 120 and at most MaxAfter. The streak goes on only while the asks come back to back, that is
 //     while the next ask falls within its own wait plus Answer and StreakSlack of the last one; a session that worked long
 //     enough to push its ask past that starts again from 15 minutes, as does a task that leaves Claude (handed back,
 //     waiting on the user, done). Busy still restarts the clock as before, so nothing that works is ever asked; the
 //     back-off only stretches how long an idle, answered task may stay idle. In memory like the other clocks: a restart
 //     starts every streak over, which costs one ask at 15 minutes.
+//
+// NO ASK LANDS JUST AFTER THE PROMPT CACHE EXPIRES (Deskbar task 4cbb78e6, 2026-12-13). Claude Code keeps a session's
+// conversation in the prompt cache for one hour. An ask that arrives inside the hour reads the cache; one that arrives
+// after it writes the whole conversation again, and a live session cannot be compacted first. The own-job wait and the
+// third back-off step were both exactly 60 minutes, measured from the quiet clock, which starts a few minutes either side
+// of the session's last API call. The daily limit audit, 12-12 00:00 to 12-13 08:30, saw asks land 55 to 62 minutes
+// after the last call: 6 of 16 of them found the cache cold and wrote about 1.06M tokens (about 10 points of the
+// five-hour window), against 1 cold wake in 127 for asks under 55 minutes. So both now wait CacheWarm, 50 minutes,
+// which leaves ten minutes for the clock's spread and the delivery. The 2 and 4 hour back-off steps stay: they are cold
+// whenever they come, and asking at 50 minutes each time instead would undo the back-off they exist for.
 //
 // THIS IS A PURE FUNCTION: the clocks (LastBusy, Nudged, Heard) come in, "now" comes in, the next clocks go out.
 // TaskService keeps them in memory between polls; nothing about them is written to disk, because UpdatedAt already stands
@@ -133,10 +143,18 @@ public static class StalledTasks
     public static readonly TimeSpan After = TimeSpan.FromMinutes(15);
 
     /// <summary>
-    /// How long a Claude task may sit quiet before its session is asked when that session ended its turn and only waits on
-    /// a background job of its own (ownJob; see the header, Deskbar task 8a915875): the job wakes it when it fires.
+    /// The longest quiet wait that still finds the session's prompt cache warm when the ask arrives (Deskbar task
+    /// 4cbb78e6, the header): the cache lasts an hour from the last call, and ten minutes are left for the quiet clock
+    /// starting a little before that call and for the ask's delivery.
     /// </summary>
-    public static readonly TimeSpan AfterOwnJob = TimeSpan.FromMinutes(60);
+    public static readonly TimeSpan CacheWarm = TimeSpan.FromMinutes(50);
+
+    /// <summary>
+    /// How long a Claude task may sit quiet before its session is asked when that session ended its turn and only waits on
+    /// a background job of its own (ownJob; see the header, Deskbar task 8a915875): the job wakes it when it fires. It was
+    /// an hour, which put the ask just past the prompt cache's hour (Deskbar task 4cbb78e6), so it is CacheWarm.
+    /// </summary>
+    public static readonly TimeSpan AfterOwnJob = CacheWarm;
 
     /// <summary>
     /// The longest a Claude task may sit quiet before its session is asked again, however many asks in a row it answered
@@ -154,10 +172,19 @@ public static class StalledTasks
 
     /// <summary>
     /// How long a task may stay quiet before its next ask after <paramref name="asked"/> asks in a row answered (Deskbar
-    /// task ac886ef1): After doubled once per answered ask, at most MaxAfter. Zero asks is the plain After.
+    /// task ac886ef1): After doubled once per answered ask, at most MaxAfter. Zero asks is the plain After. A step that
+    /// would land past CacheWarm but within the cache's hour (the 60-minute step) waits CacheWarm instead, so the ask still
+    /// finds the cache warm (Deskbar task 4cbb78e6): 15, 30, 50, 120, then 240 minutes.
     /// </summary>
     public static TimeSpan Backoff(int asked) =>
-        TimeSpan.FromTicks(Math.Min(MaxAfter.Ticks, After.Ticks << Math.Min(asked, 8)));
+        TimeSpan.FromTicks(Math.Min(MaxAfter.Ticks, After.Ticks << Math.Min(asked, 8))) is var doubled
+            && doubled > CacheWarm && doubled <= CacheTtl
+            ? CacheWarm
+            : doubled;
+
+    // Claude Code's prompt cache lifetime: an ask arriving within it reads the conversation from the cache (Deskbar task
+    // 4cbb78e6). Only Backoff uses it, to tell the step that would land just past the cache from those cold by design.
+    static readonly TimeSpan CacheTtl = TimeSpan.FromHours(1);
 
     // Whether a streak still stands at `now` (Deskbar task ac886ef1): its next ask is not overdue by more than Answer and
     // StreakSlack. A streak past that is stale: the session worked in between, or nothing has looked for a long while.
@@ -300,7 +327,7 @@ public static class StalledTasks
         // worked (above), so their clock runs, but they are asked only after AfterOwnJob (see the header).
         var onOwnJob = watched.Where(t => t.Sessions.Any(s => s.IsLive && own.Contains(s.Id))).Select(t => t.Id).ToHashSet();
         // Deskbar task ac886ef1: a task whose session answered the asks before it back to back waits longer each time
-        // (Backoff), and the longer of that and the own-job hour wins. A stale streak (Stands) counts as none.
+        // (Backoff), and the longer of that and the own-job wait wins. A stale streak (Stands) counts as none.
         var runs = (streaks ?? ImmutableDictionary<Guid, AskStreak>.Empty)
             .Where(pair => watched.Any(t => t.Id == pair.Key && t.Assignee.IsClaude))
             .ToImmutableDictionary();
