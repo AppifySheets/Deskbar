@@ -48,6 +48,9 @@ public static class TranscriptMirror
             _ => false,
         };
 
+    /// <summary>Whether a session id is one a file may be named after: a plain name, no separator, no device (SessionMove).</summary>
+    public static bool IsSessionId(string sessionId) => Plain(sessionId);
+
     static bool Plain(string part) =>
         part.Length is > 0 and <= 255 && part is not "." and not ".."
         && part.IndexOfAny(Forbidden) < 0 && !part.Any(char.IsControl) && part.Trim() == part && !part.EndsWith('.')

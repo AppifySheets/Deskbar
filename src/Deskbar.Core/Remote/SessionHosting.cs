@@ -81,6 +81,25 @@ public static class SessionHosting
     // has no use for them); Ahead the commits not on the upstream.
     public sealed record FolderFacts(Maybe<string> Origin, Maybe<string> Upstream, bool Dirty, int Ahead);
 
+    /// <summary>
+    /// The folder's facts as git tells them, each read on its own; a failure reads as "none" and the caller's rule says what
+    /// is missing. Shared by a start for a server (HostedStarts) and a session's move (SessionMove.NotPushed), on either PC.
+    /// </summary>
+    public static async Task<FolderFacts> ReadFacts(IGit git, string folder)
+    {
+        var origin = await git.Run(folder, "remote", "get-url", "origin").ConfigureAwait(false);
+        var upstream = await git.Run(folder, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}").ConfigureAwait(false);
+        // Tracked files only (server-first placement PR 3): untracked scratch files in a main checkout kept every task of its
+        // repo on this PC, and the server's clone has no use for them anyway.
+        var status = await git.Run(folder, "status", "--porcelain", "--untracked-files=no").ConfigureAwait(false);
+        var ahead = upstream.IsSuccess ? await git.Run(folder, "rev-list", "--count", "@{u}..HEAD").ConfigureAwait(false) : Result.Success("0");
+        return new FolderFacts(
+            origin.IsSuccess && origin.Value.Trim().Length > 0 ? origin.Value.Trim() : Maybe<string>.None,
+            upstream.IsSuccess && upstream.Value.Trim().Length > 0 ? upstream.Value.Trim() : Maybe<string>.None,
+            status.IsFailure || status.Value.Trim().Length > 0,
+            ahead.IsSuccess && int.TryParse(ahead.Value.Trim(), out var n) ? n : 0);
+    }
+
     // The folder as the server is told it, or why the start cannot go there (plan, R10). The server works in its own clone,
     // so anything that exists only on this PC would be missing there: uncommitted changes, commits not pushed, a branch
     // with no upstream. Every folder sends its branch, which the server checks out in a worktree of its own.

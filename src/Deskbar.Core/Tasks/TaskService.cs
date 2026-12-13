@@ -342,6 +342,16 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // runner's word is gone but the board kept the entry).
     ImmutableDictionary<string, Guid> remoteHosts = ImmutableDictionary<string, Guid>.Empty.WithComparers(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// The session moved to this PC (server-first placement PR 3b, "Restart on"): its entries on the task lose their server,
+    /// and so does the note HostedCallRunner kept, so its next join here (its SessionStart) is this PC's, not the server's.
+    /// </summary>
+    public Result MovedHere(Guid taskId, string sessionId)
+    {
+        ImmutableInterlocked.Update(ref remoteHosts, map => map.Remove(sessionId));
+        return Board.SetHost(taskId, sessionId, Maybe<Guid>.None).Tap(CommitIfChanged).Bind(_ => Result.Success());
+    }
+
     /// <summary>Says that the session with this id runs on the server with this id (HostedCallRunner, before each call).</summary>
     public void RunsOn(string sessionId, Guid server) => ImmutableInterlocked.Update(ref remoteHosts, map => map.SetItem(sessionId, server));
 

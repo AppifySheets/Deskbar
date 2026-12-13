@@ -18,6 +18,7 @@ namespace Deskbar.Core.Control;
 //   task add <title>|- [--workspace <name>|none] [--important] [--urgent] [--parent <id>] [--sort-out] [--session <sid>]
 //   task close <id> [--stop-claude|--anyway]
 //   task end-sessions <id> [<session>]  (End and End all sessions, Deskbar-reports #32)
+//   task restart <id> --on <machine|here>  (server-first placement PR 3b: "Restart on", the session moves with its transcript)
 //   task reopen <id>
 //   task status <id> <backlog|in-progress|waiting|done>
 //   task rename <id> <title>
@@ -246,6 +247,12 @@ public sealed partial class RemoteControl
             // session that may still run, or the one named. The manager may run it; its briefing says only at the user's word.
             ["end-sessions", var id] => WithSessions(c => TaskEndSessions(service, c, id, Maybe<string>.None)),
             ["end-sessions", var id, var sessionId] => WithSessions(c => TaskEndSessions(service, c, id, sessionId)),
+            // The "Restart on" menu's twin (server-first placement PR 3b, the app's SessionMover): the task's latest session
+            // moves to that machine with its transcript and resumes there, and the task's sessions start there from now on.
+            // Refused at once with the reason (unpushed work, a turn under way, a target not connected); otherwise the move's
+            // steps and its outcome land in the task's thread, since a transcript upload takes longer than the pipe waits.
+            ["restart", var id, "--on", var where] => WithSessions(c => TaskRestart(service, c, id, where)),
+            ["restart", ..] => ControlReply.Fail("task restart needs where: task restart <id> --on <machine|here>"),
             ["close", var id, "--anyway"] => TaskChange(service, id, t => service.Close(t.Id, anyway: true)
                 .MapError(e => e == TaskViews.ClaudeStillWorkingRefusal ? $"{e} (task close {id} --stop-claude)" : e)),
             ["reopen", var id] => TaskChange(service, id, t => service.Reopen(t.Id)),
@@ -1367,6 +1374,18 @@ public sealed partial class RemoteControl
                 return Success(reply);
             }, ControlReply.Fail);
 
+    // `task restart <id> --on <where>` (server-first placement PR 3b): the task as every task verb answers, plus `outcome`,
+    // the sentence saying the move began. Its end (resumed on the target, or why not) lands in the task's thread.
+    ControlReply TaskRestart(TaskService service, TaskSessionCommands commands, string id, string where) =>
+        service.Board.Find(id)
+            .Bind(task => commands.RestartOn(task, where).Map(outcome => (task.Id, Outcome: outcome)))
+            .Match(went =>
+            {
+                var reply = System.Text.Json.JsonSerializer.SerializeToNode(Describe(service.Board.Tasks.First(t => t.Id == went.Id)), Json)!.AsObject();
+                reply["outcome"] = went.Outcome;
+                return Success(reply);
+            }, ControlReply.Fail);
+
     ControlReply TaskSessionStep(TaskService service, string id, string session, Func<TaskItem, string, Result> step) =>
         TaskChange(service, id, task => task.Sessions
             .Where(s => s.Id.StartsWith(session.Trim(), StringComparison.OrdinalIgnoreCase))
@@ -1548,6 +1567,15 @@ public sealed record TaskSessionCommands(
     /// </summary>
     public Func<TaskItem, Maybe<string>, Result<int>> EndSessions { get; init; } =
         (_, _) => Result.Failure<int>("Claude sessions cannot be ended in this copy of Deskbar");
+
+    /// <summary>
+    /// `task restart &lt;id&gt; --on &lt;machine|here&gt;` (server-first placement PR 3b), the twin of the task menus' "Restart
+    /// on": the task's latest session moves to that machine with its transcript and resumes there (the app's SessionMover).
+    /// Answers at once: a refusal before anything stopped (work not pushed, a turn under way, the target not connected), or
+    /// the sentence saying the move began; the rest lands in the task's thread. The default refuses.
+    /// </summary>
+    public Func<TaskItem, string, Result<string>> RestartOn { get; init; } =
+        (_, _) => Result.Failure<string>("Sessions cannot be moved to another machine in this copy of Deskbar");
 
     /// <summary>
     /// `task start &lt;id&gt; --anyway` (task baf83d68, ClaudeTaskActions.StartAnyway): the task starts or resumes now, past

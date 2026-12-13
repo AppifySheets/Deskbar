@@ -283,8 +283,8 @@ public static class SessionPlacement
     public static bool Matches(ServerLink server, string nameOrLabel) =>
         NamesOf(server).Concat(LabelsOf(server)).Contains(nameOrLabel.Trim(), StringComparer.OrdinalIgnoreCase);
 
-    // Every name a server is known by: at pairing, in its Welcome, in its HostInfo.
-    static IEnumerable<string> NamesOf(ServerLink server) =>
+    /// <summary>Every name a server is known by: at pairing, in its Welcome, in its HostInfo (SessionMove matches on these).</summary>
+    public static IEnumerable<string> NamesOf(ServerLink server) =>
         new[] { server.Machine, server.Status.PeerMachine, server.Host.Map(h => h.Machine).GetValueOrDefault() }
             .OfType<string>()
             .Where(n => n.Length > 0);

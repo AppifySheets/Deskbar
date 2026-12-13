@@ -33,7 +33,25 @@ public sealed record SavedHostedPinned(
     string? Branch,
     IReadOnlyList<string> Arguments,
     string Briefing,
-    string TaskRecord);
+    string TaskRecord)
+{
+    // Server-first placement PR 3b: the session a restart on another machine resumes (StartHosted.Resume), null for a fresh
+    // start. An init property so a file from before it still reads.
+    public string? Resume { get; init; }
+}
+
+// A restart on another machine (server-first placement PR 3b) not sent yet: the whole start, since it cannot be asked for
+// again through ClaudeSessions.Start as a plain waiting start is (that would start a fresh session, not resume this one).
+// It comes back as a waiting start of its own, placed by the task's StartOn, which names the target.
+public sealed record SavedHostedMove(
+    Guid TaskId,
+    string Folder,
+    string Resume,
+    string Title,
+    string? Relative,
+    string Origin,
+    string? Branch,
+    IReadOnlyList<string> Arguments);
 
 public sealed record SavedHostedSend(Guid TaskId, Guid Server, DateTimeOffset At);
 
@@ -42,6 +60,9 @@ public sealed record HostedStartsSaved(IReadOnlyList<SavedHostedStart> Waiting, 
     public const string FileName = "hosted-starts.json";
 
     public IReadOnlyList<SavedHostedPinned> Pinned { get; init; } = [];
+
+    // The restarts on another machine waiting for their server (PR 3b). Kept apart from Waiting, which an older build reads.
+    public IReadOnlyList<SavedHostedMove> Moves { get; init; } = [];
 
     public static HostedStartsSaved Empty { get; } = new([], []);
 
@@ -52,7 +73,7 @@ public sealed record HostedStartsSaved(IReadOnlyList<SavedHostedStart> Waiting, 
     /// <summary>The saved starts, or none when the file is missing or unreadable (a lost list costs starts, never the app).</summary>
     public static HostedStartsSaved Read(string path) =>
         Result.Try(() => File.Exists(path) ? JsonSerializer.Deserialize<HostedStartsSaved>(File.ReadAllText(path), Json) : null)
-            .Map(saved => saved is null ? Empty : new HostedStartsSaved(saved.Waiting ?? [], saved.Sent ?? []) { Pinned = saved.Pinned ?? [] })
+            .Map(saved => saved is null ? Empty : new HostedStartsSaved(saved.Waiting ?? [], saved.Sent ?? []) { Pinned = saved.Pinned ?? [], Moves = saved.Moves ?? [] })
             .GetValueOrDefault(Empty);
 
     /// <summary>Written through a temporary file, so a crash mid-write leaves the old list, never half a file.</summary>
