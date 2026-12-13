@@ -111,6 +111,10 @@ public static class HostedPictures
                 throw new InvalidDataException($"a chunk at {put.Offset} does not follow the {held} bytes staged");
             if (put.Offset + bytes.Length > MaxBytes) throw new InvalidDataException($"a picture over {MaxBytes} bytes");
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            // A new transfer of this picture: every other one's staging file is dead (the client sends one picture to a
+            // server at a time, so an older transfer was cut off by a dropped link and is never finished). Without this they
+            // stayed for good: 2,234 of them, 900 MB, on one server on 2026-12-13 (task 3c74b7be).
+            if (put.Offset == 0) DeleteStaging(target, except: staging);
             long length;
             using (var stream = new FileStream(staging, FileMode.OpenOrCreate, FileAccess.Write, FileShare.Read | FileShare.Delete))
             {
@@ -119,9 +123,50 @@ public static class HostedPictures
                 stream.Write(bytes);
                 length = stream.Length;
             }
-            if (put.Last) File.Move(staging, target, overwrite: true);
+            if (put.Last) MoveIntoPlace(staging, target);
             return length;
         }, e => e.Message);
+    }
+
+    // The staged picture over its place. Replacing a file another program has open without FILE_SHARE_DELETE (a session's
+    // Read, a scanner) is "Access to the path is denied" until it lets go, which on 2026-12-13 failed one picture on every
+    // attempt (task 3c74b7be): a few short tries before the error goes back to the client, which tries again with its next
+    // message anyway.
+    static void MoveIntoPlace(string staging, string target)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                File.Move(staging, target, overwrite: true);
+                return;
+            }
+            catch (Exception e) when (e is UnauthorizedAccessException or IOException && attempt < 4)
+            {
+                Thread.Sleep(250 * attempt);
+            }
+        }
+    }
+
+    // The staging files of a picture's transfers ({target}.{put}.part), but `except`. Best effort: one still open is left
+    // for the next sweep.
+    static void DeleteStaging(string target, string? except) =>
+        Directory.EnumerateFiles(Path.GetDirectoryName(target)!, Path.GetFileName(target) + ".*.part")
+            .Where(f => !string.Equals(f, except, StringComparison.OrdinalIgnoreCase))
+            .ToList()
+            .ForEach(f => Result.Try(() => File.Delete(f)));
+
+    /// <summary>
+    /// Deletes the staging files under the server's task-images last written before <paramref name="before"/>: transfers cut
+    /// off by a dropped link or a restart, which nothing finishes. Run once when the server starts. The count deleted.
+    /// </summary>
+    public static int SweepStaging(string serverFolder, DateTime before)
+    {
+        var images = Path.Combine(serverFolder, TaskImages.Folder);
+        if (!Directory.Exists(images)) return 0;
+        return Directory.EnumerateFiles(images, "*.part", SearchOption.AllDirectories)
+            .Where(f => File.GetLastWriteTimeUtc(f) < before)
+            .Count(f => Result.Try(() => File.Delete(f)).IsSuccess);
     }
 
     /// <summary>

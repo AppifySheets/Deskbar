@@ -23,7 +23,11 @@ namespace Deskbar.Core.Remote;
 // nearly 800 MB, all started at once after each reconnect, and the link to the server dropped while they went, which began
 // the next round. So, to a server that listed LinkFeatures.TaskPictureCheck, each upload first asks whether the server
 // holds the picture (TaskPictureHeld, its length and SHA-256) and sends the bytes only when it does not; and at most
-// AtOnce uploads run at a time, so even a first upload of many pictures leaves the link room for everything else.
+// AtOnce uploads run at a time, so even a first upload of many pictures leaves the link room for everything else. Only the
+// uploads for a HostedTask (the records, the bulk after a reconnect) pass that gate: a comment's, a start's or a reply's
+// pictures go at once, so a comment pasted during the burst does not wait behind thousands of records' pictures (review of
+// task 3c74b7be, finding 2). And an upload still waiting at the gate when its server drops off is not sent once its turn
+// comes: ForgetDisconnected dropped it, and the message after the reconnect started a fresh one (finding 1).
 public sealed class PictureCarryingLink : IRemoteLink, IDisposable
 {
     // How long one chunk may wait for its answer before the upload is given up (and the message goes without it).
@@ -95,7 +99,7 @@ public sealed class PictureCarryingLink : IRemoteLink, IDisposable
             var named = texts.SelectMany(text => HostedPictures.Named(text, stateFolder)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             if (named.Count > 0)
             {
-                var all = Task.WhenAll(named.Select(relative => Upload(server, relative)));
+                var all = Task.WhenAll(named.Select(relative => Upload(server, relative, gated: message is HostedTask)));
                 await (message is ProxyReply ? Task.WhenAny(all, Task.Delay(ReplyWait)) : (Task)all).ConfigureAwait(false);
             }
         }
@@ -108,7 +112,7 @@ public sealed class PictureCarryingLink : IRemoteLink, IDisposable
 
     // The picture's upload to the server, the one already under way or done if there is one. A failed one is dropped from
     // the map so the next message tries again.
-    Task<bool> Upload(Guid server, string relative)
+    Task<bool> Upload(Guid server, string relative, bool gated)
     {
         var key = (server, relative.ToLowerInvariant());
         var fresh = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -123,9 +127,15 @@ public sealed class PictureCarryingLink : IRemoteLink, IDisposable
             try
             {
                 // One of AtOnce (see the header). Inside the try, so a failure here still completes the upload's task.
-                await gate.WaitAsync().ConfigureAwait(false);
-                entered = true;
-                sent = await Send(server, relative).ConfigureAwait(false);
+                if (gated)
+                {
+                    await gate.WaitAsync().ConfigureAwait(false);
+                    entered = true;
+                }
+                // Forgotten while it waited (its server dropped off): the upload after the reconnect is the one that counts.
+                sent = uploads.TryGetValue(key, out var stored) && stored == fresh.Task
+                    ? await Send(server, relative).ConfigureAwait(false)
+                    : Result.Failure("forgotten: the server dropped off before its turn");
             }
             catch (Exception e)
             {

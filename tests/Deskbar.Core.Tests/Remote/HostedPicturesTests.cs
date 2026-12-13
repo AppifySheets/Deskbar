@@ -119,6 +119,20 @@ public sealed class HostedPicturesTests : IDisposable
         Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(ServerPath)!, "*.part"));
     }
 
+    // Task 3c74b7be: a transfer cut off by a dropped link left its staging file for good; the next one clears it, and the
+    // start-up sweep clears the rest.
+    [Fact]
+    public void A_new_transfer_clears_a_cut_off_ones_staging_file_and_the_sweep_the_rest()
+    {
+        Assert.True(HostedPictures.Stage(Server, new TaskPicturePut(Guid.NewGuid(), Relative, Client, 0, TranscriptMirror.Encode([1]), false)).IsSuccess);
+        Assert.Single(Directory.GetFiles(Path.GetDirectoryName(ServerPath)!, "*.part"));
+        Assert.True(HostedPictures.Stage(Server, new TaskPicturePut(Guid.NewGuid(), Relative, Client, 0, TranscriptMirror.Encode([2]), false)).IsSuccess);
+        Assert.Single(Directory.GetFiles(Path.GetDirectoryName(ServerPath)!, "*.part"));
+        Assert.Equal(0, HostedPictures.SweepStaging(Server, DateTime.UtcNow.AddHours(-1)));
+        Assert.Equal(1, HostedPictures.SweepStaging(Server, DateTime.UtcNow.AddMinutes(1)));
+        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(ServerPath)!, "*.part"));
+    }
+
     [Fact]
     public void A_path_that_is_not_a_picture_of_ours_is_refused()
     {
@@ -176,8 +190,9 @@ public sealed class HostedPicturesTests : IDisposable
         await link.ToServer(fake.Id, record);
         Assert.Equal(["task-picture-held", "task-picture-put", "hosted-task", "task-picture-held", "hosted-task"], fake.Sent.Select(Kind));
 
-        // A server whose copy differs is sent the picture.
-        File.WriteAllBytes(ServerPath, [9, 9, 9]);
+        // A server whose copy differs is sent the picture. Another length, so the hash cache (length and write time) cannot
+        // take it for the copy it hashed a moment ago within one tick of the file clock.
+        File.WriteAllBytes(ServerPath, [9, 9, 9, 9]);
         fake.Connected = false;
         fake.Changes.OnNext(Unit.Default);
         fake.Connected = true;
