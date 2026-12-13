@@ -42,6 +42,10 @@ public static class LinkProtocol
 [JsonDerivedType(typeof(HostLoad), "host-load")]
 [JsonDerivedType(typeof(TranscriptWant), "transcript-want")]
 [JsonDerivedType(typeof(TranscriptParts), "transcript-parts")]
+[JsonDerivedType(typeof(TranscriptPut), "transcript-put")]
+[JsonDerivedType(typeof(TranscriptPutDone), "transcript-put-done")]
+[JsonDerivedType(typeof(RunCommand), "run-command")]
+[JsonDerivedType(typeof(RunOutput), "run-output")]
 public abstract record LinkMessage;
 
 // Client to server, first contact: proves the pairing code without sending it.
@@ -111,7 +115,15 @@ public sealed record HostedFolder(string? Relative, string Origin, string? Branc
 // (ClaudeStart.Arguments), Briefing the SessionStart briefing, TaskRecord the task as `task show`
 // prints it; the last two are carried now so step 4 needs no new message.
 public sealed record StartHosted(Guid TaskId, string Title, HostedFolder Folder, ValueList<string> Arguments, string Briefing, string TaskRecord)
-    : LinkMessage;
+    : LinkMessage
+{
+    // RESTART ON ANOTHER MACHINE (server-first placement PR 3b, LinkFeatures.SessionMove): the id of the session this start
+    // resumes, whose transcript the client has sent ahead (TranscriptPut). The server writes that transcript into its own
+    // projects folder for the folder it prepared, then runs the Arguments, which are `--bg --resume <id> <message>`. Null
+    // for an ordinary start. An init property so a start from an older client still reads (as null); the client sends a
+    // resume only to a server that listed session-move, so an older server never gets one.
+    public string? Resume { get; init; }
+}
 
 // One hosted session as the server knows it. State is one of HostedState. ShortId once `claude --bg`
 // printed it, SessionId once `claude agents` listed it. Problem says why a start was refused or failed.
@@ -291,6 +303,10 @@ public static class HostedActKind
     public const string KeepWarmEnd = "keep-warm-end";
     // KeepWarmEnd's Text when the client saw real work reach the session during the round (a turn of its own, a wake).
     public const string KeepRunning = "keep-running";
+    // Server-first placement PR 3b: the session moves to another machine. The server checks its own folder (no uncommitted
+    // tracked changes, an upstream, nothing unpushed) and refuses with the reason, or ends the session as End does. Only
+    // sent to a server that listed LinkFeatures.SessionMove; an older one would answer that it does not know the act.
+    public const string Leave = "leave";
 }
 
 public static class HostedActRoad
@@ -365,6 +381,33 @@ public sealed record TranscriptPart(string File, long Offset, string Data);
 // to keep the message under the frame limit, Error when it would not answer (no record of the session, an unreadable file).
 public sealed record TranscriptParts(Guid Ask, Guid TaskId, string SessionId, ValueList<TranscriptPart> Parts, bool More, string? Error) : LinkMessage;
 
+// ---- restart on another machine (server-first placement PR 3b, LinkFeatures.SessionMove) ----
+//
+// A session moves by its transcript: the client sends it to the target server in chunks, one at a time, each answered,
+// and then a StartHosted with Resume starts `claude --bg --resume` there. Moving from a server back to this PC needs no
+// message of its own: the transcript is the mirror the client already keeps (TranscriptWant), and the server's half is the
+// leave act (HostedActKind.Leave).
+
+// Client to server: bytes of session SessionId's main transcript, for task TaskId, at Offset, as base64url (TranscriptMirror.
+// Encode), at most TranscriptMirror.Budget bytes before encoding so a frame stays well under the link's limit. Move names
+// the whole transfer, so an answer to an older move's chunk is not taken for this one's. Offset 0 starts the staged file
+// again; any other offset must be where the staged file ends. Last marks the final chunk.
+public sealed record TranscriptPut(Guid Move, Guid TaskId, string SessionId, long Offset, string Data, bool Last) : LinkMessage;
+
+// Server to client: the answer to one TranscriptPut, the staged file's length after it, or Error when it was not written
+// (a name it refused, an offset that would leave a gap, a disk error). The client sends the next chunk only after this.
+public sealed record TranscriptPutDone(Guid Move, long Length, string? Error) : LinkMessage;
+
+// ---- a question's Run button on the session's machine (server-first placement PR 3b, LinkFeatures.RemoteRun) ----
+
+// Client to server: run Command in Shell (a CommandShell's name) for task TaskId, in the folder the server's hosted session
+// SessionId works in, headless. Id names the run; every RunOutput carries it back.
+public sealed record RunCommand(Guid Id, Guid TaskId, string SessionId, string Shell, string Command) : LinkMessage;
+
+// Server to client: output of run Id as it came (Text, maybe empty), in order by Seq from 0. The last one carries ExitCode;
+// Error, on a last one, says why the command never ran (no record of the session, a script that could not be written).
+public sealed record RunOutput(Guid Id, long Seq, string Text, int? ExitCode, string? Error) : LinkMessage;
+
 public static class HostedState
 {
     public const string Starting = "starting";
@@ -406,6 +449,14 @@ public static class LinkFeatures
     // The server answers TranscriptWant with TranscriptParts (step 6, TranscriptMirror). The client asks only a server that
     // listed it; an older server's hosted sessions show no steps on this PC, as before.
     public const string TranscriptMirror = "transcript-mirror";
+
+    // Server-first placement PR 3b: the server takes TranscriptPut, StartHosted.Resume and the leave act, so a task's session
+    // can be restarted on it or moved off it. Listed by the server; the client offers it as a target only then.
+    public const string SessionMove = "session-move";
+
+    // Server-first placement PR 3b: the server runs RunCommand for its hosted sessions and streams RunOutput back. Listed by
+    // the server; without it the Run button of a hosted session's question says the server cannot run commands yet.
+    public const string RemoteRun = "remote-run";
 }
 
 // JSON in and out. Read never throws: a bad frame from the other PC is an expected situation.

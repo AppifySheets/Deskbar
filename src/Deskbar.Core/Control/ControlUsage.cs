@@ -126,6 +126,13 @@ public static class ControlUsage
             new("task", "mode <id> manual|acceptEdits|plan|auto|bypass", "switch the permission mode of the task's running background session, as Shift+Tab does in its terminal (the mode menu under a task page's comment box); refused while a Deskbar terminal window is open on it or a question waits in it"),
             // Deskbar-reports #32: a session line's End and the menus' "End all sessions (N)".
             new("task", "end-sessions <id> [<session>]", "end every session of the task that may still run, or the one named (full or short id), its Claude process included, windowless ones too, and mark it ended by you so nothing wakes it on its own; Open brings it back"),
+            // Server-first placement PR 3b: the twin of the task menus' "Restart on" (the app's SessionMover).
+            new("task", "restart <id> --on <machine|here>",
+                "restart the task's latest session on another machine, a paired server by its machine name or this PC:\n"
+                + "      its work must be committed and pushed and Claude not in a turn, or it is refused with the reason;\n"
+                + "      the session is ended where it runs, its transcript copied over and resumed there, so the\n"
+                + "      conversation goes on; the task's sessions start there from now on (as start --on); the move's\n"
+                + "      steps and outcome land in the task's thread"),
             new("task", "reopen <id>", "reopen a closed task: in progress while a session is live on it, else backlog"),
             new("task", "status <id> <backlog|in-progress|waiting|done>",
                 "set a task's status by hand (waiting is waiting on you); close closes"),

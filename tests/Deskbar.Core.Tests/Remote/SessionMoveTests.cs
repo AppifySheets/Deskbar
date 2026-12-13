@@ -1,0 +1,288 @@
+using System.Text;
+using System.Text.Json;
+using CSharpFunctionalExtensions;
+using Deskbar.Core.Control;
+using Deskbar.Core.Domain;
+using Deskbar.Core.Remote;
+using Deskbar.Core.Tasks;
+
+namespace Deskbar.Core.Tests.Remote;
+
+// Restart on another machine (server-first placement PR 3b, SessionMove): where `--on` points, why a folder may not move,
+// the resume's words and arguments, the chunks, the server's staging and placing, and the new messages on the wire.
+public sealed class SessionMoveTests : IDisposable
+{
+    const string Session = "0a1b2c3d-1111-2222-3333-444455556666";
+    readonly string temp = Path.Combine(Path.GetTempPath(), "deskbar-move-test-" + Guid.NewGuid().ToString("N"));
+    readonly Guid task = Guid.NewGuid();
+
+    public void Dispose()
+    {
+        if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
+    }
+
+    // A paired server as a move sees it: connected and taking moved sessions unless told otherwise.
+    static ServerLink Server(string machine, LinkState state = LinkState.Connected, bool moves = true) =>
+        new(Guid.NewGuid(), machine, new LinkStatus(state, "100.64.0.1:47821", state == LinkState.Connected ? machine : null)
+        {
+            PeerFeatures = state == LinkState.Connected
+                ? moves ? [LinkFeatures.HostedStart, LinkFeatures.SessionMove] : [LinkFeatures.HostedStart]
+                : [],
+        });
+
+    static SessionHosting.FolderFacts Facts(bool dirty = false, string? upstream = "origin/feature", int ahead = 0) =>
+        new("https://github.com/owner/repo.git", upstream is null ? Maybe<string>.None : upstream, dirty, ahead);
+
+    // ---- where --on points ----
+
+    [Fact]
+    public void Here_is_this_pc_for_a_session_on_a_server_and_refused_for_one_here()
+    {
+        var server = Server("IT-PC094");
+
+        Assert.Equal(SessionMove.HereTarget, SessionMove.Resolve("HERE", server.Id, [server]).Value);
+        Assert.Equal("The session already runs on this PC.", SessionMove.Resolve("here", Maybe<Guid>.None, [server]).Error);
+    }
+
+    [Fact]
+    public void A_server_is_found_by_its_machine_name_in_any_case_or_its_id()
+    {
+        var server = Server("IT-PC094");
+
+        var byName = SessionMove.Resolve("it-pc094", Maybe<Guid>.None, [server]).Value;
+        Assert.Equal(server.Id, byName.Server.Value);
+        Assert.Equal("IT-PC094", byName.Word);
+        Assert.False(byName.Here);
+        Assert.Equal(server.Id, SessionMove.Resolve(server.Id.ToString(), Maybe<Guid>.None, [server]).Value.Server.Value);
+    }
+
+    [Fact]
+    public void Each_refusal_says_why_before_anything_stops()
+    {
+        var on = Server("IT-PC094");
+        var down = Server("IT-PC095", LinkState.Connecting);
+        var older = Server("IT-PC096", moves: false);
+        IReadOnlyList<ServerLink> all = [on, down, older];
+
+        Assert.Equal("The session already runs on IT-PC094.", SessionMove.Resolve("IT-PC094", on.Id, all).Error);
+        Assert.Equal("IT-PC095 is not connected, so the session cannot move there now.", SessionMove.Resolve("IT-PC095", Maybe<Guid>.None, all).Error);
+        Assert.Contains("cannot take a moved session yet", SessionMove.Resolve("IT-PC096", Maybe<Guid>.None, all).Error);
+        Assert.Equal("No paired server is called NOPE. This PC is paired with IT-PC094, IT-PC095, IT-PC096.",
+            SessionMove.Resolve("NOPE", Maybe<Guid>.None, all).Error);
+        Assert.Contains("paired with no server", SessionMove.Resolve("IT-PC094", Maybe<Guid>.None, []).Error);
+        Assert.Contains("Say where", SessionMove.Resolve("  ", Maybe<Guid>.None, all).Error);
+    }
+
+    [Fact]
+    public void The_menu_lists_servers_that_take_a_move_and_this_pc_only_for_a_hosted_session()
+    {
+        var a = Server("IT-PC094");
+        var b = Server("IT-PC095");
+        var older = Server("IT-PC096", moves: false);
+        var down = Server("IT-PC097", LinkState.Connecting);
+        IReadOnlyList<ServerLink> all = [a, b, older, down];
+
+        Assert.Equal(["IT-PC094", "IT-PC095"], SessionMove.Targets(Maybe<Guid>.None, all).Select(t => t.Label));
+        Assert.Equal(["IT-PC095", "This PC"], SessionMove.Targets(a.Id, all).Select(t => t.Label));
+        Assert.Equal("here", SessionMove.Targets(a.Id, all)[^1].Word);
+    }
+
+    [Fact]
+    public void The_session_that_moves_is_the_latest_one_not_replaced()
+    {
+        var at = new DateTimeOffset(2026, 12, 13, 12, 0, 0, TimeSpan.Zero);
+        var older = new TaskSession("old", "C:\\r", at, Maybe<DateTimeOffset>.None);
+        var copy = new TaskSession("copy", "C:\\r", at.AddMinutes(2), Maybe<DateTimeOffset>.None) { ReplacedAt = at.AddMinutes(3) };
+        var latest = new TaskSession("latest", "C:\\r", at.AddMinutes(1), at.AddMinutes(4));
+        var item = new TaskItem(Guid.NewGuid(), "t", Maybe<Guid>.None, Deskbar.Core.Tasks.TaskStatus.InProgress, "", Maybe<string>.None,
+            at, at, at, [older, copy, latest], []);
+
+        Assert.Equal("latest", SessionMove.SessionOf(item).Value.Id);
+        Assert.True(SessionMove.SessionOf(item with { Sessions = [] }).HasNoValue);
+    }
+
+    // ---- the work must be pushed ----
+
+    [Fact]
+    public void A_folder_moves_only_when_everything_is_on_origin()
+    {
+        Assert.True(SessionMove.NotPushed("C:\\r", Facts()).HasNoValue);
+        Assert.Contains("uncommitted changes", SessionMove.NotPushed("C:\\r", Facts(dirty: true)).Value);
+        Assert.Contains("no upstream", SessionMove.NotPushed("C:\\r", Facts(upstream: null)).Value);
+        Assert.Contains("1 commit not pushed", SessionMove.NotPushed("C:\\r", Facts(ahead: 1)).Value);
+        Assert.Contains("3 commits not pushed", SessionMove.NotPushed("C:\\r", Facts(ahead: 3)).Value);
+    }
+
+    // ---- the resume ----
+
+    [Fact]
+    public void The_resume_names_both_machines_and_ends_on_the_tasks_line()
+    {
+        var message = SessionMove.ResumeMessage(task, "IT-PC094", "this PC");
+
+        Assert.Contains("from IT-PC094 to this PC", message);
+        Assert.EndsWith(SessionKeeper.TaskLine(task), message);
+    }
+
+    [Fact]
+    public void The_resume_on_a_server_is_a_background_resume_with_a_task_sessions_options()
+    {
+        var arguments = SessionMove.ResumeArguments(Session, "moved", "opus");
+
+        Assert.Equal("--bg", arguments[0]);
+        Assert.Equal(["--resume", Session, "moved"], arguments.TakeLast(3));
+        Assert.Contains(ClaudeStart.BypassInCycle, arguments);
+        Assert.Equal("opus", arguments[arguments.ToList().IndexOf("--model") + 1]);
+    }
+
+    [Fact]
+    public void A_transcript_goes_in_chunks_of_at_most_the_budget()
+    {
+        Assert.Equal([(0L, 0)], SessionMove.Chunks(0));
+        Assert.Equal([(0L, 10)], SessionMove.Chunks(10, budget: 10));
+        Assert.Equal([(0L, 10), (10L, 10), (20L, 5)], SessionMove.Chunks(25, budget: 10));
+    }
+
+    // ---- the server stages and places ----
+
+    TranscriptPut Put(string text, long offset, bool last = false, string session = Session) =>
+        new(Guid.NewGuid(), task, session, offset, TranscriptMirror.Encode(Encoding.UTF8.GetBytes(text)), last);
+
+    [Fact]
+    public void Chunks_are_staged_in_order_and_a_gap_is_refused()
+    {
+        Assert.Equal(6, SessionMove.Stage(temp, Put("{a}\n{b", 0)).Value);
+        Assert.Equal(8, SessionMove.Stage(temp, Put("}\n", 6, last: true)).Value);
+        Assert.Contains("does not follow", SessionMove.Stage(temp, Put("x", 99)).Error);
+        Assert.Equal("{a}\n{b}\n", File.ReadAllText(SessionMove.StagedPath(temp, Session)));
+        // Offset 0 starts the staged file over, as a move begun again does.
+        Assert.Equal(2, SessionMove.Stage(temp, Put("{}", 0)).Value);
+        Assert.Equal("{}", File.ReadAllText(SessionMove.StagedPath(temp, Session)));
+    }
+
+    [Fact]
+    public void A_session_id_that_is_not_a_plain_name_is_refused() =>
+        Assert.Contains("refused", SessionMove.Stage(temp, Put("x", 0, session: "..\\..\\evil")).Error);
+
+    [Fact]
+    public void The_staged_transcript_replaces_the_one_where_claude_reads_it()
+    {
+        SessionMove.Stage(temp, Put("{new}\n", 0, last: true));
+        var target = Path.Combine(temp, "projects", "C--work", Session + ".jsonl");
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        File.WriteAllText(target, "{old}\n");
+
+        Assert.True(SessionMove.Place(SessionMove.StagedPath(temp, Session), target).IsSuccess);
+        Assert.Equal("{new}\n", File.ReadAllText(target));
+        Assert.False(File.Exists(SessionMove.StagedPath(temp, Session)));
+        // A repeated start finds the transcript already in place.
+        Assert.True(SessionMove.Place(SessionMove.StagedPath(temp, Session), target).IsSuccess);
+    }
+
+    [Fact]
+    public void Nothing_staged_and_nothing_there_is_nothing_to_resume() =>
+        Assert.Contains("did not arrive", SessionMove.Place(SessionMove.StagedPath(temp, Session), Path.Combine(temp, "none.jsonl")).Error);
+
+    // ---- the pipe and the board ----
+
+    // A board in memory, as the other pipe tests keep theirs.
+    sealed class MemoryTaskStore : ITaskStore
+    {
+        public Result<TaskBoard> Load() => TaskBoard.Empty;
+
+        public Result Save(TaskBoard board) => Result.Success();
+    }
+
+    // `task restart <id> --on <where>`, the menus' "Restart on" twin: the word goes to the app as typed, the reply carries the
+    // app's sentence as `outcome`, a refusal comes back as the reply's failure, and a missing --on says how to write it.
+    [Fact]
+    public void Task_restart_hands_the_word_to_the_app_and_answers_with_its_outcome()
+    {
+        var clock = new DateTimeOffset(2026, 12, 13, 12, 0, 0, TimeSpan.Zero);
+        var tasks = new TaskService(new MemoryTaskStore(), () => clock);
+        var item = tasks.AddNote("migrate", Maybe<Guid>.None).Value;
+        var asked = new List<string>();
+        var commands = new TaskSessionCommands(_ => Result.Success(), _ => [], (_, _, _) => Result.Success(), (_, _) => Result.Success())
+        {
+            RestartOn = (_, where) =>
+            {
+                asked.Add(where);
+                return where == "IT-PC094" ? "Restarting the session on IT-PC094." : Result.Failure<string>("No paired server is called x.");
+            },
+        };
+        var control = new RemoteControl(new WorkspaceManager(new FakeDesktops(), new FakeMonitor(), new FakeTitles(), new FakeStore()),
+            tasks: tasks, taskSessions: commands);
+
+        var went = control.Execute(["task", "restart", item.Id.ToString(), "--on", "IT-PC094"]);
+        Assert.Equal(ControlReply.Ok, went.ExitCode);
+        Assert.Equal("Restarting the session on IT-PC094.", JsonDocument.Parse(went.Output).RootElement.GetProperty("outcome").GetString());
+        var refused = control.Execute(["task", "restart", item.Id.ToString(), "--on", "x"]);
+        Assert.NotEqual(ControlReply.Ok, refused.ExitCode);
+        Assert.Contains("No paired server is called x.", refused.Output);
+        Assert.Contains("--on <machine|here>", control.Execute(["task", "restart", item.Id.ToString()]).Output);
+        Assert.Equal(["IT-PC094", "x"], asked);
+    }
+
+    // A session moved back to this PC loses its server on every entry, so its next rejoin here is this PC's own (a rejoin
+    // keeps the host the entry had).
+    [Fact]
+    public void A_session_moved_here_is_this_pcs_from_its_next_join_on()
+    {
+        var clock = new DateTimeOffset(2026, 12, 13, 12, 0, 0, TimeSpan.Zero);
+        var tasks = new TaskService(new MemoryTaskStore(), () => clock);
+        var item = tasks.AddNote("migrate", Maybe<Guid>.None).Value;
+        var server = Guid.NewGuid();
+        Assert.True(tasks.Join(item.Id, tasks.NewSession(Session, "C:\\r") with { Host = server }).IsSuccess);
+        tasks.RunsOn(Session, server);
+
+        Assert.True(tasks.MovedHere(item.Id, Session).IsSuccess);
+        Assert.True(tasks.HostOf(Session).HasNoValue);
+        Assert.True(tasks.Join(item.Id, tasks.NewSession(Session, "C:\\r")).IsSuccess);
+        Assert.False(tasks.Board.Tasks.Single(t => t.Id == item.Id).Sessions.Single().Hosted);
+    }
+
+    // ---- the wire ----
+
+    [Fact]
+    public void The_new_messages_survive_a_round_trip()
+    {
+        LinkMessage[] all =
+        [
+            new TranscriptPut(Guid.NewGuid(), task, Session, 384, "e30K", true),
+            new TranscriptPutDone(Guid.NewGuid(), 387, null),
+            new TranscriptPutDone(Guid.NewGuid(), 0, "a chunk at 99 does not follow the 0 bytes staged"),
+            new RunCommand(Guid.NewGuid(), task, Session, nameof(CommandShell.PowerShell), "dotnet ef database update"),
+            new RunOutput(Guid.NewGuid(), 3, "done\n", 0, null),
+            new RunOutput(Guid.NewGuid(), 0, "", 1, "the server has no record of this session"),
+        ];
+        all.ToList().ForEach(m => Assert.Equal(m, LinkJson.Read(LinkJson.Write(m)).Value));
+    }
+
+    [Fact]
+    public void A_start_carries_its_resume_and_an_older_clients_start_reads_as_a_fresh_one()
+    {
+        var resumed = new StartHosted(task, "t", new HostedFolder("owner/repo", "https://github.com/owner/repo.git", "feature"),
+            ["--bg", "--resume", Session, "moved"], "", "") { Resume = Session };
+        var read = (StartHosted)LinkJson.Read(LinkJson.Write(resumed)).Value;
+
+        Assert.Equal(Session, read.Resume);
+        Assert.Equal(resumed.Arguments, read.Arguments);
+        var older = (StartHosted)LinkJson.Read(LinkJson.Write(resumed with { Resume = null })).Value;
+        Assert.Null(older.Resume);
+    }
+
+    [Fact]
+    public void A_restart_waiting_for_its_server_survives_a_save()
+    {
+        var saved = new HostedStartsSaved([], [])
+        {
+            Moves = [new SavedHostedMove(task, "C:\\r", Session, "t", "owner/repo", "https://github.com/owner/repo.git", "feature", ["--bg", "--resume", Session])],
+        };
+        var path = Path.Combine(temp, HostedStartsSaved.FileName);
+
+        Assert.True(saved.Write(path).IsSuccess);
+        var read = HostedStartsSaved.Read(path);
+        Assert.Equal(Session, Assert.Single(read.Moves).Resume);
+        Assert.Equal(saved.Moves[0].Arguments, read.Moves[0].Arguments);
+    }
+}

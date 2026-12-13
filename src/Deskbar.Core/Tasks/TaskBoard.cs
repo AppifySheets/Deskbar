@@ -1000,6 +1000,18 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     /// A task flagged <see cref="TaskItem.SortingOut"/> loses the flag, as in <see cref="SessionEnded"/>: the user stopped
     /// its sort-out session, so nothing is sorting it out any more (sort-out session design, step 9).
     /// </summary>
+    /// <summary>
+    /// The machine a session of the task runs on now (server-first placement PR 3b, "Restart on"): every entry of that
+    /// session on the task gets <paramref name="host"/>, none for this PC. A join cannot say it: a rejoin keeps the host
+    /// the entry had (Rejoined), which is right for every resume except one that moved the session off its server.
+    /// </summary>
+    public Result<TaskBoard> SetHost(Guid taskId, string sessionId, Maybe<Guid> host) =>
+        Lookup(taskId)
+            .Ensure(task => task.Sessions.Any(s => s.Id == sessionId), $"Session {sessionId} is not on this task.")
+            .Map(task => task.Sessions.Any(s => s.Id == sessionId && s.Host != host)
+                ? Replaced(task with { Sessions = task.Sessions.Select(s => s.Id == sessionId ? s with { Host = host } : s).ToArray() })
+                : this);
+
     public Result<TaskBoard> EndedByUser(Guid taskId, string sessionId, DateTimeOffset now) =>
         Lookup(taskId)
             .Ensure(task => task.Sessions.Any(s => s.Id == sessionId), $"Session {sessionId} is not on this task.")
