@@ -84,6 +84,52 @@ public sealed class HostedTranscripts : IDisposable
     public Maybe<string> PathOf(TaskSession session) =>
         session.Host.HasValue ? TranscriptMirror.MainIn(ProjectsOf(session.Host.Value), session.Id) : Maybe<string>.None;
 
+    // ---- caught up on purpose, for a move (server-first placement PR 3b, SessionMover) ----
+
+    // The moves waiting for a session's mirror to be complete, by session id: when the wait began (only an ask sent after it
+    // counts, since the session ended just before) and what to complete. UI thread only.
+    ImmutableDictionary<string, (DateTimeOffset Since, TaskCompletionSource<Result<string>> Done)> catchUps =
+        ImmutableDictionary<string, (DateTimeOffset Since, TaskCompletionSource<Result<string>> Done)>.Empty;
+
+    /// <summary>
+    /// The mirror of a hosted session made complete now and its main file's path, for a move off its server: asked at once
+    /// (or right after the ask in flight), again while the answers say More, and answered once an answer to an ask sent
+    /// after this call says there is nothing more. A failure when the server cannot be asked, refuses, the files cannot be
+    /// written, or <paramref name="within"/> passes. Called on the UI thread; completes there.
+    /// </summary>
+    public Task<Result<string>> CatchUp(Guid taskId, TaskSession session, TimeSpan within)
+    {
+        if (!session.Host.HasValue || !Offers(session.Host.Value))
+            return Task.FromResult(Result.Failure<string>("its server is not connected, or cannot share transcripts, so its transcript cannot be fetched"));
+        var done = new TaskCompletionSource<Result<string>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        catchUps = catchUps.SetItem(session.Id, (ui.Now, done));
+        // An ask in flight was sent before the wait began; its answer asks again (Answered), so none goes beside it.
+        if (!inFlight.ContainsKey(session.Id)) Ask(taskId, session, ui.Now);
+        Observable.Timer(within, ui).Subscribe(_ => Finish(session.Id, Result.Failure<string>($"its transcript did not all arrive within {within.TotalSeconds:0} seconds")));
+        return done.Task;
+    }
+
+    // The wait for this session ends with this answer, if one waits.
+    void Finish(string sessionId, Result<string> outcome)
+    {
+        if (!catchUps.TryGetValue(sessionId, out var waiting)) return;
+        catchUps = catchUps.Remove(sessionId);
+        waiting.Done.TrySetResult(outcome);
+    }
+
+    // An ask that found nothing more: the wait ends with the mirrored file when the ask went after the wait began, else the
+    // session is asked once more (its last bytes may have come after that older ask).
+    void CaughtUpFor(Guid taskId, TaskSession session, DateTimeOffset askedAt)
+    {
+        if (!catchUps.TryGetValue(session.Id, out var waiting)) return;
+        if (askedAt < waiting.Since)
+        {
+            Ask(taskId, session, ui.Now);
+            return;
+        }
+        Finish(session.Id, PathOf(session).ToResult("the server had no transcript of it"));
+    }
+
     // ---- the rounds (UI thread) ----
 
     void Round()
@@ -120,7 +166,11 @@ public sealed class HostedTranscripts : IDisposable
             if (sent.IsFailure)
             {
                 trace($"hosted transcripts: ask for {session.Id} not sent: {sent.Error}");
-                ui.Schedule(() => Settle(session.Id, ask));
+                ui.Schedule(() =>
+                {
+                    Settle(session.Id, ask);
+                    Finish(session.Id, Result.Failure<string>($"the ask for its transcript was not sent: {sent.Error}"));
+                });
             }
         });
     }
@@ -147,6 +197,7 @@ public sealed class HostedTranscripts : IDisposable
             trace($"hosted transcripts: {answer.SessionId} refused: {error}");
             heldOff = heldOff.SetItem(answer.SessionId, ui.Now + Backoff);
             caughtUp = caughtUp.SetItem(answer.SessionId, sent);
+            Finish(answer.SessionId, Result.Failure<string>($"its server would not send it: {error}"));
             return;
         }
         var folder = ProjectsOf(server);
@@ -157,10 +208,15 @@ public sealed class HostedTranscripts : IDisposable
             if (written.IsFaulted || !written.Result)
             {
                 heldOff = heldOff.SetItem(answer.SessionId, ui.Now + Backoff);
+                Finish(answer.SessionId, Result.Failure<string>("its transcript could not be written on this PC"));
                 return;
             }
             if (answer.More) Ask(answer.TaskId, session, ui.Now);
-            else caughtUp = caughtUp.SetItem(answer.SessionId, sent);
+            else
+            {
+                caughtUp = caughtUp.SetItem(answer.SessionId, sent);
+                CaughtUpFor(answer.TaskId, session, sent);
+            }
         }), TaskScheduler.Default);
     }
 

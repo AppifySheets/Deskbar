@@ -2048,6 +2048,10 @@ public sealed class ClaudeTaskActions : IDisposable
     {
         if (Current(taskId) is not { HasValue: true } found) return Result.Failure<IObservable<string>>($"No task with id {taskId}");
         var task = found.Value;
+        // ON THE SESSION'S MACHINE (server-first placement PR 3b, Petre's call 3): the session the command was written for runs
+        // on a paired server, so the command runs there, headless, in that session's folder, and its output comes back over
+        // the link (seams.RunHosted, the app's RemoteRunSender). The reply is the same one a run here makes.
+        if (RunSessionOf(task) is { HasValue: true, Value.Hosted: true } hosted) return seams.RunHosted(taskId, hosted.Value, run);
         var folder = RunFolderOf(task);
         var tools = seams.RunTools();
         var runFolder = seams.NewRunFolder();
@@ -2067,6 +2071,11 @@ public sealed class ClaudeTaskActions : IDisposable
     /// that the output goes back to the session. The click is the approval, so this is what it approves.
     /// </summary>
     public string DescribeRun(Guid taskId, CommandToRun run) =>
+        Current(taskId).Bind(RunSessionOf).Where(session => session.Hosted).Match(
+            hosted => seams.DescribeHostedRun(hosted, run),
+            () => DescribeLocalRun(taskId, run));
+
+    string DescribeLocalRun(Guid taskId, CommandToRun run) =>
         $"Run in {CommandRun.NameOf(CommandRun.ShellOn(run.Shell, seams.RunTools()))}, in a new terminal\n" +
         $"Folder: {Current(taskId).Map(RunFolderOf).GetValueOrDefault(Home)}\n" +
         "The output goes back to the session when it ends";
@@ -2074,6 +2083,11 @@ public sealed class ClaudeTaskActions : IDisposable
     // The folder a task's command runs in: the folder its session works in (the latest live one, else the latest one),
     // where the session wrote the command for; else where a new session on it would start; else the user's home.
     // A folder that is gone (a removed worktree) is passed over.
+    // The session a task's command is for: its latest live session, else its latest one (as RunFolderOf orders them). When
+    // that one runs on a paired server, the command runs there (RunCommand).
+    static Maybe<TaskSession> RunSessionOf(TaskItem task) =>
+        task.Sessions.OrderByDescending(s => s.IsLive).ThenByDescending(s => s.Joined).TryFirst();
+
     string RunFolderOf(TaskItem task) =>
         task.Sessions.OrderByDescending(s => s.IsLive).ThenByDescending(s => s.Joined).Select(s => s.Folder)
             .Concat(Folders(task))
@@ -2501,6 +2515,18 @@ public sealed record ClaudeTaskSeams(
     /// </summary>
     public Func<string> NewRunFolder { get; init; } = () =>
         System.IO.Path.Combine(System.IO.Path.GetTempPath(), "Deskbar", "runs", Guid.NewGuid().ToString("N")[..12]);
+
+    /// <summary>
+    /// A command's Run button when the task's session runs on a paired server (server-first placement PR 3b): sent there and
+    /// run headless in the session's folder, answered with the same reply a run here makes (the app's RemoteRunSender). The
+    /// default refuses, as a copy with no link cannot reach a server.
+    /// </summary>
+    public Func<Guid, TaskSession, CommandToRun, Result<IObservable<string>>> RunHosted { get; init; } =
+        (_, _, _) => Result.Failure<IObservable<string>>("This session runs on another PC, and this copy of Deskbar cannot run commands there.");
+
+    /// <summary>The Run button's hover text for a hosted session's command: where it runs and how (RemoteRunSender.Describe).</summary>
+    public Func<TaskSession, CommandToRun, string> DescribeHostedRun { get; init; } =
+        (_, run) => $"Run on the session's PC, in {CommandRun.NameOf(run.Shell)}, without a window";
 }
 
 /// <summary>

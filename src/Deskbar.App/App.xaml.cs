@@ -92,6 +92,9 @@ public partial class App : Application
     Remote.HostedActSender? hostedActs;
     // The copies of hosted sessions' transcripts (remote sessions step 6).
     Remote.HostedTranscripts? hostedTranscripts;
+    // "Restart on" another machine, and the Run button on a hosted session's machine (server-first placement PR 3b).
+    Remote.SessionMover? sessionMover;
+    Remote.RemoteRunSender? remoteRuns;
     // A hosted session's permission questions (plan docs/superpowers/plans/2026-12-11-hosted-permission-cards.md): relayed
     // from this PC when it runs sessions for the paired client, and shown here as copies when this PC is the client.
     Deskbar.Hosting.HostedQuestionRelay? hostedQuestionRelay;
@@ -2473,6 +2476,9 @@ public partial class App : Application
                 // `task end-sessions <id> [<session>]` (Deskbar-reports #32), the twin of a session line's End and the menus'
                 // "End all sessions (N)": ends the sessions' Claude processes and marks them ended by the user.
                 EndSessions = (task, session) => claudeActions?.EndSessions(task, session) ?? Result.Failure<int>(ClaudeActionsNotReady),
+                // `task restart <id> --on <machine|here>` (server-first placement PR 3b), the twin of the menus' "Restart on".
+                RestartOn = (task, where) => sessionMover?.Restart(task, where)
+                    ?? Result.Failure<string>("Sessions can move to another machine only while the remote link runs."),
                 // `task start <id> --anyway` and `task hold <id>` (task baf83d68), the line menu's Start anyway and Hold.
                 // Its reply says what went (a new session, a waiting start, already working, or queued N behind).
                 StartAnyway = (task, folder) => claudeActions is { } starting ? starting.SaidOnTask(task.Id, starting.StartAnyway(task, folder)) : Result.Failure<string>(ClaudeActionsNotReady),
@@ -2908,7 +2914,14 @@ public partial class App : Application
             // a session's file (worktree project folders included). TranscriptOf is safe off the UI thread (CutOff calls it
             // from the pool too), and a hosted session is not Hosted on THIS PC's task list, so it is really looked for.
             transcriptOf: (sessionId, folder) => claudeSessions.TranscriptOf(
-                new Core.Tasks.TaskSession(sessionId, folder, DateTimeOffset.MinValue, Maybe<DateTimeOffset>.None)));
+                new Core.Tasks.TaskSession(sessionId, folder, DateTimeOffset.MinValue, Maybe<DateTimeOffset>.None)),
+            // And takes a session moved here from another machine (server-first placement PR 3b, "Restart on"): its staged
+            // transcript goes where this PC's Claude Code reads it for the folder the start prepared, then it is resumed.
+            transcriptPathFor: (sessionId, folder) => Core.Tasks.ClaudeTranscript.PathOf(claudeHome, folder, sessionId),
+            // And runs a hosted session's question's command here, headless, when the client's Run button sends it (PR 3b).
+            run: new Remote.HostedCommandRuns(
+                () => new Deskbar.Core.Tasks.RunTools(Deskbar.Windows.Claude.ToolLocator.PowerShell(), Deskbar.Windows.Claude.ToolLocator.GitBash()),
+                ClickTrace.Write).Run);
         // And relays a hosted session's permission questions to the client's task page, applying the clicks that come back.
         hostedQuestionRelay = new Deskbar.Hosting.HostedQuestionRelay(PermissionDesk, remoteLink!, remoteHosting.TaskOfSession,
             manager.StateChanged.StartWith(System.Reactive.Unit.Default).Select(_ => manager.State.ClaudePermissionsInEffect),
@@ -2957,6 +2970,16 @@ public partial class App : Application
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
             ClickTrace.Write);
         claudeSessions.HostedTranscript = hostedTranscripts.PathOf;
+        // And moves a task's session to another machine with its conversation ("Restart on", `task restart --on`; server-first
+        // placement PR 3b). Whether Claude is in a turn on it is read from the task actions, built further down.
+        sessionMover = new Remote.SessionMover(tasks!, remoteLink!, new Deskbar.Windows.Claude.GitCli(), hostedStarts, hostedTranscripts, claudeSessions,
+            (taskId, session, kind, text, within) => hostedActs.Ask(taskId, session, kind, text, within),
+            (task, session) => claudeActions?.SessionsOf(task).Any(view => view.Id == session.Id && view.State == Core.Tasks.SessionState.Working) ?? true,
+            () => manager.State.ReposFolder, () => manager.State.ClaudeTaskModelInEffect, claudeHome, ClickTrace.Write);
+        // And runs a question's command on the server its session runs on (the Run button, PR 3b).
+        remoteRuns = new Remote.RemoteRunSender(tasks!, remoteLink!,
+            new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
+            ClickTrace.Write);
         // And shows the questions those sessions ask as cards on their tasks' pages (copies of the server's), sending the
         // clicks back. RemoteControl decides which copies a card would show.
         hostedQuestionMirror = new Remote.HostedQuestionMirror(PermissionDesk, tasks!, remoteLink!, control.HostedQuestions,
@@ -3276,6 +3299,10 @@ public partial class App : Application
                 // A command's Run button (Deskbar task 5b367f87): the PowerShell that drives the run and Git Bash, looked up
                 // at each run and each hover, so a Git installed while Deskbar runs counts at once.
                 RunTools = () => new Deskbar.Core.Tasks.RunTools(Deskbar.Windows.Claude.ToolLocator.PowerShell(), Deskbar.Windows.Claude.ToolLocator.GitBash()),
+                // And for a session on a paired server, the command runs there (server-first placement PR 3b, RemoteRunSender).
+                RunHosted = (taskId, session, run) => remoteRuns?.Run(taskId, session, run)
+                    ?? CSharpFunctionalExtensions.Result.Failure<IObservable<string>>("The link to the other PC is not running, so the command cannot run there."),
+                DescribeHostedRun = (session, run) => remoteRuns?.Describe(session, run) ?? $"Run on the PC this session runs on, in {Core.Tasks.CommandRun.NameOf(run.Shell)}",
             },
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
             trace: ClickTrace.On ? ClickTrace.Write : null);
@@ -4233,6 +4260,10 @@ public partial class App : Application
                 // many End all sessions would end (its menu item shows only above 0), and the act after the user's yes.
                 endable: task => claudeActions?.Endable(task).Count ?? 0,
                 endSessions: (task, session) => claudeActions?.EndSessions(task, session) ?? Result.Failure<int>(ClaudeActionsNotReady),
+                // "Restart on" in both "⋯" menus (server-first placement PR 3b), the twin of `task restart <id> --on <where>`: the
+                // machines the task's latest session can move to now, and the move.
+                restartTargets: task => sessionMover?.Targets(task) ?? [],
+                restartOn: (task, where) => sessionMover?.Restart(task, where) ?? Result.Failure<string>("Sessions can move to another machine only while the remote link runs."),
                 // A session line's Compact and Clear (task 3cd6deba): /compact on that session, or a fresh session on the task.
                 compactSession: (task, session) => claudeActions?.CompactSession(task, session) ?? Result.Failure(ClaudeActionsNotReady),
                 // Clear starts a fresh session, so inside the usage reserve it asks first (task 7b445bda, App.ReserveAsk.cs),
@@ -5046,6 +5077,9 @@ public partial class App : Application
         hostedActs = null;
         hostedTranscripts?.Dispose();
         hostedTranscripts = null;
+        sessionMover?.Dispose();
+        sessionMover = null;
+        remoteRuns = null;
         hostedQuestionRelay?.Dispose();
         hostedQuestionRelay = null;
         hostedQuestionMirror?.Dispose();

@@ -4012,6 +4012,11 @@ public partial class TasksWindow : Window
                 menu.Items.Add(Item(EndAllSessionsText(row.EndableSessions), () => Dispatcher.BeginInvoke(
                         () => EndAllSessions(Window.GetWindow(this), endSessions, id, row.EndableSessions), System.Windows.Threading.DispatcherPriority.Input))
                     .WithIcon(TaskMenuIcons.EndSessions));
+            // RESTART ON (server-first placement PR 3b), right after End all sessions: the task's latest session moves to the
+            // machine picked, with its conversation, and the task's sessions start there from now on. One item per machine
+            // that can take it now (RestartOnMenu); none, no submenu. Run once this menu has closed, as the items around it.
+            if (RestartOnMenu(Actions, id, act => Dispatcher.BeginInvoke(act, System.Windows.Threading.DispatcherPriority.Input)) is { } restartOn)
+                menu.Items.Add(restartOn);
             // Subtasks (Petre's pick A): the add box with this line's task as the parent (a sibling on a subtask's line),
             // once this menu has closed so the box can take the keyboard.
             if (Actions?.SubtaskParent is not null)
@@ -4305,6 +4310,21 @@ public partial class TasksWindow : Window
     Func<string, Maybe<string>>? askRepeat;
 
     // A TextBlock header rather than a string, so an underscore in a workspace's name is not read as an access key.
+    /// <summary>
+    /// The "Restart on" submenu for a task (server-first placement PR 3b), shared by the panel's line menu and the task
+    /// window's "⋯" menu: one item per machine the task's latest session can move to now, each running the move through
+    /// <paramref name="later"/> once the menu has closed. None when there is nowhere to move it.
+    /// </summary>
+    internal static MenuItem? RestartOnMenu(TasksWindowActions? actions, Guid id, Action<Action> later)
+    {
+        if (actions?.RestartTargets?.Invoke(id) is not { Count: > 0 } targets || actions.RestartOn is not { } restart) return null;
+        var submenu = Item(RestartOnText).WithIcon(TaskMenuIcons.RestartOn);
+        targets.ToList().ForEach(target => submenu.Items.Add(Item(target.Label, () => later(() => restart(id, target.Word)))));
+        return submenu;
+    }
+
+    internal const string RestartOnText = "Restart on";
+
     static MenuItem Item(string text, Action? click = null)
     {
         var item = new MenuItem { Header = new TextBlock { Text = text } };
