@@ -48,13 +48,19 @@ public partial class FloatingBar
     // What the selection and the glow paint on a line's content, in the look on show (PaintTaskSelection, GlowTaskLine).
     Brush SelectedLineFill => InboxBarOn ? InboxBarSelectedFill : TaskSelectedFill;
 
-    // A line's fill, selected or not (Deskbar task a4c8c3d2): in the Inbox look a task whose session runs on a paired
-    // server sits on the server's wash, and selected on the cyan-grey that stands for the selected fill (InboxLook.ServerWash).
-    // The old look keeps its plain fills. One place for the build, the selection's paint and the glow, so they agree.
-    Brush LineFillOf(TaskLine line, bool selected) =>
-        InboxBarOn && line.Host.HasValue
-            ? selected ? InboxLook.ServerPickedOnBar : InboxLook.ServerWash
-            : selected ? SelectedLineFill : Brushes.Transparent;
+    // A line's fill, selected or not: the same for every line, a server line's included (task 01a5a5b8 took the server's
+    // wash away and gave it a ring instead, LineEdgeOf). One place for the build, the selection's paint and the glow.
+    Brush LineFillOf(bool selected) => selected ? SelectedLineFill : Brushes.Transparent;
+
+    // Whether a line wears the server's ring (Deskbar task 01a5a5b8): in the Inbox look, a task whose session runs on a
+    // paired server. The old look has no ring; its frame's edge is the selection's 2 DIP bar on the left.
+    bool WearsServerRing(TaskLine line) => InboxBarOn && line.Host.HasValue;
+
+    // A line's edge, selected or not. A server line keeps its cyan ring whether or not it is selected, so the selection
+    // says itself by the fill alone there, as it does on every Inbox line (whose edge has no width and never shows). The
+    // old look's edge is the selection's blue bar. One place for the build and the selection's paint, so they agree.
+    Brush LineEdgeOf(TaskLine line, bool selected) =>
+        WearsServerRing(line) ? InboxLook.ServerRing : selected ? TaskPickedEdge : Brushes.Transparent;
 
     internal const string InboxBarLineTag = "inbox-bar-line";
     internal const string InboxBarCaptionTag = "inbox-bar-caption";
@@ -195,13 +201,15 @@ public partial class FloatingBar
         return new Border
         {
             Tag = InboxBarLineTag,
-            // No edge of its own: the selection's brush is set on it as on today's frame, and stays invisible.
-            BorderThickness = new Thickness(0),
-            BorderBrush = selected ? TaskPickedEdge : Brushes.Transparent,
-            Background = LineFillOf(line, selected),
+            // No edge of its own: the selection's brush is set on it as on today's frame, and stays invisible. A server
+            // line is the exception, with a 1 DIP cyan ring (task 01a5a5b8, LineEdgeOf); its padding gives that DIP back on
+            // every side, so its text sits exactly where any other line's does.
+            BorderThickness = new Thickness(WearsServerRing(line) ? 1 : 0),
+            BorderBrush = LineEdgeOf(line, selected),
+            Background = LineFillOf(selected),
             CornerRadius = new CornerRadius(9),
             // 2 DIP above and below the text (was 4 and 5 while the chip had its own row): the denser line of task 891caa7c.
-            Padding = new Thickness(5, 2, 6, 2),
+            Padding = WearsServerRing(line) ? new Thickness(4, 1, 5, 1) : new Thickness(5, 2, 6, 2),
             Child = grid,
             // A permission question waiting on this line's session is said in the tooltip, above the bar's own text for
             // the line (TipOf, the Button's tooltip, which shows whenever this one is null).

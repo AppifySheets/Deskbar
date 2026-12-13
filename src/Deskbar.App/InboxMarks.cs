@@ -405,15 +405,14 @@ internal static class InboxLook
     internal static readonly Brush HeldSand = Frozen(0xD6, 0xB9, 0x8A);
     internal static readonly Brush Blue = Frozen(0x8A, 0xB4, 0xFF);
 
-    // A TASK RUNNING ON A PAIRED SERVER (Deskbar task a4c8c3d2; Petre picked option C of
-    // https://claude.ai/artifact/BqybqBrDqmLP5qjHSLtNMR, "blue wash on the whole line"). Its line, on the bar and in the
-    // panel's Inbox, sits on a faint wash of the server's own cyan (ServerCyan, the chip's colour since task f5789254, so
-    // line and chip say "server" in one colour). It stays clear of Blue, the working mark's periwinkle: the wash is a place,
-    // never a state. 8% of it, translucent so it works on the bar's frost as on the panel's flat ground. On the bar a
-    // selected server line takes an opaque cyan-grey in place of the plain selected fill (#272C36); in the panel the wash
-    // lies over the selected fill (TasksWindow.InboxLineOf), with the same effect.
-    internal static readonly Brush ServerWash = Frozen(0x14, 0x4D, 0xD4, 0xFF);
-    internal static readonly Brush ServerPickedOnBar = Frozen(0xFF, 0x21, 0x34, 0x40);
+    // A TASK RUNNING ON A PAIRED SERVER (Deskbar task a4c8c3d2, then task 01a5a5b8). Its line, on the bar and in the
+    // panel's Inbox, wears a thin ring in the server's own cyan (ServerCyan, the chip's colour since task f5789254, so line
+    // and chip say "server" in one colour). It was a faint wash over the whole line first (option C of
+    // https://claude.ai/artifact/BqybqBrDqmLP5qjHSLtNMR); Petre then asked for "only a bluish ring, not the fill", so the
+    // line keeps the same fills as any other line (hover, selection, glow) and only its edge says where it runs. It stays
+    // clear of Blue, the working mark's periwinkle: the ring is a place, never a state. 60% of the cyan, translucent so it
+    // reads on the bar's frost as on the panel's flat ground without shouting louder than the chip.
+    internal static readonly Brush ServerRing = Frozen(0x99, 0x4D, 0xD4, 0xFF);
 
     internal static readonly Brush Violet = Frozen(0xB9, 0xA2, 0xFF);
     // The dialog card's "Recommended" tag (TasksWindow.DialogCard): Claude's own pick, told apart from the user's (blue).

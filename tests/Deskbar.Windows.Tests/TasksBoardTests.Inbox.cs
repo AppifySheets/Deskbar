@@ -1444,10 +1444,13 @@ public partial class TasksBoardTests
         var chips = Inside(t.Window).OfType<Button>().Where(b => AutomationProperties.GetName(b) == TasksWindow.HostChipName).ToArray();
         Assert.Single(chips);
         Assert.Equal("Runs on the server. Click to list only the tasks running there.", chips[0].ToolTip);
-        // And only its line sits on the server's blue wash (Deskbar task a4c8c3d2), painted on the line's inner border so
-        // the hover face and the selection fill, both on the button, never cover it.
-        Assert.Same(InboxLook.ServerWash, ((Border)t.Window.InboxLineButton(hosted)!.Content).Background);
-        Assert.Null(((Border)t.Window.InboxLineButton(k.Idle)!.Content).Background);
+        // And only its line wears the server's cyan ring, with no fill of its own (Deskbar task 01a5a5b8), on the line's
+        // inner border so the hover face and the selection fill, both on the button, never cover it.
+        var hostedFrame = (Border)t.Window.InboxLineButton(hosted)!.Content;
+        Assert.Same(InboxLook.ServerRing, hostedFrame.BorderBrush);
+        Assert.Equal(new Thickness(1), hostedFrame.BorderThickness);
+        Assert.Null(hostedFrame.Background);
+        Assert.Equal(new Thickness(0), ((Border)t.Window.InboxLineButton(k.Idle)!.Content).BorderThickness);
 
         Click(chips[0]);
         Assert.Equal([hosted], t.Window.InboxShown!.Lines.Select(l => l.Id));
