@@ -49,6 +49,19 @@ public sealed class HostedPicturesTests : IDisposable
     }
 
     [Fact]
+    public void A_windows_or_a_linux_client_folder_is_matched_on_either_server()
+    {
+        // The pattern uses the client's folder as given, never this PC's GetFullPath, so a Linux server reads a Windows
+        // client's paths and the other way round.
+        var picture = $"task-images/{task}/a.png";
+        Assert.Equal([picture], HostedPictures.Named($"<C:\\Users\\p\\Deskbar\\task-images\\{task}\\a.png>", @"C:\Users\p\Deskbar"));
+        Assert.Equal([picture], HostedPictures.Named($"see /home/p/Deskbar/task-images/{task}/a.png", "/home/p/Deskbar"));
+        Assert.Equal($"see /srv/d/task-images/{task}/a.png",
+            HostedPictures.Rewrite($"see /home/p/Deskbar/task-images/{task}/a.png", "/home/p/Deskbar", "/srv/d", _ => true, '/')
+                .Replace(Path.GetFullPath("/srv/d").Replace('\\', '/'), "/srv/d"));
+    }
+
+    [Fact]
     public void Nothing_outside_task_images_or_not_a_picture_is_named()
     {
         Assert.Empty(HostedPictures.Named(Path.Combine(Client, "tasks.json"), Client));
