@@ -132,6 +132,46 @@ public partial class FloatingBar
         return faviconImages[key] = Decode(png);
     }
 
+    // THE BROWSER'S MARK on a favicon (task: "when showing icons for browser's workspace presence, also hint that it's a
+    // browser"). With the favicon standing in for Edge's or Chrome's icon, a browser window on a site read exactly like
+    // that site's installed web app, or like any app with the same logo. So the browser's own icon, small, sits on the
+    // favicon's BOTTOM-RIGHT corner, the one corner no other mark holds: the pin badge has the top-left, the tab count and
+    // the attention dot the top-right, the maximized-or-tiled badge the bottom-left (FloatingBar.WindowState.cs). It
+    // covers the right end of the ordinal band along the bottom edge, as the fit badge covers its left end, and the band
+    // is still read from the middle. Covers, not sits under: the call site wraps WithState's result (which adds the band)
+    // in this, never the other way round, or the band would paint over a third of the browser icon.
+    //
+    // The browser icon is the window's own (IconCache.For with its handle), so a Chrome window wearing its profile's
+    // picture shows that. On a dark rounded square, as the other badges are, because it has to hold on artwork nobody
+    // chose: a favicon in the browser's own colours would otherwise swallow it. Only a window whose favicon is drawn gets
+    // it; a web app, an internal page or a site with no stored icon already shows the browser's (or the app's) own icon.
+    //
+    // Overlaid, never laid out: it hangs past the corner on a negative margin, so the cell measures what the favicon alone
+    // measures and no row grows (FloatingBarActivityLayoutTests). Not hit-testable, so a click lands on the icon.
+    internal const string BrowserMarkTag = "browser-mark";
+
+    internal static UIElement WithBrowserMark(UIElement favicon, ImageSource? browser)
+    {
+        // No browser icon to hand (IconCache found none): the favicon alone, rather than an empty dark square.
+        if (browser is null) return favicon;
+        var cell = new Grid();
+        cell.Children.Add(favicon);
+        var mark = new Grid
+        {
+            Tag = BrowserMarkTag,
+            Width = 11,
+            Height = 11,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, -3, -3),
+            IsHitTestVisible = false,
+        };
+        mark.Children.Add(new Rectangle { Fill = PinBadgeFill, RadiusX = 2.5, RadiusY = 2.5 });
+        mark.Children.Add(new Image { Source = browser, Width = 9, Height = 9 });
+        cell.Children.Add(mark);
+        return cell;
+    }
+
     internal static ImageSource? Decode(byte[] png)
     {
         try

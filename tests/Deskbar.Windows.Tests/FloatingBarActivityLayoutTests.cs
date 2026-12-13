@@ -34,4 +34,10 @@ public class FloatingBarActivityLayoutTests
     [Fact]
     public void A_pin_badge_does_not_change_what_the_icon_measures() => StaThread.Run(() =>
         Assert.Equal(Measured(Artwork()), Measured(FloatingBar.WithPinBadge(Artwork()))));
+
+    // The browser's mark on a favicon hangs past the bottom-right corner, never into layout.
+    [Fact]
+    public void A_browser_mark_does_not_change_what_the_icon_measures() => StaThread.Run(() =>
+        Assert.Equal(Measured(Artwork()), Measured(FloatingBar.WithBrowserMark(Artwork(),
+            System.Windows.Media.Imaging.BitmapSource.Create(1, 1, 96, 96, System.Windows.Media.PixelFormats.Bgra32, null, new byte[4], 4)))));
 }
