@@ -130,14 +130,16 @@ public partial class TasksWindow
         var button = new Button
         {
             Tag = row.Id,
-            // A task running on a paired server sits on the server's wash (Deskbar task a4c8c3d2, InboxLook.ServerWash). It
-            // is painted on this inner border, not on the button: the template draws its opaque hover face over the button's
-            // own Background, and the selection and the glow paint that Background, so the wash, translucent and on top,
-            // stays under the hover, the selection and the glow alike, with nothing else to keep in step.
+            // A task running on a paired server wears a 1 DIP cyan ring and no fill of its own (Deskbar task 01a5a5b8,
+            // InboxLook.ServerRing; it was a wash over the whole line before). The ring is on this inner border, not on the
+            // button: the template draws its hover face over the button's own Background, and the selection and the glow
+            // paint that Background, so the ring, on top, shows through the hover, the selection and the glow alike, with
+            // nothing else to keep in step. Its padding gives the ring's DIP back, so the line's content does not move.
             Content = new Border
             {
-                Padding = new Thickness(8), Child = grid, CornerRadius = new CornerRadius(12),
-                Background = row.Host.HasValue ? InboxLook.ServerWash : null,
+                Padding = new Thickness(row.Host.HasValue ? 7 : 8), Child = grid, CornerRadius = new CornerRadius(12),
+                BorderThickness = new Thickness(row.Host.HasValue ? 1 : 0),
+                BorderBrush = row.Host.HasValue ? InboxLook.ServerRing : null,
             },
             Template = (ControlTemplate)FindResource("InboxLineButton"),
             Background = Brushes.Transparent,

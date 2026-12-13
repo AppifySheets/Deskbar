@@ -183,9 +183,10 @@ public partial class FloatingBar
             if (button.Content is not Border frame) return;
             var line = (TaskLine)button.Tag;
             var selected = selection.IsSelected(line.Id);
-            frame.BorderBrush = selected ? TaskPickedEdge : Brushes.Transparent;
-            // The look on show, and a server line's blue (FloatingBar.InboxLine.cs, LineFillOf).
-            frame.Background = LineFillOf(line, selected);
+            // The look on show, and a server line's cyan ring, which stays whether or not it is selected
+            // (FloatingBar.InboxLine.cs, LineEdgeOf and LineFillOf).
+            frame.BorderBrush = LineEdgeOf(line, selected);
+            frame.Background = LineFillOf(selected);
         });
         BringSelectedIntoSight();
     }
@@ -2862,10 +2863,10 @@ public partial class FloatingBar
     // The glow on the selected line `id`, when it is on show (TaskGlow.Fading).
     void GlowTaskLine(Guid id) =>
         (taskLinesPanel?.Children.OfType<Button>() ?? [])
-            .Where(b => b.Tag is TaskLine line && line.Id == id && selection.IsSelected(id) && b.Content is Border)
-            .ToList()
-            // The glow fades to the line's selected fill, a server line's blue among them (LineFillOf).
-            .ForEach(b => ((Border)b.Content).Background = TaskGlow.Fading(LineFillOf((TaskLine)b.Tag, true)));
+            .Where(b => b.Tag is TaskLine line && line.Id == id && selection.IsSelected(id))
+            .Select(b => b.Content).OfType<Border>().ToList()
+            // The glow fades to the selected fill, the same on every line now that a server line has a ring, not a wash.
+            .ForEach(frame => frame.Background = TaskGlow.Fading(LineFillOf(true)));
 
     // For the tests: whether a line on show is glowing.
     internal bool TaskLineGlowing(Guid id) =>
