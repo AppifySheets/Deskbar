@@ -2975,7 +2975,8 @@ public partial class App : Application
         sessionMover = new Remote.SessionMover(tasks!, remoteLink!, new Deskbar.Windows.Claude.GitCli(), hostedStarts, hostedTranscripts, claudeSessions,
             (taskId, session, kind, text, within) => hostedActs.Ask(taskId, session, kind, text, within),
             (task, session) => claudeActions?.SessionsOf(task).Any(view => view.Id == session.Id && view.State == Core.Tasks.SessionState.Working) ?? true,
-            () => manager.State.ReposFolder, () => manager.State.ClaudeTaskModelInEffect, claudeHome, ClickTrace.Write);
+            () => manager.State.ReposFolder, () => manager.State.ClaudeTaskModelInEffect, claudeHome, Path.Combine(AppPaths.NewStateDir, "remote"),
+            ClickTrace.Write);
         // And runs a question's command on the server its session runs on (the Run button, PR 3b).
         remoteRuns = new Remote.RemoteRunSender(tasks!, remoteLink!,
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
@@ -3153,6 +3154,8 @@ public partial class App : Application
             // Remote sessions step 5, part A: a comment for a session the paired server runs crosses the link (WakePlan.Server)
             // instead of the old "comments do not reach it there yet".
             ToServerTakes = session => hostedActs?.Takes(session) ?? false,
+            // While a task's session moves to another machine ("Restart on", PR 3b), its messages wait for the move's end.
+            Moving = taskId => sessionMover?.Moving(taskId) ?? false,
             ToServer = (taskId, session, message, comments, reason, turnAge, intoTurnOnly) =>
                 hostedActs?.Comment(taskId, session, message, comments, reason, turnAge, intoTurnOnly),
             ToServerInTurn = sessionId => hostedStarts?.Busy(sessionId) ?? false,

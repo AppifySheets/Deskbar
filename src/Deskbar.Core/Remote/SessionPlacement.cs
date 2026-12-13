@@ -181,7 +181,7 @@ public static class SessionPlacement
     {
         // A named place that is some paired server's machine name means that machine: the others are left out of the line.
         // Otherwise it is a label, and every server without it is named in the line as lacking it.
-        var namesMachine = wanted.Kind == WantedKind.Named && servers.Any(s => NamesOf(s).Contains(wanted.Name, StringComparer.OrdinalIgnoreCase));
+        var namesMachine = wanted.Kind == WantedKind.Named && servers.Any(s => Names(s, wanted.Name));
         return servers.Select(server => Verdict(server, wanted, namesMachine, skippedUntil, needsOs, now)).ToList();
     }
 
@@ -251,7 +251,7 @@ public static class SessionPlacement
             .ToList();
         // A machine is named as it calls itself ("it-pc094" typed, "IT-PC094" shown); a label as it was typed.
         var what = wanted.Kind == WantedKind.Named
-            ? verdicts.Where(v => NamesOf(v.Server).Contains(wanted.Name, StringComparer.OrdinalIgnoreCase)).Select(v => NameOf(v.Server)).FirstOrDefault() ?? wanted.Name
+            ? verdicts.Where(v => Names(v.Server, wanted.Name)).Select(v => NameOf(v.Server)).FirstOrDefault() ?? wanted.Name
             : "a server";
         var none = verdicts.Count == 0
             ? wanted.Kind == WantedKind.Named ? $"no paired server is called {wanted.Name} or has that label" : "no server is paired"
@@ -281,7 +281,13 @@ public static class SessionPlacement
 
     /// <summary>Whether a machine name or label names this server, case ignored.</summary>
     public static bool Matches(ServerLink server, string nameOrLabel) =>
-        NamesOf(server).Concat(LabelsOf(server)).Contains(nameOrLabel.Trim(), StringComparer.OrdinalIgnoreCase);
+        Names(server, nameOrLabel) || LabelsOf(server).Contains(nameOrLabel.Trim(), StringComparer.OrdinalIgnoreCase);
+
+    // Whether the word names this one server: one of its machine names, or its id (the pin "Restart on" writes when the
+    // machine name could mean another server or a keyword, SessionMove.PinFor).
+    static bool Names(ServerLink server, string word) =>
+        NamesOf(server).Contains(word.Trim(), StringComparer.OrdinalIgnoreCase)
+        || Guid.TryParse(word.Trim(), out var id) && id == server.Id;
 
     /// <summary>Every name a server is known by: at pairing, in its Welcome, in its HostInfo (SessionMove matches on these).</summary>
     public static IEnumerable<string> NamesOf(ServerLink server) =>

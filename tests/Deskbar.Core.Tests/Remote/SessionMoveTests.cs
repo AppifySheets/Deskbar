@@ -30,8 +30,24 @@ public sealed class SessionMoveTests : IDisposable
                 : [],
         });
 
-    static SessionHosting.FolderFacts Facts(bool dirty = false, string? upstream = "origin/feature", int ahead = 0) =>
-        new("https://github.com/owner/repo.git", upstream is null ? Maybe<string>.None : upstream, dirty, ahead);
+    // Git as a move reads it: per folder, whether it is dirty and how many commits no branch on origin has (none: git failed).
+    sealed class FakeGit(Dictionary<string, (bool Dirty, string Count)> folders) : IGit
+    {
+        public List<string> Asked { get; } = [];
+
+        public Task<Result<string>> Run(string repoOrWorktree, params string[] arguments)
+        {
+            Asked.Add(repoOrWorktree);
+            var (dirty, count) = folders[repoOrWorktree];
+            return Task.FromResult(arguments[0] == "status"
+                ? Result.Success(dirty ? " M a.cs\n" : "")
+                : count.Length > 0 ? Result.Success(count + "\n") : Result.Failure<string>("fatal: bad revision 'HEAD'"));
+        }
+
+        public Task<Result<string>> Run(string repoOrWorktree, TimeSpan timeout, params string[] arguments) => Run(repoOrWorktree, arguments);
+    }
+
+    static string Line(string cwd) => JsonSerializer.Serialize(new { type = "user", cwd });
 
     // ---- where --on points ----
 
@@ -103,14 +119,72 @@ public sealed class SessionMoveTests : IDisposable
 
     // ---- the work must be pushed ----
 
+    // Review of PR 3b, finding 1: the commits no branch on origin has, not the upstream, so a detached worktree (a server's)
+    // with nothing of its own moves, and git's failure keeps the session where it is.
     [Fact]
     public void A_folder_moves_only_when_everything_is_on_origin()
     {
-        Assert.True(SessionMove.NotPushed("C:\\r", Facts()).HasNoValue);
-        Assert.Contains("uncommitted changes", SessionMove.NotPushed("C:\\r", Facts(dirty: true)).Value);
-        Assert.Contains("no upstream", SessionMove.NotPushed("C:\\r", Facts(upstream: null)).Value);
-        Assert.Contains("1 commit not pushed", SessionMove.NotPushed("C:\\r", Facts(ahead: 1)).Value);
-        Assert.Contains("3 commits not pushed", SessionMove.NotPushed("C:\\r", Facts(ahead: 3)).Value);
+        Assert.True(SessionMove.NotPushed("C:\\r", new SessionMove.WorkFacts(false, 0)).HasNoValue);
+        Assert.Contains("uncommitted changes", SessionMove.NotPushed("C:\\r", new SessionMove.WorkFacts(true, 0)).Value);
+        Assert.Contains("could not tell", SessionMove.NotPushed("C:\\r", new SessionMove.WorkFacts(false, Maybe<int>.None)).Value);
+        Assert.Contains("1 commit that no branch on origin has", SessionMove.NotPushed("C:\\r", new SessionMove.WorkFacts(false, 1)).Value);
+        Assert.Contains("3 commits that no branch", SessionMove.NotPushed("C:\\r", new SessionMove.WorkFacts(false, 3)).Value);
+    }
+
+    // The folders a move checks: the one it joined from, the transcript's last cwd, and each worktree it worked in.
+    [Fact]
+    public void The_work_folders_are_the_joined_one_the_last_cwd_and_the_worktrees_worked_in()
+    {
+        var lines = new[]
+        {
+            Line(@"E:\repos\app"),
+            Line(@"E:\repos\app\.claude\worktrees\feat-a\src"),
+            "not json",
+            Line(@"E:\repos\app\.claude\worktrees\feat-b"),
+        };
+
+        Assert.Equal(@"E:\repos\app\.claude\worktrees\feat-b", SessionMove.LastCwd(lines).Value);
+        var folders = SessionMove.WorkFolders(@"E:\repos\app\", lines);
+        Assert.Equal(@"E:\repos\app", folders[0]);
+        Assert.Contains(@"E:\repos\app\.claude\worktrees\feat-b", folders);
+        Assert.Equal(folders.Count, folders.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        Assert.True(SessionMove.LastCwd(["x"]).HasNoValue);
+    }
+
+    // A worktree it entered with commits nobody pushed refuses the move even when the folder it joined from is clean; a
+    // folder that is gone is passed over.
+    [Fact]
+    public async Task A_worktree_the_session_entered_with_unpushed_commits_refuses_the_move()
+    {
+        var git = new FakeGit(new()
+        {
+            [@"E:\repos\app"] = (false, "0"),
+            [@"E:\repos\app\.claude\worktrees\feat"] = (false, "2"),
+        });
+        var folders = new[] { @"E:\repos\app", @"E:\gone", @"E:\repos\app\.claude\worktrees\feat" };
+
+        var why = await SessionMove.Unpushed(git, folders, folder => folder != @"E:\gone");
+
+        Assert.Contains("2 commits that no branch on origin has", why.Value);
+        Assert.DoesNotContain(@"E:\gone", git.Asked);
+        Assert.True((await SessionMove.Unpushed(git, folders.Take(1), _ => true)).HasNoValue);
+    }
+
+    // StartOn takes the server's name only while the name can mean nothing else; otherwise its id, which placement reads.
+    [Fact]
+    public void The_pin_is_the_machine_name_unless_it_could_mean_another_server_or_a_keyword()
+    {
+        var a = Server("IT-PC094");
+        var labelled = Server("VPS-1") with { Host = new HostInfo(HostOs.Windows, "VPS-1", "2.6", ["it-pc094"]) };
+        var keyword = Server("server");
+
+        Assert.Equal("IT-PC094", SessionMove.PinFor(a, [a]));
+        Assert.Equal(a.Id.ToString(), SessionMove.PinFor(a, [a, labelled]));
+        Assert.Equal(keyword.Id.ToString(), SessionMove.PinFor(keyword, [keyword]));
+        var wanted = SessionPlacement.WantedFor(Maybe.From(a.Id.ToString()), "", [a, labelled]);
+        Assert.Equal(WantedKind.Named, wanted.Kind);
+        Assert.True(SessionPlacement.Matches(a, a.Id.ToString()));
+        Assert.False(SessionPlacement.Matches(labelled, a.Id.ToString()));
     }
 
     // ---- the resume ----
@@ -274,9 +348,10 @@ public sealed class SessionMoveTests : IDisposable
     [Fact]
     public void A_restart_waiting_for_its_server_survives_a_save()
     {
+        var target = Guid.NewGuid();
         var saved = new HostedStartsSaved([], [])
         {
-            Moves = [new SavedHostedMove(task, "C:\\r", Session, "t", "owner/repo", "https://github.com/owner/repo.git", "feature", ["--bg", "--resume", Session])],
+            Moves = [new SavedHostedMove(task, "C:\\r", Session, "t", "owner/repo", "https://github.com/owner/repo.git", "feature", ["--bg", "--resume", Session]) { Target = target }],
         };
         var path = Path.Combine(temp, HostedStartsSaved.FileName);
 
@@ -284,5 +359,6 @@ public sealed class SessionMoveTests : IDisposable
         var read = HostedStartsSaved.Read(path);
         Assert.Equal(Session, Assert.Single(read.Moves).Resume);
         Assert.Equal(saved.Moves[0].Arguments, read.Moves[0].Arguments);
+        Assert.Equal(target, read.Moves[0].Target);
     }
 }

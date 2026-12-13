@@ -33,6 +33,9 @@ namespace Deskbar.App.Remote;
 public sealed class HostedCommandRuns(Func<RunTools> tools, Action<string> trace)
 {
     static readonly TimeSpan Poll = TimeSpan.FromSeconds(1);
+    // The most bytes of output one piece carries (review of PR 3b): escaped as JSON, at worst six bytes each, it stays far
+    // under the link's largest frame (LinkWire.MaxFrame, 1 MB), whose overflow would drop the whole link.
+    const int MaxPiece = 64 * 1024;
     // As a local run is given up (ClaudeTaskActions.RunGivenUp): no run holds the link's bookkeeping for more than a day.
     static readonly TimeSpan GivenUp = TimeSpan.FromHours(12);
 
@@ -67,28 +70,34 @@ public sealed class HostedCommandRuns(Func<RunTools> tools, Action<string> trace
                 // The output's tail: how far it was read, and a decoder that keeps a character split between two reads.
                 var read = 0L;
                 var decoder = new UTF8Encoding(false).GetDecoder();
-                string More()
+                // Everything written so far, sent a piece of at most MaxPiece bytes at a time (review of PR 3b): one read of a
+                // chatty command's whole output, escaped as JSON, could pass the link's largest frame and drop the link.
+                void Drain()
                 {
-                    var (text, next) = Tail(output, read, decoder);
-                    read = next;
-                    return text;
+                    while (true)
+                    {
+                        var (text, next) = Tail(output, read, decoder, MaxPiece);
+                        var full = next - read == MaxPiece;
+                        read = next;
+                        if (text.Length > 0) observer.OnNext(new HostedRunPiece(text, null));
+                        if (!full) return;
+                    }
                 }
                 var deadline = DateTimeOffset.UtcNow + GivenUp;
                 while (true)
                 {
                     await Task.Delay(Poll, cancel).ConfigureAwait(false);
-                    var text = More();
-                    // The wrapper writes exit.txt after the output is complete, so whatever is left is read once more after it.
+                    // The wrapper writes exit.txt after the output is complete, so the output is drained after it is read.
                     var exit = ExitOf(exitFile)
                         .Or(() => process.HasExited && ExitOf(exitFile).HasNoValue ? Maybe.From(process.ExitCode == 0 ? 1 : process.ExitCode) : Maybe<int>.None);
+                    Drain();
                     if (exit.TryGetValue(out var code))
                     {
-                        observer.OnNext(new HostedRunPiece(text + More(), code));
+                        observer.OnNext(new HostedRunPiece("", code));
                         break;
                     }
-                    if (text.Length > 0) observer.OnNext(new HostedRunPiece(text, null));
                     if (DateTimeOffset.UtcNow <= deadline) continue;
-                    observer.OnNext(new HostedRunPiece(More() + $"\n[given up after {GivenUp.TotalHours:0} hours]", 1));
+                    observer.OnNext(new HostedRunPiece($"\n[given up after {GivenUp.TotalHours:0} hours]", 1));
                     break;
                 }
                 observer.OnCompleted();
@@ -112,14 +121,15 @@ public sealed class HostedCommandRuns(Func<RunTools> tools, Action<string> trace
         });
 
     // The text added to the file since `from`, decoded, and the new length read. Nothing while the file is not there yet.
-    static (string Text, long Next) Tail(string path, long from, Decoder decoder)
+    // At most `most` bytes, so one piece stays well under the link's largest frame once escaped.
+    static (string Text, long Next) Tail(string path, long from, Decoder decoder, int most)
     {
         try
         {
             if (!File.Exists(path)) return ("", from);
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             if (stream.Length <= from) return ("", from);
-            var bytes = new byte[stream.Length - from];
+            var bytes = new byte[Math.Min(stream.Length - from, most)];
             stream.Seek(from, SeekOrigin.Begin);
             stream.ReadExactly(bytes);
             var chars = new char[decoder.GetCharCount(bytes, 0, bytes.Length)];
