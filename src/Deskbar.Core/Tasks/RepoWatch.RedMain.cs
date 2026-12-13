@@ -82,6 +82,25 @@ public static partial class RepoWatch
         $"Fix main's failure in a pull request of its own off {branch} (gh pr create puts it on your task), so it can merge before "
         + "anything else. Deskbar tells the other tasks' sessions to leave it to you, and tells you when main is green again.";
 
+    // THE CULPRIT'S FIX IS ALREADY OPEN (Deskbar-reports #80, task 5abce182, 2026-12-13). The red main lives in memory, so
+    // every Deskbar restart sees main "just went red" again and tells the owner afresh. On 2026-12-12 that was each
+    // auto-update: CRM2Alta.API's task 23a5b50e heard "Main is red ... you own its fix" five times between 19:50 and
+    // 21:55, each a minute after a release (2.6.213 to 2.6.217), while its fix, EuroCredit.CRM2Alta.API #319, was open off
+    // main, green and waiting only on Petre's merge.
+    // So the task whose merge broke main (Breaking) is not told while it has a pull request of its own open on the red
+    // branch, OPENED AFTER that merge, whose checks PASSED. Both conditions matter (review finding): a pull request that
+    // merely exists may be the task's next feature, and then nobody would ever tell it that it owns main's fix. One opened
+    // after the break sits on a main that fails, so passing the checks means it carries the fix. Pending is not enough:
+    // the owner is told, and a later restart holds once the checks have passed. It stays the owner either way.
+    // Only here, in a red seen afresh: an heir (MainStep's carried branch) was never told it owns anything, and a task
+    // that owns by a breaker or by failing first has no breaking merge to date its pull request against.
+    // Only pull requests the gh account opened count (ViewerDidAuthor): a colleague's recorded as a reference fixes nothing.
+    static bool FixOpen(IReadOnlyList<(TaskItem Task, PullRequestLink Link)> flying, IReadOnlyList<PullFacts> facts, Guid owner, string branch,
+        DateTimeOffset brokeAt) =>
+        facts.Any(f => f.State == PullRequestState.Open && f.BaseRef == branch && f.ViewerDidAuthor && f.Checks == HeadChecks.Success
+            && f.CreatedAt > brokeAt
+            && flying.Any(x => x.Task.Id == owner && x.Link.Key == f.Link.Key && !IsDeployOf(x.Task, f.Link)));
+
     /// <summary>
     /// What one poll does to the repository's red main (Deskbar task fdf06e82): starts one when main's head has a failed
     /// check (the owner a breaker from the merge follow, if one is waiting), carries it to a newer red head, ends it when
@@ -169,7 +188,11 @@ public static partial class RepoWatch
             Awaits = awaits,
             Told = waiting.Select(x => new StoodDown(x.Task.Id, x.Link)).ToValueList(),
         };
+        // The culprit whose fix is already open is not told (report #80, FixOpen): after a restart this branch runs again for
+        // a main that has been red for hours.
+        var fixOpen = broke.HasValue && broke.Value.Merge.MergedAt is { } brokeAt && FixOpen(flying, facts, broke.Value.TaskId, head.Branch, brokeAt);
         var ownerNudge = owner
+            .Where(_ => !fixOpen)
             .Map(id => new WatchNudge(id, breaker.HasValue
                 ? $"Main is red: {RedWords(started)}, the failure your merge's run found. You own its fix. {OwnerDuty(head.Branch)}"
                 : broke.HasValue

@@ -586,7 +586,7 @@ public static partial class RepoWatch
             // broke main, when no merge follow is left to say so. GitHub gives a merge commit only once merged, so an open
             // pull request adds nothing but the null.
             $"{Alias(l)}: pullRequest(number: {l.Number}) {{ state mergeable canBeRebased mergeStateStatus viewerDidAuthor baseRefName baseRef {{ target {{ oid }} }} "
-            + $"mergedAt mergeCommit {{ oid {ChecksFragment} }} "
+            + $"createdAt mergedAt mergeCommit {{ oid {ChecksFragment} }} "
             + "commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } } }"))
         // Main's head and its checks, once per repository (task fdf06e82, RepoWatch.RedMain.cs).
         + " " + MainQuery
@@ -691,6 +691,11 @@ public static partial class RepoWatch
                 Checks = HeadCommitOf(pull).Match(ChecksOf, () => HeadChecks.None),
                 // The merge commit's runs and when it merged (report #70): read only for a merged pull request, so
                 // GitHub's test merge of an open one can never look like a merge that broke main.
+                // When it was opened (report #80, RepoWatch.RedMain.cs's FixOpen): a pull request opened after the merge that
+                // broke main, and green, is that main's fix.
+                CreatedAt = DateTimeOffset.TryParse(Text(pull, "createdAt"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var createdAt)
+                    ? createdAt
+                    : null,
                 MergedAt = state.Value == PullRequestState.Merged
                     && DateTimeOffset.TryParse(Text(pull, "mergedAt"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var mergedAt)
                         ? mergedAt
@@ -768,6 +773,9 @@ public sealed record PullFacts(PullRequestLink Link, PullRequestState State, Mer
 
     /// <summary>The head commit's check rollup (statusCheckRollup.state), None when it has no checks (yet).</summary>
     public HeadChecks Checks { get; init; } = HeadChecks.None;
+
+    /// <summary>When it was opened; null when gh did not say (report #80).</summary>
+    public DateTimeOffset? CreatedAt { get; init; }
 
     /// <summary>When it merged; null while open or closed, or when gh did not say (report #70).</summary>
     public DateTimeOffset? MergedAt { get; init; }
