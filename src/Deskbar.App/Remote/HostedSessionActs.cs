@@ -51,6 +51,25 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
     void Touch(string sessionId) =>
         touched = touched.Where(pair => DateTimeOffset.UtcNow - pair.Value < Settle).ToImmutableDictionary().SetItem(sessionId, DateTimeOffset.UtcNow);
 
+    // ONLY A TURN THIS SERVER STARTED SPARES A SESSION FROM A TICKED COMMENT'S STOP (Deskbar task 1f44bfaa). `touched` also
+    // counts every comment handed into the inbox or the mid-turn file, and in a quick exchange one lands every few seconds:
+    // on 2026-12-13 at 15:23:03 UTC the ticked "and then messages is separate from doctor chats?" reached session 4df6dc3b
+    // 16 s after the comment before it had been handed over at its Stop hook, so TouchedLately held, the stop was skipped and
+    // the comment went into the running turn's mid-turn file like an unticked one. A handover starts nothing a stop could
+    // cut short, and the stop takes whatever is still unread with it (CommentInbox.TakeAfterStop). What the guard is for is
+    // a resume or stop of this server's own a moment ago: the list may not show that session as running yet, and a second
+    // stop would kill the turn that just began. `resumed` holds only those. UI thread only.
+    ImmutableDictionary<string, DateTimeOffset> resumed = ImmutableDictionary<string, DateTimeOffset>.Empty;
+
+    bool ResumedLately(string sessionId) => resumed.TryGetValue(sessionId, out var at) && DateTimeOffset.UtcNow - at < Settle;
+
+    // A resume or a stop of this server's own: counts as Touch too, so the next comment still settles into the inbox.
+    void MarkResumed(string sessionId)
+    {
+        Touch(sessionId);
+        resumed = resumed.Where(pair => DateTimeOffset.UtcNow - pair.Value < Settle).ToImmutableDictionary().SetItem(sessionId, DateTimeOffset.UtcNow);
+    }
+
     public Task<Result<HostedActOutcome>> Carry(HostedActRequest request) =>
         ui(() => request.Kind switch
         {
@@ -78,8 +97,10 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         var road = KeepWarm.RoadOf(listed.TryFirst(agent => agent.SessionId == id), () => !inbox.Lapsed(id), () => !inbox.Waiting(id));
         if (road.IsFailure) return Result.Failure<string>(road.Error);
         // Before any await below: a comment that comes during the round goes to the inbox (see Settle), and is seen as real
-        // work at the round's end (Touched after the round began).
-        Touch(id);
+        // work at the round's end (Touched after the round began). A round that resumes or restarts the session marks it
+        // resumed (see `resumed`, review of task 1f44bfaa's branch): a ticked comment during the round's own stop and resume
+        // would otherwise stop it again and resume it a second time beside the round's.
+        if (road.Value == KeepWarmRoad.Inbox) Touch(id); else MarkResumed(id);
         var at = DateTimeOffset.UtcNow;
         rounds = rounds.SetItem(id, (at, road.Value != KeepWarmRoad.Inbox));
         trace($"hosted acts: keep-warm of {id} by {road.Value}");
@@ -149,7 +170,7 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
     async Task<Result<HostedActOutcome>> Comment(HostedActRequest request)
     {
         var id = request.SessionId;
-        if (request.StopsTurn && !TouchedLately(id) && !stopping.Contains(id))
+        if (request.StopsTurn && !ResumedLately(id) && !stopping.Contains(id))
         {
             stopping = stopping.Add(id);
             try
@@ -185,8 +206,11 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
             return Maybe<Result<HostedActOutcome>>.None;
         }
         // From here a comment arriving within Settle goes into the inbox, which the resumed turn reads, not into a second stop.
-        Touch(id);
+        MarkResumed(id);
         inbox.Retire(id);
+        // A keep-warm round's "reply OK" still unread (an Inbox-road round a moment ago) is taken back first, so it never
+        // rides the comment's resume and contradicts it (review of task 1f44bfaa's branch). Only a lone round message goes.
+        inbox.TakeKeepWarm(id);
         // Everything the stopped turn had not read yet goes first, then the comment, then the line saying why the session
         // was stopped (last, so the prompt still opens with a comment's words; SessionBriefing.StoppedForComment).
         var unread = inbox.TakeAfterStop(id);
@@ -253,7 +277,9 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         // Only otherwise are its words stranded, and folded into the inbox ahead of this comment (review of the branch).
         var midTurnLive = row is { HasValue: true, Value.HasProcess: true } && (!row.Value.TurnOver || row.Value.WaitsOnPrompt);
         // Marked before any await, so a comment that arrives while this one's resume is under way sees it.
-        if (plan is WakePlan.Inbox or WakePlan.Resume or WakePlan.StopThenResume) Touch(request.SessionId);
+        // A resume marks the session resumed as well (see `resumed`): a ticked comment right after it spares the new turn.
+        if (plan is WakePlan.Resume or WakePlan.StopThenResume) MarkResumed(request.SessionId);
+        else if (plan is WakePlan.Inbox) Touch(request.SessionId);
         trace($"hosted acts: comment for {request.SessionId} goes by {plan.GetType().Name}");
         return plan switch
         {
@@ -280,6 +306,9 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
     {
         var listed = await Listed();
         if (!Runs(listed, request.SessionId)) return Result.Failure<string>("Claude is not running on the other PC for this task.");
+        // Marked before the stop (review of task 1f44bfaa's branch): a ticked comment during this stop and resume would
+        // otherwise stop the session a second time and resume it beside this one. It settles into the inbox instead.
+        MarkResumed(request.SessionId);
         var stopped = await StopFirst(ShortIdOf(request, listed));
         if (stopped.IsFailure) return Result.Failure<string>($"Claude's turn could not be stopped: {stopped.Error}");
         inbox.Retire(request.SessionId);
@@ -328,6 +357,8 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
     async Task<Result<string>> ResumedWithStranded(HostedActRequest request, string road)
     {
         inbox.Retire(request.SessionId);
+        // An unread keep-warm round's message is not a stranded word of his: taken back, not carried (as in StopAndSend).
+        inbox.TakeKeepWarm(request.SessionId);
         var stranded = inbox.TakeAfterStop(request.SessionId);
         trace($"hosted acts: resume of {request.SessionId} for a comment{(stranded.HasValue ? ", with earlier words it had not read" : "")}");
         var resumed = await ResumedWith(request with { Text = stranded.Map(text => text.TrimEnd() + "\n\n").GetValueOrDefault("") + request.Text }, road);
