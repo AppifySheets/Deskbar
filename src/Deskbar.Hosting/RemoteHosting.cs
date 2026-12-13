@@ -904,6 +904,16 @@ public sealed class RemoteHosting : IDisposable
         }
     }
 
+    // How long a start refused as untrusted waits after trusting again before its one retry: long enough for a session's
+    // save that raced the first write to have landed, short against the minute a start may take (task c39f48cc).
+    static readonly TimeSpan UntrustedRetryDelay = TimeSpan.FromSeconds(2);
+
+    // Writes the yes for a hosted start's folder and, when it differs (a worktree), for the clone it belongs to (Run says
+    // why). Failures are only traced: Claude's own refusal then says more than ours would.
+    void TrustForStart(string folder, Maybe<string> clone) =>
+        (clone.HasValue && !paths.Same(clone.Value, folder) ? new List<string> { folder, clone.Value } : [folder])
+            .ForEach(f => ClaudeTrustFile.Accept(ClaudeTrustFile.DefaultPath, f).TapError(e => trace($"remote hosting: trust {f}: {e}")));
+
     Maybe<string> Refusal(StartHosted start, int running) =>
         HostedRefusal.Of(settings, start, busyHold, () => running, Directory.Exists);
 
@@ -916,12 +926,15 @@ public sealed class RemoteHosting : IDisposable
         var repoLock = repoLocks.GetOrAdd(GitOrigin.RepoOfUrl(start.Folder.Origin).GetValueOrDefault(start.Folder.Origin), _ => new SemaphoreSlim(1, 1));
         await repoLock.WaitAsync().ConfigureAwait(false);
         Result<string> folder;
+        // The clone the start's folder belongs to (the folder itself when it is no worktree), trusted beside it below.
+        var clone = Maybe<string>.None;
         try
         {
             // Resolved inside the lock, so a clone the start before this one just made is found as a clone.
             folder = await HostedClones.Resolve(root, start.Folder, Clones(root), p => Directory.Exists(p) || File.Exists(p), paths)
                 // A fresh start from the client's main checkout (task 12bb31f2) gets a detached worktree of the task's own.
                 .Map(plan => start.Folder.Fresh ? HostedClones.ForFreshStart(plan, start.TaskId) : plan)
+                .Tap(plan => clone = plan.CloneFolder)
                 .Bind(plan => Prepare(plan, start.TaskId))
                 .ConfigureAwait(false);
             // The folder goes on the record before the lock is let go, so the next start's "in use" check sees it
@@ -937,7 +950,15 @@ public sealed class RemoteHosting : IDisposable
 
         // Claude Code refuses `--bg` in a folder it was never told to trust (spike notes, 2026-12-10). A failure here is
         // only traced: the start then fails with Claude's own words, which say more than ours would.
-        ClaudeTrustFile.Accept(ClaudeTrustFile.DefaultPath, folder.Value).TapError(e => trace($"remote hosting: trust {folder.Value}: {e}"));
+        //
+        // The CLONE is trusted too (Deskbar task c39f48cc). A fresh start runs in a new worktree under
+        // <clone>\.claude\worktrees, and its yes was written a moment before `claude --bg` read the file, yet IT-PC094
+        // refused it as untrusted on 2026-12-13 with 30 sessions running. ClaudeTrustFile names the likely cause: a session
+        // that read .claude.json before this write saves its own copy after it and drops the yes. Claude Code counts a
+        // folder as trusted when a folder above it is, so the clone's entry, written on an earlier start and long settled,
+        // still covers a new worktree whose own entry was lost. It adds no reach: a start without a worktree runs in the
+        // clone itself, trusted the same way.
+        TrustForStart(folder.Value, clone);
 
         // A RESUME (PR 3b, StartHosted.Resume): the transcript the client sent ahead goes where Claude Code reads it for this
         // folder, or the start is refused with the reason (nothing to resume). Before the launch window opens: the resumed
@@ -956,6 +977,20 @@ public sealed class RemoteHosting : IDisposable
                     : start.Arguments;
             if (arguments != start.Arguments) trace($"remote hosting: {start.TaskId} resumes {start.Resume} bare: its job is known here");
             var started = await claude.Run(arguments, folder.Value, StartTimeout).ConfigureAwait(false);
+            // Refused as untrusted although the yes was just written (task c39f48cc): write it again and try once more,
+            // a moment later, so a yes another session's save dropped is put back. The trace says whether the file still
+            // held the yes when Claude refused, which tells a dropped write from a lookup that misses it.
+            if (started.IsFailure && ClaudeTrust.RefusedAsUntrusted(started.Error))
+            {
+                trace($"remote hosting: {start.TaskId} refused as untrusted in {folder.Value}; .claude.json "
+                    + (ClaudeTrustFile.IsAccepted(ClaudeTrustFile.DefaultPath, folder.Value) ? "still trusts it" : "lost its yes")
+                    + "; trusting again and retrying once");
+                TrustForStart(folder.Value, clone);
+                await Task.Delay(UntrustedRetryDelay).ConfigureAwait(false);
+                // Only while this attempt is still the one on the record: a start given up meanwhile launches nothing.
+                if (StillAttempting(start.TaskId, attempt))
+                    started = await claude.Run(arguments, folder.Value, StartTimeout).ConfigureAwait(false);
+            }
             // The same retry a local start makes (ClaudeStart.BypassRefused): this PC may never have accepted the disclaimer.
             if (started.IsFailure && arguments.Contains(ClaudeStart.BypassInCycle) && ClaudeStart.BypassRefused(started.Error))
                 started = await claude.Run(ClaudeStart.WithoutBypass(arguments), folder.Value, StartTimeout).ConfigureAwait(false);
@@ -1342,6 +1377,12 @@ public sealed class RemoteHosting : IDisposable
         : null;
 
     // Applies f to the task's record while it is still this starting attempt; whether it did.
+    // Whether the record still says this attempt is starting: nothing gave it up or replaced it meanwhile. Reads only.
+    bool StillAttempting(Guid taskId, DateTimeOffset attempt)
+    {
+        lock (gate) return book.Of(taskId).Map(s => s.State == HostedState.Starting && s.Since == attempt).GetValueOrDefault(false);
+    }
+
     bool Attempt(Guid taskId, DateTimeOffset attempt, Func<HostedSession, HostedSession> f)
     {
         lock (gate)

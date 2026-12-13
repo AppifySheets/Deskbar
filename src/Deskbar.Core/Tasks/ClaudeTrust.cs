@@ -57,6 +57,12 @@ public static class ClaudeTrust
         return [key, flipped];
     }
 
+    /// <summary>
+    /// Whether a failed start's words are Claude Code refusing an untrusted folder (measured: "Workspace not trusted. Run
+    /// `claude` in &lt;folder&gt; once and accept the trust prompt, then retry.").
+    /// </summary>
+    public static bool RefusedAsUntrusted(string error) => error.Contains("Workspace not trusted", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Whether the folder is a drive's root ("E:\", "e:/"), which is never trusted from here.</summary>
     public static bool IsDriveRoot(string folder) => IsDrive(Key(folder).TrimEnd('/'));
 

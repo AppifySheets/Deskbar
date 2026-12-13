@@ -117,4 +117,14 @@ public class ClaudeTrustTests
         Assert.False(ClaudeTrust.IsAccepted("""{ "projects": { "C:/repos/X": { "hasTrustDialogAccepted": false }, "c:/repos/X": { "hasTrustDialogAccepted": true } } }""", @"C:\repos\X"));
         Assert.False(ClaudeTrust.IsAccepted("not json", @"C:\repos\X"));
     }
+
+    // The words Claude Code 2.1.346 prints for `claude --bg` in an untrusted folder (measured 2026-12-13), which a hosted
+    // start answers by trusting again and retrying once (task c39f48cc).
+    [Fact]
+    public void An_untrusted_refusal_is_told_from_other_failures()
+    {
+        Assert.True(ClaudeTrust.RefusedAsUntrusted(
+            @"claude exited with code 1." + "\n" + @"Workspace not trusted. Run `claude` in D:\repos\X once and accept the trust prompt, then retry."));
+        Assert.False(ClaudeTrust.RefusedAsUntrusted("claude exited with code 1.\nNot logged in."));
+    }
 }
