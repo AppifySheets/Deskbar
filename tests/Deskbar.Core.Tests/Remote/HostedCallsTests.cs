@@ -216,6 +216,41 @@ public class HostedCallsTests
         Assert.False(HostedCallFallback.Sized(call).HasValue);
     }
 
+    // ---- the answer's size (HostedCallFallback.Fitted, task 09d9e800) ----
+
+    [Fact]
+    public void A_small_answer_goes_back_as_it_is()
+    {
+        var reply = new ProxyReply(Guid.NewGuid(), ControlReply.Ok, "[]");
+
+        Assert.Same(reply, HostedCallFallback.Fitted(reply, ["task", "list"]));
+    }
+
+    // `task list` on a long-used board is several MB: sent whole it made the server cut the link, and the session heard
+    // its PC was away. Now a short failure goes instead, naming the brief form.
+    [Fact]
+    public void An_answer_over_the_link_s_limit_goes_back_as_a_short_failure_naming_the_brief_list()
+    {
+        var reply = new ProxyReply(Guid.NewGuid(), ControlReply.Ok, new string('a', 2 * 1024 * 1024));
+
+        var fitted = HostedCallFallback.Fitted(reply, ["task", "list"]);
+
+        Assert.Equal(reply.Id, fitted.Id);
+        Assert.Equal(ControlReply.Failed, fitted.ExitCode);
+        Assert.Contains("task list --brief", fitted.Output);
+        Assert.True(fitted.Output.Length < 1024);
+    }
+
+    // The frame limit counts UTF-8 bytes: Georgian text takes three bytes a character, so an answer under the limit in
+    // characters can still be over it on the wire.
+    [Fact]
+    public void The_answer_is_measured_in_bytes_not_characters()
+    {
+        var reply = new ProxyReply(Guid.NewGuid(), ControlReply.Ok, new string('ა', 400 * 1024));
+
+        Assert.Equal(ControlReply.Failed, HostedCallFallback.Fitted(reply, ["task", "show", "1a2b3c4d"]).ExitCode);
+    }
+
     // ---- the client's translation ----
 
     [Fact]

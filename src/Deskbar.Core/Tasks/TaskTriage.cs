@@ -25,10 +25,17 @@ namespace Deskbar.Core.Tasks;
 // task's chat, which costs more than a duplicate left open (one session start). The prompt is a few thousand tokens and
 // the answer a few dozen, so the better judge costs little; Haiku's guesses at "could be done together" were the worry.
 //
-// WHY ONLY TASKS WITH NO SESSION. A session that starts on a task is already told to look through the task list and
-// close its own task as a duplicate (`task duplicate-of`), so `task new` and an add-box start need no second check. A
-// session that joined WHILE the triage ran is not overruled: it gets the triage's answer as a suggestion
-// (TaskService.ApplyTriage) and decides itself.
+// A TASK STARTED AT ONCE IS TRIAGED TOO, AS A SUGGESTION (Deskbar task 09d9e800, 2026-12-13). The first rule was "only
+// tasks with no session": a session that starts on a task is told to look through the task list and close its own task
+// as a duplicate (`task duplicate-of`), so a second check seemed needless. It was not. A task added and started at once
+// on another PC (a hosted start) never got that check: its session's `task list` came back as "the PC that owns the tasks
+// is away", because the whole list (every thread in full) was over the link's 1 MB frame, which also cut the link
+// (HostedCallRunner, "AN ANSWER TOO BIG FOR THE LINK"). Two running tasks about the same thing were left unmerged, and
+// Petre: "make sure triaging works as expected. there are tasks running that should be merged right now", "triage should
+// work across computers too". So a task the user made (Wanted when it was added) that is started before its triage runs is still
+// triaged, once a session is on it (WantedStarted, ClaudeSessions.Triage): Deskbar runs the call itself, wherever the
+// session runs. Its answer is never applied under a running session: it goes to that session as a suggestion
+// (TaskService.ApplyTriage), as for a session that joined WHILE the triage ran, and the session decides.
 //
 // ONLY THE USER'S OWN TASKS (review of this change). A follow-up a session left with `task later`, or a task Deskbar made
 // for its own work (the usage investigator), is assigned to Claude from birth and was made on purpose: folding a deferred
@@ -93,7 +100,7 @@ public static class TaskTriage
 
     /// <summary>
     /// Whether a new task is one the triage looks at: open, top-level (a subtask was put under its parent on purpose),
-    /// not recurring, not already a duplicate, with no Claude session on it (see "WHY ONLY TASKS WITH NO SESSION"), and
+    /// not recurring, not already a duplicate, with no Claude session on it (a started one goes by WantedStarted), and
     /// the user's own (see "ONLY THE USER'S OWN TASKS").
     /// </summary>
     public static bool Wanted(TaskItem task) =>
@@ -101,6 +108,22 @@ public static class TaskTriage
         && task.DuplicateOf.HasNoValue && !task.IsClaudes && task.Assignee.IsMe
         // A task flagged SortingOut has its own short session deciding its workspace and repo; a triage guess would race it.
         && !task.SortingOut;
+
+    /// <summary>
+    /// Whether a task the user made, and that was started before its triage ran, is still one to triage now (see "A TASK
+    /// STARTED AT ONCE IS TRIAGED TOO"): Wanted without the "no session" and "the user's" parts, since a start makes the
+    /// task Claude's. Asked only of a task that was <see cref="Wanted"/> when it was added (the caller remembers that):
+    /// a follow-up filed by a session, or a session's own `task new`, is Claude's from birth and never comes here.
+    /// </summary>
+    public static bool WantedStarted(TaskItem task) =>
+        task.IsOpen && task.Status != TaskStatus.Done && task.ParentId.HasNoValue && task.Repeat.HasNoValue
+        && task.DuplicateOf.HasNoValue && !task.FiledBySession && !task.SortingOut;
+
+    /// <summary>
+    /// How long a started task's triage waits for a session to join it (a start queued for a free slot, or a launch on
+    /// another PC). Past it the task goes without a triage: a start that never came has nothing to suggest to.
+    /// </summary>
+    public static readonly TimeSpan StartedWait = TimeSpan.FromMinutes(15);
 
     /// <summary>
     /// How long a new task must sit untouched before its triage runs (see "IT WAITS FOR THE TASK TO SETTLE"). Each change
@@ -217,8 +240,9 @@ public static class TaskTriage
                 : Target(answer.Task, candidates).Map(target => new TriageVerdict(answer.Kind, Maybe.From(target), answer.Reason)));
 
     /// <summary>
-    /// What a session that joined the task while the triage ran reads instead of a change made under it (see "WHY ONLY
-    /// TASKS WITH NO SESSION"): the triage's answer as a suggestion, with the command that would carry it out.
+    /// What a session on the task reads instead of a change made under it, one that joined while the triage ran or one
+    /// whose task was started at once (see "A TASK STARTED AT ONCE IS TRIAGED TOO"): the triage's answer as a suggestion,
+    /// with the command that would carry it out.
     /// </summary>
     public static string Suggestion(TaskItem task, TaskItem target, TriageVerdict verdict) =>
         $"Deskbar's triage compared your task with the open and lately finished ones and thinks it is {Phrase(verdict.Kind)} task "

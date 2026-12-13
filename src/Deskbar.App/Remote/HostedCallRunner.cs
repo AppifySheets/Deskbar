@@ -148,7 +148,12 @@ public sealed class HostedCallRunner : IDisposable
             var late = DateTimeOffset.Now + Core.Remote.PictureCarryingLink.ReplyWait - arrived > call.Budget / 2;
             if (prepared.Args.HasValue) await Observable.Start(() => Ran(call.Id, reply.Value, late), ui);
             // The answer goes back to the server the call came from, the one whose session waits for it.
-            var sent = await link.ToServer(server, new ProxyReply(call.Id, reply.Value.ExitCode, reply.Value.Output)).ConfigureAwait(false);
+            // Measured before it goes (HostedCallFallback.Fitted, "AN ANSWER TOO BIG FOR THE LINK"): an answer over the
+            // link's frame would make the server cut the whole link, and the session would only hear its PC is away.
+            var full = new ProxyReply(call.Id, reply.Value.ExitCode, reply.Value.Output);
+            var fitted = HostedCallFallback.Fitted(full, call.Args);
+            if (!ReferenceEquals(fitted, full)) trace($"hosted calls: the answer to {call.Id:N} ({string.Join(' ', call.Args.Take(2))}) is too big for the link; a short failure goes instead");
+            var sent = await link.ToServer(server, fitted).ConfigureAwait(false);
             if (sent.IsFailure) trace($"hosted calls: the answer to {call.Id:N} was not sent: {sent.Error}");
         }
         catch (Exception e)

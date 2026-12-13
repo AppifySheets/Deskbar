@@ -799,7 +799,7 @@ public static class SessionBriefing
             $"This is a sort-out session for task {Describe(task, expand ?? Same)}. You are sorting out where this ask belongs: which workspace, which repo, and whether it is new work at all. You do not do the work, not even a small part of it. Where Deskbar's first message says to start on the task, for you that means sorting it out as below.",
             $"If you are not on the task yet, join it first: {shim} task join {task.Id} {session}",
             $"1. Read the task in full with {shim} task show {id}: its description and thread. Open every image it lists, and read any transcript and screen frames a voice note left on it.",
-            $"2. List the workspaces with {shim} workspaces, then the open tasks with {shim} task list, and look through those on the likely workspaces for one this ask duplicates or belongs under.",
+            $"2. List the workspaces with {shim} workspaces, then the open tasks with {shim} task list --brief (one line each; task show <id> gives one in full), and look through those on the likely workspaces for one this ask duplicates or belongs under.",
             $"3. Only when the workspace, the repo or the ask itself is unclear, ask the user with {shim} task ask - {session}, the question on stdin; when the choices have names, end the text with a line --options and then one answer per line. Then end your turn and wait for the answer.",
             $"4. Write what you learned (the workspace, the repo, what the user meant and anything they told you) with {shim} task brief - {session}, the text on stdin, so the next session starts informed.",
             $"5. If the ask duplicates another task, run {shim} task duplicate-of <id> {session} and stop. If it belongs under another task, make it that task's subtask with {shim} task parent {id} <parent-id> and stop. Either way start nothing. If it is merely related to another task, run {shim} task relate <id> {session} and carry on to step 6.",
@@ -1405,7 +1405,9 @@ public static class SessionBriefing
         // it (TaskService.TellTheBuilder). The rule for judging the fit is long, so it lives in the skill's related-tasks
         // section (ClaudeSkill), which has no cap; this line only had room for the words it gained.
         // Task 97354d8c: the second "deskbar.cmd" went, for the `report` line's room.
-        $"Before you start, check {Shim} task list and task list --closed for the same or related work and read what their sessions did. Link it:",
+        // Task 09d9e800: the brief forms, one line per task. The full list carries every thread, MBs on a long-used board:
+        // too big for a session on another PC to receive at all (HostedCallFallback.Fitted), and a waste of tokens here.
+        $"Before you start, check {Shim} task list --brief and task list --closed --brief for the same or related work and read what their sessions did. Link it:",
         $"  {Shim} task relate <id> --session {sessionId}   (both tasks' sessions see it; task unrelate <id> undoes it)",
         $"  {Shim} task duplicate-of <id> --session {sessionId}   (the same work as <id>, or a small change to what <id> still builds: yours closes as its duplicate, <id>'s session is told)",
         // A SHORT TITLE, THE BRIEF BELOW IT (Deskbar task b329f56a, TaskText): sessions put whole briefs on the title line,
