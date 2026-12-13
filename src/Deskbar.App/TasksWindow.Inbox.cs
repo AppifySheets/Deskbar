@@ -229,6 +229,9 @@ public partial class TasksWindow
           + $"{view.FoldedHeld.Limit},{view.FoldedHeld.Machine},{view.FoldedHeld.Queued},{view.FoldedHeld.Alarm}|"
           // The alarm's share of the red count (task 45dfd9b3): a status line's words change the tooltip, not a line's mark.
           + $"{view.AlarmHeld}|"
+          // The held tasks the card names and opens (task 55a33d1d): a folded subtask held in place of another, or a held
+          // task renamed, changes the tooltip and the click with no count moving.
+          + $"{string.Join(',', view.HeldTasks.Select(t => $"{t.Id}{t.Mark}{t.Title}"))}|"
           // The folded workspaces (task 3bec9b6d): a caption's click moves no line in the view, only what is drawn.
           + $"{string.Join(',', FoldedFor(view).Folded.Order())}|"
           + string.Join(',', inbox.Lines.Select(l => $"{l.Id}{l.Tab}{l.Section}{l.Mark}{l.Since:O}{l.Nested}{l.Linked}{l.Group}"))
@@ -537,7 +540,7 @@ public partial class TasksWindow
         new[] { (Count: holds.Limit, Mark: InboxMark.UsageLimit), (Count: holds.Machine, Mark: InboxMark.MachineBusy),
                 (Count: holds.Queued, Mark: InboxMark.WaitsForSlot), (Count: holds.Held, Mark: InboxMark.HeldByYou) }
             .Where(h => h.Count > 0).ToList()
-            .ForEach(h => numbers.Children.Add(HeldCount(h.Mark, h.Count)));
+            .ForEach(h => numbers.Children.Add(HeldCount(h.Mark, h.Count, HeldOf(h.Mark))));
         // Only when the filters really take lines from this card: an equal total says nothing, and a smaller one (the task
         // kept on show past the Claude switch while it is selected) would read as nonsense.
         var hidden = working.HasNoValue && total.HasValue && total.Value > count;
@@ -593,22 +596,63 @@ public partial class TasksWindow
                     holds.Held > 0 ? $"{holds.Held} held by you" : "",
                     // Task 75f36dbb: so a count larger than the lines in the held sections says why.
                     holds.Folded > 0 ? $"{holds.Folded} of the waiting {(holds.Folded == 1 ? "is a subtask" : "are subtasks")} folded under {(holds.Folded == 1 ? "its parent" : "their parents")}" : "",
-                }.Where(part => part.Length > 0))
+                }.Where(part => part.Length > 0)) + HeldNames()
             : hidden ? $"{name}: {count} of {total.Value}. The filters under the header hide the other {total.Value - count}"
             : $"{name}: {count}";
         AutomationProperties.SetItemStatus(button, chosen ? "selected" : "");
         return button;
     }
 
+    /// <summary>The marks of the Claude card's held counts, in the card's order: the limit, the machine, the queue, held by you.</summary>
+    internal static readonly IReadOnlyList<InboxMark> HeldMarks = [InboxMark.UsageLimit, InboxMark.MachineBusy, InboxMark.WaitsForSlot, InboxMark.HeldByYou];
+
+    // How many held titles the card's tooltip names under one hold before it says "and N more".
+    const int HeldNamesShown = 5;
+
+    // The held tasks of one hold, as the view last drawn found them (TasksView.HeldTasks, task 55a33d1d).
+    IReadOnlyList<HeldTask> HeldOf(InboxMark mark) =>
+        (latest?.HeldTasks ?? []).Where(t => t.Mark == mark).ToArray();
+
+    // THE CARD'S TOOLTIP NAMES THE HELD TASKS (Deskbar task 55a33d1d, Petre: "i can't see what task that hand is for"). Its
+    // counts are over every tab and the folded subtasks, so the task behind a hand or a clock is often on no line of the
+    // Claude tab, and a count alone left him hunting for it. Under the counts in words, one block per hold: its name, then
+    // each task's title, at most HeldNamesShown of them. Empty while nothing is held.
+    string HeldNames() =>
+        string.Concat(HeldMarks.Select(mark => HeldOf(mark) switch
+        {
+            { Count: 0 } => "",
+            var held => $"\n\n{InboxMarks.WordsOf(mark)}:" + string.Concat(held.Take(HeldNamesShown).Select(t => $"\n  {t.Title}"))
+                + (held.Count > HeldNamesShown ? $"\n  and {held.Count - HeldNamesShown} more" : ""),
+        }));
+
     // One held count on the Claude card (step 4 of TabButton's comment): the hold's mark at 13 DIP and the count beside it,
-    // both in the mark's colour, 3 DIP apart, a little after what comes before it (the mockup's .held). No tooltip of its
-    // own: the card's says it in words for every count at once.
-    static FrameworkElement HeldCount(InboxMark mark, int count)
+    // both in the mark's colour, 3 DIP apart, a little after what comes before it (the mockup's .held).
+    // A CLICK ON IT OPENS ITS TASK (Deskbar task 55a33d1d): the count is a small flat button inside the card's, which marks
+    // its click handled so the card's own click (choosing the Claude tab) does not follow. One task: that task. Several: the
+    // one after the task picked now, round to the first, so clicks walk through them. ShowTask lets the task past every
+    // filter and unfolds a folded subtask, so it is on show whatever tab or filter it hides behind. Its tooltip names the
+    // tasks a click goes through. With no tasks known (the view did not list them) it stays the plain mark and count.
+    FrameworkElement HeldCount(InboxMark mark, int count, IReadOnlyList<HeldTask> tasks)
     {
-        var held = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        var held = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         held.Children.Add(InboxMarks.Icon(InboxMarks.IconOf(mark), 13, InboxMarks.InkOf(mark)));
         held.Children.Add(Text($"{count}", 13, InboxMarks.InkOf(mark), FontWeights.SemiBold, new Thickness(3, 0, 0, 0)));
-        return held;
+        if (tasks.Count == 0 || Actions?.ShowTask is not { } show)
+        {
+            held.Margin = new Thickness(6, 0, 0, 0);
+            return held;
+        }
+        var button = Flat(held, $"{InboxMarks.WordsOf(mark)}: open its task", () =>
+        {
+            var picked = tasks.Select(t => t.Id).ToList().IndexOf(selectedId.GetValueOrDefault(Guid.Empty));
+            show(tasks[(picked + 1) % tasks.Count].Id);
+        }, new Thickness(2, 0, 2, 0));
+        button.Background = Brushes.Transparent;
+        button.Margin = new Thickness(4, 0, 0, 0);
+        button.ToolTip = $"{InboxMarks.WordsOf(mark)}, click to open " + (tasks.Count == 1 ? "it" : "the next one") + ":"
+            + string.Concat(tasks.Take(HeldNamesShown).Select(t => $"\n  {t.Title}"))
+            + (tasks.Count > HeldNamesShown ? $"\n  and {tasks.Count - HeldNamesShown} more" : "");
+        return button;
     }
 
     static string Wait(int count) => count == 1 ? "waits" : "wait";

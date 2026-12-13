@@ -374,7 +374,9 @@ public partial class TasksBoardTests
         Assert.Equal(["5", "1", "Claude"], CardTexts());
         Assert.DoesNotContain(CardTexts(), x => x.Contains('/'));
         // The tab holds more lines than work: 5 working, 2 idle and the queued one, which the card counts apart.
-        Assert.Equal("Claude: 8. 5 working now, 1 waits for a free slot", ButtonNamed(t.Window.InboxHeaderShown!, "Claude").ToolTip);
+        // Then the held tasks by name (task 55a33d1d), the queued one under its hold.
+        Assert.Equal("Claude: 8. 5 working now, 1 waits for a free slot\n\nWaits for a free slot:\n  Queued resume",
+            ButtonNamed(t.Window.InboxHeaderShown!, "Claude").ToolTip);
         // Only the Claude card changes.
         Assert.Equal("Notes: 1", ButtonNamed(t.Window.InboxHeaderShown!, "Notes").ToolTip);
 
@@ -405,8 +407,13 @@ public partial class TasksBoardTests
         t.Tasks.SetStatusLine(t.Tasks.Create("Paused build", t.Gepha, Session("p1")).Value.Id, BusyPause.Line);
 
         Assert.Equal(["1", "2", "1", "Claude"], CardTexts());
-        Assert.Equal("Claude: 5. 1 working now, 2 wait for the usage limit, 1 waits for the machine",
-            ButtonNamed(t.Window.InboxHeaderShown!, "Claude").ToolTip);
+        // The counts in words, then each hold's tasks by name (task 55a33d1d: the card said how many, never which).
+        var tip = (string)ButtonNamed(t.Window.InboxHeaderShown!, "Claude").ToolTip;
+        Assert.StartsWith("Claude: 5. 1 working now, 2 wait for the usage limit, 1 waits for the machine\n\n", tip);
+        new[] { "Waits for the usage limit:", "Store icons", "Docs pass", "Waits for the machine:", "Paused build" }
+            .ToList().ForEach(part => Assert.Contains(part, tip));
+        // Each held count is a button of its own that names the tasks a click opens.
+        Assert.Contains("Paused build", (string)ButtonNamed(t.Window.InboxHeaderShown!, "Waits for the machine: open its task").ToolTip);
         Click(ButtonNamed(t.Window.InboxHeaderShown!, "Claude"));
         Assert.Equal(["Working now", "Idle", "Machine busy", "Usage limit"], t.Window.Headers);
     });

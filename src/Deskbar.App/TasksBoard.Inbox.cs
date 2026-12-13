@@ -183,10 +183,14 @@ public sealed partial class TasksBoard
         // nested (its parent has no line) and stays uncounted, as snoozed work is.
         var listedIds = listed.SelectMany(g => g.Tasks).Select(t => t.Id).ToHashSet();
         var unlined = nested.Where(id => !listedIds.Contains(id)).ToHashSet();
-        var foldedHeld = unlined.Count == 0 ? TasksWindow.HeldCounts.None
+        // The folded subtasks' own lines, as they would be drawn unfolded: none while nothing is folded. Kept apart so the
+        // card can both count them (foldedHeld) and name them (HeldTasks below, task 55a33d1d).
+        IReadOnlyList<InboxLine> foldedLines = unlined.Count == 0 ? []
             // Every tab, not only Claude's: a nested subtask's line goes to its parent's tab, so one held under a parent in
             // Notes or Needs you would be missed (TasksWindow.ClaudeHeld counts the lines on show the same way).
-            : SplitOnly(unfolded, nested, ownKinds).Lines.Where(l => unlined.Contains(l.Id)).ToList() switch
+            : SplitOnly(unfolded, nested, ownKinds).Lines.Where(l => unlined.Contains(l.Id)).ToList();
+        var foldedHeld = foldedLines.Count == 0 ? TasksWindow.HeldCounts.None
+            : foldedLines switch
             {
                 var held => new TasksWindow.HeldCounts(held.Count(l => l.Mark == InboxMark.UsageLimit), held.Count(l => l.Mark == InboxMark.MachineBusy),
                     held.Count(l => l.Mark == InboxMark.WaitsForSlot), held.Count(l => l.Mark == InboxMark.HeldByYou))
@@ -230,6 +234,15 @@ public sealed partial class TasksBoard
             HidingFilters = hiding.Select(f => new InboxFilterChip(f, HidingLabel(f))).ToArray(),
             InboxTotals = totals,
             FoldedHeld = foldedHeld,
+            // WHICH TASKS THE CLAUDE CARD'S HELD COUNTS ARE (Deskbar task 55a33d1d, Petre, of the card's hand and its 1:
+            // "i can't see what task that hand is for"). The counts cover every tab and the folded subtasks, so the task
+            // behind one is often on no line of the Claude tab. The card names them in its tooltip and a click on a count
+            // opens its task (TasksWindow.HeldCount). The lines on show first, in drawn order, then the folded ones.
+            HeldTasks = inbox.Lines.Concat(foldedLines)
+                .Where(l => TasksWindow.HeldMarks.Contains(l.Mark) && byId.ContainsKey(l.Id))
+                .DistinctBy(l => l.Id)
+                .Select(l => new HeldTask(l.Id, l.Mark, byId[l.Id].Title))
+                .ToArray(),
             // Of the lines under the usage limit's mark, those the usage alarm holds rather than the limit (task 45dfd9b3).
             AlarmHeld = inbox.Lines.Count(l => l.Mark == InboxMark.UsageLimit
                 && byId.TryGetValue(l.Id, out var held) && UsagePace.HeldByAlarm(held.StatusLine)),
@@ -335,11 +348,20 @@ internal sealed partial record TasksView
     public TasksWindow.HeldCounts FoldedHeld { get; init; } = TasksWindow.HeldCounts.None;
 
     /// <summary>
+    /// The held tasks behind the Claude card's held counts (Deskbar task 55a33d1d), each with its hold's mark and its title:
+    /// the lines on show in drawn order, then the folded subtasks. Empty outside the Inbox and while nothing is held.
+    /// </summary>
+    public IReadOnlyList<HeldTask> HeldTasks { get; init; } = [];
+
+    /// <summary>
     /// The lines under the usage limit's mark that the usage alarm holds, not the limit (Deskbar task 45dfd9b3,
     /// UsagePace.HeldByAlarm): the Claude card's tooltip names them apart. 0 outside the Inbox.
     /// </summary>
     public int AlarmHeld { get; init; }
 }
+
+/// <summary>One task behind a held count on the Claude card (Deskbar task 55a33d1d): its id, its hold's mark and its title.</summary>
+internal sealed record HeldTask(Guid Id, InboxMark Mark, string Title);
 
 /// <summary>A hiding filter's chip under the Inbox's header (task e11a8854): which filter, and the words it shows.</summary>
 public sealed record InboxFilterChip(InboxFilter Filter, string Label);
