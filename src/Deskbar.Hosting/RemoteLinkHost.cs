@@ -114,6 +114,7 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
     }
 
     readonly IHostSettings settings;
+    readonly Func<string?> claudePath;
     readonly ISecretStore secrets;
     readonly LinkIdentity identity;
     readonly IScheduler scheduler;
@@ -162,9 +163,12 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
     // design.md, step 2).
     public RemoteLinkHost(IHostSettings settings, ISecretStore secrets, string appVersion,
         IScheduler? scheduler = null, Func<IReadOnlyList<IPAddress>>? addressesOnThisMachine = null,
-        Func<IPAddress, IPAddress>? bindAs = null, Action<string>? trace = null)
+        Func<IPAddress, IPAddress>? bindAs = null, Action<string>? trace = null, Func<string?>? claudePath = null)
     {
         this.settings = settings;
+        // Where claude.exe is on this machine, for the HostInfo a client's SSH terminal uses (SshAttach). Asked each time
+        // the listener starts (WithLabels), so Claude Code installed after Deskbar started is found at the next start.
+        this.claudePath = claudePath ?? (() => null);
         this.secrets = secrets;
         pairings = new PairingStore(secrets);
         this.scheduler = scheduler ?? TaskPoolScheduler.Default;
@@ -565,7 +569,13 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
         identity with
         {
             Host = (identity.Host ?? new HostInfo(HostOs.Current, Environment.MachineName, "", []))
-                with { Labels = s.Labels.Split(',', StringSplitOptions.RemoveEmptyEntries).ToValueList() },
+                with
+                {
+                    Labels = s.Labels.Split(',', StringSplitOptions.RemoveEmptyEntries).ToValueList(),
+                    // Remote sessions step 7: what a client needs to open `ssh ... claude attach` on this machine (SshAttach).
+                    Login = SshAttach.ThisLogin(),
+                    Claude = claudePath(),
+                },
         };
 
     public IObservable<LinkMessage> FromClient => fromClient.AsObservable();

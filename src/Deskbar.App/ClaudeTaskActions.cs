@@ -338,7 +338,7 @@ public sealed class ClaudeTaskActions : IDisposable
     Maybe<TaskSession> GoesTo(TaskItem task) =>
         Latest is { HasValue: true } listed
             // A session waiting on a question at its start can be opened too (Open attaches to it, Deskbar-reports #32).
-            ? TaskViews.SessionToGoTo(task, s => ClaudeAgents.Runs(listed.Value, s.Id) || WaitingAtStart.Waits(s, listed.Value, seams.Unbegun, scheduler.Now) || seams.TranscriptExists(s))
+            ? TaskViews.SessionToGoTo(task, s => s.Hosted ? HostedOpens(s) : ClaudeAgents.Runs(listed.Value, s.Id) || WaitingAtStart.Waits(s, listed.Value, seams.Unbegun, scheduler.Now) || seams.TranscriptExists(s))
             : TaskViews.SessionToGoTo(task);
 
     /// <summary>The thread's Open on one session and `task open-session`: what going to that session does.</summary>
@@ -367,10 +367,11 @@ public sealed class ClaudeTaskActions : IDisposable
     {
         var tell = reason == WakeReason.UserOpen;
         // A session on the paired server (remote sessions step 3, TaskSession.Hosted) is neither listed nor resumable here:
-        // a resume would start a copy of it on this PC. Opening it there over SSH is step 7's.
+        // a resume would start a copy of it on this PC. It opens in a terminal here that attaches to it there over SSH
+        // (step 7, OpenHosted).
         if (session.Hosted)
         {
-            if (tell) Say(task.Id, "This task's Claude session runs on the other PC; Deskbar cannot open it from here yet.");
+            OpenHosted(task, session, tell);
             return;
         }
         if (Latest is not { HasValue: true } listed)
@@ -435,7 +436,10 @@ public sealed class ClaudeTaskActions : IDisposable
     // session cannot come back offers Start Claude on this there, as its thread does.
     public bool CanOpen(TaskItem task) =>
         GoesTo(task).Map(session =>
-                Latest is not { HasValue: true } listed
+                // A hosted session only by its server (OpenHosted): its transcript here is the mirror, which says nothing
+                // about whether there is a session to attach to.
+                session.Hosted ? HostedOpens(session)
+                : Latest is not { HasValue: true } listed
                 // Running, not merely listed (task 7e59e27c): Open resumes a row with no process, which needs the transcript,
                 // so such a row answers through TranscriptExists like an unlisted session.
                 || ClaudeAgents.Runs(listed.Value, session.Id)
@@ -443,6 +447,10 @@ public sealed class ClaudeTaskActions : IDisposable
                 || WaitingAtStart.Waits(session, listed.Value, seams.Unbegun, scheduler.Now)
                 || seams.TranscriptExists(session))
             .GetValueOrDefault(false);
+
+    // A session on the paired server that Open Claude can attach to over SSH (OpenHosted): its server is paired and its
+    // rows still list it running.
+    bool HostedOpens(TaskSession session) => seams.HostedAttach(session).IsSuccess;
 
     // An interactive session's window: the console or terminal its process runs in (`found`, SessionWindow.Of), else the
     // VS Code window showing its folder, as the bar found it before.
@@ -505,6 +513,35 @@ public sealed class ClaudeTaskActions : IDisposable
         else ToWindow(current, agent.SessionId,
             current.Sessions.TryFirst(s => s.Id == agent.SessionId).Map(s => s.Folder).GetValueOrDefault(agent.Folder),
             seams.SessionWindow(agent), tell);
+    }
+
+    // OPEN CLAUDE ON A HOSTED SESSION (remote sessions step 7, Deskbar task 44c1afef; Petre, 2026-12-13: "so i can't start
+    // a terminal window for the remote pc on this pc, right?"). The same window a local background session gets (Attach),
+    // titled for the task and expected on its workspace, but running `ssh ... claude attach <short id>` against the server
+    // (Core.Remote.SshAttach has the command and where each part comes from). The window open already is found by the
+    // task's id in its title, as Attach finds its own, and brought forward; the AttachPending guard keeps a second click
+    // during wt's start from attaching twice. A failure goes to the thread, and also to Petre at once when he clicked.
+    void OpenHosted(TaskItem task, TaskSession session, bool tell)
+    {
+        if (manager.KnownWindows.FirstOrDefault(w => OnTask(manager, w, task)) is { } open)
+        {
+            seams.BringForward(open.Handle).TapError(e => trace?.Invoke($"claude actions: window on hosted {session.Id} not brought forward: {e}"));
+            return;
+        }
+        if (attaching.TryGetValue(session.Id, out var launched) && scheduler.Now - launched < AttachPending) return;
+
+        var title = ClaudeStart.AttachTitle(task.Title, task.Id);
+        var home = seams.Home();
+        seams.HostedAttach(session)
+            .Tap(target => trace?.Invoke($"claude actions: {session.Id} runs on {target.Host}, attaching over SSH as {target.ShortId}"))
+            .Bind(target => Launch(task.WorkspaceId, Core.Remote.SshAttach.Window(target, title, home), Core.Remote.SshAttach.Console(target, title, home))
+                .MapError(e => $"Deskbar could not open a terminal on session {target.ShortId} on the other PC:\n\n{e}"))
+            .Tap(() => attaching = attaching.SetItem(session.Id, scheduler.Now))
+            .TapError(e =>
+            {
+                if (tell) SayAndTell(task.Id, e);
+                else Say(task.Id, e);
+            });
     }
 
     // The window on a task's background session, titled for the task and opened on its workspace (the one in front for a
@@ -614,7 +651,9 @@ public sealed class ClaudeTaskActions : IDisposable
 
     static bool IsTerminal(WindowInfo window) =>
         window.ProcessName.Equals(TerminalProcess, StringComparison.OrdinalIgnoreCase)
-        || window.ProcessName.Equals(ConsoleProcess, StringComparison.OrdinalIgnoreCase);
+        || window.ProcessName.Equals(ConsoleProcess, StringComparison.OrdinalIgnoreCase)
+        // The console window on a hosted session where there is no Windows Terminal (Core.Remote.SshAttach.Console) runs ssh.exe.
+        || window.ProcessName.Equals(Core.Remote.SshAttach.ConsoleProcess, StringComparison.OrdinalIgnoreCase);
 
     // The window's title now and, when a rename rule changed it, the one it had before.
     static IReadOnlyList<string> TitlesOf(WorkspaceManager manager, WindowInfo window) =>
@@ -2489,6 +2528,18 @@ public sealed record ClaudeTaskSeams(
     /// it, so the window works where the PATH does not lead to claude (task dbe25323); the bare name by default.
     /// </summary>
     public Func<string> Claude { get; init; } = () => "claude";
+
+    /// <summary>
+    /// Where Open Claude on a session the paired server runs logs in to attach to it (remote sessions step 7,
+    /// Core.Remote.SshAttach): the server's host, login and claude.exe path, and the session's short id. A failure says
+    /// why it cannot be opened (the server is no longer paired, or its rows no longer list the session). The app builds it
+    /// from the link (ServerLink) and HostedStarts' rows; none by default.
+    /// </summary>
+    public Func<TaskSession, Result<Core.Remote.SshAttachTarget>> HostedAttach { get; init; } =
+        _ => Result.Failure<Core.Remote.SshAttachTarget>("This task's Claude session runs on the other PC, and Deskbar cannot reach it from here.");
+
+    /// <summary>The folder a terminal on another PC's session starts in here: the user's profile folder.</summary>
+    public Func<string> Home { get; init; } = () => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
     /// <summary>
     /// Whether Windows Terminal is installed (ClaudeStart.HasWindowsTerminal): the windows on sessions open in it when it

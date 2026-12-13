@@ -73,6 +73,18 @@ public partial class App : Application
             error => MessageBox.Show(error, "Deskbar", MessageBoxButton.OK, MessageBoxImage.Warning));
     }
 
+    // Where Open Claude on a session the paired server runs attaches over SSH (remote sessions step 7, Core.Remote.SshAttach):
+    // the session's server as the link knows it, and its short id from that server's latest rows. Only a session those rows
+    // list as running or starting opens: an ended one would be woken on the server by the attach itself, beside whatever
+    // Deskbar does to it, which is the collision ClaudeTaskActions.Open's local branch avoids (task 7e59e27c).
+    Result<Core.Remote.SshAttachTarget> HostedAttachTarget(Core.Tasks.TaskSession session) =>
+        session.Host.ToResult("This task's Claude session ran on another PC.")
+            .Bind(server => Core.Remote.ServerLinks.Find(remoteLink?.Servers ?? [], server)
+                .ToResult("This task's Claude session runs on a PC this one is no longer paired with, so Deskbar cannot open it from here."))
+            .Bind(server => (hostedStarts?.ShortIdOf(server.Id, session.Id) ?? Maybe<string>.None)
+                .ToResult($"{server.Machine} does not list this task's Claude session as running, so there is nothing to attach to.")
+                .Bind(shortId => Core.Remote.SshAttach.Target(server, shortId)));
+
     // The private bytes under each Claude session on this PC, keyed by its short id (SessionMemory.ByShortId): one read of
     // every process, the command line read only of claude ones. On the pool, from RemoteHosting's memory sample.
     static IReadOnlyDictionary<string, long> SampleSessionMemory()
@@ -2385,7 +2397,10 @@ public partial class App : Application
         hostSettings = new Remote.WorkspaceHostSettings(manager);
         remoteLink = new Deskbar.Hosting.RemoteLinkHost(hostSettings,
             new Remote.DpapiSecretStore(Path.Combine(AppPaths.NewStateDir, "remote")),
-            UpdateService.DisplayVersion, trace: ClickTrace.Write);
+            UpdateService.DisplayVersion, trace: ClickTrace.Write,
+            // Sent in this PC's HostInfo when it serves a client, so the client's SSH terminal can run claude.exe by its
+            // full path (remote sessions step 7, SshAttach): an SSH logon has no user PATH.
+            claudePath: () => Deskbar.Windows.Claude.ClaudeLocator.Find().Match(path => (string?)path, () => null));
         var control = new Core.Control.RemoteControl(manager, visible =>
             floatingBar is not { } bar
                 ? Result.Failure("There is no bar to change (compatibility mode).")
@@ -3238,6 +3253,8 @@ public partial class App : Application
                 HostedBusy = sessionId => hostedStarts?.Busy(sessionId) ?? false,
                 // And the Stop button stops such a session's turn on the server (remote sessions step 5, part A).
                 HostedStop = (taskId, session) => hostedActs?.Stop(taskId, session) ?? Result.Failure("Deskbar is still starting up"),
+                // Open Claude on a hosted session (remote sessions step 7): ssh to its server and `claude attach` there.
+                HostedAttach = HostedAttachTarget,
                 TakingMessageChanged = claudeSessions.TakingMessageChanged,
                 // And what Deskbar is doing to it meanwhile, for the chat's working line (Deskbar task 05ff383d).
                 WakeStep = claudeSessions.WakeStepOf,

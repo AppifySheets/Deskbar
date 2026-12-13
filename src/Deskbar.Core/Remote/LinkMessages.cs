@@ -82,7 +82,16 @@ public sealed record Welcome(Guid ServerId, string Machine, string AppVersion) :
 // info and the load report (PR 2)", and the Linux host design's "The protocol: HostInfo and the load report"). Os is one of
 // HostOs. Machine and AppVersion repeat Welcome's own fields so the record can be kept on its own once the link is down.
 // Labels are words the person gives a server to steer placement (PR 3 adds the setting); empty until then.
-public sealed record HostInfo(string Os, string Machine, string AppVersion, ValueList<string> Labels);
+public sealed record HostInfo(string Os, string Machine, string AppVersion, ValueList<string> Labels)
+{
+    // How a client opens a terminal on one of this server's sessions over SSH (remote sessions step 7, SshAttach): the
+    // account an SSH client logs in as (SshAttach.ThisLogin, DOMAIN\user for a domain account), and the full path of
+    // claude.exe here, which an SSH logon cannot find on its own (the spike's item 6: no user PATH over SSH). Init
+    // properties and nullable, so a Welcome from an older server still reads (as null) and the client falls back to SSH's
+    // default login and a bare `claude`.
+    public string? Login { get; init; }
+    public string? Claude { get; init; }
+}
 
 public static class HostOs
 {
