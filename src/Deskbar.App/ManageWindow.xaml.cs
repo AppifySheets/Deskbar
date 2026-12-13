@@ -38,9 +38,13 @@ public partial class ManageWindow : Window
     // shown in one line under the resume box while it lasts. Optional for the same reason as `pro`.
     public ManageWindow(WorkspaceManager manager, bool compatibilityMode, TimeTracker? timeTracker = null, Func<bool>? taskbarAutoHides = null,
         ProActions? pro = null, IObservable<Maybe<string>>? claudeListProblem = null, ToolActions? tools = null,
-        IRemoteLink? remote = null, Deskbar.Core.Tasks.TaskIssueWriter? taskIssues = null)
+        IRemoteLink? remote = null, Deskbar.Core.Tasks.TaskIssueWriter? taskIssues = null,
+        Deskbar.Windows.Performance.ISystemStats? stats = null, Func<Deskbar.Core.Remote.ThisPcLoad>? placementLoad = null)
     {
         this.taskIssues = taskIssues;
+        // The Servers tab's "This PC now" (ManageWindow.Overflow.cs): the bar's readings and the load against the overflow line.
+        this.stats = stats;
+        this.placementLoad = placementLoad ?? (() => Deskbar.Core.Remote.ThisPcLoad.Unknown);
         this.manager = manager;
         this.timeTracker = timeTracker;
         this.pro = pro;
@@ -123,7 +127,7 @@ public partial class ManageWindow : Window
         // comes back to the front, so a setup finished in its terminal shows without reopening Manage.
         ShowTools();
         Activated += (_, _) => ShowTools();
-        // The remote link section (ManageWindow.Remote.cs): boxes filled once, status lines kept fresh until the window closes.
+        // The Servers tab (ManageWindow.Remote.cs, .Overflow.cs, .RunOn.cs): boxes filled once, rows kept fresh until the window closes.
         StartRemote();
         // The team intake box (ManageWindow.Intake.cs): filled now, kept in step with the setting until the window closes.
         StartTeamIntake();

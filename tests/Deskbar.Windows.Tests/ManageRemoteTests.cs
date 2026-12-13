@@ -11,8 +11,9 @@ using Deskbar.Core.Remote;
 
 namespace Deskbar.Windows.Tests;
 
-// Manage's "Claude sessions on another PC" section (ManageWindow.Remote.cs), against the real window and a fake link: what
-// could break is the wiring, the statuses reaching the text and the buttons reaching the link and the settings.
+// Manage's Servers tab (ManageWindow.Remote.cs, .Overflow.cs, .RunOn.cs; server-first placement PR 4, layout B), against
+// the real window and a fake link: what could break is the wiring, the statuses reaching the text and the buttons reaching
+// the link and the settings.
 public class ManageRemoteTests
 {
     sealed class FakeLink : IRemoteLink
@@ -45,15 +46,22 @@ public class ManageRemoteTests
     // One paired server with this status, as the link lists it.
     static IReadOnlyList<ServerLink> One(LinkStatus status) => [new ServerLink(ServerId, "WINSERVER", status)];
 
-    // The rows ShowServers builds, one per server: each row's Unpair button (if any) and its status line.
-    static IReadOnlyList<StackPanel> Rows(ManageWindow window) =>
-        Named<StackPanel>(window, "RemoteServersPanel").Children.OfType<StackPanel>().ToList();
+    // The Servers card's grid (ShowServers): each server's state line (the line under its name), or with none the one line
+    // that says so.
+    static Grid ServersGrid(ManageWindow window) => Named<Grid>(window, "RemoteServersGrid");
 
-    // The Unpair buttons on show (a row keeps its button, collapsed, while its server is not paired).
-    static IReadOnlyList<Button> UnpairButtons(ManageWindow window) =>
-        Rows(window).SelectMany(r => r.Children.OfType<Button>()).Where(b => b.Visibility == Visibility.Visible).ToList();
+    static IReadOnlyList<string> Lines(ManageWindow window) =>
+        ServersGrid(window).Children.OfType<FrameworkElement>()
+            .SelectMany(e => e is StackPanel p ? p.Children.OfType<TextBlock>() : e is TextBlock t ? [t] : [])
+            .Where(t => Equals(t.Tag, ManageWindow.ServerStateTag) || Equals(t.Tag, "no-server"))
+            .Select(t => t.Text).ToList();
 
-    static IReadOnlyList<string> Lines(ManageWindow window) => Rows(window).SelectMany(r => r.Children.OfType<TextBlock>()).Select(t => t.Text).ToList();
+    // The buttons on show in the grid with this caption, in row order.
+    static IReadOnlyList<Button> Buttons(ManageWindow window, string caption) =>
+        ServersGrid(window).Children.OfType<StackPanel>().SelectMany(p => p.Children.OfType<Button>())
+            .Where(b => (string)b.Content == caption && b.Visibility == Visibility.Visible).ToList();
+
+    static IReadOnlyList<Button> UnpairButtons(ManageWindow window) => Buttons(window, "Unpair");
 
     static WorkspaceManager Built()
     {
@@ -72,7 +80,7 @@ public class ManageRemoteTests
         var link = new FakeLink();
         var window = new ManageWindow(Built(), compatibilityMode: false, remote: link);
 
-        Assert.Equal(Visibility.Visible, Named<StackPanel>(window, "RemotePairRow").Visibility);
+        Assert.Equal(Visibility.Visible, Named<Border>(window, "RemotePairRow").Visibility);
         Assert.Empty(UnpairButtons(window));
         Assert.Equal(["Not paired with a server."], Lines(window));
 
@@ -84,22 +92,40 @@ public class ManageRemoteTests
         window.Close();
     });
 
-    // A refused client (the server forgot it, its certificate changed, or it speaks another protocol) is told "Pair again",
-    // so the boxes to pair again with have to be there, beside Unpair, which still clears the dead pairing.
+    // A refused client (the server forgot it, its certificate changed, or it speaks another protocol) is told "Pair again":
+    // its row has that button beside Unpair, and it opens the Add a server form filled in with the server's address.
     [Fact]
-    public void Refused_shows_the_pair_boxes_beside_unpair() => StaThread.Run(() =>
+    public void Refused_offers_pair_again_which_fills_in_the_form() => StaThread.Run(() =>
     {
         var link = new FakeLink { Servers = One(new(LinkState.Refused, "100.88.1.2:47821", Problem: "The server no longer knows this PC. Pair again.")) };
         var window = new ManageWindow(Built(), compatibilityMode: false, remote: link);
 
-        Assert.Equal(Visibility.Visible, Named<StackPanel>(window, "RemotePairRow").Visibility);
+        Assert.Equal(Visibility.Collapsed, Named<Border>(window, "RemotePairRow").Visibility);
         Assert.Single(UnpairButtons(window));
         Assert.Equal(["Refused: The server no longer knows this PC. Pair again."], Lines(window));
 
-        Named<TextBox>(window, "RemoteServerBox").Text = "100.88.1.2:47821";
+        Click(Assert.Single(Buttons(window, "Pair again")));
+        Assert.Equal(Visibility.Visible, Named<Border>(window, "RemotePairRow").Visibility);
+        Assert.Equal("100.88.1.2:47821", Named<TextBox>(window, "RemoteServerBox").Text);
         Named<TextBox>(window, "RemoteCodeBox").Text = "ABCDE-FGHJK";
         Click(Named<Button>(window, "RemotePairButton"));
         Assert.Equal([("100.88.1.2:47821", "ABCDE-FGHJK")], link.Pairs);
+        // The attempt has started: the form closes, and the row tells how it goes.
+        Assert.Equal(Visibility.Collapsed, Named<Border>(window, "RemotePairRow").Visibility);
+        window.Close();
+    });
+
+    [Fact]
+    public void Add_a_server_opens_the_form_and_cancel_closes_it() => StaThread.Run(() =>
+    {
+        var link = new FakeLink { Servers = One(new(LinkState.Connected, "100.88.1.2:47821", "WINSERVER", "2.6.190", DateTimeOffset.Now)) };
+        var window = new ManageWindow(Built(), compatibilityMode: false, remote: link);
+
+        Assert.Equal(Visibility.Collapsed, Named<Border>(window, "RemotePairRow").Visibility);
+        Click(Named<Button>(window, "RemoteAddServerButton"));
+        Assert.Equal(Visibility.Visible, Named<Border>(window, "RemotePairRow").Visibility);
+        Click(Named<Button>(window, "RemotePairCancel"));
+        Assert.Equal(Visibility.Collapsed, Named<Border>(window, "RemotePairRow").Visibility);
         window.Close();
     });
 
@@ -110,17 +136,17 @@ public class ManageRemoteTests
         var manager = Built();
         var window = new ManageWindow(manager, compatibilityMode: false, remote: link);
 
-        Assert.Equal(Visibility.Collapsed, Named<StackPanel>(window, "RemotePairRow").Visibility);
-        Assert.StartsWith("Connected to WINSERVER, Deskbar 2.6.190.", Assert.Single(Lines(window)));
+        Assert.Equal(Visibility.Collapsed, Named<Border>(window, "RemotePairRow").Visibility);
+        Assert.Equal("Connected, last heard just now", Assert.Single(Lines(window)));
         Click(Assert.Single(UnpairButtons(window)));
         // The button names its server by id, so two servers sharing a machine name stay apart.
         Assert.Equal([ServerId.ToString("D")], link.Unpaired);
 
-        // The server rows are disabled while the role is off, and the box switches the stored setting.
-        Assert.False(Named<StackPanel>(window, "RemoteServerPanel").IsEnabled);
+        // The server's settings are hidden while the role is off, and the switch drives the stored setting.
+        Assert.Equal(Visibility.Collapsed, Named<StackPanel>(window, "RemoteServerPanel").Visibility);
         Named<CheckBox>(window, "RemoteServerOnBox").IsChecked = true;
         Assert.True(manager.State.RemoteServer);
-        Assert.True(Named<StackPanel>(window, "RemoteServerPanel").IsEnabled);
+        Assert.Equal(Visibility.Visible, Named<StackPanel>(window, "RemoteServerPanel").Visibility);
 
         Click(Named<Button>(window, "RemoteShowCodeButton"));
         Assert.StartsWith("ABCDE-FGHJK  for 100.88.1.2:47821, valid until ", Named<TextBlock>(window, "RemoteCodeText").Text);
@@ -143,8 +169,8 @@ public class ManageRemoteTests
         };
         var window = new ManageWindow(Built(), compatibilityMode: false, remote: link);
 
-        Assert.Equal(2, Rows(window).Count);
-        Assert.Equal("Connecting to 100.88.1.3:47821…", Lines(window)[1]);
+        Assert.Equal(2, Lines(window).Count);
+        Assert.Equal("Connecting", Lines(window)[1]);
         Click(UnpairButtons(window)[1]);
         Assert.Equal([second.ToString("D")], link.Unpaired);
         window.Close();
@@ -158,6 +184,60 @@ public class ManageRemoteTests
 
         Assert.Equal(["Could not read the stored pairing: in use"], Lines(window));
         Assert.Empty(UnpairButtons(window));
+        window.Close();
+    });
+
+    // "Run sessions on": a stored setting is a row whose dropdown shows it, and a pick stores the new word, as `remote run-on`.
+    [Fact]
+    public void Run_sessions_on_shows_a_stored_folder_and_a_pick_stores_it() => StaThread.Run(() =>
+    {
+        var manager = Built();
+        Assert.True(manager.SetSessionHost(@"E:\repos\freight", "here").IsSuccess);
+        var link = new FakeLink { Servers = One(new(LinkState.Connected, "100.88.1.2:47821", "WINSERVER", "2.6.190", DateTimeOffset.Now)) };
+        var window = new ManageWindow(manager, compatibilityMode: false, remote: link);
+
+        var box = Assert.Single(Named<Grid>(window, "RunOnGrid").Children.OfType<ComboBox>());
+        Assert.Equal("here", ((PlacementChoice)((ComboBoxItem)box.SelectedItem).Tag).Word);
+        box.SelectedItem = box.Items.OfType<ComboBoxItem>().Single(i => i.Tag is PlacementChoice { Word: "WINSERVER" });
+        Assert.Equal("WINSERVER", SessionHosting.Of(manager.State.SessionHosts, @"E:\repos\freight"));
+        window.Close();
+    });
+
+    // The overflow card: an unset line reads as the gate it copies; Set stricter and Apply store a number, Reset clears it.
+    [Fact]
+    public void An_overflow_line_is_set_stricter_and_reset() => StaThread.Run(() =>
+    {
+        var manager = Built();
+        var link = new FakeLink();
+        var window = new ManageWindow(manager, compatibilityMode: false, remote: link);
+        var grid = Named<Grid>(window, "OverflowGrid");
+        Assert.Contains(grid.Children.OfType<Grid>().SelectMany(g => g.Children.OfType<TextBlock>()),
+            t => t.Text == $"Same as the busy hold ({manager.State.BusySettings.Memory}%)");
+        // The memory line is the second: Set stricter, a number, Apply.
+        var stricter = grid.Children.OfType<Grid>().SelectMany(g => g.Children.OfType<Button>()).Where(b => (string)b.Content == "Set stricter").ToList();
+        Click(stricter[1]);
+        var box = grid.Children.OfType<Grid>().SelectMany(g => g.Children.OfType<StackPanel>()).SelectMany(p => p.Children.OfType<TextBox>()).ElementAt(1);
+        box.Text = "75";
+        var apply = grid.Children.OfType<Grid>().SelectMany(g => g.Children.OfType<StackPanel>()).SelectMany(p => p.Children.OfType<Button>()).Where(b => (string)b.Content == "Apply").ElementAt(1);
+        Click(apply);
+        Assert.Equal(75, manager.State.OverflowMemory);
+        var reset = grid.Children.OfType<Grid>().SelectMany(g => g.Children.OfType<StackPanel>()).SelectMany(p => p.Children.OfType<Button>()).Where(b => (string)b.Content == "Reset").ElementAt(1);
+        Click(reset);
+        Assert.Null(manager.State.OverflowMemory);
+        window.Close();
+    });
+
+    // The server's labels as chips: typed and added as `remote labels` sets them.
+    [Fact]
+    public void A_label_typed_on_the_server_card_is_stored() => StaThread.Run(() =>
+    {
+        var manager = Built();
+        var window = new ManageWindow(manager, compatibilityMode: false, remote: new FakeLink());
+        var panel = Named<WrapPanel>(window, "RemoteLabelsPanel");
+
+        panel.Children.OfType<TextBox>().Single().Text = "GPU, big";
+        Click(panel.Children.OfType<Button>().Single(b => (string)b.Content == "+ Add"));
+        Assert.Equal(["gpu", "big"], manager.State.RemoteLabels);
         window.Close();
     });
 }
