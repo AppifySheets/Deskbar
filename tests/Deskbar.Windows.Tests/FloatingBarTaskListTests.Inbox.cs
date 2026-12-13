@@ -624,7 +624,7 @@ public partial class FloatingBarTaskListTests
     [Fact]
     public void The_add_box_and_row_take_the_inbox_look_only_with_the_inbox_and_come_back_as_they_were() => StaThread.Run(() =>
     {
-        using var t = Build(startClaude: _ => null);
+        using var t = Build(startClaude: _ => { });
         t.Tasks.AddNote("One", t.Gepha);
         var oldFill = t.Box.Background;
         var oldEdge = t.Box.BorderBrush;

@@ -3248,6 +3248,8 @@ public partial class App : Application
                 // Inside the usage reserve his own start asks first (task 7b445bda, App.ReserveAsk.cs).
                 GoPastReserve = GoPastReserve,
                 PickFolder = PickClaudeFolder,
+                // Several folders, or none: the pick window, with its ticks for what is offered (task 00a32cb6).
+                AskFolder = FolderPickWindow.Ask,
                 // A workspace's chosen folder is trusted in Claude Code's own file (task 50b61120).
                 TrustFolder = folder => Deskbar.Hosting.ClaudeTrustFile.Accept(Deskbar.Hosting.ClaudeTrustFile.DefaultPath, folder),
                 // The folder the workspace was given in the New workspace dialog (task 6edcc65a), read at each start so
@@ -3696,7 +3698,7 @@ public partial class App : Application
                 // EditorFolder.Best), each window offering its current title and the one it had before a rename. Two
                 // windows on the same folder are both VS Code, so the first serves for the icon.
                 SessionWindow = SessionWindowOf,
-                // A line menu's "Start Claude on this" (Task 9): ClaudeTaskActions.Offer, which may open a pick list.
+                // A line menu's "Start Claude on this" (Task 9): ClaudeTaskActions.Offer, which may open the folder pick window.
                 StartClaude = id => claudeActions?.Offer(id),
                 // "Start when there's room" under it (Deskbar task a535cefa): a start that waits its turn for a free slot.
                 StartWhenRoom = id => claudeActions?.OfferWhenRoom(id),

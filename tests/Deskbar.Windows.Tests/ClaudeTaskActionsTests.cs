@@ -99,6 +99,11 @@ public class ClaudeTaskActionsTests
         // The skills Claude Code last listed per folder (task 3a872301); none for a folder never asked.
         public Func<string, Maybe<IReadOnlyList<string>>> Kept { get; set; } = _ => Maybe<IReadOnlyList<string>>.None;
 
+        // The folder pick window (task 00a32cb6, seams.AskFolder): every pick shown is recorded, and answered by Pick, which
+        // cancels unless a test says otherwise.
+        public List<FolderPick> Picks { get; } = [];
+        public Func<FolderPick, Maybe<string>> Pick { get; set; } = _ => Maybe<string>.None;
+
         public ClaudeTaskActions Actions { get; }
 
         // `background`: where the trust before a picked folder's start is written (task f77ad68c); at once unless a test
@@ -146,6 +151,11 @@ public class ClaudeTaskActionsTests
                     return Installs;
                 },
                 ClaudeInstalled = () => Installed,
+                AskFolder = pick =>
+                {
+                    Picks.Add(pick);
+                    return Pick(pick);
+                },
                 MissingTools = () => Missing,
                 SkillsKept = folder => Kept(folder),
                 Tell = Told.Add,
@@ -570,7 +580,7 @@ public class ClaudeTaskActionsTests
         Assert.False(rig.Actions.CanOpen(task));
 
         rig.StartAnswer = _ => Result.Success("6785e6b5-0d8f-4a51-9a3e-1c2b3d4e5f60");
-        Assert.Null(rig.Actions.Offer(task.Id));
+        rig.Actions.Offer(task.Id);
         rig.Settle();
 
         Assert.Empty(rig.Asked);
@@ -710,13 +720,13 @@ public class ClaudeTaskActionsTests
         var task = rig.ClaudeTask();
         rig.Listed(Agent(SessionId, background: true));
 
-        Assert.Null(rig.Actions.Offer(task.Id));
+        rig.Actions.Offer(task.Id);
         Assert.Equal([ClaudeTaskActions.AnotherSessionQuestion], rig.Asked);
         Assert.Empty(rig.Starts);
 
         rig.Confirms = true;
         rig.StartAnswer = _ => Result.Success("6785e6b5-0d8f-4a51-9a3e-1c2b3d4e5f60");
-        Assert.Null(rig.Actions.Offer(task.Id));
+        rig.Actions.Offer(task.Id);
         rig.Settle();
 
         Assert.Equal([("Fix the bar", Folder)], rig.Starts);
@@ -725,10 +735,10 @@ public class ClaudeTaskActionsTests
     });
 
     // Spec, "Choosing the folder": a task with no sessions offers the repos its workspace knows (its tasks' sessions'
-    // repos and its VS Code windows' folders, resolved through them), and several make a pick list at the pointer ending
-    // with "Choose a folder…". A pick starts there.
+    // repos and its VS Code windows' folders, resolved through them), and several open the folder pick window (task 00a32cb6),
+    // which ends with "Choose a folder…". A pick starts there.
     [Fact]
-    public void Several_folders_offer_a_pick_list_ending_in_Choose_a_folder() => StaThread.Run(() =>
+    public void Several_folders_open_the_pick_window() => StaThread.Run(() =>
     {
         using var rig = new Rig();
         rig.Tasks.Create("A", rig.Sparrow, new TaskSession("s-a", @"C:\repos\Deskbar\.claude\worktrees\a", DateTimeOffset.UnixEpoch, Maybe<DateTimeOffset>.None));
@@ -737,18 +747,68 @@ public class ClaudeTaskActionsTests
         var note = rig.Tasks.AddNote("Write the docs", rig.Sparrow).Value;
         rig.Listed();
 
-        var menu = rig.Actions.Offer(note.Id);
+        rig.Pick = pick => pick.Offered[0];
+        rig.Actions.Offer(note.Id);
 
-        Assert.NotNull(menu);
-        Assert.Equal([@"C:\repos\Deskbar", @"E:\work\iam.ge", "-", ClaudeTaskActions.ChooseFolderItem],
-            menu.Items.Cast<object>().Select(i => i is MenuItem { Header: TextBlock text } ? text.Text : "-"));
+        var pick = Assert.Single(rig.Picks);
+        Assert.Equal([@"C:\repos\Deskbar", @"E:\work\iam.ge"], pick.Offered);
+        Assert.Equal("Write the docs", pick.TaskTitle);
         Assert.Empty(rig.Asked);
-
-        menu.Items.OfType<MenuItem>().First().RaiseEvent(new System.Windows.RoutedEventArgs(MenuItem.ClickEvent));
-        menu.IsOpen = false;
         // A pick is trusted first and started from the UI scheduler after it (task f77ad68c).
         rig.Settle();
         Assert.Equal([("Write the docs", @"C:\repos\Deskbar")], rig.Starts);
+    });
+
+    // Task 00a32cb6 (Petre: "choose folder dialog should be a proper window with the ability to uncheck what i don't want
+    // to be offered in the future"). The pick window's boxes act on the task's workspace at once, while it stays open: an
+    // untick hides the folder (Workspace.HiddenFolders), a tick offers it again, and the next pick lists it as hidden.
+    // "Always start here" makes it the workspace's folder, and the window then answers with it, so the start goes there.
+    [Fact]
+    public void The_pick_windows_ticks_hide_and_offer_folders_on_the_workspace() => StaThread.Run(() =>
+    {
+        using var rig = new Rig();
+        rig.Tasks.Create("A", rig.Sparrow, new TaskSession("s-a", @"C:\repos\Deskbar\.claude\worktrees\a", DateTimeOffset.UnixEpoch, Maybe<DateTimeOffset>.None));
+        rig.Tasks.Create("B", rig.Gepha, new TaskSession("s-b", @"E:\work\iam.ge", DateTimeOffset.UnixEpoch, Maybe<DateTimeOffset>.None));
+        rig.EditorNames = ["iam.ge"];
+        var note = rig.Tasks.AddNote("Write the docs", rig.Sparrow).Value;
+        rig.Listed();
+        IReadOnlyCollection<string> Hidden() => rig.Harness.Manager.State.Workspaces.Single(w => w.Id == rig.Sparrow).HiddenFolders;
+
+        // Untick, tick again, untick: cancelled, so nothing starts, and the folder stays hidden.
+        rig.Pick = pick =>
+        {
+            Assert.True(pick.CanForget);
+            Assert.True(pick.Forget(@"E:\work\iam.ge").IsSuccess);
+            Assert.Equal([@"E:\work\iam.ge"], Hidden());
+            Assert.True(pick.Offer(@"E:\work\iam.ge").IsSuccess);
+            Assert.Empty(Hidden());
+            Assert.True(pick.Forget(@"E:\work\iam.ge").IsSuccess);
+            return Maybe<string>.None;
+        };
+        rig.Actions.Offer(note.Id);
+        rig.Settle();
+        Assert.Empty(rig.Starts);
+        Assert.Equal([@"E:\work\iam.ge"], Hidden());
+
+        // The next pick no longer offers it, which leaves one folder: that one starts without a window.
+        rig.Actions.Offer(note.Id);
+        rig.Settle();
+        Assert.Single(rig.Picks);
+        Assert.Equal([("Write the docs", @"C:\repos\Deskbar")], rig.Starts);
+
+        // With the folder offered again and a second note, "Always start here" stores it on the workspace and starts there.
+        rig.Harness.Manager.ShowWorkspaceFolder(rig.Sparrow, @"E:\work\iam.ge");
+        var second = rig.Tasks.AddNote("Second", rig.Sparrow).Value;
+        rig.Pick = pick =>
+        {
+            Assert.Empty(pick.Hidden);
+            Assert.True(pick.AlwaysHere(@"E:\work\iam.ge").IsSuccess);
+            return @"E:\work\iam.ge";
+        };
+        rig.Actions.Offer(second.Id);
+        rig.Settle();
+        Assert.Equal(@"E:\work\iam.ge", rig.Harness.Manager.State.Workspaces.Single(w => w.Id == rig.Sparrow).Folder);
+        Assert.Equal(("Second", @"E:\work\iam.ge"), rig.Starts.Last());
     });
 
     // Task 6a57f59b (Petre: "and it's waiting on me"): a task the keeper gave up on (its session could not be resumed)
@@ -890,18 +950,16 @@ public class ClaudeTaskActionsTests
         var lone = rig.ClaudeTask();
         rig.Listed();
 
-        Assert.Null(rig.Actions.Offer(lone.Id));
+        rig.Actions.Offer(lone.Id);
         rig.Settle();
         Assert.Single(rig.Starts);
         Assert.Empty(rig.Order);
 
         rig.Tasks.Create("B", rig.Sparrow, new TaskSession("s-b", @"E:\work\iam.ge", DateTimeOffset.UnixEpoch, Maybe<DateTimeOffset>.None));
         var note = rig.Tasks.AddNote("Write the docs", rig.Sparrow).Value;
-        var menu = rig.Actions.Offer(note.Id);
-        Assert.NotNull(menu);
-        menu.Items.OfType<MenuItem>().First(i => i.Header is TextBlock { Text: @"E:\work\iam.ge" })
-            .RaiseEvent(new System.Windows.RoutedEventArgs(MenuItem.ClickEvent));
-        menu.IsOpen = false;
+        rig.Pick = _ => @"E:\work\iam.ge";
+        rig.Actions.Offer(note.Id);
+        Assert.Single(rig.Picks);
         rig.Settle();
         Assert.Equal([@"trust E:\work\iam.ge"], rig.Order);
     });
@@ -1185,7 +1243,7 @@ public class ClaudeTaskActionsTests
         rig.Listed();
         var before = rig.Harness.Desktops.CurrentId;
 
-        Assert.Null(rig.Actions.OfferInBackground(task.Id));
+        rig.Actions.OfferInBackground(task.Id);
         rig.Settle();
 
         Assert.Equal([("Fix the bar", Folder)], rig.Starts);
@@ -1211,7 +1269,7 @@ public class ClaudeTaskActionsTests
         rig.Listed();
         var windowsWhenOpened = new List<int>();
 
-        Assert.Null(rig.Actions.OfferInBackgroundAndOpen(task.Id, () => windowsWhenOpened.Add(rig.OpenedWindows.Count)));
+        rig.Actions.OfferInBackgroundAndOpen(task.Id, () => windowsWhenOpened.Add(rig.OpenedWindows.Count));
         rig.Settle();
 
         Assert.Equal([("Fix the bar", Folder)], rig.Starts);
@@ -1234,7 +1292,7 @@ public class ClaudeTaskActionsTests
         rig.Listed();
         rig.StartAnswer = _ => Result.Failure<string>("claude exited with code 1.");
 
-        Assert.Null(rig.Actions.OfferInBackgroundAndOpen(task.Id));
+        rig.Actions.OfferInBackgroundAndOpen(task.Id);
         rig.Settle();
 
         Assert.Contains("claude exited with code 1.", Assert.Single(rig.Told), StringComparison.Ordinal);
@@ -1251,7 +1309,7 @@ public class ClaudeTaskActionsTests
         Assert.True(rig.Tasks.Close(task.Id, stoppingClaude: true, anyway: true).IsSuccess);
         var opened = 0;
 
-        Assert.Null(rig.Actions.OfferInBackgroundAndOpen(task.Id, () => opened++));
+        rig.Actions.OfferInBackgroundAndOpen(task.Id, () => opened++);
         rig.Settle();
 
         Assert.Empty(rig.Starts);
@@ -1272,7 +1330,7 @@ public class ClaudeTaskActionsTests
         rig.Listed();
         rig.PastReserve = false;
 
-        Assert.Null(rig.Actions.OfferInBackgroundAndOpen(task.Id));
+        rig.Actions.OfferInBackgroundAndOpen(task.Id);
         rig.Settle();
 
         Assert.Equal([(task.Title, Folder)], rig.Starts);
@@ -1294,7 +1352,7 @@ public class ClaudeTaskActionsTests
         rig.Listed();
         var before = rig.Harness.Desktops.CurrentId;
 
-        Assert.Null(rig.Actions.Offer(task.Id));
+        rig.Actions.Offer(task.Id);
         rig.Settle();
 
         Assert.Equal([("Fix the bar", Folder)], rig.Starts);
@@ -1319,7 +1377,7 @@ public class ClaudeTaskActionsTests
         rig.Listed();
         rig.StartAnswer = _ => Result.Failure<string>("claude exited with code 1.");
 
-        Assert.Null(rig.Actions.OfferInBackground(task.Id));
+        rig.Actions.OfferInBackground(task.Id);
         rig.Settle();
 
         Assert.Contains("claude exited with code 1.", Assert.Single(rig.Told), StringComparison.Ordinal);
@@ -1339,7 +1397,7 @@ public class ClaudeTaskActionsTests
         // task 37cd7081) and the task not finished (task 579f2e4c).
         Assert.True(rig.Tasks.Close(task.Id, stoppingClaude: true, anyway: true).IsSuccess);
 
-        Assert.Null(rig.Actions.OfferInBackground(task.Id));
+        rig.Actions.OfferInBackground(task.Id);
         rig.Settle();
 
         Assert.Empty(rig.Starts);
@@ -1361,7 +1419,7 @@ public class ClaudeTaskActionsTests
         rig.Listed();
         rig.PastReserve = false;
 
-        Assert.Null(rig.Actions.OfferInBackground(task.Id));
+        rig.Actions.OfferInBackground(task.Id);
         rig.Settle();
 
         Assert.Equal([OwnWork.AddAndStart], rig.ReserveAsked);
@@ -1382,7 +1440,7 @@ public class ClaudeTaskActionsTests
         var task = rig.ClaudeTask();
         rig.Listed();
 
-        Assert.Null(rig.Actions.OfferInBackground(task.Id));
+        rig.Actions.OfferInBackground(task.Id);
         rig.Settle();
 
         Assert.Equal([task.Title], rig.UncappedStarts);
@@ -1400,7 +1458,7 @@ public class ClaudeTaskActionsTests
         rig.Listed();
         rig.PastReserve = false;
 
-        Assert.Null(rig.Actions.Offer(task.Id));
+        rig.Actions.Offer(task.Id);
         rig.Settle();
 
         Assert.Equal([OwnWork.Start], rig.ReserveAsked);
@@ -1426,13 +1484,15 @@ public class ClaudeTaskActionsTests
         rig.Listed();
         rig.PastReserve = yes;
 
-        var menu = rig.Actions.Offer(note.Id);
+        // The reserve is asked only once the pick has answered.
+        rig.Pick = pick =>
+        {
+            Assert.Empty(rig.ReserveAsked);
+            return pick.Offered[0];
+        };
+        rig.Actions.Offer(note.Id);
 
-        Assert.NotNull(menu);
-        Assert.Empty(rig.ReserveAsked);
-
-        menu.Items.OfType<MenuItem>().First().RaiseEvent(new System.Windows.RoutedEventArgs(MenuItem.ClickEvent));
-        menu.IsOpen = false;
+        Assert.Single(rig.Picks);
         // The pick is trusted first and started from the UI scheduler after it (task f77ad68c).
         rig.Settle();
         Assert.Equal([OwnWork.Start], rig.ReserveAsked);
@@ -1441,7 +1501,7 @@ public class ClaudeTaskActionsTests
     });
 
     // PickFolder is Offer's folder half, which a repeat set from the menu uses too (task 0b78269e): one folder is the
-    // answer at once, with no menu.
+    // answer at once, with no pick window.
     [Fact]
     public void PickFolder_with_one_folder_answers_at_once()
     {
@@ -1449,7 +1509,7 @@ public class ClaudeTaskActionsTests
         var task = rig.ClaudeTask();
         var chosen = new List<string>();
 
-        Assert.Null(rig.Actions.PickFolder(task, chosen.Add));
+        rig.Actions.PickFolder(task, chosen.Add);
 
         Assert.Equal([Folder], chosen);
         Assert.Empty(rig.Starts);
@@ -1463,7 +1523,7 @@ public class ClaudeTaskActionsTests
         var task = rig.ClaudeTask();
         Assert.True(rig.Harness.Manager.SetClaudeTasks(false).IsSuccess);
 
-        Assert.Null(rig.Actions.Offer(task.Id));
+        rig.Actions.Offer(task.Id);
         Assert.True(rig.Actions.Start(task, Folder).IsFailure);
 
         Assert.Equal([ClaudeTaskActions.FeatureOff], rig.Told);
@@ -1887,7 +1947,7 @@ public class ClaudeTaskActionsTests
         rig.Listed(Agent(SessionId, background: true));
         Assert.True(rig.Tasks.Close(task.Id, stoppingClaude: true).IsSuccess);
 
-        Assert.Null(rig.Actions.Offer(task.Id));
+        rig.Actions.Offer(task.Id);
         var started = rig.Actions.Start(task, Folder);
 
         Assert.Equal([RemoteControl.ClosedTaskRefusal], rig.Told);
@@ -1918,7 +1978,7 @@ public class ClaudeTaskActionsTests
         rig.Kept = folder => folder == SkillFolderA ? Skills("humanizer") : Skills("humanizer", "refresh-pr");
         var task = SkillRig(rig);
 
-        Assert.Null(rig.Actions.Offer(task.Id));
+        rig.Actions.Offer(task.Id);
         rig.Settle();
 
         Assert.Equal([("/refresh-pr 245", SkillFolderB)], rig.Starts);
@@ -1930,11 +1990,9 @@ public class ClaudeTaskActionsTests
         using var rig = new Rig();
         var task = SkillRig(rig);
 
-        var menu = rig.Actions.Offer(task.Id);
+        rig.Actions.Offer(task.Id);
 
-        Assert.NotNull(menu);
-        Assert.Equal([SkillFolderA, SkillFolderB, "-", ClaudeTaskActions.ChooseFolderItem],
-            menu.Items.Cast<object>().Select(i => i is MenuItem { Header: TextBlock text } ? text.Text : "-"));
+        Assert.Equal([SkillFolderA, SkillFolderB], Assert.Single(rig.Picks).Offered);
         Assert.Empty(rig.Starts);
     });
 
@@ -1945,11 +2003,9 @@ public class ClaudeTaskActionsTests
         rig.Kept = _ => Skills("humanizer");
         var task = SkillRig(rig);
 
-        var menu = rig.Actions.Offer(task.Id);
+        rig.Actions.Offer(task.Id);
 
-        Assert.NotNull(menu);
-        Assert.Equal([SkillFolderA, SkillFolderB, "-", ClaudeTaskActions.ChooseFolderItem],
-            menu.Items.Cast<object>().Select(i => i is MenuItem { Header: TextBlock text } ? text.Text : "-"));
+        Assert.Equal([SkillFolderA, SkillFolderB], Assert.Single(rig.Picks).Offered);
         Assert.Empty(rig.Starts);
     });
 

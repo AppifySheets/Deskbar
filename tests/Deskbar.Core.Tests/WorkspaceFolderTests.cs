@@ -147,4 +147,22 @@ public class WorkspaceFolderTests
         Assert.Empty(manager.State.Workspaces.Single().HiddenFolders);
         Assert.True(manager.ShowHiddenWorkspaceFolders(Guid.NewGuid()).IsFailure);
     }
+
+    // A tick put back in the folder pick window (task 00a32cb6): that one folder is offered again, matched in any case and
+    // with a trailing separator, and the others stay hidden. A folder not hidden changes nothing.
+    [Fact]
+    public void Showing_one_hidden_folder_leaves_the_others_hidden()
+    {
+        var manager = Started();
+        var id = manager.InsertWorkspace("Fresh", 0).Value.Id;
+        manager.HideWorkspaceFolder(id, @"E:\repos\Old");
+        manager.HideWorkspaceFolder(id, @"E:\repos\Other");
+
+        Assert.True(manager.ShowWorkspaceFolder(id, @"e:\REPOS\old\").IsSuccess);
+        Assert.Equal([@"E:\repos\Other"], manager.State.Workspaces.Single().HiddenFolders);
+
+        Assert.True(manager.ShowWorkspaceFolder(id, @"E:\repos\Never").IsSuccess);
+        Assert.Equal([@"E:\repos\Other"], manager.State.Workspaces.Single().HiddenFolders);
+        Assert.True(manager.ShowWorkspaceFolder(Guid.NewGuid(), @"E:\repos\Other").IsFailure);
+    }
 }

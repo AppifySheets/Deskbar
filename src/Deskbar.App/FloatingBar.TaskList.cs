@@ -2753,9 +2753,9 @@ public partial class FloatingBar
     // "Start Claude on this" on the note just added, run once the add's own work has settled (the paint, the selection),
     // as the line menu's item runs once its menu has closed. The keyboard is still the bar's (CommitTaskNote kept it):
     // handed back before this, the folder pick list would open while another app had the foreground, so its arrows and
-    // Esc went to that app, and a refusal's message box could open behind it (review of task 3c40dec9). So a pick list,
-    // when it opens, holds the bar still the way the bar's own menus do, and the Claude window it leads to takes the
-    // front; otherwise (one folder started, or a refusal told) the keyboard goes back to where Petre was typing now.
+    // Esc went to that app, and a refusal's message box could open behind it (review of task 3c40dec9). The folder pick
+    // window (task 00a32cb6) is modal and has answered by the time the start returns, so the keyboard goes back to where
+    // Petre was typing once it has, as after a start in the task's one folder or a refusal told.
     //
     // Since task 7b17a573 the start runs in the background (StartClaudeInBackground, the App's
     // ClaudeTaskActions.OfferInBackground): no Claude terminal opens, so with one folder the keyboard goes straight back to
@@ -2781,23 +2781,14 @@ public partial class FloatingBar
         }
         Dispatcher.BeginInvoke(() =>
         {
-            if ((opener is not null ? opener(id, Opened) : AddedTaskStarter!(id)) is { } pick)
-            {
-                HoldFadeWhileOpen(pick);
-                // In the background no Claude window comes to the front after the pick (review of task 7b17a573), so
-                // the keyboard would stay in the bar's idle box and the next keystrokes meant for the terminal would land
-                // there. Once the list has closed and whatever its item opened has had its turn (Background priority),
-                // the keyboard goes back, but only while the bar itself still has it: "Choose a folder…" or a refusal's
-                // message box in front keeps it.
-                if (StartClaudeInBackground is not null || opener is not null)
-                    pick.Closed += (_, _) => Dispatcher.BeginInvoke(() => HandBackAfterPick(PickBoxWaits, () => windowOpened), DispatcherPriority.Background);
-                pick.Closed += (_, _) => RepaintAfterStart();
-            }
-            else
-            {
-                if (!windowOpened) GiveTaskKeyboardBack();
-                RepaintAfterStart();
-            }
+            // The folder pick, when there is one, is a modal window (FolderPickWindow, task 00a32cb6) and has answered
+            // by the time the start returns, boxes after it included (the usage reserve's question, a refusal), so the
+            // keyboard goes back here, as it always did after a start in a task's one folder. Until that task the pick
+            // was a menu, held open with the bar's fade and followed by a hand-back that waited out the boxes it opened.
+            if (opener is not null) opener(id, Opened);
+            else AddedTaskStarter!(id);
+            if (!windowOpened) GiveTaskKeyboardBack();
+            RepaintAfterStart();
         }, DispatcherPriority.Input);
     }
 
@@ -2811,36 +2802,6 @@ public partial class FloatingBar
         {
             if (!TaskListMustWait) PaintTaskList();
         }, DispatcherPriority.Background);
-
-    // The keyboard goes back once the pick is over, BOXES INCLUDED (Deskbar task 27fd078f). The usage reserve's question
-    // now comes after the folder is picked (ClaudeTaskActions.Offer: a pick list opened the moment a box closed showed
-    // nothing). A pick list's item clicks once its menu has closed, so that box, like "Choose a folder…"'s picker, is open
-    // when this first runs, inside its modal loop. A check made only then found the box in front and gave up, and when
-    // the box closed the bar was in front again with the keyboard still in its idle box. So while a dialog of Deskbar's
-    // own (#32770: a message box, Windows' folder picker) is in front this looks again a little later, and hands back
-    // once the bar is in front once more. Any other window in front means Petre went elsewhere: nothing is taken from it.
-    // `windowOpened` (the open-in-window start, task 567c28f9) is asked first on every look: once the task's window is
-    // opening, the keyboard is its, even while the bar is still in front because the shell has not placed it yet.
-    void HandBackAfterPick(int waitsLeft, Func<bool>? windowOpened = null)
-    {
-        if (windowOpened?.Invoke() == true) return;
-        var front = ForegroundWindow();
-        if (front == new System.Windows.Interop.WindowInteropHelper(this).Handle) GiveTaskKeyboardBack();
-        else if (waitsLeft > 0 && IsOwnWindow(front) && WindowClassOf(front) == "#32770")
-            DispatcherUndoTimer(PickBoxWait, () => HandBackAfterPick(waitsLeft - 1, windowOpened));
-    }
-
-    // How often, and for how long (600 x 200 ms: two minutes), a box opened by the pick is waited on before the hand-back
-    // gives up; a box left open longer than that, the keyboard stays where it is.
-    static readonly TimeSpan PickBoxWait = TimeSpan.FromMilliseconds(200);
-    const int PickBoxWaits = 600;
-
-    static string WindowClassOf(nint hwnd)
-    {
-        var buffer = new char[64];
-        var length = hwnd == 0 ? 0 : Windows.Monitoring.NativeMethods.GetClassNameW(hwnd, buffer, buffer.Length);
-        return new string(buffer, 0, Math.Max(0, length));
-    }
 
     // For the tests: the add row's Start Claude button.
     internal Button? TaskAddStartClaudeButton => taskAddStartClaude;

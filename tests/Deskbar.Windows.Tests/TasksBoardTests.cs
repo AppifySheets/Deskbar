@@ -98,7 +98,7 @@ public partial class TasksBoardTests
         Func<TaskItem, string, Result>? openSession = null, IObservable<System.Reactive.Unit>? sessionsChanged = null,
         string edge = "right", double width = Wide, Func<TaskItem, int>? workingOf = null, double? screenDips = null,
         string? stateDir = null, Action<string>? openImage = null, Action<byte[]>? openPendingImage = null, Func<Result>? openManager = null, Action<Uri>? openUri = null,
-        Func<TaskItem, Action<string>, ContextMenu?>? pickFolder = null, Func<Guid, Result>? runNow = null,
+        Action<TaskItem, Action<string>>? pickFolder = null, Func<Guid, Result>? runNow = null,
         Func<string, Maybe<string>>? askRepeat = null, Func<string, bool>? folderExists = null,
         Func<TaskSession, Maybe<string>>? transcriptOf = null,
         Func<Guid, Task<IReadOnlyList<SkillChoice>>>? taskSkills = null, Action<Guid>? startClaudeInBackground = null,
@@ -2513,7 +2513,6 @@ public partial class TasksBoardTests
         using var t = Build(pickFolder: (_, chosen) =>
         {
             chosen(@"C:\repos\x\.claude\worktrees\topic");
-            return null;
         });
         var id = t.Tasks.AddNote("a", t.Gepha).Value.Id;
         t.Controller.Show();
@@ -2542,7 +2541,6 @@ public partial class TasksBoardTests
         {
             picked++;
             chosen(@"C:\repos\other");
-            return null;
         });
         var id = t.Tasks.AddNote("a", t.Gepha).Value.Id;
         Assert.True(t.Tasks.SetRepeat(id, new TaskRepeat(TaskRepeats.Parse("daily 09:00").Value, "haiku", kept)).IsSuccess);
@@ -2565,7 +2563,6 @@ public partial class TasksBoardTests
         {
             picked++;
             chosen(@"C:\repos\other");
-            return null;
         });
         var id = t.Tasks.AddNote("a", t.Gepha).Value.Id;
         Assert.True(t.Tasks.SetRepeat(id, new TaskRepeat(TaskRepeats.Parse("daily 09:00").Value, "haiku", @"C:\repos\gone")).IsSuccess);
@@ -2628,7 +2625,6 @@ public partial class TasksBoardTests
         using var t = Build(pickFolder: (task, chosen) =>
         {
             chosen(@"C:\repos\x");
-            return null;
         });
         var id = t.Tasks.AddNote("a", t.Gepha).Value.Id;
         t.Controller.Show();

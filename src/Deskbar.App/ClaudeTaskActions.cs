@@ -1421,7 +1421,7 @@ public sealed class ClaudeTaskActions : IDisposable
     // `claude --bg` answers and the list shows the session, the start button is gone from the panel's line and thread
     // (TaskRowView.Starting) and the task's own window says Claude is starting; then the line shows the session working.
     // A failure is told as before (StartFailed). Open Claude on the task is the way to its terminal.
-    public ContextMenu? Offer(Guid id) => Offer(id, fromAddBox: false);
+    public void Offer(Guid id) => Offer(id, fromAddBox: false);
 
     /// <summary>
     /// <see cref="Offer"/> for the add boxes' Enter (Ctrl+Enter until task 64c9eb8f) and play button (task 7b17a573; Petre: "only start a task and
@@ -1431,7 +1431,7 @@ public sealed class ClaudeTaskActions : IDisposable
     /// chip lists the task, lit as the last add-box start (<see cref="LastAddStart"/>). A failed start is still told the
     /// loud way, as Offer's is, since it needs Petre: nothing runs and nothing else would say so.
     /// </summary>
-    public ContextMenu? OfferInBackground(Guid id) => Offer(id, fromAddBox: true);
+    public void OfferInBackground(Guid id) => Offer(id, fromAddBox: true);
 
     /// <summary>
     /// <see cref="OfferInBackground"/>, and once the start has gone off, the task's own window opened and brought to
@@ -1444,7 +1444,7 @@ public sealed class ClaudeTaskActions : IDisposable
     /// <param name="id">The task.</param>
     /// <param name="opened">Run just before the window opens, so the bar's add row keeps the keyboard off a window that
     /// is about to take it; not run when no window opens.</param>
-    public ContextMenu? OfferInBackgroundAndOpen(Guid id, Action? opened = null) => Offer(id, fromAddBox: true, openWindow: true, opened);
+    public void OfferInBackgroundAndOpen(Guid id, Action? opened = null) => Offer(id, fromAddBox: true, openWindow: true, opened);
 
     /// <summary>
     /// The task the last add-box start was for (<see cref="OfferInBackground"/>, once its folder was chosen and the usage
@@ -1456,19 +1456,19 @@ public sealed class ClaudeTaskActions : IDisposable
     // usage reserve's No keeps the task unstarted it is shown in the panel (ShowHeldTask). Both kinds of start run in the
     // background. `openWindow` (OfferInBackgroundAndOpen) opens the task's window once the start has gone off, running
     // `opened` just before.
-    ContextMenu? Offer(Guid id, bool fromAddBox, bool openWindow = false, Action? opened = null)
+    void Offer(Guid id, bool fromAddBox, bool openWindow = false, Action? opened = null)
     {
-        if (tasks.Board.Tasks.FirstOrDefault(t => t.Id == id) is not { } task) return null;
+        if (tasks.Board.Tasks.FirstOrDefault(t => t.Id == id) is not { } task) return;
         if (!manager.State.ClaudeTasksInEffect)
         {
             seams.Tell(FeatureOff);
-            return null;
+            return;
         }
         // Final review, item 12: refused up front, before any question or pick list (see Start).
         if (!task.IsOpen)
         {
             seams.Tell(RemoteControl.ClosedTaskRefusal);
-            return null;
+            return;
         }
         // THE FOLDER FIRST, THE QUESTIONS AFTER IT (Deskbar task 27fd078f; Petre, of the usage reserve's box on a task
         // whose workspace has no folder of its own: "yes doesn't start it"). The two questions below used to come before
@@ -1481,7 +1481,7 @@ public sealed class ClaudeTaskActions : IDisposable
         // before. The pick list's own trace lines (PickList) say whether it opened and how it closed, should this return.
         //
         // The user's own click: not held by the cap (C3 of the limit-resume fix).
-        return PickFolder(task, (folder, picked) =>
+        PickFolder(task, (folder, picked) =>
         {
             // The task as the board has it now: the pick list can stay open a while, and a session may have joined meanwhile.
             var now = Current(task.Id).GetValueOrDefault(task);
@@ -1575,20 +1575,20 @@ public sealed class ClaudeTaskActions : IDisposable
     //     thread, and the "Waits to start" line is gone by then, so the note would look as if nothing had been asked
     //     (review of the branch). He asked for this start, so a start that cannot go needs him, whenever it fails.
     // A folder he picked from the list is trusted before the start, as Offer's is (task f77ad68c): it is his own pick.
-    public ContextMenu? OfferWhenRoom(Guid id)
+    public void OfferWhenRoom(Guid id)
     {
-        if (tasks.Board.Tasks.FirstOrDefault(t => t.Id == id) is not { } task) return null;
+        if (tasks.Board.Tasks.FirstOrDefault(t => t.Id == id) is not { } task) return;
         if (!manager.State.ClaudeTasksInEffect)
         {
             seams.Tell(FeatureOff);
-            return null;
+            return;
         }
         if (!task.IsOpen)
         {
             seams.Tell(RemoteControl.ClosedTaskRefusal);
-            return null;
+            return;
         }
-        return PickFolder(task, (folder, picked) =>
+        PickFolder(task, (folder, picked) =>
         {
             trace?.Invoke($"claude actions: task {task.Id} starts in {folder} when there is room");
             Told(Start(Current(task.Id).GetValueOrDefault(task), folder, quiet: true, failed: error => QueuedStartFailed(task.Id, folder, error),
@@ -1597,118 +1597,77 @@ public sealed class ClaudeTaskActions : IDisposable
     }
 
     /// <summary>
-    /// The folder half of <see cref="Offer"/>: the task's one folder goes to <paramref name="chosen"/> at once and no menu
-    /// opens (null); several, or none, open the pick list at the pointer, ending with <see cref="ChooseFolderItem"/>, and
-    /// <paramref name="chosen"/> gets the pick. A pick list closed without a pick calls nothing.
+    /// The folder half of <see cref="Offer"/>: the task's one folder goes to <paramref name="chosen"/> at once; several, or
+    /// none, open the folder pick window (<see cref="FolderPickWindow"/>, through the AskFolder seam), modal, and
+    /// <paramref name="chosen"/> gets the pick before this returns. A pick window closed without a pick calls nothing.
     /// </summary>
     // Split out of Offer for recurring tasks (task 0b78269e, spec docs/superpowers/specs/2026-11-26-recurring-tasks-design.md,
     // "A run starts"): a repeat set from the menu records its folder with "the same folder pick Start Claude shows", so the
     // two cannot drift apart. A task titled with a skill keeps only the folders that have it (SkillFolders, task 3a872301),
     // for the repeat's pick as much as for Start Claude's.
-    public ContextMenu? PickFolder(TaskItem task, Action<string> chosen) => PickFolder(task, (folder, _) => chosen(folder));
+    //
+    // Returned the pick list's ContextMenu until task 00a32cb6, for the callers to hold the bar's fade and hand the
+    // keyboard back on its Closed. The pick is a modal window now and has answered by the time this returns, as the one
+    // folder case always had, so there is nothing to hand back and the callers take the one path they had for that case.
+    public void PickFolder(TaskItem task, Action<string> chosen) => PickFolder(task, (folder, _) => chosen(folder));
 
-    // The same, also telling whether the user PICKED the folder (true: an item of the pick list, "Always start here", or
-    // Windows' folder picker behind "Choose a folder…") or whether it was the task's one folder, handed over unseen
+    // The same, also telling whether the user PICKED the folder (true: a folder of the pick window, "Always start here",
+    // or Windows' folder picker behind "Choose a folder…") or whether it was the task's one folder, handed over unseen
     // (false). Offer trusts only a picked folder before its start (task f77ad68c, see the header): a guess nobody looked
     // at, such as a freshly cloned repo open in VS Code, still meets Claude Code's own trust prompt, whose point is to
     // gate that repo's hooks and MCP servers.
-    ContextMenu? PickFolder(TaskItem task, Action<string, bool> chosen)
+    void PickFolder(TaskItem task, Action<string, bool> chosen)
     {
         var folders = SkillFolders(task, Folders(task));
         if (folders is [var only])
         {
             chosen(only, false);
-            return null;
+            return;
         }
-        return PickList(task, folders, folder => chosen(folder, true));
+        PickList(task, folders, folder => chosen(folder, true));
     }
 
-    // The pick list itself, open at the pointer.
-    //
-    // ONE MENU FOR THE WHOLE PICK (review of task fe32c1a1). The callers hang what "the pick is over" means on this menu's
-    // Closed: the add box hands the keyboard back to the window Petre typed from (FloatingBar.TaskList.cs), and the bar
-    // holds its fade while it is open (HoldFadeWhileOpen). So the right-click's two choices, and the list again after
-    // "Don't offer this", are shown by swapping this menu's items, never by closing it and opening another, which would
-    // run the hand-back while a menu was still up and leave the next one unheld.
-    ContextMenu PickList(TaskItem task, IReadOnlyList<string> folders, Action<string> chosen)
+    // THE PICK WINDOW (Deskbar task 00a32cb6; FolderPickWindow's header has the design). What its controls do is decided
+    // here, on the workspace a choice is remembered on (FolderHome: the task's own, or the one in front for a free task):
+    //   * a tick taken off is "Don't offer this" (HideWorkspaceFolder), a tick put back on a hidden folder offers it
+    //     again (WorkspaceManager.ShowWorkspaceFolder), both at once, while the window stays open;
+    //   * "Always start here" stores the folder as the workspace's (KeepWorkspaceFolder), and the window then answers
+    //     with it, so the start goes there as the right-click's item did;
+    //   * "Choose a folder…" is Windows' folder picker, as it always was.
+    // With no workspace to remember a choice on, the window is a plain pick: no boxes, no "Always start here".
+    void PickList(TaskItem task, IReadOnlyList<string> folders, Action<string> chosen)
     {
-        // At the pointer, on the screen of the window under it (OwnMenus.AtPointer says why a bare menu is not enough).
-        var menu = OwnMenus.AtPointer();
-        FillPickList(menu, task, folders, chosen);
-        // Traced (Deskbar task 27fd078f): a start that ends in the pick list left no line at all before, so a list that
-        // never showed and one closed without a pick could not be told apart. A pick traces itself (FolderItem's click
-        // ends in Offer's chosen, whose start writes its own lines).
-        trace?.Invoke($"claude actions: folder pick list for task {task.Id}, {folders.Count} folder(s)");
-        menu.Opened += (_, _) => trace?.Invoke($"claude actions: folder pick list for task {task.Id} opened");
-        menu.Closed += (_, _) => trace?.Invoke($"claude actions: folder pick list for task {task.Id} closed");
-        menu.IsOpen = true;
-        return menu;
+        var home = FolderHome(task);
+        var own = home.HasValue ? seams.WorkspaceFolder(Maybe.From(home.Value)) : Maybe<string>.None;
+        var hidden = home.HasValue ? seams.HiddenFolders(Maybe.From(home.Value)).ToList() : [];
+        // Traced (Deskbar task 27fd078f): a start that ends in the pick left no line at all before, so a pick that never
+        // showed and one closed without a pick could not be told apart. A pick traces itself (chosen ends in Offer's
+        // start, whose start writes its own lines).
+        trace?.Invoke($"claude actions: folder pick for task {task.Id}, {folders.Count} folder(s), {hidden.Count} hidden");
+        var picked = seams.AskFolder(new FolderPick(
+            task.Title,
+            folders,
+            hidden,
+            own,
+            CanForget: home.HasValue,
+            Forget: folder => home.HasValue ? HideWorkspaceFolder(home.Value, folder) : Result.Success(),
+            Offer: folder => home.HasValue ? manager.ShowWorkspaceFolder(home.Value, folder) : Result.Success(),
+            AlwaysHere: folder => home.HasValue ? KeepWorkspaceFolder(home.Value, folder) : Result.Success(),
+            Browse: seams.PickFolder));
+        trace?.Invoke($"claude actions: folder pick for task {task.Id} closed, {(picked.HasValue ? "picked " + picked.Value : "nothing picked")}");
+        picked.Tap(chosen);
     }
 
-    void FillPickList(ContextMenu menu, TaskItem task, IReadOnlyList<string> folders, Action<string> chosen)
-    {
-        menu.Items.Clear();
-        folders.ToList().ForEach(folder => menu.Items.Add(FolderItem(task, menu, folder, chosen)));
-        if (folders.Count > 0) menu.Items.Add(new Separator());
-        menu.Items.Add(Item(ChooseFolderItem, () => seams.PickFolder().Tap(chosen)));
-    }
-
-    /// <summary>The right-click choices on a folder of the pick list (Deskbar task fe32c1a1).</summary>
-    public const string AlwaysStartHereItem = "Always start here";
+    /// <summary>The choices on a folder of the Folders submenu (Deskbar task fe32c1a1), and the pick window's button.</summary>
+    public const string AlwaysStartHereItem = FolderPickWindow.AlwaysHereText;
 
     /// <inheritdoc cref="AlwaysStartHereItem"/>
     public const string DontOfferItem = "Don't offer this";
-
-    // A folder of the pick list: a click starts there, as before. A RIGHT-click (Deskbar task fe32c1a1) turns the same menu
-    // into the folder's two choices (see PickList for why it is the same menu), under the folder as a greyed heading:
-    // "Always start here" makes it the workspace's folder and starts there; "Don't offer this" hides it and turns the menu
-    // back into the list without it, staying open (StaysOpenOnClick), even with one folder left, which a fresh pick would
-    // start in without asking. A MenuItem in a context menu clicks on the right button's release too, so the preview
-    // handler marks the release handled, which keeps it from starting a session as well.
-    //
-    // No right-click on the workspace's own folder (listed beside a differing parent repo): it is the user's own choice,
-    // already always started in, and hiding it would do nothing until a Clear folder made it vanish unexplained. None
-    // either with no workspace to remember the choice on (FolderHome): the right-click then clicks as it always did.
-    MenuItem FolderItem(TaskItem task, ContextMenu list, string folder, Action<string> chosen)
-    {
-        var item = Item(folder, () => chosen(folder));
-        if (FolderHome(task) is not { HasValue: true } home
-            || seams.WorkspaceFolder(home).Map(own => SameFolder(own, folder)).GetValueOrDefault(false))
-            return item;
-        item.ToolTip = "Right-click: always start here, or don't offer this folder";
-        item.PreviewMouseRightButtonUp += (_, e) =>
-        {
-            e.Handled = true;
-            list.Items.Clear();
-            list.Items.Add(new MenuItem { Header = new TextBlock { Text = folder }, IsEnabled = false });
-            list.Items.Add(Item(AlwaysStartHereItem, () => KeepWorkspaceFolder(home.Value, folder)
-                .Tap(() => chosen(folder))
-                .TapError(seams.Tell)));
-            var hide = Item(DontOfferItem, () => HideWorkspaceFolder(home.Value, folder)
-                .Tap(() => FillPickList(list, task, SkillFolders(task, Folders(task)), chosen))
-                .TapError(error =>
-                {
-                    list.IsOpen = false;
-                    seams.Tell(error);
-                }));
-            hide.StaysOpenOnClick = true;
-            list.Items.Add(hide);
-        };
-        return item;
-    }
 
     static bool SameFolder(string a, string b) =>
         string.Equals(ClaudeStart.FolderKey(a), ClaudeStart.FolderKey(b), StringComparison.OrdinalIgnoreCase);
 
     void Told(Result result) => result.TapError(seams.Tell);
-
-    // A TextBlock header, so an underscore in a folder is not read as an access key.
-    static MenuItem Item(string text, Action click)
-    {
-        var item = new MenuItem { Header = new TextBlock { Text = text } };
-        item.Click += (_, _) => click();
-        return item;
-    }
 
     /// <summary>
     /// Starts a background session on the task in the folder (ClaudeSessions.Start), and opens a terminal on it once it
@@ -2366,6 +2325,13 @@ public sealed record ClaudeTaskSeams(
 
     /// <summary>Windows' folder picker; none when cancelled.</summary>
     public Func<Maybe<string>> PickFolder { get; init; } = () => Maybe<string>.None;
+
+    /// <summary>
+    /// The folder pick for a task with several folders, or none (Deskbar task 00a32cb6): the App's
+    /// <see cref="FolderPickWindow.Ask"/>, modal, answering with the folder chosen. None by default, as if every pick were
+    /// cancelled, so a test that does not hand one in never opens a window.
+    /// </summary>
+    public Func<FolderPick, Maybe<string>> AskFolder { get; init; } = _ => Maybe<string>.None;
 
     /// <summary>
     /// The skills Claude Code last listed for a folder (SkillCatalog.Kept), for a task titled with a skill (task

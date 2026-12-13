@@ -109,15 +109,15 @@ public partial class FloatingBarTaskListTests
         List<nint>? handedBack = null, bool editorAlive = true, Func<DateTime>? clickClock = null, Func<nint>? front = null,
         Func<nint, bool>? onCurrentDesktop = null, Func<DateTimeOffset>? taskNow = null, Action<Guid>? openTask = null,
         Func<TaskItem, Maybe<string>>? goalTitle = null, IObservable<System.Reactive.Unit>? goalChanges = null,
-        Func<Guid, ContextMenu?>? startClaude = null, IObservable<bool>? panelShown = null, string? stateDir = null,
+        Action<Guid>? startClaude = null, IObservable<bool>? panelShown = null, string? stateDir = null,
         Action<Guid>? openParent = null, Action? openManager = null, Func<ManagerAsk?>? managerAsks = null,
-        Func<TaskItem, bool>? opensClaudeSession = null, Func<Guid, ContextMenu?>? startClaudeInBackground = null,
+        Func<TaskItem, bool>? opensClaudeSession = null, Action<Guid>? startClaudeInBackground = null,
         Func<nint, Result<WindowShot.Shot>>? shootWindow = null, Action<string>? showRefusal = null,
         Func<Maybe<Deskbar.Core.Tasks.UsageLine>>? usageLine = null, Func<Maybe<ClaudeSlots>>? sessionSlots = null,
         Func<int, Result>? setSessionCap = null, Action<BarKind>? openKind = null, Action<byte[]>? openPendingImage = null,
         Func<bool>? knowsActivity = null, Func<TaskItem, bool>? claudeBusy = null, Func<TaskItem, bool>? claudeStarting = null,
         Func<Maybe<Guid>>? lastAddStart = null, Action<Guid>? openTaskWindow = null,
-        Func<Guid, Action, ContextMenu?>? startClaudeAndOpen = null, Func<Guid, Task<Result>>? startSortOut = null,
+        Action<Guid, Action>? startClaudeAndOpen = null, Func<Guid, Task<Result>>? startSortOut = null,
         Func<bool>? sortOutAvailable = null, Func<Deskbar.Core.Remote.HostedView>? hosted = null, Action? openHosted = null)
     {
         var harness = Harness.Build();
@@ -3881,7 +3881,6 @@ public partial class FloatingBarTaskListTests
         using var t = Build(startClaude: id =>
         {
             started.Add(id);
-            return null;
         });
         var id = t.Tasks.AddNote("Write the docs", t.Gepha).Value.Id;
 
@@ -3913,7 +3912,6 @@ public partial class FloatingBarTaskListTests
         using var t = Build(handedBack: handedBack, startClaude: id =>
         {
             started.Add(id);
-            return null;
         });
         var button = t.Bar.TaskAddStartClaudeButton!;
         Assert.Equal(Visibility.Visible, button.Visibility);
@@ -3963,12 +3961,10 @@ public partial class FloatingBarTaskListTests
             startClaude: id =>
             {
                 started.Add(id);
-                return null;
             },
             startClaudeInBackground: id =>
             {
                 started.Add(id);
-                return null;
             });
         var note = t.Bar.TaskAddNoteButton!;
         Assert.Equal(Visibility.Visible, note.Visibility);
@@ -4009,18 +4005,16 @@ public partial class FloatingBarTaskListTests
         var opened = new List<Guid>();
         var handedBack = new List<nint>();
         using var t = Build(handedBack: handedBack,
-            startClaude: _ => null,
+            startClaude: _ => { },
             startClaudeInBackground: id =>
             {
                 background.Add(id);
-                return null;
             },
             startClaudeAndOpen: (id, windowOpens) =>
             {
                 opened.Add(id);
                 // The second task's start is refused: no window opens.
                 if (opened.Count == 1) windowOpens();
-                return null;
             });
         var open = t.Bar.TaskAddStartOpenButton!;
         Assert.Equal(Visibility.Visible, open.Visibility);
@@ -4044,9 +4038,9 @@ public partial class FloatingBarTaskListTests
         Assert.Equal(2, opened.Count);
         Assert.Equal([Editor], handedBack);
 
-        using var noOpen = Build(startClaude: _ => null, startClaudeInBackground: _ => null);
+        using var noOpen = Build(startClaude: _ => { }, startClaudeInBackground: _ => { });
         Assert.Equal(Visibility.Collapsed, noOpen.Bar.TaskAddStartOpenButton!.Visibility);
-        using var plain = Build(startClaudeAndOpen: (_, _) => null);
+        using var plain = Build(startClaudeAndOpen: (_, _) => { });
         Assert.Equal(Visibility.Collapsed, plain.Bar.TaskAddStartOpenButton!.Visibility);
     });
 
@@ -4069,11 +4063,10 @@ public partial class FloatingBarTaskListTests
             var background = new List<Guid>();
             var handedBack = new List<nint>();
             using var t = Build(handedBack: handedBack, stateDir: stateDir,
-                startClaude: _ => null,
+                startClaude: _ => { },
                 startClaudeInBackground: id =>
                 {
                     background.Add(id);
-                    return null;
                 },
                 shootWindow: hwnd =>
                 {
@@ -4137,11 +4130,10 @@ public partial class FloatingBarTaskListTests
                 refusals.Add(text);
                 deactivate.Invoke(shown, [EventArgs.Empty]);
             },
-            startClaude: _ => null,
+            startClaude: _ => { },
             startClaudeInBackground: id =>
             {
                 background.Add(id);
-                return null;
             });
         shown = t.Bar;
 
@@ -4171,7 +4163,7 @@ public partial class FloatingBarTaskListTests
     public void The_add_rows_camera_never_pictures_a_window_on_another_desktop() => StaThread.Run(() =>
     {
         var shot = new List<nint>();
-        using var t = Build(onCurrentDesktop: _ => false, startClaude: _ => null, showRefusal: _ => { },
+        using var t = Build(onCurrentDesktop: _ => false, startClaude: _ => { }, showRefusal: _ => { },
             shootWindow: hwnd =>
             {
                 shot.Add(hwnd);
@@ -4196,12 +4188,10 @@ public partial class FloatingBarTaskListTests
             startClaude: id =>
             {
                 clicked.Add(id);
-                return null;
             },
             startClaudeInBackground: id =>
             {
                 background.Add(id);
-                return null;
             });
         var picked = t.Tasks.AddNote("The thread I am reading", t.Gepha).Value.Id;
         t.Bar.Selection.Select(picked);
@@ -4232,7 +4222,7 @@ public partial class FloatingBarTaskListTests
         {
             went.Add(id);
             return Result.Success();
-        }, openTask: opened.Add, startClaude: _ => null);
+        }, openTask: opened.Add, startClaude: _ => { });
         var id = t.Tasks.Create("Tasks redesign", t.Gepha, Session("s1")).Value.Id;
         t.Tasks.MarkDone(id); // Done: a Claude task shows on the bar while it needs him (Ruling 48)
         var note = t.Tasks.AddNote("Dishwasher tablets", t.Gepha).Value.Id;
@@ -4263,7 +4253,6 @@ public partial class FloatingBarTaskListTests
         using var t = Build(startClaude: id =>
         {
             started.Add(id);
-            return null;
         }, opensClaudeSession: _ => false);
         var id = t.Tasks.Create("background sleep probe", t.Gepha, Session("s1")).Value.Id;
         t.Tasks.MarkDone(id); // Done: a Claude task shows on the bar while it needs him (Ruling 48)
@@ -4298,7 +4287,7 @@ public partial class FloatingBarTaskListTests
             return texts;
         }
 
-        using var claude = Build(startClaude: _ => null);
+        using var claude = Build(startClaude: _ => { });
         Assert.Equal(["Edit", "Start Claude on this", "Add subtask…"], Firsts(claude, claude.Tasks.AddNote("Parent", claude.Gepha).Value.Id));
 
         // Without Claude, right after Edit.
