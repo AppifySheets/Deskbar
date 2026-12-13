@@ -42,8 +42,9 @@ public partial class TasksWindow
     // The captions of the Inbox on show, top to bottom; empty when no workspace caption is drawn (one workspace, the List,
     // the Matrix).
     IReadOnlyList<StickyRun> stickyRuns = [];
-    // The run whose copy is in StickyCaption now, so the copy is rebuilt only when the run changes.
-    StickyRun? stickyShown;
+    // What the copy in StickyCaption shows now (StickySignature), so the copy is rebuilt only when that changes: a redraw
+    // records new runs for the same captions, and rebuilding the copy for each would lose its hover under the mouse.
+    string? stickyShown;
     // The workspace folded from the copy, whose real caption is scrolled to the top once the redraw has laid it out, and
     // when that was asked. The ask lapses after two seconds: a fold that redraws nothing (the state already matched) must
     // not leave it to a status pulse minutes later, which would yank the list away from what he reads (review finding).
@@ -51,7 +52,14 @@ public partial class TasksWindow
     bool stickyWired;
 
     // Hooks the scroller and the copy once (the first draw), then drops what the last draw recorded.
-    void ResetStickyCaption()
+    //
+    // NOT HIDDEN WHILE THE INBOX REDRAWS (Petre on 2.6.219: "it seems to be blinking"). The first version hid the copy here
+    // and put it back from RecordStickyRuns' Loaded callback, after the layout pass; WPF renders between the two, so every
+    // redraw of the Inbox (any task changing state, several a minute with sessions working) showed one frame without the
+    // copy, a blink. Now the Inbox keeps the copy across its redraw: DrawInbox records the new runs in the same pass, and
+    // the ScrollChanged of the new layout or the Loaded callback places or hides it against them. Only a view that draws
+    // no workspace captions (the List, the Matrix) hides it here.
+    void ResetStickyCaption(bool inbox)
     {
         if (!stickyWired)
         {
@@ -67,7 +75,7 @@ public partial class TasksWindow
             };
         }
         stickyRuns = [];
-        HideStickyCaption();
+        if (!inbox) HideStickyCaption();
     }
 
     // DrawInbox's record of its captions: each caption with the elements it drew after it, up to the next caption or the
@@ -124,7 +132,7 @@ public partial class TasksWindow
             HideStickyCaption();
             return;
         }
-        if (!ReferenceEquals(stickyShown, run)) ShowStickyCopy(run);
+        if (stickyShown != StickySignature(run)) ShowStickyCopy(run);
         // Pushed up by whatever comes next, the next caption or the end of the grouped lines, once it reaches the copy's
         // bottom edge.
         var next = index + 1 < stickyRuns.Count ? TopInScroller(stickyRuns[index + 1].Caption) : blockBottom;
@@ -141,7 +149,7 @@ public partial class TasksWindow
     // on the list's background with a hairline under it to part it from the lines scrolling beneath.
     void ShowStickyCopy(StickyRun run)
     {
-        stickyShown = run;
+        stickyShown = StickySignature(run);
         StickyCaption.Background = InboxLook.Background;
         StickyCaption.BorderBrush = InboxLook.Hairline;
         StickyCaption.BorderThickness = new Thickness(0, 0, 0, 1);
@@ -155,6 +163,15 @@ public partial class TasksWindow
         StickyCaption.Visibility = Visibility.Visible;
         // Measured now, so this first placement already pushes it by the right height.
         StickyCaption.Measure(new Size(Math.Max(0, Scroller.ActualWidth - StickyBarRoom), double.PositiveInfinity));
+    }
+
+    // Everything the copy draws from its run: the workspace (its name and colour are read from the view's places), whether
+    // it is folded, its count and, folded, its summary.
+    static string StickySignature(StickyRun run)
+    {
+        var place = run.Run.Workspace.Bind(id => run.View.Places.TryFirst(p => !p.IsGroup && p.Workspace == id));
+        var look = place.Map(p => $"{p.Name}{(p.Colour as SolidColorBrush)?.Color}").GetValueOrDefault("");
+        return $"{run.Key}|{look}|{run.Folded}|{run.Run.Count}|{FoldedSummary(run.Run)}";
     }
 
     const string StickyTag = "task-group-sticky";
