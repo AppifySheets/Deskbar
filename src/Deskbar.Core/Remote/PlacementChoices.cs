@@ -1,0 +1,102 @@
+using CSharpFunctionalExtensions;
+
+namespace Deskbar.Core.Remote;
+
+// THE CHOICES OF WHERE A TASK'S SESSIONS RUN, as lists a person picks from (server-first placement PR 4, layout B of the
+// mockup .claude-mockups/manage-servers/index.html, Petre's pick). Three places show the same list:
+//   * Manage's Servers tab, "Run sessions on": one dropdown per repo folder, the twin of `remote run-on <folder> <word>`;
+//   * a task's menu, "Start on", beside "Start Claude on this": the twin of `task start <id> --on <word>`;
+//   * the tasks panel's add box, its "Start on" pill: the same pin, set on the task being added.
+// Pure, so a unit test pins every entry without a window. The app only draws it.
+//
+// THE LIST, in the mockup's order:
+//   Auto (servers first)    the word "auto": the default, so a repo with it has no stored setting and a task no pin
+//   This PC                 "here"
+//   Any server              "server", in the Run sessions on list only (the task menu leaves it out, as the mockup does)
+//   Machines                one per paired server, by the name it goes by (SessionPlacement.NameOf), with a short note:
+//                           its sessions working of its cap while connected, else the link's state ("connecting")
+//   Labels                  every label the paired servers report (HostInfo.Labels, set there with `remote labels`),
+//                           each once, sorted. The OS is matched as a label too (SessionPlacement.LabelsOf) but is not
+//                           listed: the mockup lists only the labels people gave.
+// A word stored that the list does not have (a machine unpaired since, a label no server reports now) is added under
+// Machines with the note "not paired", so the dropdown can still show what is set and nothing changes behind his back.
+//
+// AVAILABLE is whether picking it could start a session there now: a machine that is connected, a label one connected
+// server carries. The task menu greys the rest ("greyed when not available"); the Run sessions on list offers every entry,
+// since a repo's setting is for later starts too.
+public enum PlacementChoiceGroup { Place, Machine, Label }
+
+/// <summary>One entry of the list: the word it stores, the text shown, its group, a short note, and whether it is available now.</summary>
+public sealed record PlacementChoice(string Word, string Label, PlacementChoiceGroup Group, string Note = "", bool Available = true);
+
+public static class PlacementChoices
+{
+    public const string AutoLabel = "Auto (servers first)";
+    public const string HereLabel = "This PC";
+    public const string AnyServerLabel = "Any server";
+
+    /// <summary>A label's entry as shown: "Label: gpu".</summary>
+    public static string LabelText(string label) => $"Label: {label}";
+
+    /// <summary>
+    /// The list for the paired servers (see the header). <paramref name="anyServer"/> adds "Any server" (the Run sessions on
+    /// list); <paramref name="current"/> is the stored word (none is auto), kept in the list even when no server answers to
+    /// it any more.
+    /// </summary>
+    public static IReadOnlyList<PlacementChoice> For(IReadOnlyList<ServerLink> servers, bool anyServer, Maybe<string> current)
+    {
+        var places = new List<PlacementChoice>
+        {
+            new(SessionHosting.Auto, AutoLabel, PlacementChoiceGroup.Place),
+            new(SessionHosting.Here, HereLabel, PlacementChoiceGroup.Place),
+        };
+        // A task pinned to "server" by `task start --on server` shows it too, though the task menu does not offer it.
+        if (anyServer || current.Map(word => Same(word, SessionHosting.ServerWord)).GetValueOrDefault(false))
+            places.Add(new(SessionHosting.ServerWord, AnyServerLabel, PlacementChoiceGroup.Place,
+                Available: servers.Any(s => s.Status.State == LinkState.Connected)));
+
+        // One per name: two pairings of one machine (a re-pair under another id) are one choice, as the word matches both.
+        var machines = servers
+            .GroupBy(SessionPlacement.NameOf, StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.OrderByDescending(s => s.Status.State == LinkState.Connected).First())
+            .Select(s => new PlacementChoice(SessionPlacement.NameOf(s), SessionPlacement.NameOf(s), PlacementChoiceGroup.Machine,
+                NoteOf(s), s.Status.State == LinkState.Connected))
+            .ToList();
+
+        var labels = servers
+            .SelectMany(s => s.Host.Map(h => h.Labels.AsEnumerable()).GetValueOrDefault([]).Select(label => (Label: label, Server: s)))
+            .GroupBy(x => x.Label, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(g => new PlacementChoice(g.Key, LabelText(g.Key), PlacementChoiceGroup.Label,
+                Available: g.Any(x => x.Server.Status.State == LinkState.Connected)))
+            .ToList();
+
+        var all = places.Concat(machines).Concat(labels).ToList();
+        // The stored word, when nothing in the list is it: shown as a machine nobody is paired with now.
+        var stored = current.Where(word => word.Trim().Length > 0 && !all.Any(c => Same(c.Word, word)))
+            .Map(word => new PlacementChoice(word.Trim(), word.Trim(), PlacementChoiceGroup.Machine, "not paired", false));
+        return stored.HasValue
+            ? places.Concat(machines).Append(stored.Value).Concat(labels).ToList()
+            : all;
+    }
+
+    /// <summary>Whether the entry is the stored word; none (no setting, no pin) is auto. Case is ignored, as placement ignores it.</summary>
+    public static bool IsCurrent(PlacementChoice choice, Maybe<string> current) =>
+        Same(choice.Word, current.Where(w => w.Trim().Length > 0).GetValueOrDefault(SessionHosting.Auto));
+
+    /// <summary>The text for a stored word, as its entry in the list shows it: "Auto (servers first)", "This PC", "Label: gpu".</summary>
+    public static string TextOf(IReadOnlyList<PlacementChoice> choices, Maybe<string> current) =>
+        choices.FirstOrDefault(c => IsCurrent(c, current))?.Label ?? current.GetValueOrDefault(AutoLabel);
+
+    // A machine's note: its sessions working of its cap from its last report while connected ("3 of 6"), the link's state
+    // otherwise. A connected server with no report yet says nothing.
+    static string NoteOf(ServerLink server) => server.Status.State switch
+    {
+        LinkState.Connected => server.Load.Map(l => $"{l.ClaudeWorking} of {l.Cap}").GetValueOrDefault(""),
+        LinkState.Connecting => "connecting",
+        LinkState.Refused => "refused",
+        _ => "not connected",
+    };
+
+    static bool Same(string a, string b) => string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase);
+}
