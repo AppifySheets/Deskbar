@@ -155,6 +155,12 @@ public class ClaudeTaskActionsTests
                     return Installs;
                 },
                 ClaudeInstalled = () => Installed,
+                // The workspace's hidden folders as the App reads them (task 00a32cb6): the pick window's ticks change
+                // them, and the next pick must leave them out.
+                HiddenFolders = workspace => workspace
+                    .Bind(id => Harness.Manager.State.Workspaces.TryFirst(w => w.Id == id))
+                    .Map(w => (IReadOnlyCollection<string>)w.HiddenFolders)
+                    .GetValueOrDefault([]),
                 AskFolder = pick =>
                 {
                     Picks.Add(pick);
