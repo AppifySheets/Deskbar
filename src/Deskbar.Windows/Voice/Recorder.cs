@@ -141,6 +141,25 @@ public sealed class Recorder : IDisposable
     }
 
     /// <summary>
+    /// The last <paramref name="tail"/> of what has been recorded so far, while recording goes on: the live words under
+    /// the box (Deskbar task b735ed8c, VoicePreview) are made from it. The samples as floats in -1..1, made straight from
+    /// the recording under its lock (no byte copy: a pass every two seconds over five minutes would otherwise churn a few
+    /// hundred MB through the large object heap), so the capture thread carries on writing as soon as they are read.
+    /// </summary>
+    public float[] SoFar(TimeSpan tail)
+    {
+        lock (pcm)
+        {
+            // Whole 16-bit samples only: the start of the tail is kept even, as every packet is.
+            var count = (int)Math.Min(pcm.Length, (long)(tail.TotalSeconds * BytesPerSecond)) & ~1;
+            var shorts = MemoryMarshal.Cast<byte, short>(pcm.GetBuffer().AsSpan((int)(pcm.Length - count), count));
+            var samples = new float[shorts.Length];
+            for (var i = 0; i < shorts.Length; i++) samples[i] = shorts[i] / 32768f;
+            return samples;
+        }
+    }
+
+    /// <summary>
     /// Opens the microphone with endpoint id <paramref name="deviceId"/>, or the Windows default when null, and starts
     /// recording, off the calling thread (see the header). <paramref name="deviceName"/> is the picked one's remembered
     /// name, for the line when it is not there.

@@ -106,6 +106,14 @@ public sealed class WhisperEngine : IDisposable
         {
             return Result.Failure<T>("Cancelled.");
         }
+        // Work cancelled while it waited at the gate is dropped before it starts (Deskbar task b735ed8c): a live-words
+        // pass cancelled by the note's stop must not run a whole encoder pass in front of the note's own final pass.
+        // A detection that has started cannot be stopped (whisper.cpp's call is synchronous), so this is the one place.
+        if (cancel.IsCancellationRequested)
+        {
+            gate.Release();
+            return Result.Failure<T>("Cancelled.");
+        }
         try
         {
             return Result.Success(await Task.Run(work, cancel).ConfigureAwait(false));
