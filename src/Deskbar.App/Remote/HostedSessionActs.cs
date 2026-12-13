@@ -78,6 +78,7 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
             HostedActKind.End => Road(End(request)),
             HostedActKind.KeepWarm => Road(KeepWarmRound(request)),
             HostedActKind.KeepWarmEnd => KeepWarmEnd(request),
+            HostedActKind.AnswerStart => Road(AnswerStart(request)),
             var other => Task.FromResult(Result.Failure<HostedActOutcome>($"unknown act {other}")),
         });
 
@@ -378,6 +379,29 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
 
     static bool Runs(IReadOnlyCollection<ClaudeAgent> listed, string sessionId) =>
         listed.Any(agent => agent.SessionId == sessionId && agent.HasProcess);
+
+    // ---- the answer to the MCP servers' question a session waits on at its start (Deskbar task e0324eb0) ----
+
+    // The person answered McpQuestion on the client: this PC writes the answer into the session's folder, where Claude
+    // Code's own dialog writes it (McpApprovalFile, the measurements in McpApproval's header), and respawns the session so it
+    // starts with the same id and prompt. Only for a session listed here with no process, which is how one waiting at its
+    // start is listed (HostedBook's THE WAITING CASE): a session that runs has been answered in a terminal already, and
+    // writing then would change a setting nobody asked about. The road it answers with is the names answered for, which the
+    // client puts in the thread (HostedActSender.Answered).
+    async Task<Result<string>> AnswerStart(HostedActRequest request)
+    {
+        var use = request.Text == HostedActKind.AnswerUse;
+        if (!use && request.Text != HostedActKind.AnswerWithout) return Result.Failure<string>($"no answer in \"{request.Text}\"");
+        var listed = await Listed();
+        if (listed.TryFirst(agent => agent.SessionId == request.SessionId) is not { HasValue: true, Value.HasProcess: false })
+            return Result.Failure<string>(McpQuestion.NoLongerWaits);
+        var answered = await Task.Run(() => McpApprovalFile.Answer(request.Folder, use));
+        if (answered.IsFailure) return Result.Failure<string>(answered.Error);
+        trace($"hosted acts: MCP servers {string.Join(", ", answered.Value)} {(use ? "approved" : "refused")} in {request.Folder}, respawning {request.SessionId}");
+        return (await sessions.Respawn(ShortIdOf(request, listed)))
+            .Map(() => string.Join(", ", answered.Value))
+            .MapError(e => $"the answer was saved, but the session did not start again: {e}");
+    }
 
     // The list's short id first (a resume can print a new one), then the record's, then the id's first eight characters,
     // which is what `claude --bg` prints.

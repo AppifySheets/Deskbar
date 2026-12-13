@@ -299,6 +299,12 @@ sealed class CommentWaker : IDisposable
     public Func<TaskSession, bool>? Unbegun { get; init; }
 
     /// <summary>
+    /// A message found the task's session waiting on a question at its start (WakePlan.WaitsAtStart): the task and the
+    /// session's folder. The App asks the MCP servers' question on the task (McpQuestions.AskHere, Deskbar task e0324eb0).
+    /// </summary>
+    public Action<Guid, string>? StartWaits { get; set; }
+
+    /// <summary>
     /// The short id of a session Deskbar started for a task moments ago that Claude Code has not listed yet
     /// (ClaudeSessions.Unlisted, Deskbar task 2d7d202f): while one is coming and none of the task's sessions runs,
     /// CommentWake.Plan answers NotListedYet and nothing is started or resumed beside it. None by default, as before.
@@ -1399,6 +1405,9 @@ sealed class CommentWaker : IDisposable
             case WakePlan.WaitsAtStart(var waitingId):
                 delivery.Undelivered?.Invoke();
                 trace?.Invoke($"comment waker: {delivery.What} on {taskId} not sent, session {waitingId} waits on a question at its start");
+                // Asked on the task, so the person can answer it there (Deskbar task e0324eb0); asked once, whatever comes.
+                if (tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId)?.Sessions.FirstOrDefault(s => s.Id == waitingId) is { } waitingSession)
+                    StartWaits?.Invoke(taskId, waitingSession.Folder);
                 if (!delivery.Quiet && !(toldWaitsAtStart.TryGetValue(waitingId, out var toldAt) && tasks.Now - toldAt < WaitsLineEvery))
                 {
                     toldWaitsAtStart = toldWaitsAtStart.SetItem(waitingId, tasks.Now);

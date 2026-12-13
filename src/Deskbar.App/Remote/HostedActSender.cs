@@ -115,6 +115,29 @@ public sealed class HostedActSender : IDisposable
     /// <summary>End for a hosted session: stopped and killed on the server, marked ended by the user here once it is.</summary>
     public Result End(Guid taskId, TaskSession session) => Once(taskId, session, HostedActKind.End);
 
+    /// <summary>
+    /// The person's answer to the MCP servers' question the hosted session waits on at its start (Deskbar task e0324eb0,
+    /// McpQuestion): queued like a stop, once per session while one waits; the server saves it in its folder and respawns
+    /// the session (HostedSessionActs.AnswerStart).
+    /// </summary>
+    public Result AnswerStart(Guid taskId, TaskSession session, bool use)
+    {
+        if (!Takes(session) || !AnswersStart(session.Host.Value)) return Result.Failure(CommentWake.HostedNote);
+        if (queue.Waits(session.Id, HostedActKind.AnswerStart)) return Result.Success();
+        Queue(taskId, session, HostedActKind.AnswerStart, use ? HostedActKind.AnswerUse : HostedActKind.AnswerWithout, []);
+        return Result.Success();
+    }
+
+    /// <summary>Whether the server carries out the MCP servers' answer (LinkFeatures.AnswerStart; connected now).</summary>
+    public bool AnswersStart(Guid server) =>
+        link.Servers.FirstOrDefault(s => s.Id == server) is { } found && found.Offers(LinkFeatures.AnswerStart);
+
+    /// <summary>
+    /// The server answered the MCP servers' act: the task, and whether it worked (McpQuestions.Carried, which lets the
+    /// question be asked again after a failure). Set by the App.
+    /// </summary>
+    public Action<Guid, bool>? StartAnswered { get; set; }
+
     // A stop or an end is queued once per session while one waits (a second click adds nothing).
     Result Once(Guid taskId, TaskSession session, string kind)
     {
@@ -231,6 +254,7 @@ public sealed class HostedActSender : IDisposable
         var machine = MachineOf(server);
         var taskId = pending.Act.TaskId;
         trace($"hosted acts: {pending.Act.Kind} {done.Id:N} answered by {machine}: {done.Road} {done.Error}");
+        if (pending.Act.Kind == HostedActKind.AnswerStart) StartAnswered?.Invoke(taskId, done.Error is null);
         if (done.Error is { } error)
         {
             // Deskbar's own message refused (a pause for a turn that is over, say) is traced, not written on the task: only the
@@ -240,6 +264,7 @@ public sealed class HostedActSender : IDisposable
             {
                 HostedActKind.Stop => $"Claude's turn on {machine} was not stopped: {error}",
                 HostedActKind.End => $"Session {Short(pending.Act.SessionId)} on {machine} was not ended: {error}",
+                HostedActKind.AnswerStart => $"Your answer about the project's MCP servers was not carried out on {machine}: {error}",
                 _ => $"Not sent to Claude on {machine}: {error}",
             });
             return;
@@ -252,6 +277,10 @@ public sealed class HostedActSender : IDisposable
                 StoppedForComment(taskId, pending, done, machine);
                 if (Enum.TryParse<WakeReason>(pending.Reason, out var reason))
                     recordWake(new WakeEntry(ui.Now, pending.Act.SessionId, Maybe.From(taskId), reason, IntoTurn: pending.Act.TurnAgeMs.HasValue));
+                break;
+            // The server saved the answer for these servers and respawned the session (HostedSessionActs.AnswerStart).
+            case HostedActKind.AnswerStart:
+                tasks.Note(taskId, $"{machine} saved your answer for {done.Road} and started the session again.");
                 break;
             case HostedActKind.Stop:
                 tasks.Note(taskId, $"Claude's turn on {machine} was stopped. The session waits there for the next comment.");

@@ -216,6 +216,8 @@ public partial class App : Application
     // (task c7626c04, KeepWarmDesk): one for the process, made here since the pipe is built before the sessions are.
     readonly Core.Tasks.KeepWarmDesk keepWarmDesk = new();
     CommentWaker? commentWaker;
+    // The MCP servers' question on a task whose session waits at its start (Deskbar task e0324eb0).
+    McpQuestions? mcpQuestions;
 
     // Allow / Deny from a task's page: the permission questions on show and the slots their answers go through
     // (PermissionDesk), which `claude-permission` registers into, and what keeps it honest (PermissionKeeper).
@@ -3224,6 +3226,19 @@ public partial class App : Application
             ToServerInTurn = sessionId => hostedStarts?.Busy(sessionId) ?? false,
         };
         // The bar's "4 wait" counts the deliveries the waker holds for a slot (usage pacing step 3).
+        // Deskbar task e0324eb0: a session waiting at its start on the project's MCP servers asks about them on its task, and
+        // the task's buttons answer it without a terminal (McpQuestions). Asked where each road learns of such a session: a
+        // start here, a message that found it waiting, a paired server's row.
+        mcpQuestions = new McpQuestions(tasks!, claudeSessions, () => hostedActs, MachineOf, ClickTrace.Write);
+        claudeSessions.StartWaits = mcpQuestions.AskHere;
+        commentWaker.StartWaits = mcpQuestions.AskHere;
+        if (hostedStarts is { } startsOnServers)
+        {
+            startsOnServers.StartWaits = mcpQuestions.AskOn;
+            startsOnServers.StartGoes = mcpQuestions.NoLongerWaits;
+        }
+        // A server's refusal of the answer lets the question be asked again at once.
+        if (hostedActs is { } actsToServers) actsToServers.StartAnswered = mcpQuestions.Carried;
         claudeSessions.HeldDeliveries = () => commentWaker?.HeldCount ?? 0;
         // The usage log (task 3206e543): what ClaudeSessions decides, and the messages the waker holds for a slot.
         claudeSessions.UsageLog = usageLog;
@@ -4276,9 +4291,11 @@ public partial class App : Application
                 servers: () => remoteLink?.Servers.Select(s => s.Id).ToArray() ?? [],
                 // The start-again question's buttons after a hosted session's silent end (Deskbar task 6841a606): pin the
                 // task here or to the server, settle the question and start it, as his own start in the task's folder.
-                deskbarAnswer: (id, option) => hostedStarts is { } hosted && claudeActions is { } actions
-                    ? hosted.AnswerStartAgain(id, option, actions.StartForComment)
-                    : Maybe<Result>.None,
+                // And the MCP servers' question a session waits on at its start (Deskbar task e0324eb0, McpQuestions).
+                deskbarAnswer: (id, option) => (hostedStarts is { } hosted && claudeActions is { } actions
+                        ? hosted.AnswerStartAgain(id, option, actions.StartForComment)
+                        : Maybe<Result>.None)
+                    .Or(() => mcpQuestions?.Answer(id, option) ?? Maybe<Result>.None),
                 // The comment boxes' "/" list of skills (task 29bdd158): the skills where the task's session runs.
                 taskSkills: TaskSkillsOf,
                 taskMentions: TaskMentionsOf,
