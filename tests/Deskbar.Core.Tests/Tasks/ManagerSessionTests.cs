@@ -605,4 +605,40 @@ public class ManagerSessionTests
     [InlineData(Terminal, null)]
     public void Any_other_window_is_not_the_manager_window(string? processPath, string? title) =>
         Assert.False(ManagerSession.IsWindow(processPath, title));
+
+    // The manager's one session, as ManagerActions builds it for a message (its folder, no join time).
+    static TaskSession ManagerTaskSession() => new(Id, @"C:\state\manager", DateTimeOffset.MinValue, Maybe<DateTimeOffset>.None);
+
+    // Task 302a3760: a message typed on the manager's page while the Manager click was still starting the manager went out
+    // a second after the start, before Claude Code had written the new session's jsonl. The comment roads read that as
+    // "no session can be resumed" and dropped the message. A manager that runs and has no transcript yet is starting: the
+    // message waits in its inbox, idle (the start's first prompt not begun) or busy, waiter lapsed or not.
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public void Road_keeps_a_message_for_a_starting_manager_in_its_inbox(bool busy, bool lapsed) =>
+        Assert.Equal(new WakePlan.Inbox(Id),
+            ManagerSession.Road(ManagerTaskSession(), [Agent(Id, busy)], _ => false, _ => lapsed));
+
+    // Not running and no transcript: nothing to resume, so the comment roads' Nothing stands (a click starts a new one).
+    [Fact]
+    public void Road_without_a_transcript_or_a_process_resumes_nothing()
+    {
+        Assert.IsType<WakePlan.Nothing>(ManagerSession.Road(ManagerTaskSession(), [], _ => false, _ => true));
+        Assert.IsType<WakePlan.Nothing>(
+            ManagerSession.Road(ManagerTaskSession(), [Agent(Id) with { HasProcess = false }], _ => false, _ => true));
+    }
+
+    // With its transcript the roads are the comment roads' own: an idle background manager whose waiter lapsed is stopped
+    // and resumed with the message, one with a live waiter gets it in its inbox, one not running is resumed.
+    [Fact]
+    public void Road_with_a_transcript_takes_the_comment_roads()
+    {
+        var session = ManagerTaskSession();
+
+        Assert.Equal(new WakePlan.StopThenResume(session, Id[..8]), ManagerSession.Road(session, [Agent(Id)], _ => true, _ => true));
+        Assert.Equal(new WakePlan.Inbox(Id), ManagerSession.Road(session, [Agent(Id)], _ => true, _ => false));
+        Assert.Equal(new WakePlan.Resume(session), ManagerSession.Road(session, [], _ => true, _ => true));
+    }
 }

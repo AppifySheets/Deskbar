@@ -415,7 +415,8 @@ public sealed class ManagerActions : IDisposable
     IObservable<Result> ToRunning(string sessionId, IReadOnlyCollection<ClaudeAgent> listed, string delivered)
     {
         var session = new TaskSession(sessionId, folder, DateTimeOffset.MinValue, Maybe<DateTimeOffset>.None);
-        return CommentWake.PlanFor([session], listed.ToList(), sessions.TranscriptExists, inbox!.Lapsed) switch
+        // ManagerSession.Road, not PlanFor alone: a manager the click is still starting has no transcript yet (task 302a3760).
+        return ManagerSession.Road(session, listed.ToList(), sessions.TranscriptExists, inbox!.Lapsed) switch
         {
             // The waiter's road: the terminal shows only "Deskbar" for it, so the manager is asked to echo the words (task fa99f981).
             WakePlan.Inbox => Observable.Return(inbox.Deliver(sessionId, ManagerSession.ByWaiter(delivered))),
@@ -987,7 +988,8 @@ public sealed class ManagerActions : IDisposable
         var session = new TaskSession(record.SessionId, folder, DateTimeOffset.MinValue, Maybe<DateTimeOffset>.None);
         // A5 of the limit-resume fix: a manager stopped on a usage limit that has not reset gets the wake in its inbox, not
         // a resume that only hits the limit again; its first turn after the reset reads it there.
-        var road = CommentWake.PlanFor([session], listed.ToList(), sessions.TranscriptExists, inbox!.Lapsed, sessions.HeldByLimit);
+        // ManagerSession.Road: a wake reaching a manager still starting (no transcript yet) waits in its inbox (task 302a3760).
+        var road = ManagerSession.Road(session, listed.ToList(), sessions.TranscriptExists, inbox!.Lapsed, sessions.HeldByLimit);
         // A manager gone cold with a big conversation is compacted before the wake reaches it (ColdWake, task dc345fc4).
         // Judged first on the tick's list, so a warm or small manager (nearly every wake) takes its road at once, as before.
         var cold = ColdStep(record, session, listed);
@@ -1049,7 +1051,7 @@ public sealed class ManagerActions : IDisposable
             {
                 trace?.Invoke($"manager: {record.SessionId} no longer to compact on a fresh list, the wake goes as it is");
                 return ByRoad(record, message,
-                    CommentWake.PlanFor([session], list.ToList(), sessions.TranscriptExists, inbox!.Lapsed, sessions.HeldByLimit), list);
+                    ManagerSession.Road(session, list.ToList(), sessions.TranscriptExists, inbox!.Lapsed, sessions.HeldByLimit), list);
             }
             // The wake's outcome is the resume's, not the compaction's: a failed compaction still resumed with the wake, so
             // it was delivered (Compacted traces the compaction's failure). Never reached, the wake was not delivered.
