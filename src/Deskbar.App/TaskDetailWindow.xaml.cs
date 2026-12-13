@@ -1072,6 +1072,10 @@ public partial class TaskDetailWindow : Window
             // Not while a start is in flight either (task ef2b68c9, TaskRowView.Starting), as the side column's button.
             if (actions.StartClaude is { } start && !row.HasOpenSession && !row.Starting)
                 menu.Items.Add(Item(TasksWindow.StartClaudeText, () => Later(() => start(row.Id))).WithClaude(hasSession: false));
+            // START ON (server-first placement PR 4), as on the panel's line menu (TasksWindow.StartOnMenu): beside the start,
+            // so only while no session of the task is open or starting.
+            if (actions.StartClaude is not null && !row.HasOpenSession && !row.Starting && TasksWindow.StartOnMenu(actions, row.Id, Later) is { } startOn)
+                menu.Items.Add(startOn);
             // END ALL SESSIONS (Deskbar-reports #32, mockup A): every session of the task that may still run, its Claude
             // process included, as the session lines' End does one. Only when there is one (TaskRowView.EndableSessions,
             // the count in its label); asks first, once this menu has closed.
