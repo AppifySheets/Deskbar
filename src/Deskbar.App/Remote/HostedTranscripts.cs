@@ -88,8 +88,10 @@ public sealed class HostedTranscripts : IDisposable
 
     // The moves waiting for a session's mirror to be complete, by session id: when the wait began (only an ask sent after it
     // counts, since the session ended just before) and what to complete. UI thread only.
-    ImmutableDictionary<string, (DateTimeOffset Since, TaskCompletionSource<Result<string>> Done)> catchUps =
-        ImmutableDictionary<string, (DateTimeOffset Since, TaskCompletionSource<Result<string>> Done)>.Empty;
+    // Each with its time limit, disposed when the wait ends any other way (review of PR 3b), so a later wait for the same
+    // session is never ended by an earlier one's timer.
+    ImmutableDictionary<string, (DateTimeOffset Since, TaskCompletionSource<Result<string>> Done, IDisposable Timeout)> catchUps =
+        ImmutableDictionary<string, (DateTimeOffset Since, TaskCompletionSource<Result<string>> Done, IDisposable Timeout)>.Empty;
 
     /// <summary>
     /// The mirror of a hosted session made complete now and its main file's path, for a move off its server: asked at once
@@ -101,19 +103,26 @@ public sealed class HostedTranscripts : IDisposable
     {
         if (!session.Host.HasValue || !Offers(session.Host.Value))
             return Task.FromResult(Result.Failure<string>("its server is not connected, or cannot share transcripts, so its transcript cannot be fetched"));
+        // An older wait for the same session (a move begun again) ends first, so it does not hang.
+        Finish(session.Id, Result.Failure<string>("a newer wait for its transcript began"));
         var done = new TaskCompletionSource<Result<string>>(TaskCreationOptions.RunContinuationsAsynchronously);
-        catchUps = catchUps.SetItem(session.Id, (ui.Now, done));
+        var timeout = new SingleAssignmentDisposable();
+        catchUps = catchUps.SetItem(session.Id, (ui.Now, done, timeout));
         // An ask in flight was sent before the wait began; its answer asks again (Answered), so none goes beside it.
         if (!inFlight.ContainsKey(session.Id)) Ask(taskId, session, ui.Now);
-        Observable.Timer(within, ui).Subscribe(_ => Finish(session.Id, Result.Failure<string>($"its transcript did not all arrive within {within.TotalSeconds:0} seconds")));
+        if (!done.Task.IsCompleted)
+            timeout.Disposable = Observable.Timer(within, ui).Subscribe(_ =>
+                Finish(session.Id, Result.Failure<string>($"its transcript did not all arrive within {within.TotalSeconds:0} seconds"), only: done));
         return done.Task;
     }
 
     // The wait for this session ends with this answer, if one waits.
-    void Finish(string sessionId, Result<string> outcome)
+    // `only`: the wait a timer belongs to, so it ends that wait and no later one.
+    void Finish(string sessionId, Result<string> outcome, TaskCompletionSource<Result<string>>? only = null)
     {
-        if (!catchUps.TryGetValue(sessionId, out var waiting)) return;
+        if (!catchUps.TryGetValue(sessionId, out var waiting) || only is not null && !ReferenceEquals(waiting.Done, only)) return;
         catchUps = catchUps.Remove(sessionId);
+        waiting.Timeout.Dispose();
         waiting.Done.TrySetResult(outcome);
     }
 

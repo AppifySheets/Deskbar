@@ -531,11 +531,13 @@ public sealed class RemoteHosting : IDisposable
     // turn off, which End does too and which the client asked for only once it found no turn under way.
     async Task<Result<HostedActOutcome>> Leave(HostedActRequest end)
     {
-        // A folder that is gone holds no work to lose; the session is ended all the same.
-        if (Directory.Exists(end.Folder)
-            && SessionMove.NotPushed(end.Folder, await SessionHosting.ReadFacts(git, end.Folder).ConfigureAwait(false)) is { HasValue: true } why)
-            return Result.Failure<HostedActOutcome>(why.Value);
-        return await Carry(end).ConfigureAwait(false);
+        // Every folder the session worked in (review of PR 3b): the one it was started in, and the ones its transcript
+        // names, since a session that entered a worktree commits there. A folder that is gone holds no work to lose.
+        var lines = transcriptOf?.Invoke(end.SessionId, end.Folder) is { HasValue: true } transcript
+            ? await Task.Run(() => SessionMove.LinesOf(transcript.Value)).ConfigureAwait(false)
+            : [];
+        var why = await SessionMove.Unpushed(git, SessionMove.WorkFolders(end.Folder, lines), Directory.Exists).ConfigureAwait(false);
+        return why.HasValue ? Result.Failure<HostedActOutcome>(why.Value) : await Carry(end).ConfigureAwait(false);
     }
 
     // ---- a moved session's transcript, staged (PR 3b) ----
@@ -922,9 +924,12 @@ public sealed class RemoteHosting : IDisposable
             && abbrev.Value.Trim() == "HEAD";
         if (!detached && (head.IsFailure || head.Value.Trim() != branch))
             return Result.Failure<string>($"{folder} is not on branch {branch} any more; remove it on this PC first.");
-        var status = await git.Run(folder, "status", "--porcelain").ConfigureAwait(false);
-        if (status.IsFailure) return Result.Failure<string>($"git status in {folder} failed: {status.Error}");
-        if (status.Value.Length > 0) return Result.Failure<string>($"{folder} has changes nobody committed; clean it up on this PC first.");
+        // Tracked files only (review of PR 3b): the leave act lets a session go with untracked files in its folder (they are
+        // not work origin would carry), so the same folder must be usable again when the session comes back to this PC.
+        // And no commit that origin's branches lack: a detached worktree is moved to origin's copy below, which would drop it.
+        var work = await SessionMove.ReadWork(git, folder).ConfigureAwait(false);
+        if (SessionMove.NotPushed(folder, work) is { HasValue: true } held)
+            return Result.Failure<string>($"{held.Value} Clean it up on this PC first.");
         // A detached worktree moves to origin's copy as it is now; one on the branch only fast-forwards, losing nothing.
         var forward = detached
             ? await git.Run(folder, "checkout", "--detach", remote).ConfigureAwait(false)

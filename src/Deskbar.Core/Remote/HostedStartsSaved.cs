@@ -51,7 +51,11 @@ public sealed record SavedHostedMove(
     string? Relative,
     string Origin,
     string? Branch,
-    IReadOnlyList<string> Arguments);
+    IReadOnlyList<string> Arguments)
+{
+    /// <summary>The server it resumes on (review of PR 3b): only its rows answer the restart. None in a file written before.</summary>
+    public Guid? Target { get; init; }
+}
 
 public sealed record SavedHostedSend(Guid TaskId, Guid Server, DateTimeOffset At);
 

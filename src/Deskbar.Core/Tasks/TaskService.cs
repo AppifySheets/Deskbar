@@ -346,10 +346,18 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// The session moved to this PC (server-first placement PR 3b, "Restart on"): its entries on the task lose their server,
     /// and so does the note HostedCallRunner kept, so its next join here (its SessionStart) is this PC's, not the server's.
     /// </summary>
-    public Result MovedHere(Guid taskId, string sessionId)
+    public Result MovedHere(Guid taskId, string sessionId) => MovedTo(taskId, sessionId, Maybe<Guid>.None);
+
+    /// <summary>
+    /// The session moved to <paramref name="host"/> (a server, or none for this PC; review of PR 3b): its entries on the task
+    /// and the runner's note name that machine from now on, set before its resume there is sent. So the old machine's
+    /// late rows can neither end nor rejoin it, a comment is not resumed on the old machine, and the new machine's first
+    /// calls are known as this task's (HostedCallRunner).
+    /// </summary>
+    public Result MovedTo(Guid taskId, string sessionId, Maybe<Guid> host)
     {
-        ImmutableInterlocked.Update(ref remoteHosts, map => map.Remove(sessionId));
-        return Board.SetHost(taskId, sessionId, Maybe<Guid>.None).Tap(CommitIfChanged).Bind(_ => Result.Success());
+        ImmutableInterlocked.Update(ref remoteHosts, map => host.Match(server => map.SetItem(sessionId, server), () => map.Remove(sessionId)));
+        return Board.SetHost(taskId, sessionId, host).Tap(CommitIfChanged).Bind(_ => Result.Success());
     }
 
     /// <summary>Says that the session with this id runs on the server with this id (HostedCallRunner, before each call).</summary>

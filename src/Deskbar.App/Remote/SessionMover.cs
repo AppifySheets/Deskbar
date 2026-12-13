@@ -25,6 +25,12 @@ namespace Deskbar.App.Remote;
 //      through HostedStarts (a resume start pinned to that server) or ClaudeSessions.ResumeWith (here).
 // Each step that ends the move says why in the task's thread; the steps that went say where the session went.
 //
+// After the review of PR 3b: the pushed check reads every folder the session worked in (its transcript's cwd and worktrees,
+// SessionMove.WorkFolders), not only the one it joined from; a second restart, or a comment, waits while a restart is on
+// its way (Moving, CommentWaker.Moving); the session's entries name the target before its resume is sent (TaskService.
+// MovedTo), so the machine it left can neither take it back nor end it; and a move Deskbar stops in the middle of (its own
+// exit) is said in the thread at the next start (UnderWay).
+//
 // Threads: called on the UI thread (a menu click, the pipe); every await comes back to it, where the tasks live. The
 // transcript is read off it, one chunk at a time.
 public sealed class SessionMover : IDisposable
@@ -48,6 +54,9 @@ public sealed class SessionMover : IDisposable
     readonly string claudeHome;
     readonly Action<string> trace;
     readonly CompositeDisposable subscriptions = new();
+    // The moves under way, on disk while the session may already be ended where it ran and is not yet resumed anywhere
+    // (review of PR 3b): one left there at start-up was cut short by Deskbar's own exit, and its thread is told so.
+    readonly string underWayFile;
     // The tasks whose move is under way (UI thread), and the chunk each transfer waits on, by its move id (any thread).
     ImmutableHashSet<Guid> moving = [];
     ImmutableDictionary<Guid, TaskCompletionSource<TranscriptPutDone>> chunks = ImmutableDictionary<Guid, TaskCompletionSource<TranscriptPutDone>>.Empty;
@@ -57,8 +66,9 @@ public sealed class SessionMover : IDisposable
     /// <param name="claudeHome">This PC's Claude Code folder, whose projects folder a session moved here is resumed from.</param>
     public SessionMover(TaskService tasks, IRemoteLink link, IGit git, HostedStarts starts, HostedTranscripts mirror, ClaudeSessions sessions,
         Func<Guid, TaskSession, string, string, TimeSpan, Task<Result<HostedActDone>>> askServer, Func<TaskItem, TaskSession, bool> working,
-        Func<string?> reposFolder, Func<string> model, string claudeHome, Action<string> trace)
+        Func<string?> reposFolder, Func<string> model, string claudeHome, string stateFolder, Action<string> trace)
     {
+        underWayFile = Path.Combine(stateFolder, "moves-under-way.json");
         this.tasks = tasks;
         this.link = link;
         this.git = git;
@@ -77,14 +87,22 @@ public sealed class SessionMover : IDisposable
         {
             if (chunks.TryGetValue(m.Message.Move, out var waiting)) waiting.TrySetResult(m.Message);
         }));
+        CutShort();
     }
+
+    /// <summary>
+    /// Whether the task's session is being moved: a move under way here, or its resume waiting for or sent to its target
+    /// and not joined yet (HostedStarts.Resuming). Comments wait meanwhile (CommentWaker.Moving): sent now, they would wake
+    /// the session on the machine it left, or start a fresh one beside the resume.
+    /// </summary>
+    public bool Moving(Guid taskId) => moving.Contains(taskId) || starts.Resuming(taskId);
 
     /// <summary>
     /// The machines the task's latest session can move to now, for the "Restart on" menu; empty for a task with no session,
     /// one whose move is under way, or when no other machine can take it.
     /// </summary>
     public IReadOnlyList<MoveTarget> Targets(TaskItem task) =>
-        moving.Contains(task.Id) ? [] : SessionMove.SessionOf(task).Map(s => SessionMove.Targets(s.Host, link.Servers)).GetValueOrDefault([]);
+        moving.Contains(task.Id) || starts.Waits(task.Id) ? [] : SessionMove.SessionOf(task).Map(s => SessionMove.Targets(s.Host, link.Servers)).GetValueOrDefault([]);
 
     /// <summary>
     /// `task restart &lt;id&gt; --on &lt;where&gt;` and the menu's "Restart on": the refusals that need nothing slow, at once;
@@ -93,6 +111,10 @@ public sealed class SessionMover : IDisposable
     public Result<string> Restart(TaskItem task, string where)
     {
         if (moving.Contains(task.Id)) return Result.Failure<string>("A move of this task's session is under way already.");
+        // A start or a restart on its way to a server (review of PR 3b, finding 3): a second restart now would put the
+        // session on two machines.
+        if (starts.Waits(task.Id))
+            return Result.Failure<string>("A start of this task is on its way to a server. Wait until it runs there, then restart it.");
         if (!task.IsOpen) return Result.Failure<string>("The task is closed; reopen it first.");
         if (SessionMove.SessionOf(task) is not { HasValue: true } found)
             return Result.Failure<string>($"The task has no session to restart. Start one where you want it: task start {task.Id} --on {where}");
@@ -106,6 +128,7 @@ public sealed class SessionMover : IDisposable
         if (session.Folder.Length == 0 || (!session.Hosted || target.Value.Here) && !Directory.Exists(session.Folder))
             return Result.Failure<string>($"The session's folder {session.Folder} is not on this PC any more, so it cannot move {(session.Hosted ? "here" : "from here")}.");
         moving = moving.Add(task.Id);
+        Noted(task.Id, session.Id, MachineOf(session), target.Value.Label, under: true);
         trace($"session mover: {task.Id} moves {session.Id} from {MachineOf(session)} to {target.Value.Label}");
         _ = Move(task.Id, session, target.Value);
         return $"Restarting the session on {target.Value.Label}; the steps land in the task's thread.";
@@ -131,6 +154,7 @@ public sealed class SessionMover : IDisposable
         finally
         {
             moving = moving.Remove(taskId);
+            Noted(taskId, session.Id, from, target.Label, under: false);
         }
     }
 
@@ -138,53 +162,99 @@ public sealed class SessionMover : IDisposable
 
     async Task<Result<string>> FromHere(Guid taskId, TaskSession session, MoveTarget target)
     {
-        var facts = await SessionHosting.ReadFacts(git, session.Folder);
-        if (SessionMove.NotPushed(session.Folder, facts) is { HasValue: true } notPushed) return Result.Failure<string>(notPushed.Value);
-        var hosted = SessionHosting.Folder(session.Folder, reposFolder(), facts);
-        if (hosted.IsFailure) return Result.Failure<string>(hosted.Error);
         if (sessions.TranscriptOf(session) is not { HasValue: true } transcript)
             return Result.Failure<string>("its transcript is not on this PC, so there is no conversation to carry over.");
+        // Every folder it worked in must be on origin (review of PR 3b, finding 1): a session that entered a worktree after
+        // joining commits there, so the folder it joined from alone says nothing about its work.
+        var lines = await Task.Run(() => SessionMove.LinesOf(transcript.Value));
+        var notPushed = await SessionMove.Unpushed(git, SessionMove.WorkFolders(session.Folder, lines), Directory.Exists);
+        if (notPushed.HasValue) return Result.Failure<string>(notPushed.Value);
+        // The server prepares the folder the session last worked in when that is a worktree here, so it resumes on that
+        // worktree's branch; otherwise the folder it joined from.
+        var folder = WorkTree(lines).GetValueOrDefault(session.Folder);
+        var hosted = SessionHosting.Folder(folder, reposFolder(), await SessionHosting.ReadFacts(git, folder));
+        if (hosted.IsFailure) return Result.Failure<string>(hosted.Error);
         if (session.IsLive)
         {
             var ended = await sessions.EndSession(taskId, session);
             if (ended.IsFailure) return Result.Failure<string>($"it could not be ended here first: {ended.Error}");
         }
-        return await ToServer(taskId, session, target, transcript.Value, hosted.Value, "this PC");
+        return await ToServer(taskId, session, target, transcript.Value, hosted.Value, folder, "this PC");
     }
+
+    // The worktree the transcript last worked in, when it is one and is on this PC.
+    static Maybe<string> WorkTree(IReadOnlyList<string> lines) =>
+        SessionMove.LastCwd(lines)
+            .Where(WorktreeOwnership.IsWorktree)
+            .Map(WorktreeOwnership.WorktreeRoot)
+            .Where(Directory.Exists);
 
     // ---- from a server ----
 
     async Task<Result<string>> FromServer(Guid taskId, TaskSession session, MoveTarget target)
     {
         var from = MachineOf(session);
-        // The server checks its folder and ends the session (the leave act), or says why not. Sent for an ended session too:
-        // its folder may still hold work nobody pushed.
+        var server = session.Host.Value;
+        // Every refusal before anything stops (review of PR 3b, finding 6): for another server, the repo as it will clone it.
+        // This PC's folder names the repo and the branch; the work itself is the server's, and the leave act checks it is
+        // on origin, so this PC's own uncommitted changes and unpushed commits do not count.
+        var hosted = Maybe<HostedFolder>.None;
+        if (!target.Here)
+        {
+            var facts = await SessionHosting.ReadFacts(git, session.Folder);
+            var folder = SessionHosting.Folder(session.Folder, reposFolder(), facts with { Dirty = false, Ahead = 0 });
+            if (folder.IsFailure) return Result.Failure<string>(folder.Error);
+            hosted = folder.Value;
+        }
+        // The server checks every folder the session worked in and ends it (the leave act), or says why not. Sent for an
+        // ended session too: its folder may still hold work nobody pushed.
         var left = await askServer(taskId, session, HostedActKind.Leave, "", LeaveWithin);
-        if (left.IsFailure) return Result.Failure<string>($"{from} did not let it go: {left.Error}");
+        if (left.IsFailure && !await LeftAnyway(session, server, left.Error))
+            return Result.Failure<string>($"{from} did not let it go: {left.Error}");
+        // Ended there: the board says so now, not at the server's next rows.
+        tasks.SessionEnded(session.Id);
         var transcript = await mirror.CatchUp(taskId, session, CatchUpWithin);
         if (transcript.IsFailure) return Result.Failure<string>($"it was ended on {from}, but {transcript.Error}. Open it there to go on.");
-        if (target.Here) return await ToHere(taskId, session, transcript.Value, from);
-        // The repo as the target clones it: this PC's folder names the repo and the branch; the work itself is the server's,
-        // and the leave act checked it is on origin, so this PC's own uncommitted changes and unpushed commits do not count.
-        var facts = await SessionHosting.ReadFacts(git, session.Folder);
-        var hosted = SessionHosting.Folder(session.Folder, reposFolder(), facts with { Dirty = false, Ahead = 0 });
-        if (hosted.IsFailure) return Result.Failure<string>(hosted.Error);
-        return await ToServer(taskId, session, target, transcript.Value, hosted.Value, from);
+        return target.Here
+            ? await ToHere(taskId, session, transcript.Value, from)
+            : await ToServer(taskId, session, target, transcript.Value, hosted.Value, session.Folder, from);
     }
+
+    // A leave act that went unanswered in time (review of PR 3b) may still have ended the session: a session that was live
+    // and that the server's rows now list as ended did leave (a refusal leaves it running). Its rows come every 15 seconds,
+    // so they are watched for a little longer. A session already ended before cannot be told apart: that stays a failure.
+    async Task<bool> LeftAnyway(TaskSession session, Guid server, string error)
+    {
+        if (!session.IsLive || !error.StartsWith("no answer", StringComparison.Ordinal)) return false;
+        for (var waited = TimeSpan.Zero; waited <= RowsWithin; waited += RowsPoll)
+        {
+            if (starts.EndedOn(server, session.Id)) return true;
+            await Task.Delay(RowsPoll);
+        }
+        return false;
+    }
+
+    static readonly TimeSpan RowsWithin = TimeSpan.FromSeconds(40);
+    static readonly TimeSpan RowsPoll = TimeSpan.FromSeconds(2);
 
     // ---- to a server ----
 
-    async Task<Result<string>> ToServer(Guid taskId, TaskSession session, MoveTarget target, string transcript, HostedFolder hosted, string from)
+    // `folder`: this PC's folder the start stands for (the worktree the session last worked in, or the one it joined from).
+    async Task<Result<string>> ToServer(Guid taskId, TaskSession session, MoveTarget target, string transcript, HostedFolder hosted, string folder, string from)
     {
         var server = target.Server.Value;
         var sent = await Upload(server, taskId, session.Id, transcript);
         if (sent.IsFailure) return Result.Failure<string>($"it was ended on {from}, but its transcript did not reach {target.Label}: {sent.Error}. Open it on {from} to go on.");
         var task = tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId);
         if (task is null || !task.IsOpen) return Result.Failure<string>("the task was closed during the move.");
-        return tasks.SetStartOn(taskId, target.Word)
+        // The session's entries name the target before its resume goes (review of PR 3b, findings 2 and 5): the machine it
+        // left can no longer take it back or end it, and the target's first calls are known as this task's.
+        // StartOn takes the target's pin (SessionMove.PinFor): its name, or its id when the name could mean another server.
+        return tasks.MovedTo(taskId, session.Id, server)
+            .Bind(() => tasks.SetStartOn(taskId, target.Word))
             .Map(() => tasks.Board.Tasks.First(t => t.Id == taskId))
-            .Tap(pinned => starts.Resume(pinned, session.Folder, hosted,
-                session.Id, SessionMove.ResumeArguments(session.Id, SessionMove.ResumeMessage(taskId, from, target.Label), model())))
+            .Tap(pinned => starts.Resume(pinned, folder, hosted,
+                session.Id, SessionMove.ResumeArguments(session.Id, SessionMove.ResumeMessage(taskId, from, target.Label), model()), server))
             .Map(_ => $"Session {Short(session.Id)} left {from} and is restarting on {target.Label} with its conversation. " +
                       $"The task's sessions start on {target.Label} from now on (task start {taskId} --on auto undoes that).");
     }
@@ -271,4 +341,41 @@ public sealed class SessionMover : IDisposable
         tasks.Note(taskId, line).TapError(e => trace($"session mover: no note on {taskId}: {e}"));
 
     public void Dispose() => subscriptions.Dispose();
+
+    // ---- moves Deskbar's exit cut short (review of PR 3b) ----
+
+    sealed record UnderWay(Guid TaskId, string SessionId, string From, string To);
+
+    // The file lists the moves under way; a move adds itself as it begins and takes itself out as it ends either way.
+    void Noted(Guid taskId, string sessionId, string from, string to, bool under)
+    {
+        var all = ReadUnderWay().Where(m => m.TaskId != taskId).ToList();
+        if (under) all.Add(new UnderWay(taskId, sessionId, from, to));
+        Result.Try(() =>
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(underWayFile)!);
+            File.WriteAllText(underWayFile, System.Text.Json.JsonSerializer.Serialize(all));
+        }, e => e.Message).TapError(e => trace($"session mover: {underWayFile} not written: {e}"));
+    }
+
+    IReadOnlyList<UnderWay> ReadUnderWay() =>
+        Result.Try(() => File.Exists(underWayFile)
+                ? System.Text.Json.JsonSerializer.Deserialize<List<UnderWay>>(File.ReadAllText(underWayFile)) ?? []
+                : [], e => e.Message)
+            .GetValueOrDefault([]);
+
+    // At start-up: each move left in the file was cut short by Deskbar's exit, and its thread says where to look; a resume
+    // already handed to HostedStarts carries on by itself (it is saved there), so its move is not said again.
+    void CutShort()
+    {
+        var cut = ReadUnderWay();
+        if (cut.Count == 0) return;
+        cut.Where(m => !starts.Resuming(m.TaskId)).ToList().ForEach(m =>
+        {
+            trace($"session mover: the move of {m.SessionId} from {m.From} to {m.To} was cut short by Deskbar's exit");
+            Say(m.TaskId, $"Deskbar stopped while it restarted session {Short(m.SessionId)} from {m.From} on {m.To}, so the move did " +
+                $"not finish. The session may have been ended on {m.From}: open it there, or use Restart on again.");
+        });
+        Result.Try(() => File.Delete(underWayFile), e => e.Message);
+    }
 }

@@ -13,8 +13,9 @@ namespace Deskbar.Core.Remote;
 // conversation goes along: the transcript is copied to the target and `claude --bg --resume <id>` starts it there. His three
 // calls, each enforced here or by the code that reads this:
 //   1. the move resumes the session (the transcript travels, ResumeMessage tells it where it is now);
-//   2. the work must be pushed first: a folder with uncommitted tracked changes, no upstream or unpushed commits refuses the
-//      move with the reason (NotPushed), checked where the folder is, before anything is stopped;
+//   2. the work must be pushed first: a folder the session worked in with uncommitted tracked changes, or commits no branch
+//      on origin has, refuses the move with the reason (WorkFolders, NotPushed), checked where the folders are, before
+//      anything is stopped;
 //   3. (the Run button, RunCommand on the link) is the other half of this PR and has no pure logic of its own here.
 //
 // This file is the pure half: which machines a session can move to, what `--on <where>` names, why a folder may not move,
@@ -52,11 +53,25 @@ public static class SessionMove
     /// </summary>
     public static IReadOnlyList<MoveTarget> Targets(Maybe<Guid> from, IReadOnlyList<ServerLink> servers) =>
         servers.Where(s => s.Offers(LinkFeatures.SessionMove) && !(from.HasValue && from.Value == s.Id))
-            .Select(TargetOf)
+            .Select(s => TargetOf(s, servers))
             .Concat(from.HasValue ? [HereTarget] : Array.Empty<MoveTarget>())
             .ToList();
 
-    static MoveTarget TargetOf(ServerLink server) => new(SessionPlacement.NameOf(server), server.Id, SessionPlacement.NameOf(server));
+    static MoveTarget TargetOf(ServerLink server, IReadOnlyList<ServerLink> servers) =>
+        new(SessionPlacement.NameOf(server), server.Id, PinFor(server, servers));
+
+    /// <summary>
+    /// The word the task's StartOn takes so its later sessions start on this server (review of PR 3b): its machine name
+    /// while that name can only mean this server, otherwise its id, which placement matches too (SessionPlacement.Matches).
+    /// A name that is a keyword (a machine called "server" or "here"), not a plain name, or another server's name or label
+    /// would send the task's sessions somewhere else.
+    /// </summary>
+    public static string PinFor(ServerLink server, IReadOnlyList<ServerLink> servers) =>
+        SessionPlacement.NameOf(server) is var name
+        && SessionHosting.IsName(name) && !SessionHosting.IsKeyword(name)
+        && !servers.Any(other => other.Id != server.Id && SessionPlacement.Matches(other, name))
+            ? name
+            : server.Id.ToString();
 
     /// <summary>
     /// What `task restart &lt;id&gt; --on &lt;where&gt;` names: "here" (any case) for this PC, or a paired server by any of its
@@ -83,22 +98,111 @@ public static class SessionMove
                 Result.Failure<MoveTarget>($"{SessionPlacement.NameOf(one)} is not connected, so the session cannot move there now."),
             [var one] when !one.Offers(LinkFeatures.SessionMove) =>
                 Result.Failure<MoveTarget>($"{SessionPlacement.NameOf(one)} runs a Deskbar that cannot take a moved session yet; update it there first."),
-            [var one] => TargetOf(one),
+            [var one] => TargetOf(one, servers),
             var several => Result.Failure<MoveTarget>(
                 $"More than one paired server is called {word}. Name it by id: {string.Join(", ", several.Select(s => s.Id))}."),
         };
     }
 
     /// <summary>
-    /// Why the work in <paramref name="folder"/> would stay behind if the session moved (Petre's call 2: no silent loss):
-    /// uncommitted tracked changes, a branch with no upstream, or commits not pushed. None when everything is on origin.
-    /// Untracked files do not count, as for a start on a server (SessionHosting.FolderFacts).
+    /// What git says about the work in one folder, for a move (review of PR 3b): whether tracked files have uncommitted
+    /// changes (untracked files do not count, as for a start on a server), and how many commits HEAD has that no branch on
+    /// origin has (`git rev-list --count HEAD --not --remotes=origin`), none when git could not tell. Not the branch's
+    /// upstream: a detached worktree (the one a server makes for a task) has none and loses nothing, and a branch pushed
+    /// under another name is on origin all the same.
     /// </summary>
-    public static Maybe<string> NotPushed(string folder, SessionHosting.FolderFacts facts) =>
+    public sealed record WorkFacts(bool Dirty, Maybe<int> NotOnOrigin);
+
+    /// <summary>The folder's WorkFacts as git tells them; a git failure reads as dirty, or as "cannot tell".</summary>
+    public static async Task<WorkFacts> ReadWork(IGit git, string folder)
+    {
+        var status = await git.Run(folder, "status", "--porcelain", "--untracked-files=no").ConfigureAwait(false);
+        var count = await git.Run(folder, "rev-list", "--count", "HEAD", "--not", "--remotes=origin").ConfigureAwait(false);
+        return new WorkFacts(status.IsFailure || status.Value.Trim().Length > 0,
+            count.IsSuccess && int.TryParse(count.Value.Trim(), out var n) ? n : Maybe<int>.None);
+    }
+
+    /// <summary>
+    /// Why the work in <paramref name="folder"/> would stay behind if the session moved (Petre's call 2: no silent loss):
+    /// uncommitted tracked changes, or commits no branch on origin has, or git could not tell. None when it is all on origin.
+    /// </summary>
+    public static Maybe<string> NotPushed(string folder, WorkFacts facts) =>
         facts.Dirty ? $"{folder} has uncommitted changes. Commit and push them first, or they would stay behind."
-        : facts.Upstream.HasNoValue ? $"{folder} is on a branch with no upstream. Push it first, or its commits would stay behind."
-        : facts.Ahead > 0 ? $"{folder} has {facts.Ahead} commit{(facts.Ahead == 1 ? "" : "s")} not pushed. Push first, or they would stay behind."
+        : facts.NotOnOrigin.HasNoValue ? $"git could not tell whether the commits in {folder} are on origin, so the session stays where it is."
+        : facts.NotOnOrigin.Value > 0
+            ? $"{folder} has {facts.NotOnOrigin.Value} commit{(facts.NotOnOrigin.Value == 1 ? "" : "s")} that no branch on origin has. Push first, or they would stay behind."
         : Maybe<string>.None;
+
+    /// <summary>
+    /// Every folder whose work a move checks (review of PR 3b): the folder the session joined from, the folder its
+    /// transcript last worked in, and every worktree it worked in (WorktreeOwnership.WorkedIn). A session that entered a
+    /// worktree after joining commits there, not in the folder it joined from. Distinct, case ignored, empty ones left out.
+    /// </summary>
+    public static IReadOnlyList<string> WorkFolders(string joined, IEnumerable<string> transcriptLines)
+    {
+        var lines = transcriptLines.ToList();
+        return new[] { joined }
+            .Concat(LastCwd(lines).Match(cwd => new[] { cwd }, () => []))
+            .Concat(WorktreeOwnership.WorkedIn(lines))
+            .Select(folder => folder.TrimEnd('\\', '/'))
+            .Where(folder => folder.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    /// <summary>The working folder of the transcript's last line that names one (its "cwd"), none when no line does.</summary>
+    public static Maybe<string> LastCwd(IEnumerable<string> transcriptLines) =>
+        transcriptLines.Reverse().Select(CwdOf).FirstOrDefault(cwd => cwd.HasValue);
+
+    /// <summary>
+    /// The first folder of <paramref name="folders"/> that holds work origin does not have, with why; none when all of them
+    /// are pushed. A folder that is not there (<paramref name="exists"/>) holds nothing to lose and is passed over.
+    /// </summary>
+    public static async Task<Maybe<string>> Unpushed(IGit git, IEnumerable<string> folders, Func<string, bool> exists)
+    {
+        foreach (var folder in folders.Where(exists))
+            if (NotPushed(folder, await ReadWork(git, folder).ConfigureAwait(false)) is { HasValue: true } why) return why;
+        return Maybe<string>.None;
+    }
+
+    /// <summary>
+    /// A transcript's lines, read while Claude Code may still be writing it (shared for writing and deleting), none when it
+    /// cannot be read. Read off the UI thread: a long session's transcript runs to tens of megabytes.
+    /// </summary>
+    public static IReadOnlyList<string> LinesOf(string path)
+    {
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream);
+            var lines = new List<string>();
+            while (reader.ReadLine() is { } line) lines.Add(line);
+            return lines;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
+    // The cwd of one transcript line, none when the line is not JSON or has no string cwd.
+    static Maybe<string> CwdOf(string line)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(line);
+            return doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("cwd", out var cwd)
+                && cwd.ValueKind == System.Text.Json.JsonValueKind.String
+                && cwd.GetString() is { Length: > 0 } text
+                ? text
+                : Maybe<string>.None;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return Maybe<string>.None;
+        }
+    }
 
     /// <summary>
     /// The message the session wakes to on the target: where it was and where it is now, that its work came by origin (so

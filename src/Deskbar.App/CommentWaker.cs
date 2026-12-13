@@ -323,6 +323,13 @@ sealed class CommentWaker : IDisposable
     /// </summary>
     public Func<string, bool>? ToServerInTurn { get; init; }
 
+    /// <summary>
+    /// Whether the task's session is being moved to another machine ("Restart on", server-first placement PR 3b,
+    /// SessionMover.Moving): its messages wait until it runs there (review of PR 3b, finding 2). Sent meanwhile, a message
+    /// would resume the session on the machine it left, or start a fresh one beside the resume. None, never.
+    /// </summary>
+    public Func<Guid, bool>? Moving { get; init; }
+
     // How long ago a hosted session's running turn began, by its hooks here, when the server's rows say it is in one.
     Maybe<TimeSpan> HostedTurnAge(TaskSession session) =>
         ToServerInTurn?.Invoke(session.Id) == true && TurnRunning(session.Id) is { HasValue: true } began
@@ -1052,6 +1059,16 @@ sealed class CommentWaker : IDisposable
         if (delivery.StillDue is { } due && !due())
         {
             trace?.Invoke($"comment waker: {delivery.What} on {taskId} dropped, no longer due");
+            return System.Reactive.Unit.Default;
+        }
+        // WAITS FOR A MOVE (server-first placement PR 3b, Moving): nothing is planned for a session on its way to another
+        // machine. The thread says so once, and Released lets the message go once the session runs there.
+        if (Moving?.Invoke(taskId) == true)
+        {
+            trace?.Invoke($"comment waker: {delivery.What} on {taskId} waits, the task's session is moving to another machine");
+            movingHeld = movingHeld.Add(delivery);
+            Park(delivery);
+            if (!delivery.Quiet) tasks.Note(taskId, MovingLine(delivery.What));
             return System.Reactive.Unit.Default;
         }
         // HELD UNTIL THE LIMITS ARE BACK (Deskbar task 3fa342e8, above): his comment posted with No to the reserve question
@@ -2008,6 +2025,9 @@ sealed class CommentWaker : IDisposable
 
     // Deskbar's messages waiting for a slot, each with its place in line. UI thread only.
     ImmutableList<Delivery> held = ImmutableList<Delivery>.Empty;
+    // The messages waiting for their task's session to finish moving (Moving), apart from `held`: no slot lets them go, only
+    // the move's end (Released). Kept in the queue's file meanwhile (Park), so a restart sends them again.
+    ImmutableList<Delivery> movingHeld = ImmutableList<Delivery>.Empty;
     long heldSequence;
 
     /// <summary>
@@ -2123,6 +2143,10 @@ sealed class CommentWaker : IDisposable
     internal static string ColdHeldLine(string what) =>
         $"{char.ToUpperInvariant(what[0])}{what[1..]} has not reached the session yet: the session's cache has expired and usage is past the reserve, so it waits for the five-hour reset.";
 
+    // The thread's line for a message waiting for its session's move (Moving).
+    internal static string MovingLine(string what) =>
+        $"{char.ToUpperInvariant(what[0])}{what[1..]} has not reached the session yet: the session is moving to another machine, and it goes once the session runs there.";
+
     internal static string HeldLine(string what) =>
         $"{char.ToUpperInvariant(what[0])}{what[1..]} has not reached the session yet: it waits for a free slot under the usage pace.";
 
@@ -2132,6 +2156,11 @@ sealed class CommentWaker : IDisposable
     // old place.
     IEnumerable<Delivery> Released(IReadOnlyCollection<ClaudeAgent> listed)
     {
+        // The messages whose task's session has finished moving (Moving) go back into the queue, slot or not: DeliverOnce
+        // plans each afresh against where the session runs now, and holds it for a slot there if it must.
+        var moved = movingHeld.Where(h => Moving?.Invoke(h.TaskId) != true).ToList();
+        movingHeld = movingHeld.RemoveRange(moved);
+        moved.ForEach(h => trace?.Invoke($"comment waker: {h.What} on {h.TaskId} goes, the session's move is over"));
         // A task closed or gone: its messages are dropped, and the usage log says so (review of PR 1: they left no line).
         var closed = held.Where(h => !tasks.Board.Tasks.Any(t => t.Id == h.TaskId && t.IsOpen)).ToList();
         closed.ForEach(h =>
@@ -2193,7 +2222,7 @@ sealed class CommentWaker : IDisposable
         // the messages it does not hold (a finished task's, a deploy check) go on the slots the usage would leave. Outside a
         // spell freeSlotsBesideBusy is freeSlots, so this adds nothing then.
         var besideBusy = free > 0 ? 0 : Math.Max(0, freeSlotsBesideBusy());
-        var letGo = limitsBack.Select(h => h with { HeldAs = null }).ToList();
+        var letGo = limitsBack.Select(h => h with { HeldAs = null }).Concat(moved).ToList();
         if (held.IsEmpty || free <= 0 && besideBusy <= 0 && relays.Count == 0 && intoTurn.Count == 0) return letGo;
         // A task Petre held by hand keeps its messages until the hold is gone (task baf83d68), whatever slots are free.
         var bySlot = SessionKeeper.QueueOrder(held.Where(h => !stillHeld.Contains(h) && !relays.Contains(h) && !intoTurn.Contains(h) && !heldByYou(h.TaskId) && !waitsCold.Contains(h))
