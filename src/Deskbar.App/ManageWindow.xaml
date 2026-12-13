@@ -576,9 +576,10 @@
                                         <TextBlock Style="{StaticResource ServersNote}" Text="Run Claude sessions for another PC"/>
                                     </StackPanel>
                                 </DockPanel>
+                                <!-- Outside the panel below, so it says what the switch does while the switch is off. -->
+                                <TextBlock Style="{StaticResource ServersNote}" Margin="0,6,0,0"
+                                           Text="Turn this on on the always-on machine. This PC then accepts paired PCs over your private network. Windows may ask whether Deskbar may accept connections: allow it."/>
                                 <StackPanel x:Name="RemoteServerPanel">
-                                    <TextBlock Style="{StaticResource ServersNote}" Margin="0,6,0,0"
-                                               Text="Turn this on on the always-on machine. This PC then accepts paired PCs over your private network. Windows may ask whether Deskbar may accept connections: allow it."/>
                                     <Grid Margin="0,10,0,0">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="120"/>

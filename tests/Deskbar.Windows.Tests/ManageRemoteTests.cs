@@ -200,6 +200,14 @@ public class ManageRemoteTests
         Assert.Equal("here", ((PlacementChoice)((ComboBoxItem)box.SelectedItem).Tag).Word);
         box.SelectedItem = box.Items.OfType<ComboBoxItem>().Single(i => i.Tag is PlacementChoice { Word: "WINSERVER" });
         Assert.Equal("WINSERVER", SessionHosting.Of(manager.State.SessionHosts, @"E:\repos\freight"));
+
+        // Auto drops the stored setting, but the row stays while Manage is open (review of PR 4).
+        box = Assert.Single(Named<Grid>(window, "RunOnGrid").Children.OfType<ComboBox>());
+        box.SelectedItem = box.Items.OfType<ComboBoxItem>().Single(i => i.Tag is PlacementChoice { Word: "auto" });
+        Assert.Null(manager.State.SessionHosts);
+        link.Gone.OnNext(Unit.Default);
+        window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        Assert.Single(Named<Grid>(window, "RunOnGrid").Children.OfType<ComboBox>());
         window.Close();
     });
 
@@ -218,6 +226,10 @@ public class ManageRemoteTests
         Click(stricter[1]);
         var box = grid.Children.OfType<Grid>().SelectMany(g => g.Children.OfType<StackPanel>()).SelectMany(p => p.Children.OfType<TextBox>()).ElementAt(1);
         box.Text = "75";
+        // A repaint (a link change, the 30 s timer) leaves a number typed and not yet applied alone (review of PR 4).
+        link.Gone.OnNext(Unit.Default);
+        window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        Assert.Equal("75", box.Text);
         var apply = grid.Children.OfType<Grid>().SelectMany(g => g.Children.OfType<StackPanel>()).SelectMany(p => p.Children.OfType<Button>()).Where(b => (string)b.Content == "Apply").ElementAt(1);
         Click(apply);
         Assert.Equal(75, manager.State.OverflowMemory);

@@ -90,6 +90,42 @@ public sealed class ManageServersViewTests
         Assert.DoesNotContain(choices, c => c.Note == "not paired");
     }
 
+    // A machine's word is SessionMove.PinFor's (review of PR 4): its name while that can only mean it, else its id.
+    [Fact]
+    public void A_machine_whose_name_could_mean_something_else_stores_its_id()
+    {
+        var keyword = Server("server");
+        var asLabel = Server("gpu");
+        var labelled = Server("VPS-1", labels: ["gpu"]);
+        var choices = PlacementChoices.For([keyword, asLabel, labelled], anyServer: true, Maybe<string>.None);
+
+        Assert.Equal(keyword.Id.ToString(), choices.Single(c => c.Group == PlacementChoiceGroup.Machine && c.Label == "server").Word);
+        Assert.Equal(asLabel.Id.ToString(), choices.Single(c => c.Group == PlacementChoiceGroup.Machine && c.Label == "gpu").Word);
+        Assert.Equal("VPS-1", choices.Single(c => c.Label == "VPS-1").Word);
+    }
+
+    // The pin "Restart on" writes may be the server's id: the list ticks that machine, not an unpaired entry.
+    [Fact]
+    public void A_pin_by_id_or_name_ticks_the_machine()
+    {
+        var server = Server("IT-PC094");
+        var byId = PlacementChoices.For([server], anyServer: false, Maybe.From(server.Id.ToString()));
+
+        Assert.DoesNotContain(byId, c => c.Note == "not paired");
+        Assert.Equal("IT-PC094", PlacementChoices.TextOf(byId, Maybe.From(server.Id.ToString())));
+        Assert.Equal("Auto (servers first)", PlacementChoices.TextOf(byId, Maybe.From("busy")));
+    }
+
+    [Fact]
+    public void A_stored_os_word_is_a_label_not_an_unpaired_machine()
+    {
+        var choices = PlacementChoices.For([Server("VPS-1", os: HostOs.Linux)], anyServer: true, Maybe.From("linux"));
+
+        var linux = Assert.Single(choices, c => c.Word == "linux");
+        Assert.Equal(PlacementChoiceGroup.Label, linux.Group);
+        Assert.True(linux.Available);
+    }
+
     // ---- a server's row ----
 
     [Fact]
