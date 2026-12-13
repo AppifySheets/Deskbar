@@ -2082,10 +2082,11 @@ public partial class TasksBoardTests
 
     // Task acd0897e (Petre, on a finished parent under Finished that would not close, its open subtasks in other blocks:
     // "parents should show me all children, in different statuses. i can't close this and there's no reason why"). The
-    // parent's own Inbox line lists its subtasks with their marks, open ones first and the closed one last, and its text
-    // starts with why the close is held. A link opens the subtask's page. The two open
+    // parent's own Inbox line lists its subtasks, and its text starts with why the close is held. The two open
     // ones are drawn on lines of their own right under the Done parent, in its Finished section, so the list leaves them
-    // out (task 1e2cae2b, "one subtask is enough") while the caption still counts them; the closed one has no line there.
+    // out (task 1e2cae2b, "one subtask is enough") while the caption still counts them. The closed one is not a link of its
+    // own since task 74062a9a ("make it a bit more compact"): closed subtasks fold into one "N closed" link, which opens the
+    // parent's page, where every subtask is listed.
     [Fact]
     public void A_finished_parents_line_lists_every_subtask_and_says_why_it_will_not_close() => StaThread.Run(() =>
     {
@@ -2105,16 +2106,17 @@ public partial class TasksBoardTests
         var line = LineOf(t.Window, parent);
         var shelf = Inside(line).OfType<StackPanel>().Single(p => Equals(p.Tag, TasksWindow.LineSubtasksTag));
         Assert.Contains(Inside(shelf).OfType<TextBlock>(), b => b.Text == "3 SUBTASKS · 2 OPEN");
-        var links = Inside(shelf).OfType<Button>().Where(b => Equals(b.Tag, TasksWindow.LineSubtaskLinkTag)).ToList();
-        Assert.Equal(["Subtask Old probe"], links.Select(AutomationProperties.GetName));
+        Assert.DoesNotContain(Inside(shelf).OfType<Button>(), b => Equals(b.Tag, TasksWindow.LineSubtaskLinkTag));
+        var closed = Inside(shelf).OfType<Button>().Single(b => Equals(b.Tag, TasksWindow.LineSubtasksClosedTag));
+        Assert.Contains(Inside(closed).OfType<TextBlock>(), b => b.Text == "1 closed");
         Assert.Equal(30, LineOf(t.Window, note).Margin.Left);
         Assert.Equal(30, LineOf(t.Window, asking).Margin.Left);
         Assert.DoesNotContain(Inside(shelf).OfType<Button>(), b => Equals(b.Tag, TasksWindow.LineSubtasksMoreTag));
         // Why it will not close, on the line itself and not only in the tile's tooltip.
         Assert.Contains(Inside(line).OfType<TextBlock>(), b => Equals(b.Tag, TasksWindow.InboxTextTag) && AutomationProperties.GetName(b) == "Close its 2 open subtasks first");
 
-        Click(links.Single());
-        Assert.Equal(gone, t.Window.InboxPageShown);
+        Click(closed);
+        Assert.Equal(parent, t.Window.InboxPageShown);
     });
 
     // Past five subtasks the line's list ends in "+N more", which opens the parent's page, where every one is listed.
