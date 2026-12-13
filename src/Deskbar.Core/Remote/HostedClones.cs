@@ -72,6 +72,18 @@ public static class HostedClones
             ? plan with { Worktree = Maybe.From((worktree.Branch, FreshFolder(plan.CloneFolder, worktree.Branch, taskId))), Detached = true }
             : plan;
 
+    // A RE-START OF THE TASK IN ITS FRESH FOLDER (review of PR 1209, finding 2). The folder is the task's own, so whatever
+    // its session left there is this task's: it is never refused for being on another branch (the session made its own) or
+    // for holding work. With nothing origin lacks (SessionMove.NotPushed passes) it is brought up to origin's copy of the
+    // default branch, detached; with uncommitted changes or commits origin lacks, it is used as it stands, untouched, and
+    // Why says what it holds.
+    public sealed record FreshReuse(bool BringUp, string Why);
+
+    public static FreshReuse FreshReuseOf(string folder, SessionMove.WorkFacts facts) =>
+        SessionMove.NotPushed(folder, facts).Match(
+            why => new FreshReuse(false, why),
+            () => new FreshReuse(true, ""));
+
     // The fresh start's folder: the shared worktree's name and the task id's first eight characters, as Deskbar shows ids.
     public static string FreshFolder(string clone, string branch, Guid taskId) =>
         WorktreeFolder(clone, branch) + "-" + taskId.ToString("N")[..8];

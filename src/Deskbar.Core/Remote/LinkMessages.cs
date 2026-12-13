@@ -469,6 +469,12 @@ public static class LinkFeatures
     // Server-first placement PR 3b: the server runs RunCommand for its hosted sessions and streams RunOutput back. Listed by
     // the server; without it the Run button of a hosted session's question says the server cannot run commands yet.
     public const string RemoteRun = "remote-run";
+
+    // Task 12bb31f2: the server reads HostedFolder.Fresh and starts such a start in a detached worktree of the task's own,
+    // reuses it on a re-start, and removes it once its record is gone. Listed by the server; the client sends Fresh only to
+    // a server that listed it (HostedStarts.Send), and an older server gets the start without it, so it starts in the
+    // shared remote-<branch> worktree as it always did.
+    public const string FreshStart = "fresh-start";
 }
 
 // JSON in and out. Read never throws: a bad frame from the other PC is an expected situation.

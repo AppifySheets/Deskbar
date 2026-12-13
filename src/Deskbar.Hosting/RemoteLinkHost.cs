@@ -193,6 +193,8 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
                 // Server-first placement PR 3b: a session can be moved onto or off this server (TranscriptPut, StartHosted.
                 // Resume, the leave act), and a hosted session's question can run its command here (RunCommand).
                 LinkFeatures.SessionMove, LinkFeatures.RemoteRun,
+                // Task 12bb31f2: a start from the client's main checkout gets a worktree of the task's own here.
+                LinkFeatures.FreshStart,
             ],
             Host = new HostInfo(HostOs.Current, Environment.MachineName, appVersion, []),
         };

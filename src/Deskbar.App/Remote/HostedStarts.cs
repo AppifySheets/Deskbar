@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.IO;
 using System.Reactive.Concurrency;
 using System.Reactive.Disposables;
 using System.Reactive.Linq;
@@ -84,6 +85,9 @@ public sealed class HostedStarts : IDisposable
     // Whether ClaudeSessions' first good list read has settled (ClaudeSessions.SettledForStarts): before it, this PC's load
     // and running count are not known, and every restored start would place here at once (second review, finding 1).
     readonly Func<bool> settled;
+    // Where an earlier session of a task keeps its transcript on this PC (ClaudeSessions.TranscriptOf), for the work folders
+    // a fresh start checks (StartFolder). None reads no transcript, and only the sessions' own folders are checked.
+    readonly Func<TaskSession, Maybe<string>> transcriptOf;
     // When this run began, for the fallbacks that stop a silent server holding starts for good (ServerLoadViews.Stale).
     readonly DateTimeOffset began;
     // The starts that waited for a server when the app closed and were not asked for again yet (see Restore). Waits answers
@@ -149,8 +153,10 @@ public sealed class HostedStarts : IDisposable
 
     public HostedStarts(WorkspaceManager manager, TaskService tasks, IRemoteLink link, IGit git, Func<ThisPcLoad> thisPc,
         IScheduler ui, Action<string> trace, string? savedFile = null, Action<TaskItem, string, bool>? restart = null,
-        Func<TaskItem, string, bool, Task<Result<string>>>? hereAgain = null, Func<bool>? settled = null)
+        Func<TaskItem, string, bool, Task<Result<string>>>? hereAgain = null, Func<bool>? settled = null,
+        Func<TaskSession, Maybe<string>>? transcriptOf = null)
     {
+        this.transcriptOf = transcriptOf ?? (_ => Maybe<string>.None);
         this.savedFile = savedFile;
         this.restart = restart ?? ((_, _, _) => { });
         this.hereAgain = hereAgain ?? ((_, _, _) => Task.FromResult(Result.Failure<string>("this PC's road is not wired")));
@@ -198,7 +204,7 @@ public sealed class HostedStarts : IDisposable
         // The restarts on another machine not sent yet (PR 3b) come back as they were: placed by the task's StartOn, which
         // names their target, so they go to it once it has room.
         entries = saved.Moves.Where(move => !entries.ContainsKey(move.TaskId)).Aggregate(entries, (kept, move) => kept.SetItem(move.TaskId,
-            new Entry(new StartHosted(move.TaskId, move.Title, new HostedFolder(move.Relative, move.Origin, move.Branch),
+            new Entry(new StartHosted(move.TaskId, move.Title, new HostedFolder(move.Relative, move.Origin, move.Branch) { Fresh = move.Fresh },
                     move.Arguments.ToValueList(), "", "") { Resume = move.Resume },
                 move.Folder, ui.Now, Phase.Waiting, "") { Clicked = true, Target = move.Target, From = move.From }));
         restoring = saved.Waiting.Where(start => !entries.ContainsKey(start.TaskId))
@@ -251,7 +257,7 @@ public sealed class HostedStarts : IDisposable
                 .ToList(),
             Moves = entries.Values.Where(e => e.Server is null && e.Start.Resume is not null).OrderBy(e => e.Start.TaskId)
                 .Select(e => new SavedHostedMove(e.Start.TaskId, e.Folder, e.Start.Resume!, e.Start.Title, e.Start.Folder.Relative,
-                    e.Start.Folder.Origin, e.Start.Folder.Branch, e.Start.Arguments.ToList()) { Target = e.Target, From = e.From })
+                    e.Start.Folder.Origin, e.Start.Folder.Branch, e.Start.Arguments.ToList()) { Target = e.Target, From = e.From, Fresh = e.Start.Folder.Fresh })
                 .ToList(),
         };
         var json = saved.ToJson();
@@ -391,7 +397,7 @@ public sealed class HostedStarts : IDisposable
         {
             // StartFolder, not Folder (task 12bb31f2): a main checkout goes on origin's default branch whatever its own
             // branch and changes; a linked worktree keeps the pushed-and-clean checks.
-            hosted = SessionHosting.StartFolder(folder, manager.State.ReposFolder, await Facts(folder));
+            hosted = await StartFolder(task, folder);
         }
         finally
         {
@@ -429,8 +435,34 @@ public sealed class HostedStarts : IDisposable
         return Result.Success(Sent);
     }
 
-    // The folder's git facts (SessionHosting.ReadFacts); awaited on the UI thread's context, as before.
-    Task<SessionHosting.FolderFacts> Facts(string folder) => SessionHosting.ReadFacts(git, folder);
+    // THE FOLDER THE START SENDS (SessionHosting.StartFolder), awaited on the UI thread's context, as before. Origin's default
+    // branch is read only when the start goes fresh (review of PR 1209, finding 4). And a fresh start does not leave the
+    // task's own earlier work behind (finding 5): every folder an earlier session of the task worked in on this PC, that
+    // is still there, must hold nothing origin lacks (SessionMove.Unpushed, as a restart checks), or the start stays here
+    // with that reason. A session on the server would begin from the default branch without that work.
+    async Task<Result<HostedFolder>> StartFolder(TaskItem task, string folder)
+    {
+        var facts = await SessionHosting.ReadFacts(git, folder);
+        var repos = manager.State.ReposFolder;
+        if (!SessionHosting.GoesFresh(folder, repos, facts)) return SessionHosting.StartFolder(folder, repos, facts);
+        var hosted = SessionHosting.StartFolder(folder, repos, await SessionHosting.WithDefaultBranch(git, folder, facts));
+        if (hosted.IsFailure || !hosted.Value.Fresh) return hosted;
+        var earlier = await EarlierWorkFolders(task);
+        var unpushed = await SessionMove.Unpushed(git, earlier, Directory.Exists);
+        return unpushed.HasValue ? Result.Failure<HostedFolder>($"an earlier session of this task left work here: {unpushed.Value}") : hosted;
+    }
+
+    // Every folder the task's earlier sessions on this PC worked in: each one's folder, and what its transcript names (its
+    // last cwd and the worktrees it entered, SessionMove.WorkFolders). Transcripts are read off the UI thread.
+    async Task<IReadOnlyList<string>> EarlierWorkFolders(TaskItem task)
+    {
+        var local = task.Sessions.Where(s => !s.Hosted && s.Folder.Length > 0).ToList();
+        var transcripts = local.Select(s => (s.Folder, Transcript: transcriptOf(s))).ToList();
+        return await Task.Run(() => transcripts
+            .SelectMany(t => SessionMove.WorkFolders(t.Folder, t.Transcript.Match(SessionMove.LinesOf, () => [])))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList());
+    }
 
     // Starts that no longer apply go; every start not sent yet is placed again (see the header); every sent start whose
     // time has come is sent again while the link to its server is up.
@@ -589,6 +621,14 @@ public sealed class HostedStarts : IDisposable
     // The send's outcome is read back on the UI thread, where the entries live.
     async Task Send(Guid server, StartHosted start)
     {
+        // FRESH ONLY TO A SERVER THAT READS IT (review of PR 1209, finding 6; LinkFeatures.FreshStart): an older server gets
+        // the start without the flag, said so here, and starts it in the shared remote-<branch> worktree as it always did.
+        // The entry keeps the flag, so a later send to a newer server still carries it.
+        if (start.Folder.Fresh && !link.Servers.Find(server).Map(s => s.Offers(LinkFeatures.FreshStart)).GetValueOrDefault(false))
+        {
+            trace($"hosted starts: {start.TaskId} goes without its fresh worktree: the server runs an older Deskbar");
+            start = start with { Folder = start.Folder with { Fresh = false } };
+        }
         var went = await link.ToServer(server, start);
         ui.Schedule(() => SendWent(server, start.TaskId, went));
     }

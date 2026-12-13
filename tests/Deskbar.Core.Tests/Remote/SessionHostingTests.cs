@@ -128,6 +128,26 @@ public class SessionHostingTests
         Assert.Equal(expected, SessionHosting.StartFolder(Repo, Repos, MainCheckout(upstream: "fork/topic", dirty: false)).Value);
     }
 
+    // Review of PR 1209, finding 5: a main checkout Folder takes (clean, pushed, on an origin branch) starts on that branch,
+    // as before; only one Folder refuses goes fresh, and only then is the default branch worth reading.
+    [WindowsFact]
+    public void A_clean_pushed_main_checkout_keeps_its_branch()
+    {
+        var clean = MainCheckout(upstream: "origin/feature/x", dirty: false);
+
+        Assert.Equal(new HostedFolder("Deskbar", Origin, "feature/x"), SessionHosting.StartFolder(Repo, Repos, clean).Value);
+        Assert.False(SessionHosting.GoesFresh(Repo, Repos, clean));
+        Assert.True(SessionHosting.GoesFresh(Repo, Repos, MainCheckout()));
+        Assert.False(SessionHosting.GoesFresh(Worktree, Repos, Facts(dirty: true)));
+        Assert.False(SessionHosting.GoesFresh(Repo, Repos, MainCheckout() with { Origin = "https://gitlab.com/o/r.git" }));
+    }
+
+    // A restart of a session that began fresh (SessionMover) builds its folder the same way.
+    [WindowsFact]
+    public void A_fresh_folder_is_the_default_branch_marked_fresh() =>
+        Assert.Equal(new HostedFolder("Deskbar", Origin, "main") { Fresh = true },
+            SessionHosting.FreshFolder(Repo, Repos, MainCheckout(upstream: "origin/main", dirty: false)).Value);
+
     [Fact]
     public void A_main_checkout_still_needs_a_github_origin_and_a_default_branch()
     {

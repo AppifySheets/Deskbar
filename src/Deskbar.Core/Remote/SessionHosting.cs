@@ -83,9 +83,9 @@ public static class SessionHosting
     {
         // A FRESH START FROM A MAIN CHECKOUT (task 12bb31f2, measured on v2.6.219: none of 11 fresh starts went to the paired
         // server). MainCheckout: the folder is a repo's main checkout, not a linked worktree (`git rev-parse --git-dir` is
-        // the same folder as `--git-common-dir`). DefaultBranch: origin's default branch as a bare name ("main"), read only
-        // for a main checkout, none when git could not say. Init properties, so the positional facts stay as they were for
-        // every caller that does not care (SessionMover's restart reads the same facts and keeps its own rule).
+        // the same folder as `--git-common-dir`). DefaultBranch: origin's default branch as a bare name ("main"), filled in
+        // only by WithDefaultBranch, none when git could not say. Init properties, so the positional facts stay as they
+        // were for every caller that does not care.
         public bool MainCheckout { get; init; }
         public Maybe<string> DefaultBranch { get; init; }
     }
@@ -93,6 +93,8 @@ public static class SessionHosting
     /// <summary>
     /// The folder's facts as git tells them, each read on its own; a failure reads as "none" and the caller's rule says what
     /// is missing. Shared by a start for a server (HostedStarts) and a session's move (SessionMove.NotPushed), on either PC.
+    /// Origin's default branch is not read here (review of PR 1209, finding 4): only the callers that use it ask for it,
+    /// through WithDefaultBranch, since its last fallback asks origin over the network.
     /// </summary>
     public static async Task<FolderFacts> ReadFacts(IGit git, string folder)
     {
@@ -104,28 +106,54 @@ public static class SessionHosting
         var ahead = upstream.IsSuccess ? await git.Run(folder, "rev-list", "--count", "@{u}..HEAD").ConfigureAwait(false) : Result.Success("0");
         // Main checkout or linked worktree: both directories in one call, as absolute paths so the two compare as text.
         var dirs = await git.Run(folder, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir").ConfigureAwait(false);
-        var mainCheckout = dirs.IsSuccess && IsMainCheckout(dirs.Value);
-        // Origin's default branch, only where it is needed: the local origin/HEAD first (no network), then origin itself,
-        // for a clone whose origin/HEAD was never set (a repo made with `git init` and `remote add` has none).
-        var defaultBranch = mainCheckout ? await DefaultBranchOf(git, folder).ConfigureAwait(false) : Maybe<string>.None;
         return new FolderFacts(
             origin.IsSuccess && origin.Value.Trim().Length > 0 ? origin.Value.Trim() : Maybe<string>.None,
             upstream.IsSuccess && upstream.Value.Trim().Length > 0 ? upstream.Value.Trim() : Maybe<string>.None,
             status.IsFailure || status.Value.Trim().Length > 0,
             ahead.IsSuccess && int.TryParse(ahead.Value.Trim(), out var n) ? n : 0)
         {
-            MainCheckout = mainCheckout,
-            DefaultBranch = defaultBranch,
+            MainCheckout = dirs.IsSuccess && IsMainCheckout(dirs.Value),
         };
     }
 
-    // `git symbolic-ref refs/remotes/origin/HEAD`, else `git ls-remote --symref origin HEAD`, each parsed by its pure reader.
+    /// <summary>
+    /// Whether a start from this folder would go fresh (StartFolder): a main checkout with a GitHub origin that Folder
+    /// refuses. Only then is origin's default branch worth reading (WithDefaultBranch).
+    /// </summary>
+    public static bool GoesFresh(string folder, string? reposFolder, FolderFacts facts) =>
+        facts.MainCheckout && OriginRefusal(folder, facts).HasNoValue && Folder(folder, reposFolder, facts).IsFailure;
+
+    /// <summary>
+    /// The facts with origin's default branch filled in, for a main checkout with a GitHub origin (review of PR 1209,
+    /// finding 4: the origin is checked first, so no other remote is ever asked). Unchanged for anything else.
+    /// </summary>
+    public static async Task<FolderFacts> WithDefaultBranch(IGit git, string folder, FolderFacts facts) =>
+        facts.MainCheckout && OriginRefusal(folder, facts).HasNoValue
+            ? facts with { DefaultBranch = await DefaultBranchOf(git, folder).ConfigureAwait(false) }
+            : facts;
+
+    // How long origin may take to say its default branch: the start waits on it, and a server that cannot be reached in this
+    // long would not take the start anyway.
+    static readonly TimeSpan LsRemoteTimeout = TimeSpan.FromSeconds(10);
+
+    // ORIGIN'S DEFAULT BRANCH, cheapest first (review of PR 1209, finding 4):
+    //   1. `git symbolic-ref refs/remotes/origin/HEAD`, set by `git clone`;
+    //   2. origin/main, then origin/master, when they exist locally (a clone whose origin/HEAD was never set, such as one
+    //      made with `git init` and `remote add`, which is how this repo's own main checkout is: measured 2026-12-13);
+    //   3. `git ls-remote --symref origin HEAD`, which asks origin, within LsRemoteTimeout. Its answer is then stored with
+    //      `git remote set-head origin <branch>`, so the next start finds it at step 1 without the network.
     static async Task<Maybe<string>> DefaultBranchOf(IGit git, string folder)
     {
         var local = await git.Run(folder, "symbolic-ref", "refs/remotes/origin/HEAD").ConfigureAwait(false);
         if (local.IsSuccess && DefaultBranchFromSymbolicRef(local.Value) is { HasValue: true } known) return known;
-        var remote = await git.Run(folder, "ls-remote", "--symref", "origin", "HEAD").ConfigureAwait(false);
-        return remote.IsSuccess ? DefaultBranchFromLsRemote(remote.Value) : Maybe<string>.None;
+        foreach (var guess in new[] { "main", "master" })
+            if ((await git.Run(folder, "rev-parse", "--verify", "--quiet", $"refs/remotes/origin/{guess}").ConfigureAwait(false)).IsSuccess)
+                return guess;
+        var remote = await git.Run(folder, LsRemoteTimeout, "ls-remote", "--symref", "origin", "HEAD").ConfigureAwait(false);
+        var told = remote.IsSuccess ? DefaultBranchFromLsRemote(remote.Value) : Maybe<string>.None;
+        // Remembered for next time; a failure only means the next start asks origin again.
+        if (told.HasValue) await git.Run(folder, "remote", "set-head", "origin", told.Value).ConfigureAwait(false);
+        return told;
     }
 
     /// <summary>
@@ -161,17 +189,28 @@ public static class SessionHosting
             .Where(branch => branch.Length > 0);
     }
 
-    // THE FOLDER A FRESH TASK START SENDS (HostedStarts; task 12bb31f2). A main checkout's branch, HEAD and changes are not
-    // the task's work on this machine: every session makes its own worktree, so the main checkout sits detached, on a stale
-    // local branch with no upstream, or with stray files, and Folder below refused every start made from it (none of 11
-    // starts measured on v2.6.219 reached the server). So a main checkout goes to the server on origin's DEFAULT branch,
-    // with Fresh set (the server starts it in a detached worktree of its own for the task, RemoteHosting.Prepare), and none
-    // of the dirty, upstream or ahead checks. A linked worktree is a task's own work and keeps every check (Folder). The
-    // GitHub origin is required either way. "Restart on" (SessionMover) does not come here: it checks the folders the
-    // session worked in and calls Folder, unchanged.
+    // THE FOLDER A FRESH TASK START SENDS (HostedStarts; task 12bb31f2). On a machine where every session makes its own
+    // worktree, a main checkout sits detached, on a stale local branch with no upstream, or with stray files, and Folder
+    // refused every start made from it (none of 11 starts measured on v2.6.219 reached the server). Its branch and changes
+    // are not the task's work, so:
+    //   - a linked worktree is a task's own work and keeps every check (Folder);
+    //   - a main checkout that Folder takes (clean, nothing unpushed, on a branch with an origin upstream) starts on that
+    //     branch as before (review of PR 1209, finding 5): someone who checked a branch out there meant it;
+    //   - any other main checkout goes on origin's DEFAULT branch with Fresh set (FreshFolder): the server starts it in a
+    //     detached worktree of the task's own, and none of the dirty, upstream or ahead checks apply.
+    // The GitHub origin is required either way. The caller fills DefaultBranch in first (WithDefaultBranch, when GoesFresh).
     public static Result<HostedFolder> StartFolder(string folder, string? reposFolder, FolderFacts facts)
     {
-        if (!facts.MainCheckout) return Folder(folder, reposFolder, facts);
+        var plain = Folder(folder, reposFolder, facts);
+        return plain.IsSuccess || !facts.MainCheckout || OriginRefusal(folder, facts).HasValue ? plain : FreshFolder(folder, reposFolder, facts);
+    }
+
+    /// <summary>
+    /// A main checkout sent fresh, on origin's default branch (StartFolder, and a restart of a session that began fresh,
+    /// SessionMover): only the GitHub origin and a known default branch are required.
+    /// </summary>
+    public static Result<HostedFolder> FreshFolder(string folder, string? reposFolder, FolderFacts facts)
+    {
         if (OriginRefusal(folder, facts) is { HasValue: true } refused) return Result.Failure<HostedFolder>(refused.Value);
         if (facts.DefaultBranch.HasNoValue)
             return Result.Failure<HostedFolder>($"{folder} is a main checkout and git could not say origin's default branch, which a start on the other PC begins from.");

@@ -114,6 +114,33 @@ public class HostedTests
         Assert.Equal(plan, HostedClones.ForFreshStart(plan, Guid.NewGuid()));
     }
 
+    // Review of PR 1209, finding 2: a re-start of the task in its own fresh folder is never refused for what its session
+    // left there. Nothing origin lacks: brought up to the default branch. Its own unpushed work: used as it stands.
+    [Fact]
+    public void A_re_start_in_the_fresh_folder_brings_it_up_or_keeps_its_work()
+    {
+        const string folder = @"D:\work\repos\Deskbar\.claude\worktrees\remote-main-12bb31f2";
+
+        Assert.True(HostedClones.FreshReuseOf(folder, new SessionMove.WorkFacts(false, 0)).BringUp);
+        var dirty = HostedClones.FreshReuseOf(folder, new SessionMove.WorkFacts(true, 0));
+        Assert.False(dirty.BringUp);
+        Assert.Contains("uncommitted", dirty.Why);
+        var ahead = HostedClones.FreshReuseOf(folder, new SessionMove.WorkFacts(false, 2));
+        Assert.False(ahead.BringUp);
+        Assert.Contains("2 commits", ahead.Why);
+        Assert.False(HostedClones.FreshReuseOf(folder, new SessionMove.WorkFacts(false, Maybe<int>.None) { Problem = "boom" }).BringUp);
+    }
+
+    // The record keeps the flag across a restart of the server's Deskbar, so its folder is still known as removable.
+    [Fact]
+    public void A_fresh_record_survives_the_book_file()
+    {
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var book = HostedBook.Empty.With(new HostedSession(Guid.NewGuid(), HostedState.Ended, "abc", null, @"D:\x", "t", null, T0) { Fresh = true });
+
+        Assert.True(JsonSerializer.Deserialize<HostedBook>(JsonSerializer.Serialize(book, options), options)!.Sessions[0].Fresh);
+    }
+
     // The flag travels on the wire, and a start from an older client (no flag) reads as not fresh.
     [Fact]
     public void The_fresh_flag_survives_the_wire_and_defaults_to_false()
