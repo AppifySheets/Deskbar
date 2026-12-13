@@ -313,9 +313,10 @@ sealed class CommentWaker : IDisposable
 
     /// <summary>
     /// Sends a message to a hosted session's server (HostedActSender.Comment): the task, the session, the message as
-    /// composed here, and the user's comments it carries (marked once the server answers where they went).
+    /// composed here, the user's comments it carries (marked once the server answers where they went), and last whether the
+    /// user ticked "Stop Claude's turn and send now" (Delivery.StopsTurn, Deskbar task 65bc7021), which the server carries out.
     /// </summary>
-    public Action<Guid, TaskSession, string, IReadOnlyCollection<Guid>, WakeReason, Maybe<TimeSpan>, bool>? ToServer { get; init; }
+    public Action<Guid, TaskSession, string, IReadOnlyCollection<Guid>, WakeReason, Maybe<TimeSpan>, bool, bool>? ToServer { get; init; }
 
     /// <summary>
     /// Whether the server's rows say this hosted session is busy in a turn (HostedStarts.Busy, part B). None, never: no
@@ -1366,7 +1367,10 @@ sealed class CommentWaker : IDisposable
             case WakePlan.Server(var hostedSession):
                 var turnAge = delivery.MidTurn || delivery.MidTurnOnly ? HostedTurnAge(hostedSession) : Maybe<TimeSpan>.None;
                 trace?.Invoke($"comment waker: {delivery.What} on {taskId} goes to the server for {hostedSession.Id}{(turnAge.HasValue ? ", into its turn" : "")}");
-                ToServer?.Invoke(taskId, hostedSession, message, CommentOf(delivery), delivery.Reason, turnAge, delivery.MidTurnOnly);
+                // STOP AND SEND FOR A HOSTED SESSION (Deskbar task 65bc7021): the tick crosses the link with the comment and
+                // the server stops the turn (HostedSessionActs.StopAndSend). Before this it was dropped here, so a ticked
+                // comment sat in the server's inbox, "sent, not read yet", until the turn ended on its own.
+                ToServer?.Invoke(taskId, hostedSession, message, CommentOf(delivery), delivery.Reason, turnAge, delivery.MidTurnOnly, delivery.StopsTurn);
                 break;
             case WakePlan.Nothing(var why):
                 delivery.Undelivered?.Invoke();

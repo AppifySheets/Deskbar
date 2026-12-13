@@ -3168,8 +3168,8 @@ public partial class App : Application
             ToServerTakes = session => hostedActs?.Takes(session) ?? false,
             // While a task's session moves to another machine ("Restart on", PR 3b), its messages wait for the move's end.
             Moving = taskId => sessionMover?.Moving(taskId) ?? false,
-            ToServer = (taskId, session, message, comments, reason, turnAge, intoTurnOnly) =>
-                hostedActs?.Comment(taskId, session, message, comments, reason, turnAge, intoTurnOnly),
+            ToServer = (taskId, session, message, comments, reason, turnAge, intoTurnOnly, stopsTurn) =>
+                hostedActs?.Comment(taskId, session, message, comments, reason, turnAge, intoTurnOnly, stopsTurn),
             ToServerInTurn = sessionId => hostedStarts?.Busy(sessionId) ?? false,
         };
         // The bar's "4 wait" counts the deliveries the waker holds for a slot (usage pacing step 3).

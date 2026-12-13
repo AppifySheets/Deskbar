@@ -54,7 +54,7 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
     public Task<Result<HostedActOutcome>> Carry(HostedActRequest request) =>
         ui(() => request.Kind switch
         {
-            HostedActKind.Comment => Road(Comment(request)),
+            HostedActKind.Comment => Comment(request),
             HostedActKind.Stop => Road(Stop(request)),
             HostedActKind.End => Road(End(request)),
             HostedActKind.KeepWarm => Road(KeepWarmRound(request)),
@@ -132,7 +132,81 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         return new HostedActOutcome(HostedActRoad.RoundEnded, reply.GetValueOrDefault());
     }
 
-    async Task<Result<string>> Comment(HostedActRequest request)
+    // STOP AND SEND (Deskbar task 65bc7021; the tick itself is task 060f6502's, CommentWaker.StopAndSend on the client). The
+    // user ticked "Stop Claude's turn and send now" and the session runs here in the background: its turn is stopped, or the
+    // idle session restarted, and it is resumed with what its inbox still held and then the comment, as a session of the
+    // client's own is. Before this the tick never crossed the link, so his comments sat in this PC's inbox ("sent, not read
+    // yet" on his page) until the turn ended on its own. Anything else (not listed, not running, a terminal or VS Code
+    // window, a session this server woke moments ago, a stop that was refused) takes the unticked road below.
+    // ONE STOP AT A TIME PER SESSION (review of the branch, finding 4): every act runs in its own task on the pool and the
+    // client sends what is due at once, so two ticked comments can arrive together. The session is put in `stopping`
+    // before the first await; a second comment meanwhile skips the stop and goes into the inbox (CommentByRoad counts it
+    // as settling), which the resumed turn's Stop hook reads. Only a stop that went through marks the session Touched:
+    // a refused one leaves the fallback to plan afresh, so a session whose waiter was retired for the stop reads as lapsed
+    // and is restarted, never left with the comment in an inbox nobody reads (finding 1). UI thread only.
+    ImmutableHashSet<string> stopping = ImmutableHashSet<string>.Empty;
+
+    async Task<Result<HostedActOutcome>> Comment(HostedActRequest request)
+    {
+        var id = request.SessionId;
+        if (request.StopsTurn && !TouchedLately(id) && !stopping.Contains(id))
+        {
+            stopping = stopping.Add(id);
+            try
+            {
+                var listed = await Listed();
+                if (listed.TryFirst(agent => agent.SessionId == id) is { HasValue: true } row
+                    && row.Value is { Background: true, HasProcess: true }
+                    && await StopAndSend(request, listed, row.Value) is { HasValue: true } sent)
+                    return sent.Value;
+            }
+            finally { stopping = stopping.Remove(id); }
+        }
+        return await Road(CommentByRoad(request));
+    }
+
+    // The stop and the resume with the comment. None when the stop was refused: the session still runs and the comment
+    // takes the unticked road. A resume refused after the stop puts every word back into the inbox, so none is lost, and
+    // says so; the session's next resume (a click on the client, or the next comment) reads them.
+    async Task<Maybe<Result<HostedActOutcome>>> StopAndSend(HostedActRequest request, IReadOnlyCollection<ClaudeAgent> listed, ClaudeAgent row)
+    {
+        var id = request.SessionId;
+        // Idle as the client judges its own sessions (review of the branch, finding 2): a turn that is over, even with a
+        // background job of its own still running (listed Busy, state "done"), and not waiting on a dialog. Such a
+        // session's waiter is alive, so it must be retired before the stop.
+        var idle = row is { TurnOver: true, WaitsOnPrompt: false };
+        // An idle session's waiter is alive and polling: retired BEFORE the stop, or it could claim something put in the
+        // inbox while `claude stop` runs and hand it to the process being killed (CommentWaker's STOP AND SEND, task b237f02f).
+        if (idle) inbox.Retire(id);
+        var stopped = await StopFirst(ShortIdOf(request, listed));
+        if (stopped.IsFailure)
+        {
+            trace($"hosted acts: stop of {id} for a ticked comment failed, the comment takes the usual road: {stopped.Error}");
+            return Maybe<Result<HostedActOutcome>>.None;
+        }
+        // From here a comment arriving within Settle goes into the inbox, which the resumed turn reads, not into a second stop.
+        Touch(id);
+        inbox.Retire(id);
+        // Everything the stopped turn had not read yet goes first, then the comment, then the line saying why the session
+        // was stopped (last, so the prompt still opens with a comment's words; SessionBriefing.StoppedForComment).
+        var unread = inbox.TakeAfterStop(id);
+        var words = unread.Map(text => text.TrimEnd() + "\n\n").GetValueOrDefault("") + request.Text.TrimEnd() + "\n\n"
+            + (idle ? SessionBriefing.RestartedForComment : SessionBriefing.StoppedForComment);
+        trace($"hosted acts: comment for {id} {(idle ? "restarts the idle session" : "stops its turn")}{(unread.HasValue ? ", with unread messages" : "")}");
+        var resumed = await ResumedWith(request with { Text = words }, idle ? HostedActRoad.RestartedForComment : HostedActRoad.StoppedForComment);
+        if (resumed.IsFailure)
+        {
+            // Worded to follow the client's "Not sent to Claude on X: " (finding 8), and saying the words are kept, so he
+            // does not comment the same words again.
+            var kept = inbox.Deliver(id, words);
+            return Maybe.From(Result.Failure<HostedActOutcome>(kept.IsSuccess
+                ? $"its turn was stopped, but {resumed.Error}. Your comment is kept there and goes with your next comment, or when the session is resumed."
+                : $"its turn was stopped, but {resumed.Error}, and your comment could not be kept there ({kept.Error})."));
+        }
+        return Maybe.From(Result.Success(new HostedActOutcome(resumed.Value, WithUnread: unread.HasValue)));
+    }
+
+    async Task<Result<string>> CommentByRoad(HostedActRequest request)
     {
         var listed = await Listed();
         // FOR THE TURN IT IS IN (part B, HostedAct.TurnAgeMs): a busy pause, or a comment written while it works, goes into
@@ -149,7 +223,8 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
                 .Map(() => HostedActRoad.Inbox);
         }
         var session = new TaskSession(request.SessionId, request.Folder, DateTimeOffset.MinValue, Maybe<DateTimeOffset>.None);
-        var settling = TouchedLately(request.SessionId);
+        // A ticked comment's stop under way counts as settling (see `stopping`): this one waits in the inbox for the resume.
+        var settling = TouchedLately(request.SessionId) || stopping.Contains(request.SessionId);
         var plan = settling
             ? new WakePlan.Inbox(request.SessionId)
             : CommentWake.PlanFor([session], listed.ToList(), sessions.TranscriptExists, inbox.Lapsed);

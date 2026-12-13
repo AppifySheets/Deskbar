@@ -77,13 +77,14 @@ public sealed class HostedActSender : IDisposable
 
     /// <summary>
     /// A message for the hosted session (CommentWaker's WakePlan.Server): queued and sent. <paramref name="comments"/>: the
-    /// user's comments it carries, marked once the server says where they went.
+    /// user's comments it carries, marked once the server says where they went. <paramref name="stopsTurn"/>: the user
+    /// ticked "Stop Claude's turn and send now" (HostedAct.StopsTurn, Deskbar task 65bc7021).
     /// </summary>
     public void Comment(Guid taskId, TaskSession session, string message, IReadOnlyCollection<Guid> comments,
-        WakeReason reason = WakeReason.UserComment, Maybe<TimeSpan> turnAge = default, bool intoTurnOnly = false)
+        WakeReason reason = WakeReason.UserComment, Maybe<TimeSpan> turnAge = default, bool intoTurnOnly = false, bool stopsTurn = false)
     {
         if (intoTurnOnly) IntoTurn(taskId, session, message, reason, turnAge);
-        else Queue(taskId, session, HostedActKind.Comment, message, comments, reason, turnAge);
+        else Queue(taskId, session, HostedActKind.Comment, message, comments, reason, turnAge, stopsTurn);
     }
 
     // A MESSAGE ONLY FOR THE TURN RUNNING NOW (a busy pause) IS NEVER QUEUED (review of the branch): queued while the server
@@ -123,10 +124,13 @@ public sealed class HostedActSender : IDisposable
     }
 
     void Queue(Guid taskId, TaskSession session, string kind, string text, IReadOnlyCollection<Guid> comments,
-        WakeReason reason = WakeReason.UserComment, Maybe<TimeSpan> turnAge = default)
+        WakeReason reason = WakeReason.UserComment, Maybe<TimeSpan> turnAge = default, bool stopsTurn = false)
     {
+        // The tick goes only to a server connected now (Deskbar task 65bc7021), and Send drops it from a resend after
+        // StopTickFor. Sent later, the comment could stop a turn he never saw, so it goes unticked, as a comment replayed
+        // after a restart here never carries it (CommentWaker.CommentDelivery).
         var act = new HostedAct(Guid.NewGuid(), taskId, session.Id, kind, text)
-            { TurnAgeMs = turnAge.HasValue ? (long)turnAge.Value.TotalMilliseconds : null };
+            { TurnAgeMs = turnAge.HasValue ? (long)turnAge.Value.TotalMilliseconds : null, StopsTurn = stopsTurn && Connected(session.Host.Value) };
         queue = queue.With(new PendingAct(act, session.Host.Value, comments.ToValueList(), ui.Now, ui.Now) { Reason = reason.ToString() });
         Save();
         trace($"hosted acts: {kind} {act.Id:N} queued for {session.Id} of task {taskId} on {MachineOf(session.Host.Value)}");
@@ -154,9 +158,14 @@ public sealed class HostedActSender : IDisposable
         due.ToList().ForEach(p => _ = Send(p));
     }
 
+    // How long after it was queued a ticked comment still stops the turn when it is (re)sent (review of the branch,
+    // finding 3): the link can drop right after the first send, and the resend after it comes back may be hours later.
+    static readonly TimeSpan StopTickFor = TimeSpan.FromMinutes(2);
+
     async Task Send(PendingAct pending)
     {
-        var sent = await link.ToServer(pending.Server, pending.Act).ConfigureAwait(false);
+        var act = pending.Act.StopsTurn && ui.Now - pending.Queued > StopTickFor ? pending.Act with { StopsTurn = false } : pending.Act;
+        var sent = await link.ToServer(pending.Server, act).ConfigureAwait(false);
         // Not sent: it is still queued, and goes again after Resend.
         if (sent.IsFailure) trace($"hosted acts: {pending.Act.Id:N} not sent: {sent.Error}");
     }
@@ -239,6 +248,7 @@ public sealed class HostedActSender : IDisposable
             case HostedActKind.Comment:
                 // Into the inbox: sent, its waiter hands it over. By a resume: read, it was the resume's prompt.
                 tasks.MarkComments(pending.Comments, done.Road == HostedActRoad.Inbox ? CommentMark.Sent : CommentMark.Read);
+                StoppedForComment(taskId, pending, done, machine);
                 if (Enum.TryParse<WakeReason>(pending.Reason, out var reason))
                     recordWake(new WakeEntry(ui.Now, pending.Act.SessionId, Maybe.From(taskId), reason, IntoTurn: pending.Act.TurnAgeMs.HasValue));
                 break;
@@ -251,6 +261,35 @@ public sealed class HostedActSender : IDisposable
                     .TapError(e => trace($"hosted acts: {pending.Act.SessionId} ended on {machine} but not marked: {e}"));
                 break;
         }
+    }
+
+    // STOP AND SEND ON THE OTHER PC (Deskbar task 65bc7021): the thread says what the tick did, with the lines a session of
+    // this PC gets (CommentWaker's StoppedLine and the rest, named for the machine here). A resume that carried the unread
+    // messages emptied the server's inbox, so the task's comments still marked Sent were read with it: marked Read, or they
+    // would say "sent, not read yet" for good, since nothing else on this PC can see that inbox (CommentWaker.Unread).
+    // A ticked comment that went into the inbox all the same was not stopped for: the server is older than the tick, or it
+    // had resumed the session moments before. Said, so he knows the comment waits for the turn's next step.
+    void StoppedForComment(Guid taskId, PendingAct pending, HostedActDone done, string machine)
+    {
+        if (!pending.Act.StopsTurn || pending.Comments.Count == 0) return;
+        // Only comments marked Sent before this one was queued (review of the branch, finding 6): one sent into the inbox
+        // after the server took it may be answered first, and is still unread there.
+        if (done.WithUnread)
+            tasks.MarkComments(tasks.Board.Tasks.Where(t => t.Id == taskId).SelectMany(t => t.Comments)
+                .Where(c => c.Delivery is { HasValue: true } d && d.Value.Mark == CommentMark.Sent && d.Value.At <= pending.Queued)
+                .Select(c => c.Id).ToList(), CommentMark.Read);
+        var line = (done.Road, done.WithUnread) switch
+        {
+            (HostedActRoad.StoppedForComment, false) => $"Stopped Claude's turn on {machine} for your comment. The session reads it now.",
+            (HostedActRoad.StoppedForComment, true) => $"Stopped Claude's turn on {machine} for your comment. The session reads it now, with the earlier messages it had not read yet.",
+            (HostedActRoad.RestartedForComment, false) => $"Restarted the idle session on {machine} for your comment. It reads it now.",
+            (HostedActRoad.RestartedForComment, true) => $"Restarted the idle session on {machine} for your comment. It reads it now, with the earlier messages it had not read yet.",
+            // Neutral on purpose (finding 7): the server may be older than the tick, have resumed the session moments ago,
+            // have had its stop refused, or the session runs in a window there that Deskbar cannot stop.
+            (HostedActRoad.Inbox, _) => $"Claude on {machine} was not stopped for your comment, so it reads it the usual way, at its next step or when it next stops.",
+            _ => null,
+        };
+        if (line is not null) tasks.Note(taskId, line);
     }
 
     static string Short(string sessionId) => sessionId[..Math.Min(8, sessionId.Length)];
