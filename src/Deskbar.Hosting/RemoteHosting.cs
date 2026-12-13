@@ -169,6 +169,10 @@ public sealed class RemoteHosting : IDisposable
         var fromClient = link.FromClient.Select(Pictured);
         subscriptions.Add(link.FromClient.OfType<TaskPicturePut>()
             .Subscribe(put => _ = Task.Run(() => StagePicture(put))));
+        // Deskbar task 3c74b7be: the client asks whether this PC holds a picture before it sends its bytes. Hashing the copy
+        // reads the file (once per run: HostedPictures.Sha256Of), so it runs on the pool, never on the receive loop.
+        subscriptions.Add(link.FromClient.OfType<TaskPictureHeld>()
+            .Subscribe(held => _ = Task.Run(() => CheckPicture(held))));
         subscriptions.Add(fromClient.OfType<StartHosted>()
             .Subscribe(start => _ = Task.Run(() => Start(start))));
         // The client's answers to hosted calls. Replied only takes a lock, so it runs on the receive loop as it is.
@@ -652,6 +656,21 @@ public sealed class RemoteHosting : IDisposable
         var sent = await link.ToClient(new TaskPicturePutDone(put.Put, staged.GetValueOrDefault(0), staged.IsFailure ? staged.Error : null))
             .ConfigureAwait(false);
         if (sent.IsFailure) trace($"remote hosting: answer to a picture chunk not sent: {sent.Error}");
+    }
+
+    // Whether this PC holds the picture the client asks about, answered as a TaskPicturePutDone for the same Put: the
+    // length asked for and no error when it does, 0 and the reason when it does not (the client then sends the bytes).
+    async Task CheckPicture(TaskPictureHeld held)
+    {
+        var holds = picturesFolder is { } folder && HostedPictures.Holds(folder, held);
+        // A server that holds every picture a message names is never sent a TaskPicturePut after a restart of its own, so
+        // the prefix Pictured rewrites comes from the check too.
+        if (holds) clientFolder = held.ClientFolder;
+        var answer = holds
+            ? new TaskPicturePutDone(held.Put, held.Length, null)
+            : new TaskPicturePutDone(held.Put, 0, picturesFolder is null ? "this server's Deskbar cannot take task pictures" : "not held");
+        var sent = await link.ToClient(answer).ConfigureAwait(false);
+        if (sent.IsFailure) trace($"remote hosting: answer to a picture check not sent: {sent.Error}");
     }
 
     // The message with the client's paths of the pictures this PC holds pointing at its own copies; any other message, or
