@@ -896,7 +896,8 @@ public static class SessionBriefing
     static string IssuesHint(TaskItem task) =>
         task.Issues.Where(i => !i.Closed && (i.Side != IssueSide.Author || i.LastComment is > 0))
             // The kind matters for a picked-up pull request (Claude inbox): it writes the author marker, not the executor's;
-            // one a click on the Start a Deskbar task button put there (TaskIssue.Clicked) asks its owner, with the asker's.
+            // one a click on the Start a Deskbar task button put there (TaskIssue.Clicked) asks its owner, with the asker's, and
+            // so does another login's one the inbox took for review (TaskIssue.Reviews, task 7e033766).
             .Select(i => $"{i.Link.Label} (end your comments with the line `{TaskIssues.OwnMarker(i)}`)")
             .ToArray() is { Length: > 0 } open
             ? $" Deskbar watches {string.Join(", ", open)} and wakes you with the other side's new comments: do not poll it yourself, and end your turn while you wait on them.{ColleagueHint(task)}"

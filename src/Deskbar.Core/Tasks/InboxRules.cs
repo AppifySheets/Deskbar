@@ -22,6 +22,17 @@ namespace Deskbar.Core.Tasks;
 public static class InboxRules
 {
     /// <summary>
+    /// Whether the inbox takes <paramref name="thread"/> to review someone else's work: it is a pull request and its author is
+    /// not <paramref name="me"/>, this machine's own GitHub login (<see cref="TaskIssue.Reviews"/>).
+    /// </summary>
+    // Deskbar task 7e033766 (stock #757): the PR's author has a Deskbar of their own, whose task holds the pull request as
+    // Author and writes the author marker. The reviewer's task must write the other one, or each side takes the other's
+    // comments for its own. The thread's author is the pull request's (gh's `.user.login`, ThreadsJq). One's own pull
+    // request taken by the inbox (a colleague assigned it back with a question) is still answered for, as before.
+    public static bool Reviews(InboxThread thread, string me) =>
+        thread.Link.Kind == IssueKind.PullRequest && !string.Equals(thread.Author, me, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// The --jq that turns gh's list of issues (the inbox query or a team intake query) into one JSON line per thread, as
     /// <see cref="ParseThreads"/> reads them. The issues API serves pull requests too; the html_url tells them apart.
     /// </summary>
@@ -114,7 +125,8 @@ public static class InboxRules
     /// (<see cref="TaskIssues.Trusted"/>, never a bot). Under this very login it counts with the asker marker
     /// (<see cref="TaskIssues.AskerMarker"/>, a pull request's asking side) or the business marker
     /// (<see cref="TaskIssues.BusinessMarker"/>, an issue's asking side): one's own other session asking. For that
-    /// same-login case the association is not checked, only that it is no bot.
+    /// same-login case the association is not checked, only that it is no bot. On another login's pull request
+    /// (<paramref name="reviews"/>, <see cref="Reviews"/>) a same-login comment never asks: it is this login's own review.
     /// </summary>
     //
     // Why no association check under this login: a private org membership reads as CONTRIBUTOR, which fails Trusted, yet
@@ -123,11 +135,15 @@ public static class InboxRules
     //
     // KNOWN TRADE-OFF: any trusted comment from another login after a close ("thanks", "LGTM") counts as a new question
     // and takes the thread again; the inbox cannot tell a question from a courtesy, and missing a real question is worse.
-    public static bool Asks(IssueComment comment, string login) =>
+    //
+    // Deskbar task 7e033766: a review the inbox took writes the asker marker under this login (TaskIssue.Reviews), so
+    // without `reviews` the reviewer's own verdict, posted after its task closed, took the thread again and started a
+    // second review on its own words. On a pull request this login did not write, the same-login asker is that reviewer.
+    public static bool Asks(IssueComment comment, string login, bool reviews = false) =>
         !comment.Bot && !comment.Login.EndsWith("[bot]", StringComparison.OrdinalIgnoreCase) && ClaimOf(comment.Body).HasNoValue
         && (string.Equals(comment.Login, login, StringComparison.OrdinalIgnoreCase)
             // The marker line, first or last (TaskIssues.MarkerOf, Deskbar-reports #60).
-            ? TaskIssues.HasMarker(comment.Body, TaskIssues.AskerMarker) || TaskIssues.HasMarker(comment.Body, TaskIssues.BusinessMarker)
+            ? !reviews && (TaskIssues.HasMarker(comment.Body, TaskIssues.AskerMarker) || TaskIssues.HasMarker(comment.Body, TaskIssues.BusinessMarker))
             : TaskIssues.Trusted(comment));
 
     /// <summary>
@@ -138,8 +154,8 @@ public static class InboxRules
     // Why (final branch review, finding 1): updated_at moves on anything, a bot's comment, a label edited, other people
     // talking review, a new commit. Taking a closed thread again on any of those started a session on nothing new. Only a
     // person on the other side writing after the close is a new request.
-    public static bool AskedSince(IReadOnlyList<IssueComment> comments, string login, DateTimeOffset since) =>
-        comments.Any(c => Asks(c, login) && c.Created is { } created && created > since);
+    public static bool AskedSince(IReadOnlyList<IssueComment> comments, string login, DateTimeOffset since, bool reviews = false) =>
+        comments.Any(c => Asks(c, login, reviews) && c.Created is { } created && created > since);
 
     /// <summary>
     /// What the inbox does with one thread it sees, in this order: leave it when it is in <paramref name="leftAlone"/>

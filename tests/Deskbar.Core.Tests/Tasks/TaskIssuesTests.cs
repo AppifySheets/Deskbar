@@ -471,6 +471,36 @@ public sealed class TaskIssuesTests
 
     static readonly IssueLink Pr7 = new("o", "r", 7, IssueKind.PullRequest);
 
+    // Deskbar task 7e033766 (stock #757): the author's task (Zura) and the reviewer's (Petre) both wrote the author marker,
+    // so each took the other's comment for its own. A marker only tells apart two sessions of ONE login: this side's own
+    // marker under another login is the other side's.
+    [Fact]
+    public void Own_marker_under_another_login_is_the_other_side()
+    {
+        var zura = Comment(1, "zura", TaskIssues.AuthorMarker + "\nFixed both findings.");
+        var petre = Comment(2, "petre", TaskIssues.AuthorMarker + "\nTwo findings.");
+
+        Assert.True(TaskIssues.FromOtherSide(zura, IssueSide.Picked, "petre", IssueKind.PullRequest));
+        Assert.True(TaskIssues.FromOtherSide(petre, IssueSide.Author, "zura", IssueKind.PullRequest));
+        Assert.False(TaskIssues.FromOtherSide(petre, IssueSide.Picked, "petre", IssueKind.PullRequest));
+        // Posted by this task's own session under a login the watch did not learn: still its own.
+        Assert.False(TaskIssues.FromOtherSide(petre, IssueSide.Picked, "p2", IssueKind.PullRequest, posted: new HashSet<long> { 2 }));
+    }
+
+    // Deskbar task 7e033766: another login's pull request the inbox took for review asks its owner, with the asker marker;
+    // under one login it then hears the author's answer and not its own question.
+    [Fact]
+    public void A_reviewed_pull_request_writes_the_asker_marker()
+    {
+        Assert.Equal(TaskIssues.AskerMarker, TaskIssues.OwnMarker(IssueSide.Picked, IssueKind.PullRequest, reviews: true));
+        Assert.Equal(TaskIssues.ExecutorMarker, TaskIssues.OwnMarker(IssueSide.Picked, IssueKind.Issue, reviews: true));
+
+        var question = Comment(1, "p", TaskIssues.AskerMarker + "\nWhy the second lock?");
+        var answer = Comment(2, "p", TaskIssues.AuthorMarker + "\nThe first is per window.");
+        Assert.True(TaskIssues.FromOtherSide(answer, IssueSide.Picked, "p", IssueKind.PullRequest, reviews: true));
+        Assert.False(TaskIssues.FromOtherSide(question, IssueSide.Picked, "p", IssueKind.PullRequest, reviews: true));
+    }
+
     // Two sessions of one person (one login) on one pull request: the author's session hears the asker's marked comment
     // and the asker's session the author's, and neither hears its own.
     [Fact]

@@ -318,6 +318,28 @@ public sealed class TaskFromThreadTests
         Assert.Equal(TaskIssues.AuthorMarker, TaskIssues.OwnMarker(answered));
     }
 
+    // Deskbar task 7e033766 (stock #757): the inbox takes another login's pull request for review, so the thread is marked
+    // Reviews and asks its owner; the user's own pull request taken by the inbox still answers for it. Both survive a save.
+    [Fact]
+    public void An_inbox_taken_pull_request_of_another_login_is_reviewed()
+    {
+        Assert.True(InboxRules.Reviews(new InboxThread(Pull, "Review", "", "dana", "MEMBER", Now, false), Me));
+        Assert.False(InboxRules.Reviews(new InboxThread(Pull, "Mine", "", "Octo-Me", "MEMBER", Now, false), Me));
+        Assert.False(InboxRules.Reviews(new InboxThread(Thread, "An issue", "", "dana", "MEMBER", Now, false), Me));
+        // The reviewer's own verdict (asker marker, this login) asks nothing on a reviewed pull request.
+        var verdict = new IssueComment(5, Me, "Approve.\n" + TaskIssues.AskerMarker, "u", Now);
+        Assert.True(InboxRules.Asks(verdict, Me));
+        Assert.False(InboxRules.Asks(verdict, Me, reviews: true));
+
+        var inbox = new Click();
+        var taken = inbox.Tasks.TakeThread(new InboxThread(Pull, "Review", "", "dana", "MEMBER", Now, false), "dana",
+            new InboxPlace(Maybe<Guid>.None, Maybe<string>.None), Maybe<Guid>.None, reviews: true).Value;
+        var reviewed = Assert.Single(taken.Issues);
+        Assert.True(reviewed.Reviews);
+        Assert.False(reviewed.Clicked);
+        Assert.Equal(TaskIssues.AskerMarker, TaskIssues.OwnMarker(reviewed));
+    }
+
     // A clicked issue keeps the executor marker: the clicker works on what the issue asks, as a pick-up does.
     [Fact]
     public async Task A_clicked_issue_keeps_the_executor_marker()
