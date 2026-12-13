@@ -130,12 +130,13 @@ public partial class ManageSettingsTabTests
         window.Close();
     });
 
-    // Petre: "settings page can't be scrolled and it doesn't fit on a page in smaller res screens".
+    // Petre: "settings page can't be scrolled and it doesn't fit on a page in smaller res screens". The bar's sliders are on
+    // The bar page since Manage was split into pages (Deskbar task 9ad3f492), and that page scrolls.
     [Fact]
-    public void The_settings_scroll() => StaThread.Run(() =>
+    public void The_bar_page_scrolls() => StaThread.Run(() =>
     {
         var window = new ManageWindow(Built(AppState.Empty), compatibilityMode: false);
-        var scroll = (ScrollViewer)window.FindName("SettingsScroll")!;
+        var scroll = (ScrollViewer)window.FindName("BarScroll")!;
 
         Assert.Equal(ScrollBarVisibility.Auto, scroll.VerticalScrollBarVisibility);
         // The controls are inside it, the reset button is not, so the way back never scrolls out of view. By the
@@ -145,6 +146,44 @@ public partial class ManageSettingsTabTests
         Assert.False(Inside((FrameworkElement)window.FindName("ResetAppearanceButton")!, scroll));
 
         window.Close();
+    });
+
+    // Manage is a list of pages by topic (Deskbar task 9ad3f492, layout A of its mockup). The order is the one Petre
+    // picked, and the group caption and the rule in the list can never be selected.
+    [Fact]
+    public void Manage_lists_its_pages_by_topic() => StaThread.Run(() =>
+    {
+        var window = new ManageWindow(Built(AppState.Empty), compatibilityMode: false);
+        var items = ((TabControl)window.FindName("Pages")!).Items.OfType<TabItem>().ToList();
+
+        Assert.Equal(
+            ["General", "The bar", "Windows", "Shortcuts", "Claude Code", "Usage", "Servers", "GitHub", "Voice notes", "Time", "Deskbar Pro"],
+            items.Where(item => item.IsEnabled).Select(item => (string)item.Header));
+        Assert.Equal(2, items.Count(item => !item.IsEnabled));
+        Assert.Equal("General", (string)items.Single(item => item.IsSelected).Header);
+
+        window.Close();
+    });
+
+    // The keep-warm box (Usage page) waits for the resume box (Claude Code page): while it is greyed, a line says which
+    // box it needs, and the line's link opens that page.
+    [Fact]
+    public void A_greyed_keep_warm_box_names_the_box_it_needs() => StaThread.Run(() =>
+    {
+        var off = new ManageWindow(Built(AppState.Empty with { NoClaudeSkill = true }), compatibilityMode: false);
+        Assert.Equal(Visibility.Visible, ((TextBlock)off.FindName("ClaudeKeepWarmNeeds")!).Visibility);
+        // The first box in the chain that is off, not the resume box, which is greyed too and cannot be ticked.
+        Assert.Equal("Teach Claude Code about Deskbar", ((System.Windows.Documents.Run)off.FindName("ClaudeKeepWarmNeedsBox")!).Text);
+        off.Close();
+
+        var resumeOff = new ManageWindow(Built(AppState.Empty with { NoClaudeResume = true }), compatibilityMode: false);
+        Assert.Equal("Resume the sessions of open tasks after a restart or a crash",
+            ((System.Windows.Documents.Run)resumeOff.FindName("ClaudeKeepWarmNeedsBox")!).Text);
+        resumeOff.Close();
+
+        var on = new ManageWindow(Built(AppState.Empty), compatibilityMode: false);
+        Assert.Equal(Visibility.Collapsed, ((TextBlock)on.FindName("ClaudeKeepWarmNeeds")!).Visibility);
+        on.Close();
     });
 
     static bool Inside(DependencyObject element, DependencyObject container) =>

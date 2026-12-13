@@ -22,7 +22,7 @@ Deskbar asks in its own window rather than with a Windows notification because a
 
 ## Settings
 
-**Check GitHub for new versions**, in Manage's Settings tab, governs only the automatic check. A manual check still contacts GitHub, because clicking it is the request, and it always finds the newest release, whatever day it is. Unticking takes effect at the next start.
+**Check GitHub for new versions**, on Manage's General page, governs only the automatic check. A manual check still contacts GitHub, because clicking it is the request, and it always finds the newest release, whatever day it is. Unticking takes effect at the next start.
 
 **Offer every new version as soon as it is out**, under it, drops the daily wait: every release is offered as it appears, within five minutes. It is off unless you tick it, and it takes effect at the next check. The Microsoft Store copy does not have it, because the Store decides when its updates arrive.
 

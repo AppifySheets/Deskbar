@@ -32,7 +32,7 @@ An auto-hidden taskbar comes up, and stays up, whenever an app flashes its butto
 
 ## Settings
 
-**Dock the bar to the edge of its screen** is in The bar section of Manage's Settings tab.
+**Dock the bar to the edge of its screen** is on Manage's The bar page.
 
 **Stop apps flashing on Windows' taskbar while Deskbar runs**, in the Windows on the desktop section, shows the flashing switch described above. It starts ticked on an auto-hidden taskbar and unticked on one that is always shown. Once you tick or untick it yourself, your choice holds whatever auto-hide does.
 

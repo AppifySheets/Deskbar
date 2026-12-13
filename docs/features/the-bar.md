@@ -35,7 +35,7 @@ The bar does not appear in `Alt+Tab` or on the taskbar. It stays bright while yo
 
 ## Settings
 
-Manage's Settings tab has a section for the bar, and each setting in it applies as you change it:
+Manage's The bar page holds the bar's settings, and each applies as you change it:
 
 - the see-through band behind the workspace rows, on unless you untick it (it shows your wallpaper blurred under half the bar's colour, docked or floating; across two screens, or over a tiled or solid-colour wallpaper, it keeps 85% of the bar's colour; the top of the bar, with Start, search and the pinned apps, wears the same band, the strips along the top of each screen show their own slice of the wallpaper the same way, and only the footer stays solid);
 - what the bottom strip shows;
