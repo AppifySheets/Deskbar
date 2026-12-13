@@ -2944,6 +2944,10 @@ public sealed partial class TasksBoard : IDisposable
         // (Deskbar task 5602b339). None for a task whose live sessions all run on this PC.
         Host = HostFilter.HostOf(task),
         HostMachine = HostFilter.HostOf(task).Map(MachineName).GetValueOrDefault(),
+        // This PC's name for the page header (Deskbar task c853011f), only while a server is paired, so "where does it run"
+        // has two answers, and only for a task whose live sessions all run here (a hosted one has HostMachine).
+        LocalMachine = HostFilter.HostOf(task).HasNoValue && task.Sessions.Any(s => s.IsLive && !s.Hosted) && servers().Count > 0
+            ? Environment.MachineName : null,
         // Deskbar is taking a message to one of its sessions (task 573d3323): the page's mark shows Claude working.
         TakingMessage = takingMessage(task),
         // What Deskbar is doing to a session that cannot run yet (Deskbar task 05ff383d): the page's working line says it.
@@ -3625,6 +3629,14 @@ internal sealed record TaskRowView(Guid Id, string Title, string Detail, TaskSta
 
     /// <summary>The machine name of <see cref="Host"/> ("the server" while unknown); null with no host.</summary>
     public string? HostMachine { get; init; }
+
+    /// <summary>
+    /// This PC's machine name while the task has a live session and every live one runs here, and only once a server is
+    /// paired: then a session can run on either machine, so the task's page names this one in its header too (Deskbar task
+    /// c853011f, "where is it running?"). Null with no server paired, no live session, or a session on a server
+    /// (<see cref="HostMachine"/> names that one).
+    /// </summary>
+    public string? LocalMachine { get; init; }
 
     /// <summary>
     /// Whether Deskbar is taking a message to one of the task's sessions right now (task 573d3323, the board's
