@@ -273,6 +273,9 @@ public sealed class HostedStarts : IDisposable
             trace($"hosted starts: {task.Id} was sent to the server already; no second start here");
             return Task.FromResult(Result.Success(Sent));
         }
+        // A start of the task by any other road (his Start click, a comment's new session) answers the start-again question
+        // asked after its last session's silent end (Deskbar task 6841a606), so the task does not wait on it any more.
+        SettleStartAgain(task.Id);
         // THIS PC BY THE SETTING, decided first and answered as before placement (review finding 4): the task's pin or the
         // repo's word says here, or auto has no server to go to. A start still waiting for a server goes, since this one
         // replaces it; no entry or hosted-session check stands in the way, as none did then.
@@ -796,6 +799,8 @@ public sealed class HostedStarts : IDisposable
                     trace($"hosted starts: {row.TaskId}'s session {back} runs again on {machine}");
                     var folder = tasks.Board.Tasks.First(t => t.Id == row.TaskId).Sessions.Last(s => s.Id == back).Folder;
                     tasks.Join(row.TaskId, tasks.NewSession(back, folder) with { Host = server })
+                        // Running again answers the start-again question, if one was asked on its silent end (task 6841a606).
+                        .Tap(() => SettleStartAgain(row.TaskId))
                         .TapError(e => trace($"hosted starts: {row.TaskId} could not take {back} back: {e}"));
                     continue;
                 }
@@ -920,6 +925,10 @@ public sealed class HostedStarts : IDisposable
             {
                 if (!running) tasks.SessionEnded(sessionId);
                 tasks.SetStatusLine(entry.Start.TaskId, running ? Running(machine) : EndedLine(machine, outcome));
+                // Over before it was ever seen running: it had no time to say anything, so the task asks where to start
+                // it again (Deskbar task 6841a606). Running, the start-again question (if one was open) is answered.
+                if (running) SettleStartAgain(entry.Start.TaskId);
+                else AskStartAgain(entry.Start.TaskId, sessionId, machine, outcome);
             })
             .TapError(e => trace($"hosted starts: {entry.Start.TaskId} could not join {sessionId}: {e}"));
         trace($"hosted starts: {entry.Start.TaskId} {(running ? "runs" : "ran")} on {machine} as {sessionId}"
@@ -961,8 +970,83 @@ public sealed class HostedStarts : IDisposable
         var ours = last is not null
             ? line == EndedLine(machine, null)
             : line.Length == 0 || line == Running(machine) || line == Starting(machine);
-        if (line == next || !ours) return;
-        tasks.SetStatusLine(row.TaskId, next).TapError(e => trace($"hosted starts: no status line on {row.TaskId}: {e}"));
+        if (!ours) return;
+        if (line != next)
+            tasks.SetStatusLine(row.TaskId, next).TapError(e => trace($"hosted starts: no status line on {row.TaskId}: {e}"));
+        // The session said nothing of its own, so the task asks the person where to start it again (Deskbar task 6841a606).
+        // The late reason only rewords that question, which was asked when the end was first seen.
+        if (last is null) AskStartAgain(row.TaskId, row.SessionId ?? "", machine, row.Outcome);
+        else RewordStartAgain(row.TaskId, machine, row.Outcome);
+    }
+
+    // ---- start again here or on the server, after a silent end (Deskbar task 6841a606, StartAgainQuestion in Core) ----
+
+    // The task's session on `machine` ended without a status line, a question or a comment of its own: the task asks, as
+    // Deskbar, whether to start it again on this PC or on that server. Asking makes the task wait on the person, so it no
+    // longer reads In progress with nothing running on it. Not on a closed task, not while a session is live on it, not
+    // over a question it already waits on, and not when the ended session wrote a comment in the thread (it said something).
+    void AskStartAgain(Guid taskId, string sessionId, string machine, HostedOutcome? outcome)
+    {
+        var task = tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId);
+        if (task is not { IsOpen: true } || task.Question.HasValue || task.Sessions.Any(s => s.IsLive)
+            || task.Comments.Any(c => c.SessionId.HasValue && c.SessionId.Value == sessionId))
+            return;
+        tasks.Ask(taskId, StartAgainQuestion.Text(machine, ReasonOf(outcome)), TaskComment.DeskbarAuthor, StartAgainQuestion.Options(machine))
+            .Tap(() => trace($"hosted starts: {taskId} asks where to start again after its silent end on {machine}"))
+            .TapError(e => trace($"hosted starts: {taskId} could not ask where to start again: {e}"));
+    }
+
+    // The reason that came a row after the end: the question asked without one says it too, reworded in place (no new ask).
+    void RewordStartAgain(Guid taskId, string machine, HostedOutcome? outcome)
+    {
+        if (ReasonOf(outcome).HasNoValue) return;
+        tasks.RewordQuestion(taskId, StartAgainQuestion.Text(machine, Maybe<string>.None), StartAgainQuestion.Text(machine, ReasonOf(outcome)))
+            .TapError(e => trace($"hosted starts: {taskId}'s question not reworded: {e}"));
+    }
+
+    // Only a final record's reason, as the status line takes it (EndedLine).
+    static Maybe<string> ReasonOf(HostedOutcome? outcome) =>
+        outcome is { IsFinal: true } ? outcome.Reason() : Maybe<string>.None;
+
+    // The question no longer applies once the task got a session again some other way (a Start click, a comment that
+    // resumed the session on its server): it is settled with Deskbar's line, so the task does not keep waiting on a choice
+    // that was made otherwise.
+    void SettleStartAgain(Guid taskId)
+    {
+        if (tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId) is { } task && StartAgainQuestion.Asks(task))
+            tasks.SettleQuestion(new Settlement(taskId, task.Question.Value, StartAgainQuestion.StartedOtherwise, []));
+    }
+
+    /// <summary>
+    /// A click on an answer button (TasksBoard.AnswerWithOption) that is one of the start-again question's two buttons:
+    /// the task's StartOn is pinned to the choice (here, or the server's word as Move to sets it), the question is settled
+    /// with Deskbar's line saying what was chosen, and <paramref name="start"/> starts the task (the App's
+    /// ClaudeTaskActions.StartForComment, the person's own start in the task's folder), which placement now sends where the
+    /// pin says. None for any other question or option: that answer goes on as the person's comment.
+    /// </summary>
+    public Maybe<Result> AnswerStartAgain(Guid taskId, string option, Func<TaskItem, Result> start) =>
+        tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId) is { } task
+            ? StartAgainQuestion.Chosen(task, option).Map(where => StartAgain(task, where, start))
+            : Maybe<Result>.None;
+
+    Result StartAgain(TaskItem task, StartAgainWhere where, Func<TaskItem, Result> start)
+    {
+        // The server the session ran on: the task's newest hosted session's, while it is still paired.
+        var pin = where == StartAgainWhere.Here
+            ? Result.Success((Word: SessionHosting.Here, Machine: "this PC"))
+            : task.Sessions.Where(s => s.Hosted).MaxBy(s => s.Joined) is { } last
+              && link.Servers.FirstOrDefault(s => s.Id == last.Host.Value) is { } server
+                ? Result.Success((Word: SessionMove.PinFor(server, link.Servers), Machine: SessionPlacement.NameOf(server)))
+                : Result.Failure<(string Word, string Machine)>(
+                    "The server it ran on is no longer paired with this PC. Start it again on this PC, or pair that server again first.");
+        return pin
+            .Bind(p => tasks.SetStartOn(task.Id, p.Word).Map(() => p))
+            .Tap(p => tasks.SettleQuestion(new Settlement(task.Id, task.Question.Value, StartAgainQuestion.Settled(where, p.Machine), [])))
+            .Tap(p => trace($"hosted starts: {task.Id} starts again on {p.Machine}, pinned to {p.Word}, by the person's choice"))
+            // The task as it is now, settled and pinned, so the start reads the pin.
+            .Bind(_ => start(tasks.Board.Tasks.First(t => t.Id == task.Id))
+                // A start that failed says so on the line: the question is settled, and the line is where the person looks.
+                .TapError(e => tasks.SetStatusLine(task.Id, $"Not started again: {e}")));
     }
 
     // The reason, for the trace line of an end: the job's state, its last line and its last words as they came, so a later

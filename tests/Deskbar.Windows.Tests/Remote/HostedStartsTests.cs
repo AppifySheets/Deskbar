@@ -604,4 +604,151 @@ public class HostedStartsTests
 
         Assert.Equal("", LineOf(rig, task.Id));
     }
+
+    // ---- start again here or on the server after a silent end (Deskbar task 6841a606) ----
+
+    static TaskItem TaskOf(Rig rig, Guid taskId) => rig.Tasks.Board.Tasks.Single(t => t.Id == taskId);
+
+    // A start whose session ended before it was seen running, with the job's reason: the task asks where to start again.
+    static (Rig Rig, ServerLink A, TaskItem Task) EndedSilently(HostedOutcome? outcome = null)
+    {
+        var rig = new Rig();
+        var a = rig.Server("A");
+        rig.Link.Servers = [a];
+        rig.Hear(a);
+        var task = rig.Task("Silent end");
+        rig.Starts.Take(task, Folder, Maybe<string>.None, clicked: false, Counting([]));
+        rig.Rows(a, new HostedRow(task.Id, HostedState.Starting, null, null, false, null, rig.Clock.Now));
+        rig.Rows(a, Ended(task.Id, "04cf0613-08bb-43c4-b122-ecf32558f212", rig.Clock.Now, outcome ?? new HostedOutcome("failed", "exit 4", null)));
+        return (rig, a, TaskOf(rig, task.Id));
+    }
+
+    // The task asked for it: the silent end leaves a choice with two buttons, and the task waits on the person instead of
+    // reading In progress with nothing running.
+    [Fact]
+    public void A_silent_end_asks_where_to_start_again()
+    {
+        var (rig, _, task) = EndedSilently();
+        using var owned = rig;
+
+        Assert.Equal(TaskStatus.WaitingOnYou, task.Status);
+        Assert.Equal(["Start again on this PC", "Start again on A"], task.QuestionOptions);
+        Assert.Equal("This task's Claude session on A ended without a status line, question or comment of its own (failed: exit 4). "
+                     + "Start it again on this PC or on A?", task.Question.Value);
+        Assert.True(StartAgainQuestion.Asks(task));
+    }
+
+    // A session that set its own line said something: nothing is asked, and the task keeps the session's line.
+    [Fact]
+    public void A_session_that_spoke_is_not_asked_about()
+    {
+        using var rig = new Rig();
+        var a = rig.Server("A");
+        rig.Link.Servers = [a];
+        rig.Hear(a);
+        var task = rig.Task("Spoke");
+        rig.Starts.Take(task, Folder, Maybe<string>.None, clicked: false, Counting([]));
+        const string id = "22222222-0000-0000-0000-000000000002";
+        rig.Rows(a, new HostedRow(task.Id, HostedState.Running, id[..8], id, true, null, rig.Clock.Now));
+        Assert.True(rig.Tasks.SetStatusLine(task.Id, "PR 12 open, waiting on CI").IsSuccess);
+
+        rig.Rows(a, Ended(task.Id, id, rig.Clock.Now, new HostedOutcome("done", null, "PR 12 open")));
+
+        Assert.False(TaskOf(rig, task.Id).Question.HasValue);
+    }
+
+    // The reason that comes a row late rewords the question asked without one, in place.
+    [Fact]
+    public void A_late_reason_rewords_the_question()
+    {
+        using var rig = new Rig();
+        var a = rig.Server("A");
+        rig.Link.Servers = [a];
+        rig.Hear(a);
+        var task = rig.Task("Late reason");
+        rig.Starts.Take(task, Folder, Maybe<string>.None, clicked: false, Counting([]));
+        rig.Rows(a, new HostedRow(task.Id, HostedState.Starting, null, null, false, null, rig.Clock.Now));
+        var at = rig.Clock.Now;
+        const string id = "04cf0613-08bb-43c4-b122-ecf32558f212";
+        rig.Rows(a, Ended(task.Id, id, at, null));
+        Assert.Contains("of its own. Start", TaskOf(rig, task.Id).Question.Value);
+
+        rig.Rows(a, Ended(task.Id, id, at, new HostedOutcome("failed", "exit 4", null)));
+
+        Assert.Contains("of its own (failed: exit 4). Start", TaskOf(rig, task.Id).Question.Value);
+        Assert.True(StartAgainQuestion.Asks(TaskOf(rig, task.Id)));
+    }
+
+    // "Start again on this PC" pins the task here, settles the question and starts it, with the pin already on the task
+    // the start reads. No comment of the person's is posted, so nothing sends the words to the server.
+    [Fact]
+    public void Start_again_on_this_PC_pins_it_here_and_starts_it()
+    {
+        var (rig, _, task) = EndedSilently();
+        using var owned = rig;
+        var started = new List<TaskItem>();
+
+        var answer = rig.Starts.AnswerStartAgain(task.Id, StartAgainQuestion.HereOption, t => { started.Add(t); return Result.Success(); });
+
+        Assert.True(answer.HasValue);
+        Assert.True(answer.Value.IsSuccess);
+        var now = TaskOf(rig, task.Id);
+        Assert.Equal(SessionHosting.Here, now.StartOn.Value);
+        Assert.Equal(TaskStatus.InProgress, now.Status);
+        Assert.False(now.Question.HasValue);
+        Assert.Equal(SessionHosting.Here, Assert.Single(started).StartOn.Value);
+        Assert.DoesNotContain(now.Comments, c => c.SessionId.HasNoValue);
+    }
+
+    // "Start again on A" pins it to that server by the word Move to uses, its name.
+    [Fact]
+    public void Start_again_on_the_server_pins_it_there()
+    {
+        var (rig, _, task) = EndedSilently();
+        using var owned = rig;
+
+        var answer = rig.Starts.AnswerStartAgain(task.Id, "Start again on A", _ => Result.Success());
+
+        Assert.True(answer.Value.IsSuccess);
+        Assert.Equal("A", TaskOf(rig, task.Id).StartOn.Value);
+        Assert.Contains(TaskOf(rig, task.Id).Comments, c => c.ByDeskbar && c.Markdown.Contains("start it again on A"));
+    }
+
+    // A server no longer paired cannot be pinned: the click is refused with why, and the question stays.
+    [Fact]
+    public void Start_again_on_a_server_no_longer_paired_is_refused()
+    {
+        var (rig, _, task) = EndedSilently();
+        using var owned = rig;
+        rig.Link.Servers = [];
+
+        var answer = rig.Starts.AnswerStartAgain(task.Id, "Start again on A", _ => Result.Success());
+
+        Assert.True(answer.Value.IsFailure);
+        Assert.True(StartAgainQuestion.Asks(TaskOf(rig, task.Id)));
+    }
+
+    // Any other question's answer is not Deskbar's to take: it goes on as the person's comment.
+    [Fact]
+    public void Another_questions_answer_is_left_to_the_comment()
+    {
+        using var rig = new Rig();
+        var task = rig.Task("Other question");
+        Assert.True(rig.Tasks.Ask(task.Id, "Merge it?", options: ["Start again on this PC", "No"]).IsSuccess);
+
+        Assert.False(rig.Starts.AnswerStartAgain(task.Id, "Start again on this PC", _ => Result.Success()).HasValue);
+    }
+
+    // A start by another road (his Start click) answers the question, so the task no longer waits on it.
+    [Fact]
+    public void Another_start_settles_the_question()
+    {
+        var (rig, _, task) = EndedSilently();
+        using var owned = rig;
+
+        rig.Starts.Take(TaskOf(rig, task.Id), Folder, Maybe<string>.None, clicked: true, Counting([]));
+
+        Assert.False(TaskOf(rig, task.Id).Question.HasValue);
+        Assert.Contains(TaskOf(rig, task.Id).Comments, c => c.ByDeskbar && c.Markdown == StartAgainQuestion.StartedOtherwise);
+    }
 }
