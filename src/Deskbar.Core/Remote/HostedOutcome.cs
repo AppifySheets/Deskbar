@@ -34,13 +34,23 @@ public sealed record HostedOutcome(string State, string? Detail, string? Result)
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object || Text(root, "state") is not { } state) return Maybe<HostedOutcome>.None;
             var result = root.TryGetProperty("output", out var output) && output.ValueKind == JsonValueKind.Object ? Text(output, "result") : null;
-            return new HostedOutcome(state, Text(root, "detail"), result);
+            // Cut here, not only in Reason (review finding 4): the record travels whole on every set of rows for a day, and
+            // a link frame over its limit ends the connection, so text nobody controls is kept short before it is sent.
+            return new HostedOutcome(state, Short(Text(root, "detail")), Short(result));
         }
         catch (JsonException)
         {
             return Maybe<HostedOutcome>.None;
         }
     }
+
+    /// <summary>
+    /// Whether the record is the job's last word: done, stopped or failed. A "working" or "blocked" record is the job as it
+    /// was mid-turn, with a progress line for its detail ("checking Loki errors, 11 edits so far"), and the process can be
+    /// gone a moment before Claude Code writes the final state (review finding 1): such a record is no reason, and the
+    /// server sends none until the final one is written.
+    /// </summary>
+    public bool IsFinal => State is "done" or "stopped" or "failed";
 
     /// <summary>
     /// The job record of the session with this short id under <paramref name="jobsRoot"/> (~/.claude/jobs), none when there
@@ -82,6 +92,9 @@ public sealed record HostedOutcome(string State, string? Detail, string? Result)
             : line.Length <= MaxLength ? line
             : line[..(MaxLength - 1)].TrimEnd() + "…";
     }
+
+    // Text kept to twice a reason's length: enough for Reason to fold and cut, small on the wire.
+    static string? Short(string? text) => text is { Length: > 2 * MaxLength } ? text[..(2 * MaxLength)] : text;
 
     static string? Text(JsonElement element, string name) =>
         element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;

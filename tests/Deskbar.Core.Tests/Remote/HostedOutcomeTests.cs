@@ -79,4 +79,14 @@ public class HostedOutcomeTests
             Directory.Delete(root, recursive: true);
         }
     }
+
+    [Fact]
+    public void Only_done_stopped_and_failed_are_final()
+    {
+        Assert.True(new HostedOutcome("done", null, null).IsFinal);
+        Assert.True(new HostedOutcome("stopped", null, null).IsFinal);
+        Assert.True(new HostedOutcome("failed", null, null).IsFinal);
+        Assert.False(new HostedOutcome("working", "checking", null).IsFinal);
+        Assert.False(new HostedOutcome("blocked", "asks", null).IsFinal);
+    }
 }

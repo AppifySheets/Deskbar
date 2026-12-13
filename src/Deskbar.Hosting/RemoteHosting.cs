@@ -1052,9 +1052,10 @@ public sealed class RemoteHosting : IDisposable
                 : row)
                 // Each ended row gets why it ended (Deskbar task 16e20e78), read on the pool for the same reason: its job's
                 // record is a file. Read again on every send rather than kept, since Claude Code writes the record's last
-                // state a moment after the process goes, and the row may already say ended by then.
+                // state a moment after the process goes, and the row may already say ended by then. Only a final record
+                // goes (HostedOutcome.IsFinal): a mid-turn one's progress line is no reason, and would be taken for one.
                 .Select(row => row.State == HostedState.Ended && JobOf(row) is { Length: > 0 } job
-                    && Result.Try(() => outcomeOf(job)).GetValueOrDefault(Maybe<HostedOutcome>.None) is { HasValue: true } outcome
+                    && Result.Try(() => outcomeOf(job)).GetValueOrDefault(Maybe<HostedOutcome>.None) is { HasValue: true, Value.IsFinal: true } outcome
                     ? row with { Outcome = outcome.Value }
                     : row)
                 .ToValueList(),
