@@ -10,7 +10,7 @@ using Deskbar.Core.Tasks;
 namespace Deskbar.App;
 
 // ONE LINE OF THE INBOX (Deskbar task 740a2231, slice 1; spec "A line"; the mockup's .cv). From the left: the state mark in
-// a 36 DIP rounded square, then the title (two rows at most, whole in the tooltip), then one line of text with the
+// a MarkSize (28 DIP) rounded square, then the title (two rows at most, whole in the tooltip), then one line of text with the
 // workspace chip at its right end, and at the right the time with the small marks under it.
 //
 //   the mark     one shape per state (InboxMarks). A note's mark IS its tick box, and so is a finished task's tick: a
@@ -58,7 +58,7 @@ public partial class TasksWindow
     {
         var needsYou = line.Mark is InboxMark.Asks or InboxMark.ReadyToMerge or InboxMark.WentQuiet or InboxMark.WaitsForDeploy;
         var grid = new Grid();
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(36) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(MarkSize) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
@@ -66,12 +66,12 @@ public partial class TasksWindow
         tile.VerticalAlignment = VerticalAlignment.Top;
         grid.Children.Add(tile);
 
-        var middle = new StackPanel { Margin = new Thickness(11, 0, 11, 0), VerticalAlignment = VerticalAlignment.Center };
+        var middle = new StackPanel { Margin = new Thickness(9, 0, 9, 0), VerticalAlignment = VerticalAlignment.Center };
         // The title has a row of its own, the whole width of the middle: the chip is not on it, so the buttons coming out
         // over the line's right end never make it wrap differently (task a5d67887, "hovering over the task wraps text").
         middle.Children.Add(renaming == row.Id ? TextOf(row).Title : InboxTitle(row, needsYou));
         // The next row: the one line of text, with the chip at its right end. A line with no text still has the row, the
-        // chip alone at its right end. With a one-row title, title and chip fit in the mark's 36 DIP; a two-row title
+        // chip alone at its right end. With a one-row title, title and chip take a few DIP more than the 28 DIP mark; a two-row title
         // with no text (a long note) is a row taller than it was, the price of a title that never moves on hover.
         var text = InboxText(row, line);
         var chipRow = new DockPanel { LastChildFill = text is not null };
@@ -137,7 +137,8 @@ public partial class TasksWindow
             // nothing else to keep in step. Its padding gives the ring's DIP back, so the line's content does not move.
             Content = new Border
             {
-                Padding = new Thickness(row.Host.HasValue ? 7 : 8), Child = grid, CornerRadius = new CornerRadius(12),
+                // Compact since task 74062a9a: 5 DIP above and below, 8 at the sides, each 1 less under a server's ring.
+                Padding = row.Host.HasValue ? new Thickness(7, 4, 7, 4) : new Thickness(8, 5, 8, 5), Child = grid, CornerRadius = new CornerRadius(12),
                 BorderThickness = new Thickness(row.Host.HasValue ? 1 : 0),
                 BorderBrush = row.Host.HasValue ? InboxLook.ServerRing : null,
             },
@@ -219,13 +220,13 @@ public partial class TasksWindow
         var tile = new Border
         {
             Tag = InboxMarkTag,
-            Width = 36,
-            Height = 36,
-            CornerRadius = new CornerRadius(11),
+            Width = MarkSize,
+            Height = MarkSize,
+            CornerRadius = new CornerRadius(9),
             Background = InboxLook.Raised,
             ToolTip = LineWords(row, line.Mark),
         };
-        var icon = InboxMarks.Icon(InboxMarks.IconOf(line.Mark), 18, InboxMarks.InkOf(line.Mark), InboxLook.Raised, turning: line.Mark == InboxMark.Working);
+        var icon = InboxMarks.Icon(InboxMarks.IconOf(line.Mark), 15, InboxMarks.InkOf(line.Mark), InboxLook.Raised, turning: line.Mark == InboxMark.Working);
         if (row.Closing)
             tile.Child = Centred(TickOf(row.Id, row.Status, row.Closing, ""));
         // A parent with an open subtask is not closeable (task d73038e1, TaskViews.FinishedWaitsForSubtasks' comment): its
@@ -248,8 +249,8 @@ public partial class TasksWindow
             // build 4: "I had impression that if task is finished I could click on this tick and task would close").
             var close = Small(icon, "Close", () => Actions?.Close(row.Id), TaskViews.TickTip(row.Claudes, row.CloseHeldBy, row.ClaudeWorking, carriesDone: row.SubtaskCount > 0));
             close.Padding = new Thickness(0);
-            close.Width = 36;
-            close.Height = 36;
+            close.Width = MarkSize;
+            close.Height = MarkSize;
             close.HorizontalAlignment = HorizontalAlignment.Stretch;
             tile.Child = close;
         }
@@ -261,8 +262,8 @@ public partial class TasksWindow
             // The button covers the tile, so its tooltip is the one shown: it takes the line's words (task 6467ebcd).
             if (RecheckButton(row, face, LineWords(row, line.Mark)) is { } recheck)
             {
-                recheck.Width = 36;
-                recheck.Height = 36;
+                recheck.Width = MarkSize;
+                recheck.Height = MarkSize;
                 recheck.HorizontalAlignment = HorizontalAlignment.Stretch;
                 tile.Child = recheck;
             }
@@ -286,15 +287,15 @@ public partial class TasksWindow
         var title = new TextBlock
         {
             Tag = TitleTag,
-            FontSize = 13.5,
+            FontSize = 13,
             Foreground = InboxLook.Ink,
             FontWeight = needsYou || row.Important ? FontWeights.Bold : FontWeights.Medium,
             FontStyle = row.Urgent ? FontStyles.Italic : FontStyles.Normal,
             TextWrapping = TextWrapping.Wrap,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            LineHeight = 18,
+            LineHeight = 17,
             LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
-            MaxHeight = 36,
+            MaxHeight = 34,
             // Struck through in the undo window and on a closed task (task 36e8f75c). A Done task is not: it waits on
             // Petre to close it, in the Waiting on you block.
             TextDecorations = row.Closing || row.Status == TaskStatus.Closed ? TextDecorations.Strikethrough : null,
@@ -396,7 +397,7 @@ public partial class TasksWindow
         var text = new TextBlock
         {
             Tag = InboxTextTag,
-            FontSize = 12.5,
+            FontSize = 12,
             Foreground = InboxLook.Ink2,
             TextTrimming = TextTrimming.CharacterEllipsis,
             TextWrapping = TextWrapping.NoWrap,
@@ -427,9 +428,16 @@ public partial class TasksWindow
         return dock;
     }
 
+    // THE MARK'S SQUARE (task 74062a9a, "make it a bit more compact", Petre's pick B of the mockup
+    // docs/superpowers/mockups/2026-12-13-compact-task-list.html): 28 DIP, down from 36, with the line's padding 5 above and
+    // below instead of 8 and the title and text a half point smaller, so a line is about a fifth shorter. The tile, its
+    // close or recheck button and the grid's first column all take this one size.
+    internal const double MarkSize = 28;
+
     internal const string LineSubtasksTag = "inbox-line-subtasks";
     internal const string LineSubtaskLinkTag = "inbox-line-subtask";
     internal const string LineSubtasksMoreTag = "inbox-line-subtasks-more";
+    internal const string LineSubtasksClosedTag = "inbox-line-subtasks-closed";
 
     // How many subtasks a line lists before "+N more": the list is part of a line read among dozens, so it stays short.
     // The page's header lists every one (SubtaskShelfOnPage), one click away.
@@ -441,7 +449,7 @@ public partial class TasksWindow
     // nothing under a parent in another block showed what held it. Now the parent's line lists them all, as its page's
     // header does (SubtaskShelfOnPage, whose links this reuses):
     //   * a caption, "N SUBTASKS · M OPEN" ("M OPEN" only when some are closed);
-    //   * each subtask a "[mark] title" link, open ones first in board order, closed ones after them, struck through
+    //   * each open subtask a "[mark] title" link in board order, the closed ones one "N closed" link after them (task 74062a9a)
     //     (TaskBoard.ChildrenOf's order, through TaskRowView.PageSubtasks); a click opens the subtask's page;
     //   * past LineShelfCap of them, "+N more", which opens the parent's page, where all are listed.
     // The subtasks keep their own lines where they are: this is a list on the parent, not a move. A nested line (a
@@ -458,10 +466,16 @@ public partial class TasksWindow
     FrameworkElement? SubtaskShelfOnLine(TaskRowView row, IReadOnlySet<Guid> drawnBelow)
     {
         var family = row.PageSubtasks;
-        var subtasks = family.Where(s => !drawnBelow.Contains(s.Id)).ToArray();
+        var listed = family.Where(s => !drawnBelow.Contains(s.Id)).ToArray();
+        // CLOSED SUBTASKS FOLD INTO ONE LINE (task 74062a9a, "make it a bit more compact", Petre's pick B of the mockup
+        // docs/superpowers/mockups/2026-12-13-compact-task-list.html): a parent with five closed subtasks spent five struck-
+        // through lines on what needs nothing more. The open ones keep a link each, as before; the closed ones become one
+        // "N closed" link that opens the parent's page, where every subtask is listed (SubtaskShelfOnPage).
+        var subtasks = listed.Where(s => s.Status != TaskStatus.Closed).ToArray();
+        var closedCount = listed.Length - subtasks.Length;
         // Not on a closed parent's line either: its row carries the list only while its thread is open (PageSubtasks), and a
         // closed task has nothing left to wait for.
-        if (subtasks.Length == 0 || row.Nested || row.Status == TaskStatus.Closed) return null;
+        if (listed.Length == 0 || row.Nested || row.Status == TaskStatus.Closed) return null;
         var block = new StackPanel { Tag = LineSubtasksTag, Margin = new Thickness(0, 4, 0, 0) };
         AutomationProperties.SetName(block, "Subtasks");
         var open = row.OpenSubtasks.Count;
@@ -484,6 +498,17 @@ public partial class TasksWindow
             more.HorizontalContentAlignment = HorizontalAlignment.Left;
             more.ToolTip = "Open the task: its page lists every subtask";
             block.Children.Add(more);
+        }
+        if (closedCount > 0)
+        {
+            var closed = InboxButton(Text($"{closedCount} closed", 12, InboxLook.Ink3), $"{closedCount} closed subtask{(closedCount == 1 ? "" : "s")}",
+                () => OpenInboxPage(row.Id), new Thickness(4, 1, 6, 1), Brushes.Transparent, 6, ignoredWhen: ClickIgnored);
+            closed.Template = (ControlTemplate)FindResource("LinkButton");
+            closed.Tag = LineSubtasksClosedTag;
+            closed.HorizontalAlignment = HorizontalAlignment.Stretch;
+            closed.HorizontalContentAlignment = HorizontalAlignment.Left;
+            closed.ToolTip = "Open the task: its page lists every subtask, closed ones too";
+            block.Children.Add(closed);
         }
         return block;
     }

@@ -845,8 +845,11 @@ public partial class TasksWindow
     {
         var (caption, words) = InboxTabs.CaptionOf(section);
         var left = underWorkspace ? 24 : 10;
-        var top = underWorkspace ? (afterAnother ? 8 : 6) : (afterAnother ? 13 : 10);
-        var bottom = underWorkspace ? 4 : 5;
+        // Tighter since task 74062a9a ("make it a bit more compact", pick B of docs/superpowers/mockups/
+        // 2026-12-13-compact-task-list.html): a caption sits closer to the lines it heads. It was 8/6 above and 4 below under a
+        // workspace, 13/10 above and 5 below at the top level.
+        var top = underWorkspace ? (afterAnother ? 6 : 4) : (afterAnother ? 8 : 6);
+        var bottom = underWorkspace ? 2 : 3;
         var line = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(left, top, 10, bottom), Tag = "task-group" };
         // Found by its section when a kind button on the bar opens the panel there (ShowInboxSection, task a0dabf4c).
         // Grouped, several workspaces carry the same id, and the first one drawn is where the panel scrolls to.
@@ -863,9 +866,9 @@ public partial class TasksWindow
         dashed.Children.Add(new System.Windows.Shapes.Rectangle
         {
             Height = 1, Stroke = InboxLook.StrongLine, StrokeThickness = 1, StrokeDashArray = [3, 3], SnapsToDevicePixels = true,
-            Margin = new Thickness(left, 8, 10, 0),
+            Margin = new Thickness(left, 6, 10, 0),
         });
-        line.Margin = new Thickness(left, 6, 10, bottom);
+        line.Margin = new Thickness(left, 4, 10, bottom);
         dashed.Children.Add(line);
         return dashed;
     }
@@ -928,7 +931,8 @@ public partial class TasksWindow
         return new Border
         {
             BorderBrush = InboxLook.Hairline, BorderThickness = new Thickness(0, afterAnother ? 1 : 0, 0, 0),
-            Margin = new Thickness(4, afterAnother ? 10 : 6, 10, 0), Padding = new Thickness(0, afterAnother ? 8 : 0, 0, 0),
+            // Tighter since task 74062a9a (was 10 above the hairline and 8 below it).
+            Margin = new Thickness(4, afterAnother ? 6 : 4, 10, 0), Padding = new Thickness(0, afterAnother ? 5 : 0, 0, 0),
             Child = button, Tag = "task-group",
         };
     }
