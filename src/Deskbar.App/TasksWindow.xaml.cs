@@ -2656,8 +2656,9 @@ public partial class TasksWindow : Window
         ChatStreamFor(row, shown, earlier > 0 && !open).ToList().ForEach(comment => panel.Children.Add(comment));
         // The task's Stop goes inside the box, beside send (task e58a63c4), while there is a turn to stop. The tick under the
         // box stays whether a turn runs or not (task b237f02f, TicksStopAndSend).
-        // "Close when finished" stands beside Stop (Deskbar task 4283d685, FinishInBox): while a turn runs, or as "Keep open"
-        // on a task already marked, whose page can still be reached by a search by id.
+        // "Close when finished" stands beside Stop (Deskbar task 4283d685, FinishInBox): on every open Claude task, idle or
+        // working (Deskbar task 8a32d629), or as "Keep open" on a task already marked, whose page can still be reached by a
+        // search by id.
         var box = CommentBox(row.Id, StopsClaude(row) ? StopInBox(row.Id) : null, TicksStopAndSend(row), FinishInBox(row));
         // On a task's page the box is kept aside for DrawInboxPage to dock (TasksWindow.DockedBox.cs); elsewhere it stays in the thread.
         var docked = KeepBoxForDock(box, row.Id);
@@ -3570,8 +3571,15 @@ public partial class TasksWindow : Window
     // CLOSE WHEN FINISHED (Deskbar task 4283d685; the user: "add a button which will close the task after completing the last
     // action, close, not done and remove the task from my view, unless it doesn't close for some reason, let's say it has a
     // question, then show it again"). Stop's grey disc, Stop's size, with the menu's Close tick on it (TaskMenuIcons.Close),
-    // since a tick is what closes a task everywhere else in the app. Shown while Stop is (a turn runs), and on a task that
-    // already carries the mark, where it reads "Keep open" with the tick on blue and takes the mark back.
+    // since a tick is what closes a task everywhere else in the app. Shown on every open Claude task, wherever the tick under
+    // the box shows (TicksStopAndSend), and on a task that already carries the mark, where it reads "Keep open" with the
+    // tick on blue and takes the mark back.
+    //
+    // ALWAYS THERE, NOT ONLY DURING A TURN (Deskbar task 8a32d629, the user, on a screenshot of a comment just sent: "close
+    // when done button isn't always visible"). It used to show only beside Stop, so it was missing exactly when he wanted
+    // it: right after sending the last message, before the session took it into a turn, and in the gap between turns. A
+    // press with nothing running and nothing left for Claude to read closes at once; a press with a comment still unread
+    // or a message on its way waits for the turn that reads it (TaskService.SetCloseWhenFinished).
     //
     // A press marks the task (TaskService.SetCloseWhenFinished): it leaves the lists and the bar at once, and the page stays
     // open on it with Keep open on the button (task 25497b6c). The end of the turn closes it (TaskBoard.FinishedTurn); a turn
@@ -3580,7 +3588,7 @@ public partial class TasksWindow : Window
     internal const string KeepOpenText = "Keep open";
 
     internal const string CloseWhenFinishedTip =
-        "Close when finished: close this task (not Done) as soon as Claude's turn ends, and keep it out of view until then. If Claude asks you something instead, it comes back with the question";
+        "Close when finished: close this task (not Done) as soon as Claude's turn ends, or now if Claude has nothing running or left to read, and keep it out of view until then. If Claude asks you something instead, it comes back with the question";
 
     internal const string KeepOpenTip = "Keep open: this task closes when Claude's turn ends. Take that back and keep it open";
 
@@ -3588,7 +3596,7 @@ public partial class TasksWindow : Window
     {
         if (Actions?.CloseWhenFinished is not { } set || row.Status == TaskStatus.Closed || row.Closing) return null;
         var marked = row.CloseWhenFinished;
-        if (!marked && !StopsClaude(row)) return null;
+        if (!marked && !TicksStopAndSend(row)) return null;
         var id = row.Id;
         var button = Flat(new Border
         {

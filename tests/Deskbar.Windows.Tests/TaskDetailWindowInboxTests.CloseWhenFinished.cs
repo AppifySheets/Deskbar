@@ -42,4 +42,15 @@ public partial class TaskDetailWindowInboxTests
         Assert.True(HasButtonNamed(window, TasksWindow.CloseWhenFinishedText));
         Assert.False(HasButtonNamed(window, TasksWindow.KeepOpenText));
     });
+    // ON AN IDLE TASK TOO (Deskbar task 8a32d629, the user: "close when done button isn't always visible", on a page whose
+    // last message was sent and not read yet). No turn runs, so there is no Stop, and the button stands alone before send.
+    [Fact]
+    public void Close_when_finished_shows_on_an_idle_claude_task() => StaThread.Run(() =>
+    {
+        using var t = Build(working: false);
+        var id = t.Tasks.Create("Hosted tasks", t.Sparrow, Session("s1")).Value.Id;
+        var (window, _) = Open(t, id);
+
+        Assert.True(HasButtonNamed(window, TasksWindow.CloseWhenFinishedText));
+    });
 }
