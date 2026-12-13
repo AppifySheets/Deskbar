@@ -190,6 +190,30 @@ public sealed class CommentInboxTests : IDisposable
         Assert.Equal("first\n\nsecond", Inbox().Take("s1").Value.Trim());
     }
 
+    // Deskbar task 9bb5abef: comments put in the mid-turn file of a turn that then ended with no waiter registering were
+    // stranded there, and the next comment, delivered to the inbox, woke the session alone. Delivered after the turn,
+    // the stranded words go first and the new comment after them, in one wake, and the mid-turn file is gone.
+    [Fact]
+    public void A_delivery_after_the_turn_takes_the_stranded_mid_turn_words_first()
+    {
+        Inbox().DeliverNow("s1", "so?", clock);
+        Inbox().DeliverNow("s1", "dude", clock);
+
+        Assert.True(Inbox().DeliverAfterTurn("s1", "hey").IsSuccess);
+
+        Assert.False(File.Exists(Path.Combine(folder, "s1.now.md")));
+        Assert.Equal("so?\n\ndude\n\nhey", Inbox().Take("s1").Value.Trim());
+    }
+
+    // ...and with nothing stranded it is a plain delivery.
+    [Fact]
+    public void A_delivery_after_the_turn_with_nothing_stranded_is_a_plain_delivery()
+    {
+        Assert.True(Inbox().DeliverAfterTurn("s1", "hey").IsSuccess);
+
+        Assert.Equal("hey", Inbox().Take("s1").Value.Trim());
+    }
+
     // A mid-turn comment goes to the mail hook without the request (it is no wake); folded into the inbox at the turn's
     // end, it gets it, because the waiter hands it over then.
     [Fact]
