@@ -967,7 +967,11 @@ public sealed class ClaudeTaskActions : IDisposable
         // Read before the close: the live entries are what was running when Petre chose to stop it.
         var live = task.Sessions.Where(s => s.IsLive).Select(s => s.Id).ToHashSet();
         var listed = Latest.Map(list => list.Where(agent => live.Contains(agent.SessionId)).ToList());
-        return tasks.Close(task.Id, stoppingClaude: true).Tap(() => listed.Match(
+        // A session hosted on a paired server (Deskbar task e88e67d0, bug 1) is never in this PC's `claude agents` list, so
+        // the stops below never reached it and it ran on there after the close. It is ended the way End ends it (EndOne,
+        // ClaudeSessions.EndSession sends it to its server), and the server's answer marks it ended by you in the thread.
+        var hosted = task.Sessions.Where(s => s is { IsLive: true, Hosted: true }).ToList();
+        return tasks.Close(task.Id, stoppingClaude: true).Tap(() => hosted.ForEach(session => EndOne(task.Id, session))).Tap(() => listed.Match(
             agents =>
             {
                 agents.Where(agent => agent.Background).ToList().ForEach(agent => StopAfterClose(task.Id, agent));

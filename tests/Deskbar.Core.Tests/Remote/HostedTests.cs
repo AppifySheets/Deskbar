@@ -277,6 +277,54 @@ public class HostedTests
         Assert.Single(ended.Seen([new("abcd1234", "abcd1234-full", false, false)], T0 + HostedBook.KeepEnded + TimeSpan.FromHours(1)).Sessions);
     }
 
+    // Deskbar task e88e67d0 (report #93): a resumed session is listed with no process until its new process shows. It
+    // stays running for ResumeGrace, runs on once listed with a process, and ends as before after that.
+    [Fact]
+    public void A_resume_coming_up_is_not_ended_by_its_row_without_a_process()
+    {
+        var book = HostedBook.Empty.With(Session(Guid.NewGuid(), HostedState.Running, shortId: "abcd1234") with { Resumed = true });
+        ListedSession noProcess = new("abcd1234", "abcd1234-full", false, false);
+
+        var coming = book.Seen([noProcess], T0.AddSeconds(15));
+        Assert.Equal(HostedState.Running, coming.Sessions[0].State);
+
+        // Past the grace with still no process: it ended.
+        Assert.Equal(HostedState.Ended, book.Seen([noProcess], T0 + HostedBook.ResumeGrace + TimeSpan.FromSeconds(1)).Sessions[0].State);
+
+        // Once it ran with a process, a row without one is an end at once, grace or not.
+        var ran = coming.Seen([new("abcd1234", "abcd1234-full", false, true)], T0.AddSeconds(30));
+        Assert.Equal(HostedState.Running, ran.Sessions[0].State);
+        Assert.Equal(HostedState.Ended, ran.Seen([noProcess], T0.AddSeconds(45)).Sessions[0].State);
+    }
+
+    // Deskbar task e88e67d0 (bug 2): an End act ends the record at once, so a new start is wanted; a poll read before the
+    // kill does not bring it back, and only the running record the act was checked against is ended.
+    [Fact]
+    public void An_end_act_ends_the_record_at_once()
+    {
+        var a = Guid.NewGuid();
+        var running = Session(a, HostedState.Running, shortId: "abcd1234", sessionId: "abcd1234-full");
+        var book = HostedBook.Empty.With(running);
+
+        var ended = book.EndedByAct(a, running, T0.AddSeconds(10));
+        Assert.Equal(HostedState.Ended, ended.Sessions[0].State);
+        Assert.True(ended.WantsStart(a));
+        Assert.Equal(HostedState.Ended, ended.Seen([new("abcd1234", "abcd1234-full", false, true)], T0.AddSeconds(12)).Sessions[0].State);
+        // Later, a process is a resume again.
+        Assert.Equal(HostedState.Running, ended.Seen([new("abcd1234", "abcd1234-full", false, true)], T0.AddMinutes(1)).Sessions[0].State);
+        // Another record (a start since) is left alone.
+        Assert.Equal(book, book.EndedByAct(a, running with { Since = T0.AddSeconds(1) }, T0.AddSeconds(10)));
+    }
+
+    // Deskbar task e88e67d0: a resume of a job the server already has runs bare, so it keeps its id.
+    [Fact]
+    public void A_known_job_resumes_without_flags()
+    {
+        var bare = SessionMove.KnownJobResume(SessionMove.ResumeArguments("abcd1234-full", "carry on", "opus"));
+        Assert.Equal(["--bg", "--resume", "abcd1234-full", "carry on"], bare.Value);
+        Assert.True(SessionMove.KnownJobResume(["--bg", "--model", "opus", "start here"]).HasNoValue);
+    }
+
     // Deskbar task d077ef48: a session stuck at its start (unapproved .mcp.json servers) is listed with no process, but its
     // process runs and it waits on a question; it stays running with the waiting problem until it gets a process.
     [Fact]

@@ -553,6 +553,10 @@ public sealed class RemoteHosting : IDisposable
                     request.IntoTurnOnly, request.StopsTurn)).ConfigureAwait(false)
                 : Result.Failure<HostedActOutcome>($"this server does not know the act {request.Kind}");
         trace($"remote hosting: {request.Kind} {request.Id:N} for {request.SessionId} of task {request.TaskId}: {(done.IsSuccess ? done.Value.Road : done.Error)}");
+        // An End or a Leave that worked ends the record now (Deskbar task e88e67d0, bug 2). It used to stay Running until
+        // the session had been missing from `claude agents` for ListLag (two minutes): meanwhile WantsStart refused every
+        // new start of the task, and the client, seeing the row still running, joined the ended session again as live.
+        var endedRecord = done.IsSuccess && request.Kind is HostedActKind.End or HostedActKind.Leave && EndRecord(request.TaskId, known.Value);
         // A session that left its fresh worktree (task 12bb31f2) leaves it behind for good: it goes too (RemoveFresh), once
         // the ended session's process has had a moment to let go of its files. A folder still held stays until the record
         // is dropped, when RemoveFresh is asked again.
@@ -567,6 +571,24 @@ public sealed class RemoteHosting : IDisposable
             : new HostedActDone(request.Id, HostedActRoad.None, done.Error);
         acts.Finish(reply);
         await Answer(reply).ConfigureAwait(false);
+        // The rows that say it ended go AFTER the answer (review finding 2): the answer is what marks the session ended by
+        // the person on the client, and rows first would make the client take it for a silent end and ask where to start
+        // it again.
+        if (endedRecord) await SendRows().ConfigureAwait(false);
+    }
+
+    // The record the act ended, marked Ended from now (HostedBook.EndedByAct), saved; only while it is still that running
+    // record (a new start of the task since is not touched). Whether it changed: the caller sends the rows after its answer.
+    bool EndRecord(Guid taskId, HostedSession ended)
+    {
+        lock (gate)
+        {
+            var next = book.EndedByAct(taskId, ended, DateTimeOffset.Now);
+            if (next == book) return false;
+            book = next;
+            Save();
+            return true;
+        }
     }
 
     // THE LEAVE ACT (PR 3b): refused with the reason while the folder holds work origin does not have, else the session ends.
@@ -841,7 +863,7 @@ public sealed class RemoteHosting : IDisposable
             var refusal = Refusal(start, running);
             var now = DateTimeOffset.Now;
             book = book.With(new HostedSession(start.TaskId, refusal.HasValue ? HostedState.Refused : HostedState.Starting,
-                null, null, "", start.Title, refusal.GetValueOrDefault(), now) { Fresh = start.Folder.Fresh });
+                null, null, "", start.Title, refusal.GetValueOrDefault(), now) { Fresh = start.Folder.Fresh, Resumed = start.Resume is not null });
             Save();
             return refusal.HasValue ? Maybe<DateTimeOffset>.None : now;
         }
@@ -891,10 +913,17 @@ public sealed class RemoteHosting : IDisposable
         lock (gate) launching = launching.SetItem(start.TaskId, folder.Value);
         try
         {
-            var started = await claude.Run(start.Arguments, folder.Value, StartTimeout).ConfigureAwait(false);
+            // A resume of a session whose background job this PC already has (it ran here before and moved away): flags on
+            // it would fork the session under a new id (Deskbar task e88e67d0, SessionMove.KnownJobResume), so it runs bare.
+            var arguments = start.Resume is { Length: >= 8 } known && jobBegan(known[..8]).HasValue
+                && SessionMove.KnownJobResume(start.Arguments) is { HasValue: true } bare && bare.Value[2] == known
+                    ? bare.Value
+                    : start.Arguments;
+            if (arguments != start.Arguments) trace($"remote hosting: {start.TaskId} resumes {start.Resume} bare: its job is known here");
+            var started = await claude.Run(arguments, folder.Value, StartTimeout).ConfigureAwait(false);
             // The same retry a local start makes (ClaudeStart.BypassRefused): this PC may never have accepted the disclaimer.
-            if (started.IsFailure && start.Arguments.Contains(ClaudeStart.BypassInCycle) && ClaudeStart.BypassRefused(started.Error))
-                started = await claude.Run(ClaudeStart.WithoutBypass(start.Arguments), folder.Value, StartTimeout).ConfigureAwait(false);
+            if (started.IsFailure && arguments.Contains(ClaudeStart.BypassInCycle) && ClaudeStart.BypassRefused(started.Error))
+                started = await claude.Run(ClaudeStart.WithoutBypass(arguments), folder.Value, StartTimeout).ConfigureAwait(false);
             // The short id goes on the record before the launch window closes, so no hook falls between the two.
             return started
                 // A resume (PR 3b) may print no "backgrounded" line (what a resume prints was never measured, ClaudeSessions.

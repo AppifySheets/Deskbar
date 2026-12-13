@@ -883,6 +883,11 @@ public sealed class HostedStarts : IDisposable
                 // sent and seen starting. Another session's record of this task on the target is not it.
                 case HostedState.Running when entry.Target is not null && !AnswersResume(entry, row):
                     break;
+                // A session the person ended (Deskbar task e88e67d0, bug 2) is not joined again from a row that still says
+                // running: an older server kept its record running for two minutes after the end, and the join made the
+                // ended session live again, so the next start was refused. The start keeps waiting for a row of its own.
+                case HostedState.Running when entry.Target is null && row.SessionId is { Length: > 0 } stale && EndedByYou(row.TaskId, stale):
+                    break;
                 case HostedState.Running when row.SessionId is { Length: > 0 } sessionId:
                     Join(entry, sessionId, server, machine, running: true, row.Outcome);
                     break;
@@ -924,6 +929,16 @@ public sealed class HostedStarts : IDisposable
                     break;
                 // An ended record counts only once this start was seen starting: before that it is an older run's (review
                 // finding 1). Sending again would start the task anew on every pass.
+                // A moved session's resume coming up (Deskbar task e88e67d0, report #93): Claude Code lists the resumed
+                // session with no process until its new one shows, and an older server reads that as an end. Within
+                // ResumeGrace of the send it is not taken for one: the next rows say running, or still ended after it.
+                case HostedState.Ended when entry is { Phase: Phase.Starting, Target: not null, SentAt: { } resumeSent }
+                                            && row.SessionId == entry.Start.Resume && ui.Now - resumeSent < HostedBook.ResumeGrace:
+                    // And no re-send meanwhile (review finding 1): an older server's record really is ended in that window,
+                    // so a re-send would run the resume a second time there, which forks the session under a new id.
+                    if (entry.NextSend < resumeSent + HostedBook.ResumeGrace)
+                        entries = entries.SetItem(row.TaskId, entry with { NextSend = resumeSent + HostedBook.ResumeGrace });
+                    break;
                 case HostedState.Ended when entry.Phase == Phase.Starting:
                     if (row.SessionId is { Length: > 0 } endedId && !tasks.Board.Tasks.Any(t => t.Id == row.TaskId && t.Sessions.Any(s => s.Id == endedId)))
                         Join(entry, endedId, server, machine, running: false, row.Outcome);
@@ -1041,6 +1056,10 @@ public sealed class HostedStarts : IDisposable
 
     // Only a session THIS server runs (server-first placement PR 3b): a session restarted on another server keeps its id, and
     // the ended record the server it left still lists must not end it there.
+    // Whether the person ended this session of the task with End (TaskSession.EndedByUser, Deskbar task e88e67d0).
+    bool EndedByYou(Guid taskId, string sessionId) =>
+        tasks.Board.Tasks.Any(t => t.Id == taskId && t.Sessions.Any(s => s.Id == sessionId && s.EndedByUser));
+
     bool LiveHosted(Guid taskId, string sessionId, Guid server) =>
         tasks.Board.Tasks.Any(t => t.Id == taskId && t.Sessions.Any(s => s is { Hosted: true, IsLive: true } && s.Id == sessionId && s.Host == server));
 
@@ -1062,6 +1081,13 @@ public sealed class HostedStarts : IDisposable
                 tasks.SetStatusLine(entry.Start.TaskId, running ? Running(machine) : EndedLine(machine, outcome));
                 // Over before it was ever seen running: it had no time to say anything, so the task asks where to start
                 // it again (Deskbar task 6841a606). Running, the start-again question (if one was open) is answered.
+                // A resume that came up under a new id (Deskbar task e88e67d0, bug 4: Claude Code forks a flagged resume of a
+                // job it already has; the server now resumes such a one bare, but an older server does not). The thread said
+                // the session restarts "with its conversation"; it says here that the id changed, so its old id is not looked for.
+                if (running && entry.Start.Resume is { Length: > 0 } resumed && resumed != sessionId)
+                    tasks.Note(entry.Start.TaskId, $"Session {resumed[..Math.Min(8, resumed.Length)]} came up on {machine} as a new session, " +
+                            $"{sessionId[..Math.Min(8, sessionId.Length)]}, with the same conversation: Claude Code gave the resume a new id.")
+                        .TapError(e => trace($"hosted starts: no note on {entry.Start.TaskId}: {e}"));
                 if (running) SettleStartAgain(entry.Start.TaskId);
                 else AskStartAgain(entry.Start.TaskId, sessionId, machine, outcome);
             })
@@ -1126,7 +1152,9 @@ public sealed class HostedStarts : IDisposable
     {
         var task = tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId);
         if (task is not { IsOpen: true } || task.Question.HasValue || task.Sessions.Any(s => s.IsLive)
-            || task.Comments.Any(c => c.SessionId.HasValue && c.SessionId.Value == sessionId))
+            || task.Comments.Any(c => c.SessionId.HasValue && c.SessionId.Value == sessionId)
+            // The person ended it (End, Stop Claude and close): nothing to ask, the thread already says so (task e88e67d0).
+            || task.Sessions.Any(s => s.Id == sessionId && s.EndedByUser))
             return;
         tasks.Ask(taskId, StartAgainQuestion.Text(machine, ReasonOf(outcome)), TaskComment.DeskbarAuthor, StartAgainQuestion.Options(machine))
             .Tap(() => trace($"hosted starts: {taskId} asks where to start again after its silent end on {machine}"))
@@ -1200,6 +1228,7 @@ public sealed class HostedStarts : IDisposable
         // A restart on another machine its target never took up (second review of PR 3b, finding 1): the session's entries
         // name the machine it ran on again, so it can be opened there, restarted again, or woken by a comment; and no send
         // note keeps holding the task for the target.
+        var putBack = dropped is { Target: not null, Start.Resume: not null } && dropped.Phase != Phase.Starting;
         if (dropped is { Target: not null, Start.Resume: { } resumed } && dropped.Phase != Phase.Starting)
         {
             sent = sent.Remove(taskId);
@@ -1212,8 +1241,12 @@ public sealed class HostedStarts : IDisposable
         // A restart on another machine (PR 3b) says it in the thread too, with what is left: the conversation is staged there.
         if (dropped is { Target: { } target, Start.Resume: { } session })
             tasks.Note(taskId, $"The restart of session {session[..Math.Min(8, session.Length)]} on {MachineOf(target, "the other PC")} was given up: {why}. " +
-                    $"The session is back on {(dropped.From is { } back ? MachineOf(back, "the other PC") : "this PC")}, with its conversation: open it there, " +
-                    $"or use Restart on again. The task is still set to start on {MachineOf(target, "the other PC")}; task start {taskId} --on auto undoes that.")
+                    // Only a restart that never started there was put back (above). One the server had begun may still come
+                    // up there, and Deskbar joins it if it does (report #93: it said "back on this PC" while it ran there).
+                    (putBack
+                        ? $"The session is back on {(dropped.From is { } back ? MachineOf(back, "the other PC") : "this PC")}, with its conversation: open it there, or use Restart on again. "
+                        : $"{MachineOf(target, "The other PC")} had begun to resume it, so it may still come up there; Deskbar joins it to the task if it does. ") +
+                    $"The task is still set to start on {MachineOf(target, "the other PC")}; task start {taskId} --on auto undoes that.")
                 .TapError(e => trace($"hosted starts: no note on {taskId}: {e}"));
         Save();
     }

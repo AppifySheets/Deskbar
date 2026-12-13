@@ -21,6 +21,16 @@ public sealed record HostedSession(
     // this record is gone and the folder holds nothing origin lacks (RemoteHosting.RemoveFresh). False in a book written
     // before it, so no older folder is ever removed.
     public bool Fresh { get; init; }
+
+    // Deskbar task e88e67d0 (report #93): the start resumes a session moved here (StartHosted.Resume). While its new
+    // process comes up, `claude agents` lists the resumed session's row with no process, so for ResumeGrace after the
+    // start the book does not read that row as ended (Seen). False in a book written before it: no grace, as before.
+    public bool Resumed { get; init; }
+
+    // Deskbar task e88e67d0 (bug 2): when an End or a Leave act ended the session (HostedBook.EndedByAct). A poll whose list
+    // was read just before the kill still shows the process; within ActSettle of the end that row does not bring the record
+    // back to running (Seen). Null for every other end.
+    public DateTimeOffset? EndedByAct { get; init; }
 }
 
 // One row of `claude agents` as the book needs it.
@@ -47,6 +57,25 @@ public sealed record HostedBook(ValueList<HostedSession> Sessions)
 
     // Ended and refused records are kept this long for the client to see, then dropped, unless still listed.
     public static readonly TimeSpan KeepEnded = TimeSpan.FromDays(1);
+
+    // Deskbar task e88e67d0 (report #93, measured on IT-PC094 on 2026-12-13): a resumed session is listed with no process
+    // until its new process shows (ClaudeSessions says the same of a local resume). A moved session's resume was read as
+    // ended at 11:31:26 and was running with a process at 11:31:50, and the client gave the move up in between. A resumed
+    // record that was never listed with a process stays running this long after its start, then ends as before.
+    public static readonly TimeSpan ResumeGrace = TimeSpan.FromMinutes(2);
+
+    // How long after an End or a Leave act a listed process is taken for the poll that read the list before the kill.
+    public static readonly TimeSpan ActSettle = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    /// The task's record ended by an End or a Leave act that worked (Deskbar task e88e67d0, bug 2), while it is still the
+    /// running record the act was checked against. It used to stay running until the session had been missing from the list
+    /// for ListLag, refusing every new start of the task for two minutes meanwhile.
+    /// </summary>
+    public HostedBook EndedByAct(Guid taskId, HostedSession ended, DateTimeOffset now) =>
+        Change(taskId, s => s.State == HostedState.Running && s.Since == ended.Since && s.ShortId == ended.ShortId
+            ? s with { State = HostedState.Ended, Busy = false, Problem = Waits(s.Problem) ? null : s.Problem, Since = now, EndedByAct = now }
+            : s);
 
     public Maybe<HostedSession> Of(Guid taskId) => Sessions.FirstOrDefault(s => s.TaskId == taskId).AsMaybe();
 
@@ -131,6 +160,8 @@ public sealed record HostedBook(ValueList<HostedSession> Sessions)
 
         HostedSession Next(HostedSession s) => (s.State, RowOf(s)) switch
         {
+            // Just ended by an act: a process in this list is one the kill has since taken (see EndedByAct).
+            (HostedState.Ended, { HasProcess: true }) when s.EndedByAct is { } endedAt && now - endedAt < ActSettle => s,
             // Running with a process: whatever problem it waited on is over (an answered start question).
             (HostedState.Running or HostedState.Ended, { HasProcess: true } row) =>
                 s with { State = HostedState.Running, SessionId = row.SessionId, Busy = row.Busy, LastListed = now,
@@ -141,6 +172,9 @@ public sealed record HostedBook(ValueList<HostedSession> Sessions)
             (HostedState.Running or HostedState.Ended, { HasProcess: false } row) when waits(s, row) =>
                 s with { State = HostedState.Running, SessionId = row.SessionId, Busy = false, LastListed = now, Problem = WaitingProblem,
                     Since = s.State == HostedState.Running ? s.Since : now },
+            // A resume still coming up (ResumeGrace): its row has no process yet, which is not an end. Once it was listed with
+            // a process (LastListed), a row without one is an end again.
+            (HostedState.Running, { HasProcess: false }) when s.Resumed && s.LastListed is null && now - s.Since <= ResumeGrace => s,
             (HostedState.Running, { } row) =>
                 s with { State = HostedState.Ended, SessionId = row.SessionId, Busy = false, Problem = Waits(s.Problem) ? null : s.Problem, Since = now },
             (HostedState.Running, null) when now - (s.LastListed ?? s.Since) > ListLag =>
