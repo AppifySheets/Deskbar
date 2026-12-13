@@ -44,15 +44,64 @@ public partial class TasksWindow
     /// <summary>For the tests: the hosted rows drawn, by task id, in order.</summary>
     internal IReadOnlyList<Guid> HostedRowsShown { get; private set; } = [];
 
+    // THE HOSTED FILTER (Deskbar task 9f4dc9a5, Petre on IT-PC094: "give me a separate filter for this at the top in the
+    // remote pc"). The section sits after every line of the person's own, so on a server with a long list of its own it
+    // was a scroll away. A chip in the header's workspace row, beside the machine chips ("For DESKTOP-EUMPUNP 2",
+    // HostedChipButton), lists only the hosted sessions while it is on: the person's own lines are not drawn, whatever
+    // the tab, and the section is drawn on any tab. A second click, a tab picked (ChooseInboxTab), a machine chip
+    // (PickMachine) or the window following one of his own lines (a note added, a task opened from the bar, a terminal in
+    // front: TasksWindow.InboxLine.cs, TasksWindow.InboxPage.cs) turns it off. Window state only, like the tab: it is not kept across a restart, and a PC that hosts
+    // nothing shows no chip and so never has it on (HostedOnlyNow).
+    bool hostedOnly;
+
+    // The filter in force for this view: on, something to show, and the tabs in force. A search (the tabs do not apply,
+    // !Tabbed) searches his own tasks, so the filter steps aside while it is typed and is back once it is cleared. With
+    // nothing hosted any more the chip is gone, so DrawInbox turns the flag off (ForgetHostedOnly): his own lines come
+    // back, and a session hosted hours later does not hide them again with no click from him.
+    bool HostedOnlyNow(TasksView view) => hostedOnly && view.Hosted is { Lines.Count: > 0 } && view.Inbox is { Tabbed: true };
+
+    // Called at each Inbox draw: the flag goes off once nothing is hosted (see HostedOnlyNow).
+    void ForgetHostedOnly(TasksView view)
+    {
+        if (view.Hosted is not { Lines.Count: > 0 }) hostedOnly = false;
+    }
+
+    /// <summary>For the tests: whether the hosted filter lists only the hosted sessions now.</summary>
+    internal bool HostedOnlyShown => latest is { } view && HostedOnlyNow(view);
+
+    /// <summary>The automation name of the hosted filter's chip (Deskbar task 9f4dc9a5), for the tests.</summary>
+    internal static string HostedChipName(string client) => $"Sessions running for {client}";
+
+    // The hosted filter's chip (see hostedOnly), drawn as a machine chip is (MachineChipButton): outlined, filled while
+    // on, the client's name and how many of its sessions are live.
+    Button HostedChipButton(HostedView hosted, bool on)
+    {
+        var count = hosted.Live.Count;
+        var button = InboxButton(Row(Text($"For {hosted.ClientName}", 12, on ? InboxLook.Ink : InboxLook.Ink2),
+                Text(count.ToString(), 12, InboxLook.Ink, FontWeights.SemiBold, new Thickness(5, 0, 0, 0))),
+            HostedChipName(hosted.ClientName), () =>
+            {
+                hostedOnly = !on;
+                RedrawInbox();
+            }, new Thickness(8, 3, 8, 3), on ? InboxLook.Raised : Brushes.Transparent, 9, InboxLook.StrongLine);
+        button.Margin = new Thickness(6, 2, 0, 2);
+        button.VerticalAlignment = VerticalAlignment.Center;
+        button.ToolTip = on
+            ? $"Showing only the sessions this PC runs for {hosted.ClientName}. Click to show your own tasks too."
+            : $"{count} {(count == 1 ? "session runs" : "sessions run")} here for {hosted.ClientName}. Click to list only those.";
+        AutomationProperties.SetItemStatus(button, on ? "checked" : "unchecked");
+        return button;
+    }
+
     // Whether the section belongs in the tab on show: it is Claude's work, so the Claude and All tabs, and the one list
-    // shown while the tabs do not apply (a search).
-    bool HostedInTab(InboxView inbox) => !inbox.Tabbed || inboxTab is InboxTab.Claude or InboxTab.All;
+    // shown while the tabs do not apply (a search). Under the hosted filter it is all there is, so on every tab.
+    bool HostedInTab(TasksView view, InboxView inbox) => HostedOnlyNow(view) || !inbox.Tabbed || inboxTab is InboxTab.Claude or InboxTab.All;
 
     // What the section adds to the redraw signature (InboxSignature): every field a row draws, and which rows are open, so
     // a new status line, a memory sample or a click redraws, and nothing else does.
     string HostedSignature(TasksView view) =>
         view.Hosted is not { } hosted ? ""
-        : $"|hosted|{hosted.Client}|{string.Join(',', hostedOpen.Order())}|"
+        : $"|hosted|{hosted.Client}|{hostedOnly}|{string.Join(',', hostedOpen.Order())}|"
           + string.Join(',', hosted.Lines.Select(l => $"{l.TaskId}{l.Title}{l.StatusLine}{l.State}{l.Busy}{l.ShortId}{l.Folder}{l.Repo}{l.MemoryBytes}{l.Problem}"));
 
     /// <summary>
@@ -77,7 +126,7 @@ public partial class TasksWindow
     void DrawHosted(TasksView view, InboxView inbox)
     {
         HostedRowsShown = [];
-        if (view.Hosted is not { Lines.Count: > 0 } hosted || !HostedInTab(inbox)) return;
+        if (view.Hosted is not { Lines.Count: > 0 } hosted || !HostedInTab(view, inbox)) return;
         var caption = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(10, Rows.Children.Count > 0 ? 16 : 10, 10, 5), Tag = "task-group" };
         AutomationProperties.SetAutomationId(caption, HostedCaptionId);
         caption.Children.Add(Text($"RUNNING FOR {hosted.ClientName.ToUpperInvariant()}", 11, InboxLook.Ink3, FontWeights.SemiBold));
