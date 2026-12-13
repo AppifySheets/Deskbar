@@ -88,6 +88,7 @@ public sealed class HostedStarts : IDisposable
     // Where an earlier session of a task keeps its transcript on this PC (ClaudeSessions.TranscriptOf), for the work folders
     // a fresh start checks (StartFolder). None reads no transcript, and only the sessions' own folders are checked.
     readonly Func<TaskSession, Maybe<string>> transcriptOf;
+    readonly Func<string, bool> waitsHere;
     // When this run began, for the fallbacks that stop a silent server holding starts for good (ServerLoadViews.Stale).
     readonly DateTimeOffset began;
     // The starts that waited for a server when the app closed and were not asked for again yet (see Restore). Waits answers
@@ -154,8 +155,12 @@ public sealed class HostedStarts : IDisposable
     public HostedStarts(WorkspaceManager manager, TaskService tasks, IRemoteLink link, IGit git, Func<ThisPcLoad> thisPc,
         IScheduler ui, Action<string> trace, string? savedFile = null, Action<TaskItem, string, bool>? restart = null,
         Func<TaskItem, string, bool, Task<Result<string>>>? hereAgain = null, Func<bool>? settled = null,
-        Func<TaskSession, Maybe<string>>? transcriptOf = null)
+        Func<TaskSession, Maybe<string>>? transcriptOf = null, Func<string, bool>? waitsHere = null)
     {
+        // Whether words wait in a session's inbox or mid-turn file on THIS PC (CommentInbox.Waiting), so ReadOnServer never
+        // marks read a comment still waiting for a session of this PC (Deskbar task e27d08ab, review). None by default: no
+        // session of this PC holds anything.
+        this.waitsHere = waitsHere ?? (_ => false);
         this.transcriptOf = transcriptOf ?? (_ => Maybe<string>.None);
         this.savedFile = savedFile;
         this.restart = restart ?? ((_, _, _) => { });
@@ -980,19 +985,31 @@ public sealed class HostedStarts : IDisposable
     // server says on each running row whether words still wait in that inbox or mid-turn file (HostedRow.Unread), and once
     // none do, the task's Sent comments are Read, as CommentWaker marks them for a session of this PC.
     //
-    // Only when every live session of the task runs on a server whose latest rows name it running with nothing waiting: a
-    // session of this PC, or one whose server has said nothing, may still hold the words. And only a comment marked Sent at
+    // Only when every live session that reads the task's comments runs on a server whose latest rows name it running with
+    // nothing waiting (a live session of this PC, or one whose server has said nothing, may still hold the words), and no
+    // session of this PC, live or ended, still has words waiting in its inbox here (one the task left when it moved to the
+    // server). The readers are CommentWaker.ReadersOf's: the task's own sessions and its batch's, since a comment on a
+    // batch's subtask goes to the batch's session (review). So a row for a batch looks at the batch and its subtasks. An
+    // ended session on a server is not asked about: its row says nothing, and a task restarted there often would never
+    // turn read. And only a comment marked Sent at
     // least ReadGrace ago: the rows are put together on the server's pool and the act's answer travels on its own, so a row
     // read just before the comment went into the inbox can arrive just after its Sent mark. The next rows, a poll later,
     // settle it.
     static readonly TimeSpan ReadGrace = TimeSpan.FromSeconds(15);
 
-    void ReadOnServer(Guid taskId)
+    void ReadOnServer(Guid taskId) =>
+        tasks.Board.Tasks
+            .Where(t => t.IsOpen && (t.Id == taskId || tasks.Board.BatchOf(t.Id).Map(batch => batch.Id == taskId).GetValueOrDefault(false)))
+            .ToList()
+            .ForEach(ReadOnServer);
+
+    void ReadOnServer(TaskItem task)
     {
-        var task = tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId && t.IsOpen);
-        if (task is null) return;
-        var live = task.Sessions.Where(s => s.IsLive).ToList();
+        var readers = task.Sessions.Concat(tasks.Board.BatchOf(task.Id).Map(batch => batch.Sessions).GetValueOrDefault([])).ToList();
+        var live = readers.Where(s => s.IsLive).ToList();
         if (live.Count == 0 || !live.All(s => s is { Hosted: true } && NothingWaits(s.Host.Value, s.Id))) return;
+        if (readers.Any(s => !s.Hosted && waitsHere(s.Id))) return;
+        var taskId = task.Id;
         var read = task.Comments
             .Where(c => c.Delivery is { HasValue: true } d && d.Value.Mark == CommentMark.Sent && ui.Now - d.Value.At >= ReadGrace)
             .Select(c => c.Id)

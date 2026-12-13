@@ -2960,7 +2960,10 @@ public partial class App : Application
             // they are not all placed here at once on every restart (second review, finding 1).
             settled: () => claudeSessions?.SettledForStarts() ?? false,
             // A fresh start from a main checkout first checks the task's earlier sessions' work folders (task 12bb31f2).
-            transcriptOf: session => claudeSessions?.TranscriptOf(session) ?? CSharpFunctionalExtensions.Maybe<string>.None);
+            transcriptOf: session => claudeSessions?.TranscriptOf(session) ?? CSharpFunctionalExtensions.Maybe<string>.None,
+            // And a comment the server's waiter took turns read only when no session of this PC still holds words for the
+            // task in its inbox here (Deskbar task e27d08ab, HostedStarts.ReadOnServer).
+            waitsHere: commentInbox.Waiting);
         // And runs what those sessions report (their hooks and task commands, carried here by the server) against their
         // tasks, through the same gate and handlers as the pipe (remote sessions step 4).
         hostedCalls = new Remote.HostedCallRunner(tasks!, remoteLink!, hostedStarts, RunControl, Path.Combine(AppPaths.NewStateDir, "remote"),
