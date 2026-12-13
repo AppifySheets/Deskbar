@@ -42,11 +42,18 @@ namespace Deskbar.Core.Tasks;
 // each list line already carries: "1 working · 3 idle · 2 pending", each part left out when its count is 0. Nothing else
 // moved: the same tasks count, in the same phases and order; only TextOf reads the two words (WorkingWords, IdleWords,
 // shared with WordsOf so they cannot drift apart).
-public enum RunPhase { Pending, Running }
+//
+// HELD BY YOU IS A PART OF ITS OWN (Deskbar task 5e98db4d, after report #81; Petre: "are there any tasks held by hand now?
+// ... the tasks chip should tell me"). A task he held with Hold or `task hold` (InboxMark.HeldByYou) used to count as
+// "idle" when its session was alive and not at all when it had none, so the chip could not say whether anything was held.
+// Now every task wearing the hand is Held, with or without a session, listed last under "Held by you" and counted last in
+// the words ("· 1 held"): it is neither running nor pending, since nothing runs it until he presses Start anyway or
+// comments. A held task whose session he typed into wears the working mark, not the hand, and stays running.
+public enum RunPhase { Pending, Running, Held }
 
 /// <summary>
 /// One task in the chip's list: its phase, the words after its title ("starting", "waiting for a slot", "usage limit",
-/// "machine busy", "working", "idle") and the moment its list order is taken from (see <see cref="ClaudeRuns.Order"/>).
+/// "machine busy", "working", "idle", "held by you") and the moment its list order is taken from (see <see cref="ClaudeRuns.Order"/>).
 /// </summary>
 public sealed record RunEntry(Guid Id, string Title, RunPhase Phase, string Words, DateTimeOffset Since);
 
@@ -85,6 +92,8 @@ public static class ClaudeRuns
         !task.IsOpen || task.IsSnoozed ? Maybe<RunPhase>.None
         : starting ? RunPhase.Pending
         : WaitsOnYou(mark) ? Maybe<RunPhase>.None
+        // Held by hand (task 5e98db4d, see the header), session or not.
+        : mark == InboxMark.HeldByYou ? RunPhase.Held
         // The machine hold before the slot: a carry-on it keeps back also waits in CommentWaker for a slot, and the machine
         // is the reason it does (task e543e92e, see the header).
         : mark is InboxMark.UsageLimit or InboxMark.MachineBusy or InboxMark.WaitsForSlot || waitsForSlot ? RunPhase.Pending
@@ -93,7 +102,8 @@ public static class ClaudeRuns
 
     // The words after the title: why a pending task does not run yet, or whether a running one has a turn in flight.
     static string WordsOf(RunPhase phase, InboxMark mark, bool starting, bool waitsForSlot, bool busy) =>
-        phase == RunPhase.Pending
+        phase == RunPhase.Held ? "held by you"
+        : phase == RunPhase.Pending
             ? starting ? "starting" : mark == InboxMark.UsageLimit ? "usage limit" : mark == InboxMark.MachineBusy ? "machine busy"
                 : waitsForSlot || mark == InboxMark.WaitsForSlot ? "waiting for a slot" : "pending"
             : busy || mark == InboxMark.Working ? WorkingWords : IdleWords;
@@ -103,14 +113,14 @@ public static class ClaudeRuns
     static DateTimeOffset SinceOf(TaskItem task, RunPhase phase) =>
         phase == RunPhase.Running && task.Sessions.Count > 0 ? task.Sessions.Max(s => s.Joined) : task.UpdatedAt;
 
-    /// <summary>The list's order: pending first, then running, each newest first.</summary>
+    /// <summary>The list's order: pending first, then running, then held (task 5e98db4d), each newest first.</summary>
     public static IReadOnlyList<RunEntry> Order(IEnumerable<RunEntry> entries) =>
         entries.OrderBy(e => e.Phase).ThenByDescending(e => e.Since).ToArray();
 
     /// <summary>
-    /// The chip's words: "1 working · 3 idle · 2 pending", in that order, each part left out when its count is 0 ("4 idle",
-    /// "2 pending"), or empty when there is nothing to count (then the chip is not drawn). Working and idle are the running
-    /// tasks told apart by their words (<see cref="RunEntry.Words"/>).
+    /// The chip's words: "1 working · 3 idle · 2 pending · 1 held", in that order, each part left out when its count is 0
+    /// ("4 idle", "2 pending"), or empty when there is nothing to count (then the chip is not drawn). Working and idle are
+    /// the running tasks told apart by their words (<see cref="RunEntry.Words"/>); held is task 5e98db4d's part.
     /// </summary>
     public static string TextOf(IReadOnlyCollection<RunEntry> entries) =>
         string.Join(" · ", new[]
@@ -118,6 +128,7 @@ public static class ClaudeRuns
                 (Count: entries.Count(e => e.Phase == RunPhase.Running && e.Words == WorkingWords), Words: WorkingWords),
                 (Count: entries.Count(e => e.Phase == RunPhase.Running && e.Words != WorkingWords), Words: IdleWords),
                 (Count: entries.Count(e => e.Phase == RunPhase.Pending), Words: "pending"),
+                (Count: entries.Count(e => e.Phase == RunPhase.Held), Words: "held"),
             }
             .Where(part => part.Count > 0).Select(part => $"{part.Count} {part.Words}"));
 }
