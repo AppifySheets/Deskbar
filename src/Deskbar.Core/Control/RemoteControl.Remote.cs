@@ -4,7 +4,7 @@ using Deskbar.Core.Remote;
 namespace Deskbar.Core.Control;
 
 // THE `remote` COMMANDS (remote sessions link, docs/superpowers/specs/2026-12-07-remote-sessions-design.md, plan
-// docs/superpowers/plans/2026-12-07-remote-sessions-link.md task 6): the remote twin of Manage's remote link section.
+// docs/superpowers/plans/2026-12-07-remote-sessions-link.md task 6): the remote twin of Manage's Servers tab.
 //
 //   remote [status]               both sides' status as JSON, the client side as one entry per paired server
 //   remote server on|off          the role switch, "Run Claude sessions for another PC"
