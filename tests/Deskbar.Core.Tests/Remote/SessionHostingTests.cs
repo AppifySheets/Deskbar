@@ -109,4 +109,72 @@ public class SessionHostingTests
         Assert.True(SessionHosting.Folder(Worktree, Repos, Facts(upstream: "fork/topic")).IsFailure);
         Assert.Contains("1 commit not pushed", SessionHosting.Folder(Repo, Repos, Facts(ahead: 1)).Error);
     }
+
+    // ---- a fresh start (task 12bb31f2) ----
+
+    // The facts of a main checkout whose origin's default branch git could tell (or not).
+    static SessionHosting.FolderFacts MainCheckout(string? upstream = null, bool dirty = true, int ahead = 0, string? defaultBranch = "main") =>
+        Facts(upstream: upstream, dirty: dirty, ahead: ahead) with { MainCheckout = true, DefaultBranch = Maybe.From(defaultBranch!) };
+
+    // Measured on v2.6.219: a main checkout detached, on a local branch with no upstream, or with changes kept every fresh
+    // start on this PC. Its branch and changes are not the task's work, so it goes on origin's default branch, fresh.
+    [WindowsFact]
+    public void A_main_checkout_starts_fresh_on_the_default_branch_whatever_its_own_state()
+    {
+        var expected = new HostedFolder("Deskbar", Origin, "main") { Fresh = true };
+
+        Assert.Equal(expected, SessionHosting.StartFolder(Repo, Repos, MainCheckout()).Value);
+        Assert.Equal(expected, SessionHosting.StartFolder(Repo, Repos, MainCheckout(upstream: "origin/bump-x", ahead: 3)).Value);
+        Assert.Equal(expected, SessionHosting.StartFolder(Repo, Repos, MainCheckout(upstream: "fork/topic", dirty: false)).Value);
+    }
+
+    [Fact]
+    public void A_main_checkout_still_needs_a_github_origin_and_a_default_branch()
+    {
+        Assert.True(SessionHosting.StartFolder(Repo, Repos, MainCheckout() with { Origin = Maybe<string>.None }).IsFailure);
+        Assert.True(SessionHosting.StartFolder(Repo, Repos, MainCheckout() with { Origin = "https://gitlab.com/o/r.git" }).IsFailure);
+        Assert.Contains("default branch", SessionHosting.StartFolder(Repo, Repos, MainCheckout(defaultBranch: null)).Error);
+    }
+
+    // A linked worktree is a task's own work: a fresh start from one keeps every check, and is not marked fresh.
+    [WindowsFact]
+    public void A_linked_worktree_start_keeps_the_pushed_and_clean_checks()
+    {
+        Assert.Equal(new HostedFolder("Deskbar", Origin, "feature/x"), SessionHosting.StartFolder(Worktree, Repos, Facts(upstream: "origin/feature/x")).Value);
+        Assert.True(SessionHosting.StartFolder(Worktree, Repos, Facts(dirty: true)).IsFailure);
+        Assert.True(SessionHosting.StartFolder(Worktree, Repos, Facts(upstream: null)).IsFailure);
+        Assert.True(SessionHosting.StartFolder(Worktree, Repos, Facts(ahead: 1)).IsFailure);
+    }
+
+    // "Restart on" goes through Folder, which a main checkout's facts do not change.
+    [Fact]
+    public void Folder_ignores_the_main_checkout_facts()
+    {
+        Assert.True(SessionHosting.Folder(Repo, Repos, MainCheckout()).IsFailure);
+        Assert.False(SessionHosting.Folder(Repo, Repos, MainCheckout(upstream: "origin/main", dirty: false)).Value.Fresh);
+    }
+
+    [Theory]
+    [InlineData("E:/repos/Deskbar/.git\nE:/repos/Deskbar/.git\n", true)]
+    [InlineData("e:/repos/Deskbar/.git\nE:\\repos\\Deskbar\\.git/\n", true)]
+    [InlineData("E:/repos/Deskbar/.git/worktrees/topic\nE:/repos/Deskbar/.git\n", false)]
+    [InlineData("", false)]
+    public void A_main_checkout_is_told_by_its_git_dirs(string output, bool main) =>
+        Assert.Equal(main, SessionHosting.IsMainCheckout(output));
+
+    [Theory]
+    [InlineData("refs/remotes/origin/main\n", "main")]
+    [InlineData("refs/remotes/origin/release/2.x", "release/2.x")]
+    [InlineData("refs/remotes/origin/", null)]
+    [InlineData("refs/heads/main", null)]
+    public void The_default_branch_from_symbolic_ref(string output, string? branch) =>
+        Assert.Equal(Maybe.From(branch!), SessionHosting.DefaultBranchFromSymbolicRef(output));
+
+    [Theory]
+    [InlineData("ref: refs/heads/main\tHEAD\n4b825dc642cb6eb9a060e54bf8d69288fbee4904\tHEAD\n", "main")]
+    [InlineData("ref: refs/heads/develop\tHEAD", "develop")]
+    [InlineData("4b825dc642cb6eb9a060e54bf8d69288fbee4904\tHEAD\n", null)]
+    [InlineData("", null)]
+    public void The_default_branch_from_ls_remote(string output, string? branch) =>
+        Assert.Equal(Maybe.From(branch!), SessionHosting.DefaultBranchFromLsRemote(output));
 }

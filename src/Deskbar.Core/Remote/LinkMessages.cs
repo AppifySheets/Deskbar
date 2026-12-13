@@ -107,7 +107,15 @@ public sealed record Ping(DateTimeOffset At) : LinkMessage;
 // client's root folder for repos (null when the folder is outside it), the repo's origin URL, and
 // for a worktree folder the name of the branch on origin it tracks (null for the main checkout,
 // which starts on the default branch).
-public sealed record HostedFolder(string? Relative, string Origin, string? Branch);
+public sealed record HostedFolder(string? Relative, string Origin, string? Branch)
+{
+    // A FRESH START FROM THE CLIENT'S MAIN CHECKOUT (task 12bb31f2, SessionHosting.StartFolder): Branch is origin's default
+    // branch, and the server starts the session in a detached worktree of its own for the task, at origin's copy of that
+    // branch (HostedClones.ForFreshStart), so several fresh starts of one repo run side by side instead of queueing for
+    // the one shared remote-<branch> worktree. An init property so a start from an older client reads as false; an older
+    // server ignores it and starts in the shared worktree, as it did before.
+    public bool Fresh { get; init; }
+}
 
 // Client to server: run this task's session there. Idempotent by TaskId: the client sends it again
 // until a HostedRows row for the task comes back, and the server answers a repeat for a start it

@@ -41,6 +41,10 @@ public sealed record SavedHostedPinned(
 
     // And the server the resumed session ran on before, null for this PC (second review of PR 3b): where it goes back.
     public Guid? From { get; init; }
+
+    // Task 12bb31f2: the start came from a main checkout (HostedFolder.Fresh), so a send after the restart still asks the
+    // server for a worktree of the task's own. An init property so a file from before it still reads (as false).
+    public bool Fresh { get; init; }
 }
 
 // A restart on another machine (server-first placement PR 3b) not sent yet: the whole start, since it cannot be asked for
