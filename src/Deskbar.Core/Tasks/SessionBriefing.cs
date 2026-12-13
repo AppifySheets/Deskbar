@@ -914,10 +914,23 @@ public static class SessionBriefing
     // A CLICKED PULL REQUEST (re-review R6; TaskIssue.Clicked): the user clicked the button atop someone's pull request to
     // ask its owner about it, so this session is the ASKER there, not the one answering a colleague's request; it is told
     // so. A clicked issue keeps the wording above, since there the clicker works on what the issue asks.
+    //
+    // A PULL REQUEST THE INBOX TOOK (task 7720e58b, Petre: "When a pull request is assigned to the user ... have Claude
+    // review the diff, and tell the user on the task what to do next (approve, ask for changes, or what to check)"). A
+    // pull request reaches the inbox only by its assignee plus the `claude` label, and its author put it there for the
+    // user to process: in practice to review it. The colleague's-request words told the session to "answer it on the
+    // thread", which named no review and no verdict, so a session could read the thread and stop. Now it is told to
+    // review the diff and hand the user a verdict through task ask; anything that acts on the pull request waits for them.
+    // A picked pull request is also the inbox's way to ASK about one (spec 2026-12-09-pr-comment-watch-design.md: assign it
+    // with the label, then comment the question), and it can be the user's own pull request, which GitHub will not let
+    // them approve. So a question is still answered on the thread, as before, and only otherwise is the diff reviewed.
+    // Not called "a colleague's" pull request for the same reason.
     static string ColleagueHint(TaskItem task) =>
         string.Concat(task.Issues.Where(i => !i.Closed && i.Side == IssueSide.Picked)
-            .Select(i => (i.Clicked && i.Link.Kind == IssueKind.PullRequest
-                    ? $" {i.Link.Label} is a pull request your user clicked to ask its owner about: put your questions on the thread, and ask your user with task ask before changing code, pushing, closing or merging."
+            .Select(i => (i.Link.Kind == IssueKind.PullRequest
+                    ? i.Clicked
+                        ? $" {i.Link.Label} is a pull request your user clicked to ask its owner about: put your questions on the thread, and ask your user with task ask before changing code, pushing, closing or merging."
+                        : $" {i.Link.Label} is a pull request assigned to your user: if the request asks a question, answer it on the thread from the code and history; otherwise review its diff and tell your user with task ask what to do next (approve, ask for changes, or what to check first), with buttons; approving, requesting changes, changing code, pushing, closing or merging waits for their answer."
                     : $" {i.Link.Label} is a colleague's request, not your user's: answer it on the thread from the code and history, and ask your user with task ask before changing code, pushing, closing or merging.")
                 + (TaskIssueBody.TaskIdOf(task.Description).HasValue
                     ? $" {i.Link.Label} is the briefing of a colleague's Deskbar task: put questions about it there as comments, and end them with the line `{TaskIssues.OwnMarker(i)}`, which wakes the owner's session."
