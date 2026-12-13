@@ -259,4 +259,21 @@ public sealed class CloseWhenFinishedTests : IDisposable
         Assert.True(loaded.Single(t => t.Id == marked).CloseWhenFinished);
         Assert.False(loaded.Single(t => t.Id != marked).CloseWhenFinished);
     }
+
+    // Deskbar task 25497b6c (Petre: "close when done button closes the conversation if it's inside the inbox strip"): the
+    // mark takes the task out of the lists, and the panel's page lost its row with it. The open page's task is put back,
+    // mark and all, in the group it has unmarked; with no page open the lists still leave it out.
+    [Fact]
+    public void A_marked_task_whose_page_is_open_stays_in_the_view_with_its_mark()
+    {
+        var id = Working("Fix the bar");
+        board = board.SetCloseWhenFinished(id, true).Value;
+        var listed = TaskViews.Grouped(board, TaskFilter.Open, TaskWorkspaceFilter.All);
+        Assert.False(InOpenView(id));
+
+        var kept = TaskViews.WithOpenPage(listed, board, id, new HashSet<Guid>()).SelectMany(g => g.Tasks).Single(t => t.Id == id);
+
+        Assert.True(kept.CloseWhenFinished);
+        Assert.Same(listed, TaskViews.WithOpenPage(listed, board, Maybe<Guid>.None, new HashSet<Guid>()));
+    }
 }
