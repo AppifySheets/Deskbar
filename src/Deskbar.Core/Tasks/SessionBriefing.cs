@@ -393,6 +393,16 @@ public static class SessionBriefing
         + "A background command you had left running (a watch, a monitor) ended with the restart.\n";
 
     /// <summary>
+    /// The last line when the hosting PC found an idle session's inbox unclaimed (Deskbar task 2a40fdf5, InboxPickup): the
+    /// waiter that should have handed the messages above over had gone, so Deskbar restarted the session with them. After
+    /// the messages, for the same reason as StoppedForComment.
+    /// </summary>
+    public const string RestartedForUnread =
+        "Deskbar: the messages above waited unread in your inbox, because the hook that hands them over after a turn had "
+        + "stopped, so Deskbar restarted this idle session with them. Read them before anything else and answer them. "
+        + "A background command you had left running (a watch, a monitor) ended with the restart.\n";
+
+    /// <summary>
     /// The same last line when the session was waiting on a question dialog or a permission prompt in the background
     /// (Deskbar task 6dd2fd82): nobody can answer that dialog there, and a comment put in its inbox only queues behind it,
     /// so the user's comment stopped the turn instead. The dialog was dismissed unanswered, so the session is told to take

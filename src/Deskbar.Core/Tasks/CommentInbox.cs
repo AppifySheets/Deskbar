@@ -89,11 +89,22 @@ public sealed partial class CommentInbox(string folder, Func<DateTimeOffset> now
     // `atStart` exempts the waiter a SessionStart registers (task 9884f7ec): the same start runs the task hook that retires
     // the old waiter (RemoteControl.OrphanedWaiterRetired) side by side with it, so its ask can be a moment older than that
     // retire, yet it always belongs to the NEW process. Only a Stop's waiter can come from the process being replaced.
+    //
+    // `sent`, when the client sent THIS attempt (ms since 1970, ClaudeHookRequest.Sent), refuses a registration that reaches
+    // it after the client has stopped listening for the answer (Deskbar task 2a40fdf5). The client waits ReplyTimeout
+    // (30 s, ControlClient) for the reply and then exits with no waiter; Deskbar's UI thread, stuck meanwhile, used to handle
+    // the queued ask afterwards and register it all the same. Measured on 2026-12-13: a hosted session's Stop at 19:26:25
+    // UTC wrote its gen file at 19:27:08, no client was holding after that, and the user's two comments sat in an inbox
+    // Deskbar believed was read. So an ask older than LateAfter is refused, and the session's waiter is RETIRED as well:
+    // the waiter the previous turn's Stop registered has already woken the session and exited, yet its gen file stays and
+    // would keep Lapsed false for the same nobody. Retired, the session reads as lapsed, and a comment takes the roads
+    // that do not trust the inbox (a stop and resume with it) until the next Stop registers a real waiter.
     public Result<(string InboxPath, string GenPath, long Generation)> Register(string sessionId, long? asked = null, ClaudeProcess? process = null,
-        bool atStart = false) =>
+        bool atStart = false, long? sent = null) =>
         Named(sessionId)
             .Ensure(name => asked is not { } since || GenerationOf(GenPath(name)).GetValueOrDefault(0) < since,
                 "A newer waiter registered after this one asked.")
+            .Bind(name => Late(sent) ? RetiredForLateAsk(name) : Result.Success(name))
             .Ensure(name => atStart || asked is not { } since || GenerationOf(RetiredPath(name)).GetValueOrDefault(0) <= since
                     || (process is not null && processes is { } tree && process.RunsIn(tree)),
                 "The session's waiter was retired after this one asked, and its Claude process is gone.")
@@ -117,6 +128,19 @@ public sealed partial class CommentInbox(string folder, Func<DateTimeOffset> now
             Fold(name);
             return (InboxPath(name), gen, generation);
         }, e => $"The comment inbox could not be set up: {e.Message}"));
+
+    /// <summary>How old an attempt to register may be when Deskbar handles it (Register's `sent`). Well inside the client's
+    /// 30 s ReplyTimeout (ControlClient), so the answer to an ask handled in time still reaches a client that listens.</summary>
+    public static readonly TimeSpan LateAfter = TimeSpan.FromSeconds(20);
+
+    bool Late(long? sent) => sent is { } at && now().ToUnixTimeMilliseconds() - at > (long)LateAfter.TotalMilliseconds;
+
+    // A late ask (Register's `sent`): no waiter registers, and the one on the books goes, see there.
+    Result<string> RetiredForLateAsk(string name)
+    {
+        Retire(name);
+        return Result.Failure<string>("The waiter's client stopped waiting for this answer before it came, so the session's waiter is retired instead.");
+    }
 
     /// <summary>Whether the session has no waiter that can still be alive: never registered, forgotten, a month old, or
     /// belonging to a Claude process that has gone (task adccefa9; the sweep retires such a waiter within a minute, and
@@ -340,6 +364,18 @@ public sealed partial class CommentInbox(string folder, Func<DateTimeOffset> now
         Named(sessionId).Map(name => Result.Try(() => new[] { InboxPath(name), NowPath(name) }.Any(path => new FileInfo(path) is { Exists: true, Length: > 0 }))
                 .GetValueOrDefault(false))
             .GetValueOrDefault(false);
+
+    /// <summary>Whether a message waits in the session's inbox itself, the file a waiter claims (not the mid-turn file,
+    /// which only the mail hook reads). InboxPickup reads it: a live waiter claims the inbox within seconds, so one still
+    /// there long after it was written to an idle session means nobody is reading it (Deskbar task 2a40fdf5).</summary>
+    public bool Unread(string sessionId) =>
+        Named(sessionId).Map(name => Result.Try(() => new FileInfo(InboxPath(name)) is { Exists: true, Length: > 0 }).GetValueOrDefault(false))
+            .GetValueOrDefault(false);
+
+    /// <summary>The session's waiter generation as its gen file says now, or none when it has no gen file (never
+    /// registered, retired). Read SHARED, as a hold reads it, so it never collides with a registration's write.</summary>
+    public Maybe<long> Generation(string sessionId) =>
+        Named(sessionId).Map(name => SharedGenerationOf(GenPath(name))).GetValueOrDefault(Maybe<long>.None);
 
     // A MESSAGE THE MAIL SCRIPT CLAIMED (task 7bd78518; ClaudeSkill.MailScript, RemoteControl.ClaudeMail). The script, not
     // Deskbar, takes the mid-turn file: it makes a folder of its own, <session id>.mail-<n>-<n>, with mkdir (only one

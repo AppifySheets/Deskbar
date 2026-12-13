@@ -175,14 +175,23 @@ public static class ControlClient
                 .Map(claude => (IReadOnlyList<string>)["--claude", claude.Text])
                 .GetValueOrDefault([])];
         var deadline = DateTime.UtcNow + patience;
-        var reply = await SendAsync(pipeName, forwarded, ConnectTimeout, ReplyTimeout).ConfigureAwait(false);
+        var reply = await SendAsync(pipeName, Stamped(forwarded), ConnectTimeout, ReplyTimeout).ConfigureAwait(false);
         while (reply.ExitCode == ControlReply.NotRunning && DateTime.UtcNow + WaiterRetryInterval < deadline)
         {
             await Task.Delay(WaiterRetryInterval).ConfigureAwait(false);
-            reply = await SendAsync(pipeName, forwarded, ConnectTimeout, ReplyTimeout).ConfigureAwait(false);
+            reply = await SendAsync(pipeName, Stamped(forwarded), ConnectTimeout, ReplyTimeout).ConfigureAwait(false);
         }
         return reply;
     }
+
+    // EACH ATTEMPT SAYS WHEN IT WAS SENT (`--sent`, Deskbar task 2a40fdf5). This client stops listening ReplyTimeout after
+    // it connects and exits with no waiter, but a Deskbar whose UI thread is stuck still handles the ask later and used to
+    // register a waiter nobody runs: every comment then went into an inbox Deskbar believed was read. With the moment of
+    // sending, Deskbar refuses an ask it reaches too late to answer in time (CommentInbox.Register). Stamped per attempt,
+    // not once like --asked: a retry after "not running" is a fresh ask that can still be answered in time. An older
+    // Deskbar skips the option, as it skips any it does not know.
+    static IReadOnlyList<string> Stamped(IReadOnlyList<string> args) =>
+        [.. args, "--sent", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString(System.Globalization.CultureInfo.InvariantCulture)];
 
     // "5 seconds", or "50 ms" for the short waits tests use, rather than "0 seconds".
     static string Wording(TimeSpan wait) =>
