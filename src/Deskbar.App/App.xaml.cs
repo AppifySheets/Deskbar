@@ -3214,6 +3214,9 @@ public partial class App : Application
             // Remote sessions step 5, part A: a comment for a session the paired server runs crosses the link (WakePlan.Server)
             // instead of the old "comments do not reach it there yet".
             ToServerTakes = session => hostedActs?.Takes(session) ?? false,
+            // Deskbar task 45474ac2: a hosted session its server's rows still call running takes the comment there, even when
+            // this PC has marked its entry ended (the Stop button's stop and resume), instead of a new start the server ignores.
+            ServerRuns = (taskId, session) => session.Host.HasValue && (hostedStarts?.Runs(taskId, session.Id, session.Host.Value) ?? false),
             // While a task's session moves to another machine ("Restart on", PR 3b), its messages wait for the move's end.
             Moving = taskId => sessionMover?.Moving(taskId) ?? false,
             ToServer = (taskId, session, message, comments, reason, turnAge, intoTurnOnly, stopsTurn) =>

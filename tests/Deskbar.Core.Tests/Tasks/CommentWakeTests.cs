@@ -673,4 +673,26 @@ public sealed class CommentWakeTests
         Assert.Equal(new WakePlan.Nothing(CommentWake.HostedEndedNote),
             CommentWake.Plan(Task(TaskStatus.InProgress, older, hosted), [], Everyone, NeverLapsed, toServer: _ => false));
     }
+    // Deskbar task 45474ac2: after the Stop button on the server (a `claude stop` and a bare resume) this PC may hold the
+    // hosted entry as ended, or a local session may be the newest, while the server's rows still say the session runs. The
+    // comment goes to that session through its server, never to a new start the server would ignore; never to one the
+    // user ended; and not through a server that cannot take it.
+    [Fact]
+    public void A_hosted_session_its_server_still_runs_takes_the_comment_even_when_not_live_here()
+    {
+        var hosted = Session("aaaaaaaa-1", 10, live: false) with { Host = Guid.NewGuid() };
+        var local = Session("aaaaaaaa-2", 20, live: false);
+        var task = Task(TaskStatus.InProgress, hosted, local);
+
+        Assert.Equal(new WakePlan.StartNew(),
+            CommentWake.Plan(task, [], _ => false, NeverLapsed, startsNew: true, toServer: _ => true));
+        Assert.Equal(new WakePlan.Server(hosted),
+            CommentWake.Plan(task, [], _ => false, NeverLapsed, startsNew: true, toServer: _ => true, serverRuns: s => s.Id == hosted.Id));
+        // A server that cannot take it (unpaired, its last rows left behind) is passed over: the old roads decide.
+        Assert.Equal(new WakePlan.StartNew(),
+            CommentWake.Plan(task, [], _ => false, NeverLapsed, startsNew: true, toServer: _ => false, serverRuns: s => s.Id == hosted.Id));
+        var endedByYou = Task(TaskStatus.InProgress, hosted with { EndedByUserAt = DateTimeOffset.UnixEpoch }, local);
+        Assert.Equal(new WakePlan.Nothing(CommentWake.EndedByUserNote),
+            CommentWake.Plan(endedByYou, [], _ => false, NeverLapsed, startsNew: true, toServer: _ => true, serverRuns: _ => true));
+    }
 }
