@@ -785,4 +785,26 @@ public static class ManagerSession
                 .OrderByDescending(a => a.HasProcess)
                 .TryFirst()
             : Maybe<ClaudeAgent>.None;
+
+    /// <summary>
+    /// The road a message (a page message or an event wake) takes to the manager's one session: the comment roads
+    /// (CommentWake.PlanFor), except that a manager listed with a process and no transcript on disk yet is starting, and
+    /// the message waits in its inbox for its first turn's end.
+    /// </summary>
+    // A MANAGER THAT IS STILL STARTING HAS NO TRANSCRIPT YET (Deskbar task 302a3760). Claude Code writes a session's jsonl
+    // only once its first turn begins, so for the few seconds between a start (or a new day's /clear, ClearArguments) and
+    // that turn the manager runs with no transcript. PlanFor asks for a transcript before anything else, found none, and
+    // answered Nothing ("No session of this task can be resumed"), so the message was dropped and Petre got that dialog.
+    // Measured twice in the trace: a Manager click started (12:17:43) or cleared (01:56:40) today's manager, a message
+    // typed on the page while it was opening waited for the click (Settled), went out a second later (12:17:44, 01:56:49),
+    // found the new manager listed with a process and its jsonl not written, and failed; the manager's first prompt
+    // arrived a second after that (UserPromptSubmit at 01:56:50). Such a session is not one to stop and resume either: a
+    // stop would kill the start's first turn, and a resume without a transcript fails. Its inbox is the road: the turn
+    // that is starting ends with a Stop whose waiter finds the message at once (as a busy manager's does), and nothing
+    // can claim it first, since every start retires the old waiter (ResumeRetiringWaiter, OrphanedWaiterRetired).
+    public static WakePlan Road(TaskSession session, IReadOnlyList<ClaudeAgent> listed, Func<TaskSession, bool> hasTranscript,
+        Func<string, bool> waiterLapsed, Func<TaskSession, bool>? toInbox = null) =>
+        ClaudeAgents.Runs(listed, session.Id) && !hasTranscript(session)
+            ? new WakePlan.Inbox(session.Id)
+            : CommentWake.PlanFor([session], listed, hasTranscript, waiterLapsed, toInbox);
 }
