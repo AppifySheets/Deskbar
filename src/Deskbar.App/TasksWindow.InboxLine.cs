@@ -193,7 +193,9 @@ public partial class TasksWindow
     // has the Undo sign there, as the List's tick column has.
     // A queued start of a task no session has worked on yet (task 0a64f87a): the queue mark on what was Not started's line,
     // closeable from its tile as that one is. A queued RESUME has a session and stays a plain mark, as its idle line was.
-    static bool QueuedUnstarted(TaskRowView row, InboxLine line) => line.Mark == InboxMark.WaitsForSlot && !row.Claudes;
+    // A task held before any session took it up (task 5e98db4d, InboxMark.HeldByYou) wore Not started's ring before it had a
+    // mark of its own, so it keeps that line's close too.
+    static bool QueuedUnstarted(TaskRowView row, InboxLine line) => line.Mark is InboxMark.WaitsForSlot or InboxMark.HeldByYou && !row.Claudes;
 
     // A line whose tile would be its close (a note, a finished task, a queued start...) while open subtasks hold that close
     // back (TaskRowView.CloseHeldBy, task a718f630). Its tile is the plain mark (MarkTile), and since task acd0897e its text

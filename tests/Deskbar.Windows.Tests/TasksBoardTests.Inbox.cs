@@ -124,7 +124,7 @@ public partial class TasksBoardTests
 
     // Task ff885580: every wait for the usage gets the limit's mark and section, not the idle pause sign: the 85% reserve
     // stop, a hold until the limits are back, the carry-on after the reserve, and a start or resume the usage keeps back.
-    // A start the cap keeps back still waits for a slot, and a plain hold of the owner's is still idle.
+    // A start the cap keeps back still waits for a slot.
     // A wait for a slot wears the queue mark since task 0a64f87a (the pause sign before), so the Claude card can count it.
     [Theory]
     [InlineData(ReserveStop.Line + "Tue 18:00", InboxSection.UsageLimit, InboxMark.UsageLimit)]
@@ -145,7 +145,8 @@ public partial class TasksBoardTests
     [InlineData(BusyPause.CarryOnLine + CarryOnWait.Joint + "machine busy", InboxSection.MachineBusy, InboxMark.MachineBusy)]
     [InlineData(BusyPause.CarryOnLine, InboxSection.WaitingForSlot, InboxMark.WaitsForSlot)]
     [InlineData(BusyPause.CarryOnLine + CarryOnWait.Joint + "usage reserve until the 18:00 reset", InboxSection.UsageLimit, InboxMark.UsageLimit)]
-    [InlineData(ReserveStop.HeldSince + "Mon 19:20: Start anyway or a comment carries on", InboxSection.Idle, InboxMark.Idle)]
+    // A plain hold of the owner's has its own section and hand since task 5e98db4d (report #81), idle before.
+    [InlineData(ReserveStop.HeldSince + "Mon 19:20: Start anyway or a comment carries on", InboxSection.HeldByYou, InboxMark.HeldByYou)]
     public void A_wait_for_the_usage_is_under_usage_limit_and_others_are_not(string statusLine, InboxSection section, InboxMark mark) => StaThread.Run(() =>
     {
         using var t = Build(workingOf: _ => 0);

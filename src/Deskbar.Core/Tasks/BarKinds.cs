@@ -42,7 +42,9 @@ public static class BarKinds
         InboxMark.WaitsForDeploy => BarKind.ToDeploy,
         InboxMark.Finished or InboxMark.FinishedNotRunning or InboxMark.DeployUnchecked => BarKind.Finished,
         // A queued line (task 0a64f87a, InboxMark.WaitsForSlot) is Claude's work that runs by itself, as the two holds are.
-        InboxMark.Working or InboxMark.Idle or InboxMark.UsageLimit or InboxMark.MachineBusy or InboxMark.WaitsForSlot => BarKind.Working,
+        // A task Petre held by hand (task 5e98db4d, InboxMark.HeldByYou) falls under "working" as the idle or not-started line
+        // it used to wear did, so the bar keeps or sheds it exactly as before (FloatingBar.KindLinesOf).
+        InboxMark.Working or InboxMark.Idle or InboxMark.UsageLimit or InboxMark.MachineBusy or InboxMark.WaitsForSlot or InboxMark.HeldByYou => BarKind.Working,
         _ => Maybe<BarKind>.None,
     };
 
@@ -111,6 +113,6 @@ public static class BarKinds
         BarKind.ToMerge => [InboxSection.Merges],
         BarKind.ToDeploy => [InboxSection.Deploys],
         BarKind.Finished => [InboxSection.Finished],
-        _ => [InboxSection.Replied, InboxSection.WorkingNow, InboxSection.Idle, InboxSection.WaitingForSlot, InboxSection.MachineBusy, InboxSection.UsageLimit],
+        _ => [InboxSection.Replied, InboxSection.WorkingNow, InboxSection.Idle, InboxSection.WaitingForSlot, InboxSection.MachineBusy, InboxSection.UsageLimit, InboxSection.HeldByYou],
     };
 }
