@@ -717,6 +717,16 @@ public sealed class HostedStarts : IDisposable
         latest.TryGetValue(server, out var rows)
         && rows.Rows.Any(r => r.TaskId == taskId && r.SessionId == sessionId && r.State is HostedState.Running or HostedState.Starting);
 
+    /// <summary>
+    /// The short id this server's latest rows give the session while they list it as running or starting (remote sessions
+    /// step 7: Open Claude attaches to it over SSH by this id). None when the rows do not list it so, or carry no short id.
+    /// </summary>
+    public Maybe<string> ShortIdOf(Guid server, string sessionId) =>
+        latest.TryGetValue(server, out var rows)
+        && rows.Rows.FirstOrDefault(r => r.SessionId == sessionId && r.State is HostedState.Running or HostedState.Starting) is { ShortId: { Length: > 0 } shortId }
+            ? shortId
+            : Maybe<string>.None;
+
     /// <summary>Whether this server's latest rows list this session as ended (SessionMover, after a leave act went unanswered).</summary>
     public bool EndedOn(Guid server, string sessionId) =>
         latest.TryGetValue(server, out var rows) && rows.Rows.Any(r => r.SessionId == sessionId && r.State == HostedState.Ended);

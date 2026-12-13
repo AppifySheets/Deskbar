@@ -90,6 +90,10 @@ public class ClaudeTaskActionsTests
         // The tools ToolLocator would call missing (task eb28fb28); none, a machine with everything, unless a test says.
         public IReadOnlyList<SetupTool> Missing { get; set; } = [];
         public Func<TaskSession, bool> Transcript { get; set; } = _ => true;
+        // Where a hosted session's SSH terminal logs in (remote sessions step 7, seams.HostedAttach); the server unknown
+        // unless a test gives one.
+        public Func<TaskSession, Result<Deskbar.Core.Remote.SshAttachTarget>> HostedTarget { get; set; } =
+            _ => Result.Failure<Deskbar.Core.Remote.SshAttachTarget>("not paired");
         public Maybe<nint> Editor { get; set; } = Maybe<nint>.None;
         // The console or terminal window an interactive session's process runs in (task 0045ddbf, seams.SessionWindow);
         // none unless a test gives one, and each agent asked about is recorded.
@@ -202,7 +206,17 @@ public class ClaudeTaskActionsTests
                     Consoles.Add(console);
                     return Result.Success<int?>(5432);
                 },
+                HostedAttach = session => HostedTarget(session),
+                Home = () => Home,
             }, Clock);
+
+        public const string Home = @"C:\Users\me";
+
+        // A Claude task on Sparrow whose one session runs on the paired server (TaskSession.Host).
+        public TaskItem HostedTask(string title = "Fix the bar") =>
+            Tasks.Create(title, Sparrow, new TaskSession(SessionId, Folder, DateTimeOffset.UnixEpoch, Maybe<DateTimeOffset>.None) { Host = Server }).Value;
+
+        public static readonly Guid Server = Guid.Parse("0d9a3c5e-1111-4222-8333-944455556666");
 
         public Guid Gepha => Harness.Manager.State.Workspaces.Single(w => w.Name == "GEPHA").Id;
         public Guid Sparrow => Harness.Manager.State.Workspaces.Single(w => w.Name == "Sparrow").Id;
@@ -452,6 +466,50 @@ public class ClaudeTaskActionsTests
 
         Assert.False(ClaudeTaskActions.HasWindow(rig.Harness.Manager, task));
         Assert.True(rig.Actions.TaskOfWindow(manager.Handle).HasNoValue);
+    }
+
+    // Remote sessions step 7 (task 44c1afef): Open Claude on a session the paired server runs opens a terminal HERE that
+    // attaches to it over SSH, titled for the task like a local attach, and nothing is resumed on this PC (a resume would
+    // start a copy). A second click while that window is open brings it forward instead of attaching twice.
+    [Fact]
+    public void Going_to_a_task_whose_session_runs_on_the_server_opens_an_ssh_terminal_on_it()
+    {
+        using var rig = new Rig();
+        var target = new Deskbar.Core.Remote.SshAttachTarget("10.0.0.5", Maybe.From(@"pharm\me"), @"C:\Users\me\.local\bin\claude.exe", "884c127f", Deskbar.Core.Remote.HostOs.Windows);
+        rig.HostedTarget = _ => target;
+        var task = rig.HostedTask();
+        rig.Listed();
+
+        Assert.True(rig.Actions.CanOpen(task));
+        Assert.True(rig.Actions.Go(task).IsSuccess);
+        rig.Settle();
+
+        var title = ClaudeStart.AttachTitle("Fix the bar", task.Id);
+        Assert.Empty(rig.Resumes);
+        Assert.Equal(Deskbar.Core.Remote.SshAttach.Window(target, title, Rig.Home), Assert.Single(rig.Launches), LaunchComparer.Instance);
+
+        var window = rig.TerminalWindow(title);
+        Assert.True(rig.Actions.Go(rig.TaskOf(task.Id)).IsSuccess);
+        Assert.Single(rig.Launches);
+        Assert.Equal([window.Handle], rig.BroughtForward);
+    }
+
+    // A hosted session Deskbar cannot attach to (its server unpaired, or its rows no longer list it running) is not offered,
+    // and a click that lands anyway says why instead of doing nothing.
+    [Fact]
+    public void A_hosted_session_that_cannot_be_reached_is_not_offered_and_a_click_says_why()
+    {
+        using var rig = new Rig();
+        var task = rig.HostedTask();
+        rig.Listed();
+
+        Assert.False(rig.Actions.CanOpen(task));
+        rig.Actions.OpenSession(task, SessionId);
+        rig.Settle();
+
+        Assert.Empty(rig.Launches);
+        Assert.Empty(rig.Resumes);
+        Assert.Contains(rig.Told, t => t.Contains("not paired"));
     }
 
     // Spec: an ended session is resumed in its folder, then a window opens on it. ClaudeSessions.ResumeNow does the
