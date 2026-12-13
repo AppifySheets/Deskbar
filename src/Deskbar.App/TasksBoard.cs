@@ -253,6 +253,10 @@ public sealed partial class TasksBoard : IDisposable
     AddTaskDraft? addDraft;
     Size? addTaskSize;
 
+    // Whether a restart now would throw away something written here: the new-task window open, or the draft a close left,
+    // which lives for this run of the app only. An update installing by itself waits while this is true (App.RestartIfAway).
+    internal bool HoldsUnsavedWork => addTaskWindow is not null || addDraft is not null;
+
     /// <summary>For the tests: the new-task window while it is open.</summary>
     internal AddTaskWindow? AddTaskWindowShown => addTaskWindow;
 

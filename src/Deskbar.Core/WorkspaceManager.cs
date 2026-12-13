@@ -2427,6 +2427,13 @@ public sealed partial class WorkspaceManager(
             ? Result.Success()
             : Result.Success().Tap(() => Persist(State with { UpdateEveryRelease = enabled }));
 
+    // The "install updates by themselves" box in Manage (AppState.AutoUpdate, AutoInstall). A no-op when unchanged, for
+    // the reason SetCheckForUpdates gives.
+    public Result SetAutoUpdate(bool enabled) =>
+        State.AutoUpdate == enabled
+            ? Result.Success()
+            : Result.Success().Tap(() => Persist(State with { AutoUpdate = enabled }));
+
     // Voice notes' Language setting (AppState.VoiceLanguage, Manage's "Voice notes" section and `voice-language`). A
     // no-op when unchanged, for the reason SetCheckForUpdates gives: Manage sets its choice from state when it opens.
     public Result SetVoiceLanguage(Voice.VoiceLanguage language) =>

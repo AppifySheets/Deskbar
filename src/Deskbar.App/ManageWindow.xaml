@@ -150,9 +150,11 @@
                                   Checked="OnStartupToggled" Unchecked="OnStartupToggled"/>
                         <TextBlock x:Name="StartupNote" TextWrapping="Wrap" Margin="20,2,0,0" Opacity="0.75" Visibility="Collapsed"/>
                         <!-- #71. The opt-out for the app's only phone-home behaviour. The wording says what actually
-                             happens: it checks and tells you, and that is all. The Store copy rewords it from code. -->
+                             happens: it checks and tells you. It used to add "never installs anything", which stopped
+                             being true of every copy once the AutoUpdate box below could be ticked; that box says what it
+                             installs. The Store copy rewords this one from code. -->
                         <CheckBox x:Name="CheckForUpdates" Margin="0,6,0,0"
-                                  Content="Check GitHub for new versions (tells you; never installs anything)"
+                                  Content="Check GitHub for new versions and tell me"
                                   Checked="OnCheckForUpdatesToggled" Unchecked="OnCheckForUpdatesToggled"/>
                         <!-- How often an ordinary update is offered (AppState.UpdateEveryRelease, task 5e1e1a12,
                              Deskbar.Core.Updates.UpdateCadence). Off: at most once a day, critical fixes at once. On: every
@@ -164,6 +166,16 @@
                                   Checked="OnUpdateEveryReleaseToggled" Unchecked="OnUpdateEveryReleaseToggled"/>
                         <TextBlock x:Name="UpdateEveryReleaseNote" TextWrapping="Wrap" Margin="40,2,0,0" Opacity="0.75"
                                    Text="Otherwise Deskbar offers an update at most once a day, and a critical fix straight away."/>
+                        <!-- Install updates by themselves (AppState.AutoUpdate, Deskbar.Core.Updates.AutoInstall). Off by
+                             default: a copy replaces itself only when its owner ticks this. Indented beside the cadence box
+                             because it, too, only means something while the check is on: the update it installs is the one
+                             that box's rule would have offered. The note says when the restart happens, which is the part a
+                             user would worry about. The Store copy collapses both from code: the Store installs its own. -->
+                        <CheckBox x:Name="AutoUpdate" Margin="20,6,0,0"
+                                  Content="Install new versions by themselves"
+                                  Checked="OnAutoUpdateToggled" Unchecked="OnAutoUpdateToggled"/>
+                        <TextBlock x:Name="AutoUpdateNote" TextWrapping="Wrap" Margin="40,2,0,0" Opacity="0.75"
+                                   Text="Deskbar downloads the update quietly and restarts into it once you have been away from the keyboard and mouse for three minutes. Until then the tray menu has it."/>
                     </StackPanel>
                     </ScrollViewer>
                 </DockPanel>

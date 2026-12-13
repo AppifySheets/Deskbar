@@ -72,6 +72,14 @@ public partial class ManageWindow : Window
             UpdateEveryRelease.Visibility = Visibility.Collapsed;
             UpdateEveryReleaseNote.Visibility = Visibility.Collapsed;
         }
+        // The install-by-itself box (AppState.AutoUpdate, AutoInstall): the same harmless Checked again, SetAutoUpdate
+        // ignores an unchanged value. Collapsed in the Store copy, which the Store updates, so the box would do nothing.
+        AutoUpdate.IsChecked = manager.State.AutoUpdate;
+        if (PackageIdentity.IsPackaged)
+        {
+            AutoUpdate.Visibility = Visibility.Collapsed;
+            AutoUpdateNote.Visibility = Visibility.Collapsed;
+        }
         // Same pattern, and the same reason it is harmless: SetDockBar ignores an unchanged value.
         DockBar.IsChecked = manager.State.DockBar;
         // Same again: SetClaudeSkill ignores an unchanged value.
@@ -366,6 +374,11 @@ public partial class ManageWindow : Window
     // Read by the next automatic check, so it takes effect within five minutes and needs no restart.
     void OnUpdateEveryReleaseToggled(object s, RoutedEventArgs e) =>
         manager.SetUpdateEveryRelease(UpdateEveryRelease.IsChecked == true).TapError(Complain);
+
+    // AppState.AutoUpdate. Read by the update check each time it finds a release, and by the wait for the user to be
+    // away, so ticking or unticking it takes effect without a restart.
+    void OnAutoUpdateToggled(object s, RoutedEventArgs e) =>
+        manager.SetAutoUpdate(AutoUpdate.IsChecked == true).TapError(Complain);
 
     // The bar follows the setting from the state pulse this sends (FloatingBar.FollowDockSetting).
     void OnDockBarToggled(object s, RoutedEventArgs e) =>
