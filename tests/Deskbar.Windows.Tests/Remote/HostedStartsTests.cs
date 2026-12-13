@@ -561,4 +561,47 @@ public class HostedStartsTests
         Assert.Equal("Ran on A and ended: failed: exit 4.", LineOf(rig, silent.Id));
         Assert.Equal("PR 12 open, waiting on CI", LineOf(rig, spoke.Id));
     }
+
+    // Review finding 1: the first ended row can carry the job's mid-turn record, whose detail is a progress line. It is no
+    // reason, so the line stays bare and the final record that follows still fills it.
+    [Fact]
+    public void A_mid_turn_record_is_no_reason_and_the_final_one_still_lands()
+    {
+        using var rig = new Rig();
+        var a = rig.Server("A");
+        rig.Link.Servers = [a];
+        rig.Hear(a);
+        var task = rig.Task("Mid turn");
+        rig.Starts.Take(task, Folder, Maybe<string>.None, clicked: false, Counting([]));
+        rig.Rows(a, new HostedRow(task.Id, HostedState.Starting, null, null, false, null, rig.Clock.Now));
+        var at = rig.Clock.Now;
+        const string id = "04cf0613-08bb-43c4-b122-ecf32558f212";
+        rig.Rows(a, Ended(task.Id, id, at, new HostedOutcome("working", "checking Loki errors, 11 edits so far", null)));
+        Assert.Equal("Ran on A and ended.", LineOf(rig, task.Id));
+
+        rig.Rows(a, Ended(task.Id, id, at, new HostedOutcome("failed", "exit 4", null)));
+
+        Assert.Equal("Ran on A and ended: failed: exit 4.", LineOf(rig, task.Id));
+    }
+
+    // Review finding 2: once the task is started again, a late reason of the old run leaves its line alone, even an empty one.
+    [Fact]
+    public void A_late_reason_leaves_a_task_started_again_alone()
+    {
+        using var rig = new Rig();
+        var a = rig.Server("A");
+        rig.Link.Servers = [a];
+        rig.Hear(a);
+        var task = rig.Task("Started again");
+        rig.Starts.Take(task, Folder, Maybe<string>.None, clicked: false, Counting([]));
+        rig.Rows(a, new HostedRow(task.Id, HostedState.Starting, null, null, false, null, rig.Clock.Now));
+        var at = rig.Clock.Now;
+        const string id = "04cf0613-08bb-43c4-b122-ecf32558f212";
+        rig.Rows(a, Ended(task.Id, id, at, null));
+        Assert.True(rig.Tasks.SetStatusLine(task.Id, "").IsSuccess);
+
+        rig.Rows(a, Ended(task.Id, id, at, new HostedOutcome("failed", "exit 4", null)));
+
+        Assert.Equal("", LineOf(rig, task.Id));
+    }
 }

@@ -936,7 +936,7 @@ public sealed class HostedStarts : IDisposable
 
     // "Ran on <server> and ended: <reason>." when the server sent one (an older server sends none), else the line as before.
     static string EndedLine(string machine, HostedOutcome? outcome) =>
-        outcome?.Reason() is { HasValue: true } reason
+        outcome is { IsFinal: true } && outcome.Reason() is { HasValue: true } reason
             ? $"Ran on {machine} and ended: {reason.Value.TrimEnd('.')}."
             : $"Ran on {machine} and ended.";
 
@@ -950,11 +950,18 @@ public sealed class HostedStarts : IDisposable
     {
         var task = tasks.Board.Tasks.FirstOrDefault(t => t.Id == row.TaskId && t.IsOpen);
         if (task is null) return;
-        if (last is not null && (task.Sessions.Any(s => s.IsLive) || task.Sessions.LastOrDefault() is not { Hosted: true } final || final.Id != last))
+        // Another session still works on the task (review finding 3): its line is not this ended one's to change.
+        if (task.Sessions.Any(s => s.IsLive)) return;
+        // The late reason: only onto the bare line this class wrote for that very session (review finding 2), and not while
+        // a new start of the task is on its way somewhere (an entry), since the old run's reason no longer applies then.
+        if (last is not null && (entries.ContainsKey(row.TaskId) || task.Sessions.LastOrDefault() is not { Hosted: true } final || final.Id != last))
             return;
         var line = task.StatusLine ?? "";
         var next = EndedLine(machine, row.Outcome);
-        if (line == next || line.Length > 0 && line != Running(machine) && line != Starting(machine) && line != EndedLine(machine, null)) return;
+        var ours = last is not null
+            ? line == EndedLine(machine, null)
+            : line.Length == 0 || line == Running(machine) || line == Starting(machine);
+        if (line == next || !ours) return;
         tasks.SetStatusLine(row.TaskId, next).TapError(e => trace($"hosted starts: no status line on {row.TaskId}: {e}"));
     }
 
