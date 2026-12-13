@@ -1,5 +1,6 @@
 using CSharpFunctionalExtensions;
 using Deskbar.Core.Domain;
+using Deskbar.Core.Tasks;
 
 namespace Deskbar.Core.Remote;
 
@@ -85,24 +86,65 @@ public sealed record HostedBook(ValueList<HostedSession> Sessions)
             ? found.TaskId
             : Maybe<Guid>.None;
 
+    /// <summary>
+    /// The Problem of a running record whose session waits on a question at its start (Deskbar task d077ef48). It carries
+    /// WaitingAtStart.Marker, so the client tells it from any other problem with WaitingAtStart.Says.
+    /// </summary>
+    public const string WaitingProblem =
+        "It is " + WaitingAtStart.Marker + " begin, such as approving the project's MCP servers or trusting the folder. "
+        + "Open Claude on it on this PC to answer.";
+
+    /// <summary>Whether a record's Problem says its session waits on a question at its start.</summary>
+    public static bool Waits(string? problem) => problem is not null && WaitingAtStart.Says(problem);
+
+    /// <summary>
+    /// The files' half of the waiting test (Seen's waitsAtStart), for a session listed with no process: it has NO transcript
+    /// (a session that ever took a turn has one, WaitingAtStart), its job record exists and is not final (a finished job's
+    /// record says done, stopped or failed; HostedOutcome.IsFinal), and the job began within KeepEnded, so a job that died
+    /// without writing its last state is not taken for a waiting one for ever.
+    /// </summary>
+    public static bool WaitsAtStart(Maybe<HostedOutcome> job, Maybe<DateTimeOffset> jobBegan, bool transcriptExists, DateTimeOffset now) =>
+        !transcriptExists
+        && job is { HasValue: true, Value.IsFinal: false }
+        && jobBegan.Map(began => now - began <= KeepEnded).GetValueOrDefault(false);
+
     // A poll of `claude agents`. A record whose session is listed with a process is running (again, if it had ended) and
-    // learns its session id and busy state; listed without one, its process is gone and it has ended; missing for ListLag
-    // past its last listing (or its start), it has ended. A start stuck past StartLimit is refused. Finished records go
-    // after KeepEnded unless their session is still listed.
-    public HostedBook Seen(IReadOnlyCollection<ListedSession> listed, DateTimeOffset now)
+    // learns its session id and busy state; listed without one, its process is gone and it has ended, UNLESS
+    // `waitsAtStart` says the session waits on a question at its start; missing for ListLag past its last listing (or its
+    // start), it has ended. A start stuck past StartLimit is refused. Finished records go after KeepEnded unless their
+    // session is still listed.
+    //
+    // THE WAITING CASE (Deskbar task d077ef48, measured on IT-PC094 on 2026-12-13 with CLI 2.1.346). A hosted start in a
+    // repo whose .mcp.json servers were never approved on the server stops at Claude Code's approval question: its process
+    // runs, but `claude agents --json` lists it with no "pid" (as Deskbar-reports #32 found for local starts, WaitingAtStart),
+    // its job record says "stuck on a startup dialog" with a state that is not final, and it has no transcript. Read as
+    // ended, the client saw nothing running, the session was idle on the server for hours, and nobody was asked anything.
+    // It stays running instead, with WaitingProblem, so both PCs count it and the server's own panel offers Open Claude on
+    // it, which is where the question is answered. The test itself (no transcript, a job record that is not final, a recent
+    // start) needs files, so the caller makes it (RemoteHosting.WaitsAtStart); it is asked only of a row with no process.
+    public HostedBook Seen(IReadOnlyCollection<ListedSession> listed, DateTimeOffset now,
+        Func<HostedSession, ListedSession, bool>? waitsAtStart = null)
     {
+        var waits = waitsAtStart ?? ((_, _) => false);
         ListedSession? RowOf(HostedSession s) =>
             listed.FirstOrDefault(l => (s.ShortId is not null && l.ShortId == s.ShortId) || (s.SessionId is not null && l.SessionId == s.SessionId));
 
         HostedSession Next(HostedSession s) => (s.State, RowOf(s)) switch
         {
+            // Running with a process: whatever problem it waited on is over (an answered start question).
             (HostedState.Running or HostedState.Ended, { HasProcess: true } row) =>
                 s with { State = HostedState.Running, SessionId = row.SessionId, Busy = row.Busy, LastListed = now,
+                    Problem = Waits(s.Problem) ? null : s.Problem,
+                    Since = s.State == HostedState.Running ? s.Since : now },
+            // Listed with no process, but waiting on a question at its start: still running, with the question as its
+            // problem. An ended record comes back too (one a version without this rule ended), from now.
+            (HostedState.Running or HostedState.Ended, { HasProcess: false } row) when waits(s, row) =>
+                s with { State = HostedState.Running, SessionId = row.SessionId, Busy = false, LastListed = now, Problem = WaitingProblem,
                     Since = s.State == HostedState.Running ? s.Since : now },
             (HostedState.Running, { } row) =>
-                s with { State = HostedState.Ended, SessionId = row.SessionId, Busy = false, Since = now },
+                s with { State = HostedState.Ended, SessionId = row.SessionId, Busy = false, Problem = Waits(s.Problem) ? null : s.Problem, Since = now },
             (HostedState.Running, null) when now - (s.LastListed ?? s.Since) > ListLag =>
-                s with { State = HostedState.Ended, Busy = false, Since = now },
+                s with { State = HostedState.Ended, Busy = false, Problem = Waits(s.Problem) ? null : s.Problem, Since = now },
             (HostedState.Starting, _) when now - s.Since > StartLimit =>
                 s with { State = HostedState.Refused, Problem = "The start did not finish on the server.", Since = now },
             _ => s,

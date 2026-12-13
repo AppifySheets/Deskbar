@@ -2924,7 +2924,14 @@ public partial class App : Application
                 ClickTrace.Write).Run,
             // And says why each ended one ended (Deskbar task 16e20e78): its background job's own record under Claude Code's
             // config folder, jobs\<short id>\state.json, read on the pool with the rows.
-            outcomeOf: shortId => Core.Remote.HostedOutcome.Of(Path.Combine(ClaudeConfigHome, "jobs"), shortId));
+            outcomeOf: shortId => Core.Remote.HostedOutcome.Of(Path.Combine(ClaudeConfigHome, "jobs"), shortId),
+            // And tells a session waiting on a question at its start from an ended one (Deskbar task d077ef48,
+            // HostedBook.Seen): when its job began, the job folder's creation time. The short id is checked to be a plain
+            // name, since it came from a process's output and becomes part of a path.
+            jobBegan: shortId => shortId.Length > 0 && shortId.All(char.IsAsciiLetterOrDigit)
+                && Path.Combine(ClaudeConfigHome, "jobs", shortId) is var folder && Directory.Exists(folder)
+                    ? Maybe.From(new DateTimeOffset(Directory.GetCreationTime(folder)))
+                    : Maybe<DateTimeOffset>.None);
         // And relays a hosted session's permission questions to the client's task page, applying the clicks that come back.
         hostedQuestionRelay = new Deskbar.Hosting.HostedQuestionRelay(PermissionDesk, remoteLink!, remoteHosting.TaskOfSession,
             manager.StateChanged.StartWith(System.Reactive.Unit.Default).Select(_ => manager.State.ClaudePermissionsInEffect),
@@ -4384,6 +4391,10 @@ public partial class App : Application
                 Permissions = PermissionDesk,
                 // A hosted session's copies are answered through the paired server (plan 2026-12-11-hosted-permission-cards).
                 HostedQuestions = hostedQuestionMirror,
+                // And what this PC runs for the paired client (task ee0bf0c4), drawn after the owner's lines. Set HERE, as the
+                // board is made (Deskbar task d077ef48): the assignment beside RemoteHosting's wiring above runs before the board
+                // exists, so the server's panel never drew its "RUNNING FOR" section. Read at each paint.
+                HostedSessions = () => remoteHosting?.View ?? Core.Remote.HostedView.Empty,
                 // A task window starting or stopping to glow (task 65ddc874): the bar draws its window rows again, since a
                 // task change alone repaints only its task lines. Wired before RestoreWindows below, so reopened windows
                 // on waiting tasks glow from the start. Posted, not run inline: the change can come from a task window's

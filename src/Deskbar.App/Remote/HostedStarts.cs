@@ -939,8 +939,34 @@ public sealed class HostedStarts : IDisposable
                 trace($"hosted starts: {gone.Task}'s session {gone.Id} is not among {machine}'s records any more; ended");
                 tasks.SessionEnded(gone.Id);
             });
+        // Whether each running session of this server waits on a question at its start, on its task's line (Deskbar task
+        // d077ef48): after the loop, so a session that joined or came back in it is on its task already.
+        rows.Rows.Where(r => r.State == HostedState.Running).ToList().ForEach(r => WaitingLine(r, server, machine));
         if (refused || firstRows) SendDue();
         else Save();
+    }
+
+    // ---- a hosted session waiting on a question at its start (Deskbar task d077ef48) ----
+
+    // The server keeps such a session running, with HostedBook.WaitingProblem on its row: its process runs, but it has not
+    // begun, and only the person at the server can answer (that panel's Open Claude). The task says so while its line is
+    // one this class wrote, and goes back to "Running on …" once the row no longer carries the problem (answered). A line
+    // the session set itself is never touched: a session that wrote one has begun.
+    static string Waits(string machine) => $"Waits on a question at its start on {machine}: open it there to answer.";
+
+    void WaitingLine(HostedRow row, Guid server, string machine)
+    {
+        if (row.SessionId is not { Length: > 0 } id || !LiveHosted(row.TaskId, id, server)) return;
+        var task = tasks.Board.Tasks.FirstOrDefault(t => t.Id == row.TaskId && t.IsOpen);
+        if (task is null) return;
+        var line = task.StatusLine ?? "";
+        var waits = HostedBook.Waits(row.Problem);
+        var next = waits ? Waits(machine) : Running(machine);
+        var ours = waits
+            ? line.Length == 0 || line == Running(machine) || line == Starting(machine) || line.StartsWith($"Ran on {machine} and ended", StringComparison.Ordinal)
+            : line == Waits(machine);
+        if (line == next || !ours) return;
+        tasks.SetStatusLine(row.TaskId, next).TapError(e => trace($"hosted starts: no status line on {row.TaskId}: {e}"));
     }
 
     bool EndedHosted(Guid taskId, string sessionId, Guid server) =>

@@ -207,6 +207,10 @@ public sealed partial class TasksBoard : IDisposable
     // chip on a line, a session or the bar (ShowOnServer). Not kept across opens: a fresh open and a bar kind clear it.
     // Since the machine chips (task 5602b339, option B) it can also be this PC: a Machine, not only a server's id.
     Maybe<Machine> hostFilter;
+    // The tasks the server filter has admitted since it was last set (Deskbar task d077ef48, see the narrowing in the view):
+    // only one of them is kept while selected. Reset whenever the filter names another machine or none.
+    Maybe<Machine> hostAdmittedFor;
+    System.Collections.Immutable.ImmutableHashSet<Guid> hostAdmitted = [];
     // A paired server's machine name by its id (TaskSession.Host), for the chips and the filter's own chip; none while
     // the name is not known (the App reads it from the link, or the saved pairing while the link is down).
     readonly Func<Guid, Maybe<string>> machineOf;
@@ -2463,7 +2467,19 @@ public sealed partial class TasksBoard : IDisposable
         // The server filter (task 5602b339) last, the selected task kept for the same reason. The Claude switch's parts and
         // the merge chip count before it (they are taken on `searched`); the status chips and the Matrix count the board
         // it narrows, so they say how many of that server's tasks each status holds.
-        var board = HostFilter.Narrow(mergeBoard, hostFilter, keep: selection.Current);
+        //
+        // THE KEPT TASK MUST HAVE RUN THERE (Deskbar task d077ef48). The selected task is the one Petre last clicked or
+        // commented on, often one running on this PC; kept as it was, it stayed in the list under "Only tasks running on
+        // IT-PC094", in the Pinned section when it was pinned, and read as running on the server. So under a server filter
+        // the selection is kept only if the filter admitted it at some point since it was turned on (hostAdmitted): a task
+        // whose session there ends under his eyes stays, as the keep intends, and one that never ran there does not show.
+        if (!hostAdmittedFor.Equals(hostFilter))
+        {
+            hostAdmittedFor = hostFilter;
+            hostAdmitted = [];
+        }
+        hostAdmitted = hostAdmitted.Union(mergeBoard.Tasks.Where(t => hostFilter.HasValue && HostFilter.Admits(hostFilter, t)).Select(t => t.Id));
+        var board = HostFilter.Narrow(mergeBoard, hostFilter, keep: selection.Current.Where(hostAdmitted.Contains));
         // The workspace filter as it applies now: "Current workspace" becomes the workspace in front (task ed1a01fc, see
         // TaskWorkspaceFilter.Current), so the groups, the Matrix, every chip's count and the add box all follow a
         // desktop switch, which redraws through ShownStateKey (it holds CurrentWorkspaceId).
