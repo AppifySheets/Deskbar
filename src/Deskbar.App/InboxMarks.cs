@@ -404,6 +404,17 @@ internal static class InboxLook
     // The held-by-you lines' mark and count (task 5e98db4d, the mockup's #D6B98A).
     internal static readonly Brush HeldSand = Frozen(0xD6, 0xB9, 0x8A);
     internal static readonly Brush Blue = Frozen(0x8A, 0xB4, 0xFF);
+
+    // A TASK RUNNING ON A PAIRED SERVER (Deskbar task a4c8c3d2; Petre picked option C of
+    // https://claude.ai/artifact/BqybqBrDqmLP5qjHSLtNMR, "blue wash on the whole line"). Its line, on the bar and in the
+    // panel's Inbox, sits on a faint wash of the server's own cyan (ServerCyan, the chip's colour since task f5789254, so
+    // line and chip say "server" in one colour). It stays clear of Blue, the working mark's periwinkle: the wash is a place,
+    // never a state. 8% of it, translucent so it works on the bar's frost as on the panel's flat ground. On the bar a
+    // selected server line takes an opaque cyan-grey in place of the plain selected fill (#272C36); in the panel the wash
+    // lies over the selected fill (TasksWindow.InboxLineOf), with the same effect.
+    internal static readonly Brush ServerWash = Frozen(0x14, 0x4D, 0xD4, 0xFF);
+    internal static readonly Brush ServerPickedOnBar = Frozen(0xFF, 0x21, 0x34, 0x40);
+
     internal static readonly Brush Violet = Frozen(0xB9, 0xA2, 0xFF);
     // The dialog card's "Recommended" tag (TasksWindow.DialogCard): Claude's own pick, told apart from the user's (blue).
     internal static readonly Brush Green = Frozen(0x7F, 0xD6, 0xA0);
@@ -502,9 +513,12 @@ internal static class InboxLook
         }
     }
 
-    static Brush Frozen(byte r, byte g, byte b)
+    static Brush Frozen(byte r, byte g, byte b) => Frozen(0xFF, r, g, b);
+
+    // With an alpha, for the translucent server wash.
+    static Brush Frozen(byte a, byte r, byte g, byte b)
     {
-        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+        var brush = new SolidColorBrush(Color.FromArgb(a, r, g, b));
         brush.Freeze();
         return brush;
     }
