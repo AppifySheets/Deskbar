@@ -535,9 +535,10 @@ public sealed class StalledTasksTests
             asks.Add(now);
         }
 
-        // Minutes from each answer (a minute after the ask) to the next ask: 30, 60, 120, then four hours each time.
+        // Minutes from each answer (a minute after the ask) to the next ask: 30, 50 (inside the prompt cache's hour, Deskbar
+        // task 4cbb78e6), 120, then four hours each time.
         var waits = asks.Zip(asks.Skip(1), (a, b) => (b - a).TotalMinutes - 1).ToArray();
-        Assert.Equal([30d, 60d, 120d, 240d, 240d, 240d, 240d], waits);
+        Assert.Equal([30d, 50d, 120d, 240d, 240d, 240d, 240d], waits);
         Assert.Equal(Assignee.Claude, Get(step.Board, id1).Assignee);
         Assert.Equal(8, step.Streaks[id1].Count);
     }
@@ -642,9 +643,10 @@ public sealed class StalledTasksTests
 
     // A SESSION WAITING ON ITS OWN JOB (Deskbar task 8a915875, option B). A session that ended its turn (Stop hook after its
     // last prompt) while a background job of its own runs stays listed busy. It used to count
-    // as busy, so its task never went quiet. Now it is passed as ownJob: not busy for this rule, and asked after an hour.
+    // as busy, so its task never went quiet. Now it is passed as ownJob: not busy for this rule, and asked after 50 minutes
+    // (an hour until Deskbar task 4cbb78e6 moved it inside the prompt cache's hour).
     [Fact]
-    public void A_session_waiting_on_its_own_job_is_asked_after_an_hour_not_after_15_minutes()
+    public void A_session_waiting_on_its_own_job_is_asked_after_50_minutes_not_after_15()
     {
         var board = Claudes(TaskBoard.Empty, id1);
 
@@ -653,26 +655,26 @@ public sealed class StalledTasksTests
         // Not worked: the clock does not restart while the session only waits on its job.
         Assert.False(early.LastBusy.ContainsKey(id1));
 
-        var justBefore = StalledTasks.Step(early.Board, S1Works, S1Works, early.LastBusy, At(59), ownJob: S1Works);
+        var justBefore = StalledTasks.Step(early.Board, S1Works, S1Works, early.LastBusy, At(49), ownJob: S1Works);
         Assert.Empty(justBefore.Nudge);
 
-        var hour = StalledTasks.Step(justBefore.Board, S1Works, S1Works, justBefore.LastBusy, At(60), ownJob: S1Works);
-        Assert.Equal([id1], hour.Nudge);
-        Assert.Equal([id1], hour.OnOwnJob);
+        var due = StalledTasks.Step(justBefore.Board, S1Works, S1Works, justBefore.LastBusy, At(50), ownJob: S1Works);
+        Assert.Equal([id1], due.Nudge);
+        Assert.Equal([id1], due.OnOwnJob);
     }
 
-    // The hour counts from the last time the session was in a turn, as the 15 minutes do.
+    // The own-job wait counts from the last time the session was in a turn, as the 15 minutes do.
     [Fact]
-    public void The_hour_counts_from_the_end_of_the_last_turn()
+    public void The_own_job_wait_counts_from_the_end_of_the_last_turn()
     {
         var inTurn = StalledTasks.Step(Claudes(TaskBoard.Empty, id1), S1Works, S1Works, NoneBusy, At(10));
         Assert.Equal(At(10), inTurn.LastBusy[id1]);
 
-        var before = StalledTasks.Step(inTurn.Board, S1Works, S1Works, inTurn.LastBusy, At(69), ownJob: S1Works);
+        var before = StalledTasks.Step(inTurn.Board, S1Works, S1Works, inTurn.LastBusy, At(59), ownJob: S1Works);
         Assert.Empty(before.Nudge);
         Assert.Equal(At(10), before.LastBusy[id1]);
 
-        var after = StalledTasks.Step(before.Board, S1Works, S1Works, before.LastBusy, At(70), ownJob: S1Works);
+        var after = StalledTasks.Step(before.Board, S1Works, S1Works, before.LastBusy, At(60), ownJob: S1Works);
         Assert.Equal([id1], after.Nudge);
     }
 
@@ -727,20 +729,35 @@ public sealed class StalledTasksTests
         Assert.Equal(At(120), step.LastBusy[id1]);
     }
 
-    // One session idle with nothing running and one on its own job: the job will wake the task, so it gets the hour.
+    // One session idle with nothing running and one on its own job: the job will wake the task, so it gets the own-job wait.
     [Fact]
-    public void An_idle_session_beside_one_on_its_own_job_still_gives_the_hour()
+    public void An_idle_session_beside_one_on_its_own_job_still_gives_the_own_job_wait()
     {
         var board = Claudes(TaskBoard.Empty, id1).Join(id1, Session("s2"), t0).Value;
 
         var early = StalledTasks.Step(board, S1Works, S1Works, NoneBusy, At(30), ownJob: S1Works);
         Assert.Empty(early.Nudge);
 
-        var hour = StalledTasks.Step(early.Board, S1Works, S1Works, early.LastBusy, At(60), ownJob: S1Works);
-        Assert.Equal([id1], hour.Nudge);
+        var notYet = StalledTasks.Step(early.Board, S1Works, S1Works, early.LastBusy, At(49), ownJob: S1Works);
+        Assert.Empty(notYet.Nudge);
+
+        var due = StalledTasks.Step(notYet.Board, S1Works, S1Works, notYet.LastBusy, At(50), ownJob: S1Works);
+        Assert.Equal([id1], due.Nudge);
     }
 
-    // The trace's "waited on a job of its own for 60 minutes" is for quiet asks only: a task handed back before every
+    // DESKBAR TASK 4CBB78E6: an ask arriving just after the prompt cache's hour rewrote the whole live conversation. Every
+    // wait shorter than four hours that was an hour or close to it now ends inside the hour; the longer steps stay as they
+    // were, cold by design.
+    [Fact]
+    public void No_ask_waits_between_50_minutes_and_the_cache_hour()
+    {
+        Assert.Equal(TimeSpan.FromMinutes(50), StalledTasks.AfterOwnJob);
+        Assert.Equal(
+            [15d, 30d, 50d, 120d, 240d, 240d],
+            Enumerable.Range(0, 6).Select(n => StalledTasks.Backoff(n).TotalMinutes).ToArray());
+    }
+
+    // The trace's "waited on a job of its own for 50 minutes" is for quiet asks only: a task handed back before every
     // hand-back carried its ask gets its one ask at once, and is not reported as having had the hour (review of the branch).
     [Fact]
     public void A_one_time_ask_is_not_reported_as_an_hour_on_its_own_job()
