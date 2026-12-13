@@ -392,6 +392,13 @@ internal static class InboxLook
     internal static readonly Brush UsageRed = Frozen(0xFF, 0x6B, 0x6B);
     // The machine-busy hold's mark and count (task 635f96d2, the mockup's #6FCFC2).
     internal static readonly Brush MachineTeal = Frozen(0x6F, 0xCF, 0xC2);
+    // THE SERVER CHIP'S INK AND FILL (Deskbar task f5789254; Petre, on the grey outlined chip naming the server a task's
+    // session runs on: "put this at the top of the chat as well, bright, everywhere"). A sky cyan, kept apart from
+    // MachineTeal's mint (the machine-busy hold, a state) and Blue's periwinkle (links), on a dark cyan tint, so the machine
+    // a session runs on is seen at a glance wherever the chip is drawn: bar lines, panel lines, session lines and the
+    // page's header. An ended session's chip stays grey (quiet): it runs nowhere now.
+    internal static readonly Brush ServerCyan = Frozen(0x4D, 0xD4, 0xFF);
+    internal static readonly Brush ServerFill = Frozen(0x10, 0x2C, 0x38);
     // The queued lines' mark and count (task 0a64f87a, the mockup's #6F8FC9): Blue below, dimmed.
     internal static readonly Brush QueueBlue = Frozen(0x6F, 0x8F, 0xC9);
     // The held-by-you lines' mark and count (task 5e98db4d, the mockup's #D6B98A).

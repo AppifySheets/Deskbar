@@ -315,20 +315,25 @@ public partial class TasksWindow
         return pair;
     }
 
-    // One server chip: the machine's name in an outlined pill with no fill, so it never reads as a workspace (those are
-    // filled, with a colour dot). Shared by the Inbox line and the page's session lines (SessionLine).
-    internal UIElement HostChip(Guid host, string machine, bool quiet, Thickness margin)
+    // One server chip: the machine's name in a pill, so it never reads as a workspace (those carry a colour dot). Shared by
+    // the Inbox line, the page's session lines (SessionLine) and the page's header (PageTop).
+    // BRIGHT (Deskbar task f5789254, "bright, everywhere"): a live chip is cyan on a cyan tint (InboxLook.ServerCyan), so the
+    // machine a session runs on stands out on every line; a quiet one (an ended session, a line in its undo window) keeps
+    // the grey outline, because it runs nowhere now. fontSize: 11 on lines, the page's header passes its state words' 12.
+    internal FrameworkElement HostChip(Guid host, string machine, bool quiet, Thickness margin, double fontSize = 11)
     {
-        var name = Text(machine, 11, InboxLook.Ink2);
+        var name = Text(machine, fontSize, quiet ? InboxLook.Ink2 : InboxLook.ServerCyan);
         var tip = $"Runs on {machine}. Click to list only the tasks running there.";
+        var edge = quiet ? InboxLook.StrongLine : InboxLook.ServerCyan;
+        var fill = quiet ? Brushes.Transparent : InboxLook.ServerFill;
         if (quiet || Actions?.ShowOnServer is null)
             return new Border
             {
                 Child = name, Padding = new Thickness(6, 0, 6, 0), CornerRadius = new CornerRadius(9), BorderThickness = new Thickness(1),
-                BorderBrush = InboxLook.StrongLine, Margin = margin, VerticalAlignment = VerticalAlignment.Center, ToolTip = $"Runs on {machine}",
+                BorderBrush = edge, Background = fill, Margin = margin, VerticalAlignment = VerticalAlignment.Center, ToolTip = $"Runs on {machine}",
             };
         var chip = InboxButton(name, HostChipName, () => Actions?.ShowOnServer?.Invoke(host), new Thickness(6, 0, 6, 0),
-            Brushes.Transparent, 9, InboxLook.StrongLine, ClickIgnored);
+            fill, 9, edge, ClickIgnored);
         chip.Margin = margin;
         chip.VerticalAlignment = VerticalAlignment.Center;
         chip.ToolTip = tip;
