@@ -1219,6 +1219,13 @@ public sealed record TasksPanelState(bool Open, double Width)
     // name is the switch's first meaning, kept so a saved tick still means "lines".
     public bool ClaudeLinesOnBar { get; init; }
 
+    // The task whose page the Inbox showed when the app was last left (Deskbar task 7328dd4f, Petre: "when deskbar
+    // restarts, bring back the open convo in the inbox strip"). Written by TasksBoard.Shutdown with the panel's open
+    // flag, read once by TasksBoard.Restore, which opens that page again if the panel reopens on the Inbox and the task
+    // still exists. Null for a list, a manager's page, a closed panel, and every file written before this key. Only the
+    // page on top is kept, not the subtask pages under it, so after a restart back goes to the list.
+    public Guid? OpenPage { get; init; }
+
     // GONE: StartedTaskStaysInPanel, Manage's "Open a started task in its own window" unticked (Deskbar task bf20f870).
     // Since task bb7c200c an add box's start opens neither the task's window nor the panel (the bar's "running · pending"
     // chip lists it), so there was nothing left to choose. A file that still has the key loads as before: an unknown key
