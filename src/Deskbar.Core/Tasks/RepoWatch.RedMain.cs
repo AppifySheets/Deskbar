@@ -142,7 +142,7 @@ public static partial class RepoWatch
             // the fix if one can be found now (report #70: its task may have been snoozed when main went red), or else a
             // task already told to wait (review finding: the waiting ones were told to push nothing, so no fresh failure
             // would ever hand it on).
-            var culprit = Breaking(flying, facts, red.Branch, carried.Checks, now);
+            var culprit = Breaking(flying, facts, red.Branch, carried.Checks, now, red.At);
             // A culprit that cannot own it yet (snoozed) is waited for (review finding): Owner stays empty with Awaits naming
             // it, so no unrelated task takes the fix meanwhile, and this branch hands it over the poll its snooze ends.
             if (culprit.HasValue && !CanOwn(board, culprit.Value.TaskId))
@@ -175,7 +175,7 @@ public static partial class RepoWatch
         // the already-failing tasks take the fix (review finding: telling them all to wait left main with nobody fixing it).
         // A culprit that cannot own the fix yet (snoozed) is awaited rather than passed over (review finding): handing the
         // fix to the first failing task then would be the report's mistake again, and nothing would hand it back later.
-        var suspect = breaker.HasValue ? Maybe<(Guid TaskId, PullFacts Merge)>.None : Breaking(flying, facts, head.Branch, failed.Select(c => c.Name).ToArray(), now);
+        var suspect = breaker.HasValue ? Maybe<(Guid TaskId, PullFacts Merge)>.None : Breaking(flying, facts, head.Branch, failed.Select(c => c.Name).ToArray(), now, now);
         var broke = suspect.HasValue && CanOwn(board, suspect.Value.TaskId) ? suspect : Maybe<(Guid TaskId, PullFacts Merge)>.None;
         var awaits = suspect.HasValue && broke.HasNoValue ? Maybe.From(suspect.Value.TaskId) : Maybe<Guid>.None;
         var firstFailing = alreadyFailing.Select(x => x.Task.Id).Where(id => CanOwn(board, id)).Select(id => Maybe.From(id)).FirstOrDefault();
@@ -230,11 +230,19 @@ public static partial class RepoWatch
     //     only inherited the red. A task between runs or closed is not in flight, so its merge is not asked about at all.
     // A merge nobody tracks (a person's, or a task long closed) is not seen, so its successors can still be picked: one
     // that failed the same check is a far better guess than a pull request that is still open.
+    //
+    // redSince is when main was first seen red (RedMain.At; now for a red seen afresh): a merge after it landed on a main
+    // that was already red, so it cannot have broken it (task 3a29edc2). This matters most for a run that aborts itself:
+    // only main's head carries the steps that make it red (MainChecksFragment), so once a later merge sits on top, the
+    // merge that really broke main reads only "cancelled" and the later one, failing the same test, would look like the
+    // first to fail. Known gap: a red seen afresh after a restart, with two such merges already on main, still names the
+    // later one.
     static Maybe<(Guid TaskId, PullFacts Merge)> Breaking(IReadOnlyList<(TaskItem Task, PullRequestLink Link)> flying,
-        IReadOnlyList<PullFacts> facts, string branch, IReadOnlyCollection<string> red, DateTimeOffset now)
+        IReadOnlyList<PullFacts> facts, string branch, IReadOnlyCollection<string> red, DateTimeOffset now, DateTimeOffset redSince)
     {
         var merged = facts
-            .Where(f => f.State == PullRequestState.Merged && f.BaseRef == branch && f.MergedAt is { } at && now - at <= BreakingFor)
+            .Where(f => f.State == PullRequestState.Merged && f.BaseRef == branch && f.MergedAt is { } at && now - at <= BreakingFor
+                && at <= redSince)
             .DistinctBy(f => f.Link.Key)
             .ToArray();
         var greenAfter = merged
@@ -368,7 +376,25 @@ public static partial class RepoWatch
 
     // The default branch's head commit and its check runs and statuses, asked once per repository in the same request as
     // the pull requests. detailsUrl / targetUrl is the page of the failed job, which the texts link.
-    const string MainQuery = "defaultBranchRef { name target { oid ... on Commit { " + ChecksFragment + " } } }";
+    const string MainQuery = "defaultBranchRef { name target { oid ... on Commit { " + MainChecksFragment + " } } }";
+
+    // A RUN THAT ABORTS ITSELF (Deskbar task 3a29edc2, problem report #85). personalized-health's Build ends a failing
+    // run with an "Abort the run" step that cancels the whole run, so the job whose Test step failed finishes with the
+    // conclusion CANCELLED, not FAILURE (runs 49083336923 and 49087526052 on 2026-12-13: Test step FAILURE, its job and
+    // the run CANCELLED). A cancelled check is not red (see the header), so main stayed "not red" and no task took the fix.
+    // Now main's head also asks for each check run's steps, and a cancelled check run with a FAILED step is red
+    // (CheckOf). A run cancelled only by concurrency (release.yml's newer merge) has its running step CANCELLED and no
+    // failed one, measured on Deskbar's own cancelled "plan" and "build" runs the same day, so it stays not red.
+    //
+    // Only main's head asks for steps. Steps are one connection per check run, and GitHub's GraphQL cost counts those:
+    // asking them on every tracked merged pull request's merge commit too took one poll from 1 point to 8 (15 merged pull
+    // requests, measured 2026-12-13), every minute per repository. Main's head alone stays at 1. The merge commit that
+    // broke main is, under rebase merging, main's head itself, so ParseRepository hands such a merge main's step-aware
+    // checks for free, and Breaking still finds it.
+    const string MainChecksFragment =
+        "statusCheckRollup { contexts(first: 50) { nodes { __typename "
+        + "... on CheckRun { name status conclusion detailsUrl steps(first: 50) { nodes { conclusion } } } "
+        + "... on StatusContext { context state targetUrl } } } }";
 
     // A commit's check runs and statuses, as ChecksOn reads them: main's head above, and each merged pull request's merge
     // commit in RepoWatch.Query (report #70, Breaking).
@@ -395,7 +421,8 @@ public static partial class RepoWatch
             ? nodes.EnumerateArray().Where(n => n.ValueKind == JsonValueKind.Object).Select(CheckOf).ToValueList()
             : [];
 
-    // One check run or commit status, folded. Failed is exactly the follow's red conclusions (RedConclusions); cancelled,
+    // One check run or commit status, folded. Failed is the follow's red conclusions (RedConclusions), plus a cancelled
+    // check run with a failed step (a run that aborted itself, task 3a29edc2); any other cancelled one,
     // skipped, neutral and stale are Other, never red. An unknown word is Other too, so a state GitHub adds later can
     // neither fake a red main nor a green one.
     static MainCheck CheckOf(JsonElement node) =>
@@ -411,7 +438,16 @@ public static partial class RepoWatch
                 !Text(node, "status").Equals("COMPLETED", StringComparison.OrdinalIgnoreCase) ? CheckState.Running
                 : Text(node, "conclusion").ToLowerInvariant() is var conclusion && conclusion == "success" ? CheckState.Passed
                 : RedConclusions.Contains(conclusion) ? CheckState.Failed
+                // Cancelled with a failed step: the run aborted itself after a failure (task 3a29edc2, MainChecksFragment).
+                // Only main's head carries steps, so elsewhere this never fires.
+                : conclusion == "cancelled" && FailedStep(node) ? CheckState.Failed
                 : CheckState.Other);
+
+    // Whether one of a check run's steps ended in a red conclusion (RedConclusions). An answer without steps has none.
+    static bool FailedStep(JsonElement checkRun) =>
+        checkRun.TryGetProperty("steps", out var steps) && steps.ValueKind == JsonValueKind.Object
+        && steps.TryGetProperty("nodes", out var nodes) && nodes.ValueKind == JsonValueKind.Array
+        && nodes.EnumerateArray().Any(n => n.ValueKind == JsonValueKind.Object && RedConclusions.Contains(Text(n, "conclusion").ToLowerInvariant()));
 }
 
 /// <summary>The repository's default branch as one poll saw it: its name, head commit and that commit's checks (task fdf06e82).</summary>
