@@ -145,6 +145,13 @@ public sealed record HostedRow(Guid TaskId, string State, string? ShortId, strin
     // Deskbar task 16e20e78: for an ended session, why it ended, as its background job recorded it (HostedOutcome). An
     // older server's rows have none, and the client says only that it ended, as it did before.
     public HostedOutcome? Outcome { get; init; }
+
+    // Deskbar task 3d59edfa: whether the session's inbox on the server still holds a message it has not taken (CommentInbox.
+    // Waiting: the waiting message or the mid-turn file), read when the rows were made. A comment that went into that inbox
+    // is marked "sent, not read yet" on the client, and the client cannot see the server's inbox, so before this nothing
+    // ever turned it "read": the session read and answered it, and the tick stayed grey for good. Null from an older server
+    // and for a row with no session yet: the client then leaves its comments Sent, as before. See HostedInbox.Emptied.
+    public bool? InboxWaiting { get; init; }
 }
 
 // Server to client after every poll of `claude agents`: every hosted session the server has a record
@@ -161,6 +168,11 @@ public sealed record HostedRows(ValueList<HostedRow> Rows) : LinkMessage
     // Step 5, part B: the server's own load, as its machine-busy hold reads it, so the client pauses hosted sessions while
     // THE SERVER is busy (Petre: "busy pause decided on the server"). An older server's rows have none: no pause.
     public HostedLoad? Load { get; init; }
+
+    // Deskbar task 3d59edfa: when the server read its inboxes for these rows' InboxWaiting, on ITS clock, taken before the
+    // first read. The client compares it only with HostedActDone.At, which is the same clock, never with its own: a row
+    // read before a delivery that the client has already heard about must not turn that delivery's comment "read".
+    public DateTimeOffset? InboxCheckedAt { get; init; }
 }
 
 // The server's machine-busy state (ClaudeSessions.MachineBusy on the server, judged by its own settings). BusyForMs: how long
@@ -307,6 +319,10 @@ public sealed record HostedActDone(Guid Id, string Road, string? Error) : LinkMe
     // A keep-warm round's end (HostedActKind.KeepWarmEnd, part B): the call the round's reply made, read from the session's
     // transcript on the server, so the client measures the round as it measures its own. None when no reply was found.
     public UsageCall? Reply { get; init; }
+
+    // Deskbar task 3d59edfa: when the act was carried out, on the server's clock, so the client can tell whether a set of
+    // rows read the inbox after this delivery went in (HostedRows.InboxCheckedAt). None from an older server.
+    public DateTimeOffset? At { get; init; }
 }
 
 public static class HostedActKind

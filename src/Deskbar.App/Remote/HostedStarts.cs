@@ -755,6 +755,14 @@ public sealed class HostedStarts : IDisposable
             : Maybe<HostedWarmth>.None;
 
     /// <summary>
+    /// Whether the server's latest rows say this session's inbox there is empty, read after <paramref name="lastDelivered"/>
+    /// (Deskbar task 3d59edfa, HostedInbox.Emptied): the comments of its task marked "sent, not read yet" have been read.
+    /// False until rows with the answer come, and always from a server older than the answer.
+    /// </summary>
+    public bool InboxEmptied(Guid server, string sessionId, Maybe<DateTimeOffset> lastDelivered) =>
+        latest.TryGetValue(server, out var rows) && HostedInbox.Emptied(rows, sessionId, lastDelivered);
+
+    /// <summary>
     /// Whether the server's latest rows say this session is running and busy (Deskbar task 5602b339): the task page's
     /// Working for a session that this PC's own list never shows (TaskViews.SessionList).
     /// </summary>

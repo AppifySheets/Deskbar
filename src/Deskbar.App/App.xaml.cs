@@ -2931,7 +2931,10 @@ public partial class App : Application
             jobBegan: shortId => shortId.Length > 0 && shortId.All(char.IsAsciiLetterOrDigit)
                 && Path.Combine(ClaudeConfigHome, "jobs", shortId) is var folder && Directory.Exists(folder)
                     ? Maybe.From(new DateTimeOffset(Directory.GetCreationTime(folder)))
-                    : Maybe<DateTimeOffset>.None);
+                    : Maybe<DateTimeOffset>.None,
+            // Deskbar task 3d59edfa: each set of rows says whether a hosted session's comment inbox here still holds a
+            // message, so the client can mark its comments read once the session took them.
+            inboxWaiting: commentInbox.Waiting);
         // And relays a hosted session's permission questions to the client's task page, applying the clicks that come back.
         hostedQuestionRelay = new Deskbar.Hosting.HostedQuestionRelay(PermissionDesk, remoteLink!, remoteHosting.TaskOfSession,
             manager.StateChanged.StartWith(System.Reactive.Unit.Default).Select(_ => manager.State.ClaudePermissionsInEffect),
@@ -3171,6 +3174,10 @@ public partial class App : Application
             ToServer = (taskId, session, message, comments, reason, turnAge, intoTurnOnly, stopsTurn) =>
                 hostedActs?.Comment(taskId, session, message, comments, reason, turnAge, intoTurnOnly, stopsTurn),
             ToServerInTurn = sessionId => hostedStarts?.Busy(sessionId) ?? false,
+            // Deskbar task 3d59edfa: a comment that went into a hosted session's inbox turns from "sent, not read yet" to
+            // read once the server's rows say that inbox is empty, read after the last delivery this PC heard of.
+            HostedInboxEmptied = session => session.Host.HasValue && hostedStarts is { } known && hostedActs is { } acts
+                && known.InboxEmptied(session.Host.Value, session.Id, acts.IntoInboxAt(session.Host.Value)),
         };
         // The bar's "4 wait" counts the deliveries the waker holds for a slot (usage pacing step 3).
         claudeSessions.HeldDeliveries = () => commentWaker?.HeldCount ?? 0;

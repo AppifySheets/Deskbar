@@ -48,6 +48,16 @@ public sealed class HostedActSender : IDisposable
     readonly Action<WakeEntry> recordWake;
     HostedActQueue queue;
 
+    // Deskbar task 3d59edfa: per server, the latest moment (on THAT server's clock, HostedActDone.At) it said it put a
+    // message into one of its sessions' inboxes. Rows read before it cannot say that message was taken (HostedInbox's
+    // header). Kept in memory only: after a restart every delivery this PC heard of came before any rows it reads next.
+    // Written and read on the ui scheduler.
+    ImmutableDictionary<Guid, DateTimeOffset> intoInbox = ImmutableDictionary<Guid, DateTimeOffset>.Empty;
+
+    /// <summary>The latest inbox delivery the server said it made (see intoInbox), none before the first.</summary>
+    public Maybe<DateTimeOffset> IntoInboxAt(Guid server) =>
+        intoInbox.TryGetValue(server, out var at) ? at : Maybe<DateTimeOffset>.None;
+
     public HostedActSender(TaskService tasks, IRemoteLink link, HostedStarts starts, string stateFolder, IScheduler ui, Action<string> trace,
         Action<WakeEntry>? recordWake = null)
     {
@@ -212,6 +222,10 @@ public sealed class HostedActSender : IDisposable
 
     void Answered(Guid server, HostedActDone done)
     {
+        // Any act that went into an inbox, the user's comment or one of Deskbar's own messages, before the waiting answer
+        // and the queued one part ways below: both kinds fill the inbox the rows report on.
+        if (done is { Road: HostedActRoad.Inbox, At: { } delivered } && IntoInboxAt(server).Map(known => delivered > known).GetValueOrDefault(true))
+            intoInbox = intoInbox.SetItem(server, delivered);
         if (asked.TryGetValue(done.Id, out var waiting))
         {
             asked = asked.Remove(done.Id);

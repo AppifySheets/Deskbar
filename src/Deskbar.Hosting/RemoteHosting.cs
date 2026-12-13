@@ -110,8 +110,14 @@ public sealed class RemoteHosting : IDisposable
         Func<int>? sessionsInTurn = null, Func<string, string, Maybe<HostedWarmth>>? warmth = null,
         Func<HostedLoad>? load = null, Func<string, string, Maybe<string>>? transcriptOf = null,
         Func<string, string, string>? transcriptPathFor = null, Func<HostedRunRequest, IObservable<HostedRunPiece>>? run = null,
-        Func<string, Maybe<HostedOutcome>>? outcomeOf = null, Func<string, Maybe<DateTimeOffset>>? jobBegan = null)
+        Func<string, Maybe<HostedOutcome>>? outcomeOf = null, Func<string, Maybe<DateTimeOffset>>? jobBegan = null,
+        Func<string, bool>? inboxWaiting = null)
     {
+        // Deskbar task 3d59edfa: whether a session's comment inbox on this PC still holds a message it has not taken, by its
+        // full session id (CommentInbox.Waiting in the app). Each set of rows carries it, so the client can turn a comment
+        // it marked "sent, not read yet" into "read" (HostedInbox.Emptied). None (a rig, the Linux host until it delivers
+        // into an inbox): the rows carry nothing, and the client leaves such comments Sent, as before.
+        this.inboxWaiting = inboxWaiting;
         // Deskbar task d077ef48: when a background job began, by its short id (the job folder's creation time), for the
         // waiting-at-start test (WaitsAtStart). None by default: no session is ever taken for waiting, and a session
         // listed with no process ends as before.
@@ -548,7 +554,9 @@ public sealed class RemoteHosting : IDisposable
                 await RemoveFresh(request.TaskId, known.Value.Folder, "its session left for another machine").ConfigureAwait(false);
             });
         var reply = done.IsSuccess
-            ? new HostedActDone(request.Id, done.Value.Road, null) { Reply = done.Value.Reply, WithUnread = done.Value.WithUnread }
+            // At: when the act was carried out, on this PC's clock (task 3d59edfa). The client believes rows' "inbox empty" only
+            // when they read the inbox after the latest delivery it heard of (HostedInbox.Emptied).
+            ? new HostedActDone(request.Id, done.Value.Road, null) { Reply = done.Value.Reply, WithUnread = done.Value.WithUnread, At = DateTimeOffset.UtcNow }
             : new HostedActDone(request.Id, HostedActRoad.None, done.Error);
         acts.Finish(reply);
         await Answer(reply).ConfigureAwait(false);
@@ -1144,6 +1152,7 @@ public sealed class RemoteHosting : IDisposable
     }
 
     readonly Func<string, Maybe<DateTimeOffset>> jobBegan;
+    readonly Func<string, bool>? inboxWaiting;
 
     // The files' half of HostedBook.Seen's waiting test, for a record whose session is listed with no process: no
     // transcript where Claude Code writes it for the record's folder, a job record that is not final, a job begun within a
@@ -1205,8 +1214,27 @@ public sealed class RemoteHosting : IDisposable
                     : row)
                 .ToValueList(),
         };
+        rows = WithInboxes(rows);
         var sent = await link.ToClient(rows).ConfigureAwait(false);
         if (sent.IsFailure) trace($"remote hosting: rows not sent: {sent.Error}");
+    }
+
+    // Each row with a session gets whether its inbox still holds a message (Deskbar task 3d59edfa), and the rows the moment
+    // the inboxes were read, taken BEFORE the first read: a delivery that lands during the reads then counts as after them,
+    // and the client waits for the next rows rather than marking its comment read too soon (HostedInbox's header). A read
+    // that fails leaves the row without an answer, which the client takes as "not known", never as empty.
+    HostedRows WithInboxes(HostedRows rows)
+    {
+        if (inboxWaiting is null) return rows;
+        var checkedAt = DateTimeOffset.UtcNow;
+        return rows with
+        {
+            InboxCheckedAt = checkedAt,
+            Rows = rows.Rows.Select(row => row.SessionId is { Length: > 0 } id
+                    && Result.Try(() => inboxWaiting(id)) is { IsSuccess: true } waiting
+                ? row with { InboxWaiting = waiting.Value }
+                : row).ToValueList(),
+        };
     }
 
     // The name of a session's job folder: the short id `claude --bg` printed, or, for a record that never learned it, the

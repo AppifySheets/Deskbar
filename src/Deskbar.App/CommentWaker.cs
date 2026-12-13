@@ -270,9 +270,12 @@ sealed class CommentWaker : IDisposable
         tasks.Board.Tasks.TryFirst(t => t.Id == taskId)
             .Map(task => task.Comments.Where(c => c.Delivery is { HasValue: true } d && d.Value.Mark == CommentMark.Sent).Select(c => c.Id).ToArray())
             .Where(sent => sent.Length > 0)
-            // A hosted session's inbox is on the server, never here (step 5, part A): its comments stay Sent, as the server
-            // answered, instead of turning Read for an inbox this PC cannot see.
-            .Where(_ => !ReadersOf(taskId).Any(session => session is { Hosted: true, IsLive: true } || inbox.Waiting(session.Id)))
+            // A hosted session's inbox is on the server, never here (step 5, part A): this PC cannot look at it, so it asks the
+            // server's latest rows instead (Deskbar task 3d59edfa, HostedInboxEmptied). Before that a hosted session's
+            // comments stayed Sent for good, "sent, not read yet" on a message the session had read and answered.
+            .Where(_ => !ReadersOf(taskId).Any(session => session is { Hosted: true, IsLive: true }
+                ? HostedInboxEmptied?.Invoke(session) != true
+                : inbox.Waiting(session.Id)))
             .Tap(sent => tasks.MarkComments(sent, CommentMark.Read));
 
     // The sessions whose inboxes a task's comments can wait in: its own, and its batch's when it is a batch's subtask (review
@@ -289,6 +292,13 @@ sealed class CommentWaker : IDisposable
             .Select(t => t.Id)
             .ToList()
             .ForEach(Unread);
+
+    /// <summary>
+    /// Whether a live hosted session's inbox on the server is known to be empty, read after the last message put into it
+    /// (Deskbar task 3d59edfa; HostedStarts.InboxEmptied with HostedActSender.IntoInboxAt). Its task's comments marked
+    /// Sent then turn Read. None by default, and no for a server that does not say: they stay Sent, as before.
+    /// </summary>
+    public Func<TaskSession, bool>? HostedInboxEmptied { get; init; }
 
     /// <summary>
     /// Whether a session has not begun (ClaudeSessions.Unbegun, Deskbar-reports #32): it has no transcript at all. With "listed with no process" it makes a
