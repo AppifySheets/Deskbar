@@ -104,6 +104,17 @@ public sealed record Workspace(Guid Id, string Name, Guid? DesktopId, string? Co
     // and a workspace broken out by an older build is never taken away.
     public bool BrokenOut { get; init; }
 
+    // WHERE A THROWAWAY CAME FROM (Deskbar task 81f2c1ae, Petre: "don't add a breakout workspace as a workspace
+    // selectable for the task; use the same workspace as the one that we broke out from"). The workspace that was in
+    // front when the break-out, a task's own workspace or a link's workspace was made, or null when that was an unnamed
+    // desktop. Read only while BrokenOut is set (WorkspaceManager.TaskHomeOf): a task added while standing in the
+    // throwaway goes to this workspace instead, and the task workspace menu leaves the throwaway out. A rename ends the
+    // throwaway status and clears this with it.
+    //
+    // Persisted for the reason BrokenOut is; an init property defaulting to null, so a throwaway made by an older build
+    // loads without one and TaskHomeOf falls back to its group (see there).
+    public Guid? BrokenOutFrom { get; init; }
+
     // FOLDERS NOT TO OFFER (Deskbar task fe32c1a1, Petre: "offered folders should allow changing, possibly through right
     // click on the workspace"). While the workspace has no Folder, a task on it with no session yet is offered folders
     // GUESSED from earlier sessions and open editors (ClaudeStart.NewTaskFolders), and one stray session in an odd folder

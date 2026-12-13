@@ -105,11 +105,21 @@ internal static class WorkspaceChipMenu
     /// <paramref name="include"/> turns down is left out, and a group with no member left loses its caption too.
     /// Given <paramref name="tasks"/>, the entries start with the Recent row: its caption and the workspaces of the
     /// newest tasks (<see cref="RecentTaskWorkspaces"/>), which then appear again in their usual places.
+    /// A throwaway (<see cref="Workspace.BrokenOut"/>) is offered only while one of <paramref name="tasks"/> is on it,
+    /// and never in the Recent row (WorkspaceManager.TaskHome.cs).
     /// </summary>
     internal static IReadOnlyList<Entry> Entries(AppState state, bool withNone, Func<Workspace, bool>? include = null,
         IEnumerable<TaskItem>? tasks = null)
     {
-        var shown = include ?? (_ => true);
+        // A throwaway goes away with its last window, and a task on it would be freed with it (Deskbar task 81f2c1ae:
+        // "don't add a breakout workspace as a workspace selectable for the task"). A task added while standing in one
+        // goes to the workspace it came from instead (WorkspaceManager.TaskWorkspaceId).
+        // One a task is still on stays (a task filed before this change, or moved there by `task move`): the Inbox orders
+        // and captions its runs from these entries (TasksBoard.Inbox.cs, WorkspaceCaption), and a menu opened on such a
+        // task outlines where it is now. Without it, those read "No workspace" while the line's chip names the throwaway
+        // (review of task 81f2c1ae).
+        var holding = (tasks ?? []).Where(t => t.WorkspaceId.HasValue).Select(t => t.WorkspaceId.Value).ToHashSet();
+        var shown = (Func<Workspace, bool>)(w => (!w.BrokenOut || holding.Contains(w.Id)) && (include?.Invoke(w) ?? true));
         var blocks = state.Blocks();
         // The pinned rows first, each side in stored order: the order the bar draws its rows in.
         var drawn = blocks.Where(b => b is [{ Pinned: true }]).Concat(blocks.Where(b => b is not [{ Pinned: true }]));
@@ -124,7 +134,7 @@ internal static class WorkspaceChipMenu
                     BrushOf(WorkspacePalette.For(group.Color, Math.Max(0, state.ColourSlotOf(group))))));
         });
         var all = withNone ? lines.Prepend(new Entry(false, Maybe<Guid>.None, "none", null)) : lines;
-        return RecentRow(state, shown, tasks).Concat(all).ToArray();
+        return RecentRow(state, w => !w.BrokenOut && shown(w), tasks).Concat(all).ToArray();
     }
 
     // The Recent row's entries: its caption, then a chip per recent workspace in the order RecentTaskWorkspaces gives

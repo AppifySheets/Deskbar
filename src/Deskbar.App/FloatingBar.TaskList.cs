@@ -2372,7 +2372,7 @@ public partial class FloatingBar
         taskReturnTo = IsTypingWindow(front, isFlyout: ShellKeys.Recognise(front) is not null || (front != 0 && front == trayOverflow))
             ? front
             : languageTarget != 0 && OnCurrentDesktop(languageTarget) ? languageTarget : 0;
-        taskAddHere = manager.CurrentWorkspaceId;
+        taskAddHere = manager.TaskWorkspaceId;
         // A subtask box keeps its parent's workspace, empty or not (final review, finding 2): the subtask lands with its parent.
         // A workspace picked by hand stays too, but only for a note still in the box; any other target is the workspace
         // in front, text in the box or not (task 701c71a8). ChooseTaskTarget sets its pick after this call, so it lands.
@@ -2451,7 +2451,7 @@ public partial class FloatingBar
     void FollowCurrentWorkspace()
     {
         if (taskAddPlaceholder is null || taskAddBox is null) return;
-        var current = manager.CurrentWorkspaceId;
+        var current = manager.TaskWorkspaceId;
         taskAddHere = current;
         if (TaskAddTargetFollowsFront) taskAddTarget = current;
         PaintTaskChips();
@@ -2575,7 +2575,7 @@ public partial class FloatingBar
         if (taskAddBox is null || taskAddChip is null) return;
         // The menu opens on the workspace the note would go to at this moment (CommitTaskNote's own rule), even if no
         // repaint has caught a desktop switch made since the box opened.
-        if (TaskAddTargetFollowsFront) taskAddTarget = manager.CurrentWorkspaceId;
+        if (TaskAddTargetFollowsFront) taskAddTarget = manager.TaskWorkspaceId;
         PaintTaskChips();
         var picked = false;
         var menu = WorkspaceChipMenu.Build(WorkspaceChipMenu.Entries(manager.State, withNone: true, tasks: taskService?.Board.Tasks), AddMenuCurrent, target =>
@@ -2617,7 +2617,7 @@ public partial class FloatingBar
     // its parent for a subtask. Never without the App's rule (the tests, a bar with no Claude), so Enter there only adds.
     bool EnterStartsClaudeHere()
     {
-        if (TaskAddTargetFollowsFront) taskAddTarget = manager.CurrentWorkspaceId;
+        if (TaskAddTargetFollowsFront) taskAddTarget = manager.TaskWorkspaceId;
         return AddedTaskStarter is not null && EnterStartsClaude?.Invoke(taskAddTarget, taskAddParent) == true;
     }
 
@@ -2643,7 +2643,7 @@ public partial class FloatingBar
         var quadrant = QuadrantOf.Flags(taskAddFlags.Important, taskAddFlags.Urgent);
         // The workspace is settled at Enter, not when the box opened (task 701c71a8): unless Petre picked one by hand,
         // the note goes to the workspace in front now, even if no repaint has caught a desktop switch made since.
-        if (TaskAddTargetFollowsFront) taskAddTarget = manager.CurrentWorkspaceId;
+        if (TaskAddTargetFollowsFront) taskAddTarget = manager.TaskWorkspaceId;
         // "SORT IT OUT" (sort-out session design): a start asked for (Enter, the play button, the camera, open-in-window)
         // adds the note free and flagged (TaskService.AddSortOut) and starts the sort-out session on it (StartSortOut, the
         // App's ClaudeTaskActions.StartSortOut). Without a start asked for (Ctrl+Enter, "Add as a note") or without the

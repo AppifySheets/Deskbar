@@ -54,6 +54,8 @@ public sealed partial class WorkspaceManager
         // Placed and named as a break-out's workspace is (WorkspaceManager.BreakOut.cs): right below the one in front, in
         // its group, and the task's title cut and made free. A blank title gives "Link".
         var (index, group, _) = BesideCurrent();
+        // Read before the new workspace exists: the throwaway records it as where it came from (task 81f2c1ae).
+        var front = WorkspaceInFront();
         var name = BreakOutName.For(open.Name, "Link", State.Workspaces.Select(w => w.Name));
         trace?.Invoke($"link workspace: '{name}' for {open.Link.Host}, companion {open.Companion.Map(c => $"0x{c.Value:X}").GetValueOrDefault("none")}");
         // Marked a throwaway at once, as a task page's workspace is (MarkThrowaway, task e8344117): Petre counts it as one
@@ -62,7 +64,7 @@ public sealed partial class WorkspaceManager
         // window may take that long to appear, and the task window leaving first must not take the workspace with it.
         // A group of one it joins is noted, so its removal puts that group back (as NewThrowawayBesideCurrent does).
         return InsertWorkspace(name, index, group)
-            .Map(workspace => MarkThrowaway(workspace, holdsThroughGrace: true))
+            .Map(workspace => MarkThrowaway(workspace, front, holdsThroughGrace: true))
             .Tap(workspace =>
             {
                 if (group is { } joined && State.Workspaces.Count(w => w.GroupId == joined) == 2)

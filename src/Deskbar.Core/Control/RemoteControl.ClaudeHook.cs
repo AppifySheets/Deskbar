@@ -1785,9 +1785,11 @@ public sealed partial class RemoteControl
     // Only when none answers does the task go on no workspace. The window used to be the only source, and since sessions
     // run in the Windows Terminal windows Deskbar opens there is often no VS Code window at all, so every task a
     // session made was on none.
+    // A VS Code window broken out into a throwaway answers with the workspace the throwaway came from (TaskHomeOf, task
+    // 81f2c1ae): the throwaway goes with the window, and a task filed there would be freed with it.
     Maybe<Guid> SessionWorkspace(TaskService service, string? folder, Maybe<string> session) =>
         CallerOf(folder).Workspace is { } w
-            ? w.Id
+            ? manager.TaskHomeOf(w.Id)
             : session.Bind(service.Board.TaskOf).Bind(t => t.WorkspaceId).Where(WorkspaceExists)
                 .Or(() => folder is null ? Maybe<Guid>.None : RepoWorkspace.Latest(service.Board, folder, WorkspaceExists));
 

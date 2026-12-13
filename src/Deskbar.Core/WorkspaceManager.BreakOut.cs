@@ -113,8 +113,10 @@ public sealed partial class WorkspaceManager
             // heldAWindow BEFORE the mark, for the reason MarkThrowaway gives: a sweep pumped inside Persist must not take
             // a marked workspace in neither set for one restored from an earlier run.
             heldAWindow.Add(workspace.Id);
-            Persist(State with { Workspaces = State.Workspaces.Select(w => w.Id == workspace.Id ? w with { BrokenOut = true } : w).ToList() });
-            var marked = State.Workspaces.FirstOrDefault(w => w.Id == workspace.Id) ?? workspace with { BrokenOut = true };
+            // Where the windows came from, so a task added while standing here goes there (TaskHomeOf, task 81f2c1ae).
+            var origin = OriginOf(source);
+            Persist(State with { Workspaces = State.Workspaces.Select(w => w.Id == workspace.Id ? w with { BrokenOut = true, BrokenOutFrom = origin } : w).ToList() });
+            var marked = State.Workspaces.FirstOrDefault(w => w.Id == workspace.Id) ?? workspace with { BrokenOut = true, BrokenOutFrom = origin };
             var into = landed.Contains(front.Handle) ? front.Handle : landed[0];
             var switched = SwitchInto(into, workspace.Id);
             // Breaking out the last window of an earlier break-out empties that one: it goes now, after the switch, so
