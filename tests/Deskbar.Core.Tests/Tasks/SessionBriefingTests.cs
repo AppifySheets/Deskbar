@@ -447,7 +447,7 @@ public sealed class SessionBriefingTests
     [Fact]
     public void PromptTellsAPickedThreadIsAColleaguesRequest()
     {
-        var link = new IssueLink("octo-org", "briefs", 3, IssueKind.PullRequest);
+        var link = new IssueLink("octo-org", "briefs", 3);
         var task = Task("Shop task");
         var picked = SessionBriefing.Prompt(Sid, task with { Issues = [new TaskIssue(link, IssueSide.Picked, 5, false)] }, Maybe<TaskItem>.None);
         var filed = SessionBriefing.Prompt(Sid, task with { Issues = [new TaskIssue(link, IssueSide.Filed, 5, false)] }, Maybe<TaskItem>.None);
@@ -457,6 +457,21 @@ public sealed class SessionBriefingTests
         Assert.DoesNotContain("colleague's request", filed);
     }
 
+
+    // Task 7720e58b: a pull request the inbox took (assigned to the user with the `claude` label) is there to be reviewed,
+    // so the session is told to review the diff and give its user a verdict through task ask, with buttons, and that
+    // approving, requesting changes or acting on the pull request waits for that answer.
+    [Fact]
+    public void A_picked_pull_request_is_reviewed_and_the_user_gets_a_verdict()
+    {
+        var link = new IssueLink("octo-org", "briefs", 3, IssueKind.PullRequest);
+        var picked = SessionBriefing.Prompt(Sid, Task("Shop task") with { Issues = [new TaskIssue(link, IssueSide.Picked, 5, false)] }, Maybe<TaskItem>.None);
+
+        Assert.Contains("briefs#3 is a pull request assigned to your user: if the request asks a question, answer it on the thread from the code and history; otherwise review its diff and tell your user with task ask what to do next (approve, ask for changes, or what to check first), with buttons;", picked);
+        Assert.Contains("approving, requesting changes, changing code, pushing, closing or merging waits for their answer.", picked);
+        Assert.DoesNotContain("colleague's", picked);
+        Assert.Single(picked.Trim().Split('\n'));
+    }
 
     // Re-review R6 of the task issue button: a pull request the user clicked the button on (TaskIssue.Clicked) is a
     // question to its owner, so the session is told it asks there, with the asker marker; a clicked issue keeps the
