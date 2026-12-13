@@ -212,21 +212,32 @@ public static class TaskIssues
     /// <paramref name="clicked"/> (<see cref="TaskIssue.Clicked"/>): a pull request a click on the Start a Deskbar task
     /// button put on the task writes the ASKER marker, since the clicker asks the pull request's owner (whose own task
     /// holds it as Author and writes the author marker); a clicked issue keeps the executor marker.
+    /// <paramref name="reviews"/> (<see cref="TaskIssue.Reviews"/>): a pull request the Claude inbox took whose author is
+    /// another login is someone else's work handed over for review, so it writes the ASKER marker too.
     /// </summary>
     // Final review of PR 2, I1: with the author marker on both ends, each side read the other's questions and answers as
     // its own, and neither ever woke. The asker marker on the clicker's end is what lets FromOtherSide tell them apart.
-    public static string OwnMarker(IssueSide side, IssueKind kind = IssueKind.Issue, bool clicked = false) =>
+    // Deskbar task 7e033766 (stock #757): the same collision came back through the inbox. Zura's task held his own pull
+    // request as Author and wrote the author marker; Petre's inbox took it for review (assigned with the `claude` label)
+    // as Picked, and a picked pull request wrote the author marker as well. Zura's answer to the review findings read as
+    // Petre's own on Petre's board, and the reviewing task never woke. A pull request the inbox took is answered for its
+    // owner only when it IS this login's own (the inbox is also how a colleague asks about one of yours); someone else's
+    // is reviewed, which is asking its owner, so it takes the asker marker like a click.
+    public static string OwnMarker(IssueSide side, IssueKind kind = IssueKind.Issue, bool clicked = false, bool reviews = false) =>
         side switch
         {
             IssueSide.Filed or IssueSide.Briefing => BusinessMarker,
-            IssueSide.Picked => kind == IssueKind.PullRequest ? clicked ? AskerMarker : AuthorMarker : ExecutorMarker,
+            IssueSide.Picked => kind == IssueKind.PullRequest ? clicked || reviews ? AskerMarker : AuthorMarker : ExecutorMarker,
             IssueSide.Author => AuthorMarker,
             IssueSide.Asked => kind == IssueKind.Issue ? ExecutorMarker : AskerMarker,
             _ => throw new ArgumentOutOfRangeException(nameof(side), side, "a side every thread is on"),
         };
 
-    /// <summary>The marker the task's own side writes on this thread: its side, its kind and whether a click put it there.</summary>
-    public static string OwnMarker(TaskIssue issue) => OwnMarker(issue.Side, issue.Link.Kind, issue.Clicked);
+    /// <summary>
+    /// The marker the task's own side writes on this thread: its side, its kind, whether a click put it there and whether
+    /// the inbox handed it someone else's pull request to review.
+    /// </summary>
+    public static string OwnMarker(TaskIssue issue) => OwnMarker(issue.Side, issue.Link.Kind, issue.Clicked, issue.Reviews);
 
     /// <summary>
     /// Whether a comment is the other side's: it carries a Deskbar marker that is not this side's, or it carries none and
@@ -234,15 +245,24 @@ public static class TaskIssues
     /// <paramref name="posted"/>, the comments this task's own sessions posted (never for a task's own pull request). A
     /// claim comment (<see cref="InboxRules.ClaimOf"/>) is never the other side: it says which PC took the thread, it
     /// answers nothing (<see cref="IssueStep.Claims"/>). <paramref name="clicked"/> is <see cref="TaskIssue.Clicked"/>,
-    /// which picks this side's marker (<see cref="OwnMarker(IssueSide, IssueKind, bool)"/>).
+    /// which picks this side's marker (<see cref="OwnMarker(IssueSide, IssueKind, bool, bool)"/>), and so is
+    /// <paramref name="reviews"/> (<see cref="TaskIssue.Reviews"/>). A comment carrying this side's own marker is still the
+    /// other side's when another login wrote it: this task's sessions post only as this machine's login.
     /// </summary>
     public static bool FromOtherSide(IssueComment comment, IssueSide side, string me, IssueKind kind = IssueKind.Issue, IReadOnlySet<long>? posted = null,
-        bool clicked = false) =>
+        bool clicked = false, bool reviews = false) =>
         // An untrusted comment (a stranger's or a bot's) is checked before anything else: no marker vouches for it.
         Trusted(comment) && InboxRules.ClaimOf(comment.Body).HasNoValue &&
         // The marker line, first or last (MarkerOf, Deskbar-reports #60).
         (HasMarker(comment.Body)
-            ? !HasMarker(comment.Body, OwnMarker(side, kind, clicked))
+            // Deskbar task 7e033766: a marker tells two sessions of ONE login apart, and nothing more. Two logins that
+            // write the same marker (two Deskbars that each think they are the author side, or an older build on the
+            // other end) are still two sides, so this side's own marker under another login wakes too. Without this,
+            // a marker collision silences the other side for good, which is what stock #757 hit. A comment this task's
+            // sessions posted stays theirs whatever login it shows (a `gh auth switch` or a repository's own GH_TOKEN after
+            // `me` was learned), so a session never wakes on its own answer.
+            ? !HasMarker(comment.Body, OwnMarker(side, kind, clicked, reviews))
+                || (!string.Equals(comment.Login, me, StringComparison.OrdinalIgnoreCase) && !(posted?.Contains(comment.Id) ?? false))
             : !string.Equals(comment.Login, me, StringComparison.OrdinalIgnoreCase)
                 // Task a0b3ec76: one's own login on another PC (another Claude, or the person on GitHub) is the other
                 // side too, unless this task's sessions posted it. Side Author keeps the login rule (see the top).
@@ -362,7 +382,7 @@ public static class TaskIssues
             : issue.Since is { } since
                 ? visible.Where(c => c.Created > since).OrderBy(c => c.Id).ToArray()
                 : [];
-        var fresh = window.Where(c => FromOtherSide(c, issue.Side, me, issue.Link.Kind, posted, issue.Clicked)).ToArray();
+        var fresh = window.Where(c => FromOtherSide(c, issue.Side, me, issue.Link.Kind, posted, issue.Clicked, issue.Reviews)).ToArray();
         var claims = issue.Side is IssueSide.Filed or IssueSide.Asked or IssueSide.Briefing
             ? window.Where(c => Trusted(c) && InboxRules.ClaimOf(c.Body).HasValue).ToArray()
             : issue.Side == IssueSide.Picked && unclaimed
@@ -440,7 +460,8 @@ public static class TaskIssues
     // How a pull request side answers. Only the pull request sides get it: the issue sides' instructions (the briefs
     // repository's CLAUDE.md and the pick-up's) already say which marker to write, and their nudge stays as it was. A pull
     // request the Claude inbox took (Picked) answers as its author side, with the author marker (OwnMarker); one a click put
-    // on the task (TaskIssue.Clicked) asks its owner, with the asker marker.
+    // on the task (TaskIssue.Clicked), or one of another login's the inbox took for review (TaskIssue.Reviews, task
+    // 7e033766), asks its owner, with the asker marker.
     static string AnswerHint(TaskIssue issue) =>
         issue.Link.Kind == IssueKind.PullRequest && issue.Side is IssueSide.Author or IssueSide.Asked or IssueSide.Picked
             ? $" Answer on the pull request with `gh pr comment`, ending with the line `{OwnMarker(issue)}`; a question that needs your user goes to them with task ask first."
@@ -605,12 +626,20 @@ public enum IssueSide { Filed, Picked, Author, Asked, Briefing }
 /// <see cref="Clicked"/>: the thread came onto the task from a click on the "Start a Deskbar task" button
 /// (TaskService.TakeClicked), not from the inbox's take; it decides the marker a picked-up pull request writes
 /// (<see cref="TaskIssues.OwnMarker(TaskIssue)"/>).
+/// <see cref="Reviews"/>: the inbox took a pull request whose author is another login (TaskService.TakeThread), so this
+/// task reviews someone else's work and asks its owner, with the asker marker, as a click does.
 /// </summary>
 // Clicked (final review of PR 2, I1; spec docs/superpowers/specs/2026-12-10-task-issue-design.md, "The button"): a
 // click on someone's pull request is a question put to its owner, so that task asks; a pull request the inbox took is
 // answered for its owner. Both are Picked, so the side alone cannot tell them apart and the bit is kept beside it,
 // persisted (JsonTaskStore writes it only when true).
-public sealed record TaskIssue(IssueLink Link, IssueSide Side, long? LastComment, bool Closed, DateTimeOffset? Since = null, bool Clicked = false);
+// Reviews (Deskbar task 7e033766, stock #757): "answered for its owner" held only while the pull request the inbox took
+// was this login's own. Someone else's pull request assigned for review is the owner's to answer for, and their own
+// Deskbar holds it as Author with the author marker, so this side asks. A separate bit, not Clicked: a click-made task is
+// the person's own and waits for Start (TaskItem.Unclaimed, the briefing's "clicked to ask its owner" words), and none of
+// that is true of a review the inbox took. Persisted the same way (written only when true).
+public sealed record TaskIssue(IssueLink Link, IssueSide Side, long? LastComment, bool Closed, DateTimeOffset? Since = null, bool Clicked = false,
+    bool Reviews = false);
 
 /// <summary>A comment a task's own session posted on a thread, as its command's output named it (task a0b3ec76).</summary>
 public sealed record PostedComment(IssueLink Link, long Id);

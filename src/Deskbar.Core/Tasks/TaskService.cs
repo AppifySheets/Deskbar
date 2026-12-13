@@ -454,10 +454,13 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// newest comment as the body) and the comment watch tells it again from Since = ClosedAt: a known double, accepted.
     /// The board is saved once, then the first thread line (InboxRules.TakenLine) is written as a Deskbar line, which
     /// wakes nobody.
+    /// <paramref name="reviews"/> (<see cref="TaskIssue.Reviews"/>, InboxRules.Reviews): the thread is a pull request of
+    /// another login's, taken for review, so its side asks the owner with the asker marker.
     /// </summary>
-    public Result<TaskItem> TakeThread(InboxThread thread, string assigner, InboxPlace place, Maybe<Guid> relatedTo, Maybe<DateTimeOffset> since = default) =>
+    public Result<TaskItem> TakeThread(InboxThread thread, string assigner, InboxPlace place, Maybe<Guid> relatedTo, Maybe<DateTimeOffset> since = default,
+        bool reviews = false) =>
         Take(thread, InboxRules.TakenDescription(thread, assigner), place.Workspace, place.Folder.HasValue ? Assignee.Claude : Assignee.Me,
-            relatedTo, since, unclaimed: false, clicked: false, InboxRules.TakenLine(thread.Link, assigner));
+            relatedTo, since, unclaimed: false, clicked: false, InboxRules.TakenLine(thread.Link, assigner), reviews);
 
     /// <summary>
     /// A click on the "Start a Deskbar task" button made this task (TaskFromThread, spec
@@ -473,7 +476,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     public Result<TaskItem> TakeClicked(InboxThread thread, InboxPlace place, Maybe<Guid> relatedTo, bool unclaimed) =>
         Take(thread, string.Join("\n\n", new[] { thread.Link.Url, thread.Body.Trim() }.Where(part => part.Length > 0)), place.Workspace, Assignee.Me,
             relatedTo, Maybe<DateTimeOffset>.None, unclaimed, clicked: true,
-            $"Made from a click on [{thread.Link.Repo} #{thread.Link.Number}]({thread.Link.Url}); press Start to start Claude on it.");
+            $"Made from a click on [{thread.Link.Repo} #{thread.Link.Number}]({thread.Link.Url}); press Start to start Claude on it.", reviews: false);
 
     /// <summary>The service's clock, for callers that stamp what they hand in (TaskFromThread's thread) as the board is stamped.</summary>
     public DateTimeOffset CurrentTime() => now();
@@ -513,7 +516,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // The one take behind TakeThread and TakeClicked: a new task titled as the thread, described as given, on the workspace,
     // with the thread on it as picked up, assigned, related when it was taken before, and its first thread line.
     Result<TaskItem> Take(InboxThread thread, string description, Maybe<Guid> workspace, Assignee assignee, Maybe<Guid> relatedTo,
-        Maybe<DateTimeOffset> since, bool unclaimed, bool clicked, string line)
+        Maybe<DateTimeOffset> since, bool unclaimed, bool clicked, string line, bool reviews)
     {
         var at = now();
         // A thread with no title still gets a task: its label ("briefs#3") stands in, since a blank title is refused.
@@ -522,7 +525,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
             .Bind(made => made.Board.Describe(made.Task.Id, description, at).Map(board => (Board: board, Id: made.Task.Id)))
             // `clicked` (TaskIssue.Clicked, final review of PR 2, I1): the click's take marks the thread as a click's, so a
             // pull request it put on the task asks its owner (the asker marker) instead of answering for it.
-            .Bind(x => x.Board.AddIssue(x.Id, thread.Link, IssueSide.Picked, at, since.HasValue ? since.Value : null, clicked).Map(board => x with { Board = board }))
+            // `reviews` (TaskIssue.Reviews, task 7e033766): another login's pull request the inbox took for review asks its
+            // owner too, since the owner's own task answers for it with the author marker.
+            .Bind(x => x.Board.AddIssue(x.Id, thread.Link, IssueSide.Picked, at, since.HasValue ? since.Value : null, clicked, reviews).Map(board => x with { Board = board }))
             .Bind(x => x.Board.Assign(x.Id, assignee, at).Map(board => x with { Board = board }))
             .Bind(x => relatedTo.HasValue ? x.Board.Relate(x.Id, relatedTo.Value, at).Map(board => x with { Board = board }) : Result.Success(x))
             .Bind(x => unclaimed ? x.Board.SetUnclaimed(x.Id, on: true).Map(board => x with { Board = board }) : Result.Success(x))

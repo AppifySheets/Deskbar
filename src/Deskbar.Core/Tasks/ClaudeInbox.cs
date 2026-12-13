@@ -446,7 +446,7 @@ public sealed class ClaudeInbox : IDisposable
             .ObserveOn(scheduler)
             .SelectMany(before => before.IsFailure
                 ? Stop(thread.Link.Key, $"cannot read {thread.Link.Key}: {before.Error}")
-                : again.HasValue && !InboxRules.AskedSince(before.Value.Comments, who, again.Value.ClosedAt)
+                : again.HasValue && !InboxRules.AskedSince(before.Value.Comments, who, again.Value.ClosedAt, InboxRules.Reviews(thread, who))
                     ? Refuse(thread, "its task is closed and nothing new was asked on it since (the move was a bot, a label, a commit or others talking)")
                     : Settle(thread, before.Value, who, won,
                         whenNobody: posts
@@ -579,7 +579,9 @@ public sealed class ClaudeInbox : IDisposable
         var assigner = !wasIntake && assigners.TryGetValue(key, out var actor) ? actor : asked.Assigner;
         assigners.Remove(key);
         var where = place(TaskIssueBody.PlacementRepo(thread.Link, thread.Body));
-        tasks.TakeThread(thread with { Body = asked.Question }, assigner, where, again.Map(a => a.ClosedTaskId), again.Map(a => a.ClosedAt))
+        // `who` is this login: a pull request someone else wrote is taken for review (InboxRules.Reviews, task 7e033766).
+        tasks.TakeThread(thread with { Body = asked.Question }, assigner, where, again.Map(a => a.ClosedTaskId), again.Map(a => a.ClosedAt),
+                InboxRules.Reviews(thread, who))
             .Tap(task => trace?.Invoke($"claude inbox: took {key} as task {task.Id:N}" + (where.Folder.HasValue ? "" : " (no local clone: it waits for its person)")))
             .Tap(task => where.Folder.Tap(folder => start(task, folder)))
             .TapError(error => trace?.Invoke($"claude inbox: claimed {key} but could not make its task: {error}"));
@@ -603,7 +605,7 @@ public sealed class ClaudeInbox : IDisposable
     static (string Assigner, string Question) Asked(InboxThread thread, IssueFacts facts, string who, bool intake) =>
         thread.Link.Kind == IssueKind.PullRequest && !intake
         && facts.Comments
-            .Where(c => InboxRules.Asks(c, who))
+            .Where(c => InboxRules.Asks(c, who, InboxRules.Reviews(thread, who)))
             .OrderBy(c => c.Id)
             .TryLast() is { HasValue: true } asked
             ? (asked.Value.Login, WithoutMarker(asked.Value.Body))

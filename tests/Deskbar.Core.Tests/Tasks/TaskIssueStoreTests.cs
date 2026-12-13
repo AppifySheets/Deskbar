@@ -249,6 +249,24 @@ public sealed class TaskIssueStoreTests : IDisposable
         Assert.False(new JsonTaskStore(dir).Load().Value.Tasks.Single().Issues.Single(i => i.Link.Number == 7).Clicked);
     }
 
+    // Deskbar task 7e033766: the review bit (TaskIssue.Reviews) survives a save and a load and is written only when true.
+    [Fact]
+    public void A_reviewed_thread_round_trips_and_only_true_is_written()
+    {
+        var (board, task) = Made();
+        var pull = new IssueLink("o", "r", 7, IssueKind.PullRequest);
+        var other = new IssueLink("o", "r", 8, IssueKind.PullRequest);
+        var saved = board.AddIssue(task.Id, pull, IssueSide.Picked, clock, null, reviews: true).Value
+            .AddIssue(task.Id, other, IssueSide.Picked, clock).Value;
+        var store = new JsonTaskStore(dir);
+
+        Assert.True(store.Save(saved).IsSuccess);
+        var issues = store.Load().Value.Tasks.Single().Issues;
+        Assert.True(issues.Single(i => i.Link.Number == 7).Reviews);
+        Assert.False(issues.Single(i => i.Link.Number == 8).Reviews);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(Path.Combine(dir, "tasks.json")), "\"reviews\""));
+    }
+
     [Fact]
     public void Stored_issue_reads_unchanged()
     {
