@@ -498,4 +498,77 @@ public sealed class RepoWatchRedMainTests
         Assert.Null(facts[1].MergedAt);
         Assert.Empty(facts[1].MergeChecks);
     }
+
+    // --- A RUN THAT ABORTS ITSELF (task 3a29edc2, report #85) -------------------------------------------------------------
+
+    [Fact]
+    public void QueryAsksForStepsOnMainsHeadOnly()
+    {
+        var query = RepoWatch.Query([Pr1]);
+        Assert.Contains("defaultBranchRef { name target { oid ... on Commit { statusCheckRollup { contexts(first: 50) { nodes { __typename "
+            + "... on CheckRun { name status conclusion detailsUrl steps(first: 50) { nodes { conclusion } } }", query);
+        // One steps connection only: the merge commits' checks do not ask for steps (GraphQL cost 1 to 8, measured).
+        Assert.Equal(1, query.Split("steps(").Length - 1);
+    }
+
+    // The shape measured on personalized-health's run 49083336923 (2026-12-13): the tests job CANCELLED with its Test step
+    // FAILURE, so main is red; Release and Stacks pull request CANCELLED with no failed step, as a concurrency cancel is,
+    // stay not red.
+    [Fact]
+    public void ACancelledCheckWithAFailedStepIsRed()
+    {
+        const string json = """
+            {"data":{"repository":{"p1":{"state":"OPEN","mergeable":"MERGEABLE","baseRefName":"main","baseRef":{"target":{"oid":"abc"}},"mergeCommit":null},
+            "defaultBranchRef":{"name":"main","target":{"oid":"cff397a2","statusCheckRollup":{"contexts":{"nodes":[
+            {"__typename":"CheckRun","name":"Changes","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://x/changes","steps":{"nodes":[{"conclusion":"SUCCESS"}]}},
+            {"__typename":"CheckRun","name":"tests / Tests","status":"COMPLETED","conclusion":"CANCELLED","detailsUrl":"https://x/tests","steps":{"nodes":[{"conclusion":"SUCCESS"},{"conclusion":"FAILURE"},{"conclusion":"SUCCESS"}]}},
+            {"__typename":"CheckRun","name":"Release","status":"COMPLETED","conclusion":"CANCELLED","detailsUrl":"https://x/release","steps":{"nodes":[{"conclusion":"SUCCESS"},{"conclusion":"CANCELLED"}]}},
+            {"__typename":"CheckRun","name":"Stacks pull request","status":"COMPLETED","conclusion":"CANCELLED","detailsUrl":"https://x/stacks","steps":{"nodes":[]}}]}}}}}}}
+            """;
+
+        var main = RepoWatch.ParseRepository([Pr1], json).Value.Single().Main.Value;
+
+        Assert.Equal([CheckState.Passed, CheckState.Failed, CheckState.Other, CheckState.Other], main.Checks.Select(c => c.State));
+        Assert.Equal("https://x/tests", main.Checks[1].Url);
+    }
+
+    // A merged pull request whose merge commit is main's head takes main's step-aware checks, so Breaking finds the merge
+    // that broke main although its own (stepless) checks say only cancelled; another merge keeps its own checks.
+    [Fact]
+    public void AMergeOnMainsHeadTakesMainsChecks()
+    {
+        const string json = """
+            {"data":{"repository":{"p1":{"state":"MERGED","mergeable":"UNKNOWN","baseRefName":"main","baseRef":{"target":{"oid":"abc"}},
+            "mergedAt":"2026-12-13T08:00:00Z","mergeCommit":{"oid":"cff397a2","statusCheckRollup":{"contexts":{"nodes":[
+            {"__typename":"CheckRun","name":"tests / Tests","status":"COMPLETED","conclusion":"CANCELLED","detailsUrl":"https://x/tests"}]}}}},
+            "p2":{"state":"MERGED","mergeable":"UNKNOWN","baseRefName":"main","baseRef":{"target":{"oid":"abc"}},
+            "mergedAt":"2026-12-13T07:00:00Z","mergeCommit":{"oid":"older","statusCheckRollup":{"contexts":{"nodes":[
+            {"__typename":"CheckRun","name":"tests / Tests","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://x/old"}]}}}},
+            "defaultBranchRef":{"name":"main","target":{"oid":"cff397a2","statusCheckRollup":{"contexts":{"nodes":[
+            {"__typename":"CheckRun","name":"tests / Tests","status":"COMPLETED","conclusion":"CANCELLED","detailsUrl":"https://x/tests","steps":{"nodes":[{"conclusion":"FAILURE"}]}}]}}}}}}}
+            """;
+
+        var facts = RepoWatch.ParseRepository([Pr1, Pr2], json).Value;
+
+        Assert.Equal([new MainCheck("tests / Tests", "https://x/tests", CheckState.Failed)], facts[0].MergeChecks);
+        Assert.Equal([new MainCheck("tests / Tests", "https://x/old", CheckState.Passed)], facts[1].MergeChecks);
+    }
+
+    // A merge that landed after main was already seen red did not break it (task 3a29edc2's review): with a run that aborts
+    // itself, only main's head reads red, so once a later merge sits on top it fails the same check and would otherwise be
+    // named the culprit when the poll looks for an owner again. Nobody owns the fix here, and nobody is made to.
+    [Fact]
+    public void AMergeAfterMainWentRedIsNotTheCulprit()
+    {
+        var (board, ids) = Board(Pr2, Pr3);
+        var first = Poll(RepoWatchState.Empty, board, Open(Pr2, HeadChecks.Pending, RedMain));
+        Assert.True(first.State.RedMains[Repository].Owner.HasNoValue);
+
+        var later = Now.AddMinutes(20);
+        var step = RepoWatch.Poll(first.State, board, Repository,
+            [Open(Pr2, HeadChecks.Pending, RedMain), Merged(Pr3, Now.AddMinutes(10), "3333333aaa", ("build", CheckState.Failed))], later);
+
+        Assert.True(step.State.RedMains[Repository].Owner.HasNoValue);
+        Assert.DoesNotContain(step.Nudges, n => n.TaskId == ids[1]);
+    }
 }

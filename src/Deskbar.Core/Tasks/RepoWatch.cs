@@ -614,7 +614,17 @@ public static partial class RepoWatch
             var rebaseAllowed = !(repository.TryGetProperty("rebaseMergeAllowed", out var allowed) && allowed.ValueKind == JsonValueKind.False);
             return links
                 .Select(link => repository.TryGetProperty(Alias(link), out var pull) && pull.ValueKind == JsonValueKind.Object
-                    ? ParsePull(link, pull).Map(facts => facts with { Main = main, RebaseMergeAllowed = rebaseAllowed })
+                    ? ParsePull(link, pull).Map(facts => facts with
+                    {
+                        Main = main,
+                        RebaseMergeAllowed = rebaseAllowed,
+                        // A merge whose commit is main's head takes main's checks (task 3a29edc2): only those carry the
+                        // steps that make a self-aborted run red (RepoWatch.RedMain.cs, MainChecksFragment), so Breaking
+                        // still finds the merge that broke main when its run shows cancelled.
+                        MergeChecks = main.HasValue && facts.MergeCommit.HasValue && facts.MergeCommit.Value == main.Value.Head
+                            ? main.Value.Checks
+                            : facts.MergeChecks,
+                    })
                     : Result.Failure<PullFacts>($"gh's answer has nothing for {link.Label}: {json}"))
                 .Combine()
                 .Map(facts => (IReadOnlyList<PullFacts>)facts.ToArray());
