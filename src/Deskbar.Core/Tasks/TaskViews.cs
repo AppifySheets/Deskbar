@@ -645,8 +645,15 @@ public static class TaskViews
         if (task.ParentId is { HasValue: true } parent && parent.Value != task.Id && ids.Contains(parent.Value) && openThreads.Contains(parent.Value))
             return listed;
         // Grouped over a board of this one task, so it lands in the group its own status, flags and session give it.
-        var own = Grouped(new TaskBoard([task]), FilterListing(task), TaskWorkspaceFilter.All, TaskAssigneeFilter.All, busy, hollow)
-            .FirstOrDefault();
+        //
+        // A TASK WAITING FOR ITS "CLOSE WHEN FINISHED" KEEPS ITS OPEN PAGE (Deskbar task 25497b6c, Petre: "close when done
+        // button closes the conversation if it's inside the inbox strip"). The mark takes the task out of every list
+        // (TaskItem.AwaitsFinishedClose, IsOutOfView), so grouped as it is it lands in no group and the redraw closed the page
+        // he had just pressed the button on. Its group is found as if it were unmarked, and the task itself, mark and all,
+        // goes in it, so the page still draws "Keep open" on the button. Only the open page's task: the lists still hide it.
+        var groupedAs = task.AwaitsFinishedClose ? task with { CloseWhenFinished = false } : task;
+        var own = Grouped(new TaskBoard([groupedAs]), FilterListing(groupedAs), TaskWorkspaceFilter.All, TaskAssigneeFilter.All, busy, hollow)
+            .FirstOrDefault() is { } found ? found with { Tasks = [task] } : null;
         if (own is null) return listed;
         return listed.Any(g => g.Kind == own.Kind)
             ? listed.Select(g => g.Kind == own.Kind ? g with { Tasks = [.. g.Tasks, task] } : g).ToArray()

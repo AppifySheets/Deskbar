@@ -3604,8 +3604,8 @@ public partial class TasksWindow : Window
     // since a tick is what closes a task everywhere else in the app. Shown while Stop is (a turn runs), and on a task that
     // already carries the mark, where it reads "Keep open" with the tick on blue and takes the mark back.
     //
-    // A press marks the task (TaskService.SetCloseWhenFinished): it leaves the lists and the bar at once, and the page goes
-    // back to the list, since the task is no longer in view. The end of the turn closes it (TaskBoard.FinishedTurn); a turn
+    // A press marks the task (TaskService.SetCloseWhenFinished): it leaves the lists and the bar at once, and the page stays
+    // open on it with Keep open on the button (task 25497b6c). The end of the turn closes it (TaskBoard.FinishedTurn); a turn
     // that ends on a question brings it back with the question, the mark dropped.
     internal const string CloseWhenFinishedText = "Close when finished";
     internal const string KeepOpenText = "Keep open";
@@ -3638,15 +3638,17 @@ public partial class TasksWindow : Window
             },
         }, marked ? KeepOpenText : CloseWhenFinishedText, () =>
         {
-            // Marked and out of view: back to the list (or the parent's page), as the task has left it. Kept open again:
-            // the page stays, and the redraw turns the button back (ListRowSignature carries the mark).
+            // THE PAGE STAYS, wherever it is drawn: the press only marks the task (or takes the mark back), and the redraw
+            // turns the button into Keep open (ListRowSignature carries the mark), so the press can be taken back while
+            // the chat is still in front of him. The task leaves the lists and the bar, not the page he is reading.
             //
-            // NOT IN A TASK'S OWN WINDOW (Deskbar task 604c3fc6, "makes window go blank for a few seconds"). The window's
-            // page has no list behind it: going back emptied the page the window shows, and nothing drew it again until
-            // the next change on the board put the page back. The window keeps showing its task, with Keep open on the
-            // button so the press can be taken back, as a close's Undo stays in the window. The turn's end closes the task
-            // but not the window (a window closes only on a close pressed in it, or its task deleted).
-            if (set(id, !marked) && !marked && inboxPage == id && !pageInWindow) BackFromPage();
+            // In a task's own window first (Deskbar task 604c3fc6, "makes window go blank for a few seconds"): the window's
+            // page has no list behind it, and going back emptied it. Then in the Inbox panel too (Deskbar task 25497b6c,
+            // Petre: "close when done button closes the conversation if it's inside the inbox strip"): going back to the
+            // list there took the chat away mid-turn, the very turn he wanted to watch finish. The panel's view keeps the
+            // marked task's row while its page is open (TaskViews.WithOpenPage), so the page has a row to draw from.
+            // The turn's end closes the task and leaves the page open on it, as a close by a session does; back leaves it.
+            set(id, !marked);
         }, new Thickness(0), ignoredWhen: ClickIgnored);
         button.Background = Brushes.Transparent;
         button.ToolTip = marked ? KeepOpenTip : CloseWhenFinishedTip;
