@@ -2168,9 +2168,18 @@ public sealed class ClaudeTaskActions : IDisposable
     // in): Petre answered a question with "b" at 11:37:41 and at 11:37:44 the page's header said "Claude is idle" over a
     // chat already showing "Working", the list not read since his prompt. Only the hooks' half of Waking: a message being
     // taken to a session (TakingMessage) stays apart, for the halo reason TakingMessage(TaskItem) gives.
+    //
+    // A session on the paired server (TaskSession.Hosted, Deskbar task 5602b339) is never in this PC's list, so
+    // activity.Working never holds it, and TurnBegan only covers it until the next list is read. Counted by the list alone
+    // it showed idle a few seconds into every turn: the tasks panel put its task under IDLE while the task's page, which
+    // goes by the server's rows (SessionsOf, TaskViews.SessionList's hostedBusy), said "Working" (Deskbar task c19e78c1).
+    // So it is working here by the same rule the page uses: the server's latest rows say busy, or its hooks saw a turn
+    // begin. A session that moved to another task is left out, as SessionList shows it over.
     public int WorkingCount(TaskItem task) =>
         Latest.HasValue
-            ? task.Sessions.Count(s => s.IsLive && (activity.Working.Contains(s.Id) || TurnBegan(s.Id)))
+            ? task.Sessions.Count(s => s.IsLive && (s.Hosted
+                ? !s.Moved && (seams.HostedBusy(s.Id) || TurnBegan(s.Id))
+                : activity.Working.Contains(s.Id) || TurnBegan(s.Id)))
             : 0;
 
     bool TurnBegan(string sessionId) => activity.TurnBeganSinceList(sessionId, tasks.TurnsStarted, tasks.TurnsEnded, scheduler.Now);
