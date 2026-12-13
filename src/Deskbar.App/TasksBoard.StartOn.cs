@@ -27,25 +27,27 @@ public sealed partial class TasksBoard
     // The task's pin, none for auto.
     Maybe<string> StartOnOf(Guid id) => tasks.Board.Tasks.TryFirst(t => t.Id == id).Bind(t => t.StartOn);
 
-    // A menu's pick: the pin stored, then the start "Start Claude on this" makes. A refused pin starts nothing and says why
-    // on the task's line.
+    // A menu's pick: the pin stored, then the start "Start Claude on this" makes. A refused word or pin starts nothing and
+    // says why on the task's line, rather than clearing the pin it had.
     void StartOn(Guid id, string word, Action<Guid> start) =>
-        Report(tasks.SetStartOn(id, Pin(word)), id).Tap(() => start(id));
+        Report(Pin(word).Bind(pin => tasks.SetStartOn(id, pin)), id).Tap(() => start(id));
 
-    // The pill's pick, waiting for the add (AddNote applies it).
-    void NextAddStartsOn(Maybe<string> word) => nextAddStartsOn = word.Bind(w => Pin(w));
+    // The pill's pick as given, waiting for the add (PinAdded reads it).
+    void NextAddStartsOn(Maybe<string> word) => nextAddStartsOn = word;
 
-    // Stores the pill's word on the task just added, then forgets it, so a later add is not pinned by accident.
+    // Stores the pill's word on the task just added, then forgets it, so a later add is not pinned by accident. A refused
+    // word shows on the new task's line.
     void PinAdded(Guid id)
     {
         var word = nextAddStartsOn;
         nextAddStartsOn = Maybe<string>.None;
-        word.Tap(w => Report(tasks.SetStartOn(id, w), id));
+        word.Tap(w => Report(Pin(w).Bind(pin => tasks.SetStartOn(id, pin)), id));
     }
 
-    // "auto" is no pin; any other word is stored as SessionHosting.Parse keeps it, as `task start --on` stores it.
-    static Maybe<string> Pin(string word) =>
-        SessionHosting.Parse(word).Match(parsed => parsed == SessionHosting.Auto ? Maybe<string>.None : Maybe.From(parsed), _ => Maybe<string>.None);
+    // "auto" is no pin; any other word is stored as SessionHosting.Parse keeps it, as `task start --on` stores it, and a word
+    // it refuses is a failure the caller reports (review of PR 4: it used to clear the pin silently).
+    static Result<Maybe<string>> Pin(string word) =>
+        SessionHosting.Parse(word).Map(parsed => parsed == SessionHosting.Auto ? Maybe<string>.None : Maybe.From(parsed));
 }
 
 internal sealed partial record TasksWindowActions

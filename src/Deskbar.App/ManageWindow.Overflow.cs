@@ -37,7 +37,12 @@ public partial class ManageWindow
 
     // A line's controls, made once, repainted by ShowOverflow.
     sealed record OverflowRow(OverflowLine Line, TextBlock Same, StackPanel Editor, TextBox Box, TextBlock DefaultNote,
-        Button Stricter, StackPanel EditButtons);
+        Button Stricter, StackPanel EditButtons)
+    {
+        // The stored value the box was last written from (review of PR 4): the box is written only when the stored value
+        // changes, so a number typed and not yet applied survives the repaints (every link change, every 30 s).
+        public int? Painted { get; set; }
+    }
 
     IReadOnlyList<OverflowRow> overflowRows = [];
     // The lines "Set stricter" opened that have no value stored yet (UI thread).
@@ -159,7 +164,11 @@ public partial class ManageWindow
             row.Editor.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
             row.EditButtons.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
             row.DefaultNote.Text = row.Line.Default(inherited);
-            if (!row.Box.IsKeyboardFocusWithin && stored is { } value) row.Box.Text = value.ToString();
+            if (stored != row.Painted)
+            {
+                row.Painted = stored;
+                if (stored is { } value) row.Box.Text = value.ToString();
+            }
         });
         ShowThisPc();
     }
