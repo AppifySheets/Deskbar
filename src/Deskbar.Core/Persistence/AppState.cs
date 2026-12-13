@@ -448,6 +448,22 @@ public sealed record AppState(
     // always dials the server, never the other way). A machine may be server and client at once.
     public bool RemoteServer { get; init; }
 
+    // Whether the Claude inbox (ClaudeInbox, App.Inbox.cs) takes threads labelled `claude` on this PC. Never on a PC that
+    // runs sessions for another one AND has a client paired (`clientPaired`, read from the link's stored client keys by
+    // the caller, since they are a secret and not state). Both PCs ask GitHub as the same login, and the first to post a
+    // claim wins the thread (InboxRules.EarliestClaim). A server is always on and often answers first, so it won, made the
+    // task on its OWN board and started the session there, where nobody looks: the board the person reads is the
+    // client's, which saw the server's claim and left the thread alone (stock PR 754, 2026-12-13: the review ran and its
+    // question sat unseen on the server). With the server out of the race the client takes the thread onto the board the
+    // person reads, and the client's own placement (`remote run-on`) decides whether the session runs there or on the
+    // server.
+    // The role switch alone is not enough: it can be on with nobody paired yet (or unpaired since), and then this PC is
+    // the only one that could take a thread, so it keeps its inbox.
+    // KNOWN TRADE-OFFS: while the client PC is off, nothing takes a labelled thread (the client's inbox takes it when it
+    // is back); two PCs that each serve the other both stay out, and a person who reads the SERVER's board loses its
+    // inbox. Both need the person to say which board is theirs, which no setting does yet.
+    public bool ClaudeInboxInEffect(bool clientPaired) => ClaudeTasksInEffect && !(RemoteServer && clientPaired);
+
     // "Root folder for remote work": where the server puts the work the other PC sends. Null until set.
     public string? RemoteWorkRoot { get; init; }
 
