@@ -345,6 +345,57 @@ public sealed class RepoWatchRedMainTests
         Assert.Contains($"task {ids[0].ToString()[..8]} \"Task for 1\" owns its fix", Assert.Single(step.Nudges, n => n.TaskId == ids[1]).Text);
     }
 
+    // Report #80: after a restart the watch sees main red afresh. The task whose merge broke it already has its fix open off
+    // main, opened after that merge and with its checks passed: it owns the fix and is not told again, and the other task
+    // still hears who owns it. Checks still running or failed, or a pull request opened before the merge (the task's next
+    // feature, say), and the owner is told as before (review finding: else nobody tells it that it owns main's fix).
+    [Theory]
+    [InlineData(HeadChecks.Success, 1, false)]
+    [InlineData(HeadChecks.Pending, 1, true)]
+    [InlineData(HeadChecks.Failure, 1, true)]
+    [InlineData(HeadChecks.Success, -1, true)]
+    public void ACulpritWithItsFixOpenIsNotToldAgain(HeadChecks fixChecks, int openedHoursAfterMerge, bool told)
+    {
+        var (made, ids) = Board(Pr1, Pr3);
+        var board = made.AddPullRequest(ids[0], Pr2, Now).Value;
+        var mergedAt = Now.AddHours(-17);
+
+        var step = Poll(RepoWatchState.Empty, board,
+            Merged(Pr1, mergedAt, "38f81c2aaa", ("plan", CheckState.Passed), ("build", CheckState.Failed)),
+            Open(Pr2, fixChecks, RedMain) with { CreatedAt = mergedAt.AddHours(openedHoursAfterMerge) },
+            Open(Pr3, HeadChecks.Failure, RedMain));
+
+        Assert.Equal(ids[0], step.State.RedMains[Repository].Owner.Value);
+        Assert.Equal(told, step.Nudges.Any(n => n.TaskId == ids[0]));
+        Assert.Contains($"task {ids[0].ToString()[..8]} \"Task for 1\" owns its fix", Assert.Single(step.Nudges, n => n.TaskId == ids[1]).Text);
+    }
+
+    // A colleague's pull request recorded on the culprit's task is no fix of its own (ViewerDidAuthor false): told as before.
+    [Fact]
+    public void AColleaguesOpenPullRequestDoesNotHoldTheOwnersNudge()
+    {
+        var (made, ids) = Board(Pr1);
+        var board = made.AddPullRequest(ids[0], Pr2, Now).Value;
+
+        var step = Poll(RepoWatchState.Empty, board,
+            Merged(Pr1, Now.AddHours(-17), "38f81c2aaa", ("plan", CheckState.Passed), ("build", CheckState.Failed)),
+            Open(Pr2, HeadChecks.Success, RedMain) with { CreatedAt = Now.AddHours(-1), ViewerDidAuthor = false });
+
+        Assert.Contains("so you own its fix", Assert.Single(step.Nudges, n => n.TaskId == ids[0]).Text);
+    }
+
+    // The pull request's createdAt is asked for and read (report #80).
+    [Fact]
+    public void ParsesWhenAPullRequestWasOpened()
+    {
+        Assert.Contains("createdAt mergedAt", RepoWatch.Query([Pr1]));
+        const string json = """
+            {"data":{"repository":{"p1":{"state":"OPEN","mergeable":"MERGEABLE","baseRefName":"main","baseRef":{"target":{"oid":"abc"}},"createdAt":"2026-12-12T19:40:00Z","mergeCommit":null}}}}
+            """;
+
+        Assert.Equal(new DateTimeOffset(2026, 12, 12, 19, 40, 0, TimeSpan.Zero), RepoWatch.ParseRepository([Pr1], json).Value.Single().CreatedAt);
+    }
+
     // Two tracked merges failed the same check: the earlier one broke main, the later only merged onto a red main.
     [Fact]
     public void TheEarliestFailedMergeOwnsTheFix()
