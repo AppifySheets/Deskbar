@@ -685,6 +685,21 @@ public static class ClaudeStart
     public static string AttachTitle(string taskTitle, Guid taskId) => WindowText(taskTitle) + TaskMark(taskId) + TitleSuffix;
 
     /// <summary>
+    /// The title of the window Open Claude opens on a session this PC runs for ANOTHER PC (the "Running for" rows,
+    /// TasksWindow.Hosted.cs): <c>For DESKTOP-X: Fix the bar · Claude</c>, made safe for wt's command line as
+    /// <see cref="AttachTitle(string)"/> makes a task's.
+    /// </summary>
+    //
+    // Task 153d9ac4: the hosted row passed "For {client}: {title}" to wt raw. A task titled "Hosted sessions missing on
+    // both machines; server filter shows pinned" was split by wt at its ';' into two commands: a tab titled "For
+    // DESKTOP-EUMPUNP: Hosted sessions missing on both machines" running the default shell, and a second one that tried
+    // to launch " server filter shows pinned..." as a program and failed with 0x80070002, "The system cannot find the
+    // file specified". The client's name and the title now go through the same cleaning as every other session window,
+    // and the window ends with TitleSuffix like them, so the bar draws Claude's icon for it too. The client's own task id
+    // is not known here (the row is read-only and keyed by the client), so the window is found again by this exact title.
+    public static string HostedAttachTitle(string client, string taskTitle) => AttachTitle($"For {client}: {taskTitle}");
+
+    /// <summary>
     /// Whether a window title is one <see cref="AttachTitle(string, Guid)"/> gave a window on this task, whatever the
     /// task's title was then.
     /// </summary>
