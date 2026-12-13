@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>A more compact task list</title>
+<meta name="claude:search" content="A mockup comparing today's tasks panel list in Deskbar with three more compact versions: tighter spacing, tighter spacing with finished subtasks folded into one line, and one row per task.">
+<style>
+:root{--bg:#0b0d12;--ink:#eef1f6}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Segoe UI",system-ui,sans-serif}
+main{max-width:1820px;margin:auto;padding:20px 16px 48px}
+a{color:#8ab4ff}
+h1{font-size:30px;line-height:1.1;margin:6px 0 10px;font-weight:700}
+p{max-width:90ch;margin:0 0 8px;color:#c9d0db}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(400px,1fr));gap:16px;margin-top:16px;align-items:start}
+.opt h3{margin:0;font-size:17px}.opt .why{font-size:13px;color:#aab4c4;margin:2px 0 8px;min-height:58px}
+.opt.rec .pn{outline:2px solid #4dd4ff}
+.tag{display:inline-block;background:#4dd4ff;color:#06222c;font-size:12px;font-weight:600;border-radius:99px;padding:0 8px;margin-left:6px;vertical-align:2px}
+.h{font-size:12px;color:#8a94a6;margin:0 0 6px}.h b{color:#eef1f6}
+
+/* The panel. Colours are InboxLook's (InboxMarks.cs). */
+.pn{background:#0f1218;border-radius:10px;padding:6px 0 8px;font-family:"Segoe UI",system-ui,sans-serif;width:420px;max-width:100%;overflow:hidden}
+.ln{display:grid;grid-template-columns:var(--tile) 1fr auto;margin:0 6px var(--gap);padding:var(--pad);border-radius:12px;cursor:default}
+.ln:hover{background:#161a22}
+.ln.nest{margin-left:30px}
+.tile{width:var(--tile);height:var(--tile);border-radius:var(--rad);background:#1f2531;display:grid;place-items:center;font-size:calc(var(--tile)*.42);color:#8a94a6}
+.tile.ask{background:#3a2c12;color:#ffc25a}
+.tile.ok{color:#dde2ea}
+.mid{margin:0 var(--midm);overflow:hidden}
+.t{font-size:var(--tfs);line-height:var(--tlh);font-weight:500;color:#eef1f6;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.t.b{font-weight:700}
+.s{font-size:var(--sfs);line-height:var(--slh);color:#b6becc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+.r{font-size:12px;color:#8a94a6;text-align:right;padding-top:2px;white-space:nowrap}
+.r.am{color:#ffc25a;font-weight:600}
+.arrow{color:#ff6b6b}
+.sec{font-size:var(--secfs);font-weight:600;color:#8a94a6;letter-spacing:.02em;margin:var(--secm)}
+.sec b{color:#b6becc;margin-left:6px}.sec i{font-style:normal;font-weight:400;color:#8a94a6;margin-left:7px;letter-spacing:0;font-size:12px}
+.sec.u{margin-left:24px}
+.ws{border-top:1px solid #232a36;margin:var(--wsm);padding-top:var(--wsp);display:flex;align-items:center;font-size:13.5px;font-weight:600}
+.ws.first{border-top:0}
+.ws .ch{width:14px;color:#8a94a6;font-size:9px}
+.ws .dot{width:8px;height:8px;border-radius:50%;margin-right:7px}
+.ws .n{font-weight:400;color:#8a94a6;font-size:12.5px;margin-left:7px}
+.ws .sum{font-weight:400;color:#8a94a6;font-size:11.5px;margin-left:10px}
+.shelf{margin-top:var(--shm)}
+.shelf .cap{font-size:10.5px;font-weight:600;color:#8a94a6;margin-left:4px}
+.sub{display:flex;align-items:center;height:var(--shh);font-size:12.5px;color:#8a94a6;gap:6px;padding-left:4px}
+.sub span:last-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sub .st{flex:none;width:var(--sht);height:var(--sht);border-radius:5px;background:#1f2531;display:grid;place-items:center;font-size:9px}
+.sub.done span:last-child{text-decoration:line-through}
+.sub.more{color:#8a94a6}
+.sub.more u{text-decoration:none;border-bottom:1px dotted #8a94a6}
+
+/* One row per task (C): the title and its status line share the row. */
+.one .t{-webkit-line-clamp:1;display:block;white-space:nowrap;text-overflow:ellipsis}
+.one .t .sx{font-weight:400;color:#b6becc;font-size:12.5px;margin-left:8px}
+
+/* Today's sizes, from TasksWindow.InboxLine.cs and TasksWindow.Inbox.cs */
+.today{--tile:36px;--rad:11px;--pad:8px;--gap:1px;--midm:11px;--tfs:13.5px;--tlh:18px;--sfs:12.5px;--slh:17px;
+  --secfs:11px;--secm:10px 10px 5px;--wsm:10px 10px 0 4px;--wsp:8px;--shm:4px;--shh:22px;--sht:20px}
+/* A and B: the same line, everything a notch smaller */
+.tight{--tile:28px;--rad:9px;--pad:5px 8px;--gap:0px;--midm:9px;--tfs:13px;--tlh:17px;--sfs:12px;--slh:16px;
+  --secfs:10.5px;--secm:6px 10px 2px;--wsm:6px 10px 0 4px;--wsp:5px;--shm:2px;--shh:18px;--sht:15px}
+/* C: one row */
+.one{--tile:22px;--rad:7px;--pad:4px 8px;--gap:0px;--midm:8px;--tfs:13px;--tlh:22px;--sfs:12px;--slh:16px;
+  --secfs:10.5px;--secm:6px 10px 2px;--wsm:6px 10px 0 4px;--wsp:5px;--shm:0px;--shh:18px;--sht:15px}
+.one .r{padding-top:3px}
+</style></head><body><main>
+<p><a href="https://deskbar.app/task#74062a9a-c7bd-4ef9-a39f-6a979fd61acb">Deskbar task 74062a9a</a></p>
+<h1>A more compact task list</h1>
+<p>The same tasks in each panel, at the panel's usual 420 DIP width. The leftmost one is today's sizes, taken from the code. The number above each panel is its height in this page and how much shorter it is than today.</p>
+<p>I recommend <b>B</b>. A line keeps its two rows: the title, then the status line saying what is going on or what you have to do. The space comes from padding, a smaller mark tile and tighter section captions. The biggest single saving is the parent's list of subtasks: finished subtasks fold into one "5 done" line, and only the open ones keep a line each. <b>C</b> saves the most, but its one-row lines cut the status line short at the panel's width, and that line is the reason to read the list.</p>
+<div class="cols" id="cols"></div>
+</main>
+<script>
+// One set of tasks, drawn in each look. ask = the amber question mark, run = the pause mark, ok = finished.
+const T={
+ pinned:{mark:'run',title:'<span class="arrow">↑</span> let\'s start using another pc for work, what should i do?',status:'Fixes live-checked in 2.6.228; probes closed',time:'2h',
+   subs:[['Diag C: start on IT-PC094',1],['Diag B: start here',1],['Probe E: hosted lifecycle check',1],['Hosted sessions missing on both machines; server filter shows pinned local tasks',1],['Diag A: default start',1]],open:1},
+ child:{mark:'run',title:'↳ Fix hosted session lifecycle bugs from the diagnostic run',status:'Live check handed to the parent session on the client',time:'1h',nest:1},
+ gph:[
+  {mark:'ask',title:'WEB-722: Credit-note add refusal and expired-password logon errors',status:'Decide whether I re-post a short pointer to my review on stock #757 with the asker marker',time:'3h'},
+  {mark:'ask',title:'Nightly IDrive backup of the Garage stock buckets',status:'Pick where the nightly Garage to IDrive backup runs. I build it once stock#752 is merged',time:'5h'},
+  {mark:'ask',title:'PR 716: review AddCustomerDiscountAgreement migration',status:'Apply 20261209081924_CustomerDiscountsSharedSchema on dev yourself, under your Windows login',time:'1d'}],
+ gphDone:{mark:'ok',title:'Should stock PR 757 have become a task?',status:'Done: sessions now assign PRs with the claude label · no live session',time:'1d'},
+ desk:[
+  {mark:'ask',title:'Skill: onboard another PC as a Deskbar server',status:'Pick where the server-onboarding skill lives. My pick is the repo: it changes with the remote code',time:'20m'},
+  {mark:'ask',title:'open claude does that. can i open that as a task in deskbar?',status:'Describe the screenshot in words: this task runs on IT-PC094, and its picture stayed on the machine',time:'40m'},
+  {mark:'ask',title:'Organize Manage into tabs',status:'Pick a layout in the Manage tabs mockup. I recommend A: a list down the left',time:'2h'},
+  {mark:'ask',title:'Memory 13:36: a command stopped for low memory',status:'Memory is still at 92% of 63.7 GB after I stopped the idle C# language server',time:'2h'}]
+};
+const icon={ask:'?',run:'❚❚',ok:'✓'};
+const tile=m=>`<div class="tile ${m}">${icon[m]}</div>`;
+
+// mode: 'all' lists every subtask (today, A); 'open' folds the finished ones into one line (B, C).
+function shelf(p,mode){
+  const head=`<div class="cap">${p.subs.length+p.open} SUBTASKS · ${p.open} OPEN</div>`;
+  if(mode==='all') return `<div class="shelf">${head}${p.subs.map(([n])=>`<div class="sub done"><span class="st">✓</span><span>${n}</span></div>`).join('')}</div>`;
+  // The one open subtask is the nested line right below the parent, so the shelf lists no open one here.
+  return `<div class="shelf"><div class="sub more"><span class="st">✓</span><u>${p.subs.length} done</u>&nbsp;· ${p.open} open below</div></div>`;
+}
+function line(x,look,mode){
+  const needs=x.mark==='ask';
+  const title=look==='one'
+    ? `<div class="t ${needs?'b':''}">${x.title}<span class="sx">${x.status}</span></div>`
+    : `<div class="t ${needs?'b':''}">${x.title}</div><div class="s">${x.status}</div>`;
+  return `<div class="ln ${x.nest?'nest':''}">${tile(x.mark)}<div class="mid">${title}${x.subs?shelf(x,mode):''}</div><div class="r ${needs?'am':''}">${x.time}</div></div>`;
+}
+const sec=(c,n,w,u)=>`<div class="sec ${u?'u':''}">${c}<b>${n}</b>${w?`<i>${w}</i>`:''}</div>`;
+const ws=(name,col,n,first,folded,sum)=>`<div class="ws ${first?'first':''}"><span class="ch">${folded?'▶':'▼'}</span><span class="dot" style="background:${col}"></span>${name}<span class="n">${n}</span>${sum?`<span class="sum">${sum}</span>`:''}</div>`;
+
+function panel(look,mode){
+  return `<div class="pn ${look}">`
+   +sec('PINNED',1,'kept on top')+line(T.pinned,look,mode)+line(T.child,look,mode)
+   +ws('GPH','#ff4f8b',4)+sec('QUESTIONS',3,'',1)+T.gph.map(x=>line(x,look,mode)).join('')
+   +sec('FINISHED',1,'',1)+line(T.gphDone,look,mode)
+   +ws('ecom','#ff4f8b',4,0,1,'Questions 4')
+   +ws('ecom-briefs','#ff4f8b',2,0,1,'Questions 1, To merge 1')
+   +ws('Deskbar','#d36bff',16)+sec('QUESTIONS',11,'',1)+T.desk.map(x=>line(x,look,mode)).join('')
+   +`</div>`;
+}
+const opts=[
+ {k:'today',look:'today',mode:'all',h:'Today',why:'36 DIP mark tile, 8 DIP padding, every subtask of a parent listed, finished ones struck through.'},
+ {k:'a',look:'tight',mode:'all',h:'A: tighter spacing',why:'Same two-row line. Mark tile 28, padding 5 above and below, title 13 and status line 12, captions closer to their lines. Subtask lines 18 high.'},
+ {k:'b',look:'tight',mode:'open',h:'B: A, and finished subtasks fold away',rec:1,why:'A, and a parent lists only its open subtasks; the finished ones become one "5 done" line that opens the task\'s page, where all are listed.'},
+ {k:'c',look:'one',mode:'open',h:'C: one row per task',why:'Title and status line on one row, a 22 DIP mark. The shortest, but at 420 DIP most status lines are cut after a few words.'}
+];
+document.getElementById('cols').innerHTML=opts.map(o=>`<div class="opt ${o.rec?'rec':''}"><h3>${o.h}${o.rec?'<span class="tag">recommended</span>':''}</h3><div class="why">${o.why}</div><div class="h" id="h-${o.k}"></div>${panel(o.look,o.mode)}</div>`).join('');
+// Measure each panel and say how much shorter it is than today's.
+requestAnimationFrame(()=>{
+  const p=[...document.querySelectorAll('.pn')].map(e=>e.getBoundingClientRect().height);
+  opts.forEach((o,i)=>document.getElementById('h-'+o.k).innerHTML=`<b>${Math.round(p[i])} px</b>`+(i?` · ${Math.round(100-100*p[i]/p[0])}% shorter than today`:' · today'));
+});
+</script></body></html>
