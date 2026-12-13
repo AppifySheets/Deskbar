@@ -8,13 +8,14 @@ namespace Deskbar.Windows.Performance;
 // path on any language of Windows, which is the one thing a counter path written in source needs.
 //
 // One query holds every counter and one PdhCollectQueryData samples them all at once. Rate counters (CPU
-// utility, disk idle time, GPU engine utilisation) are differences between two collections, so the first
+// time, disk idle time, GPU engine utilisation) are differences between two collections, so the first
 // reading after adding a counter has no value yet: the caller collects once up front and then once a tick.
 internal sealed class Pdh : IDisposable
 {
     const uint PDH_FMT_DOUBLE = 0x00000200;
-    // Without it PDH clips at 100, and "% Processor Utility" legitimately passes 100 on a boosting CPU.
-    // The caller clamps instead, after summing, so a sum of clipped parts never hides real load.
+    // Without it PDH clips each reading at 100. A GPU engine's load is a sum of per-process readings, so the
+    // caller clamps instead, after summing, and a sum of clipped parts never hides real load. % Disk Time may
+    // pass 100 with overlapping requests too; StatsMath.BusiestDisk only compares it and clamps the result.
     const uint PDH_FMT_NOCAP100 = 0x00008000;
     const uint Format = PDH_FMT_DOUBLE | PDH_FMT_NOCAP100;
     const uint PDH_MORE_DATA = 0x800007D2;
