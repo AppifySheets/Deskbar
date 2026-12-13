@@ -801,9 +801,15 @@ public sealed class HostedStarts : IDisposable
                 }
                 if (row is { State: HostedState.Ended, SessionId: { Length: > 0 } ended } && LiveHosted(row.TaskId, ended, server))
                 {
-                    trace($"hosted starts: {row.TaskId}'s session {ended} ended on {machine}");
+                    trace($"hosted starts: {row.TaskId}'s session {ended} ended on {machine}{TracedReason(row.Outcome)}");
                     tasks.SessionEnded(ended);
+                    Ended(row, machine);
                 }
+                // An ended session's reason that came after its end was first seen: Claude Code writes the job's last state
+                // a moment after the process goes, so the row that ended it may have had none. Ended changes the line only
+                // while it is still one this class wrote, so this writes once and then finds nothing to do.
+                else if (row is { State: HostedState.Ended, Outcome: not null, SessionId: { Length: > 0 } over })
+                    Ended(row, machine, over);
                 continue;
             }
             switch (row.State)
@@ -814,11 +820,11 @@ public sealed class HostedStarts : IDisposable
                 case HostedState.Running when entry.Target is not null && !AnswersResume(entry, row):
                     break;
                 case HostedState.Running when row.SessionId is { Length: > 0 } sessionId:
-                    Join(entry, sessionId, server, machine, running: true);
+                    Join(entry, sessionId, server, machine, running: true, row.Outcome);
                     break;
                 case HostedState.Starting when entry.Phase != Phase.Starting:
                     entries = entries.SetItem(row.TaskId, entry with { Phase = Phase.Starting });
-                    Line(row.TaskId, $"Starting on {machine}…");
+                    Line(row.TaskId, Starting(machine));
                     break;
                 // A refusal (server-first placement PR 3): this server is skipped for the start for two minutes and the start is
                 // placed again at once, so it goes to another server with room, or here, or waits with a line that says
@@ -856,7 +862,7 @@ public sealed class HostedStarts : IDisposable
                 // finding 1). Sending again would start the task anew on every pass.
                 case HostedState.Ended when entry.Phase == Phase.Starting:
                     if (row.SessionId is { Length: > 0 } endedId && !tasks.Board.Tasks.Any(t => t.Id == row.TaskId && t.Sessions.Any(s => s.Id == endedId)))
-                        Join(entry, endedId, server, machine, running: false);
+                        Join(entry, endedId, server, machine, running: false, row.Outcome);
                     else
                         Drop(row.TaskId, $"its session on {machine} ended before it was seen running", say: true);
                     break;
@@ -900,7 +906,11 @@ public sealed class HostedStarts : IDisposable
 
     // The session joins its task marked with the server that runs it (TaskSession.Host), which every local sweep then leaves
     // alone. The id comes from the pairing, so it is known even before the server's Welcome.
-    void Join(Entry entry, string sessionId, Guid server, string machine, bool running)
+    //
+    // A session already over when first seen (Deskbar task 16e20e78) gets why it ended on its line, as its job recorded it
+    // (HostedOutcome.Reason): the line was "Ran on <server> and ended." and nothing else, and the session had left no
+    // transcript to read either.
+    void Join(Entry entry, string sessionId, Guid server, string machine, bool running, HostedOutcome? outcome = null)
     {
         entries = entries.Remove(entry.Start.TaskId);
         sent = sent.Remove(entry.Start.TaskId);
@@ -909,11 +919,49 @@ public sealed class HostedStarts : IDisposable
             .Tap(() =>
             {
                 if (!running) tasks.SessionEnded(sessionId);
-                tasks.SetStatusLine(entry.Start.TaskId, running ? $"Running on {machine}." : $"Ran on {machine} and ended.");
+                tasks.SetStatusLine(entry.Start.TaskId, running ? Running(machine) : EndedLine(machine, outcome));
             })
             .TapError(e => trace($"hosted starts: {entry.Start.TaskId} could not join {sessionId}: {e}"));
-        trace($"hosted starts: {entry.Start.TaskId} {(running ? "runs" : "ran")} on {machine} as {sessionId}");
+        trace($"hosted starts: {entry.Start.TaskId} {(running ? "runs" : "ran")} on {machine} as {sessionId}"
+              + (running ? "" : TracedReason(outcome)));
     }
+
+    // ---- why a hosted session ended (Deskbar task 16e20e78) ----
+
+    // The lines this class writes on a task while its session runs on a server. A task whose line is still one of them when
+    // its session ends heard nothing from the session, so the line is ours to replace with why it ended; a line the session
+    // set itself (its status, what it waits on) is the session's last word and stays.
+    static string Running(string machine) => $"Running on {machine}.";
+    static string Starting(string machine) => $"Starting on {machine}…";
+
+    // "Ran on <server> and ended: <reason>." when the server sent one (an older server sends none), else the line as before.
+    static string EndedLine(string machine, HostedOutcome? outcome) =>
+        outcome?.Reason() is { HasValue: true } reason
+            ? $"Ran on {machine} and ended: {reason.Value.TrimEnd('.')}."
+            : $"Ran on {machine} and ended.";
+
+    // A hosted session that was running on its task ended: when the task's line is still the one this class wrote (the
+    // session never set its own), the line says why it ended, so the task does not keep reading "Running on <server>." with
+    // nothing running. Only on an open task: a closed one's line is its last word.
+    //
+    // With `last`, the late reason of a session already ended (Rows): only while that hosted session is still the task's
+    // last one and nothing is live on it, so a task started again since (here or on a server) keeps its own line.
+    void Ended(HostedRow row, string machine, string? last = null)
+    {
+        var task = tasks.Board.Tasks.FirstOrDefault(t => t.Id == row.TaskId && t.IsOpen);
+        if (task is null) return;
+        if (last is not null && (task.Sessions.Any(s => s.IsLive) || task.Sessions.LastOrDefault() is not { Hosted: true } final || final.Id != last))
+            return;
+        var line = task.StatusLine ?? "";
+        var next = EndedLine(machine, row.Outcome);
+        if (line == next || line.Length > 0 && line != Running(machine) && line != Starting(machine) && line != EndedLine(machine, null)) return;
+        tasks.SetStatusLine(row.TaskId, next).TapError(e => trace($"hosted starts: no status line on {row.TaskId}: {e}"));
+    }
+
+    // The reason, for the trace line of an end: the job's state, its last line and its last words as they came, so a later
+    // look at the trace has the whole of what the server said.
+    static string TracedReason(HostedOutcome? outcome) =>
+        outcome is { } o ? $" (job {o.State}; detail: {o.Detail ?? "none"}; result: {(o.Result is { } r ? r.Length > 120 ? r[..120] + "…" : r : "none")})" : "";
 
     // A waiting start that no longer applies. `say` puts why in the status line, for the ends the person should know about;
     // the others are replaced by what made them go (a start here, a closed task).

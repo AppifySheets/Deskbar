@@ -106,7 +106,8 @@ public sealed class RemoteHosting : IDisposable
         Func<IReadOnlyDictionary<string, long>>? sessionMemory = null,
         Func<int>? sessionsInTurn = null, Func<string, string, Maybe<HostedWarmth>>? warmth = null,
         Func<HostedLoad>? load = null, Func<string, string, Maybe<string>>? transcriptOf = null,
-        Func<string, string, string>? transcriptPathFor = null, Func<HostedRunRequest, IObservable<HostedRunPiece>>? run = null)
+        Func<string, string, string>? transcriptPathFor = null, Func<HostedRunRequest, IObservable<HostedRunPiece>>? run = null,
+        Func<string, Maybe<HostedOutcome>>? outcomeOf = null)
     {
         // Server-first placement PR 3b: where Claude Code reads a session's transcript in a folder of this PC (ClaudeTranscript.
         // PathOf under its claude home), so a moved session's staged transcript is put there before its resume. Without one
@@ -116,6 +117,9 @@ public sealed class RemoteHosting : IDisposable
         // And how a question's Run button runs here for a hosted session (HostedCommandRuns in the app): headless, its
         // output as it comes. Without one every RunCommand is answered with the reason.
         this.run = run;
+        // Deskbar task 16e20e78: why an ended hosted session ended, read from its background job's record by its short id
+        // (HostedOutcome.Of). None by default (a rig, the Linux host until it has one): its rows carry no reason.
+        this.outcomeOf = outcomeOf ?? (_ => Maybe<HostedOutcome>.None);
         this.sessionsInTurn = sessionsInTurn ?? (() => 0);
         // Part B: this PC's machine-busy state, sent on every set of rows so the client pauses hosted sessions while this PC
         // is busy. None by default: the rows carry none, and no hosted session is paused.
@@ -1007,6 +1011,7 @@ public sealed class RemoteHosting : IDisposable
 
     readonly Func<string, string, Maybe<HostedWarmth>> warmth;
     readonly Func<HostedLoad>? load;
+    readonly Func<string, Maybe<HostedOutcome>> outcomeOf;
 
     // ONE SEND AT A TIME (review of the branch): the rows are taken, then the transcripts read for their warmth, which takes
     // a varying while; two polls close together could otherwise send their rows out of order, and the client would hold the
@@ -1044,11 +1049,26 @@ public sealed class RemoteHosting : IDisposable
                     && sessions.FirstOrDefault(s => s.TaskId == row.TaskId) is { } record
                     && Result.Try(() => warmth(id, record.Folder)).GetValueOrDefault(Maybe<HostedWarmth>.None) is { HasValue: true } facts
                 ? row with { Warmth = facts.Value }
-                : row).ToValueList(),
+                : row)
+                // Each ended row gets why it ended (Deskbar task 16e20e78), read on the pool for the same reason: its job's
+                // record is a file. Read again on every send rather than kept, since Claude Code writes the record's last
+                // state a moment after the process goes, and the row may already say ended by then.
+                .Select(row => row.State == HostedState.Ended && JobOf(row) is { Length: > 0 } job
+                    && Result.Try(() => outcomeOf(job)).GetValueOrDefault(Maybe<HostedOutcome>.None) is { HasValue: true } outcome
+                    ? row with { Outcome = outcome.Value }
+                    : row)
+                .ToValueList(),
         };
         var sent = await link.ToClient(rows).ConfigureAwait(false);
         if (sent.IsFailure) trace($"remote hosting: rows not sent: {sent.Error}");
     }
+
+    // The name of a session's job folder: the short id `claude --bg` printed, or, for a record that never learned it, the
+    // first eight characters of the full id, which is what Claude Code names the folder by (its record's "daemonShort").
+    static string? JobOf(HostedRow row) =>
+        row.ShortId is { Length: > 0 } shortId ? shortId
+        : row.SessionId is { Length: >= 8 } id ? id[..8]
+        : null;
 
     // Applies f to the task's record while it is still this starting attempt; whether it did.
     bool Attempt(Guid taskId, DateTimeOffset attempt, Func<HostedSession, HostedSession> f)

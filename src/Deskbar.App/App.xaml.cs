@@ -2921,7 +2921,10 @@ public partial class App : Application
             // And runs a hosted session's question's command here, headless, when the client's Run button sends it (PR 3b).
             run: new Remote.HostedCommandRuns(
                 () => new Deskbar.Core.Tasks.RunTools(Deskbar.Windows.Claude.ToolLocator.PowerShell(), Deskbar.Windows.Claude.ToolLocator.GitBash()),
-                ClickTrace.Write).Run);
+                ClickTrace.Write).Run,
+            // And says why each ended one ended (Deskbar task 16e20e78): its background job's own record under Claude Code's
+            // config folder, jobs\<short id>\state.json, read on the pool with the rows.
+            outcomeOf: shortId => Core.Remote.HostedOutcome.Of(Path.Combine(ClaudeConfigHome, "jobs"), shortId));
         // And relays a hosted session's permission questions to the client's task page, applying the clicks that come back.
         hostedQuestionRelay = new Deskbar.Hosting.HostedQuestionRelay(PermissionDesk, remoteLink!, remoteHosting.TaskOfSession,
             manager.StateChanged.StartWith(System.Reactive.Unit.Default).Select(_ => manager.State.ClaudePermissionsInEffect),
