@@ -134,17 +134,23 @@ public static class HostedPictures
     static Regex Pattern(string clientFolder)
     {
         // Each part as it is, or as JSON writes it with its default encoder (a non-ASCII name becomes \uXXXX escapes).
-        var parts = Path.GetFullPath(clientFolder).Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries)
+        // The folder as the client gave it, never through this PC's GetFullPath: on a Linux server that would make the
+        // client's C:\... a path under the server's working folder. The client sends its own full path.
+        var parts = clientFolder.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries)
             .Select(part => System.Text.Json.JsonEncodedText.Encode(part).Value is var json && json != part
                 ? $"(?:{Regex.Escape(part)}|{Regex.Escape(json)})"
                 : Regex.Escape(part))
             .ToArray();
         // The first separator after the first part ("C:") is the captured one; the rest are plain Sep. A folder of one part
         // (a drive's root) has no separator before task-images but that one.
-        var folder = parts.Length == 1
-            ? parts[0]
-            : parts[0] + @"(?<sep>\\\\|\\|/)" + string.Join(Sep, parts.Skip(1));
-        var beforeImages = parts.Length == 1 ? @"(?<sep>\\\\|\\|/)" : Sep;
+        // A rooted folder (/home/p/.config/Deskbar, a test on Linux) starts with its separator, which is the captured one.
+        var rooted = clientFolder.StartsWith('/') || clientFolder.StartsWith('\\');
+        var folder = rooted
+            ? @"(?<sep>\\\\|\\|/)" + string.Join(Sep, parts)
+            : parts.Length == 1
+                ? parts[0]
+                : parts[0] + @"(?<sep>\\\\|\\|/)" + string.Join(Sep, parts.Skip(1));
+        var beforeImages = !rooted && parts.Length == 1 ? @"(?<sep>\\\\|\\|/)" : Sep;
         return new Regex(
             @"(?:(?<=\\u003[Cc])|(?<![A-Za-z0-9._-]))" + folder + beforeImages + Regex.Escape(TaskImages.Folder) +
             @"(?<rest>(?:" + Sep + @"[A-Za-z0-9._-]+)*?" + Sep + @"[A-Za-z0-9._-]+?\.(?:png|jpe?g))(?![A-Za-z0-9._-])",
