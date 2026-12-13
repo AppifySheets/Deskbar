@@ -372,6 +372,37 @@ public class InboxTabsTests
         Assert.Equal(1, view.Marked(InboxTab.Claude, InboxMark.WaitsForSlot));
     }
 
+    // Task 5e98db4d (report #81): a task Petre held by hand wears the HeldByYou mark and sits under "Held by you" after the
+    // usage limit, whether it had a session (once idle) or none (once not started), so the Claude card can count it. A hold
+    // until the limits are back stays the usage's, and a held session he typed into keeps the working mark.
+    [Fact]
+    public void A_task_held_by_hand_wears_the_held_mark_and_sits_under_held_by_you()
+    {
+        var k = EveryKind();
+        var idle = Claudes("Held with a session", "s7");
+        Change(b => b.SetStatusLine(idle, ReserveStop.HeldSinceLine("Sat 22:26"), clock));
+        var fresh = Note("Held before it started");
+        Change(b => b.Assign(fresh, Assignee.Claude, clock));
+        Change(b => b.SetStatusLine(fresh, ReserveStop.HeldLine, clock));
+        var limits = Claudes("Held until the limits", "s8");
+        Change(b => b.SetStatusLine(limits, ReserveStop.LimitsHeldLine + " (since Mon 19:20)", clock));
+        static bool Stopped(TaskItem task) => Limited(task) || ReserveStop.StoppedForLimits(task.StatusLine);
+        var (listed, nested) = TaskViews.UnderParents(TaskViews.Grouped(board, TaskFilter.Open, TaskWorkspaceFilter.All, busy: Busy));
+
+        var view = InboxTabs.Split(listed, nested, board, Stopped, Busy);
+
+        Assert.Equal(new[] { idle, fresh }.Order(), view.In(InboxTab.Claude).Where(l => l.Section == InboxSection.HeldByYou).Select(l => l.Id).Order());
+        Assert.All(view.Lines.Where(l => l.Section == InboxSection.HeldByYou), l => Assert.Equal(InboxMark.HeldByYou, l.Mark));
+        Assert.Equal(InboxSection.HeldByYou, view.In(InboxTab.Claude).Last().Section);
+        var limitsLine = view.Lines.Single(l => l.Id == limits);
+        Assert.Equal((InboxSection.UsageLimit, InboxMark.UsageLimit), (limitsLine.Section, limitsLine.Mark));
+        Assert.Equal(2, view.Marked(InboxTab.All, InboxMark.HeldByYou));
+        Assert.Equal(("Held by you", "Start anyway or a comment carries on"), InboxTabs.CaptionOf(InboxSection.HeldByYou));
+        Assert.Equal(InboxTab.Claude, InboxTabs.TabOf(InboxSection.HeldByYou));
+        Assert.Equal(InboxMark.Working, InboxTabs.MarkOf(Task(idle), Stopped, busy: _ => true));
+        Assert.Equal(k.Limited, view.In(InboxTab.Claude).Single(l => l.Section == InboxSection.UsageLimit && l.Id != limits).Id);
+    }
+
     [Fact]
     public void Without_a_busy_test_every_live_task_is_working_as_in_the_list()
     {

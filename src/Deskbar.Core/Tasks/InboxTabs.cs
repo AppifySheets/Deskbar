@@ -122,10 +122,15 @@ public enum InboxFilter { Status, Claude, Workspace, Assignee, Goal, WaitingForM
 // PC was the reason. It sits beside the usage limit, the other hold, and above it: it carries on by itself as soon as the
 // load drops, while the limit waits for a reset. Placed by the mark (ForMachine), so the section never disagrees with the
 // line's chip.
+// HeldByYou (task 5e98db4d, report #81): a task Petre held by hand with a plain hold (InboxMark.HeldByYou). It used to
+// sit under Idle or Not started, mixed with tasks that could be picked up at any moment, so eleven held tasks were hard to
+// find. It sits after the usage limit: the waits above it all clear by themselves, and this one only clears when he says
+// so (Start anyway, or a comment). Placed by the mark (ForHeld), as Machine busy is, so the section never disagrees with
+// the line's hand.
 // AddedToday, AddedYesterday, AddedEarlier (Deskbar task 21476d41): the Recent tab's three parts, by the local day the
 // task was added (InboxRecent). They hold only the Recent tab's copies, never a line of the other tabs, so where they sit
 // in the order matters only among themselves: after Someday, before Matches, which stays last.
-public enum InboxSection { Pinned, Permissions, Questions, WentQuiet, Merges, Deploys, Finished, Replied, WorkingNow, WaitingForMerge, Idle, WaitingForSlot, MachineBusy, UsageLimit, NotStarted, DoFirst, Plan, QuickOnes, Someday, AddedToday, AddedYesterday, AddedEarlier, Matches }
+public enum InboxSection { Pinned, Permissions, Questions, WentQuiet, Merges, Deploys, Finished, Replied, WorkingNow, WaitingForMerge, Idle, WaitingForSlot, MachineBusy, UsageLimit, HeldByYou, NotStarted, DoFirst, Plan, QuickOnes, Someday, AddedToday, AddedYesterday, AddedEarlier, Matches }
 
 /// <summary>
 /// A line's state mark: one shape per state, so the marks are told apart without their colours (spec, "A line").
@@ -146,7 +151,13 @@ public enum InboxSection { Pinned, Permissions, Questions, WentQuiet, Merges, De
 // waitsForSlot), the third reason a Claude task does not run yet, beside the usage limit and the busy machine. Before,
 // such a line wore the not-started ring or the pause sign, and the Claude card counted it nowhere, so 26 queued tasks
 // showed on no card. Its own queue mark, so the card can count it as it counts the two holds. Added last, as MachineBusy was.
-public enum InboxMark { Asks, WentQuiet, Finished, FinishedNotRunning, Working, Idle, UsageLimit, Note, Closed, Snoozed, AsksPermission, WaitsForDeploy, ReadyToMerge, DeployUnchecked, WaitsForMerge, NotStarted, MachineBusy, WaitsForSlot }
+// HeldByYou (task 5e98db4d, report #81, the owner's pick A of the "held by you" mockup): Petre held the task by hand with a
+// plain hold (`task hold`, the line menu's Hold; ReserveStop.IsHeld), so nothing runs on it until he presses Start anyway
+// or comments. Before, such a line wore the idle pause sign or the not-started ring and the Claude card counted it nowhere:
+// eleven held tasks showed on no card. A hold until the limits are back (ReserveStop.LimitsHeldLine) is not this mark: it
+// is a wait for the usage and keeps UsageLimit. Its own raised-hand mark, so the card can count it beside the three
+// waits. Added last, as WaitsForSlot was.
+public enum InboxMark { Asks, WentQuiet, Finished, FinishedNotRunning, Working, Idle, UsageLimit, Note, Closed, Snoozed, AsksPermission, WaitsForDeploy, ReadyToMerge, DeployUnchecked, WaitsForMerge, NotStarted, MachineBusy, WaitsForSlot, HeldByYou }
 
 /// <summary>
 /// One line of the Inbox: the task, its tab and section, its mark, when its state began (the time the line shows), whether
@@ -195,7 +206,8 @@ public sealed record InboxView(bool Tabbed, IReadOnlyList<InboxLine> Lines)
     /// <summary>
     /// How many of a tab's lines carry a mark, counted as <see cref="Working"/> counts (by each line's own tab, All every
     /// line). The Claude card asks it for the two holds (task 635f96d2): <see cref="InboxMark.UsageLimit"/> and
-    /// <see cref="InboxMark.MachineBusy"/>, and for the queued lines (task 0a64f87a, <see cref="InboxMark.WaitsForSlot"/>).
+    /// <see cref="InboxMark.MachineBusy"/>, for the queued lines (task 0a64f87a, <see cref="InboxMark.WaitsForSlot"/>) and
+    /// for the tasks Petre held by hand (task 5e98db4d, <see cref="InboxMark.HeldByYou"/>).
     /// </summary>
     public int Marked(InboxTab tab, InboxMark mark) =>
         tab == InboxTab.Recent ? Recent.Count(l => l.Mark == mark) : Lines.Count(l => l.Mark == mark && (tab == InboxTab.All || l.Tab == tab));
@@ -232,7 +244,7 @@ public static class InboxTabs
     {
         InboxSection.Permissions or InboxSection.Questions or InboxSection.WentQuiet or InboxSection.Merges or InboxSection.Deploys
             or InboxSection.Finished => InboxTab.NeedsYou,
-        InboxSection.Replied or InboxSection.WorkingNow or InboxSection.WaitingForMerge or InboxSection.Idle or InboxSection.WaitingForSlot or InboxSection.MachineBusy or InboxSection.UsageLimit or InboxSection.NotStarted => InboxTab.Claude,
+        InboxSection.Replied or InboxSection.WorkingNow or InboxSection.WaitingForMerge or InboxSection.Idle or InboxSection.WaitingForSlot or InboxSection.MachineBusy or InboxSection.UsageLimit or InboxSection.HeldByYou or InboxSection.NotStarted => InboxTab.Claude,
         InboxSection.AddedToday or InboxSection.AddedYesterday or InboxSection.AddedEarlier => InboxTab.Recent,
         // A pinned line's own tab comes from the section its state would give it (Split), never from Pinned; Notes only
         // answers for a caller that asks about the section itself.
@@ -262,6 +274,8 @@ public static class InboxTabs
         // "Usage limit" rather than "Stopped" (task ff885580): the section now holds every wait for the usage, the reserve
         // stop, a hold until the limits are back and a start the pace keeps back, not only a session the limit stopped.
         InboxSection.UsageLimit => ("Usage limit", "carries on when the usage allows"),
+        // Held by hand (task 5e98db4d): the words name the two things that lift a hold, as ReserveStop.HeldLine does.
+        InboxSection.HeldByYou => ("Held by you", "Start anyway or a comment carries on"),
         InboxSection.NotStarted => ("Not started", "Claude's, no session yet"),
         InboxSection.DoFirst => ("Do first", "urgent and important"),
         InboxSection.Plan => ("Plan", "important, not urgent"),
@@ -324,7 +338,7 @@ public static class InboxTabs
         // its parent counts with the parent's block, as before.
         // The section a line's state gives it: the List's group first, then the moves the mark decides (each ForX below).
         InboxSection Place(TaskGroupKind kind, TaskItem task, InboxMark mark) =>
-            ForMachine(ForMerge(ForReply(ForMergeAsk(ForDeploy(SectionOf(kind, task, stoppedOnLimit, asksPermission, waitsForSlot), mark), mark), mark), mark), mark);
+            ForHeld(ForMachine(ForMerge(ForReply(ForMergeAsk(ForDeploy(SectionOf(kind, task, stoppedOnLimit, asksPermission, waitsForSlot), mark), mark), mark), mark), mark), mark);
         InboxTab TabUnder(TaskItem task, InboxSection section, InboxSection own, InboxMark mark) =>
             section == InboxSection.Pinned && ownKinds is not null && ownKinds.TryGetValue(task.Id, out var kind)
                 ? TabOf(Place(kind, task, mark))
@@ -427,6 +441,13 @@ public static class InboxTabs
         mark == InboxMark.MachineBusy && section != InboxSection.Matches && TabOf(section) != InboxTab.NeedsYou
             ? InboxSection.MachineBusy : section;
 
+    // A task Petre held by hand goes to Held by you (task 5e98db4d, see the section's comment). Asked of the mark, as
+    // ForMachine is, so the section and the hand never disagree: it moves from Idle, Not started, its quadrant or Waiting
+    // for a slot, and the marks MarkOf ranks above it (a question, a finished task, a quiet hand-back) keep their sections.
+    static InboxSection ForHeld(InboxSection section, InboxMark mark) =>
+        mark == InboxMark.HeldByYou && section != InboxSection.Matches && TabOf(section) != InboxTab.NeedsYou
+            ? InboxSection.HeldByYou : section;
+
     /// <summary>
     /// Claude's work that no session has taken up yet (task 72358c2f): open, assigned to Claude, no session ever on it.
     /// Its line wears <see cref="InboxMark.NotStarted"/> and sits under the Claude tab's "Not started", never among the
@@ -500,6 +521,11 @@ public static class InboxTabs
         : task.Status == TaskStatus.Done ? @unchecked?.Invoke(task) == true ? InboxMark.DeployUnchecked
             : hollow?.Invoke(task) == true ? InboxMark.FinishedNotRunning : InboxMark.Finished
         : HandedBack(task) ? InboxMark.WentQuiet
+        // Held by hand (task 5e98db4d): a plain hold of Petre's, asked before the three waits since it outlasts each of
+        // them (a held task's queued start stays held when a slot frees). Not a hold until the limits are back, which
+        // stoppedOnLimit below reads as the usage's. A session the list shows working anyway (he typed into it) keeps the
+        // working mark, as with the machine: it is not held while it runs.
+        : ReserveStop.IsHeld(task.StatusLine) && busy?.Invoke(task) != true ? InboxMark.HeldByYou
         // Asked before the note's mark (task ff885580): a start the usage keeps back is written on a task that may have no
         // session yet, and its line should say "the limit" as its section does, not show the note's tick box.
         : stoppedOnLimit(task) ? InboxMark.UsageLimit

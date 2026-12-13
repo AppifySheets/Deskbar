@@ -510,6 +510,8 @@ public partial class TasksWindow
         InboxMark.MachineBusy => "Waits for the machine to calm down",
         // Queued under the cap (task 0a64f87a): it goes by itself, so the words say so rather than ask anything.
         InboxMark.WaitsForSlot => "Waits for a free slot, starts by itself",
+        // Held by hand (task 5e98db4d): nothing lifts it but him, so the words name the two things that do.
+        InboxMark.HeldByYou => "Held by you. Start anyway or a comment carries on",
         InboxMark.Closed => "Closed",
         InboxMark.Snoozed => "Snoozed",
         InboxMark.AsksPermission => "Waits for your yes or no",

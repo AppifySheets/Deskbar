@@ -101,6 +101,12 @@ internal static class InboxMarks
         // one shorter, with a small arrow leaving it up and to the right, so the next one goes when a slot frees. No ring,
         // no ceiling bar and no box, so it is told in grey from the limit's arrow, the machine's chip and every Claude ring.
         ["queue"] = [S("M3 13.5h10M3 10.5h10M5.5 7.5h7"), S("M8 4.5l2.2-2.2M10.2 2.3H7.6M10.2 2.3v2.6")],
+        // Held by you (InboxMark.HeldByYou; task 5e98db4d, the owner's pick A of the "held by you" mockup,
+        // https://claude.ai/artifact/MM19Zj8umgCnKDwjEJSJDF): a raised open hand, four fingers and a thumb, the "stop, not
+        // now" a hand says. The only hand among the marks, and with no ring, box or arrow it is told in grey from the
+        // limit's arrow, the machine's chip, the queue and every Claude ring.
+        ["hand"] = [S("M5.5 8.5V4a1 1 0 0 1 2 0v3.5M7.5 7V2.75a1 1 0 0 1 2 0V7M9.5 7V3.5a1 1 0 0 1 2 0v4.5M11.5 8V6a1 1 0 0 1 2 0v3.5"
+            + "a5 5 0 0 1-5 5h-.6a4.5 4.5 0 0 1-3.6-1.8L2.4 10.2a1.1 1.1 0 0 1 1.7-1.4l1.4 1.4")],
         ["flag"] = [S("M3.5 14V2.5"), S("M3.5 3h8.2L9.9 5.75l1.8 2.75H3.5")],
         ["bolt"] = [S("M9 1.8L3.5 9h4l-.5 5.2L12.5 7h-4z")],
         ["open"] = [S("M9.5 2.5h4v4"), S("M13.5 2.5l-6 6"), S("M11.5 9.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3")],
@@ -248,6 +254,7 @@ internal static class InboxMarks
         InboxMark.UsageLimit => "ceiling",
         InboxMark.MachineBusy => "chip",
         InboxMark.WaitsForSlot => "queue",
+        InboxMark.HeldByYou => "hand",
         InboxMark.Closed => "checked",
         InboxMark.Snoozed => "snooze",
         InboxMark.AsksPermission => "shield",
@@ -272,6 +279,7 @@ internal static class InboxMarks
         InboxMark.UsageLimit => "Waits for the usage limit",
         InboxMark.MachineBusy => "Waits for the machine",
         InboxMark.WaitsForSlot => "Waits for a free slot",
+        InboxMark.HeldByYou => "Held by you",
         InboxMark.Closed => "Closed",
         InboxMark.Snoozed => "Snoozed",
         InboxMark.AsksPermission => "Asks permission",
@@ -296,6 +304,9 @@ internal static class InboxMarks
         // The working blue, dimmed (task 0a64f87a): Claude's work that runs by itself once a slot frees, so Claude's colour,
         // but quieter than the lines that run now. No other mark wears it.
         InboxMark.WaitsForSlot => InboxLook.QueueBlue,
+        // Sand (task 5e98db4d): his own hold, so not amber (amber asks for his step now, and this one waits on nothing) and
+        // not a quiet grey either, since the card counts it. No other mark is sand.
+        InboxMark.HeldByYou => InboxLook.HeldSand,
         _ => InboxLook.Ink3,
     };
 
@@ -383,6 +394,8 @@ internal static class InboxLook
     internal static readonly Brush MachineTeal = Frozen(0x6F, 0xCF, 0xC2);
     // The queued lines' mark and count (task 0a64f87a, the mockup's #6F8FC9): Blue below, dimmed.
     internal static readonly Brush QueueBlue = Frozen(0x6F, 0x8F, 0xC9);
+    // The held-by-you lines' mark and count (task 5e98db4d, the mockup's #D6B98A).
+    internal static readonly Brush HeldSand = Frozen(0xD6, 0xB9, 0x8A);
     internal static readonly Brush Blue = Frozen(0x8A, 0xB4, 0xFF);
     internal static readonly Brush Violet = Frozen(0xB9, 0xA2, 0xFF);
     // The dialog card's "Recommended" tag (TasksWindow.DialogCard): Claude's own pick, told apart from the user's (blue).

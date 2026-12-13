@@ -520,8 +520,10 @@ public partial class TasksWindow
         // Step 4 above: each hold with lines in it, its mark and its count in the mark's colour, the limit first, then the
         // machine, then the queue (task 0a64f87a, the owner's pick A of the "queued tasks on the Claude card" mockup): the
         // lines waiting only for a free slot, last because they go first, by themselves, once one frees.
+        // Then the tasks Petre held by hand (task 5e98db4d, the owner's pick A of the "held by you" mockup), last because
+        // they are the only ones that never go by themselves.
         new[] { (Count: holds.Limit, Mark: InboxMark.UsageLimit), (Count: holds.Machine, Mark: InboxMark.MachineBusy),
-                (Count: holds.Queued, Mark: InboxMark.WaitsForSlot) }
+                (Count: holds.Queued, Mark: InboxMark.WaitsForSlot), (Count: holds.Held, Mark: InboxMark.HeldByYou) }
             .Where(h => h.Count > 0).ToList()
             .ForEach(h => numbers.Children.Add(HeldCount(h.Mark, h.Count)));
         // Only when the filters really take lines from this card: an equal total says nothing, and a smaller one (the task
@@ -576,6 +578,7 @@ public partial class TasksWindow
                     holds.Alarm > 0 ? $"{holds.Alarm} held by the usage alarm (it holds only Deskbar's own starts, see deskbar.cmd usage-hold)" : "",
                     holds.Machine > 0 ? $"{holds.Machine} {Wait(holds.Machine)} for the machine" : "",
                     holds.Queued > 0 ? $"{holds.Queued} {Wait(holds.Queued)} for a free slot" : "",
+                    holds.Held > 0 ? $"{holds.Held} held by you" : "",
                     // Task 75f36dbb: so a count larger than the lines in the held sections says why.
                     holds.Folded > 0 ? $"{holds.Folded} of the waiting {(holds.Folded == 1 ? "is a subtask" : "are subtasks")} folded under {(holds.Folded == 1 ? "its parent" : "their parents")}" : "",
                 }.Where(part => part.Length > 0))
@@ -598,11 +601,11 @@ public partial class TasksWindow
 
     static string Wait(int count) => count == 1 ? "waits" : "wait";
 
-    /// <summary>The Claude card's held counts (task 635f96d2): lines waiting for the usage limit, lines the busy machine holds, and lines queued for a free slot (task 0a64f87a).</summary>
-    internal sealed record HeldCounts(int Limit, int Machine, int Queued = 0)
+    /// <summary>The Claude card's held counts (task 635f96d2): lines waiting for the usage limit, lines the busy machine holds, lines queued for a free slot (task 0a64f87a), and tasks Petre held by hand (task 5e98db4d).</summary>
+    internal sealed record HeldCounts(int Limit, int Machine, int Queued = 0, int Held = 0)
     {
         internal static readonly HeldCounts None = new(0, 0);
-        internal bool Any => Limit > 0 || Machine > 0 || Queued > 0;
+        internal bool Any => Limit > 0 || Machine > 0 || Queued > 0 || Held > 0;
 
         /// <summary>How many of <see cref="Limit"/> the usage alarm holds rather than the limit (task 45dfd9b3, TasksView.AlarmHeld).</summary>
         internal int Alarm { get; init; }
@@ -612,10 +615,10 @@ public partial class TasksWindow
 
         /// <summary>These counts with the held subtasks that have no line added, and remembered as folded.</summary>
         internal HeldCounts WithFolded(HeldCounts folded) =>
-            new(Limit + folded.Limit, Machine + folded.Machine, Queued + folded.Queued)
+            new(Limit + folded.Limit, Machine + folded.Machine, Queued + folded.Queued, Held + folded.Held)
             {
                 Alarm = Alarm + folded.Alarm,
-                Folded = Folded + folded.Limit + folded.Machine + folded.Queued,
+                Folded = Folded + folded.Limit + folded.Machine + folded.Queued + folded.Held,
             };
     }
 
@@ -623,10 +626,11 @@ public partial class TasksWindow
     // mark, plus the held subtasks folded away with no line (task 75f36dbb, TasksBoard.WithInbox has the why). Without
     // those a busy machine holding only folded subtasks showed no chip at all. Counted over every tab (InboxTab.All), not
     // only Claude's (task 75f36dbb too): a held subtask drawn under its parent's line sits in the parent's tab, Notes or
-    // Needs you, and is held all the same. The queue (task 0a64f87a) is counted the same way.
+    // Needs you, and is held all the same. The queue (task 0a64f87a) and the holds by hand (task 5e98db4d, report #81: eleven
+    // held tasks were on no card) are counted the same way.
     static HeldCounts ClaudeHeld(TasksView view, InboxView inbox) =>
         new HeldCounts(inbox.Marked(InboxTab.All, InboxMark.UsageLimit), inbox.Marked(InboxTab.All, InboxMark.MachineBusy),
-                inbox.Marked(InboxTab.All, InboxMark.WaitsForSlot)) { Alarm = view.AlarmHeld }
+                inbox.Marked(InboxTab.All, InboxMark.WaitsForSlot), inbox.Marked(InboxTab.All, InboxMark.HeldByYou)) { Alarm = view.AlarmHeld }
             .WithFolded(view.FoldedHeld);
 
     /// <summary>For the tests: the Claude card's held counts as last drawn, null while the Inbox is not on show.</summary>
