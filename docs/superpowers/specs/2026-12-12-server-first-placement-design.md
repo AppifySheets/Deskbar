@@ -158,6 +158,62 @@ would otherwise keep every task of a repo on this PC; the server does not need t
   last / This PC / Any server / IT-PC094 / ...".
 - Mockup first.
 
+### Restart on another machine (PR 3b)
+
+Petre, 2026-12-13: "i want to be able to restart a task under a different server", for work that
+only one machine's network reaches (a migration against a database only that PC sees). He approved
+three calls: the move resumes the conversation, the work must be pushed first, and a question's Run
+button runs on the session's machine.
+
+Behaviour:
+
+- `task restart <id> --on <machine|here>` and a "Restart on" submenu in the task's menus (every
+  connected server that can take a move, and "This PC", minus the machine the session is on now).
+- The session that moves is the task's latest one. Before anything stops, its folder must hold no
+  uncommitted tracked changes and no unpushed commits, checked where the folder is (this PC's git
+  for a session here, the server's for a hosted one). Otherwise the move is refused with the reason,
+  and nothing is stopped.
+- A session in a turn is refused ("stop it first, or wait for the turn to end"). An idle one is
+  ended first, as End does, so two copies never run.
+- The transcript goes along and the target starts `claude --bg --resume <id>` with a short message
+  saying the session moved and its work was pushed from the other machine, so the conversation
+  continues. A resume on a machine without the job's saved options may come up under a new id; that
+  copy joins the task as any start's does.
+- The task's `StartOn` is set to the target, so later sessions of the task start there too.
+- Every direction works: here to a server, a server to here, one server to another.
+
+On the link (no protocol bump; an older peer skips the new message types, LinkJson.ReadAny):
+
+- `session-move`, listed by a server that takes the messages below.
+- `TranscriptPut` (client to server): one chunk of the transcript, at most TranscriptMirror.Budget
+  bytes, base64url, at an offset; `TranscriptPutDone` answers each with the length staged or an
+  error, and the next chunk waits for it. The server stages it under its remote folder and, at the
+  start, writes it into its own projects folder for the folder it prepared for the repo.
+- `StartHosted` gains `Resume`, the session id to resume. Placement pins it to the target machine
+  through the task's `StartOn`; it is sent, re-sent and joined like any hosted start.
+- A new act kind, `leave`, on a hosted session: the server checks its own folder (tracked changes,
+  no upstream, unpushed commits), refuses with the reason, or ends the session as End does.
+- From a server to here, the transcript is the mirror this PC already keeps
+  (%LOCALAPPDATA%\Deskbar\remote, remote sessions step 6), caught up once more after the session
+  ended, then copied into this PC's projects folder for the session's folder here.
+
+The Run button: when the task's latest session runs on a server, a ```` ``` ```` block's Run sends
+`RunCommand` to that server (`remote-run`, listed by the server). The server runs it headless, in the
+session's folder there, with the same scripts the local run writes (CommandRun), and streams
+`RunOutput` chunks back, the last one with the exit code. The task gets the same reply a local run
+posts. A server that is not connected, or an older one, refuses with the reason.
+
+Edge cases:
+
+- The target is not connected, or lacks `session-move`: refused before anything stops.
+- The target refuses the start (busy, at its cap): the start waits for it, pinned, as a `<machine>`
+  start does; the staged transcript stays there for it.
+- The transcript did not all arrive: the move stops before the old session is replaced on the
+  target, and says so; the old session is already ended and can be opened where it was.
+- The folder here does not exist (a move back to this PC after the worktree was removed): refused.
+- Size: a transcript of tens of MB goes in 384 KB chunks, one in flight at a time, so the link's
+  1 MB frame limit is never near. Subagent transcripts do not move: `--resume` reads only the main one.
+
 ## Order of work
 
 1. Pairing list (PR 1). No visible change with one server.
