@@ -934,8 +934,39 @@ public sealed partial class TasksBoard : IDisposable
     /// </summary>
     public void Restore()
     {
-        if (!IsOpen) OpenFresh();
+        if (IsOpen) return;
+        OpenFresh();
+        ReopenInboxPage();
     }
+
+    // THE INBOX PAGE LEFT OPEN COMES BACK (Deskbar task 7328dd4f, Petre: "when deskbar restarts, bring back the open convo
+    // in the inbox strip"). Shutdown saves the page on show (AppState.TasksPanel.OpenPage); here, right after the fresh
+    // open, it opens again the way ShowTask opens a page, but without Show's Arrived, so a start still does not bring the
+    // panel forward or take the keyboard. Only while the Inbox is the view and "Open in windows" is off, since otherwise no
+    // page was drawn, and only for a task that still exists and is not closed (deleted or closed since: the list, as a
+    // fresh open; a closed task cannot stay selected, View's selection.KeepOnly drops it). The saved filters are left as
+    // they are: the window marks the page first (TasksWindow.ReopenPage), so the board keeps its task in the view past
+    // them, as it does for any open page. The saved page is spent once read, so a start after a crash, which skips
+    // Shutdown, does not bring back an old one.
+    void ReopenInboxPage()
+    {
+        var saved = PanelState.OpenPage;
+        if (saved is not null) _ = manager.SaveTasksPanel(PanelState with { OpenPage = null });
+        if (!PanelState.Inbox || OpensTasksInWindows || saved is not { } id) return;
+        if (!tasks.Board.Tasks.Any(t => t.Id == id && t.IsOpen)) return;
+        selection.Select(id);
+        LetPastFilters(id);
+        expanded.Add(id);
+        window.ReopenPage(id);
+        window.PaintSelection(selection.Current);
+        Refresh();
+        // With a thread open on the picked task, the Inbox reads this as an explicit show and opens its page
+        // (TasksWindow.InboxFollowsSelection with open set).
+        window.ScrollToSelected();
+    }
+
+    // The task whose page the panel's Inbox draws right now, null for its list or the manager's page; what Shutdown saves.
+    Guid? OpenInboxPageNow => PanelPageShown && !window.ManagerPageShown ? window.InboxPageShown : null;
 
     /// <summary>
     /// `tasks-window hide`, the toolbar's ×, Alt+F4 and the bar's toggle: the panel gives its strip back and hides, the
@@ -2429,7 +2460,10 @@ public sealed partial class TasksBoard : IDisposable
         // list is written) and before they close (Deskbar task de17bc89): the next start reopens them where they were.
         RememberOpenWindows();
         shutDown = true;
-        Remember(open: panel.IsShown);
+        // The Inbox page open now is kept with the panel's open flag (AppState.TasksPanel.OpenPage, Deskbar task 7328dd4f),
+        // read before Dispose and the window's close below tear the page down. Restore opens it again at the next start.
+        var page = panel.IsShown ? OpenInboxPageNow : null;
+        _ = manager.SaveTasksPanel(PanelState with { Open = panel.IsShown, OpenPage = page });
         Dispose();
         // The task windows close with the app; the list written above is what the next start reopens (RestoreWindows),
         // and their closing here leaves it alone (RememberOpenWindows does nothing once shutDown is set).

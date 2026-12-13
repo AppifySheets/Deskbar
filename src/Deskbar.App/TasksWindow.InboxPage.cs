@@ -108,6 +108,20 @@ public partial class TasksWindow
         else Actions?.Pick(id);
     }
 
+    /// <summary>
+    /// The page left open at the last exit, marked as this panel's page before the board redraws (TasksBoard.Restore,
+    /// Deskbar task 7328dd4f). Marked first so the board keeps its task in the view past every filter
+    /// (TaskViews.WithOpenPage through InboxPageToKeep): at start the session list is not known yet, so the saved Claude
+    /// switch would otherwise hide a Claude task and the page would not open. Back goes to the list, at its top.
+    /// </summary>
+    internal void ReopenPage(Guid id)
+    {
+        LeaveManagerPage();
+        inboxPageStack.Clear();
+        inboxListOffset = 0;
+        inboxPage = id;
+    }
+
     // The way back: to the parent's page when this one was opened from it, else to the list where it was scrolled. The
     // task's thread is folded on the board, as Esc folds an open line's thread in the List.
     void BackFromPage()
