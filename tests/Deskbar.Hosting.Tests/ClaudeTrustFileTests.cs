@@ -60,4 +60,18 @@ public sealed class ClaudeTrustFileTests : IDisposable
         Assert.True(ClaudeTrustFile.Accept(ConfigPath, Folder, attempts: 1).IsFailure);
         Assert.Equal("not json", File.ReadAllText(ConfigPath));
     }
+
+    // The trace line after an untrusted refusal (task c39f48cc) reads the file as it is now: trusted after Accept, not once
+    // another session's save dropped the entry, and not when there is no file at all.
+    [Fact]
+    public void IsAccepted_reads_the_file_as_it_is_now()
+    {
+        Assert.False(ClaudeTrustFile.IsAccepted(ConfigPath, Folder));
+        File.WriteAllText(ConfigPath, "{}");
+        Assert.True(ClaudeTrustFile.Accept(ConfigPath, Folder).IsSuccess);
+        Assert.True(ClaudeTrustFile.IsAccepted(ConfigPath, Folder));
+
+        File.WriteAllText(ConfigPath, """{"projects": {}}""");
+        Assert.False(ClaudeTrustFile.IsAccepted(ConfigPath, Folder));
+    }
 }

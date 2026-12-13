@@ -53,6 +53,22 @@ public static class ClaudeTrustFile
         return last;
     }
 
+    /// <summary>
+    /// Whether the file at <paramref name="path"/> trusts <paramref name="folder"/> now (ClaudeTrust.IsAccepted). False
+    /// when it cannot be read. For a trace line, after Claude refused a folder as untrusted (task c39f48cc).
+    /// </summary>
+    public static bool IsAccepted(string path, string folder)
+    {
+        try
+        {
+            return File.Exists(path) && ClaudeTrust.IsAccepted(File.ReadAllText(path), folder);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     static bool SameFolder(string a, string b) =>
         string.Equals(ClaudeTrust.Key(a), ClaudeTrust.Key(b), StringComparison.OrdinalIgnoreCase);
 
