@@ -208,6 +208,22 @@ public sealed record ChatSource(ChatSourceKind Kind, string? Path, string? Sessi
     /// everywhere else, and wherever <see cref="Host"/> is None.
     /// </summary>
     public Maybe<string> HostName { get; init; }
+
+    /// <summary>
+    /// The session is on its way to <see cref="Host"/> and has not started there (Deskbar task 2c5aea16): SessionMover names
+    /// the server on its entries before the resume is sent (TaskService.MovedTo), so from that moment Choose finds no
+    /// transcript and calls the source Expired with Host set, while every step so far ran on the machine it left. The page
+    /// said "This session ran on IT-PC094" while IT-PC094 was refusing the restart. With this set it says the session is
+    /// moving there instead, and reads the steps it took before it left when this PC has them (an Ended source then, with
+    /// Host still set). Set by the task page's chooser (TasksBoard.ChatSourceOf, from HostedStarts.ResumeTarget); false elsewhere.
+    /// </summary>
+    public bool Moving { get; init; }
+
+    /// <summary>
+    /// Why a <see cref="Moving"/> session has not started on its target yet: the target's last refusal of the restart, as
+    /// "IT-PC094 did not start it: ..." (HostedStarts.ResumeRefusal). None before any refusal, and when not Moving.
+    /// </summary>
+    public Maybe<string> MoveRefusal { get; init; }
 }
 
 // WHICH SESSION'S TRANSCRIPT A TASK'S PAGE FOLLOWS. One session, the same one a comment goes to (CommentWake.PlanFor) and a

@@ -338,6 +338,19 @@ public sealed partial class TasksBoard : IDisposable
     /// <summary>The manager's transcript for its page: today's stored manager, its folder, running or not. UI thread, cheap.</summary>
     internal Func<ChatSource>? ManagerChat { get; init; }
 
+    /// <summary>
+    /// The server the task's session is restarting on and has not started on yet (HostedStarts.ResumeTarget): while the
+    /// session names that server, the task page's last line says it is moving there, not that it ran there
+    /// (ChatSource.Moving, Deskbar task 2c5aea16). None: no restart waits, or a copy with no remote link.
+    /// </summary>
+    internal Func<Guid, Maybe<Guid>>? MoveTarget { get; init; }
+
+    /// <summary>
+    /// Why the task's moving session has not started on its target yet: the last refusal's words while the restart still
+    /// waits (HostedStarts.ResumeRefusal), for the page's last line (ChatSource.MoveRefusal, Deskbar task 2c5aea16).
+    /// </summary>
+    internal Func<Guid, Maybe<string>>? MoveRefusal { get; init; }
+
     /// <summary>The manager page's Compact (task 3cd6deba, ManagerActions.Compact). None: no Compact button on the page.</summary>
     internal Func<Result>? CompactManager { get; init; }
 
@@ -2055,6 +2068,19 @@ public sealed partial class TasksBoard : IDisposable
         var states = sessionsOf(found.Value).ToDictionary(s => s.Id, s => s.State);
         // The thread goes along so the page follows the session that last wrote on it, the one a comment reaches (SessionRank).
         var chosen = ClaudeChatSource.Choose(found.Value.Sessions, s => states.GetValueOrDefault(s.Id, SessionState.Ended), pathOf, found.Value.Comments);
+        // A SESSION ON ITS WAY TO A SERVER (Deskbar task 2c5aea16, 2026-12-13). SessionMover names the server on the session's
+        // entries before its resume is sent (TaskService.MovedTo), so from then on TranscriptOf answers None for it and Choose
+        // calls the source Expired with that Host, while every step so far ran on the machine it left and its transcript is
+        // still there. Until the server starts it (HostedStarts.ResumeTarget, None once it joins there or the restart is given
+        // up and put back), the page reads that transcript, and its last line says the session is moving and why it has not
+        // started (ChatSource.Moving, MoveRefusal), never that it ran there.
+        var moving = chosen.Kind == ChatSourceKind.Expired && chosen.Host.HasValue
+            // Only while the session names the restart's TARGET: a move away from a server holds the task as well, while its
+            // session still names the server it leaves (review), and that is not where it is going.
+            && (MoveTarget?.Invoke(id) ?? Maybe<Guid>.None) == chosen.Host;
+        if (moving) chosen = StepsBeforeMove(found.Value, chosen.Host.Value, pathOf)
+            .Map(before => new ChatSource(ChatSourceKind.Ended, before.Path, before.SessionId) { Host = chosen.Host })
+            .GetValueOrDefault(chosen);
         // "Asleep, a comment wakes it" only where that is so (task 94b4a204, review finding): the session list says Ended,
         // which means resumable (its folder and transcript there; one whose folder is gone is Expired by the list, while
         // Choose still finds its file and calls it Ended), and Deskbar reads the list at all (knowsActivity: with the Claude
@@ -2062,7 +2088,8 @@ public sealed partial class TasksBoard : IDisposable
         return chosen with
         {
             // Never one that moved to another task (ChatSource.Until, Deskbar task 7aeaa377): a comment does not go to it.
-            Wakes = chosen.Kind == ChatSourceKind.Ended && chosen.Until.HasNoValue && knowsActivity() && chosen.SessionId is { } sid
+            // Nor one on its way to a server: a comment waits for the move (CommentWaker.Moving).
+            Wakes = !moving && chosen.Kind == ChatSourceKind.Ended && chosen.Until.HasNoValue && knowsActivity() && chosen.SessionId is { } sid
                 && states.GetValueOrDefault(sid) == SessionState.Ended,
             // Where a session that moved on went (Deskbar task 3dba7cb0): the page's last line names and links that task.
             MovedToLink = chosen.Until.HasValue && chosen.SessionId is { } movedId
@@ -2071,8 +2098,22 @@ public sealed partial class TasksBoard : IDisposable
             // The machine an Expired source's session ran on (ChatSource.Host, Deskbar task 8a0fc428): the page names it,
             // as the server chips do, instead of calling a record on another PC expired.
             HostName = chosen.Host.Map(MachineName),
+            // A session still on its way to that server (see above): it has not run there yet, so the page must not say it did.
+            Moving = moving,
+            MoveRefusal = moving ? MoveRefusal?.Invoke(id) ?? Maybe<string>.None : Maybe<string>.None,
         };
     }
+
+    // The steps a session moving to `host` took before it left (see ChatSourceOf): the transcript of the task's newest
+    // session named for that server, looked up as this PC's own (TranscriptOf answers None for a hosted session without
+    // looking). Only while a move is under way, so the lookup's cost (a cached path, or at most one sweep per 30 s) is
+    // paid only then. None when this PC has no transcript of it, as for a move from one server to another.
+    static Maybe<(string Path, string SessionId)> StepsBeforeMove(TaskItem task, Guid host, Func<TaskSession, Maybe<string>> pathOf) =>
+        task.Sessions.Where(s => !s.Replaced && s.Host == host)
+            .OrderByDescending(s => s.Joined)
+            .Select(s => pathOf(s with { Host = Maybe<Guid>.None }).Map(path => (Path: path, SessionId: s.Id)))
+            .TryFirst(found => found.HasValue)
+            .Bind(found => found);
     /// <summary>
     /// A session's Open in the thread (see the header): what going to that session does, through `openSession`. The
     /// task is picked, as a click on its line picks it; a refusal shows on the problem line.
