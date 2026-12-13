@@ -110,8 +110,13 @@ public sealed class RemoteHosting : IDisposable
         Func<int>? sessionsInTurn = null, Func<string, string, Maybe<HostedWarmth>>? warmth = null,
         Func<HostedLoad>? load = null, Func<string, string, Maybe<string>>? transcriptOf = null,
         Func<string, string, string>? transcriptPathFor = null, Func<HostedRunRequest, IObservable<HostedRunPiece>>? run = null,
-        Func<string, Maybe<HostedOutcome>>? outcomeOf = null, Func<string, Maybe<DateTimeOffset>>? jobBegan = null)
+        Func<string, Maybe<HostedOutcome>>? outcomeOf = null, Func<string, Maybe<DateTimeOffset>>? jobBegan = null,
+        Func<string, bool>? unread = null)
     {
+        // Deskbar task e27d08ab: whether words wait in a session's inbox or mid-turn file here, by its session id
+        // (CommentInbox.Waiting), sent on each running row (HostedRow.Unread). None by default: the rows say nothing, and the
+        // client's comments to that session stay Sent, as before.
+        this.unread = unread;
         // Deskbar task d077ef48: when a background job began, by its short id (the job folder's creation time), for the
         // waiting-at-start test (WaitsAtStart). None by default: no session is ever taken for waiting, and a session
         // listed with no process ends as before.
@@ -1158,6 +1163,9 @@ public sealed class RemoteHosting : IDisposable
     readonly Func<HostedLoad>? load;
     readonly Func<string, Maybe<HostedOutcome>> outcomeOf;
 
+    // Whether words wait in a hosted session's inbox here (see the constructor); null when this host has no inbox to look in.
+    readonly Func<string, bool>? unread;
+
     // ONE SEND AT A TIME (review of the branch): the rows are taken, then the transcripts read for their warmth, which takes
     // a varying while; two polls close together could otherwise send their rows out of order, and the client would hold the
     // older ones until the next poll. Each send takes its rows only once the one before it has gone.
@@ -1202,6 +1210,14 @@ public sealed class RemoteHosting : IDisposable
                 .Select(row => row.State == HostedState.Ended && JobOf(row) is { Length: > 0 } job
                     && Result.Try(() => outcomeOf(job)).GetValueOrDefault(Maybe<HostedOutcome>.None) is { HasValue: true, Value.IsFinal: true } outcome
                     ? row with { Outcome = outcome.Value }
+                    : row)
+                // Each running row says whether words still wait in its session's inbox or mid-turn file here (Deskbar task
+                // e27d08ab, HostedRow.Unread), so the client can mark the comments its waiter took as read. Read on the
+                // pool with the rest: it is two file looks. Without the reader (a rig, the Linux host) or when the look
+                // throws, the row says nothing, and the client leaves the comments as they are.
+                .Select(row => row.State == HostedState.Running && row.SessionId is { Length: > 0 } waitingFor && unread is { } waits
+                    && Result.Try(() => waits(waitingFor)) is { IsSuccess: true } looked
+                    ? row with { Unread = looked.Value }
                     : row)
                 .ToValueList(),
         };

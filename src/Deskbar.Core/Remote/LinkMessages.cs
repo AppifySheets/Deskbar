@@ -145,6 +145,13 @@ public sealed record HostedRow(Guid TaskId, string State, string? ShortId, strin
     // Deskbar task 16e20e78: for an ended session, why it ended, as its background job recorded it (HostedOutcome). An
     // older server's rows have none, and the client says only that it ended, as it did before.
     public HostedOutcome? Outcome { get; init; }
+
+    // Deskbar task e27d08ab ("why still not read - it is working on the remote, doesn't show locally"): for a running
+    // session, whether words still wait in its inbox or mid-turn file on the server (CommentInbox.Waiting there). A comment
+    // the server put into that inbox is marked Sent on the client, and only the server can see the session's waiter take
+    // it, so without this it read "sent, not read yet" for good while the session worked on it. False lets the client turn
+    // the task's Sent comments Read (HostedStarts.ReadOnServer). An older server sends none, and they stay Sent as before.
+    public bool? Unread { get; init; }
 }
 
 // Server to client after every poll of `claude agents`: every hosted session the server has a record

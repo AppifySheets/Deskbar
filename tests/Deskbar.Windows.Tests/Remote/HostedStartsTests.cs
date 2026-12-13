@@ -751,4 +751,76 @@ public class HostedStartsTests
         Assert.False(TaskOf(rig, task.Id).Question.HasValue);
         Assert.Contains(TaskOf(rig, task.Id).Comments, c => c.ByDeskbar && c.Markdown == StartAgainQuestion.StartedOtherwise);
     }
+
+    // ---- a comment the server's waiter took is read (Deskbar task e27d08ab) ----
+
+    // "why still not read - it is working on the remote, doesn't show locally": a comment that went into a hosted session's
+    // inbox stayed "sent, not read yet" for good. Now the server's rows say the inbox is empty, and once they do, past the
+    // grace, the comment is Read.
+    const string ReaderId = "33333333-0000-0000-0000-000000000003";
+
+    static (Rig Rig, ServerLink Server, TaskItem Task, Guid Comment) SentToServer()
+    {
+        var rig = new Rig();
+        var a = rig.Server("A");
+        rig.Link.Servers = [a];
+        rig.Hear(a);
+        var task = rig.Task("Hosted comment");
+        rig.Starts.Take(task, Folder, Maybe<string>.None, clicked: false, Counting([]));
+        rig.Rows(a, Reading(task.Id, rig.Clock.Now, null));
+        Assert.True(rig.Tasks.Comment(task.Id, Maybe<string>.None, "carry on").IsSuccess);
+        var comment = TaskOf(rig, task.Id).Comments.Last().Id;
+        // As HostedActSender marks it when the server answers that it went into the inbox.
+        rig.Tasks.MarkComments([comment], CommentMark.Sent);
+        return (rig, a, task, comment);
+    }
+
+    static HostedRow Reading(Guid taskId, DateTimeOffset since, bool? unread) =>
+        new HostedRow(taskId, HostedState.Running, ReaderId[..8], ReaderId, true, null, since) { Unread = unread };
+
+    static CommentMark MarkOf(Rig rig, Guid taskId, Guid comment) =>
+        TaskOf(rig, taskId).Comments.Single(c => c.Id == comment).Delivery.Value.Mark;
+
+    [Fact]
+    public void A_comment_the_servers_waiter_took_is_read()
+    {
+        var (rig, a, task, comment) = SentToServer();
+        using var owned = rig;
+
+        rig.Run(TimeSpan.FromSeconds(20));
+        rig.Rows(a, Reading(task.Id, rig.Clock.Now, false));
+
+        Assert.Equal(CommentMark.Read, MarkOf(rig, task.Id, comment));
+    }
+
+    // Still waiting in the inbox, or a server older than the field (null): it stays Sent.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(null)]
+    public void A_comment_still_waiting_or_from_an_older_server_stays_sent(bool? unread)
+    {
+        var (rig, a, task, comment) = SentToServer();
+        using var owned = rig;
+
+        rig.Run(TimeSpan.FromSeconds(20));
+        rig.Rows(a, Reading(task.Id, rig.Clock.Now, unread));
+
+        Assert.Equal(CommentMark.Sent, MarkOf(rig, task.Id, comment));
+    }
+
+    // A row put together on the server just before the comment went into the inbox can arrive just after its Sent mark:
+    // within the grace it marks nothing, and the next rows settle it.
+    [Fact]
+    public void A_row_right_after_the_comment_went_waits_for_the_next()
+    {
+        var (rig, a, task, comment) = SentToServer();
+        using var owned = rig;
+
+        rig.Rows(a, Reading(task.Id, rig.Clock.Now, false));
+        Assert.Equal(CommentMark.Sent, MarkOf(rig, task.Id, comment));
+
+        rig.Run(TimeSpan.FromSeconds(15));
+        rig.Rows(a, Reading(task.Id, rig.Clock.Now, false));
+        Assert.Equal(CommentMark.Read, MarkOf(rig, task.Id, comment));
+    }
 }
