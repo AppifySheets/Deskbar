@@ -4438,6 +4438,13 @@ public partial class App : Application
                 CompactManager = () => managerActions?.Compact() ?? Result.Failure(ClaudeActionsNotReady),
                 ClearManager = () => managerActions?.Clear() ?? Result.Failure(ClaudeActionsNotReady),
                 ManagerChat = ManagerChatSource,
+                // A task page whose session is on its way to a server says so, not that it ran there (Deskbar task 2c5aea16).
+                // Read at each choice, since the mover is made with the remote link, after the board.
+                // The restart's target, not SessionMover.Moving: that holds the task through a move AWAY from a server too, while
+                // the session still names the server it leaves, and the page then said it was moving to that one (review).
+                MoveTarget = taskId => hostedStarts?.ResumeTarget(taskId) ?? CSharpFunctionalExtensions.Maybe<Guid>.None,
+                // And why it has not started there yet: the target's last refusal of the restart.
+                MoveRefusal = taskId => hostedStarts?.ResumeRefusal(taskId) ?? CSharpFunctionalExtensions.Maybe<string>.None,
                 // Allow / Deny from a task's page: the questions on show, as cards on the page and the Inbox's mark.
                 Permissions = PermissionDesk,
                 // A hosted session's copies are answered through the paired server (plan 2026-12-11-hosted-permission-cards).

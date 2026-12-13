@@ -1259,6 +1259,21 @@ public sealed class HostedStarts : IDisposable
     public bool Resuming(Guid taskId) => entries.TryGetValue(taskId, out var entry) && entry.Target is not null;
 
     /// <summary>
+    /// The server a restart on another machine (Resuming) goes to, while it waits or is on its way and has not joined there.
+    /// The task page says the session is moving there while the session names it (ChatSource.Moving, Deskbar task
+    /// 2c5aea16). None when no restart waits, or the restart goes to this PC.
+    /// </summary>
+    public Maybe<Guid> ResumeTarget(Guid taskId) =>
+        entries.TryGetValue(taskId, out var entry) && entry.Target is { } target ? target : Maybe<Guid>.None;
+
+    /// <summary>
+    /// The last refusal's words ("IT-PC094 did not start it: ...") of a restart on another machine that still waits
+    /// (Resuming), for the task page's last line (ChatSource.MoveRefusal, Deskbar task 2c5aea16). None before any refusal.
+    /// </summary>
+    public Maybe<string> ResumeRefusal(Guid taskId) =>
+        entries.TryGetValue(taskId, out var entry) && entry is { Target: not null, LastRefusal.Length: > 0 } ? entry.LastRefusal : Maybe<string>.None;
+
+    /// <summary>
     /// A restart on another machine not sent yet, withdrawn so another can replace it (second review of PR 3b, finding 1):
     /// the session's entries name the machine it ran on again. False when there is none, or it was sent already (the server
     /// may be starting it).
