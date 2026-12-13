@@ -15,7 +15,8 @@ namespace Deskbar.App.Remote;
 // docs/superpowers/plans/2026-12-10-remote-sessions-step3.md, PR C; the server's half is RemoteHosting).
 //
 // ClaudeSessions.Start asks Take first, for every start that passed its one-per-task checks. When placement (below) does not
-// say this PC, the start leaves the local path: the folder is checked (pushed and clean, SessionHosting.Folder), and a
+// say this PC, the start leaves the local path: the folder is checked (SessionHosting.StartFolder: a linked worktree must
+// be pushed and clean, a main checkout goes on origin's default branch, task 12bb31f2), and a
 // StartHosted waits here, keyed by task, outside the local queue and its cap. A folder that cannot go is started on this PC
 // after all, with the reason in the task's status line.
 //
@@ -181,7 +182,7 @@ public sealed class HostedStarts : IDisposable
         var saved = HostedStartsSaved.Read(savedFile);
         sent = saved.Sent.Aggregate(sent, (notes, note) => notes.SetItem(note.TaskId, (note.Server, note.At)));
         entries = saved.Pinned.Aggregate(entries, (kept, pinned) => kept.SetItem(pinned.TaskId,
-            new Entry(new StartHosted(pinned.TaskId, pinned.Title, new HostedFolder(pinned.Relative, pinned.Origin, pinned.Branch),
+            new Entry(new StartHosted(pinned.TaskId, pinned.Title, new HostedFolder(pinned.Relative, pinned.Origin, pinned.Branch) { Fresh = pinned.Fresh },
                     pinned.Arguments.ToValueList(), pinned.Briefing, pinned.TaskRecord) { Resume = pinned.Resume },
                 pinned.Folder, ui.Now, pinned.Starting ? Phase.Starting : Phase.Waiting, "", pinned.Server)
             {
@@ -246,7 +247,7 @@ public sealed class HostedStarts : IDisposable
             Pinned = entries.Values.Where(e => e.Server is not null && e.SentAt is not null).OrderBy(e => e.Start.TaskId)
                 .Select(e => new SavedHostedPinned(e.Start.TaskId, e.Folder, e.Clicked, e.Server!.Value, e.SentAt!.Value, e.Delivered,
                     e.Phase == Phase.Starting, e.SawRows, e.RefusedBefore, e.Start.Title, e.Start.Folder.Relative, e.Start.Folder.Origin,
-                    e.Start.Folder.Branch, e.Start.Arguments.ToList(), e.Start.Briefing, e.Start.TaskRecord) { Resume = e.Start.Resume, From = e.From })
+                    e.Start.Folder.Branch, e.Start.Arguments.ToList(), e.Start.Briefing, e.Start.TaskRecord) { Resume = e.Start.Resume, From = e.From, Fresh = e.Start.Folder.Fresh })
                 .ToList(),
             Moves = entries.Values.Where(e => e.Server is null && e.Start.Resume is not null).OrderBy(e => e.Start.TaskId)
                 .Select(e => new SavedHostedMove(e.Start.TaskId, e.Folder, e.Start.Resume!, e.Start.Title, e.Start.Folder.Relative,
@@ -261,7 +262,7 @@ public sealed class HostedStarts : IDisposable
     /// <summary>
     /// The start, when it goes to a server or waits for one; none when it starts here (placement said this PC).
     /// <paramref name="clicked"/> is his own Start. <paramref name="here"/> starts it on this PC: for a folder no server can
-    /// have (SessionHosting.Folder), and for a waiting start that placement later puts on this PC.
+    /// have (SessionHosting.StartFolder), and for a waiting start that placement later puts on this PC.
     /// </summary>
     public Maybe<Task<Result<string>>> Take(TaskItem task, string folder, Maybe<string> model, bool clicked, Func<Task<Result<string>>> here)
     {
@@ -388,7 +389,9 @@ public sealed class HostedStarts : IDisposable
         Result<HostedFolder> hosted;
         try
         {
-            hosted = SessionHosting.Folder(folder, manager.State.ReposFolder, await Facts(folder));
+            // StartFolder, not Folder (task 12bb31f2): a main checkout goes on origin's default branch whatever its own
+            // branch and changes; a linked worktree keeps the pushed-and-clean checks.
+            hosted = SessionHosting.StartFolder(folder, manager.State.ReposFolder, await Facts(folder));
         }
         finally
         {
@@ -420,7 +423,8 @@ public sealed class HostedStarts : IDisposable
         // A new start: an older send's note (lapsed, or Take would have answered Sent) goes, so this start's first send is
         // stamped afresh (see `sent`).
         sent = sent.Remove(task.Id);
-        trace($"hosted starts: {task.Id} is placed ({hosted.Value.Origin}, {hosted.Value.Relative ?? "outside the repos folder"}, {hosted.Value.Branch})");
+        trace($"hosted starts: {task.Id} is placed ({hosted.Value.Origin}, {hosted.Value.Relative ?? "outside the repos folder"}, {hosted.Value.Branch}"
+              + $"{(hosted.Value.Fresh ? ", fresh from the main checkout" : "")})");
         SendDue();
         return Result.Success(Sent);
     }

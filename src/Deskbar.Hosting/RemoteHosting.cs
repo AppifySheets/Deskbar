@@ -791,6 +791,8 @@ public sealed class RemoteHosting : IDisposable
         {
             // Resolved inside the lock, so a clone the start before this one just made is found as a clone.
             folder = await HostedClones.Resolve(root, start.Folder, Clones(root), p => Directory.Exists(p) || File.Exists(p), paths)
+                // A fresh start from the client's main checkout (task 12bb31f2) gets a detached worktree of the task's own.
+                .Map(plan => start.Folder.Fresh ? HostedClones.ForFreshStart(plan, start.TaskId) : plan)
                 .Bind(plan => Prepare(plan, start.TaskId))
                 .ConfigureAwait(false);
             // The folder goes on the record before the lock is let go, so the next start's "in use" check sees it
@@ -890,9 +892,11 @@ public sealed class RemoteHosting : IDisposable
         // A branch already checked out in another worktree of the clone, most often the default branch in its own main
         // checkout, cannot be checked out twice: the worktree then stands detached at origin's copy of it, and the session
         // makes its own branch to push, as task sessions do (remote sessions step 3, review of PR C, finding 4).
+        // A fresh start from the client's main checkout (plan.Detached, task 12bb31f2) always stands detached, in its own
+        // folder (HostedClones.ForFreshStart): it begins from origin's default branch and never takes the branch itself.
         var local = $"refs/heads/{branch}";
         var list = await git.Run(clone, "worktree", "list", "--porcelain").ConfigureAwait(false);
-        if (list.IsSuccess && list.Value.Split('\n').Any(line => line.Trim() == $"branch {local}"))
+        if (plan.Detached || (list.IsSuccess && list.Value.Split('\n').Any(line => line.Trim() == $"branch {local}")))
         {
             Directory.CreateDirectory(Path.GetDirectoryName(folder)!);
             var detached = await git.Run(clone, FetchTimeout, "worktree", "add", "--detach", folder, remote).ConfigureAwait(false);

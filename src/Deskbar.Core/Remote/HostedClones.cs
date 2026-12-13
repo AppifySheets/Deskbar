@@ -21,7 +21,12 @@ public static class HostedClones
 
     // What to do for a start: the clone folder to use, whether it has to be cloned first, the URL to clone from, and for
     // a branch the branch and the worktree folder to start in.
-    public sealed record Plan(string CloneFolder, bool CloneFirst, string CloneUrl, Maybe<(string Branch, string Folder)> Worktree);
+    public sealed record Plan(string CloneFolder, bool CloneFirst, string CloneUrl, Maybe<(string Branch, string Folder)> Worktree)
+    {
+        // The worktree stands detached at origin's copy of the branch, in a folder of the task's own (ForFreshStart), never
+        // on the branch itself. False for every plan Resolve makes.
+        public bool Detached { get; init; }
+    }
 
     // The rule, in order: the same relative path under the root when the clone there is this repo; else any clone under
     // the root of this repo; else clone into the relative path when nothing is there; else, and for a folder outside the
@@ -56,6 +61,20 @@ public static class HostedClones
         return chosen.Map(c => new Plan(c.Folder, c.CloneFirst, $"https://github.com/{repo.Value}.git",
             branch.Value.Map(b => (b, WorktreeFolder(c.Folder, b)))));
     }
+
+    // A FRESH START FROM THE CLIENT'S MAIN CHECKOUT (HostedFolder.Fresh, task 12bb31f2): the plan's worktree moves to a
+    // folder of the task's own and stands detached at origin's copy of the default branch, as the shared worktree already
+    // did when the clone's main checkout had that branch. The session makes its own branch to push, as task sessions do.
+    // Its own folder so several such starts of one repo run at once: the shared remote-<branch> folder takes one session at
+    // a time (RemoteHosting.Reuse refuses a folder another session uses). A plan with no worktree stays as it is.
+    public static Plan ForFreshStart(Plan plan, Guid taskId) =>
+        plan.Worktree.TryGetValue(out var worktree)
+            ? plan with { Worktree = Maybe.From((worktree.Branch, FreshFolder(plan.CloneFolder, worktree.Branch, taskId))), Detached = true }
+            : plan;
+
+    // The fresh start's folder: the shared worktree's name and the task id's first eight characters, as Deskbar shows ids.
+    public static string FreshFolder(string clone, string branch, Guid taskId) =>
+        WorktreeFolder(clone, branch) + "-" + taskId.ToString("N")[..8];
 
     // Where a branch's worktree goes inside a clone: beside the worktrees Claude sessions make themselves, under a name
     // that says it is the server's (remote-...) and is a valid folder name for any branch name SafeBranch lets through.

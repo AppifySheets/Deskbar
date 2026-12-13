@@ -94,6 +94,37 @@ public class HostedTests
         Assert.Equal(("feature/remote-hosting", @"D:\work\repos\Deskbar\.claude\worktrees\remote-feature+remote-hosting"), plan.Worktree.Value);
     }
 
+    // Task 12bb31f2: a fresh start from the client's main checkout gets a detached worktree of the task's own, so two such
+    // starts of one repo do not wait on the one shared remote-main folder.
+    [WindowsFact]
+    public void A_fresh_start_gets_a_detached_worktree_of_its_own()
+    {
+        var task = Guid.Parse("12bb31f2-d40a-476b-9fb1-9cd0531478c0");
+        var plan = HostedClones.ForFreshStart(Resolve(Deskbar with { Branch = "main", Fresh = true }, []).Value, task);
+
+        Assert.True(plan.Detached);
+        Assert.Equal(("main", @"D:\work\repos\Deskbar\.claude\worktrees\remote-main-12bb31f2"), plan.Worktree.Value);
+    }
+
+    [WindowsFact]
+    public void A_plan_without_a_worktree_is_not_made_fresh()
+    {
+        var plan = Resolve(Deskbar, []).Value;
+
+        Assert.Equal(plan, HostedClones.ForFreshStart(plan, Guid.NewGuid()));
+    }
+
+    // The flag travels on the wire, and a start from an older client (no flag) reads as not fresh.
+    [Fact]
+    public void The_fresh_flag_survives_the_wire_and_defaults_to_false()
+    {
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var fresh = Deskbar with { Branch = "main", Fresh = true };
+
+        Assert.Equal(fresh, JsonSerializer.Deserialize<HostedFolder>(JsonSerializer.Serialize(fresh, options), options));
+        Assert.False(JsonSerializer.Deserialize<HostedFolder>("""{"relative":null,"origin":"https://github.com/o/r","branch":"main"}""", options)!.Fresh);
+    }
+
     [Theory]
     [InlineData("-upload-pack=evil")]
     [InlineData("a..b")]
