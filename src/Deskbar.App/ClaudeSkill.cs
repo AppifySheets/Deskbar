@@ -930,7 +930,9 @@ static class ClaudeSkill
         ## Ask a colleague's Claude
 
         To put a question to a colleague, assign it to them on GitHub with the label `claude`: their Deskbar takes it
-        and starts their Claude on it, and replies come back to you as comments.
+        and starts their Claude on it, and replies come back to you as comments. The same goes for a pull request
+        that needs a colleague to review or merge it: assign it to them with the label. A review request, an
+        @mention or a link to your task in the description reaches no one's Deskbar.
 
         - On a pull request: `gh pr edit <n> --add-assignee <login> --add-label claude`, then `gh pr comment <n>` with
           the question, its last line `<!-- deskbar:asker -->`.
