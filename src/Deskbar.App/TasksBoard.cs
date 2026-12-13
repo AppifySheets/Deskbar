@@ -1486,7 +1486,8 @@ public sealed partial class TasksBoard : IDisposable
     // every check resolves through here, so the two follow a desktop switch alike.
     TaskWorkspaceFilter Resolve(TaskWorkspaceFilter choice)
     {
-        var current = manager.CurrentWorkspaceId;
+        // TaskWorkspaceId: standing in a throwaway, "this workspace" is the one it came from (task 81f2c1ae).
+        var current = manager.TaskWorkspaceId;
         var group = CurrentGroup().Map(g => g.Id);
         var members = group.Match(id => manager.State.Workspaces.Where(w => w.GroupId == id).Select(w => w.Id).ToArray(), () => []);
         return choice.Resolved(current, group, members);
@@ -1495,7 +1496,7 @@ public sealed partial class TasksBoard : IDisposable
     // The group of the workspace in front: none on an unnamed desktop or a workspace that stands alone. Its name labels the
     // Inbox's group button.
     Maybe<Core.Domain.Group> CurrentGroup() =>
-        manager.CurrentWorkspaceId
+        manager.TaskWorkspaceId
             .Bind(id => manager.State.Workspaces.TryFirst(w => w.Id == id))
             .Bind(w => w.GroupId is { } groupId ? manager.State.Groups.TryFirst(g => g.Id == groupId) : Maybe<Core.Domain.Group>.None);
 
@@ -2681,7 +2682,7 @@ public sealed partial class TasksBoard : IDisposable
         {
             // The Inbox's scope buttons are named after where Petre is (task 6f96cb6e, "rename This workspace to the name
             // of the workspace. same for the group"): the workspace in front, and its group while it has one.
-            HereName = PlaceOf(manager.CurrentWorkspaceId) is { Workspace.HasValue: true } here ? here.Name : "No workspace",
+            HereName = PlaceOf(manager.TaskWorkspaceId) is { Workspace.HasValue: true } here ? here.Name : "No workspace",
             HereGroup = CurrentGroup().Map(g => g.Name),
             // The manager's open question (task 61e4d143, ManagerQuestion), whatever the filters: it is not a task, and it
             // has priority. Only while there is a manager to open; the Stats view leaves it out (TasksWindow draws it).
@@ -3175,9 +3176,10 @@ public sealed partial class TasksBoard : IDisposable
         : day.Year == today.Year ? day.ToString("d MMM")
         : day.ToString("d MMM yyyy");
 
-    // Where a new task goes unless Petre picks another: the workspace the filter names, or with none the one in front.
+    // Where a new task goes unless Petre picks another: the workspace the filter names, or with none the one in front,
+    // a throwaway taken back to the workspace it came from (TaskWorkspaceId, task 81f2c1ae).
     TaskPlaceChoice AddTargetOf(TaskWorkspaceFilter shown) =>
-        shown.Any ? PlaceOf(manager.CurrentWorkspaceId) : PlaceOf(shown.Workspace);
+        shown.Any ? PlaceOf(manager.TaskWorkspaceId) : PlaceOf(shown.Workspace);
 
     // The same, now: read at the new-task window's open, not from the last drawn view, which a desktop switch while the
     // panel was closed (or not redrawn) leaves behind.

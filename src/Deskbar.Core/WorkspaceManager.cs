@@ -1819,7 +1819,7 @@ public sealed partial class WorkspaceManager(
             // "make it a proper thing", so it stays once its last window closes.
             .Tap(w => Persist(State with
             {
-                Workspaces = State.Workspaces.Select(x => x.Id == id ? x with { Name = name, BrokenOut = false } : x).ToList(),
+                Workspaces = State.Workspaces.Select(x => x.Id == id ? x with { Name = name, BrokenOut = false, BrokenOutFrom = null } : x).ToList(),
             }));
 
     // Names a virtual desktop that ALREADY EXISTS, which is the one thing the app could not do

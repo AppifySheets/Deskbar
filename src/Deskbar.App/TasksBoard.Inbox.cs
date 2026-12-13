@@ -283,7 +283,7 @@ public sealed partial class TasksBoard
             waitsForMerge: WaitsForMerge, waitsForMachine: InboxMarks.WaitsForMachine(knowsActivity()), waitsForSlot: SlotWait(),
             rechecking: Rechecking);
         var page = new TasksView([], "", where, detail.Places, [new TaskGroupView(group.Kind, "", [detail.Row])], "",
-            PlaceOf(manager.CurrentWorkspaceId))
+            PlaceOf(manager.TaskWorkspaceId))
         {
             Inbox = inbox,
         };

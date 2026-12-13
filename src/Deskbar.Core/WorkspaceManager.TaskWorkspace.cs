@@ -72,7 +72,7 @@ public sealed partial class WorkspaceManager
                       (madeGroup ? ", grouping it" : ""));
         var made = InsertWorkspace(name, index, group.Value)
             .Map(workspace => TakeSettings(workspace, front))
-            .Map(workspace => MarkThrowaway(workspace));
+            .Map(workspace => MarkThrowaway(workspace, front));
         // A group made for a workspace that never came is undone: the one in front leaves it, which dissolves it.
         if (made.IsFailure && madeGroup) LeaveGroup(front.Value.Id);
         // A group of one that was already there is noted, so the removal puts it back (see the header).
@@ -96,12 +96,16 @@ public sealed partial class WorkspaceManager
     //
     // `holdsThroughGrace`: the grace holds the workspace even after it has held a window (a chat link's, see
     // WorkspaceManager.LinkWorkspace.cs: its task window may leave before the browser's window has appeared).
-    Workspace MarkThrowaway(Workspace made, bool holdsThroughGrace = false)
+    //
+    // `from`: the workspace that was in front, recorded as Workspace.BrokenOutFrom so a task added while standing in
+    // the throwaway goes there instead (TaskHomeOf, task 81f2c1ae). None for an unnamed desktop.
+    Workspace MarkThrowaway(Workspace made, Maybe<Workspace> from, bool holdsThroughGrace = false)
     {
         throwawayGraceUntil[made.Id] = now() + ThrowawayGrace;
         if (holdsThroughGrace) graceHolds.Add(made.Id);
-        Persist(State with { Workspaces = State.Workspaces.Select(w => w.Id == made.Id ? w with { BrokenOut = true } : w).ToList() });
-        return State.Workspaces.FirstOrDefault(w => w.Id == made.Id) ?? made with { BrokenOut = true };
+        var origin = OriginOf(from);
+        Persist(State with { Workspaces = State.Workspaces.Select(w => w.Id == made.Id ? w with { BrokenOut = true, BrokenOutFrom = origin } : w).ToList() });
+        return State.Workspaces.FirstOrDefault(w => w.Id == made.Id) ?? made with { BrokenOut = true, BrokenOutFrom = origin };
     }
 
     // An emptied throwaway's removal (RemoveEmptiedBreakOuts): RemoveWorkspace, then a group of one it had joined is put
