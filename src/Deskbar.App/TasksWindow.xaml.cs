@@ -787,7 +787,7 @@ public partial class TasksWindow : Window
         // a session's worktree goes, with nothing else on a closed line changing, so without it the orange icon would stay.
         $"{r.OpensSession}|" +
         // The server chip (Deskbar task 5602b339): a session going to or leaving a paired server, or its name being learnt.
-        $"{r.Host}{r.HostMachine}|" +
+        $"{r.Host}{r.HostMachine}{r.LocalMachine}|" +
         // A start in flight (task ef2b68c9): the line's Start Claude on this goes until its session is found (StartsClaude).
         $"{r.Starting}|" +
         // Whether the Stop button shows (task e58a63c4): it comes and goes with Claude's turn, nothing else on the line moving.

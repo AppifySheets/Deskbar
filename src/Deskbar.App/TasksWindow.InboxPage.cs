@@ -324,6 +324,8 @@ public partial class TasksWindow
             + "|" + string.Join(',', AllRows(view).Where(r => r.Id == id).SelectMany(r => r.Issues).Select(i => i.Link.Key + (i.Closed ? "!" : "")))
             // Its brief (final review F10, PageBrief): SetBrief stamps a new time on every new text, so the time is enough.
             + "|brief" + string.Join(',', AllRows(view).Where(r => r.Id == id).Select(r => r.Brief is { } b ? b.At.UtcTicks.ToString(System.Globalization.CultureInfo.InvariantCulture) : ""))
+            // Its header's machine chip (Deskbar task c853011f, PageMachineChip): a session moving between machines redraws.
+            + "|on" + string.Join(',', AllRows(view).Where(r => r.Id == id).Select(r => $"{r.Host}{r.HostMachine}{r.LocalMachine}"))
             + PermissionSignature(id) + AnswersSignature(view, id)
             // Its Fixed by and Fixes bands (Deskbar task 29187cc1): a fixed task closing on another page changes this one.
             + "|" + string.Join(',', AllRows(view).Where(r => r.Id == id).Select(FixLinksSignature))
@@ -502,6 +504,26 @@ public partial class TasksWindow
         // An open pull request and nothing asked: waits for someone else's merge, as InboxTabs.MarkOf has it.
         : row.WaitsForMerge ? InboxMark.WaitsForMerge
         : InboxMark.Idle;
+
+    /// <summary>The automation name of the page header's chip naming this PC (Deskbar task c853011f), for the tests.</summary>
+    internal const string LocalMachineChipName = "Runs on this PC";
+
+    // The page header's machine chip (see "WHERE IT RUNS" in the header): the server chip (HostChip) for a session on a
+    // paired server, else this PC's name in the same outlined pill with no click (there is no server to list), else none.
+    UIElement? PageMachineChip(TaskRowView row)
+    {
+        var margin = new Thickness(0, 0, 8, 4);
+        if (row.Host.HasValue && row.HostMachine is { } server) return HostChip(row.Host.Value, server, row.Closing, margin);
+        if (row.LocalMachine is not { } here) return null;
+        var chip = new Border
+        {
+            Child = Text(here, 11, InboxLook.Ink2), Padding = new Thickness(6, 0, 6, 0), CornerRadius = new CornerRadius(9),
+            BorderThickness = new Thickness(1), BorderBrush = InboxLook.StrongLine, Margin = margin,
+            VerticalAlignment = VerticalAlignment.Center, ToolTip = $"Runs on {here}, this PC",
+        };
+        AutomationProperties.SetName(chip, LocalMachineChipName);
+        return chip;
+    }
 
     // The state in words, the page's second row (spec, "The page").
     static string PageStateWords(TaskRowView row, InboxMark mark) => mark switch
@@ -842,6 +864,12 @@ public partial class TasksWindow
             runLink.Margin = new Thickness(0, 0, 6, 4);
             second.Children.Add(runLink);
         }
+        // WHERE IT RUNS (Deskbar task c853011f, Petre on a page that named nothing: "where is it running? ... i want it shown
+        // here"). The machine its live session runs on, left of the workspace chip as on the task's Inbox line
+        // (WithHostChip): a server's name in the same chip, whose click lists the tasks running there, or, once a server is
+        // paired, this PC's name in a quiet one, since then a task's session can be on either machine. Nothing with no live
+        // session, or with no server paired (everything runs here, so there is nothing to tell apart).
+        if (PageMachineChip(row) is FrameworkElement machineChip) second.Children.Add(machineChip);
         if (InboxChip(row) is FrameworkElement chip)
         {
             chip.Margin = new Thickness(0, 0, 10, 4);
