@@ -826,6 +826,9 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
                 ? t with
                 {
                     Sessions = t.Sessions.Select(s => s.Id == sessionId && s.IsLive ? s with { Ended = now } : s).ToArray(),
+                    // "Working on it." said a session had the task (WorkingLine, task 4d3c26c6); once the last live one ends
+                    // without setting a line of its own, it would say so of nothing, so it goes.
+                    StatusLine = WorkingLine.Is(t.StatusLine) && !t.Sessions.Any(s => s.IsLive && s.Id != sessionId) ? "" : t.StatusLine,
                     UpdatedAt = now,
                     SortingOut = false,
                 }
