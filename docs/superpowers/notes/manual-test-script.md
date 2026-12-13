@@ -2074,7 +2074,7 @@ QS1. (Task 8da39041, the question is a card at its own place in the chat; it rep
      session and let it write a message or two, enough to fill the page. Open the task's Inbox page: the question is a
      card with an amber edge among the messages, at the place its time gives it, above what was written after it:
      "CLAUDE ASKS", the question in the same grey text as any message (not orange, not bold), its two answer buttons, and
-     under the card "Claude", its time and, on hover, Settle. The card is as wide as the chat. Nothing sits above the
+     under the card "Claude", its time and, on hover, Settle. The card is as wide as Claude's widest bubble, on the left, and stops where the bubbles stop. Nothing sits above the
      comment box. Its time is plain ("14:05"), and it stands under its own day's line.
 QS2. Scroll up through the chat: the card scrolls away like any message, and nothing appears above the comment box,
      however far up you read. Type a reply in the comment box and send it: your reply is drawn BELOW the card, as in any

@@ -191,7 +191,9 @@ public partial class TasksBoardTests
     });
 
     [Fact]
-    public void The_card_is_as_wide_as_the_chat_not_a_bubbles_share() => StaThread.Run(() =>
+    // Task e4379ee9: across the whole chat the card "seems too wide". It fills a bubble's share (5 of 6) on the left, so it
+    // stops where the bubbles around it stop and is never narrower than one of them.
+    public void The_card_fills_a_bubbles_share_of_the_chat() => StaThread.Run(() =>
     {
         var (t, _) = AskedAmongSessionItems();
         using var _ = t;
@@ -199,10 +201,11 @@ public partial class TasksBoardTests
         var card = Card(t);
         var chat = t.Window.StreamShown!;
         Assert.True(chat.ActualWidth > 100);
-        Assert.InRange(card.ActualWidth, chat.ActualWidth - 2, chat.ActualWidth + 2);
-        // A session's long bubble stops short of it.
+        Assert.InRange(card.ActualWidth, chat.ActualWidth * 5 / 6 - 2, chat.ActualWidth * 5 / 6 + 2);
+        Assert.InRange(card.TranslatePoint(new Point(0, 0), chat).X, -2, 2);
+        // A session's bubble is never wider than it.
         var message = Inside(chat).OfType<Border>().First(b => b.CornerRadius == new CornerRadius(12, 12, 12, 3));
-        Assert.True(message.ActualWidth < chat.ActualWidth - 2);
+        Assert.True(message.ActualWidth <= card.ActualWidth + 0.5);
     });
 
     [Fact]
@@ -339,7 +342,7 @@ public partial class TasksBoardTests
     });
 
     [Fact]
-    public void A_past_card_is_as_wide_as_the_chat_not_a_bubbles_share() => StaThread.Run(() =>
+    public void A_past_card_fills_a_bubbles_share_of_the_chat() => StaThread.Run(() =>
     {
         var (t, _) = AskedAmongSessionItems();
         using var _ = t;
@@ -350,7 +353,7 @@ public partial class TasksBoardTests
         var card = Assert.Single(PastCards(t));
         var chat = t.Window.StreamShown!;
         Assert.True(chat.ActualWidth > 100);
-        Assert.InRange(card.ActualWidth, chat.ActualWidth - 2, chat.ActualWidth + 2);
+        Assert.InRange(card.ActualWidth, chat.ActualWidth * 5 / 6 - 2, chat.ActualWidth * 5 / 6 + 2);
     });
 
     // Only a task's own page draws cards: the List's thread keeps its bubbles, for a past question as for the live one.
