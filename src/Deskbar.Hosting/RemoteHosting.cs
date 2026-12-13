@@ -121,6 +121,21 @@ public sealed class RemoteHosting : IDisposable
         // task-images, where the client's pictures are written and where its sessions' Read rule already reaches. None (a
         // rig): every TaskPicturePut is refused with the reason, and the client's paths reach the sessions as they were.
         this.picturesFolder = picturesFolder;
+        // Task 3c74b7be: staging files of transfers a dropped link or a restart cut off are swept once at start, on the pool
+        // (thousands of files after a bad day). An hour old: a transfer under way writes its file every few seconds.
+        if (picturesFolder is { } sweep)
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    var swept = HostedPictures.SweepStaging(sweep, DateTime.UtcNow.AddHours(-1));
+                    if (swept > 0) trace($"remote hosting: {swept} unfinished picture transfers swept");
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    trace($"remote hosting: unfinished picture transfers not swept: {e.Message}");
+                }
+            });
         // Deskbar task d077ef48: when a background job began, by its short id (the job folder's creation time), for the
         // waiting-at-start test (WaitsAtStart). None by default: no session is ever taken for waiting, and a session
         // listed with no process ends as before.
