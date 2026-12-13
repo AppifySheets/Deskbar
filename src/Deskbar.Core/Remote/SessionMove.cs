@@ -251,6 +251,19 @@ public static class SessionMove
             "--resume", sessionId, message];
 
     /// <summary>
+    /// The resume a server runs instead of <paramref name="arguments"/> when Claude Code here already has a background job of
+    /// that session (Deskbar task e88e67d0): <c>--bg --resume &lt;id&gt; &lt;message&gt;</c> with no flags. Measured on IT-PC094 on
+    /// 2026-12-13: a session that had run there before (its jobs\&lt;short id&gt; folder was still there) came back from the
+    /// flagged resume as a fork under a new id (77c3fc82 became 394d1998), while one the server had never run kept its id.
+    /// A bare resume of a known job keeps its id and its saved options (ClaudeStart's notes on resumes). None when the
+    /// arguments do not end in <c>--resume &lt;id&gt; &lt;message&gt;</c>, so anything else runs as the client sent it.
+    /// </summary>
+    public static Maybe<IReadOnlyList<string>> KnownJobResume(IReadOnlyList<string> arguments) =>
+        arguments is [.., "--resume", var id, var message] && id.Length > 0
+            ? Maybe.From<IReadOnlyList<string>>(["--bg", "--resume", id, message])
+            : Maybe<IReadOnlyList<string>>.None;
+
+    /// <summary>
     /// The chunks a transcript of <paramref name="length"/> bytes goes in: offset and count, each at most
     /// <paramref name="budget"/>, in order. An empty file is one empty chunk, so the server still gets a Last.
     /// </summary>
