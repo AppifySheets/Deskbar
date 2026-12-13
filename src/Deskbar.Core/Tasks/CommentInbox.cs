@@ -215,6 +215,18 @@ public sealed partial class CommentInbox(string folder, Func<DateTimeOffset> now
             ToInbox(name, message);
         }, e => $"The comment could not be put in the session's inbox: {e.Message}"));
 
+    /// <summary>
+    /// The message added to the inbox of a session whose turn is over, after whatever its mid-turn file still holds
+    /// (Deskbar task 9bb5abef). Outside a turn no tool call comes to hand that file over, so its words are stranded: they
+    /// go into the inbox first, oldest first, and the waiter (or the next resume, through <see cref="Take"/>) hands them
+    /// over together with this message, instead of the session answering the new one and finding the older ones only
+    /// after its next tool call.
+    /// </summary>
+    // A turn that starts between the caller's look and this fold loses nothing: its Stop's waiter reads the inbox, so the
+    // folded words arrive at that turn's end rather than at its first tool call, the inbox road's usual delay.
+    public Result DeliverAfterTurn(string sessionId, string message) =>
+        Named(sessionId).Tap(Fold).Bind(_ => Deliver(sessionId, message));
+
     // EVERY WORD BOUND FOR THE WAITER GOES IN HERE (task 0a2ec478, WakeEcho): the waiter's wake shows the user only the
     // hook's label, so a message carries the request to say what woke the session, once per inbox, never on a keep-warm
     // round. The mid-turn file stays without it (the mail hook hands its words over during a turn, not as a wake); its

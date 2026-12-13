@@ -214,7 +214,15 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         // falls back to the inbox when a waiter registered after the turn began, i.e. the turn ended after all). A session
         // whose turn is over refuses a pause (IntoTurnOnly): a pause must never wake a session that finished on its own. A
         // comment whose turn ended meanwhile goes by the usual road below instead (review of the branch).
-        var inTurn = listed.Any(agent => agent.SessionId == request.SessionId && agent is { HasProcess: true, Busy: true });
+        //
+        // IN A TURN MEANS THE TURN, NOT THE SESSION'S OWN JOB (Deskbar task 9bb5abef). The list keeps a background session
+        // "busy" for as long as a job of its own runs on after its turn ended (a Monitor watching CI, a Bash left in the
+        // background; ClaudeAgent.TurnOver has the measurement), with its state "done". Counted busy here, a comment for
+        // such a session went into the mid-turn file, which only the mail hook after a tool call reads, and a session whose
+        // turn is over makes no tool call: on 2026-12-13 a session that ended its turn with a 30-minute Monitor running and
+        // no waiter took "dude" into that file at 09:53 and read it only at 10:07, after "hey" had restarted it. TurnOver
+        // sends such a comment by the usual road below, where a live waiter takes it at once and a lapsed one means a resume.
+        var inTurn = listed.Any(agent => agent.SessionId == request.SessionId && agent is { HasProcess: true, TurnOver: false });
         if (request.IntoTurnOnly && !inTurn) return Result.Failure<string>("its turn is over");
         if (request.TurnAgeMs is { } age && inTurn)
         {
@@ -225,9 +233,25 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         var session = new TaskSession(request.SessionId, request.Folder, DateTimeOffset.MinValue, Maybe<DateTimeOffset>.None);
         // A ticked comment's stop under way counts as settling (see `stopping`): this one waits in the inbox for the resume.
         var settling = TouchedLately(request.SessionId) || stopping.Contains(request.SessionId);
+        var row = listed.TryFirst(agent => agent.SessionId == request.SessionId);
+        // ITS TURN IS OVER BUT ITS OWN JOB RUNS, AND NO WAITER LISTENS (Deskbar task 9bb5abef, the review of its branch).
+        // CommentWake.PlanFor never stops a busy session, to spare the turn it is in, so such a row gets the inbox, where
+        // nobody reads until the job's next event starts a turn and that turn's Stop registers a waiter: the 2026-12-13
+        // session's Monitor ran for 30 minutes, and the comments waited with it. Its turn is over, so there is no turn to
+        // spare: it is stopped and resumed with the comment like an idle session whose waiter lapsed. The stop ends the
+        // job, which the resume's closing line tells the session (SessionBriefing.RestartedForComment), so it can start its
+        // watch again. Only with the waiter lapsed: a live one takes the comment from the inbox at once, job or no job.
+        var jobOnly = !settling && row is { HasValue: true, Value: { Background: true, HasProcess: true, Busy: true, TurnOver: true, WaitsOnPrompt: false, ShortId.HasValue: true } }
+            && inbox.Lapsed(request.SessionId);
         var plan = settling
             ? new WakePlan.Inbox(request.SessionId)
-            : CommentWake.PlanFor([session], listed.ToList(), sessions.TranscriptExists, inbox.Lapsed);
+            : jobOnly
+                ? new WakePlan.StopThenResume(session, row.Value.ShortId.Value)
+                : CommentWake.PlanFor([session], listed.ToList(), sessions.TranscriptExists, inbox.Lapsed);
+        // Whether the mid-turn file can still be read by its own turn: a session listed with a process and in a turn, or
+        // one held mid-turn by a permission question (listed "waiting", so not Busy, yet its turn goes on once answered).
+        // Only otherwise are its words stranded, and folded into the inbox ahead of this comment (review of the branch).
+        var midTurnLive = row is { HasValue: true, Value.HasProcess: true } && (!row.Value.TurnOver || row.Value.WaitsOnPrompt);
         // Marked before any await, so a comment that arrives while this one's resume is under way sees it.
         if (plan is WakePlan.Inbox or WakePlan.Resume or WakePlan.StopThenResume) Touch(request.SessionId);
         trace($"hosted acts: comment for {request.SessionId} goes by {plan.GetType().Name}");
@@ -237,12 +261,15 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
             // the next turn instead of being claimed by nobody (as ManagerActions.ByRoad does).
             WakePlan.Inbox(var id) => Result.Success()
                 .Tap(() => { if (!Runs(listed, id) && !settling) inbox.Retire(id); })
-                .Bind(() => inbox.Deliver(id, request.Text))
+                // With no turn left to read it (midTurnLive above), anything in the mid-turn file is stranded: it goes into
+                // the inbox ahead of this comment and the waiter hands both over at once (Deskbar task 9bb5abef).
+                .Bind(() => midTurnLive ? inbox.Deliver(id, request.Text) : inbox.DeliverAfterTurn(id, request.Text))
                 .Map(() => HostedActRoad.Inbox),
-            WakePlan.Resume => await ResumedWith(request, HostedActRoad.Resumed),
+            WakePlan.Resume => await ResumedWithStranded(request, HostedActRoad.Resumed),
             WakePlan.StopThenResume(_, var shortId) => await StopFirst(shortId) is { IsFailure: true } notStopped
                 ? Result.Failure<string>($"the session could not be stopped to take the comment: {notStopped.Error}")
-                : await ResumedWith(request, HostedActRoad.StoppedAndResumed),
+                : await ResumedWithStranded(jobOnly ? request with { Text = request.Text.TrimEnd() + "\n\n" + SessionBriefing.RestartedForComment } : request,
+                    HostedActRoad.StoppedAndResumed),
             WakePlan.Nothing(var why) => Result.Failure<string>(why),
             var road => Result.Failure<string>($"no road for {road.GetType().Name}"),
         };
@@ -285,6 +312,27 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         inbox.Retire(request.SessionId);
         var resumed = await sessions.RunAndFind(ClaudeSessions.MessageArguments(request.SessionId, request.Text, chrome: false), request.Folder, request.SessionId);
         return resumed.IsSuccess ? Result.Success(road) : Result.Failure<string>($"the session could not be resumed: {resumed.Error}");
+    }
+
+    // A COMMENT'S RESUME CARRIES WHAT WAITED BEFORE IT (Deskbar task 9bb5abef). Words can be stranded here for a session
+    // that is not running or whose waiter lapsed: a comment put in the mid-turn file during a turn whose end registered
+    // no waiter (on 2026-12-13 Deskbar's control pipe was stuck for a while as that turn ended, so the Stop's waiter never
+    // registered and the file was never folded), or one left in the inbox with nobody to read it. A resume with only the
+    // new comment woke the session, which answered that one and read the older ones only after its first tool call, by
+    // the mail hook: "the session awoke after I sent a message, but my message was read later". So they are taken first
+    // and go ahead of the new comment, oldest first, as StopAndSend does for a ticked comment. Taken only once nothing can
+    // still read them: the Resume road runs for a session with no process, StopThenResume after its stop has returned,
+    // and the old waiter is retired before the take (ResumedWith retires it again, which is harmless). A resume that
+    // fails puts the stranded words back into the inbox, so the next resume or the next waiter still reads them; the
+    // comment itself fails as before and the client says so on the task.
+    async Task<Result<string>> ResumedWithStranded(HostedActRequest request, string road)
+    {
+        inbox.Retire(request.SessionId);
+        var stranded = inbox.TakeAfterStop(request.SessionId);
+        trace($"hosted acts: resume of {request.SessionId} for a comment{(stranded.HasValue ? ", with earlier words it had not read" : "")}");
+        var resumed = await ResumedWith(request with { Text = stranded.Map(text => text.TrimEnd() + "\n\n").GetValueOrDefault("") + request.Text }, road);
+        if (resumed.IsFailure) stranded.Tap(text => inbox.Deliver(request.SessionId, text));
+        return resumed;
     }
 
     // StopForResume, not StopNow: it returns only once a resume no longer forks a copy (task 07603ada).
