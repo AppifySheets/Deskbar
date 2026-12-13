@@ -471,4 +471,94 @@ public class HostedStartsTests
             File.Delete(file);
         }
     }
+
+    // ---- why a hosted session ended (Deskbar task 16e20e78) ----
+
+    static HostedRow Ended(Guid taskId, string sessionId, DateTimeOffset since, HostedOutcome? outcome) =>
+        new(taskId, HostedState.Ended, sessionId[..8], sessionId, false, null, since) { Outcome = outcome };
+
+    static string LineOf(Rig rig, Guid taskId) => rig.Tasks.Board.Tasks.Single(t => t.Id == taskId).StatusLine;
+
+    // The case that asked for it: a start whose session was over before it was ever seen running read only "Ran on A and
+    // ended." Now the line carries what its job recorded.
+    [Fact]
+    public void A_session_over_before_it_ran_says_why_it_ended()
+    {
+        using var rig = new Rig();
+        var a = rig.Server("A");
+        rig.Link.Servers = [a];
+        rig.Hear(a);
+        var task = rig.Task("Inbox task");
+        rig.Starts.Take(task, Folder, Maybe<string>.None, clicked: false, Counting([]));
+        rig.Rows(a, new HostedRow(task.Id, HostedState.Starting, null, null, false, null, rig.Clock.Now));
+
+        rig.Rows(a, Ended(task.Id, "04cf0613-08bb-43c4-b122-ecf32558f212", rig.Clock.Now,
+            new HostedOutcome("failed", "stuck on a startup dialog", null)));
+
+        Assert.Equal("Ran on A and ended: failed: stuck on a startup dialog.", LineOf(rig, task.Id));
+    }
+
+    // An older server sends no reason: the line reads as it did before.
+    [Fact]
+    public void Without_a_reason_the_line_is_as_before()
+    {
+        using var rig = new Rig();
+        var a = rig.Server("A");
+        rig.Link.Servers = [a];
+        rig.Hear(a);
+        var task = rig.Task("Old server");
+        rig.Starts.Take(task, Folder, Maybe<string>.None, clicked: false, Counting([]));
+        rig.Rows(a, new HostedRow(task.Id, HostedState.Starting, null, null, false, null, rig.Clock.Now));
+
+        rig.Rows(a, Ended(task.Id, "04cf0613-08bb-43c4-b122-ecf32558f212", rig.Clock.Now, null));
+
+        Assert.Equal("Ran on A and ended.", LineOf(rig, task.Id));
+    }
+
+    // The job writes its last state a moment after the process goes, so the row that ended the session may carry no
+    // reason; the next row's reason still reaches the line, once.
+    [Fact]
+    public void A_reason_that_comes_a_row_late_still_reaches_the_line()
+    {
+        using var rig = new Rig();
+        var a = rig.Server("A");
+        rig.Link.Servers = [a];
+        rig.Hear(a);
+        var task = rig.Task("Late reason");
+        rig.Starts.Take(task, Folder, Maybe<string>.None, clicked: false, Counting([]));
+        rig.Rows(a, new HostedRow(task.Id, HostedState.Starting, null, null, false, null, rig.Clock.Now));
+        var at = rig.Clock.Now;
+        rig.Rows(a, Ended(task.Id, "04cf0613-08bb-43c4-b122-ecf32558f212", at, null));
+
+        rig.Rows(a, Ended(task.Id, "04cf0613-08bb-43c4-b122-ecf32558f212", at, new HostedOutcome("done", "x", "Nothing to review: the PR is a draft.")));
+
+        Assert.Equal("Ran on A and ended: Nothing to review: the PR is a draft.", LineOf(rig, task.Id));
+    }
+
+    // A running session that ends while its task still reads "Running on A." heard nothing from it: the line says why it
+    // ended. One that set its own line keeps it, since that is the session's last word.
+    [Fact]
+    public void A_running_session_that_ends_silently_says_why_and_one_that_spoke_keeps_its_line()
+    {
+        using var rig = new Rig();
+        var a = rig.Server("A");
+        rig.Link.Servers = [a];
+        rig.Hear(a);
+        var silent = rig.Task("Silent");
+        var spoke = rig.Task("Spoke");
+        new[] { silent, spoke }.ToList().ForEach(t => rig.Starts.Take(t, Folder, Maybe<string>.None, clicked: false, Counting([])));
+        const string silentId = "11111111-0000-0000-0000-000000000001";
+        const string spokeId = "22222222-0000-0000-0000-000000000002";
+        rig.Rows(a,
+            new HostedRow(silent.Id, HostedState.Running, silentId[..8], silentId, true, null, rig.Clock.Now),
+            new HostedRow(spoke.Id, HostedState.Running, spokeId[..8], spokeId, true, null, rig.Clock.Now));
+        Assert.Equal("Running on A.", LineOf(rig, silent.Id));
+        Assert.True(rig.Tasks.SetStatusLine(spoke.Id, "PR 12 open, waiting on CI").IsSuccess);
+
+        var failed = new HostedOutcome("failed", "exit 4", null);
+        rig.Rows(a, Ended(silent.Id, silentId, rig.Clock.Now, failed), Ended(spoke.Id, spokeId, rig.Clock.Now, failed));
+
+        Assert.Equal("Ran on A and ended: failed: exit 4.", LineOf(rig, silent.Id));
+        Assert.Equal("PR 12 open, waiting on CI", LineOf(rig, spoke.Id));
+    }
 }

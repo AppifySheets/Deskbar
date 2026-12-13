@@ -133,6 +133,10 @@ public sealed record HostedRow(Guid TaskId, string State, string? ShortId, strin
     // Step 5, part B: the facts keep-warm judges by (HostedWarmth). An older server's rows have none, and keep-warm then
     // leaves the session alone, as it did before.
     public HostedWarmth? Warmth { get; init; }
+
+    // Deskbar task 16e20e78: for an ended session, why it ended, as its background job recorded it (HostedOutcome). An
+    // older server's rows have none, and the client says only that it ended, as it did before.
+    public HostedOutcome? Outcome { get; init; }
 }
 
 // Server to client after every poll of `claude agents`: every hosted session the server has a record
