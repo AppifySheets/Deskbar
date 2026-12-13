@@ -206,7 +206,8 @@ public sealed class RemoteHosting : IDisposable
         // WHAT THIS PC'S OWN DESKBAR SHOWS OF THE SESSIONS IT RUNS (Deskbar task ee0bf0c4, HostedView). Every change that can
         // alter the view pulses `changed`: a record saved (Save), a task mirrored (Mirror), a memory sample, and the link
         // (the client's machine name). The pulses are throttled so a poll that saves and mirrors at once builds one view,
-        // and the build runs on the throttle's own thread, outside `gate` (Build takes it briefly). Initial view at once.
+        // and the build runs on the throttle's own thread, inside the throttle's lock and never under `gate` (Build reads the
+        // book without it; its comment has the deadlock that taking it caused, task cfb38586). Initial view at once.
         subscriptions.Add(changed
             .Throttle(ViewSettle)
             .Merge(Observable.Return(Unit.Default))
@@ -269,10 +270,17 @@ public sealed class RemoteHosting : IDisposable
     /// <summary>The view as it stands now (`remote hosted`).</summary>
     public HostedView View => shown.Value;
 
+    // NEVER TAKE `gate` (OR ANY LOCK) IN HERE (Deskbar task cfb38586). Build runs inside Throttle's timer callback, and Rx
+    // forwards a throttled value while holding the throttle's own lock. Save pulses `changed` while holding `gate`, and
+    // Pulse enters that same throttle lock. With `lock (gate)` here the two orders crossed: the timer thread held the
+    // throttle's lock and waited for `gate`, the UI thread (Polled, then Save, then Pulse) held `gate` and waited for the
+    // throttle's lock. That deadlocked IT-PC094's Deskbar on 2.6.222 (dotnet-stack, 2026-12-13): the UI thread froze, the
+    // control pipe answered "busy" to every hook, and the link's receive loop (LinkServer.Heard -> RemoteLinkHost.Publish
+    // -> the same throttle) stopped, so the client's task chat showed no step of a hosted session for twelve minutes while
+    // it worked. The book is an immutable record replaced whole under `gate`, so one volatile read is a consistent snapshot.
     HostedView Build()
     {
-        HostedBook snapshot;
-        lock (gate) snapshot = book;
+        var snapshot = Volatile.Read(ref book);
         var mirrored = mirror;
         // The paired client's name: the connected one's, else the name it paired with (LinkServer keeps both in the status).
         return HostedViews.Of(link.Server.PeerMachine, snapshot,
