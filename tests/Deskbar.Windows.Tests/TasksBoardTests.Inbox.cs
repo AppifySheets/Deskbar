@@ -1457,6 +1457,38 @@ public partial class TasksBoardTests
         Assert.Contains(k.Idle, t.Window.InboxShown!.Lines.Select(l => l.Id));
     });
 
+    // Deskbar task f5789254 ("put this at the top of the chat as well, bright, everywhere"): a task running on a paired
+    // server names that server in its page's docked header too, in the bright cyan chip, and a click there lists only the
+    // tasks running on it, as the line's chip does. A task running on this PC has no chip in its header.
+    [Fact]
+    public void A_task_running_on_a_server_names_it_bright_at_the_top_of_its_page() => StaThread.Run(() =>
+    {
+        using var t = Build(workingOf: _ => 0);
+        var k = InboxTasks(t);
+        var server = Guid.NewGuid();
+        var hosted = t.Tasks.Create("Runs on the server", t.Gepha, Session("s-hosted") with { Host = server }).Value.Id;
+        t.Controller.Show();
+        ChooseInbox(t);
+
+        t.Controller.ShowTask(hosted);
+        Assert.Equal(hosted, t.Window.InboxPageShown);
+        var chip = Assert.Single(Inside(t.Window.InboxPage).OfType<Button>(), b => Equals(b.Tag, TasksWindow.PageServerChipTag));
+        Assert.Equal(TasksWindow.HostChipName, AutomationProperties.GetName(chip));
+        Assert.Equal("Runs on the server. Click to list only the tasks running there.", chip.ToolTip);
+        // Bright: the pill's face is the cyan tint, its words the cyan (InboxLook.ServerCyan).
+        Assert.Contains(Inside(chip).OfType<Border>(), b => b.Background == InboxLook.ServerFill && b.BorderBrush == InboxLook.ServerCyan);
+        Assert.Contains(Inside(chip).OfType<TextBlock>(), b => b.Foreground == InboxLook.ServerCyan);
+
+        Click(chip);
+        Assert.Equal([hosted], t.Window.InboxShown!.Lines.Select(l => l.Id));
+
+        // A task with no hosted session: no server in its header.
+        t.Controller.ShowOnServer(server);
+        t.Controller.ShowTask(k.Idle);
+        Assert.Equal(k.Idle, t.Window.InboxPageShown);
+        Assert.DoesNotContain(Inside(t.Window.InboxPage).OfType<FrameworkElement>(), e => Equals(e.Tag, TasksWindow.PageServerChipTag));
+    });
+
     // Deskbar task 5602b339, option B: with a server paired, the workspace row has a chip per machine, this PC first, each
     // counting the tasks running there; a click lists only those, again lists every task. With none paired, no chips.
     [Fact]

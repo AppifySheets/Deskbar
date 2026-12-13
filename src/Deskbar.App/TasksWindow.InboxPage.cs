@@ -632,6 +632,8 @@ public partial class TasksWindow
     readonly HashSet<Guid> unfoldedTitles = [];
 
     internal const string WorkingChipTag = "page-working-chip";
+    // The page header's server chip (Deskbar task f5789254), told apart from the session lines' chips for the tests.
+    internal const string PageServerChipTag = "page-server-chip";
     internal const string WorkingBadgeTag = "page-working-badge";
 
     // THE WORKING CHIP (task 01ef5f52): a blue-rimmed pill with the turning working arc and "Working", drawn as the deploy
@@ -799,6 +801,18 @@ public partial class TasksWindow
         // Claude at work behind the mark (task 01ef5f52): the chip right after the state words, so "Waits for your merge ·
         // Working" reads as one sentence about the task.
         if (worksBehind) second.Children.Add(WorkingChip());
+        // THE SERVER IT RUNS ON, AT THE TOP OF THE CHAT (Deskbar task f5789254; Petre, on the bright server chip of the
+        // task's line: "put this at the top of the chat as well, bright, everywhere"). A task whose live session runs on a
+        // paired server names that machine in the docked header, right after the state words, in the same cyan chip as
+        // its lines (HostChip), so the page says where Claude works without opening the session list. A click lists only
+        // the tasks running there, as on the line. A task whose sessions all run on this PC has no chip, as on its line.
+        if (row.Host.HasValue && row.HostMachine is { } hostMachine)
+        {
+            var server = HostChip(row.Host.Value, hostMachine, row.Closing, new Thickness(0, 0, 10, 4), fontSize: 12);
+            server.VerticalAlignment = VerticalAlignment.Top;
+            server.Tag = PageServerChipTag;
+            second.Children.Add(server);
+        }
         // The original a closed duplicate names (see duplicateOf above): its title in link blue, cut to one line, the whole
         // title on hover. It sits right after "Duplicate of", the words' own right margin less the button's padding.
         if (duplicateOf is not null)

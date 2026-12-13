@@ -247,12 +247,16 @@ public partial class FloatingBar
 
     // The chip's name: the second ink at rest, the first ink while the pointer is on the chip's button, which is the
     // chip's only hover sign. Both inks read at 4.5 to 1 or better on the line's hover (FloatingBarTaskListTests).
-    static readonly Style InboxBarChipNameStyle = SealedStyle();
+    static readonly Style InboxBarChipNameStyle = SealedStyle(InboxLook.Ink2);
 
-    static Style SealedStyle()
+    // The server chip's name (Deskbar task f5789254, "bright"): cyan at rest, the first ink under the pointer, so the
+    // bright chip keeps the hover sign the workspace chip has.
+    static readonly Style InboxBarServerNameStyle = SealedStyle(InboxLook.ServerCyan);
+
+    static Style SealedStyle(Brush rest)
     {
         var style = new Style(typeof(TextBlock));
-        style.Setters.Add(new Setter(TextBlock.ForegroundProperty, InboxLook.Ink2));
+        style.Setters.Add(new Setter(TextBlock.ForegroundProperty, rest));
         var hover = new DataTrigger
         {
             Binding = new System.Windows.Data.Binding(nameof(IsMouseOver))
@@ -319,19 +323,28 @@ public partial class FloatingBar
     // THE SERVER CHIP (Deskbar task 5602b339; Petre picked option B of https://claude.ai/artifact/WaWndkBnxZM7Jq1dBwm4fx,
     // the machine's name in an outlined pill, and "when i click on it, filter the tasks running on it"): a task whose live
     // session runs on a paired server names that machine, and a press opens the panel listing only the tasks running there
-    // (OpenServer, TasksBoard.ShowOnServer). Outlined with no fill and no dot, so it never reads as a workspace chip.
+    // (OpenServer, TasksBoard.ShowOnServer). A pill with no dot, so it never reads as a workspace chip.
+    // BRIGHT (Deskbar task f5789254, "bright, everywhere"): cyan words and edge on a cyan tint (InboxLook.ServerCyan), as
+    // the panel's lines and the page's header draw it (TasksWindow.HostChip); a line in its undo window keeps the grey
+    // outline, its task is closed. The words' cyan comes from InboxBarServerNameStyle, not a local value, so its hover
+    // trigger can still brighten them under the pointer (InboxBarChipTemplate has no hover of its own).
     UIElement InboxBarHostChip(TaskLine line, Guid host, string machine)
     {
+        var name = new TextBlock
+        {
+            Text = machine, FontSize = Text(8), Style = line.Closing ? InboxBarChipNameStyle : InboxBarServerNameStyle,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
         var face = new Border
         {
             Tag = "task-host",
-            Background = Brushes.Transparent,
+            Background = line.Closing ? Brushes.Transparent : InboxLook.ServerFill,
             Height = TaskTextLineHeight - 2,
             Padding = new Thickness(5, 0, 5, 0),
             CornerRadius = new CornerRadius(8),
             BorderThickness = new Thickness(1),
-            BorderBrush = InboxLook.Ink3,
-            Child = new TextBlock { Text = machine, FontSize = Text(8), Style = InboxBarChipNameStyle, VerticalAlignment = VerticalAlignment.Center },
+            BorderBrush = line.Closing ? InboxLook.Ink3 : InboxLook.ServerCyan,
+            Child = name,
             ToolTip = $"Runs on {machine}",
         };
         var margin = new Thickness(6, 1, 0, 0);
