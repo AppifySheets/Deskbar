@@ -111,12 +111,16 @@ public sealed class RemoteHosting : IDisposable
         Func<HostedLoad>? load = null, Func<string, string, Maybe<string>>? transcriptOf = null,
         Func<string, string, string>? transcriptPathFor = null, Func<HostedRunRequest, IObservable<HostedRunPiece>>? run = null,
         Func<string, Maybe<HostedOutcome>>? outcomeOf = null, Func<string, Maybe<DateTimeOffset>>? jobBegan = null,
-        Func<string, bool>? unread = null)
+        Func<string, bool>? unread = null, string? picturesFolder = null)
     {
         // Deskbar task e27d08ab: whether words wait in a session's inbox or mid-turn file here, by its session id
         // (CommentInbox.Waiting), sent on each running row (HostedRow.Unread). None by default: the rows say nothing, and the
         // client's comments to that session stay Sent, as before.
         this.unread = unread;
+        // Task pictures (remote sessions design, "Pictures"; HostedPictures): this PC's state folder, the parent of its
+        // task-images, where the client's pictures are written and where its sessions' Read rule already reaches. None (a
+        // rig): every TaskPicturePut is refused with the reason, and the client's paths reach the sessions as they were.
+        this.picturesFolder = picturesFolder;
         // Deskbar task d077ef48: when a background job began, by its short id (the job folder's creation time), for the
         // waiting-at-start test (WaitsAtStart). None by default: no session is ever taken for waiting, and a session
         // listed with no process ends as before.
@@ -159,10 +163,16 @@ public sealed class RemoteHosting : IDisposable
         // A start that was in flight when Deskbar last stopped died with it (review finding 6).
         book = Load(path, trace).Restarted(DateTimeOffset.Now);
 
-        subscriptions.Add(link.FromClient.OfType<StartHosted>()
+        // The client's pictures arrive before the message that names them (PictureCarryingLink on the client), and every
+        // message whose text can name one is read through Pictured, which points those paths at this PC's copies. Pure text
+        // work and a File.Exists per path, so it runs on the receive loop as it is.
+        var fromClient = link.FromClient.Select(Pictured);
+        subscriptions.Add(link.FromClient.OfType<TaskPicturePut>()
+            .Subscribe(put => _ = Task.Run(() => StagePicture(put))));
+        subscriptions.Add(fromClient.OfType<StartHosted>()
             .Subscribe(start => _ = Task.Run(() => Start(start))));
         // The client's answers to hosted calls. Replied only takes a lock, so it runs on the receive loop as it is.
-        subscriptions.Add(link.FromClient.OfType<ProxyReply>()
+        subscriptions.Add(fromClient.OfType<ProxyReply>()
             .Subscribe(reply =>
             {
                 if (!calls.Replied(reply)) trace($"remote hosting: a late or unknown answer {reply.Id:N} dropped");
@@ -170,7 +180,7 @@ public sealed class RemoteHosting : IDisposable
         subscriptions.Add(live.Subscribe(Polled));
         // The client's comments, stops and ends for hosted sessions (step 5, part A). Carried out on the pool: the app's
         // own work (a resume, a stop) takes seconds and must not hold the link's receive loop.
-        subscriptions.Add(link.FromClient.OfType<HostedAct>()
+        subscriptions.Add(fromClient.OfType<HostedAct>()
             .Subscribe(request => _ = Task.Run(() => Act(request))));
         // The client's asks for a hosted session's transcript (step 6, TranscriptMirror): read and answered on the pool, since
         // a catching-up answer reads up to TranscriptMirror.Budget from disk.
@@ -187,7 +197,7 @@ public sealed class RemoteHosting : IDisposable
         outbox = new HostedOutbox(stateFolder, () => DateTimeOffset.Now, trace);
         mirrorPath = Path.Combine(stateFolder, "mirror.json");
         mirror = LoadMirror(mirrorPath, trace);
-        subscriptions.Add(link.FromClient.OfType<HostedTask>().Subscribe(Mirror));
+        subscriptions.Add(fromClient.OfType<HostedTask>().Subscribe(Mirror));
         // The client applied the entries up to AfterSeq (or, after a Welcome, says where it stands): those go, and the next
         // batch follows. Acknowledged takes the outbox's lock and writes the file; on the receive loop that is brief.
         subscriptions.Add(link.FromClient.OfType<OutboxFrom>().Subscribe(from =>
@@ -596,6 +606,39 @@ public sealed class RemoteHosting : IDisposable
             : !TranscriptMirror.IsSessionId(sessionId)
                 ? Result.Failure($"refused the session id {sessionId}")
                 : SessionMove.Place(SessionMove.StagedPath(movesFolder, sessionId), pathFor(sessionId, folder));
+
+    // ---- task pictures (remote sessions design, "Pictures"; HostedPictures) ----
+
+    readonly string? picturesFolder;
+    // The client's state folder, as its latest TaskPicturePut gave it: the prefix of the client's paths Pictured rewrites.
+    // Null until the first picture; the client always sends a message's pictures before the message, so a message naming
+    // one finds it set.
+    volatile string? clientFolder;
+
+    // One chunk of a client's picture written under this PC's task-images and answered, the error said when it was not.
+    async Task StagePicture(TaskPicturePut put)
+    {
+        var staged = picturesFolder is { } folder
+            ? HostedPictures.Stage(folder, put)
+            : Result.Failure<long>("this server's Deskbar cannot take task pictures");
+        if (staged.IsFailure) trace($"remote hosting: the picture {put.Relative} not staged: {staged.Error}");
+        else
+        {
+            clientFolder = put.ClientFolder;
+            if (put.Last) trace($"remote hosting: the picture {put.Relative} is in place, {staged.Value} bytes");
+        }
+        var sent = await link.ToClient(new TaskPicturePutDone(put.Put, staged.GetValueOrDefault(0), staged.IsFailure ? staged.Error : null))
+            .ConfigureAwait(false);
+        if (sent.IsFailure) trace($"remote hosting: answer to a picture chunk not sent: {sent.Error}");
+    }
+
+    // The message with the client's paths of the pictures this PC holds pointing at its own copies; any other message, or
+    // one before the first picture, as it came.
+    LinkMessage Pictured(LinkMessage message) =>
+        picturesFolder is { } folder && clientFolder is { } client && HostedPictures.CarriedTexts(message).Count > 0
+            ? HostedPictures.MapTexts(message, text => HostedPictures.Rewrite(text, client, folder,
+                relative => File.Exists(HostedPictures.ServerPath(folder, relative)), Path.DirectorySeparatorChar))
+            : message;
 
     // ---- the Run button for a hosted session (PR 3b) ----
 

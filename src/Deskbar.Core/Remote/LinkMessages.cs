@@ -46,6 +46,8 @@ public static class LinkProtocol
 [JsonDerivedType(typeof(TranscriptPutDone), "transcript-put-done")]
 [JsonDerivedType(typeof(RunCommand), "run-command")]
 [JsonDerivedType(typeof(RunOutput), "run-output")]
+[JsonDerivedType(typeof(TaskPicturePut), "task-picture-put")]
+[JsonDerivedType(typeof(TaskPicturePutDone), "task-picture-put-done")]
 public abstract record LinkMessage;
 
 // Client to server, first contact: proves the pairing code without sending it.
@@ -451,6 +453,22 @@ public sealed record RunCommand(Guid Id, Guid TaskId, string SessionId, string S
 // Error, on a last one, says why the command never ran (no record of the session, a script that could not be written).
 public sealed record RunOutput(Guid Id, long Seq, string Text, int? ExitCode, string? Error) : LinkMessage;
 
+// ---- task pictures for a hosted session (remote sessions design, "Pictures"; LinkFeatures.TaskPictures) ----
+//
+// A picture pasted into a task lives in the client's task-images folder. Before the client sends a message whose text names
+// one (HostedPictures.CarriedTexts), it sends the picture to the server in chunks, one at a time, each answered, and the
+// server puts it under its own task-images and rewrites the client's paths in those messages to its own (HostedPictures).
+// Client to server: bytes of the picture Relative ("task-images/<task id>/<name>.png", TaskImages.IsOurs) at Offset, as
+// base64url (TranscriptMirror.Encode), at most TranscriptMirror.Budget bytes before encoding. Put names the transfer, so an
+// answer to an older one's chunk is not taken for this one's. ClientFolder is the client's state folder, the prefix of the
+// absolute paths the client's texts give, which the server rewrites. Offset 0 starts the picture again; any other must be
+// where the staged bytes end. Last marks the final chunk, after which the picture is in place.
+public sealed record TaskPicturePut(Guid Put, string Relative, string ClientFolder, long Offset, string Data, bool Last) : LinkMessage;
+
+// Server to client: the answer to one TaskPicturePut, the staged length after it, or Error when it was not written (a path
+// it refused, an offset that would leave a gap, a disk error). The client sends the next chunk only after this.
+public sealed record TaskPicturePutDone(Guid Put, long Length, string? Error) : LinkMessage;
+
 public static class HostedState
 {
     public const string Starting = "starting";
@@ -506,6 +524,12 @@ public static class LinkFeatures
     // a server that listed it (HostedStarts.Send), and an older server gets the start without it, so it starts in the
     // shared remote-<branch> worktree as it always did.
     public const string FreshStart = "fresh-start";
+
+    // Task pictures for a hosted session (remote sessions design, "Pictures"): the server takes TaskPicturePut and rewrites
+    // the client's task-images paths in StartHosted, HostedAct, HostedTask and ProxyReply to its own copies. Listed by the
+    // server; the client carries pictures only to a server that listed it, and an older server's sessions get the client's
+    // paths as before.
+    public const string TaskPictures = "task-pictures";
 }
 
 // JSON in and out. Read never throws: a bad frame from the other PC is an expected situation.

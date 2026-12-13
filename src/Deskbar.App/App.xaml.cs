@@ -41,6 +41,8 @@ public partial class App : Application
     ControlPipeServer? controlServer;
     // The remote link's host (docs/superpowers/specs/2026-12-07-remote-sessions-design.md); null until built and after ExitApp.
     Deskbar.Hosting.RemoteLinkHost? remoteLink;
+    // The link as the hosted-session parts that can name a task picture send through it (PictureCarryingLink).
+    Core.Remote.PictureCarryingLink? picturesLink;
     // What the link and the server role read of this app's settings (Deskbar.Hosting.IHostSettings over AppState).
     Remote.WorkspaceHostSettings? hostSettings;
 
@@ -2923,6 +2925,9 @@ public partial class App : Application
             // The memory under each Claude session, for this PC's own list of what it runs for the client (Deskbar task
             // ee0bf0c4): claude and every process it started, read every half minute on the pool while one runs.
             sessionMemory: SampleSessionMemory,
+            // The client's task pictures are written under this PC's task-images, where its sessions' Read rule reaches,
+            // and the client's paths to them rewritten to these copies (remote sessions design, "Pictures").
+            picturesFolder: AppPaths.NewStateDir,
             // And refuses a start once this PC has its cap of Claude sessions in a turn, its own and hosted ones (server-first
             // placement PR 2), counted as the local cap counts them.
             sessionsInTurn: () => claudeSessions.SessionsInTurn(),
@@ -2967,7 +2972,11 @@ public partial class App : Application
         // And picks up only a task whose start would go somewhere now, never one that would wait for a server (server-first
         // placement PR 3): pickup's starts go now or not at all.
         claudeSessions.PlaceFor = (task, folder) => hostedStarts?.PlaceFor(task, folder) ?? new Core.Remote.Placed.Here();
-        hostedStarts = new Remote.HostedStarts(manager, tasks!, remoteLink!, new Deskbar.Windows.Claude.GitCli(), claudeSessions.PlacementLoad,
+        // The parts below that send a message a task picture can be named in (a start, a call's answer, the task record, a
+        // comment) send through this: it carries the pictures the message names to the server before the message
+        // (PictureCarryingLink, remote sessions design "Pictures"), so a session there can read them.
+        picturesLink = new Core.Remote.PictureCarryingLink(remoteLink!, AppPaths.NewStateDir, ClickTrace.Write);
+        hostedStarts = new Remote.HostedStarts(manager, tasks!, picturesLink, new Deskbar.Windows.Claude.GitCli(), claudeSessions.PlacementLoad,
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
             ClickTrace.Write,
             // Kept across a restart beside waiting-starts.json (review finding 2): the starts that waited for a server are
@@ -2986,11 +2995,11 @@ public partial class App : Application
             waitsHere: commentInbox.Waiting);
         // And runs what those sessions report (their hooks and task commands, carried here by the server) against their
         // tasks, through the same gate and handlers as the pipe (remote sessions step 4).
-        hostedCalls = new Remote.HostedCallRunner(tasks!, remoteLink!, hostedStarts, RunControl, Path.Combine(AppPaths.NewStateDir, "remote"),
+        hostedCalls = new Remote.HostedCallRunner(tasks!, picturesLink, hostedStarts, RunControl, Path.Combine(AppPaths.NewStateDir, "remote"),
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
             ClickTrace.Write);
         // And sends them this PC's comments, Stop and End (remote sessions step 5, part A), queued while the server is away.
-        hostedActs = new Remote.HostedActSender(tasks!, remoteLink!, hostedStarts, Path.Combine(AppPaths.NewStateDir, "remote"),
+        hostedActs = new Remote.HostedActSender(tasks!, picturesLink, hostedStarts, Path.Combine(AppPaths.NewStateDir, "remote"),
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
             ClickTrace.Write, wakes!.Record);
         // End on a hosted session crosses the link too.
@@ -5148,6 +5157,8 @@ public partial class App : Application
         hostedQuestionMirror = null;
         hostedStarts?.Dispose();
         hostedStarts = null;
+        picturesLink?.Dispose();
+        picturesLink = null;
         // The remote link next (docs/superpowers/specs/2026-12-07-remote-sessions-design.md): its server frees its port and
         // its client closes the connection, so a restarting copy can bind the same port at once. ExitApp is synchronous on
         // the UI thread, so the async dispose runs on the pool and is waited for at most 6 seconds: the wait never needs the
