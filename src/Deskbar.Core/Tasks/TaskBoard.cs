@@ -156,6 +156,8 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             Status = t.Status == TaskStatus.WaitingOnYou ? t.Status : TaskStatus.InProgress,
             // Ruling 57: the session works on it now, so it is Claude's; a task still waiting on Petre stays his.
             Assignee = t.Status == TaskStatus.WaitingOnYou ? t.Assignee : Assignee.Claude,
+            // The first sign a session is on the task says so at once (WorkingLine, Deskbar task 4d3c26c6).
+            StatusLine = WorkingLine.OnJoin(t, session.Id).GetValueOrDefault(t.StatusLine),
             UpdatedAt = now,
         })).Map(joined => joined.WithoutSessionElsewhere(session.Id, id, now));
 

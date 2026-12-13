@@ -79,6 +79,52 @@ public class TaskBoardTests
         Assert.Equal(clock, joined.UpdatedAt);
     }
 
+    // Deskbar task 4d3c26c6: the first sign a session is on the task (its join) replaces the line Deskbar wrote while the
+    // start waited, so the task says at once that something works on it; the reason a start stayed here is kept.
+    [Theory]
+    [InlineData("", "Working on it.")]
+    [InlineData("Started on this PC: no server had room.", "Working on it on this PC: no server had room.")]
+    [InlineData("Started on this PC, where it is now set to run.", "Working on it on this PC.")]
+    [InlineData("Waits to start: usage pace allows 1 session now", "Working on it.")]
+    [InlineData("Waits for IT-PC094 to start it.", "Working on it.")]
+    [InlineData("Waits for IT-PC094 to resume it.", "Working on it.")]
+    public void A_first_join_says_the_session_works_on_it(string before, string after)
+    {
+        var board = Note(TaskBoard.Empty, id1, ws).SetStatusLine(id1, before, clock).Value;
+
+        Assert.Equal(after, Get(board.Join(id1, Session("s1"), clock).Value, id1).StatusLine);
+    }
+
+    // A line a session set (or one of Deskbar's other lines) is its own last word; a join leaves it.
+    [Theory]
+    [InlineData("Merged; waiting for the release run")]
+    [InlineData("Waits for CI on PR 12")]
+    [InlineData("Compacting the conversation before resuming")]
+    public void A_join_keeps_a_line_that_is_not_a_waiting_start(string line)
+    {
+        var board = Note(TaskBoard.Empty, id1, ws).SetStatusLine(id1, line, clock).Value;
+
+        Assert.Equal(line, Get(board.Join(id1, Session("s1"), clock).Value, id1).StatusLine);
+    }
+
+    // The session's own `task join` after it was already claimed, or any join again while it is live, changes nothing.
+    [Fact]
+    public void A_join_by_a_session_already_live_keeps_the_line()
+    {
+        var board = Claudes(TaskBoard.Empty, id1, ws, "s1").SetStatusLine(id1, "", clock).Value;
+
+        Assert.Equal("", Get(board.Join(id1, Session("s1"), clock).Value, id1).StatusLine);
+    }
+
+    // A task waiting on the user keeps its line, as it keeps its status.
+    [Fact]
+    public void A_join_on_a_task_waiting_on_you_keeps_the_line()
+    {
+        var board = Claudes(TaskBoard.Empty, id1, ws, "s1").Ask(id1, "Merge?", clock).Value.SetStatusLine(id1, "", clock).Value;
+
+        Assert.Equal("", Get(board.Join(id1, Session("s2"), clock).Value, id1).StatusLine);
+    }
+
     // A session that comes back (a resumed conversation keeps its id) is one session, live again, not two.
     [Fact]
     public void Joining_again_revives_the_same_session()
