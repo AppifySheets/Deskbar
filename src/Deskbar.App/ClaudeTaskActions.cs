@@ -47,7 +47,7 @@ namespace Deskbar.App;
 //
 // STARTING CLAUDE ON A TASK (Offer for the menus and the thread's button, Start for them and, quiet, for the pipe). A
 // task with a running session asks first ("rarely meant"). The folder is ClaudeStart.Folders: exactly one, it starts
-// there; several or none, a pick list at the pointer ends with "Choose a folder…". `claude --bg` runs off the UI thread,
+// there; several or none, the folder pick window (FolderPickWindow, task 00a32cb6) ends with "Choose a folder…". `claude --bg` runs off the UI thread,
 // and the session stays in the background: no terminal is attached to it (task 4bbdcaf7; Petre: "starting a task by
 // pressing the play shouldn't open the terminal, just start it"). Open Claude on the task is the way to its window. A
 // failure goes into the task's thread in Claude's words.
@@ -93,7 +93,7 @@ public sealed class ClaudeTaskActions : IDisposable
     /// <summary>The asking before a second session on a task (the spec: "a second session on one task is rarely meant").</summary>
     public const string AnotherSessionQuestion = "This task already has a Claude session running. Start another one?";
 
-    /// <summary>The pick list's last item, which opens Windows' folder picker.</summary>
+    /// <summary>The pick window's button (and the Folders submenu's last item) that opens Windows' folder picker.</summary>
     public const string ChooseFolderItem = "Choose a folder…";
 
     /// <summary>What an untrusted folder's failure adds to Claude's own message, as a Yes/No question.</summary>
@@ -837,8 +837,9 @@ public sealed class ClaudeTaskActions : IDisposable
     //     with no session yet starts in it at once, with no pick list (ClaudeStart.NewTaskFolders guesses nothing while
     //     the workspace has a folder);
     //   * "Don't offer this": the folder joins Workspace.HiddenFolders and the guesses leave it out for good.
-    // Both are on a right-click of a folder in the pick list (PickFolder) and on the row menu's Folders submenu
-    // (FloatingBar.ClaudeFolder.cs). A free task's pick list acts on the workspace in front, the one whose folder and
+    // Both are in the folder pick window (PickList: a box to untick, and a button, since task 00a32cb6; a right-click on
+    // the old pick list's folder until then) and on the row menu's Folders submenu
+    // (FloatingBar.ClaudeFolder.cs). A free task's pick acts on the workspace in front, the one whose folder and
     // editors it was offered (App: WorkspaceFolder and EditorFolderNames read that one too); with none in front (an
     // unnamed desktop) the right-click does nothing, since there is no workspace to remember it on.
     //
@@ -1409,8 +1410,8 @@ public sealed class ClaudeTaskActions : IDisposable
     /// <summary>
     /// "Start Claude on this" from a line's menu, the line's Start Claude button and the play button on a task's thread
     /// and page (see the header): asks first on a task with a running session, then starts in the one folder, or opens
-    /// the pick list at the pointer and answers it (for the bar, which holds itself still while it is open, and the
-    /// tests). A refusal is told (a message box in the app).
+    /// the folder pick window, modal, and starts in what it answers (task 00a32cb6). A refusal is told (a message box
+    /// in the app).
     /// </summary>
     // IN THE BACKGROUND, NO TERMINAL (task 4bbdcaf7; Petre, with a screenshot of the terminal a play press had opened
     // beside the task's own window: "starting a task by pressing the play shouldn't open the terminal, just start it").
@@ -1639,7 +1640,9 @@ public sealed class ClaudeTaskActions : IDisposable
     {
         var home = FolderHome(task);
         var own = home.HasValue ? seams.WorkspaceFolder(Maybe.From(home.Value)) : Maybe<string>.None;
-        var hidden = home.HasValue ? seams.HiddenFolders(Maybe.From(home.Value)).ToList() : [];
+        // Hidden folders through the same skill filter as the offered ones (review): a task titled with a skill is not
+        // offered a folder without it, hidden or not.
+        var hidden = home.HasValue ? SkillFolders(task, seams.HiddenFolders(Maybe.From(home.Value)).ToList()).ToList() : [];
         // Traced (Deskbar task 27fd078f): a start that ends in the pick left no line at all before, so a pick that never
         // showed and one closed without a pick could not be told apart. A pick traces itself (chosen ends in Offer's
         // start, whose start writes its own lines).
@@ -1652,7 +1655,11 @@ public sealed class ClaudeTaskActions : IDisposable
             CanForget: home.HasValue,
             Forget: folder => home.HasValue ? HideWorkspaceFolder(home.Value, folder) : Result.Success(),
             Offer: folder => home.HasValue ? manager.ShowWorkspaceFolder(home.Value, folder) : Result.Success(),
-            AlwaysHere: folder => home.HasValue ? KeepWorkspaceFolder(home.Value, folder) : Result.Success(),
+            // Offered again too (review): a folder he made the workspace's own must not stay hidden, or a later Clear
+            // folder would drop it from the list without a word.
+            AlwaysHere: folder => home.HasValue
+                ? manager.ShowWorkspaceFolder(home.Value, folder).Bind(() => KeepWorkspaceFolder(home.Value, folder))
+                : Result.Success(),
             Browse: seams.PickFolder));
         trace?.Invoke($"claude actions: folder pick for task {task.Id} closed, {(picked.HasValue ? "picked " + picked.Value : "nothing picked")}");
         picked.Tap(chosen);

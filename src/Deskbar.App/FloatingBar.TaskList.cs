@@ -2793,8 +2793,8 @@ public partial class FloatingBar
     }
 
     // THE CHIP CATCHES THE START AT ONCE (review of task bb7c200c). The start's own pulse (ClaudeSessions.Launch, through
-    // ClaudeActivityChanges) repaints the bar, but that paint is skipped while the list must wait (TaskListMustWait: the
-    // pick list still open, the press not yet released), and nothing on the board changes then, so the chip would wait for
+    // ClaudeActivityChanges) repaints the bar, but that paint is skipped while the list must wait (TaskListMustWait: a
+    // menu still open, the press not yet released), and nothing on the board changes then, so the chip would wait for
     // the next poll, 15 seconds on, to say "pending". Once the press or the pick is over this paints again; the paint
     // compares its shape, so when the pulse already drew the chip it costs a comparison.
     void RepaintAfterStart() =>

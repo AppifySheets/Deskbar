@@ -1372,11 +1372,16 @@ public partial class App : Application
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
-    // The pick list's "Choose a folder..." (Task 9): Windows' own folder picker; none when Petre cancels.
+    // The folder pick window's "Choose a folder..." (Task 9, the window since task 00a32cb6) and the row menu's: Windows'
+    // own folder picker; none when Petre cancels. Owned by the pick window while one is open (review): the pick is
+    // topmost, and an unowned picker could open behind it when the pick never got activated.
     static Maybe<string> PickClaudeFolder()
     {
         var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Choose the folder to start Claude in" };
-        return dialog.ShowDialog() == true && dialog.FolderName.Length > 0 ? dialog.FolderName : Maybe<string>.None;
+        var shown = Current.Windows.OfType<FolderPickWindow>().FirstOrDefault(w => w.IsVisible) is { } pick
+            ? dialog.ShowDialog(pick)
+            : dialog.ShowDialog();
+        return shown == true && dialog.FolderName.Length > 0 ? dialog.FolderName : Maybe<string>.None;
     }
 
     // Whether a window is on the desktop in front: a window pinned to every desktop is, one on the current desktop is,
