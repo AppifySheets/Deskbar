@@ -134,6 +134,56 @@ public sealed class HostedPicturesTests : IDisposable
         Assert.Equal(put, LinkJson.Read(LinkJson.Write(put)).Value);
         var done = new TaskPicturePutDone(put.Put, 3, null);
         Assert.Equal(done, LinkJson.Read(LinkJson.Write(done)).Value);
+        var held = new TaskPictureHeld(put.Put, Relative, Client, 3, "abc");
+        Assert.Equal(held, LinkJson.Read(LinkJson.Write(held)).Value);
+    }
+
+    // Deskbar task 3c74b7be: the server says it holds a picture only when its copy is the same length and the same bytes.
+    [Fact]
+    public void The_server_holds_a_picture_only_when_its_copy_is_the_same()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(ServerPath)!);
+        File.WriteAllBytes(ServerPath, [1, 2, 3]);
+        var hash = HostedPictures.Sha256Of(ServerPath).Value;
+        Assert.True(HostedPictures.Holds(Server, new TaskPictureHeld(Guid.NewGuid(), Relative, Client, 3, hash)));
+        Assert.True(HostedPictures.Holds(Server, new TaskPictureHeld(Guid.NewGuid(), Relative, Client, 3, hash.ToUpperInvariant())));
+        Assert.False(HostedPictures.Holds(Server, new TaskPictureHeld(Guid.NewGuid(), Relative, Client, 4, hash)));
+        Assert.False(HostedPictures.Holds(Server, new TaskPictureHeld(Guid.NewGuid(), Relative, Client, 3, new string('0', 64))));
+        Assert.False(HostedPictures.Holds(Server, new TaskPictureHeld(Guid.NewGuid(), "task-images/../x.png", Client, 3, hash)));
+        File.Delete(ServerPath);
+        Assert.False(HostedPictures.Holds(Server, new TaskPictureHeld(Guid.NewGuid(), Relative, Client, 3, hash)));
+    }
+
+    // Deskbar task 3c74b7be: after a reconnect a server that answers the check is asked, not sent the picture again.
+    [Fact]
+    public async Task A_reconnect_asks_the_server_and_sends_only_what_it_lacks()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(ClientPath)!);
+        File.WriteAllBytes(ClientPath, [1, 2, 3]);
+        var fake = new FakeServer(Server, check: true);
+        using var link = new PictureCarryingLink(fake, Client, _ => { });
+        var record = new HostedTask(task, ClientPath);
+
+        // The first time the server lacks it: asked, then sent.
+        await link.ToServer(fake.Id, record);
+        Assert.Equal(["task-picture-held", "task-picture-put", "hosted-task"], fake.Sent.Select(Kind));
+        Assert.Equal([1, 2, 3], File.ReadAllBytes(ServerPath));
+
+        // A reconnect: asked again, and nothing sent.
+        fake.Connected = false;
+        fake.Changes.OnNext(Unit.Default);
+        fake.Connected = true;
+        await link.ToServer(fake.Id, record);
+        Assert.Equal(["task-picture-held", "task-picture-put", "hosted-task", "task-picture-held", "hosted-task"], fake.Sent.Select(Kind));
+
+        // A server whose copy differs is sent the picture.
+        File.WriteAllBytes(ServerPath, [9, 9, 9]);
+        fake.Connected = false;
+        fake.Changes.OnNext(Unit.Default);
+        fake.Connected = true;
+        await link.ToServer(fake.Id, record);
+        Assert.Equal(2, fake.Sent.Count(m => m is TaskPicturePut));
+        Assert.Equal([1, 2, 3], File.ReadAllBytes(ServerPath));
     }
 
     [Fact]
@@ -176,7 +226,7 @@ public sealed class HostedPicturesTests : IDisposable
     static string Kind(LinkMessage m) => System.Text.Json.JsonDocument.Parse(LinkJson.Write(m)).RootElement.GetProperty("type").GetString()!;
 
     // One paired server that stages the pictures it is sent, as RemoteHosting does, and answers each chunk.
-    sealed class FakeServer(string folder, bool pictures = true) : IRemoteLink
+    sealed class FakeServer(string folder, bool pictures = true, bool check = false) : IRemoteLink
     {
         public readonly Guid Id = Guid.NewGuid();
         public readonly List<LinkMessage> Sent = [];
@@ -193,6 +243,10 @@ public sealed class HostedPicturesTests : IDisposable
                     var staged = HostedPictures.Stage(folder, put);
                     fromServer.OnNext(new ServerMessage(Id, new TaskPicturePutDone(put.Put, staged.GetValueOrDefault(0), staged.IsFailure ? staged.Error : null)));
                 });
+            if (message is TaskPictureHeld held)
+                _ = Task.Run(() => fromServer.OnNext(new ServerMessage(Id, HostedPictures.Holds(folder, held)
+                    ? new TaskPicturePutDone(held.Put, held.Length, null)
+                    : new TaskPicturePutDone(held.Put, 0, "not held"))));
             return Task.FromResult(Result.Success());
         }
 
@@ -200,7 +254,8 @@ public sealed class HostedPicturesTests : IDisposable
         [
             new(Id, "server", new LinkStatus(Connected ? LinkState.Connected : LinkState.Connecting)
             {
-                PeerFeatures = Connected && pictures ? [LinkFeatures.TaskPictures] : [],
+                PeerFeatures = !Connected || !pictures ? []
+                    : check ? [LinkFeatures.TaskPictures, LinkFeatures.TaskPictureCheck] : [LinkFeatures.TaskPictures],
             }),
         ];
 

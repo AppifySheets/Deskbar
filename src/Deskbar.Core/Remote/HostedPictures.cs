@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using CSharpFunctionalExtensions;
 using Deskbar.Core.Domain;
@@ -120,6 +122,44 @@ public static class HostedPictures
             if (put.Last) File.Move(staging, target, overwrite: true);
             return length;
         }, e => e.Message);
+    }
+
+    /// <summary>
+    /// The server's side of one TaskPictureHeld: whether its copy of the picture is the one the client asks about, the same
+    /// length and the same SHA-256. False for a path that is not one of ours, a missing file, or one that cannot be read.
+    /// </summary>
+    public static bool Holds(string serverFolder, TaskPictureHeld held) =>
+        TaskImages.IsOurs(held.Relative)
+        && ServerPath(serverFolder, held.Relative) is var path
+        && File.Exists(path)
+        && new FileInfo(path).Length == held.Length
+        && Sha256Of(path) is { HasValue: true } hash
+        && string.Equals(hash.Value, held.Sha256, StringComparison.OrdinalIgnoreCase);
+
+    // The hashes already worked out, by full path, each with the length and write time it was worked out for. Both sides ask
+    // for every picture a task names on each reconnect (thousands of files, hundreds of megabytes on 2026-12-13), and a
+    // picture is never rewritten in place, so each file is read once per run and not once per reconnect.
+    static readonly ConcurrentDictionary<string, (long Length, DateTime Written, string Hash)> hashes = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The file's SHA-256 in lowercase hex, or none when it cannot be read (gone, locked).</summary>
+    public static Maybe<string> Sha256Of(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists) return Maybe<string>.None;
+            var (length, written) = (info.Length, info.LastWriteTimeUtc);
+            if (hashes.TryGetValue(path, out var known) && known.Length == length && known.Written == written) return known.Hash;
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var hash = Convert.ToHexStringLower(SHA256.HashData(stream));
+            hashes[path] = (length, written, hash);
+            return hash;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Never cached: a file locked now can be read later (CLAUDE.md, "never cache a lookup failure").
+            return Maybe<string>.None;
+        }
     }
 
     // One separator between two parts of a path in any of the three forms. Two backslashes first, so JSON's escaped form

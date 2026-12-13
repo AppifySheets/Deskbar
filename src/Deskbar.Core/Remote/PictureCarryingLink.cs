@@ -17,6 +17,13 @@ namespace Deskbar.Core.Remote;
 // so two messages naming one picture share its single upload, and a server that drops off the link (it may have restarted
 // from a backup, or be another install) forgets them, so the next message sends them again. A failed upload is forgotten at
 // once, so the next message tries again; the message itself still goes, naming this PC's path, which is no worse than before.
+//
+// FORGETTING MUST NOT MEAN SENDING EVERYTHING AGAIN (Deskbar task 3c74b7be). The client sends HostedTask for every hosted
+// task after a reconnect, and those records name every picture of those tasks: on 2026-12-13 that was some 2,400 files and
+// nearly 800 MB, all started at once after each reconnect, and the link to the server dropped while they went, which began
+// the next round. So, to a server that listed LinkFeatures.TaskPictureCheck, each upload first asks whether the server
+// holds the picture (TaskPictureHeld, its length and SHA-256) and sends the bytes only when it does not; and at most
+// AtOnce uploads run at a time, so even a first upload of many pictures leaves the link room for everything else.
 public sealed class PictureCarryingLink : IRemoteLink, IDisposable
 {
     // How long one chunk may wait for its answer before the upload is given up (and the message goes without it).
@@ -29,10 +36,16 @@ public sealed class PictureCarryingLink : IRemoteLink, IDisposable
     // (HostedTask, sent whenever the task changes) and the comment that brought them (HostedAct).
     public static readonly TimeSpan ReplyWait = TimeSpan.FromSeconds(1);
 
+    // How many pictures are checked or sent at once, to all servers together. Each is one message in flight at a time, so
+    // this bounds what pictures put on the link; the rest wait their turn here.
+    public const int AtOnce = 4;
+
     readonly IRemoteLink inner;
     readonly string stateFolder;
     readonly Action<string> trace;
     readonly IDisposable subscriptions;
+    // The AtOnce gate every upload passes through (see the header).
+    readonly SemaphoreSlim gate = new(AtOnce);
     // Uploads by server and relative path, started or done: a done one is a picture the server holds.
     ImmutableDictionary<(Guid Server, string Relative), Task<bool>> uploads = ImmutableDictionary<(Guid, string), Task<bool>>.Empty;
     // The last act sent to each server, so acts go in the order they were sent (review finding 4): a comment waiting for
@@ -89,7 +102,9 @@ public sealed class PictureCarryingLink : IRemoteLink, IDisposable
         return await inner.ToServer(server, message).ConfigureAwait(false);
     }
 
-    bool Offers(Guid server) => inner.Servers.FirstOrDefault(s => s.Id == server) is { } link && link.Offers(LinkFeatures.TaskPictures);
+    bool Offers(Guid server) => Offers(server, LinkFeatures.TaskPictures);
+
+    bool Offers(Guid server, string feature) => inner.Servers.FirstOrDefault(s => s.Id == server) is { } link && link.Offers(feature);
 
     // The picture's upload to the server, the one already under way or done if there is one. A failed one is dropped from
     // the map so the next message tries again.
@@ -104,8 +119,12 @@ public sealed class PictureCarryingLink : IRemoteLink, IDisposable
             // Nothing may escape, or the upload's task never completes and every message naming the picture waits for it
             // (review finding 3): a picture deleted mid-way, a throwing send.
             var sent = Result.Failure("not sent");
+            var entered = false;
             try
             {
+                // One of AtOnce (see the header). Inside the try, so a failure here still completes the upload's task.
+                await gate.WaitAsync().ConfigureAwait(false);
+                entered = true;
                 sent = await Send(server, relative).ConfigureAwait(false);
             }
             catch (Exception e)
@@ -114,6 +133,7 @@ public sealed class PictureCarryingLink : IRemoteLink, IDisposable
             }
             finally
             {
+                if (entered) gate.Release();
                 if (sent.IsFailure)
                 {
                     trace($"task pictures: {relative} not carried to {server:N}: {sent.Error}");
@@ -128,12 +148,21 @@ public sealed class PictureCarryingLink : IRemoteLink, IDisposable
     }
 
     // The picture in chunks, one in flight, each answered before the next. Read off the caller's thread, a chunk at a time.
+    // To a server that answers TaskPictureHeld, nothing at all when it holds the picture already.
     async Task<Result> Send(Guid server, string relative)
     {
         var path = Path.Combine([stateFolder, .. relative.Split('/')]);
         if (!File.Exists(path)) return Result.Failure("no such file here");
         var length = new FileInfo(path).Length;
         if (length > HostedPictures.MaxBytes) return Result.Failure($"{length} bytes, over the {HostedPictures.MaxBytes} carried");
+        if (Offers(server, LinkFeatures.TaskPictureCheck) && HostedPictures.Sha256Of(path) is { HasValue: true } hash)
+        {
+            var held = await Held(server, relative, length, hash.Value).ConfigureAwait(false);
+            // A check that could not be sent or was not answered says the link is in trouble: sending megabytes into it
+            // would not help, so the upload fails as a chunk would, and the next message tries again.
+            if (held.IsFailure) return Result.Failure(held.Error);
+            if (held.Value) return Result.Success();
+        }
         var put = Guid.NewGuid();
         foreach (var (offset, count) in SessionMove.Chunks(length))
         {
@@ -161,6 +190,27 @@ public sealed class PictureCarryingLink : IRemoteLink, IDisposable
         return Result.Success();
     }
 
+    // Whether the server holds the picture already (TaskPictureHeld), answered within ChunkWithin.
+    async Task<Result<bool>> Held(Guid server, string relative, long length, string sha256)
+    {
+        var put = Guid.NewGuid();
+        var answer = new TaskCompletionSource<TaskPicturePutDone>(TaskCreationOptions.RunContinuationsAsynchronously);
+        ImmutableInterlocked.Update(ref waiting, all => all.SetItem(put, answer));
+        try
+        {
+            var sent = await inner.ToServer(server, new TaskPictureHeld(put, relative, stateFolder, length, sha256)).ConfigureAwait(false);
+            if (sent.IsFailure) return Result.Failure<bool>($"the check was not sent ({sent.Error})");
+            if (await Task.WhenAny(answer.Task, Task.Delay(ChunkWithin)).ConfigureAwait(false) != answer.Task)
+                return Result.Failure<bool>($"no answer to the check within {ChunkWithin.TotalSeconds:0} seconds");
+            var done = answer.Task.Result;
+            return done.Error is null && done.Length == length;
+        }
+        finally
+        {
+            ImmutableInterlocked.Update(ref waiting, all => all.Remove(put));
+        }
+    }
+
     static byte[] ReadChunk(string path, long offset, int count)
     {
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
@@ -177,6 +227,8 @@ public sealed class PictureCarryingLink : IRemoteLink, IDisposable
         ImmutableInterlocked.Update(ref uploads, all => all.RemoveRange(all.Keys.Where(k => !connected.Contains(k.Server)).ToList()));
     }
 
+    // The gate is not disposed: an upload still under way may release it after this, and a SemaphoreSlim without a wait
+    // handle holds nothing that needs freeing.
     public void Dispose() => subscriptions.Dispose();
 
     // ---- everything else is the inner link's ----

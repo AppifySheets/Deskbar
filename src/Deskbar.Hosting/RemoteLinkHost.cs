@@ -201,6 +201,8 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
                 LinkFeatures.FreshStart,
                 // Task pictures: the client's pictures are written here and its paths to them rewritten (HostedPictures).
                 LinkFeatures.TaskPictures,
+                // Task 3c74b7be: the client asks before it sends a picture, and sends only the ones this PC lacks.
+                LinkFeatures.TaskPictureCheck,
             ],
             Host = new HostInfo(HostOs.Current, Environment.MachineName, appVersion, []),
         };

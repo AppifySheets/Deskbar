@@ -48,6 +48,7 @@ public static class LinkProtocol
 [JsonDerivedType(typeof(RunOutput), "run-output")]
 [JsonDerivedType(typeof(TaskPicturePut), "task-picture-put")]
 [JsonDerivedType(typeof(TaskPicturePutDone), "task-picture-put-done")]
+[JsonDerivedType(typeof(TaskPictureHeld), "task-picture-held")]
 public abstract record LinkMessage;
 
 // Client to server, first contact: proves the pairing code without sending it.
@@ -469,6 +470,14 @@ public sealed record TaskPicturePut(Guid Put, string Relative, string ClientFold
 // it refused, an offset that would leave a gap, a disk error). The client sends the next chunk only after this.
 public sealed record TaskPicturePutDone(Guid Put, long Length, string? Error) : LinkMessage;
 
+// Client to server, only to a server that listed LinkFeatures.TaskPictureCheck: does it hold the picture Relative already,
+// Length bytes whose SHA-256 is Sha256 (lowercase hex)? Asked before any bytes are sent, so a reconnect does not send every
+// picture again (Deskbar task 3c74b7be: on 2026-12-13 a client re-sent hundreds of megabytes after each reconnect, and the
+// link dropped while it did). The server answers with a TaskPicturePutDone for the same Put: Length equal to the one asked
+// and no Error when its copy is that picture, anything else when it is not (the client then sends it in chunks). ClientFolder
+// is the client's state folder, as in TaskPicturePut, so a server that holds every picture still knows the prefix to rewrite.
+public sealed record TaskPictureHeld(Guid Put, string Relative, string ClientFolder, long Length, string Sha256) : LinkMessage;
+
 public static class HostedState
 {
     public const string Starting = "starting";
@@ -530,6 +539,11 @@ public static class LinkFeatures
     // server; the client carries pictures only to a server that listed it, and an older server's sessions get the client's
     // paths as before.
     public const string TaskPictures = "task-pictures";
+
+    // Deskbar task 3c74b7be: the server answers TaskPictureHeld, so the client asks before it sends a picture's bytes and
+    // sends only the ones the server lacks. Listed by the server; an older server is sent every picture again after each
+    // reconnect, as before.
+    public const string TaskPictureCheck = "task-picture-check";
 }
 
 // JSON in and out. Read never throws: a bad frame from the other PC is an expected situation.
