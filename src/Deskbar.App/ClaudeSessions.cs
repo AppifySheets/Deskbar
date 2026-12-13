@@ -4066,7 +4066,7 @@ public sealed partial class ClaudeSessions : IDisposable
             .Bind(output => ClaudeAgents.ShortIdFromStart(output).ToResult($"Claude did not say which session it started: {output}"))
             .Tap(shortId => claims = claims.SetItem(shortId, new StartClaim(task.Id, folder) { Wake = Maybe.From(wake), At = scheduler.Now }))
             .TapError(_ => StartFailed(task.Id))
-            .Match(shortId => Find(shortId, folder), error => Observable.Return(Result.Failure<string>(error)));
+            .Match(shortId => Find(task.Id, shortId, folder), error => Observable.Return(Result.Failure<string>(error)));
 
     // Reads the list until it shows the session, and joins it to its task. Still claimed when it is not found in time,
     // so the poll joins it when it does appear (and the session's own hook may too).
@@ -4075,13 +4075,26 @@ public sealed partial class ClaudeSessions : IDisposable
     // "not listed": it waits on a question at its start (approving the project's MCP servers, say; WaitingAtStart). The
     // failure then says that (WaitingAtStart.StartedLine), and the claim stays, so the poll still joins it to the task
     // (Claim matches a listed row with or without a process), as before.
-    IObservable<Result<string>> Find(string shortId, string folder) =>
+    IObservable<Result<string>> Find(Guid taskId, string shortId, string folder) =>
         // Not listed in time is no failure (LateListing): the claim joins the session when the list shows it, so the
         // line's marker tells ClaudeTaskActions to say it in the thread only, with no message box.
         Found(shortId, folder, FindAttempts,
                 LateListing.Line(shortId, folder, FindAttempts * FindPause.TotalSeconds),
                 WaitingAtStart.StartedLine(shortId, folder))
+            // Deskbar task e0324eb0: a session waiting at its start puts the MCP servers' question on its task
+            // (McpQuestions.AskHere), so it can be answered there without a terminal. The task comes from the start, not
+            // from the claim: the poll usually joins the waiting row during the wait and takes the claim away (review).
+            .Do(found =>
+            {
+                if (found.IsFailure && WaitingAtStart.Says(found.Error)) StartWaits?.Invoke(taskId, folder);
+            })
             .Select(found => found.Bind(agent => JoinStarted(shortId, agent)));
+
+    /// <summary>
+    /// A task's start found its session waiting on a question at its start (WaitingAtStart): the task and the folder. The
+    /// App asks the MCP servers' question on the task (McpQuestions.AskHere, Deskbar task e0324eb0). Called on the UI thread.
+    /// </summary>
+    public Action<Guid, string>? StartWaits { get; set; }
 
     // Reads the list until it shows the session named by `id` (its short id, or its full id: Matches takes either), a
     // pause between reads, about ten seconds in all. Shared by a task's start (Find) and the manager's (RunAndFind). Only
@@ -4138,6 +4151,18 @@ public sealed partial class ClaudeSessions : IDisposable
             .Catch((Exception e) => Observable.Return(Result.Failure<IReadOnlyList<ClaudeAgent>>(e.Message)))
             .TakeUntil(stopping)
             .DefaultIfEmpty(Result.Failure<IReadOnlyList<ClaudeAgent>>("Deskbar closed before the sessions were read."))
+            .ToTask();
+
+    /// <summary>
+    /// `claude respawn <id>` (Deskbar task e0324eb0): restarts a background session with the same session id and its
+    /// original prompt. Used once the project's MCP servers are answered for a session that waited on that question at its
+    /// start (McpQuestions, HostedSessionActs.AnswerStart): measured with CLI 2.1.346, the respawned session reads the new
+    /// settings.local.json and runs at once. Called on the UI thread; the returned task completes there.
+    /// </summary>
+    public Task<Result> Respawn(string shortId) =>
+        OffThread(() => cli.Run(["respawn", shortId], null, LaunchTimeout))
+            .Select(run => run.Bind(_ => Result.Success()))
+            .Catch((Exception e) => Observable.Return(Result.Failure(e.Message)))
             .ToTask();
 
     static bool Matches(ClaudeAgent agent, string shortId) =>

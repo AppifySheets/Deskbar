@@ -830,6 +830,10 @@ public sealed class HostedStarts : IDisposable
                     .Select(r => (DateTimeOffset?)r.Since)
                     .FirstOrDefault(),
             }));
+        // Deskbar task e0324eb0: the MCP servers' question asked for a session whose row is no longer running (it ended or
+        // was refused) is settled first, so the start-again question below, which never replaces a question, can be asked.
+        rows.Rows.Where(r => r.State != HostedState.Running && r.SessionId is { Length: > 0 }).ToList()
+            .ForEach(r => StartGoes?.Invoke(r.TaskId, r.SessionId!));
         // Whether a start was refused by these rows: placed again once they are read.
         var refused = false;
         foreach (var row in rows.Rows)
@@ -968,6 +972,7 @@ public sealed class HostedStarts : IDisposable
             .ForEach(gone =>
             {
                 trace($"hosted starts: {gone.Task}'s session {gone.Id} is not among {machine}'s records any more; ended");
+                StartGoes?.Invoke(gone.Task, gone.Id);
                 tasks.SessionEnded(gone.Id);
             });
         // Whether each running session of this server waits on a question at its start, on its task's line (Deskbar task
@@ -985,7 +990,19 @@ public sealed class HostedStarts : IDisposable
     // begun, and only the person at the server can answer (that panel's Open Claude). The task says so while its line is
     // one this class wrote, and goes back to "Running on …" once the row no longer carries the problem (answered). A line
     // the session set itself is never touched: a session that wrote one has begun.
-    static string Waits(string machine) => $"Waits on a question at its start on {machine}: open it there to answer.";
+    static string Waits(string machine) => $"Waits on a question at its start on {machine}: answer it on the task, or open it there.";
+
+    /// <summary>
+    /// A session of the task on a server waits at its start: the task, the session's id, the server and its machine name
+    /// (McpQuestions.AskOn, Deskbar task e0324eb0).
+    /// </summary>
+    public Action<Guid, string, Guid, string>? StartWaits { get; set; }
+
+    /// <summary>
+    /// A session of the task on a server does not wait at its start (it runs, ended, or is gone): the task and the
+    /// session's id (McpQuestions.NoLongerWaits, which settles only a question asked for that session).
+    /// </summary>
+    public Action<Guid, string>? StartGoes { get; set; }
 
     void WaitingLine(HostedRow row, Guid server, string machine)
     {
@@ -994,6 +1011,10 @@ public sealed class HostedStarts : IDisposable
         if (task is null) return;
         var line = task.StatusLine ?? "";
         var waits = HostedBook.Waits(row.Problem);
+        // Deskbar task e0324eb0: the question itself goes on the task, with buttons that answer it from here
+        // (McpQuestions), and goes once the row no longer waits (answered at the server's terminal, or from the buttons).
+        if (waits) StartWaits?.Invoke(row.TaskId, id, server, machine);
+        else StartGoes?.Invoke(row.TaskId, id);
         var next = waits ? Waits(machine) : Running(machine);
         var ours = waits
             ? line.Length == 0 || line == Running(machine) || line == Starting(machine) || line.StartsWith($"Ran on {machine} and ended", StringComparison.Ordinal)

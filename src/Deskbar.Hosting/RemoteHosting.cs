@@ -548,6 +548,7 @@ public sealed class RemoteHosting : IDisposable
                 ? await Leave(new HostedActRequest(HostedActKind.End, known.Value.SessionId ?? request.SessionId,
                     known.Value.ShortId.AsMaybe(), known.Value.Folder, "")).ConfigureAwait(false)
             : request.Kind is HostedActKind.Comment or HostedActKind.Stop or HostedActKind.End or HostedActKind.KeepWarm or HostedActKind.KeepWarmEnd
+                    or HostedActKind.AnswerStart
                 ? await Carry(new HostedActRequest(request.Kind, known.Value.SessionId ?? request.SessionId,
                     known.Value.ShortId.AsMaybe(), known.Value.Folder, request.Text, request.TurnAgeMs,
                     request.IntoTurnOnly, request.StopsTurn)).ConfigureAwait(false)

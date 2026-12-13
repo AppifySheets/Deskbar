@@ -348,6 +348,13 @@ public static class HostedActKind
     // tracked changes, an upstream, nothing unpushed) and refuses with the reason, or ends the session as End does. Only
     // sent to a server that listed LinkFeatures.SessionMove; an older one would answer that it does not know the act.
     public const string Leave = "leave";
+    // Deskbar task e0324eb0: the person's answer to the question about the project's MCP servers that the session waits on
+    // at its start (McpQuestion). Text is AnswerUse or AnswerWithout. The server answers in its own folder
+    // (McpApprovalFile.Answer) and respawns the session (`claude respawn`). A server older than this answers that it does
+    // not know the act, which the task's thread then says.
+    public const string AnswerStart = "answer-start";
+    public const string AnswerUse = "use";
+    public const string AnswerWithout = "without";
 }
 
 public static class HostedActRoad
@@ -514,6 +521,11 @@ public static class LinkFeatures
     // Server-first placement PR 3b: the server takes TranscriptPut, StartHosted.Resume and the leave act, so a task's session
     // can be restarted on it or moved off it. Listed by the server; the client offers it as a target only then.
     public const string SessionMove = "session-move";
+
+    // Deskbar task e0324eb0: the server carries out HostedActKind.AnswerStart (the answer to the MCP servers' question a
+    // hosted session waits on at its start). Listed by the server; the client asks that question on a task only for a
+    // server that listed it, and leaves an older server's waiting session to its own terminal as before.
+    public const string AnswerStart = "answer-start";
 
     // Server-first placement PR 3b: the server runs RunCommand for its hosted sessions and streams RunOutput back. Listed by
     // the server; without it the Run button of a hosted session's question says the server cannot run commands yet.
