@@ -16,9 +16,10 @@ namespace Deskbar.Core.Remote;
 //   Host    the address the client dials the link on (the pairing's endpoint, LinkStatus.Endpoint), without the link's
 //           port: SSH listens on its own port, 22 unless the person's ~/.ssh/config says otherwise for that host.
 //   Login   what the server's Deskbar said its Windows account is (HostInfo.Login). The spike's server is in a domain and
-//           its sshd logs the login as "pharm\pchitashvili", while the client's own account has another name, so SSH's
-//           default (this PC's user name) would not do. A server that predates the field says nothing, and then no -l is
-//           passed, which leaves the login to ~/.ssh/config or SSH's default, as a person typing `ssh <host>` would get.
+//           its sshd logs the login as "corp\name", while the client's own account has another name, so SSH's
+//           default (this PC's user name) would not do. Sent as -l, which wins over a User line in this PC's
+//           ~/.ssh/config for that host. A server that predates the field says nothing, and then no -l is passed, which
+//           leaves the login to ~/.ssh/config or SSH's default, as a person typing `ssh <host>` would get.
 //   Claude  the full path of claude.exe on the server (HostInfo.Claude). The spike's item 6: an SSH logon does not get
 //           the user's PATH with Win32-OpenSSH, so a bare `claude` is "not recognized". The bare name is the fallback for
 //           a server that did not say (an older one, or one that has no claude.exe it can find).
@@ -46,8 +47,8 @@ public static class SshAttach
     /// server named one, the host, then the command the server's shell runs.
     /// </summary>
     // -t, not -tt: both launches below give ssh a console of its own, so one -t is enough to ask for a remote terminal.
-    // The login goes as -l, not as login@host, because a domain login such as "pharm\name" may itself hold an '@' in its
-    // other form (name@pharm), and -l takes it whole.
+    // The login goes as -l, not as login@host, because a domain login such as "corp\name" may itself hold an '@' in its
+    // other form (name@corp), and -l takes it whole.
     public static IReadOnlyList<string> Arguments(SshAttachTarget target) =>
         ["-t", .. target.Login.Map(l => (IReadOnlyList<string>)["-l", l]).GetValueOrDefault([]), target.Host, RemoteProgram(target), "attach", target.ShortId];
 
@@ -84,7 +85,7 @@ public static class SshAttach
 
     /// <summary>
     /// The login an SSH client gives for the account this process runs as: DOMAIN\user for a domain account (the form the
-    /// spike's sshd logged, "pharm\pchitashvili"), the bare user name for a local account and on Linux. Sent in the
+    /// spike's sshd logged, "corp\name"), the bare user name for a local account and on Linux. Sent in the
     /// server's HostInfo.
     /// </summary>
     public static string ThisLogin() =>

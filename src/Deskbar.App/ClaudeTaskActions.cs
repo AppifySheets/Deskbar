@@ -353,8 +353,10 @@ public sealed class ClaudeTaskActions : IDisposable
     // slot is free, before anything moves, so the pipe's reply tells the caller. A listed session is only shown, which
     // costs nothing, and Petre's own clicks (UserOpen) are never held.
     // A row with no process is resumed like an unlisted session (task 7e59e27c, Open), so it is held like one.
+    // A hosted session is never held here (review of task 44c1afef): opening it attaches over SSH to the server's session
+    // and resumes nothing on this PC, so this PC's pace has no say in it.
     Result Held(TaskItem task, TaskSession session, WakeReason reason) =>
-        Latest is { HasValue: true } listed && !ClaudeAgents.Runs(listed.Value, session.Id) && seams.TranscriptExists(session)
+        !session.Hosted && Latest is { HasValue: true } listed && !ClaudeAgents.Runs(listed.Value, session.Id) && seams.TranscriptExists(session)
             ? seams.ResumeHeld(reason, task.Id).Match(held => Result.Failure(held), () => Result.Success())
             : Result.Success();
 
@@ -520,7 +522,7 @@ public sealed class ClaudeTaskActions : IDisposable
     // titled for the task and expected on its workspace, but running `ssh ... claude attach <short id>` against the server
     // (Core.Remote.SshAttach has the command and where each part comes from). The window open already is found by the
     // task's id in its title, as Attach finds its own, and brought forward; the AttachPending guard keeps a second click
-    // during wt's start from attaching twice. A failure goes to the thread, and also to Petre at once when he clicked.
+    // during wt's start from attaching twice. A failure goes to the thread and to Petre at once when he clicked, else to the trace.
     void OpenHosted(TaskItem task, TaskSession session, bool tell)
     {
         if (manager.KnownWindows.FirstOrDefault(w => OnTask(manager, w, task)) is { } open)
@@ -537,10 +539,11 @@ public sealed class ClaudeTaskActions : IDisposable
             .Bind(target => Launch(task.WorkspaceId, Core.Remote.SshAttach.Window(target, title, home), Core.Remote.SshAttach.Console(target, title, home))
                 .MapError(e => $"Deskbar could not open a terminal on session {target.ShortId} on the other PC:\n\n{e}"))
             .Tap(() => attaching = attaching.SetItem(session.Id, scheduler.Now))
+            // Only his own click is answered in the thread (Open's header, task 0045ddbf); a pipe open goes to the trace.
             .TapError(e =>
             {
                 if (tell) SayAndTell(task.Id, e);
-                else Say(task.Id, e);
+                else trace?.Invoke($"claude actions: hosted {session.Id} not opened: {e}");
             });
     }
 

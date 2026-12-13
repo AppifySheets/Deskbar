@@ -8,27 +8,27 @@ namespace Deskbar.Core.Tests.Remote;
 public class SshAttachTests
 {
     static ServerLink Server(string? endpoint, HostInfo? host) =>
-        new(Guid.NewGuid(), "IT-PC094", new LinkStatus(LinkState.Connected, endpoint)) { Host = host is null ? Maybe<HostInfo>.None : host };
+        new(Guid.NewGuid(), "SERVER1", new LinkStatus(LinkState.Connected, endpoint)) { Host = host is null ? Maybe<HostInfo>.None : host };
 
     static HostInfo Windows(string? login, string? claude) =>
-        new(HostOs.Windows, "IT-PC094", "2.6.230", []) { Login = login, Claude = claude };
+        new(HostOs.Windows, "SERVER1", "2.6.230", []) { Login = login, Claude = claude };
 
     [Fact]
     public void The_target_takes_the_links_host_without_its_port_and_the_servers_login_and_claude()
     {
-        var target = SshAttach.Target(Server("10.186.39.20:47821", Windows(@"pharm\pchitashvili", @"C:\Users\pchitashvili\.local\bin\claude.exe")), "1a2b3c4d").Value;
+        var target = SshAttach.Target(Server("10.186.39.20:47821", Windows(@"corp\name", @"C:\Users\name\.local\bin\claude.exe")), "1a2b3c4d").Value;
 
         Assert.Equal(
-            ["-t", "-l", @"pharm\pchitashvili", "10.186.39.20", @"C:\Users\pchitashvili\.local\bin\claude.exe", "attach", "1a2b3c4d"],
+            ["-t", "-l", @"corp\name", "10.186.39.20", @"C:\Users\name\.local\bin\claude.exe", "attach", "1a2b3c4d"],
             SshAttach.Arguments(target));
     }
 
     [Fact]
     public void A_server_that_said_nothing_gets_ssh_defaults_and_a_bare_claude()
     {
-        var target = SshAttach.Target(Server("it-pc094:47821", null), "1a2b3c4d").Value;
+        var target = SshAttach.Target(Server("server1:47821", null), "1a2b3c4d").Value;
 
-        Assert.Equal(["-t", "it-pc094", "claude", "attach", "1a2b3c4d"], SshAttach.Arguments(target));
+        Assert.Equal(["-t", "server1", "claude", "attach", "1a2b3c4d"], SshAttach.Arguments(target));
     }
 
     [Fact]
@@ -45,7 +45,7 @@ public class SshAttachTests
         var result = SshAttach.Target(Server(null, null), "1a2b3c4d");
 
         Assert.True(result.IsFailure);
-        Assert.Contains("IT-PC094", result.Error);
+        Assert.Contains("SERVER1", result.Error);
     }
 
     [Fact]
