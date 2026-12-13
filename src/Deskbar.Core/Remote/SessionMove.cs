@@ -109,28 +109,45 @@ public static class SessionMove
     /// changes (untracked files do not count, as for a start on a server), and how many commits HEAD has that no branch on
     /// origin has (`git rev-list --count HEAD --not --remotes=origin`), none when git could not tell. Not the branch's
     /// upstream: a detached worktree (the one a server makes for a task) has none and loses nothing, and a branch pushed
-    /// under another name is on origin all the same.
+    /// under another name is on origin all the same. <see cref="NotARepo"/>: the folder is in no git repo, so it holds no
+    /// commits to lose (a session's cwd may be any folder). <see cref="Problem"/>: what git said when it could not tell.
     /// </summary>
-    public sealed record WorkFacts(bool Dirty, Maybe<int> NotOnOrigin);
+    public sealed record WorkFacts(bool Dirty, Maybe<int> NotOnOrigin)
+    {
+        public bool NotARepo { get; init; }
+        public string? Problem { get; init; }
+    }
 
-    /// <summary>The folder's WorkFacts as git tells them; a git failure reads as dirty, or as "cannot tell".</summary>
+    /// <summary>The folder's WorkFacts as git tells them (second review of PR 3b: a git failure is said as one, not read as dirty).</summary>
     public static async Task<WorkFacts> ReadWork(IGit git, string folder)
     {
+        var inside = await git.Run(folder, "rev-parse", "--is-inside-work-tree").ConfigureAwait(false);
+        if (inside.IsFailure && inside.Error.Contains("not a git repository", StringComparison.OrdinalIgnoreCase))
+            return new WorkFacts(false, 0) { NotARepo = true };
+        if (inside.IsFailure) return new WorkFacts(false, Maybe<int>.None) { Problem = inside.Error.Trim() };
         var status = await git.Run(folder, "status", "--porcelain", "--untracked-files=no").ConfigureAwait(false);
+        if (status.IsFailure) return new WorkFacts(false, Maybe<int>.None) { Problem = status.Error.Trim() };
         var count = await git.Run(folder, "rev-list", "--count", "HEAD", "--not", "--remotes=origin").ConfigureAwait(false);
-        return new WorkFacts(status.IsFailure || status.Value.Trim().Length > 0,
-            count.IsSuccess && int.TryParse(count.Value.Trim(), out var n) ? n : Maybe<int>.None);
+        return new WorkFacts(status.Value.Trim().Length > 0,
+            count.IsSuccess && int.TryParse(count.Value.Trim(), out var n) ? n : Maybe<int>.None)
+        {
+            Problem = count.IsFailure ? count.Error.Trim() : null,
+        };
     }
 
     /// <summary>
     /// Why the work in <paramref name="folder"/> would stay behind if the session moved (Petre's call 2: no silent loss):
-    /// uncommitted tracked changes, or commits no branch on origin has, or git could not tell. None when it is all on origin.
+    /// uncommitted tracked changes, or commits no branch on origin has, or git could not tell. None when it is all on origin,
+    /// or the folder is in no repo.
     /// </summary>
     public static Maybe<string> NotPushed(string folder, WorkFacts facts) =>
-        facts.Dirty ? $"{folder} has uncommitted changes. Commit and push them first, or they would stay behind."
-        : facts.NotOnOrigin.HasNoValue ? $"git could not tell whether the commits in {folder} are on origin, so the session stays where it is."
+        facts.NotARepo ? Maybe<string>.None
+        : facts.Dirty ? $"{folder} has uncommitted changes. Commit and push them first, or they would stay behind."
+        : facts.NotOnOrigin.HasNoValue
+            ? $"git could not tell whether {folder} holds work origin lacks ({(string.IsNullOrEmpty(facts.Problem) ? "no reason given" : facts.Problem)}), so the session stays where it is."
         : facts.NotOnOrigin.Value > 0
-            ? $"{folder} has {facts.NotOnOrigin.Value} commit{(facts.NotOnOrigin.Value == 1 ? "" : "s")} that no branch on origin has. Push first, or they would stay behind."
+            ? $"{folder} has {facts.NotOnOrigin.Value} commit{(facts.NotOnOrigin.Value == 1 ? "" : "s")} that no branch on origin has. Push first, or " +
+              "they would stay behind. A worktree whose branch was merged and deleted on origin says this too: removing that worktree clears it."
         : Maybe<string>.None;
 
     /// <summary>

@@ -135,7 +135,16 @@ public sealed class HostedStarts : IDisposable
         // server it left may still list the session running for a moment), it is never placed here or on another server
         // (it waits for its target instead), and dropping it always says why (review of PR 3b, finding 7).
         public Guid? Target { get; init; }
+        // Where the session ran before (second review of PR 3b): the server it left, or none for this PC. A restart its
+        // target never takes up puts the session's entries back there (Revert), so it is reachable again.
+        public Guid? From { get; init; }
+        // How many times the target refused it; at RefusalsToGiveUp the restart is given up (a refusal such as "no access
+        // to the repo" does not pass on its own).
+        public int Refusals { get; init; }
     }
+
+    // A restart on another machine its target refused this many times is given up and put back (second review of PR 3b).
+    const int RefusalsToGiveUp = 3;
 
     public HostedStarts(WorkspaceManager manager, TaskService tasks, IRemoteLink link, IGit git, Func<ThisPcLoad> thisPc,
         IScheduler ui, Action<string> trace, string? savedFile = null, Action<TaskItem, string, bool>? restart = null,
@@ -177,6 +186,7 @@ public sealed class HostedStarts : IDisposable
                 pinned.Folder, ui.Now, pinned.Starting ? Phase.Starting : Phase.Waiting, "", pinned.Server)
             {
                 Target = pinned.Resume is null ? null : pinned.Server,
+                From = pinned.From,
                 Clicked = pinned.Clicked,
                 SentAt = pinned.SentAt,
                 Delivered = pinned.Delivered,
@@ -189,7 +199,7 @@ public sealed class HostedStarts : IDisposable
         entries = saved.Moves.Where(move => !entries.ContainsKey(move.TaskId)).Aggregate(entries, (kept, move) => kept.SetItem(move.TaskId,
             new Entry(new StartHosted(move.TaskId, move.Title, new HostedFolder(move.Relative, move.Origin, move.Branch),
                     move.Arguments.ToValueList(), "", "") { Resume = move.Resume },
-                move.Folder, ui.Now, Phase.Waiting, "") { Clicked = true, Target = move.Target }));
+                move.Folder, ui.Now, Phase.Waiting, "") { Clicked = true, Target = move.Target, From = move.From }));
         restoring = saved.Waiting.Where(start => !entries.ContainsKey(start.TaskId))
             .Aggregate(restoring, (held, start) => held.SetItem(start.TaskId, start));
         if (saved.Pinned.Count + saved.Waiting.Count > 0)
@@ -236,11 +246,11 @@ public sealed class HostedStarts : IDisposable
             Pinned = entries.Values.Where(e => e.Server is not null && e.SentAt is not null).OrderBy(e => e.Start.TaskId)
                 .Select(e => new SavedHostedPinned(e.Start.TaskId, e.Folder, e.Clicked, e.Server!.Value, e.SentAt!.Value, e.Delivered,
                     e.Phase == Phase.Starting, e.SawRows, e.RefusedBefore, e.Start.Title, e.Start.Folder.Relative, e.Start.Folder.Origin,
-                    e.Start.Folder.Branch, e.Start.Arguments.ToList(), e.Start.Briefing, e.Start.TaskRecord) { Resume = e.Start.Resume })
+                    e.Start.Folder.Branch, e.Start.Arguments.ToList(), e.Start.Briefing, e.Start.TaskRecord) { Resume = e.Start.Resume, From = e.From })
                 .ToList(),
             Moves = entries.Values.Where(e => e.Server is null && e.Start.Resume is not null).OrderBy(e => e.Start.TaskId)
                 .Select(e => new SavedHostedMove(e.Start.TaskId, e.Folder, e.Start.Resume!, e.Start.Title, e.Start.Folder.Relative,
-                    e.Start.Folder.Origin, e.Start.Folder.Branch, e.Start.Arguments.ToList()) { Target = e.Target })
+                    e.Start.Folder.Origin, e.Start.Folder.Branch, e.Start.Arguments.ToList()) { Target = e.Target, From = e.From })
                 .ToList(),
         };
         var json = saved.ToJson();
@@ -321,10 +331,16 @@ public sealed class HostedStarts : IDisposable
     /// hold does not drop it), and placed, sent, re-sent, refused and joined as every hosted start is; it waits while that
     /// server has no room. Replaces any start of the task still waiting here. UI thread.
     /// </summary>
-    public void Resume(TaskItem task, string folder, HostedFolder hosted, string sessionId, IReadOnlyList<string> arguments, Guid target)
+    /// <param name="from">The server the session ran on before, none for this PC: where a restart that never runs puts it back.</param>
+    public void Resume(TaskItem task, string folder, HostedFolder hosted, string sessionId, IReadOnlyList<string> arguments, Guid target, Maybe<Guid> from)
     {
         var start = new StartHosted(task.Id, task.Title, hosted, arguments.ToValueList(), "", "") { Resume = sessionId };
-        entries = entries.SetItem(task.Id, new Entry(start, folder, ui.Now, Phase.Waiting, "") { Clicked = true, Target = target });
+        entries = entries.SetItem(task.Id, new Entry(start, folder, ui.Now, Phase.Waiting, "")
+        {
+            Clicked = true,
+            Target = target,
+            From = from.HasValue ? from.Value : null,
+        });
         // A send note of an older start would answer this one as "sent already" (Take) and hold nothing it should.
         sent = sent.Remove(task.Id);
         restoring = restoring.Remove(task.Id);
@@ -619,7 +635,8 @@ public sealed class HostedStarts : IDisposable
     /// report Deskbar-reports#78, fault 4: the session's first calls come before the row that names it).
     /// </summary>
     public bool WaitsFor(Guid taskId, Guid server) =>
-        (entries.TryGetValue(taskId, out var entry) && (entry.Server is null || entry.Server == server)) || InFlightTo(taskId, server);
+        (entries.TryGetValue(taskId, out var entry) && (entry.Server is null || entry.Server == server) && (entry.Target is null || entry.Target == server))
+        || InFlightTo(taskId, server);
 
     /// <summary>
     /// Whether a start of this task is on its way to the server: in its git checks, waiting here (an entry), or sent and not
@@ -791,6 +808,11 @@ public sealed class HostedStarts : IDisposable
             }
             switch (row.State)
             {
+                // A restart on another machine (second review of PR 3b, finding 2) is answered only by its own record: the
+                // resumed session's id, or (a resume that forked a new id) a record the server made after this start was
+                // sent and seen starting. Another session's record of this task on the target is not it.
+                case HostedState.Running when entry.Target is not null && !AnswersResume(entry, row):
+                    break;
                 case HostedState.Running when row.SessionId is { Length: > 0 } sessionId:
                     Join(entry, sessionId, server, machine, running: true);
                     break;
@@ -819,6 +841,15 @@ public sealed class HostedStarts : IDisposable
                     // Its refusal answers the send: nothing of this start runs there, so the note that holds the task for
                     // that server goes, and a later send (to it or another) notes itself afresh.
                     if (InFlightTo(row.TaskId, server)) sent = sent.Remove(row.TaskId);
+                    // A restart on another machine waits only for its target, so a refusal that does not pass (no access to
+                    // the repo) would hold it, and the task's messages, for good: given up after a few (second review).
+                    if (entry.Target is not null)
+                    {
+                        var refusals = entry.Refusals + 1;
+                        entries = entries.SetItem(row.TaskId, Current(row.TaskId) with { Refusals = refusals });
+                        if (refusals >= RefusalsToGiveUp)
+                            Drop(row.TaskId, $"{machine} refused it {refusals} times, last: {row.Problem}");
+                    }
                     refused = true;
                     break;
                 // An ended record counts only once this start was seen starting: before that it is an older run's (review
@@ -890,13 +921,23 @@ public sealed class HostedStarts : IDisposable
     {
         if (!entries.TryGetValue(taskId, out var dropped)) return;
         entries = entries.Remove(taskId);
+        // A restart on another machine its target never took up (second review of PR 3b, finding 1): the session's entries
+        // name the machine it ran on again, so it can be opened there, restarted again, or woken by a comment; and no send
+        // note keeps holding the task for the target.
+        if (dropped is { Target: not null, Start.Resume: { } resumed } && dropped.Phase != Phase.Starting)
+        {
+            sent = sent.Remove(taskId);
+            tasks.MovedTo(taskId, resumed, dropped.From is { } back ? back : Maybe<Guid>.None)
+                .TapError(e => trace($"hosted starts: {taskId}'s session {resumed} not put back: {e}"));
+        }
         trace($"hosted starts: {taskId} no longer waits for the server: {why}");
         if (say || dropped.Target is not null)
             tasks.SetStatusLine(taskId, $"Not started on the other PC: {why}.").TapError(e => trace($"hosted starts: no status line on {taskId}: {e}"));
         // A restart on another machine (PR 3b) says it in the thread too, with what is left: the conversation is staged there.
         if (dropped is { Target: { } target, Start.Resume: { } session })
             tasks.Note(taskId, $"The restart of session {session[..Math.Min(8, session.Length)]} on {MachineOf(target, "the other PC")} was given up: {why}. " +
-                    "Its conversation is kept; use Restart on again, or Start Claude, to go on.")
+                    $"The session is back on {(dropped.From is { } back ? MachineOf(back, "the other PC") : "this PC")}, with its conversation: open it there, " +
+                    $"or use Restart on again. The task is still set to start on {MachineOf(target, "the other PC")}; task start {taskId} --on auto undoes that.")
                 .TapError(e => trace($"hosted starts: no note on {taskId}: {e}"));
         Save();
     }
@@ -906,6 +947,40 @@ public sealed class HostedStarts : IDisposable
     /// yet. Comments wait meanwhile (CommentWaker.Moving), and no second restart begins (SessionMover).
     /// </summary>
     public bool Resuming(Guid taskId) => entries.TryGetValue(taskId, out var entry) && entry.Target is not null;
+
+    /// <summary>
+    /// A restart on another machine not sent yet, withdrawn so another can replace it (second review of PR 3b, finding 1):
+    /// the session's entries name the machine it ran on again. False when there is none, or it was sent already (the server
+    /// may be starting it).
+    /// </summary>
+    public bool Withdraw(Guid taskId)
+    {
+        if (!entries.TryGetValue(taskId, out var entry) || entry is not { Target: not null, Server: null, SentAt: null } || InFlight(taskId)) return false;
+        entries = entries.Remove(taskId);
+        trace($"hosted starts: {taskId}'s restart on another machine withdrawn for a new one");
+        if (entry.Start.Resume is { } resumed)
+            tasks.MovedTo(taskId, resumed, entry.From is { } back ? back : Maybe<Guid>.None)
+                .TapError(e => trace($"hosted starts: {taskId}'s session {resumed} not put back: {e}"));
+        Save();
+        return true;
+    }
+
+    /// <summary>
+    /// Whether a restart on another machine waits here unsent (Withdraw would take it back), and the machine its session
+    /// ran on before (none for this PC). SessionMover lets a new restart replace it.
+    /// </summary>
+    public bool UnsentResume(Guid taskId, out Maybe<Guid> from)
+    {
+        var unsent = entries.TryGetValue(taskId, out var entry) && entry is { Target: not null, Server: null, SentAt: null } && !InFlight(taskId);
+        from = unsent && entry!.From is { } back ? back : Maybe<Guid>.None;
+        return unsent;
+    }
+
+    // Whether this Running row is the restart's own (see the Running case in Rows).
+    bool AnswersResume(Entry entry, HostedRow row) =>
+        row.SessionId == entry.Start.Resume
+            ? entry.Phase == Phase.Starting || entry.Delivered && entry.SentAt is { } sentAt && row.Since >= sentAt - ClockSlack
+            : entry.Phase == Phase.Starting && entry.SentAt is { } at && row.Since >= at - ClockSlack;
 
     Entry Current(Guid taskId) => entries[taskId];
 
