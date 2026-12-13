@@ -1039,7 +1039,9 @@ public sealed class HostedStarts : IDisposable
         var next = EndedLine(machine, row.Outcome);
         var ours = last is not null
             ? line == EndedLine(machine, null)
-            : line.Length == 0 || line == Running(machine) || line == Starting(machine);
+            : line.Length == 0 || line == Running(machine) || line == Starting(machine)
+                // A session that waited at its start (Deskbar task d077ef48, WaitingLine) and ended without beginning.
+                || line == Waits(machine);
         if (!ours) return;
         if (line != next)
             tasks.SetStatusLine(row.TaskId, next).TapError(e => trace($"hosted starts: no status line on {row.TaskId}: {e}"));
