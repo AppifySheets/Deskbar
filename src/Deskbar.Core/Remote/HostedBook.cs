@@ -151,10 +151,20 @@ public sealed record HostedBook(ValueList<HostedSession> Sessions)
     // It stays running instead, with WaitingProblem, so both PCs count it and the server's own panel offers Open Claude on
     // it, which is where the question is answered. The test itself (no transcript, a job record that is not final, a recent
     // start) needs files, so the caller makes it (RemoteHosting.WaitsAtStart); it is asked only of a row with no process.
+    //
+    // A LIST OLDER THAN THE RECORD (Deskbar task 38c80a1e, IT-PC094 on 2026-12-13). `readAt` is when the list was asked for
+    // (AgentsRead.ReadAt); `now` is when it is handled. They differ when the UI thread, which hands the list on, is held
+    // up: a list read at 23:38:5x, just before a hosted start finished, came through only after a two-minute jam ended
+    // around 23:41:10. The new session was not in it, `now` was past ListLag since the start, and the running record ended.
+    // The client gave the start up ("its session on IT-PC094 ended before it was seen running"), and the next poll, 15 s
+    // later, found the session running all along. So a record that changed after the list was read (its Since is later
+    // than readAt) is left as it is: the list cannot speak for it. And a session is missing for ListLag as of readAt.
+    // Without readAt (the tests, a caller that does not know) the list counts as read now, as before.
     public HostedBook Seen(IReadOnlyCollection<ListedSession> listed, DateTimeOffset now,
-        Func<HostedSession, ListedSession, bool>? waitsAtStart = null)
+        Func<HostedSession, ListedSession, bool>? waitsAtStart = null, DateTimeOffset? readAt = null)
     {
         var waits = waitsAtStart ?? ((_, _) => false);
+        var at = readAt ?? now;
         ListedSession? RowOf(HostedSession s) =>
             listed.FirstOrDefault(l => (s.ShortId is not null && l.ShortId == s.ShortId) || (s.SessionId is not null && l.SessionId == s.SessionId));
 
@@ -164,28 +174,32 @@ public sealed record HostedBook(ValueList<HostedSession> Sessions)
             (HostedState.Ended, { HasProcess: true }) when s.EndedByAct is { } endedAt && now - endedAt < ActSettle => s,
             // Running with a process: whatever problem it waited on is over (an answered start question).
             (HostedState.Running or HostedState.Ended, { HasProcess: true } row) =>
-                s with { State = HostedState.Running, SessionId = row.SessionId, Busy = row.Busy, LastListed = now,
+                s with { State = HostedState.Running, SessionId = row.SessionId, Busy = row.Busy, LastListed = at,
                     Problem = Waits(s.Problem) ? null : s.Problem,
                     Since = s.State == HostedState.Running ? s.Since : now },
             // Listed with no process, but waiting on a question at its start: still running, with the question as its
             // problem. An ended record comes back too (one a version without this rule ended), from now.
             (HostedState.Running or HostedState.Ended, { HasProcess: false } row) when waits(s, row) =>
-                s with { State = HostedState.Running, SessionId = row.SessionId, Busy = false, LastListed = now, Problem = WaitingProblem,
+                s with { State = HostedState.Running, SessionId = row.SessionId, Busy = false, LastListed = at, Problem = WaitingProblem,
                     Since = s.State == HostedState.Running ? s.Since : now },
             // A resume still coming up (ResumeGrace): its row has no process yet, which is not an end. Once it was listed with
             // a process (LastListed), a row without one is an end again.
             (HostedState.Running, { HasProcess: false }) when s.Resumed && s.LastListed is null && now - s.Since <= ResumeGrace => s,
             (HostedState.Running, { } row) =>
                 s with { State = HostedState.Ended, SessionId = row.SessionId, Busy = false, Problem = Waits(s.Problem) ? null : s.Problem, Since = now },
-            (HostedState.Running, null) when now - (s.LastListed ?? s.Since) > ListLag =>
+            (HostedState.Running, null) when at - (s.LastListed ?? s.Since) > ListLag =>
                 s with { State = HostedState.Ended, Busy = false, Problem = Waits(s.Problem) ? null : s.Problem, Since = now },
             (HostedState.Starting, _) when now - s.Since > StartLimit =>
                 s with { State = HostedState.Refused, Problem = "The start did not finish on the server.", Since = now },
             _ => s,
         };
 
+        // A record that is not starting and changed after the list was read is not judged by it (see above). A starting
+        // one still is: its only rule is StartLimit, which is about time, not about the list.
+        HostedSession Judged(HostedSession s) => s.State != HostedState.Starting && s.Since > at ? s : Next(s);
+
         return new(Sessions
-            .Select(Next)
+            .Select(Judged)
             .Where(s => s.State is HostedState.Starting or HostedState.Running || RowOf(s) is not null || now - s.Since <= KeepEnded)
             .ToValueList());
     }

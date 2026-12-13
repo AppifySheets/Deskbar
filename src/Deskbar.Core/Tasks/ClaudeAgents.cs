@@ -102,6 +102,15 @@ public sealed record ClaudeAgent(string SessionId, Maybe<string> ShortId, string
     public bool WaitsOnPrompt => Waiting;
 }
 
+/// <summary>
+/// One good read of `claude agents --json` and when it was asked for (Deskbar task 38c80a1e). The list is handed on through
+/// the UI thread, so a read can reach its listeners minutes after it was taken when that thread is held up (measured on
+/// IT-PC094 on 2026-12-13: the control pipe stayed busy from 23:39:10 to 23:41:10). Whoever judges a session missing or
+/// ended from the list must judge it as of ReadAt, not as of the moment the list arrives: a session that started after
+/// ReadAt is simply not in it yet.
+/// </summary>
+public sealed record AgentsRead(IReadOnlyCollection<ClaudeAgent> Agents, DateTimeOffset ReadAt);
+
 public static partial class ClaudeAgents
 {
     /// <summary>

@@ -297,6 +297,31 @@ public class HostedTests
         Assert.Equal(HostedState.Ended, ran.Seen([noProcess], T0.AddSeconds(45)).Sessions[0].State);
     }
 
+    // Deskbar task 38c80a1e (IT-PC094, 2026-12-13): a list read just before a start finished reached the book only after
+    // a two-minute jam of the UI thread. The session is not in it, and past ListLag by the clock, yet the record must not
+    // end: the list is older than the record. A list read after the start still ends it as before.
+    [Fact]
+    public void A_list_read_before_the_record_began_does_not_end_it()
+    {
+        var started = T0;
+        var book = HostedBook.Empty.With(Session(Guid.NewGuid(), HostedState.Running, shortId: "abcd1234", since: started));
+        var handledLate = started + HostedBook.ListLag + TimeSpan.FromSeconds(10);
+        var readBefore = started.AddSeconds(-5);
+
+        // Missing from it: no end.
+        Assert.Equal(HostedState.Running, book.Seen([], handledLate, readAt: readBefore).Sessions[0].State);
+        // Listed in it with no process: no end either, and the record is left exactly as it was.
+        var stale = book.Seen([new("abcd1234", "abcd1234-full", false, false)], handledLate, readAt: readBefore);
+        Assert.Equal(book.Sessions[0], stale.Sessions[0]);
+
+        // Missing from a list read after the start, but not yet for ListLag as of that read: still running.
+        Assert.Equal(HostedState.Running, book.Seen([], handledLate, readAt: started.AddSeconds(30)).Sessions[0].State);
+        // Missing for ListLag as of the read: ended.
+        Assert.Equal(HostedState.Ended, book.Seen([], handledLate, readAt: started + HostedBook.ListLag + TimeSpan.FromSeconds(1)).Sessions[0].State);
+        // Listed with no process in a list read after the start: ended at once, as The_process_decides_running_and_ended.
+        Assert.Equal(HostedState.Ended, book.Seen([new("abcd1234", "abcd1234-full", false, false)], handledLate, readAt: started.AddSeconds(15)).Sessions[0].State);
+    }
+
     // Deskbar task e88e67d0 (bug 2): an End act ends the record at once, so a new start is wanted; a poll read before the
     // kill does not bring it back, and only the running record the act was checked against is ended.
     [Fact]
