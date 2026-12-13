@@ -45,7 +45,7 @@ public partial class FloatingBar
     /// <summary>For the tests: the tasks the chip counts, in the list's order (none while it is hidden).</summary>
     internal IReadOnlyList<RunEntry> RunsShown => shownRuns;
 
-    /// <summary>For the tests: the chip's words ("1 working · 3 idle · 2 pending"), or "" while it is hidden.</summary>
+    /// <summary>For the tests: the chip's words ("1 working · 3 idle · 2 pending · 1 held"), or "" while it is hidden.</summary>
     internal string RunChipText => ClaudeRuns.TextOf(shownRuns);
 
     // The tasks the chip counts now, in the list's order (ClaudeRuns). Only a task that could count is asked for its mark:
@@ -72,7 +72,8 @@ public partial class FloatingBar
         return ClaudeRuns.Order(service.Board.Tasks
             .Where(t => t is { IsOpen: true, IsSnoozed: false })
             .Select(t => (Task: t, Starting: ClaudeStarting(t), Slot: WaitsForSlot(t)))
-            .Where(x => x.Task.HasLiveSession || x.Starting || x.Slot || limit(x.Task) || machine(x.Task))
+            // A held task counts with or without a session (task 5e98db4d, ClaudeRuns' header), so its line lets it through.
+            .Where(x => x.Task.HasLiveSession || x.Starting || x.Slot || limit(x.Task) || machine(x.Task) || ReserveStop.IsHeld(x.Task.StatusLine))
             .Select(x => ClaudeRuns.EntryOf(x.Task, MarkOf(x.Task), x.Starting, x.Slot, busy?.Invoke(x.Task) == true))
             .Where(entry => entry.HasValue).Select(entry => entry.Value));
     }
@@ -106,7 +107,7 @@ public partial class FloatingBar
         };
         // The click guard the kind buttons take (TaskClickIgnored): the row moves when lines come and go above the notes.
         var chip = TaskButton(ClaudeRuns.TextOf(runs), face, OpenRunList,
-            "Claude's tasks, running and about to run. Press for the list; a line opens its task.", TaskClickIgnored);
+            "Claude's tasks, running, about to run and held by you. Press for the list; a line opens its task.", TaskClickIgnored);
         chip.Tag = RunChipTag;
         chip.Margin = new Thickness(0, 0, 4, 3);
         return chip;
@@ -127,8 +128,9 @@ public partial class FloatingBar
     {
         var menu = OwnMenus.AtPointer(this);
         menu.Tag = RunChipTag;
-        AutomationProperties.SetName(menu, "Claude's running and pending tasks");
-        new[] { (Phase: RunPhase.Pending, Caption: "Pending"), (Phase: RunPhase.Running, Caption: "Running") }
+        AutomationProperties.SetName(menu, "Claude's running, pending and held tasks");
+        // Held by you last (task 5e98db4d): the tasks nothing runs until he lifts the hold.
+        new[] { (Phase: RunPhase.Pending, Caption: "Pending"), (Phase: RunPhase.Running, Caption: "Running"), (Phase: RunPhase.Held, Caption: "Held by you") }
             .Select(part => (part.Caption, Entries: runs.Where(r => r.Phase == part.Phase).ToArray()))
             .Where(part => part.Entries.Length > 0).ToList()
             .ForEach(part =>

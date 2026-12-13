@@ -72,6 +72,24 @@ public class ClaudeRunsTests
         Assert.Equal((RunPhase.Pending, "waiting for a slot"), Entry(queued, InboxMark.WaitsForSlot).Map(e => (e.Phase, e.Words)).Value);
     }
 
+    // Task 5e98db4d: a task held by hand is Held, with a live session or none, says "held by you", is listed after the
+    // running ones and counts as "held" last in the chip's words. A start just pressed on it is still the newer news.
+    [Fact]
+    public void A_task_held_by_hand_is_held_with_or_without_a_session_and_counted_last()
+    {
+        var alive = Task("Held with a session");
+        var cold = Task("Held before it started", TaskStatus.Backlog, live: false);
+
+        Assert.Equal((RunPhase.Held, "held by you"), Entry(alive, InboxMark.HeldByYou).Map(e => (e.Phase, e.Words)).Value);
+        Assert.Equal((RunPhase.Held, "held by you"), Entry(cold, InboxMark.HeldByYou).Map(e => (e.Phase, e.Words)).Value);
+        Assert.Equal(RunPhase.Pending, Entry(cold, InboxMark.HeldByYou, starting: true).Value.Phase);
+        var held = Entry(alive, InboxMark.HeldByYou).Value;
+        var idle = Entry(Task("Sits"), InboxMark.Idle).Value;
+        var pending = Entry(Task("Waits", TaskStatus.Backlog, live: false), InboxMark.Note, slot: true).Value;
+        Assert.Equal("1 idle · 1 pending · 1 held", ClaudeRuns.TextOf([held, idle, pending]));
+        Assert.Equal([RunPhase.Pending, RunPhase.Running, RunPhase.Held], ClaudeRuns.Order([held, idle, pending]).Select(e => e.Phase));
+    }
+
     // Anything waiting on Petre already has its kind button, so the chip leaves it out, live session or not.
     [Theory]
     [InlineData(InboxMark.Asks)]
