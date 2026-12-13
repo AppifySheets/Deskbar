@@ -7096,7 +7096,13 @@ public partial class FloatingBar : Window
         // so the exe-only lookup returned Windows' generic default and there was nothing to
         // detect as a failure. Asking the window gets the icon the taskbar itself draws.
         // A browser window showing a web page is drawn by that page's favicon instead (FloatingBar.Activity.cs).
-        var icon = Cost("icons", () => FaviconOf(row) ?? IconCache.For(row.Window.Handle, row.Window.ProcessPath, row.Window.Title));
+        // When it is, the browser's own icon is kept too, for the small mark that says "this is a browser" on the favicon's
+        // corner (WithBrowserMark); null means no favicon, so no mark.
+        var (icon, browser) = Cost("icons", () =>
+        {
+            var own = IconCache.For(row.Window.Handle, row.Window.ProcessPath, row.Window.Title);
+            return FaviconOf(row) is { } favicon ? (favicon, own) : (own, (ImageSource?)null);
+        });
         // Petre: "something popped up in unplaced, then disappeared, but now i see the
         // unplaced section" -- with the row looking empty. It was NOT empty. OverviewBuilder
         // only emits a group that has at least one window, so there was a window there; the
@@ -7116,11 +7122,13 @@ public partial class FloatingBar : Window
         // The artwork itself ages to grey as the window goes unused (FloatingBar.Aging.cs).
         // ...and a corner badge says whether the window is maximized or in a tile (FloatingBar.WindowState.cs). The
         // row's workspace goes with it, so a tiled workspace you are not on badges its windows too.
-        button.Content = WithActivity(WithWindowFit(WithState(
+        // The browser's mark wraps WithState's result, as the fit badge does, so it paints over the ordinal band rather
+        // than under it, and stays at full strength on a dimmed icon like the other badges.
+        button.Content = WithActivity(WithWindowFit(WithBrowserMark(WithState(
             icon is not null
                 ? Aged(icon, row, rowKey)
                 : Placeholder(row.Window),
-            row), row, rowKey), row);
+            row), browser), row, rowKey), row);
         // The icon size setting (IconScaling): the ARTWORK is scaled, overlays and all, and not the button. On an
         // icon row that is the whole button anyway, and on a titled line (Titled wraps this same content) it
         // keeps the window's title at its own size, which belongs to the text size setting instead. A
