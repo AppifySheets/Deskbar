@@ -2931,7 +2931,11 @@ public partial class App : Application
             jobBegan: shortId => shortId.Length > 0 && shortId.All(char.IsAsciiLetterOrDigit)
                 && Path.Combine(ClaudeConfigHome, "jobs", shortId) is var folder && Directory.Exists(folder)
                     ? Maybe.From(new DateTimeOffset(Directory.GetCreationTime(folder)))
-                    : Maybe<DateTimeOffset>.None);
+                    : Maybe<DateTimeOffset>.None,
+            // And says on each running row whether words still wait in that session's inbox or mid-turn file here (Deskbar
+            // task e27d08ab), so the client turns the comments its waiter took from "sent" to "read". File looks only, safe
+            // on the pool where the rows are put together.
+            unread: commentInbox.Waiting);
         // And relays a hosted session's permission questions to the client's task page, applying the clicks that come back.
         hostedQuestionRelay = new Deskbar.Hosting.HostedQuestionRelay(PermissionDesk, remoteLink!, remoteHosting.TaskOfSession,
             manager.StateChanged.StartWith(System.Reactive.Unit.Default).Select(_ => manager.State.ClaudePermissionsInEffect),

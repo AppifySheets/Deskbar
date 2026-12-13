@@ -24,6 +24,7 @@ namespace Deskbar.App.Remote;
 // minute until its HostedActDone comes back. The server picks the road (RemoteHosting.Act, HostedSessionActs), and the
 // answer says which:
 //   * a comment that went into the inbox is marked Sent, one that resumed the session Read, as CommentWaker marks its own;
+//     a Sent one turns Read once the server's rows say the inbox is empty (HostedStarts.ReadOnServer, Deskbar task e27d08ab);
 //   * a refusal is written on the task, so a comment never vanishes in silence;
 //   * an end marks the task's entry ended by the user, as End does here.
 // An act that has waited GiveUp (two days) for its server is dropped and said on the task.

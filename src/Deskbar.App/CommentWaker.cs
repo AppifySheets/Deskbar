@@ -271,7 +271,8 @@ sealed class CommentWaker : IDisposable
             .Map(task => task.Comments.Where(c => c.Delivery is { HasValue: true } d && d.Value.Mark == CommentMark.Sent).Select(c => c.Id).ToArray())
             .Where(sent => sent.Length > 0)
             // A hosted session's inbox is on the server, never here (step 5, part A): its comments stay Sent, as the server
-            // answered, instead of turning Read for an inbox this PC cannot see.
+            // answered, instead of turning Read for an inbox this PC cannot see. The server's rows say when that inbox is
+            // empty, and HostedStarts.ReadOnServer marks them Read then (Deskbar task e27d08ab).
             .Where(_ => !ReadersOf(taskId).Any(session => session is { Hosted: true, IsLive: true } || inbox.Waiting(session.Id)))
             .Tap(sent => tasks.MarkComments(sent, CommentMark.Read));
 

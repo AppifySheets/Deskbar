@@ -942,6 +942,8 @@ public sealed class HostedStarts : IDisposable
         // Whether each running session of this server waits on a question at its start, on its task's line (Deskbar task
         // d077ef48): after the loop, so a session that joined or came back in it is on its task already.
         rows.Rows.Where(r => r.State == HostedState.Running).ToList().ForEach(r => WaitingLine(r, server, machine));
+        // And whether the comments put into a hosted session's inbox there have been taken (Deskbar task e27d08ab).
+        rows.Rows.Where(r => r is { State: HostedState.Running, Unread: false }).Select(r => r.TaskId).Distinct().ToList().ForEach(ReadOnServer);
         if (refused || firstRows) SendDue();
         else Save();
     }
@@ -968,6 +970,42 @@ public sealed class HostedStarts : IDisposable
         if (line == next || !ours) return;
         tasks.SetStatusLine(row.TaskId, next).TapError(e => trace($"hosted starts: no status line on {row.TaskId}: {e}"));
     }
+
+    // ---- a comment the server's waiter took is read (Deskbar task e27d08ab) ----
+
+    // Petre: "why still not read - it is working on the remote, doesn't show locally". A comment for a hosted session that
+    // the server put into the session's inbox comes back marked Sent (HostedActSender.Answered), and on this PC that mark
+    // turns Read only when the inbox is seen empty (CommentWaker.Unread), which this PC cannot see for a session on another
+    // machine. So the comment read "sent, not read yet" for good while the session was already working on it there. Now the
+    // server says on each running row whether words still wait in that inbox or mid-turn file (HostedRow.Unread), and once
+    // none do, the task's Sent comments are Read, as CommentWaker marks them for a session of this PC.
+    //
+    // Only when every live session of the task runs on a server whose latest rows name it running with nothing waiting: a
+    // session of this PC, or one whose server has said nothing, may still hold the words. And only a comment marked Sent at
+    // least ReadGrace ago: the rows are put together on the server's pool and the act's answer travels on its own, so a row
+    // read just before the comment went into the inbox can arrive just after its Sent mark. The next rows, a poll later,
+    // settle it.
+    static readonly TimeSpan ReadGrace = TimeSpan.FromSeconds(15);
+
+    void ReadOnServer(Guid taskId)
+    {
+        var task = tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId && t.IsOpen);
+        if (task is null) return;
+        var live = task.Sessions.Where(s => s.IsLive).ToList();
+        if (live.Count == 0 || !live.All(s => s is { Hosted: true } && NothingWaits(s.Host.Value, s.Id))) return;
+        var read = task.Comments
+            .Where(c => c.Delivery is { HasValue: true } d && d.Value.Mark == CommentMark.Sent && ui.Now - d.Value.At >= ReadGrace)
+            .Select(c => c.Id)
+            .ToList();
+        if (read.Count == 0) return;
+        trace($"hosted starts: {read.Count} comment(s) on {taskId} were taken from the session's inbox on its server; read");
+        tasks.MarkComments(read, CommentMark.Read);
+    }
+
+    // The server's latest rows name this session running, and say nothing waits in its inbox there.
+    bool NothingWaits(Guid server, string sessionId) =>
+        latest.TryGetValue(server, out var rows)
+        && rows.Rows.Any(r => r is { State: HostedState.Running, Unread: false } && r.SessionId == sessionId);
 
     bool EndedHosted(Guid taskId, string sessionId, Guid server) =>
         tasks.Board.Tasks.Any(t => t.Id == taskId && t.IsOpen
