@@ -22,6 +22,14 @@ namespace Deskbar.Core.Tasks;
 //     first: the parent's session may have stopped before saying anything, and its subtasks being in is news either way.
 //     A parent that waits is woken too when its last unfinished subtask is deleted or moved away, since it was promised a
 //     wake. Not a recurring parent (it sleeps until its next run) and not one Petre snoozed (it comes back when he said).
+//   * A SUBTASK IN FLIGHT IS WAITED ON TOO, refused Done or not (Deskbar task 9169f018, report #79). A parent's session
+//     often never runs `task done` while its subtasks work: it sets a status line ("waiting on 454ab4cf") and stops. Then
+//     only the refused-Done mark said it waits, so StalledTasks asked it every 15 minutes, and each ask woke the session
+//     only to write the same line again. So a parent with an unfinished subtask that is being worked on (InFlight: a live
+//     session on it, or its start or resume waiting in the queue) waits as well. A subtask nobody works on (in the backlog
+//     with no session, or whose session ended) does not count: then the parent, or Petre, has to get it going, and the
+//     usual ask is right. The wake when the last one finishes needs nothing new: NowFinished already wakes every parent
+//     whose subtasks finished, not only one that tried Done.
 //
 // FINISHED MEANS DONE OR CLOSED, not closed only. A subtask's session marks Done after its merge and deploy (the briefing's
 // order), so its work is in; Petre's close is the last step of the family, not something the parent should wait on. If it
@@ -58,13 +66,27 @@ public static class SubtaskWait
         && Unfinished(board, id).Count > 0;
 
     /// <summary>
-    /// Whether the task waits for its subtasks on purpose: its Done was refused (<see cref="TaskItem.WaitsForSubtasks"/>),
-    /// it is not Done, and one of its subtasks is still unfinished. StalledTasks neither asks nor hands back such a task,
-    /// and the Stop hook does not send it the parked nudge. Once its last subtask is finished it is under the usual rules
-    /// again.
+    /// Whether a subtask is being worked on (task 9169f018, the header): unfinished, and it has a live session, or its start
+    /// or resume waits in the queue (the line Deskbar writes for it, the same lines `task list --waiting` reads: the usage
+    /// pace's "Waits to start:"/"Waits to resume:", and a carry-on waiting for its turn). A live session that ended its turn
+    /// waiting on Petre counts too: the subtask is still unfinished, and asking the parent would not move it.
+    /// </summary>
+    public static bool InFlight(TaskItem task) =>
+        !Finished(task)
+        && (task.HasLiveSession
+            || UsagePace.WaitReason(task.StatusLine).HasValue
+            || CarryOnWait.HeldBy(task.StatusLine, CarryOnHold.Turn));
+
+    /// <summary>
+    /// Whether the task waits for its subtasks on purpose: it is open and not Done, and either its Done was refused
+    /// (<see cref="TaskItem.WaitsForSubtasks"/>) while one of its subtasks is still unfinished, or one of its subtasks is in
+    /// flight (<see cref="InFlight"/>, task 9169f018). StalledTasks neither asks nor hands back such a task, and the Stop
+    /// hook does not send it the parked nudge. Once no subtask holds it, it is under the usual rules again.
     /// </summary>
     public static bool Waits(TaskBoard board, TaskItem task) =>
-        task is { IsOpen: true, WaitsForSubtasks: true } && task.Status != TaskStatus.Done && Unfinished(board, task.Id).Count > 0;
+        task is { IsOpen: true } && task.Status != TaskStatus.Done
+        && Unfinished(board, task.Id) is var unfinished && unfinished.Count > 0
+        && (task.WaitsForSubtasks || unfinished.Any(InFlight));
 
     /// <summary>What `task done` answers a parent with unfinished subtasks: what is left, and what to do meanwhile.</summary>
     public static string Refusal(IReadOnlyList<TaskItem> unfinished) =>

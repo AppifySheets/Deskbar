@@ -250,6 +250,67 @@ public sealed class SubtaskWaitTests
         Assert.Contains(parent.Id, step.Nudge);
     }
 
+    // --- A subtask in flight holds the parent too (Deskbar task 9169f018, report #79) ----------------
+
+    // The parent never ran `task done`: it set a line and stopped while its subtasks' sessions work.
+    [Fact]
+    public void A_parent_whose_subtask_has_a_live_session_is_not_asked_without_a_refused_done()
+    {
+        var (s, parent, _, _) = Family();
+        s.SetStatusLine(parent.Id, "Waiting on the subtasks");
+        var none = new HashSet<string>();
+
+        var step = StalledTasks.Step(s.Board, none, none, ImmutableDictionary<Guid, DateTimeOffset>.Empty, clock.AddMinutes(30));
+
+        Assert.False(Get(s, parent.Id).WaitsForSubtasks);
+        Assert.DoesNotContain(parent.Id, step.Nudge);
+    }
+
+    // A subtask with no live session and nothing queued is work nobody is doing: the parent is asked as usual.
+    [Fact]
+    public void A_parent_whose_only_unfinished_subtask_nobody_works_on_is_asked_as_usual()
+    {
+        var s = new TaskService(store, () => clock);
+        var parent = s.Create("Parent", ws, Session("p", clock)).Value;
+        var idle = s.AddNote("Idle piece", ws, parent: parent.Id).Value;
+        var none = new HashSet<string>();
+
+        var step = StalledTasks.Step(s.Board, none, none, ImmutableDictionary<Guid, DateTimeOffset>.Empty, clock.AddMinutes(30));
+
+        Assert.False(SubtaskWait.InFlight(Get(s, idle.Id)));
+        Assert.Contains(parent.Id, step.Nudge);
+    }
+
+    // A subtask whose start waits in the queue (no session yet, Deskbar's "Waits to start:" line) is in flight.
+    [Fact]
+    public void A_parent_whose_subtask_waits_to_start_is_not_asked()
+    {
+        var s = new TaskService(store, () => clock);
+        var parent = s.Create("Parent", ws, Session("p", clock)).Value;
+        var queued = s.AddNote("Queued piece", ws, parent: parent.Id).Value;
+        s.SetStatusLine(queued.Id, UsagePace.StartQueuedLine + "6 task sessions are running");
+        var none = new HashSet<string>();
+
+        var step = StalledTasks.Step(s.Board, none, none, ImmutableDictionary<Guid, DateTimeOffset>.Empty, clock.AddMinutes(30));
+
+        Assert.True(SubtaskWait.InFlight(Get(s, queued.Id)));
+        Assert.DoesNotContain(parent.Id, step.Nudge);
+    }
+
+    // Once every subtask in flight is done, the parent is under the usual rules again (and NowFinished wakes it).
+    [Fact]
+    public void A_parent_whose_subtasks_all_finished_is_asked_again()
+    {
+        var (s, parent, first, second) = Family();
+        s.MarkDone(first.Id);
+        s.MarkDone(second.Id);
+        var none = new HashSet<string>();
+
+        Assert.False(SubtaskWait.Waits(s.Board, Get(s, parent.Id)));
+        var step = StalledTasks.Step(s.Board, none, none, ImmutableDictionary<Guid, DateTimeOffset>.Empty, clock.AddMinutes(30));
+        Assert.Contains(parent.Id, step.Nudge);
+    }
+
     // The board kept in memory: TaskServiceTests' own fake is private to it.
     sealed class MemoryStore : ITaskStore
     {
