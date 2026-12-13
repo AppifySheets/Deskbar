@@ -503,7 +503,8 @@ sealed class CommentWaker : IDisposable
         // A NUDGE FROM DESKBAR'S REPOSITORY WATCH (task c8e6967d, RepoWatch) rides them too: GitHub cannot land the task's
         // pull request by itself (task cf33474c), it merged, or the runs on its merge commit finished. Quiet: it leaves no line in the
         // thread, delivered or not, because a minute-by-minute watch would otherwise fill every thread with its own news.
-        // A session that cannot be reached just misses it; the stalled ask and the briefing's own rules still cover it.
+        // A kept nudge no session can take waits for one (WaitForSession, Deskbar task 5f6b6e46), and the thread says so once;
+        // any other just misses it, and the stalled ask and the briefing's own rules still cover it.
         // Built by WatchDelivery below. A nudge worth keeping gets an id of its own and is written to watch-nudges.json as it
         // joins the queue (Deskbar task 2d78c194, PendingNudges), so a restart before it goes does not lose it.
         var watched = tasks.WatchNudges.Select(nudge => WatchDelivery(nudge, KeepsAcrossRestart(nudge) ? Guid.NewGuid() : Maybe<Guid>.None));
@@ -1069,6 +1070,13 @@ sealed class CommentWaker : IDisposable
             // His held comment on a task no session can take any more (Deskbar task 3fa342e8, review): nothing will send it,
             // so it does not go on saying it waits for the limits.
             if (StillHeld(delivery)) delivery.CommentId.Tap(commentId => tasks.Unhold(commentId));
+            // A kept watch nudge released after the task's last session left it (WaitForSession; review of the branch)
+            // waits for the next session that joins, as the thread said it would, instead of being dropped here. Only one
+            // that waited before (At: released, or replayed after a restart); fresh news for a task that never had a session
+            // is a plain note's, with nobody to wake, as before.
+            if (delivery.NudgeId.HasValue && delivery.At.HasValue && (delivery.StillDue?.Invoke() ?? true)
+                && tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId) is { } sessionlessTask)
+                WaitForSession(sessionlessTask, delivery, "the task has no session");
             return System.Reactive.Unit.Default;
         }
         // A delivery that waited in the queue can be moot by now (StillDue, set by the regenerate request only).
@@ -1390,6 +1398,12 @@ sealed class CommentWaker : IDisposable
                 break;
             case WakePlan.Nothing(var why):
                 delivery.Undelivered?.Invoke();
+                // A kept watch nudge (NudgeId) waits for a session of the task instead of being lost (WaitForSession).
+                if (delivery.NudgeId.HasValue)
+                {
+                    WaitForSession(task, delivery, why);
+                    break;
+                }
                 // Where the task's session went, when it moved on to another task (Deskbar task 3dba7cb0): the line names
                 // and links that task. Not under the user's End (EndedByUserNote): he ended this task's sessions himself.
                 if (!delivery.Quiet)
@@ -2059,6 +2073,71 @@ sealed class CommentWaker : IDisposable
     ImmutableList<Delivery> movingHeld = ImmutableList<Delivery>.Empty;
     long heldSequence;
 
+    // A WATCH NUDGE NO SESSION CAN TAKE WAITS FOR ONE (Deskbar task 5f6b6e46). The watch remembers its news as seen before it
+    // sends the nudge (the comment watch advances LastComment and writes the comment to the thread first), so a nudge whose
+    // plan was Nothing was never sent again: quiet, it left no line either, and Finished took its entry out of
+    // watch-nudges.json. That happened on the author side of a pull request (WatchNudge.StartsNew is false there), on a task
+    // whose sessions the user ended, and on a task whose last session ran on the paired server and ended. Now a kept nudge
+    // (NudgeId) is parked here with a snapshot of the task's sessions (SessionsKey) and keeps its entry in watch-nudges.json
+    // (Park), so a restart parks it again. Released lets it go once the task's sessions changed (a new one joined, one was
+    // opened again, one went live or ended), and DeliverOnce plans it afresh: a session that can take it gets it, and one
+    // that still cannot parks it again, until the next change. Changes only, so a plan that stays Nothing is not retried on
+    // every list. Dropped once no longer due (the task closed, or Done for news that stops there) or older than
+    // PendingNudges.KeptFor, as a replayed one is. The thread says once that news waits (NoSessionForNudgeLine), since the
+    // user otherwise cannot see that Claude was not told. UI thread only, as `held` is.
+    sealed record Sessionless(Delivery Delivery, string Sessions, DateTimeOffset Since);
+
+    ImmutableList<Sessionless> sessionless = ImmutableList<Sessionless>.Empty;
+
+    internal const string NoSessionForNudgeLine =
+        "Deskbar's watch has news for this task, and no Claude session of it can take it now. It waits, and goes to the next session that runs on the task.";
+
+    // What changes when a session can take a message again: who the task's sessions are, what state each is in, and the
+    // plan's other inputs about them (review of the branch): whether its transcript and folder are there (hasTranscript, a
+    // restored worktree), and for a hosted one whether its server can take the message and still runs it (ToServerTakes,
+    // ServerRuns, a link that came back).
+    string SessionsKey(TaskItem task) =>
+        string.Join(";", task.Sessions.OrderBy(s => s.Id, StringComparer.Ordinal)
+            .Select(s => $"{s.Id}:{s.IsLive}:{s.EndedByUser}:{s.Replaced}:{s.Moved}:{s.Hosted}:{hasTranscript(s)}"
+                + (s.Hosted ? $":{ToServerTakes?.Invoke(s) == true}:{ServerRuns?.Invoke(task.Id, s) == true}" : "")));
+
+    void WaitForSession(TaskItem task, Delivery delivery, string why)
+    {
+        // The same news once per task (HeldOnce, as Hold does). Not parked, so its turn's end takes its entry out.
+        if (delivery.HeldOnce is { } once && sessionless.Any(h => h.Delivery.TaskId == task.Id && h.Delivery.HeldOnce == once))
+        {
+            trace?.Invoke($"comment waker: {delivery.What} on {task.Id} not held again, the same one waits for a session");
+            return;
+        }
+        var told = sessionless.Any(h => h.Delivery.TaskId == task.Id);
+        sessionless = sessionless.Add(new Sessionless(delivery, SessionsKey(task), delivery.At.GetValueOrDefault(DateTimeOffset.UtcNow)));
+        Park(delivery);
+        trace?.Invoke($"comment waker: {delivery.What} on {task.Id} waits for a session of the task: {why}");
+        // Said once while news waits for the task, and not again for one a restart replayed (At set): it was said then.
+        if (!told && !delivery.At.HasValue) tasks.Note(task.Id, NoSessionForNudgeLine);
+    }
+
+    // Every list (Released): the waiting nudges no longer due, or too old, give up; those whose task's sessions changed go.
+    IReadOnlyList<Delivery> SessionsChanged()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var gone = sessionless.Where(h => h.Delivery.StillDue is { } due && !due() || now - h.Since > PendingNudges.KeptFor).ToList();
+        gone.ForEach(h =>
+        {
+            trace?.Invoke($"comment waker: {h.Delivery.What} on {h.Delivery.TaskId} dropped while it waited for a session, "
+                + (now - h.Since > PendingNudges.KeptFor ? "it is more than a day old" : "no longer due"));
+            GaveUp(h.Delivery);
+        });
+        var going = sessionless.Except(gone)
+            .Where(h => tasks.Board.Tasks.TryFirst(t => t.Id == h.Delivery.TaskId).Map(t => SessionsKey(t) != h.Sessions).GetValueOrDefault(false))
+            .ToList();
+        sessionless = sessionless.RemoveRange(gone).RemoveRange(going);
+        going.ForEach(h => trace?.Invoke($"comment waker: {h.Delivery.What} on {h.Delivery.TaskId} goes, the task's sessions changed"));
+        // With the moment it first waited (At), as a replayed one has (review of the branch): parked again, it keeps its age,
+        // so KeptFor still ends it, and the thread is not told a second time.
+        return going.Select(h => h.Delivery with { At = h.Since }).ToList();
+    }
+
     /// <summary>
     /// The usage log (task 3206e543, Core's UsageLog): each message held for a slot, let go, or dropped while held, in
     /// words, so `deskbar.cmd usage log` shows why the manager's comment took twenty minutes to arrive. Set by the App;
@@ -2190,6 +2269,9 @@ sealed class CommentWaker : IDisposable
         var moved = movingHeld.Where(h => Moving?.Invoke(h.TaskId) != true).ToList();
         movingHeld = movingHeld.RemoveRange(moved);
         moved.ForEach(h => trace?.Invoke($"comment waker: {h.What} on {h.TaskId} goes, the session's move is over"));
+        // Watch nudges that waited for a session of their task go once its sessions changed (WaitForSession), slot or not:
+        // DeliverOnce plans each afresh, and holds it for a slot if it must.
+        moved = moved.Concat(SessionsChanged()).ToList();
         // A task closed or gone: its messages are dropped, and the usage log says so (review of PR 1: they left no line).
         var closed = held.Where(h => !tasks.Board.Tasks.Any(t => t.Id == h.TaskId && t.IsOpen)).ToList();
         closed.ForEach(h =>

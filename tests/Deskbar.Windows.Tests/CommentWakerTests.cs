@@ -2112,8 +2112,9 @@ public sealed partial class CommentWakerTests : IDisposable
         Assert.Contains(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar && c.Markdown == CommentWaker.StartedNewForWatchLine);
     }
 
-    // Its pair: a watch nudge that may not start one (a task's own pull request, or RepoWatch's news) still just misses a
-    // task with nothing to resume, quietly.
+    // Its pair: a watch nudge that may not start one (a task's own pull request, or RepoWatch's news) starts nothing on a
+    // task with nothing to resume. It waits for the next session instead (CommentWaker.WaitForSession, Deskbar task
+    // 5f6b6e46), and the thread's only line says so.
     [Fact]
     public void Watch_nudge_that_may_not_start_new_starts_nothing_when_none_resumes()
     {
@@ -2127,7 +2128,7 @@ public sealed partial class CommentWakerTests : IDisposable
 
         Assert.Empty(startedNew);
         Assert.Empty(resumed);
-        Assert.DoesNotContain(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar);
+        Assert.Equal([CommentWaker.NoSessionForNudgeLine], tasks.Board.Tasks.Single().Comments.Where(c => c.ByDeskbar).Select(c => c.Markdown));
     }
 
     // Deskbar task 3dba7cb0: a task whose only session moved on to another task. The user's comment no longer reaches that
