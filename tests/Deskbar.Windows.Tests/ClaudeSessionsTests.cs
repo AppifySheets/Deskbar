@@ -2679,7 +2679,8 @@ public class ClaudeSessionsTests
         Assert.True(waiting.IsCompleted);
         Assert.True((await waiting).IsSuccess);
         Assert.Equal(2, starts);
-        Assert.Equal("", rig.Task(note.Id).StatusLine);
+        // The waiting line is gone; the started session's join may already have said "Working on it." (WorkingLine, task 4d3c26c6).
+        Assert.Contains(rig.Task(note.Id).StatusLine, new[] { "", WorkingLine.Line });
     }
 
     // Task 54139aa1: pickup starts a Claude task nobody started once a slot is free, in its one folder, and the session's
@@ -2873,7 +2874,8 @@ public class ClaudeSessionsTests
         Assert.True(waiting.IsCompleted);
         Assert.Equal(joined, (await waiting).Value);
         Assert.Equal(0, starts);
-        Assert.Equal("", rig.Task(note.Id).StatusLine);
+        // The waiting line is gone; the started session's join may already have said "Working on it." (WorkingLine, task 4d3c26c6).
+        Assert.Contains(rig.Task(note.Id).StatusLine, new[] { "", WorkingLine.Line });
         // The thread says why the start never came, naming the session.
         Assert.Contains(rig.Task(note.Id).Comments, entry => entry.ByDeskbar && entry.Markdown.Contains(joined[..8]) && entry.Markdown.Contains("launched nothing"));
 
@@ -3014,7 +3016,8 @@ public class ClaudeSessionsTests
         rig.RunTo(Seconds(70));
 
         Assert.Equal(1, starts);
-        Assert.Equal("", rig.Task(note.Id).StatusLine);
+        // The waiting line is gone; the started session's join may already have said "Working on it." (WorkingLine, task 4d3c26c6).
+        Assert.Contains(rig.Task(note.Id).StatusLine, new[] { "", WorkingLine.Line });
     }
 
     // Task 6ea4e6fb (review of the branch): a waiting start's folder is kept in waiting-starts.json while it waits, and after
@@ -3106,7 +3109,8 @@ public class ClaudeSessionsTests
         rig.RunTo(resets - rig.T0 + TimeSpan.FromMinutes(3));
 
         Assert.Equal(1, starts);
-        Assert.Equal("", rig.Task(note.Id).StatusLine);
+        // The waiting line is gone; the started session's join may already have said "Working on it." (WorkingLine, task 4d3c26c6).
+        Assert.Contains(rig.Task(note.Id).StatusLine, new[] { "", WorkingLine.Line });
     }
 
     // Second review of task 6ea4e6fb: a task closed while its start waits inside the reserve leaves the queue at the next
@@ -3217,7 +3221,8 @@ public class ClaudeSessionsTests
         Assert.True(clicked.IsCompleted);
         Assert.True(waiting.IsCompleted);
         Assert.Equal((await clicked).Value, (await waiting).Value);
-        Assert.Equal("", rig.Task(note.Id).StatusLine);
+        // The waiting line is gone; the started session's join may already have said "Working on it." (WorkingLine, task 4d3c26c6).
+        Assert.Contains(rig.Task(note.Id).StatusLine, new[] { "", WorkingLine.Line });
 
         rig.Cli.Busy.Remove(busyId);
         rig.RunTo(Seconds(70));
@@ -3342,7 +3347,8 @@ public class ClaudeSessionsTests
         Assert.Equal(StartedAnyway.WaitingStartWent, went.Value);
         Assert.Equal(1, starts);
         Assert.True(waiting.IsCompleted);
-        Assert.Equal("", rig.Task(note.Id).StatusLine);
+        // The waiting line is gone; the started session's join may already have said "Working on it." (WorkingLine, task 4d3c26c6).
+        Assert.Contains(rig.Task(note.Id).StatusLine, new[] { "", WorkingLine.Line });
     }
 
     // A hold until the limits are back while nothing limits Deskbar's own work (no reading, so no reserve, and the pace

@@ -116,6 +116,17 @@ public class TaskBoardTests
         Assert.Equal("", Get(board.Join(id1, Session("s1"), clock).Value, id1).StatusLine);
     }
 
+    // The last live session ending without a line of its own takes "Working on it." away; another live one keeps it.
+    [Fact]
+    public void The_working_line_goes_when_the_last_session_ends()
+    {
+        var board = Note(TaskBoard.Empty, id1, ws).Join(id1, Session("s1"), clock).Value.Join(id1, Session("s2"), clock).Value;
+
+        board = board.SessionEnded("s1", clock);
+        Assert.Equal(WorkingLine.Line, Get(board, id1).StatusLine);
+        Assert.Equal("", Get(board.SessionEnded("s2", clock), id1).StatusLine);
+    }
+
     // A task waiting on the user keeps its line, as it keeps its status.
     [Fact]
     public void A_join_on_a_task_waiting_on_you_keeps_the_line()
