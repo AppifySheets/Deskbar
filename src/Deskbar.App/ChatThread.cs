@@ -242,7 +242,7 @@ static class ChatThread
     /// <remarks>
     /// <paramref name="askTag"/>, when given, draws the bubble as THE QUESTION'S CARD (task 8da39041,
     /// TasksWindow.QuestionCard.cs) instead: the amber-edged frame of the page's "Claude asks" bubble (its fill, edge, corner
-    /// radius and padding), as wide as the thread rather than a bubble's share of it, carrying that tag. The line under it
+    /// radius and padding), stretched across a bubble's whole share of the thread on the left (task e4379ee9), carrying that tag. The line under it
     /// and its actions are the same as under any bubble.
     /// </remarks>
     // `sendNow`, when given, is Send now beside a held comment's mark (Deskbar task 3fa342e8, TasksBoard.SendHeldNow).
@@ -326,14 +326,15 @@ static class ChatThread
             Children = { line, meta },
         };
         var row = new Grid();
-        // The card takes the whole width, one column, not the bubble's share of it.
-        if (card) row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        else
-        {
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(mine ? 1 : BubbleShare, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(mine ? BubbleShare : 1, GridUnitType.Star) });
-        }
-        Grid.SetColumn(column, mine && !card ? 1 : 0);
+        // THE CARD TAKES A BUBBLE'S SHARE, ON CLAUDE'S SIDE (task e4379ee9, the owner: "that question seems too wide").
+        // It used to span the whole chat, so it ran past the right edge every bubble around it stops at and read as a
+        // banner rather than part of the chat. Now it sits in the same left 5:1 column as a Claude bubble, whoever asked,
+        // and stretches to fill that column (the alignments above), so every card has one steady width: the widest a
+        // bubble may be.
+        var left = card || !mine;
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(left ? BubbleShare : 1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(left ? 1 : BubbleShare, GridUnitType.Star) });
+        Grid.SetColumn(column, left ? 0 : 1);
         row.Children.Add(column);
         // The actions show while the mouse (or the keyboard) is on the comment; a bare bubble's time shows with them
         // (Signing.Refresh).

@@ -30,8 +30,9 @@ namespace Deskbar.App;
 // full markdown, the page's reading size and ink, links, pictures, the forty-line guard), then the answer buttons, then under
 // the card the comment's own line (author, time, Settle on hover: Ruling 62, any comment can be settled), which
 // ChatThread.Message draws. The text is the page's normal reading ink at normal weight, never orange and never semibold: the
-// question is told by its frame, its icon and its caption, never by the colour of its text. The card takes the whole width of
-// the chat, not a bubble's share of it. It carries LiveQuestionTag.
+// question is told by its frame, its icon and its caption, never by the colour of its text. The card fills a bubble's share of
+// the chat, on the left (task e4379ee9: across the whole chat it "seems too wide", past the edge every bubble stops at). It
+// carries LiveQuestionTag.
 //
 // WHERE IT GOES. Nowhere special: Thread hands every shown comment to ChatStreamFor, and its DrawnInTime draws the live
 // question (LiveQuestionCard) as the card, at the place its time gives it, in the plain thread and among a session's messages
