@@ -275,10 +275,10 @@ public static class KeepWarm
 
     static readonly System.Text.RegularExpressions.Regex UserEntry = new(@"""type""\s*:\s*""user""", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
-    static bool IsRoundPrompt(string line) =>
+    internal static bool IsRoundPrompt(string line) =>
         line.Contains(SessionBriefing.KeepWarmOpening, StringComparison.Ordinal) && UserEntry.IsMatch(line);
 
-    static bool IsUserPrompt(string line) =>
+    internal static bool IsUserPrompt(string line) =>
         UserEntry.IsMatch(line) && !line.Contains("\"tool_result\"", StringComparison.Ordinal);
 
     // The break-even (see the header): what the rounds cost since it began waiting, plus the next, within one reload.

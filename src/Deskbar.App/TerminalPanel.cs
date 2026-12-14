@@ -115,6 +115,8 @@ internal sealed class TerminalPanel : StackPanel
     {
         var (mark, markInk, state) = step.Failed ? ("✕", Red, " failed")
             : step.Done ? ("●", Green, "")
+            // The Stop button ended the turn while it ran (ChatStep.Stopped, task 1d876eae): no result is coming.
+            : step.Stopped ? ("◌", InboxLook.Ink3, " stopped")
             : running ? ("○", InboxLook.Blue, "")
             : ("◌", InboxLook.Ink3, " no result");
         var block = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
@@ -128,7 +130,7 @@ internal sealed class TerminalPanel : StackPanel
 
         // Under the call: what it showed. A running step says so; a finished one shows its output, or its one line when
         // it printed nothing the terminal would list ("Read 260 lines").
-        var lines = !step.Done ? [running ? "Running…" : "(no result)"]
+        var lines = !step.Done ? [step.Stopped ? "(stopped)" : running ? "Running…" : "(no result)"]
             : step.Output.Length > 0 ? step.Output.Split('\n')
             : step.Result.Length > 0 ? [step.Result]
             : [];

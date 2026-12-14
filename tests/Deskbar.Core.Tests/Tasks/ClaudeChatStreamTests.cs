@@ -377,6 +377,28 @@ public class ClaudeChatStreamTests
     }
 
     [Fact]
+    public void A_keep_warm_round_after_the_stop_keeps_the_stopped_turn_ended()
+    {
+        // The stop's id is read through KeepWarm.WithoutRounds, so a round's prompt and "OK" must not move LastTurn.
+        var round = $$$"""{"type":"user","uuid":"u-round","timestamp":"{{{Stamp(20)}}}","message":{"role":"user","content":{{{J(SessionBriefing.KeepWarmOpening + " reply OK")}}}}}""";
+        var ok = $$$"""{"type":"assistant","uuid":"a-ok","timestamp":"{{{Stamp(21)}}}","message":{"id":"m-ok","model":"claude-test","stop_reason":"end_turn","content":[{"type":"text","text":"OK"}]}}""";
+        var read = Read(Human("start", 0), Shell("t2", "git diff", 3), round, ok);
+
+        Assert.Equal("a-t2", read.Progress.LastTurn.GetValueOrDefault());
+        Assert.True(Steps(ClaudeChatSource.Stopped(read, "a-t2")).Single().Stopped);
+    }
+
+    [Fact]
+    public void Another_session_message_after_the_stop_starts_a_turn_that_shows()
+    {
+        // isMeta, so the cut-off rule skips it, but it starts a turn: the stop must not hide that turn.
+        var peer = $$$"""{"type":"user","uuid":"u-peer","isMeta":true,"timestamp":"{{{Stamp(20)}}}","origin":{"kind":"peer","from":"x"},"message":{"role":"user","content":"hello"}}""";
+        var read = Read(Human("start", 0), Shell("t2", "git diff", 3), peer);
+
+        Assert.Same(read, ClaudeChatSource.Stopped(read, "a-t2"));
+    }
+
+    [Fact]
     public void Only_the_stopped_turn_steps_change_an_older_turn_keeps_its_no_result()
     {
         // t1 lost its result in an older turn (a session killed long ago); the stop ends t3's turn only.
