@@ -3556,6 +3556,16 @@ public partial class App : Application
                     .Bind(id => manager.State.Workspaces.TryFirst(w => w.Id == id))
                     .Map(w => (IReadOnlyCollection<string>)w.HiddenFolders)
                     .GetValueOrDefault([]),
+                // The folders another group's workspace is home to (Deskbar task 1afff19c): a task filed here by mistake
+                // and moved on leaves its repository out of this workspace's guesses. Read at each pick. Only the task's
+                // OWN workspace, not the one in front: a free task's guesses come from free tasks, which no workspace's
+                // home speaks for (review). The homes carry no git origin: ForeignFolders reads only the Folder's path,
+                // so no git config is read on the UI thread for it (review).
+                ForeignFolders = workspace => workspace
+                    .Map(id => tasks is { } board
+                        ? Core.Tasks.MisfiledTasks.ForeignFolders(board.Board, FolderHomes(manager.State.Workspaces), id)
+                        : (IReadOnlyCollection<string>)[])
+                    .GetValueOrDefault([]),
                 // A task titled "/<skill>" starts in a folder that has the skill (task 3a872301).
                 SkillsKept = skillCatalog.Kept,
                 OfferTrustTerminal = message => MessageBox.Show(message, "Deskbar", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes,

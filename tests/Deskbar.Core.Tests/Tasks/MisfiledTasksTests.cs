@@ -340,6 +340,85 @@ public class MisfiledTasksTests
         Assert.All(subtasks, s => Assert.Equal(Deskbar, tasks.Board.Tasks.Single(t => t.Id == s.Id).WorkspaceId.Value));
     }
 
+    // Deskbar task 1afff19c: a misfiled task's closed subtask went on sitting in the wrong workspace, and its session
+    // folder in that workspace's guesses, so the add box there asked for a folder on every start.
+    [Fact]
+    public void A_move_takes_closed_subtasks_too_and_a_hand_move_takes_them_all()
+    {
+        Worked("One", CoreApi, CoreApisCheckout, "gepha-geo/core-apis");
+        Worked("Two", CoreApi, CoreApisCheckout, "gepha-geo/core-apis");
+        var parent = Worked("Misfiled parent", Deskbar, DeskbarCheckout, "gepha-geo/core-apis");
+        var done = Worked("Done step", Deskbar, CoreApisCheckout);
+        var open = Worked("Open step", Deskbar, CoreApisCheckout);
+        var mine = Worked("Filed elsewhere by hand", Meta, CoreApisCheckout);
+        new[] { done, open, mine }.ToList().ForEach(s => Assert.True(tasks.SetParent(s.Id, parent.Id).IsSuccess));
+        Assert.True(tasks.Close(done.Id, stoppingClaude: true, anyway: true).IsSuccess);
+        Maybe<Guid> WhereIs(TaskItem t) => tasks.Board.Tasks.Single(x => x.Id == t.Id).WorkspaceId;
+
+        Assert.True(tasks.MoveMisfiled(Workspaces).IsSuccess);
+        Assert.Equal(CoreApi, WhereIs(done).Value);
+        Assert.Equal(CoreApi, WhereIs(open).Value);
+        // A subtask the user filed in another workspace himself stays there.
+        Assert.Equal(Meta, WhereIs(mine).Value);
+
+        // A move by hand takes them as well, open and closed.
+        Assert.True(tasks.MoveTo(parent.Id, Gph).IsSuccess);
+        Assert.Equal(Gph, WhereIs(done).Value);
+        Assert.Equal(Gph, WhereIs(open).Value);
+        Assert.Equal(Meta, WhereIs(mine).Value);
+    }
+
+    // Deskbar task 1afff19c: the folder a task filed in the wrong workspace worked in belongs to another group's workspace,
+    // so the wrong one leaves it out of its guesses; folders at home there, or used from everywhere, stay.
+    [Fact]
+    public void A_folder_whose_home_is_another_group_is_foreign_to_a_workspace()
+    {
+        Worked("One", CoreApi, CoreApisCheckout);
+        Worked("Two", Gph, CoreApisCheckout);
+        Worked("Bar fix", Deskbar, DeskbarCheckout);
+        // Left behind in Deskbar, closed: still a session in core-apis on Deskbar's board.
+        var stray = Worked("Stray", Deskbar, CoreApisCheckout);
+        Assert.True(tasks.Close(stray.Id, stoppingClaude: true, anyway: true).IsSuccess);
+        // A scratch folder used from both groups, once each: no home, so a guess wherever it was used.
+        Worked("Scratch A", Deskbar, @"E:\scratch");
+        Worked("Scratch B", Gph, @"E:\scratch");
+
+        var foreign = MisfiledTasks.ForeignFolders(tasks.Board, Workspaces, Deskbar);
+        Assert.Contains(MisfiledTasks.FolderKey(CoreApisCheckout), foreign);
+        Assert.DoesNotContain(MisfiledTasks.FolderKey(DeskbarCheckout), foreign);
+        Assert.DoesNotContain(@"E:\scratch", foreign);
+        // Inside its own group core-apis is at home, in GPH as much as in core-api.
+        Assert.DoesNotContain(MisfiledTasks.FolderKey(CoreApisCheckout), MisfiledTasks.ForeignFolders(tasks.Board, Workspaces, Gph));
+        // A workspace's Folder makes the home on its own: ecom-briefs is GPH's even with no task worked there.
+        Worked("Brief", Deskbar, EcomBriefsCheckout);
+        Assert.Contains(MisfiledTasks.FolderKey(EcomBriefsCheckout), MisfiledTasks.ForeignFolders(tasks.Board, Workspaces, Deskbar));
+
+        // And the guesses leave both out: a new task in Deskbar is offered only what is Deskbar's or nobody's, newest first.
+        Assert.Equal([@"E:\scratch", DeskbarCheckout],
+            ClaudeStart.NewTaskFolders(Deskbar, Maybe<Guid>.None, tasks.Board, [],
+                foreign: MisfiledTasks.ForeignFolders(tasks.Board, Workspaces, Deskbar)));
+        // A subtask still gets its parent's repo first, foreign or not: it continues the parent's work.
+        Assert.Equal(MisfiledTasks.FolderKey(CoreApisCheckout),
+            ClaudeStart.NewTaskFolders(Deskbar, stray.Id, tasks.Board, [],
+                foreign: MisfiledTasks.ForeignFolders(tasks.Board, Workspaces, Deskbar))[0]);
+    }
+
+    // Review of 1afff19c: a task the user kept in this workspace after a move ("Keep it here") keeps its folder a guess.
+    [Fact]
+    public void A_folder_of_a_task_kept_here_after_a_move_stays_a_guess()
+    {
+        Worked("One", CoreApi, CoreApisCheckout, "gepha-geo/core-apis");
+        Worked("Two", Gph, CoreApisCheckout, "gepha-geo/core-apis");
+        var kept = Worked("Kept here", Deskbar, CoreApisCheckout, "gepha-geo/core-apis");
+        Assert.Contains(MisfiledTasks.FolderKey(CoreApisCheckout), MisfiledTasks.ForeignFolders(tasks.Board, Workspaces, Deskbar));
+
+        Assert.True(tasks.MoveMisfiled(Workspaces).IsSuccess);
+        var line = tasks.Board.Tasks.Single(t => t.Id == kept.Id).Comments.Single(c => c.OffersMove.HasValue);
+        Assert.True(tasks.AnswerMoveOffer(line.Id, true, "Deskbar").IsSuccess);
+
+        Assert.DoesNotContain(MisfiledTasks.FolderKey(CoreApisCheckout), MisfiledTasks.ForeignFolders(tasks.Board, Workspaces, Deskbar));
+    }
+
     [Fact]
     public void A_move_leaves_the_task_s_last_change_where_it_was()
     {

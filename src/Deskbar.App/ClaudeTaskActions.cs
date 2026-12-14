@@ -706,12 +706,15 @@ public sealed class ClaudeTaskActions : IDisposable
     static IReadOnlyCollection<string> WithSortOut(IReadOnlyCollection<string> hidden) =>
         [.. hidden, SortOutSession.FolderIn(AppPaths.NewStateDir)];
 
+
     // guessAnyway: the workspace's guesses even while it has a folder of its own (ClaudeStart.NewTaskFolders), for a
     // skill the folder lacks (SkillFolders).
     IReadOnlyList<string> Folders(TaskItem task, bool guessAnyway) =>
         ClaudeStart.Folders(task, tasks.Board, ClaudeStart.EditorRepos(seams.EditorFolderNames(task.WorkspaceId), tasks.Board),
             seams.WorkspaceFolder(task.WorkspaceId), WithSortOut(seams.HiddenFolders(task.WorkspaceId)), guessAnyway,
-            neverStartIn: [SortOutSession.FolderIn(AppPaths.NewStateDir)]);
+            neverStartIn: [SortOutSession.FolderIn(AppPaths.NewStateDir)],
+            // Folders another group's workspace is home to stay out of the guesses (Deskbar task 1afff19c).
+            foreign: seams.ForeignFolders(task.WorkspaceId));
 
     /// <summary>
     /// The folders a task not added yet would start in, on <paramref name="workspace"/> under <paramref name="parent"/>
@@ -723,7 +726,7 @@ public sealed class ClaudeTaskActions : IDisposable
             // The guesses even while the workspace has a folder (task fe32c1a1): the add box lists the skills of every
             // repo the workspace knows, and a task titled with one starts where it is (SkillFolders); whether Enter
             // starts Claude (EnterStartsClaude) only asks whether there is any folder, which the guesses do not change.
-            WithSortOut(seams.HiddenFolders(workspace)), guessAnyway: true);
+            WithSortOut(seams.HiddenFolders(workspace)), guessAnyway: true, foreign: seams.ForeignFolders(workspace));
 
     /// <summary>
     /// What the row menu's Folders submenu lists for <paramref name="workspace"/> (Deskbar task fe32c1a1): its own folder
@@ -733,7 +736,8 @@ public sealed class ClaudeTaskActions : IDisposable
     public IReadOnlyList<string> OfferedFolders(Guid workspace) =>
         ClaudeStart.NewTaskFolders(Maybe.From(workspace), Maybe<Guid>.None, tasks.Board,
             ClaudeStart.EditorRepos(seams.EditorFolderNames(Maybe.From(workspace)), tasks.Board),
-            seams.WorkspaceFolder(Maybe.From(workspace)), WithSortOut(seams.HiddenFolders(Maybe.From(workspace))), guessAnyway: true);
+            seams.WorkspaceFolder(Maybe.From(workspace)), WithSortOut(seams.HiddenFolders(Maybe.From(workspace))), guessAnyway: true,
+            foreign: seams.ForeignFolders(Maybe.From(workspace)));
 
     /// <summary>
     /// Whether a plain Enter in an add box starts Claude on the note it adds (task 64c9eb8f; Petre: "switch enter vs
@@ -2343,6 +2347,14 @@ public sealed record ClaudeTaskSeams(
     /// same workspace as <see cref="WorkspaceFolder"/>. None by default, so a test that does not care sees every guess.
     /// </summary>
     public Func<Maybe<Guid>, IReadOnlyCollection<string>> HiddenFolders { get; init; } = _ => [];
+
+    /// <summary>
+    /// The folders whose home is another group's workspace (Deskbar task 1afff19c, MisfiledTasks.ForeignFolders), left
+    /// out of a workspace's guesses (never out of a subtask's parent repo). A free task (no workspace) gets none: its
+    /// guesses come from free tasks, which no workspace's home speaks for. None by default, so a test that does not care
+    /// sees every guess.
+    /// </summary>
+    public Func<Maybe<Guid>, IReadOnlyCollection<string>> ForeignFolders { get; init; } = _ => [];
 
     /// <summary>
     /// Marks a folder trusted in Claude Code's own .claude.json (ClaudeTrustFile), for a workspace's chosen folder

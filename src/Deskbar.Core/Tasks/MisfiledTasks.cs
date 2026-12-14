@@ -74,6 +74,49 @@ public static class MisfiledTasks
             .ToArray();
     }
 
+    // A FOLDER THAT BELONGS TO ANOTHER WORKSPACE IS NOT GUESSED (Deskbar task 1afff19c; Petre: "when a task is filed in a
+    // wrong workspace and is moved to the correct one, folder for the correct workspace shouldn't be added to the wrong
+    // one as the starting folder and i shouldn't be asked to choose", asked "when i add a new task, after i select
+    // workspace"). A workspace with no Folder of its own guesses where a new task starts from the sessions of every task
+    // filed on it (ClaudeStart.NewTaskFolders). A misfiled task leaves traces behind when it moves: its subtasks a hand
+    // move did not take, a closed one the sweep never moves, a task closed before the sweep looked. Their sessions ran in
+    // the other workspace's repository, so the wrong workspace went on offering that repository, and with two folders
+    // the add box asked which one on every start.
+    //
+    // So a folder whose home is in another GROUP is left out of a workspace's guesses. The home is decided as the sweep
+    // decides it (Home, with no task excluded): a workspace whose Folder is that repository, else the vote of every task
+    // that has worked there, MinVotes at least and two thirds in one group. A folder used from everywhere has no home and
+    // stays a guess wherever it was used; a folder shared inside one group stays too, as the sweep never moves inside one.
+    // Only guesses go: a workspace's own Folder is the user's choice and always offered, a subtask's parent repo too
+    // (ClaudeStart.NewTaskFolders), and a task that already has a session starts at its own repository whatever this
+    // says. A folder a task on this workspace works in after the user answered a move here ("Keep it here", "Move back",
+    // TaskItem.MoveOffered while it still sits here) is his choice too, so it stays a guess (review).
+    /// <summary>
+    /// The folders, as <see cref="FolderKey"/> spells them, that tasks have worked in and whose home is in another group
+    /// than <paramref name="workspace"/>'s (see above): ClaudeStart leaves them out of that workspace's guessed folders.
+    /// Empty for a workspace that is not among <paramref name="workspaces"/>.
+    /// </summary>
+    public static IReadOnlyCollection<string> ForeignFolders(TaskBoard board, IReadOnlyList<WorkspaceHome> workspaces, Guid workspace)
+    {
+        var byId = workspaces.GroupBy(w => w.Id).ToDictionary(g => g.Key, g => g.First());
+        if (!byId.ContainsKey(workspace)) return [];
+        Guid GroupOf(Guid id) => byId[id].GroupId.GetValueOrDefault(id);
+        var here = GroupOf(workspace);
+        var kept = board.Tasks.Where(t => t.MoveOffered && t.WorkspaceId.HasValue && t.WorkspaceId.Value == workspace)
+            .SelectMany(FoldersOf).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var votes = board.Tasks.Where(t => t.WorkspaceId.HasValue && byId.ContainsKey(t.WorkspaceId.Value))
+            .SelectMany(t => FoldersOf(t).Select(folder => (Key: folder, Vote: new Vote(t.Id, t.WorkspaceId.Value))))
+            .ToLookup(v => v.Key, v => v.Vote, StringComparer.OrdinalIgnoreCase);
+        return votes
+            .Where(folder => !kept.Contains(folder.Key))
+            .Where(folder => Home(new HashSet<Guid>(), folder,
+                    byId.Values.Where(w => w.FolderRoot.Map(r => r.Equals(folder.Key, StringComparison.OrdinalIgnoreCase)).GetValueOrDefault(false)),
+                    GroupOf)
+                .Map(home => GroupOf(home) != here).GetValueOrDefault(false))
+            .Select(folder => folder.Key)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
     // AN OFFER NOBODY ANSWERED (Deskbar task 19b09bce): a build before this one only offered the move, as a Deskbar line
     // naming the target (TaskComment.OffersMove) with "Move to …" under it. While that line is unsettled, the task is
     // weighed again with today's evidence, like one never looked at, and a move settles the offer. The offer's own target

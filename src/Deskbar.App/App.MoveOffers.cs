@@ -27,6 +27,16 @@ public partial class App
                 w.Folder.Map(MisfiledTasks.FolderKey)))
             .ToArray();
 
+    // The same homes without the git origin (Deskbar task 1afff19c): MisfiledTasks.ForeignFolders reads only each
+    // workspace's Folder path, and runs on every folder pick, so it reads no git config.
+    static IReadOnlyList<WorkspaceHome> FolderHomes(IEnumerable<Workspace> workspaces) =>
+        workspaces
+            .Select(w => new WorkspaceHome(w.Id, w.Name,
+                w.GroupId is { } group ? group : Maybe<Guid>.None,
+                Maybe<string>.None,
+                string.IsNullOrWhiteSpace(w.Folder) ? Maybe<string>.None : MisfiledTasks.FolderKey(w.Folder.Trim())))
+            .ToArray();
+
     Maybe<string> OriginOf(string folder)
     {
         var now = DateTimeOffset.UtcNow;

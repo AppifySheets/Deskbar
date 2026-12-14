@@ -923,12 +923,10 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
             var at = now();
             var noteId = makeId();
             var back = open.Task.Comments.Any(c => c.Id == commentId && c.MovedHere);
-            // Its open subtasks move with it (review finding 1): they took its workspace only because they were made under
-            // it, and they are never moved on their own.
-            var family = Board.Tasks.Where(t => t.IsOpen && t.ParentId.HasValue && t.ParentId.Value == open.Task.Id)
-                .Select(t => t.Id).Prepend(open.Task.Id).ToArray();
+            // Its subtasks move with it (review finding 1): they took its workspace only because they were made under it,
+            // and they are never moved on their own. TaskBoard.MoveTo takes them, closed ones too (Deskbar task 1afff19c).
             return Apply((move
-                    ? family.Aggregate(Result.Success(Board), (board, id) => board.Bind(b => b.MoveTo(id, open.To, at)))
+                    ? Board.MoveTo(open.Task.Id, open.To, at)
                     : Result.Success(Board))
                 .Bind(board => board.SettleComment(commentId, true, null, at))
                 .Bind(board => board.Comment(open.Task.Id, TaskComment.DeskbarAuthor,
