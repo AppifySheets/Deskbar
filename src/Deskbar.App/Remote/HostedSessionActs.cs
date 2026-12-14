@@ -555,14 +555,15 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
     // client puts in the thread (HostedActSender.Answered).
     async Task<Result<string>> AnswerStart(HostedActRequest request)
     {
-        var use = request.Text == HostedActKind.AnswerUse;
-        if (!use && request.Text != HostedActKind.AnswerWithout) return Result.Failure<string>($"no answer in \"{request.Text}\"");
+        // The two buttons' words, or a per-server pick (Deskbar task 8495fd3e, McpAnswer.ActText).
+        if (!McpAnswer.FromActText(request.Text, HostedActKind.AnswerUse, HostedActKind.AnswerWithout).TryGetValue(out var answer))
+            return Result.Failure<string>($"no answer in \"{request.Text}\"");
         var listed = await Listed();
         if (listed.TryFirst(agent => agent.SessionId == request.SessionId) is not { HasValue: true, Value.HasProcess: false })
             return Result.Failure<string>(McpQuestion.NoLongerWaits);
-        var answered = await Task.Run(() => McpApprovalFile.Answer(request.Folder, use));
+        var answered = await Task.Run(() => McpApprovalFile.Answer(request.Folder, answer));
         if (answered.IsFailure) return Result.Failure<string>(answered.Error);
-        trace($"hosted acts: MCP servers {string.Join(", ", answered.Value)} {(use ? "approved" : "refused")} in {request.Folder}, respawning {request.SessionId}");
+        trace($"hosted acts: MCP servers {string.Join(", ", answered.Value)} answered ({McpQuestion.Words(answer)}) in {request.Folder}, respawning {request.SessionId}");
         return (await sessions.Respawn(ShortIdOf(request, listed)))
             .Map(() => string.Join(", ", answered.Value))
             .MapError(e => $"the answer was saved, but the session did not start again: {e}");

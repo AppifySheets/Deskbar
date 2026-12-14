@@ -1532,6 +1532,15 @@ public sealed class RemoteHosting : IDisposable
                     && Result.Try(() => waits(waitingFor)) is { IsSuccess: true } looked
                     ? row with { Unread = looked.Value }
                     : row)
+                // Each running row that waits at its start names the MCP servers that wait for an answer in its folder
+                // (Deskbar task 8495fd3e, HostedRow.McpPending), so the client's task page can offer a checkbox per server.
+                // Read here, off the book's lock, with the other file looks; a read that fails leaves the row without
+                // names, and the client offers the question's two buttons only, as before.
+                .Select(row => row.State == HostedState.Running && HostedBook.Waits(row.Problem)
+                    && sessions.FirstOrDefault(s => s.TaskId == row.TaskId) is { } waiting
+                    && Result.Try(() => McpApprovalFile.Pending(waiting.Folder)) is { IsSuccess: true, Value.Count: > 0 } pending
+                    ? row with { McpPending = pending.Value.ToValueList() }
+                    : row)
                 .ToValueList(),
         };
         var sent = await link.ToClient(rows).ConfigureAwait(false);

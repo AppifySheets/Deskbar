@@ -142,17 +142,27 @@ public sealed class HostedActSender : IDisposable
     /// McpQuestion): queued like a stop, once per session while one waits; the server saves it in its folder and respawns
     /// the session (HostedSessionActs.AnswerStart).
     /// </summary>
-    public Result AnswerStart(Guid taskId, TaskSession session, bool use)
+    public Result AnswerStart(Guid taskId, TaskSession session, McpAnswer answer)
     {
         if (!Takes(session) || !AnswersStart(session.Host.Value)) return Result.Failure(CommentWake.HostedNote);
+        // A per-server pick only to a server that knows it (Deskbar task 8495fd3e): an older one would refuse its text.
+        if (answer.Picks.HasValue && !AnswersPick(session.Host.Value))
+            return Result.Failure($"{MachineOf(session.Host.Value)} runs an older Deskbar that cannot pick servers one by one. Use the question's buttons, or update Deskbar there.");
         if (queue.Waits(session.Id, HostedActKind.AnswerStart)) return Result.Success();
-        Queue(taskId, session, HostedActKind.AnswerStart, use ? HostedActKind.AnswerUse : HostedActKind.AnswerWithout, []);
+        Queue(taskId, session, HostedActKind.AnswerStart, answer.ActText(HostedActKind.AnswerUse, HostedActKind.AnswerWithout), []);
         return Result.Success();
     }
 
     /// <summary>Whether the server carries out the MCP servers' answer (LinkFeatures.AnswerStart; connected now).</summary>
     public bool AnswersStart(Guid server) =>
         link.Servers.FirstOrDefault(s => s.Id == server) is { } found && found.Offers(LinkFeatures.AnswerStart);
+
+    /// <summary>
+    /// Whether the server also takes a per-server pick and names the waiting servers on its rows (LinkFeatures.
+    /// AnswerStartPick, Deskbar task 8495fd3e; connected now).
+    /// </summary>
+    public bool AnswersPick(Guid server) =>
+        link.Servers.FirstOrDefault(s => s.Id == server) is { } found && found.Offers(LinkFeatures.AnswerStartPick);
 
     /// <summary>
     /// The server answered the MCP servers' act: the task, and whether it worked (McpQuestions.Carried, which lets the

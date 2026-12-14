@@ -171,6 +171,12 @@ public sealed record HostedRow(Guid TaskId, string State, string? ShortId, strin
     // it, so without this it read "sent, not read yet" for good while the session worked on it. False lets the client turn
     // the task's Sent comments Read (HostedStarts.ReadOnServer). An older server sends none, and they stay Sent as before.
     public bool? Unread { get; init; }
+
+    // Deskbar task 8495fd3e: for a running session that waits at its start (HostedBook.WaitingProblem), the servers of its
+    // folder's .mcp.json that no settings file there decides yet (McpApprovalFile.Pending), so the client's task page can
+    // draw a checkbox per server (TasksWindow.McpCard). None from an older server, for any other row, or when the folder's
+    // files could not be read: the client then offers only the question's two buttons, as before.
+    public ValueList<string>? McpPending { get; init; }
 }
 
 // Server to client after every poll of `claude agents`: every hosted session the server has a record
@@ -371,7 +377,8 @@ public static class HostedActKind
     // cannot carry (work in two folders, a folder git cannot read). Sent only to a server that listed LinkFeatures.WorkCarry.
     public const string CarryWork = "carry-work";
     // Deskbar task e0324eb0: the person's answer to the question about the project's MCP servers that the session waits on
-    // at its start (McpQuestion). Text is AnswerUse or AnswerWithout. The server answers in its own folder
+    // at its start (McpQuestion). Text is AnswerUse or AnswerWithout, or since task 8495fd3e a per-server pick
+    // (McpAnswer.ActText, only to a server that lists LinkFeatures.AnswerStartPick). The server answers in its own folder
     // (McpApprovalFile.Answer) and respawns the session (`claude respawn`). A server older than this answers that it does
     // not know the act, which the task's thread then says.
     public const string AnswerStart = "answer-start";
@@ -577,6 +584,11 @@ public static class LinkFeatures
     // hosted session waits on at its start). Listed by the server; the client asks that question on a task only for a
     // server that listed it, and leaves an older server's waiting session to its own terminal as before.
     public const string AnswerStart = "answer-start";
+
+    // Deskbar task 8495fd3e: the server also takes a per-server pick in HostedActKind.AnswerStart (McpAnswer.Only, Text
+    // McpAnswer.PickPrefix and a name per line) and sends the waiting servers' names on its rows (HostedRow.McpPending).
+    // The client draws the checkbox card only for a server that lists it; an older one would refuse the pick's text.
+    public const string AnswerStartPick = "answer-start-pick";
 
     // Server-first placement PR 3b: the server runs RunCommand for its hosted sessions and streams RunOutput back. Listed by
     // the server; without it the Run button of a hosted session's question says the server cannot run commands yet.

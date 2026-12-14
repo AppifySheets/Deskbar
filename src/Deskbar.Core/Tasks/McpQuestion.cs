@@ -14,6 +14,13 @@ namespace Deskbar.Core.Tasks;
 // (`claude respawn`), so it starts with the same id and prompt. For a session on a paired server the click crosses the
 // link (HostedActKind.AnswerStart) and that server writes and respawns in its own folder.
 //
+// SERVER BY SERVER (Deskbar task 8495fd3e). The two buttons answer for every server at once. Under the question, the task's
+// page docks a card with a checkbox per waiting server (TasksWindow.McpCard), as Claude Code's own dialog lets the person
+// pick per server; its "Start with the ticked" saves the ticked ones as approved and the others as refused (McpAnswer.Only).
+// The card needs the names: for a session here they come from the folder (McpApprovalFile.Pending), for a hosted one from
+// the server's waiting row (HostedRow.McpPending), and only a server that carries out a pick (LinkFeatures.AnswerStartPick)
+// gets the card. Without names the two buttons stay the only answer, as before.
+//
 // As with StartAgainQuestion, the click is caught before it becomes a comment (TasksBoard's deskbarAnswer), and the
 // question is known by its own opening and buttons, not by a stored mark, so a restart of Deskbar still recognises it.
 public static class McpQuestion
@@ -55,18 +62,22 @@ public static class McpQuestion
         && task.QuestionOptions is [UseOption, WithoutOption];
 
     /// <summary>
-    /// What a click on <paramref name="option"/> chose (true: use them), when the task waits on this question; none for
+    /// What a click on <paramref name="option"/> chose (Everything or Nothing), when the task waits on this question; none for
     /// any other question or words, which go on as the person's comment.
     /// </summary>
-    public static Maybe<bool> Chosen(TaskItem task, string option) =>
-        !Asks(task) ? Maybe<bool>.None
-        : option == UseOption ? true
-        : option == WithoutOption ? false
-        : Maybe<bool>.None;
+    public static Maybe<McpAnswer> Chosen(TaskItem task, string option) =>
+        !Asks(task) ? Maybe<McpAnswer>.None
+        : option == UseOption ? McpAnswer.Everything
+        : option == WithoutOption ? McpAnswer.Nothing
+        : Maybe<McpAnswer>.None;
 
     /// <summary>Deskbar's line in the thread once the answer is saved here and the session started again.</summary>
-    public static string Settled(bool use) =>
-        use
+    public static string Settled(McpAnswer answer) =>
+        answer.Picks.TryGetValue(out var picked)
+            ? picked.Count == 0
+                ? "You ticked none of the project's MCP servers. The session started again without them."
+                : $"You ticked {string.Join(", ", picked)} of the project's MCP servers. The session started again with those, and without the others."
+        : answer == McpAnswer.Everything
             ? "You approved the project's MCP servers. The session started again with them."
             : "You chose to start without the project's MCP servers. The session started again without them.";
 
@@ -74,8 +85,14 @@ public static class McpQuestion
     /// Deskbar's line when the answer went to the paired server that runs the session; the server's reply follows in the
     /// thread (HostedActSender: what it saved, or why it could not).
     /// </summary>
-    public static string SentTo(bool use, string machine) =>
-        $"Your answer ({(use ? UseOption : WithoutOption)}) went to {machine}, which saves it and starts the session again.";
+    public static string SentTo(McpAnswer answer, string machine) =>
+        $"Your answer ({Words(answer)}) went to {machine}, which saves it and starts the session again.";
+
+    /// <summary>The answer in a few words: a button's own words, or the ticked servers.</summary>
+    public static string Words(McpAnswer answer) =>
+        answer.Picks.TryGetValue(out var picked)
+            ? picked.Count == 0 ? "none of the servers" : $"only {string.Join(", ", picked)}"
+            : answer == McpAnswer.Everything ? UseOption : WithoutOption;
 
     /// <summary>Deskbar's line when the session no longer waits on the question (answered in a terminal, ended).</summary>
     public const string NoLongerWaits = "The session no longer waits on this question, so nothing was changed.";

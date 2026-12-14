@@ -222,6 +222,10 @@ public sealed partial class TasksBoard : IDisposable
     // a hosted session's silent end, HostedStarts.AnswerStartAgain in the App): the task and the option's words; a value
     // when Deskbar took the click itself, none when the answer goes on as the person's comment. None given, always none.
     readonly Func<Guid, string, Maybe<Result>> deskbarAnswer;
+    // The MCP servers' checkbox card under Deskbar's start question (Deskbar task 8495fd3e, McpQuestions in the App): the
+    // servers a task's card offers (none: no card), and its "Start with the ticked" with the ticked names.
+    readonly Func<Guid, IReadOnlyList<string>> mcpServers;
+    readonly Func<Guid, IReadOnlyList<string>, Result> mcpPick;
     // The paired servers' ids, in the link's order, for the machine chips in the Inbox's workspace row: none, no chips.
     readonly Func<IReadOnlyList<Guid>> servers;
     // Whether the Stats view shows in place of the List or the Matrix (task 521d2b07, TasksWindow.Stats.cs). Not
@@ -479,8 +483,11 @@ public sealed partial class TasksBoard : IDisposable
         Func<Guid, string, Maybe<Result>>? deskbarAnswer = null,
         Func<IReadOnlyList<Core.Remote.ServerLink>>? pairedServers = null,
         Func<Maybe<Guid>, bool>? claudeStartsOn = null, Func<TaskItem, bool>? throughAgents = null,
-        Func<TaskItem, string?>? waitsInBackground = null)
+        Func<TaskItem, string?>? waitsInBackground = null,
+        Func<Guid, IReadOnlyList<string>>? mcpServers = null, Func<Guid, IReadOnlyList<string>, Result>? mcpPick = null)
     {
+        this.mcpServers = mcpServers ?? (_ => []);
+        this.mcpPick = mcpPick ?? ((_, _) => Result.Failure("Deskbar cannot answer this question from here."));
         this.throughAgents = throughAgents ?? (_ => false);
         this.waitsInBackground = waitsInBackground ?? (_ => null);
         this.deskbarAnswer = deskbarAnswer ?? ((_, _) => Maybe<Result>.None);
@@ -765,6 +772,8 @@ public sealed partial class TasksBoard : IDisposable
             PermissionsOf = PermissionsOf, AnswerPermission = AnswerPermission, AnswerSuggestion = AnswerSuggestion,
             AnswerDialog = AnswerDialog, AnswerPlan = AnswerPlan,
             AnswerWithOption = AnswerWithOption,
+            McpServersOf = id => this.mcpServers(id),
+            PickMcp = (id, ticked) => Report(this.mcpPick(id, ticked), id),
             AnswerMoveOffer = AnswerMoveOffer,
         };
 

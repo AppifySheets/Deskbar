@@ -327,7 +327,7 @@ public partial class TasksWindow
             + "|brief" + string.Join(',', AllRows(view).Where(r => r.Id == id).Select(r => r.Brief is { } b ? b.At.UtcTicks.ToString(System.Globalization.CultureInfo.InvariantCulture) : ""))
             // Its header's machine chip (Deskbar task c853011f, PageMachineChip): a session moving between machines redraws.
             + "|on" + string.Join(',', AllRows(view).Where(r => r.Id == id).Select(r => $"{r.Host}{r.HostMachine}{r.LocalMachine}"))
-            + PermissionSignature(id) + AnswersSignature(view, id)
+            + PermissionSignature(id) + McpSignature(id) + AnswersSignature(view, id)
             // Its Fixed by and Fixes bands (Deskbar task 29187cc1): a fixed task closing on another page changes this one.
             + "|" + string.Join(',', AllRows(view).Where(r => r.Id == id).Select(FixLinksSignature))
             // A start in flight (task ef2b68c9): the page's play button goes until its session is found (ClaudeAction).

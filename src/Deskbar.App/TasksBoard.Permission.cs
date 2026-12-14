@@ -105,4 +105,13 @@ internal sealed partial record TasksWindowActions
 
     /// <summary>A plan card's click (TasksBoard.AnswerPlan, task 8dbbaa0b): the decision and the note. No pipe command does it.</summary>
     public Func<string, PlanDecision, string, Result>? AnswerPlan { get; init; }
+
+    /// <summary>
+    /// The MCP servers the task's checkbox card offers under Deskbar's start question (Deskbar task 8495fd3e,
+    /// TasksWindow.McpCard). None: no card.
+    /// </summary>
+    public Func<Guid, IReadOnlyList<string>>? McpServersOf { get; init; }
+
+    /// <summary>The card's "Start with the ticked": the task and the ticked servers (McpQuestions.Pick). No pipe command does it.</summary>
+    public Func<Guid, IReadOnlyList<string>, Result>? PickMcp { get; init; }
 }
