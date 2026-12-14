@@ -5314,7 +5314,10 @@ public partial class TasksBoardTests
 
         var lines = Inside(t.Window).OfType<DockPanel>().Where(d => "session-line".Equals(d.Tag)).ToList();
         Assert.Equal(["cccccccc", "bbbbbbbb", "aaaaaaaa"], lines.Select(l => Inside(l).OfType<TextBlock>().Select(b => b.Text).First(x => x.StartsWith("Session ", StringComparison.Ordinal))[8..16]));
-        Assert.Contains(Inside(lines[0]).OfType<TextBlock>(), b => b.Text.EndsWith("· working", StringComparison.Ordinal));
+        // A working session's line carries the Working chip in place of the word (Deskbar task a9a9cdf7); the others have none.
+        Assert.Contains(Inside(lines[0]).OfType<Border>(), b => TasksWindow.SessionWorkingChipTag.Equals(b.Tag));
+        Assert.DoesNotContain(Inside(lines[0]).OfType<TextBlock>(), b => b.Text.EndsWith("· working", StringComparison.Ordinal));
+        Assert.DoesNotContain(Inside(lines[1]).OfType<Border>(), b => TasksWindow.SessionWorkingChipTag.Equals(b.Tag));
         Assert.Contains(Inside(lines[1]).OfType<TextBlock>(), b => b.Text.EndsWith("· ended", StringComparison.Ordinal));
         Assert.Contains(Inside(lines[2]).OfType<TextBlock>(), b => b.Text.EndsWith("· expired", StringComparison.Ordinal));
         Assert.True(HasButton(lines[0], "Open session cccccccc"));
