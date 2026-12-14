@@ -4126,14 +4126,17 @@ public sealed partial class ClaudeSessions : IDisposable
     // with no process and no transcript, `notListed` otherwise (and always when `waitingLine` is null, as for the manager's
     // resume, whose session has a transcript). A list that cannot be read has no row.
     // `pause` is the wait between reads: FindPause unless given (the manager's late wait reads less often, ManagerLatePause).
+    // `deadline`, when given, also ends the search: no read starts after it. The manager's late wait goes by it rather than
+    // by a count, because on the slow machine it is for a read can take its whole ReadTimeout, and counted reads would then
+    // hold the click three times as long as LateListing.HoldsFor (review of this change).
     IObservable<Result<ClaudeAgent>> Found(string id, string folder, int attemptsLeft, string notListed, string? waitingLine,
-        TimeSpan? pause = null) =>
+        TimeSpan? pause = null, DateTimeOffset? deadline = null) =>
         OffThread(() => cli.Run(AgentsArguments, null, ReadTimeout))
             .Select(read => read.Bind(ClaudeAgents.Parse).GetValueOrDefault(Array.Empty<ClaudeAgent>()))
             .SelectMany(list => list.TryFirst(agent => Matches(agent, id) && agent.HasProcess) is { HasValue: true } found
                 ? Observable.Return(Result.Success(found.Value))
-                : attemptsLeft > 1
-                    ? Observable.Timer(pause ?? FindPause, scheduler).SelectMany(_ => Found(id, folder, attemptsLeft - 1, notListed, waitingLine, pause))
+                : attemptsLeft > 1 && (deadline is null || scheduler.Now + (pause ?? FindPause) < deadline)
+                    ? Observable.Timer(pause ?? FindPause, scheduler).SelectMany(_ => Found(id, folder, attemptsLeft - 1, notListed, waitingLine, pause, deadline))
                     : Observable.Return(Result.Failure<ClaudeAgent>(
                         GaveUpWaiting(list.TryFirst(agent => Matches(agent, id)), folder, notListed, waitingLine))));
 
@@ -4182,8 +4185,10 @@ public sealed partial class ClaudeSessions : IDisposable
     //
     // The late wait checks the waiting-at-start case once more at its end, with the same rule, because a session can be
     // listed with no process for the first time during it.
-    IObservable<Result<ClaudeAgent>> ManagerStartFound(string id, string folder)
+    IObservable<Result<ClaudeAgent>> ManagerStartFound(string id, string folder) => Observable.Defer(() =>
     {
+        // The late wait ends HoldsFor after the search began, however long each read takes.
+        var deadline = scheduler.Now + LateListing.HoldsFor;
         var notListedYet = $"Claude started session {id}, but did not list it within {FindAttempts * FindPause.TotalSeconds:0} seconds.";
         var waiting = WaitingAtStart.ManagerLine(id, folder);
         return Found(id, folder, FindAttempts, notListedYet, waiting)
@@ -4191,17 +4196,15 @@ public sealed partial class ClaudeSessions : IDisposable
                 ? Observable.Defer(() =>
                 {
                     trace?.Invoke($"claude sessions: manager start {id} not listed after {FindAttempts * FindPause.TotalSeconds:0} s, still looking for up to {LateListing.HoldsFor.TotalMinutes:0} minutes");
-                    return Found(id, folder, ManagerLateAttempts, ManagerNotListedLine(id), waiting, ManagerLatePause);
+                    return Found(id, folder, int.MaxValue, ManagerNotListedLine(id), waiting, ManagerLatePause, deadline);
                 })
                 : Observable.Return(first));
-    }
+    });
 
-    // The late wait's reads: one every ManagerLatePause until LateListing.HoldsFor has passed since the start (the first
-    // wait's FindAttempts reads took the rest). Five seconds apart, since each read runs `claude agents --json` on a machine
-    // that is already slow, and the window coming a few seconds later than it could matters less than adding to its load.
+    // The late wait's reads: one every ManagerLatePause until the deadline, LateListing.HoldsFor after the search began.
+    // Five seconds apart, since each read runs `claude agents --json` on a machine that is already slow, and the window
+    // coming a few seconds later than it could matters less than adding to its load.
     internal static readonly TimeSpan ManagerLatePause = TimeSpan.FromSeconds(5);
-    internal static int ManagerLateAttempts =>
-        (int)Math.Ceiling((LateListing.HoldsFor - FindPause * FindAttempts) / ManagerLatePause);
 
     // What the user is told when even the late wait did not find the manager's session. The session may still show later,
     // and the next click takes it over then (ManagerStep.Claim) rather than starting a second manager.
