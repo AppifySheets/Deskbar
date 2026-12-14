@@ -334,10 +334,12 @@ public sealed class InboxRulesTests
     [Theory]
     [InlineData("WEB-728 Prepared downloads", "WEB-728")]
     [InlineData("[GPH-12] Fix the grid", "GPH-12")]
-    [InlineData("Order formation for WEB-727 and WEB-9", "WEB-727")]
+    [InlineData("Order formation [WEB-727] and [WEB-9]", "WEB-727")]
+    [InlineData("Order formation for WEB-727", null)]
+    [InlineData("Handle UTF-8 BOM", null)]
     [InlineData("re-run the utf-8 check", null)]
     [InlineData("Why this cache?", null)]
-    public void Tracker_key_is_the_first_uppercase_key_in_the_title(string title, string? key) =>
+    public void Tracker_key_opens_the_title_or_sits_in_brackets(string title, string? key) =>
         Assert.Equal(key, InboxRules.TrackerKeyOf(title).GetValueOrDefault());
 
     [Fact]

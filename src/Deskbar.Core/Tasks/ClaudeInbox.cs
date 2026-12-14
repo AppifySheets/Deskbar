@@ -586,21 +586,45 @@ public sealed class ClaudeInbox : IDisposable
         // person (this login assigned itself), so its requester, the issue's author, is the asker.
         var assigner = !wasIntake && assigners.TryGetValue(key, out var actor) ? actor : asked.Assigner;
         assigners.Remove(key);
-        var people = new[] { thread.Author, assigner };
+        // The "Someone" placeholder (Asked, a thread with no author) is no login: asking GitHub for it would name a
+        // stranger who happens to own that account.
+        var people = new[] { thread.Author, assigner == NoAuthor ? "" : assigner };
         if (names is null || names.Knows(people))
         {
             Make(thread, asked.Question, assigner, again, who);
             return;
         }
-        subscriptions.Add(Observable.FromAsync(() => names.Learn(people), background)
+        // The wait, review of this change: SubscribeOn(background) so gh's process start runs off the UI thread (FromAsync's
+        // own scheduler only places the notifications); kept in `subscriptions` only while it is out, so a long run does
+        // not collect one finished subscription per take; and Make guarded, since an exception here is outside Taking's
+        // Catch and would otherwise reach the dispatcher and end the app.
+        var wait = new SingleAssignmentDisposable();
+        subscriptions.Add(wait);
+        wait.Disposable = Observable.FromAsync(() => names.Learn(people))
+            .SubscribeOn(background)
             .ObserveOn(scheduler)
+            .Finally(() => subscriptions.Remove(wait))
             .Subscribe(
-                _ => Make(thread, asked.Question, assigner, again, who),
+                _ => Guarded(key, () => Make(thread, asked.Question, assigner, again, who)),
                 error =>
                 {
                     trace?.Invoke($"claude inbox: the names for {key} could not be learnt, people show by login: {error.Message}");
-                    Make(thread, asked.Question, assigner, again, who);
-                }));
+                    Guarded(key, () => Make(thread, asked.Question, assigner, again, who));
+                });
+    }
+
+    // A take that runs after the names' wait, where nothing else would catch what it throws: traced, as Taking's Catch
+    // traces a take that throws on the immediate path.
+    void Guarded(string key, Action make)
+    {
+        try
+        {
+            make();
+        }
+        catch (Exception e)
+        {
+            trace?.Invoke($"claude inbox: claimed {key} but making its task threw: {e.Message}");
+        }
     }
 
     // The task itself, once the claim is won and the names are in. `thread` is the thread as listed, whose own body places
@@ -644,7 +668,10 @@ public sealed class ClaudeInbox : IDisposable
             .OrderBy(c => c.Id)
             .TryLast() is { HasValue: true } asked
             ? (asked.Value.Login, WithoutMarker(asked.Value.Body))
-            : (thread.Author.Length > 0 ? thread.Author : "Someone", thread.Body);
+            : (thread.Author.Length > 0 ? thread.Author : NoAuthor, thread.Body);
+
+    // Who the description names when a thread has no author to name; never looked up as a login (Won).
+    const string NoAuthor = "Someone";
 
     // A comment's text without its side marker line (<!-- deskbar:asker --> and the like), which means nothing to the
     // person reading the description. Any hidden first line goes, as it always did (a template's own `<!-- ... -->` too);

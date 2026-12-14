@@ -255,14 +255,14 @@ public static class InboxRules
     static string Described(string heading, string body) =>
         string.Join("\n\n", new[] { heading, body.Trim() }.Where(part => part.Length > 0));
 
-    // A tracker's issue key at the start of a thread's title or anywhere in it ("WEB-728 Prepared downloads: ...", or
-    // "[GPH-12] ..."): letters, then a dash and a number. The first one counts. Uppercase only, so an ordinary hyphenated
-    // word ("re-run", "utf-8") is never taken for one.
-    static readonly Regex TrackerKey = new(@"\b[A-Z][A-Z0-9]{1,9}-\d+\b", RegexOptions.CultureInvariant);
+    // A tracker's issue key: uppercase letters, then a dash and a number, either opening the title ("WEB-728 Prepared
+    // downloads: ...") or in square brackets anywhere ("Fix the grid [GPH-12]"). Only there, because an uppercase token
+    // in the middle of a title ("Handle UTF-8 BOM", "SHA-256") looks the same and is no key. The first one counts.
+    static readonly Regex TrackerKey = new(@"^\s*\[?(?<key>[A-Z][A-Z0-9]{1,9}-\d+)\b|\[(?<key>[A-Z][A-Z0-9]{1,9}-\d+)\]", RegexOptions.CultureInvariant);
 
     /// <summary>The tracker key a thread's title names (WEB-728), or None.</summary>
     public static Maybe<string> TrackerKeyOf(string title) =>
-        TrackerKey.Match(title) is { Success: true } match ? Maybe.From(match.Value) : Maybe<string>.None;
+        TrackerKey.Match(title) is { Success: true } match ? Maybe.From(match.Groups["key"].Value) : Maybe<string>.None;
 
     /// <summary>
     /// A person as a task names them: "Full Name (login)" when their GitHub profile has a name, else the login alone. A
