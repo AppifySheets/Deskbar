@@ -82,6 +82,10 @@ public sealed class HostedStarts : IDisposable
     // needs no memory: it pins the task.
     readonly Func<TaskItem, Task<Maybe<PlacementNeed>>>? checkPlace;
     readonly Func<IReadOnlyList<string>>? logins;
+    // The servers' Claude logins (HostedRows.Logins, Deskbar task ca4f20b4): handed to keep and approve here, and the last
+    // set seen from each server (UI thread), so they go only when a server's set changes, not after every poll.
+    readonly Action<IReadOnlyCollection<string>>? serverLogins;
+    ImmutableDictionary<Guid, ValueList<string>> loginsSeen = ImmutableDictionary<Guid, ValueList<string>>.Empty;
     ImmutableHashSet<Guid> placeChecked = [];
     // The tasks started on this PC by another road while their check ran (Take's "this PC by the setting" branch).
     ImmutableHashSet<Guid> superseded = [];
@@ -173,8 +177,13 @@ public sealed class HostedStarts : IDisposable
         IScheduler ui, Action<string> trace, string? savedFile = null, Action<TaskItem, string, bool>? restart = null,
         Func<TaskItem, string, bool, Task<Result<string>>>? hereAgain = null, Func<bool>? settled = null,
         Func<TaskSession, Maybe<string>>? transcriptOf = null, Func<string, bool>? waitsHere = null,
-        Func<TaskItem, Task<Maybe<PlacementNeed>>>? checkPlace = null, Func<IReadOnlyList<string>>? logins = null)
+        Func<TaskItem, Task<Maybe<PlacementNeed>>>? checkPlace = null, Func<IReadOnlyList<string>>? logins = null,
+        Action<IReadOnlyCollection<string>>? serverLogins = null)
     {
+        // The logins each server reports with its rows (Deskbar task ca4f20b4), kept and approved on this PC
+        // (ClaudeAccountSwitch.ApproveCarried) on the pool, so a session started on a server and moved here or on to another
+        // server carries on as the account signed in there. None by default: the rows' logins are ignored, as before.
+        this.serverLogins = serverLogins;
         // This PC's Claude logins (ClaudeAccountSwitch.Logins), read on the pool at every send and carried on the start
         // (StartHosted.Logins, Deskbar task db1f200c). None by default: a start carries none and its send stays synchronous,
         // as before (the tests' rig reads its sends right after Take).
@@ -1014,6 +1023,15 @@ public sealed class HostedStarts : IDisposable
         };
         // The server's first rows of this run: starts that waited for them (RowsKnown) go now, not at the next tick.
         var firstRows = !latest.ContainsKey(server);
+        // The server's Claude logins (Deskbar task ca4f20b4), when they differ from the last set it sent: kept and approved
+        // here on the pool (a read and maybe a write of .claude.json). An older server sends none, and nothing happens.
+        if (serverLogins is { } keep && rows.Logins.Count > 0
+            && !(loginsSeen.TryGetValue(server, out var seen) && seen.SequenceEqual(rows.Logins)))
+        {
+            loginsSeen = loginsSeen.SetItem(server, rows.Logins);
+            var logins = rows.Logins;
+            _ = Task.Run(() => keep(logins));
+        }
         latest = latest.SetItem(server, rows);
         // The server's load (part B): its spell's start in this PC's time, kept while the spell lasts so it does not drift
         // with each set of rows (the pause is once per spell, judged against this start).
