@@ -180,10 +180,14 @@ public sealed class RemoteRunSender(TaskService tasks, IRemoteLink link, ISchedu
             return Result.Failure<IObservable<string>>($"{name}, where this session runs, is not connected, so the command cannot run there now.");
         if (!server.Offers(LinkFeatures.RemoteRun))
             return Result.Failure<IObservable<string>>($"{name} runs a Deskbar that cannot run commands yet; update it there first.");
+        // An older server would ignore Private, write the output to its disk and send it over the link (Deskbar-reports #82).
+        if (run.Private && !server.Offers(LinkFeatures.PrivateRun))
+            return Result.Failure<IObservable<string>>($"{name} runs a Deskbar that cannot keep a private command's output to itself; update it there first.");
         var id = Guid.NewGuid();
         var command = new RunCommand(id, taskId, session.Id, run.Shell.ToString(), run.Command, run.Private);
         trace($"remote runs: {id:N} for task {taskId} goes to {name} ({run.Shell}, {run.Command.Length} characters)");
-        tasks.Note(taskId, $"Running the command on {name}, where this session runs, without a window. Its output comes back here when it ends.")
+        tasks.Note(taskId, $"Running the command on {name}, where this session runs, without a window. "
+                + (run.Private ? "It is private: only its exit code comes back here when it ends." : "Its output comes back here when it ends."))
             .TapError(e => trace($"remote runs: no note on {taskId}: {e}"));
         return Result.Success(Observable.Create<string>(observer =>
         {

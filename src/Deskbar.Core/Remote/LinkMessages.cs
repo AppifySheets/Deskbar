@@ -456,8 +456,8 @@ public sealed record TranscriptPutDone(Guid Move, long Length, string? Error) : 
 // Client to server: run Command in Shell (a CommandShell's name) for task TaskId, in the folder the server's hosted session
 // SessionId works in, headless. Id names the run; every RunOutput carries it back.
 // Private (Deskbar-reports #82): the fence said `private`, so the server keeps no output file and sends no output, only the
-// exit code. Optional with a default, so an older client's message still reads; an older server ignores it and sends the
-// output anyway, which the client then drops (RemoteRunSender), so nothing of it reaches the task either way.
+// exit code. Optional with a default, so an older client's message still reads. A private run goes only to a server that
+// listed LinkFeatures.PrivateRun; the client drops any output that comes back for one all the same (RemoteRunSender).
 public sealed record RunCommand(Guid Id, Guid TaskId, string SessionId, string Shell, string Command, bool Private = false) : LinkMessage;
 
 // Server to client: output of run Id as it came (Text, maybe empty), in order by Seq from 0. The last one carries ExitCode;
@@ -559,6 +559,11 @@ public static class LinkFeatures
     // sends only the ones the server lacks. Listed by the server; an older server is sent every picture again after each
     // reconnect, as before.
     public const string TaskPictureCheck = "task-picture-check";
+
+    // Deskbar-reports #82: the server reads RunCommand.Private and keeps a private run's output to itself (no output.txt,
+    // no RunOutput text). Listed by the server; the client sends a private run only to a server that listed it, since an
+    // older one would write the secret to its disk and send it over the link.
+    public const string PrivateRun = "private-run";
 }
 
 // JSON in and out. Read never throws: a bad frame from the other PC is an expected situation.
