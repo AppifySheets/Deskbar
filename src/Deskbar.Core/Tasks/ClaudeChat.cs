@@ -298,6 +298,11 @@ public static class ClaudeChat
         public void Add(string line)
         {
             if (string.IsNullOrWhiteSpace(line)) return;
+            // A keep-warm round's lines are not the session's last turn (KeepWarm.WithoutRounds, which LastTurnId reads
+            // through): from the round's prompt up to the next real prompt, lastTurn is left alone, so a stop recorded
+            // before a round still matches after it (ChatProgress.LastTurn, task 1d876eae).
+            if (KeepWarm.IsRoundPrompt(line)) inRound = true;
+            else if (inRound && KeepWarm.IsUserPrompt(line)) inRound = false;
             try
             {
                 using var document = JsonDocument.Parse(line);
@@ -305,7 +310,8 @@ public static class ClaudeChat
                 if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("type", out var type) || type.ValueKind != JsonValueKind.String) return;
                 var lane = ClaudeTranscript.IsTrue(root, "isSidechain") ? side : main;
                 // The last entry the cut-off rule would read, by its id (ChatProgress.LastTurn, task 1d876eae).
-                if (ClaudeTranscript.TurnIdOf(root) is { } turnId) lastTurn = turnId;
+                if (!inRound && ClaudeTranscript.TurnIdOf(root) is { } turnId) lastTurn = turnId;
+                var startsBefore = main.TurnStarts;
                 switch (type.GetString())
                 {
                     case "assistant": AddAssistant(lane, root); break;
@@ -331,6 +337,10 @@ public static class ClaudeChat
                         SessionModes.FromSetting(Str(root, "permissionMode")).Tap(found => mode = found);
                         break;
                 }
+                // A line that started a new turn is past any stop, even one the cut-off rule skips (another session's isMeta
+                // message, a Stop hook's nudge): it moves lastTurn, so ClaudeChatSource.Stopped lets the new turn show.
+                if (!inRound && main.TurnStarts != startsBefore)
+                    lastTurn = Str(root, "uuid") ?? lastTurn;
             }
             catch (JsonException)
             {
@@ -347,6 +357,9 @@ public static class ClaudeChat
         // The id of the main conversation's last user or assistant entry, as ClaudeTranscript.LastTurnId names it (see
         // ChatProgress.LastTurn); null before one.
         string? lastTurn;
+
+        // Whether the lines being read belong to a keep-warm round (see Add).
+        bool inRound;
 
         // The last permission mode the transcript named, none before one (see the "permission-mode" case).
         Maybe<SessionMode> mode;
@@ -796,6 +809,10 @@ public static class ClaudeChat
         // session killed mid-turn has no end line. The page therefore shows a turn only for a live session.
         bool working;
         Maybe<DateTimeOffset> since;
+
+        // How many lines have asked for a turn to start, one already under way included (ChatBuilder.Add reads it to see a
+        // line start a turn, task 1d876eae: a stopped turn still reads as under way, so `since` does not move for the next).
+        public int TurnStarts { get; private set; }
         // Output tokens per API message of the turn. One reply is several lines (one per block) carrying the same message's
         // usage, so a message is counted once, at the last value written for it.
         readonly Dictionary<string, long> spent = new(StringComparer.Ordinal);
@@ -803,6 +820,7 @@ public static class ClaudeChat
 
         public void StartTurn(Maybe<DateTimeOffset> at)
         {
+            TurnStarts++;
             // A turn held by the usage limit was never sent (see "held by the usage limit"), so a prompt during the hold
             // (Deskbar's wake, the owner's words) starts the turn afresh at its own time; otherwise the clock would count
             // the whole hold once the first reply lifts it.

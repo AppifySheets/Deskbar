@@ -309,7 +309,9 @@ public static class ClaudeChatSource
             Items = update.Items.Select(item => item is ChatSteps run && run.Steps.Any(s => !s.Done && !s.Stopped && OfTurn(run, s))
                 ? run with { Steps = run.Steps.Select(s => !s.Done && OfTurn(run, s) ? s with { Stopped = true } : s).ToList() }
                 : item).ToList(),
-            Progress = update.Progress with { Working = false },
+            // `claude stop` ends the session's own background jobs with its process (ClaudeSessions.StopTurn), and the bare
+            // resume writes no line that retires them, so the background card would go on listing them as running.
+            Progress = update.Progress with { Working = false, Background = [] },
         };
     }
 
