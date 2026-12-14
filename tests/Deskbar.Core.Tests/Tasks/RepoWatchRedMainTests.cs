@@ -370,6 +370,52 @@ public sealed class RepoWatchRedMainTests
         Assert.Contains($"task {ids[0].ToString()[..8]} \"Task for 1\" owns its fix", Assert.Single(step.Nudges, n => n.TaskId == ids[1]).Text);
     }
 
+    // Task 78a8fdf9: every Deskbar restart sees main red afresh. CRM2Alta.API's culprit task, asking the user which registry
+    // should hold a missing image, heard "you own its fix" after each release. While its task asks, the owner nudge is held
+    // on the red main (a restart holds it again), and it is sent once, the poll after the question is answered.
+    [Fact]
+    public void AnOwnerAskingTheUserHearsTheRedMainOnceTheQuestionIsAnswered()
+    {
+        var (board, ids) = Board(Pr1, Pr2);
+        var asking = board.Ask(ids[0], "Which registry should hold the 9.0-ocr image?", Now).Value;
+        var merge = Merged(Pr1, Now.AddHours(-17), "38f81c2aaa", ("plan", CheckState.Passed), ("build", CheckState.Failed));
+
+        var first = Poll(RepoWatchState.Empty, asking, merge, Open(Pr2, HeadChecks.Failure, RedMain));
+        Assert.Equal(ids[0], first.State.RedMains[Repository].Owner.Value);
+        Assert.DoesNotContain(first.Nudges, n => n.TaskId == ids[0]);
+        Assert.Contains($"task {ids[0].ToString()[..8]} \"Task for 1\" owns its fix", Assert.Single(first.Nudges, n => n.TaskId == ids[1]).Text);
+
+        // A restart (the watch's memory gone) while still asking holds it again.
+        var restarted = Poll(RepoWatchState.Empty, asking, merge, Open(Pr2, HeadChecks.Failure, RedMain));
+        Assert.DoesNotContain(restarted.Nudges, n => n.TaskId == ids[0]);
+
+        var stillAsking = Poll(restarted.State, asking, merge, Open(Pr2, HeadChecks.Failure, RedMain));
+        Assert.Empty(stillAsking.Nudges);
+
+        var answered = Poll(stillAsking.State, board, merge, Open(Pr2, HeadChecks.Failure, RedMain));
+        Assert.Contains("the run on your merge of Deskbar #1 (38f81c2) failed the same check, so you own its fix", Assert.Single(answered.Nudges).Text);
+        Assert.True(answered.State.RedMains[Repository].Held.HasNoValue);
+
+        Assert.Empty(Poll(answered.State, board, merge, Open(Pr2, HeadChecks.Failure, RedMain)).Nudges);
+    }
+
+    // A held nudge is dropped when main turns green before the answer: the owner hears only that main is green again.
+    [Fact]
+    public void AHeldOwnerNudgeIsDroppedWhenMainIsGreen()
+    {
+        var (board, ids) = Board(Pr1);
+        var asking = board.Ask(ids[0], "Which registry?", Now).Value;
+        var merge = Merged(Pr1, Now.AddHours(-17), "38f81c2aaa", ("build", CheckState.Failed));
+
+        var first = Poll(RepoWatchState.Empty, asking, merge);
+        Assert.Empty(first.Nudges);
+        Assert.True(first.State.RedMains[Repository].Held.HasValue);
+
+        var green = Poll(first.State, asking, merge with { Main = GreenMain });
+        Assert.False(green.State.RedMains.ContainsKey(Repository));
+        Assert.All(green.Nudges, n => Assert.DoesNotContain("you own its fix", n.Text));
+    }
+
     // A colleague's pull request recorded on the culprit's task is no fix of its own (ViewerDidAuthor false): told as before.
     [Fact]
     public void AColleaguesOpenPullRequestDoesNotHoldTheOwnersNudge()

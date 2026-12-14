@@ -82,6 +82,18 @@ public static partial class RepoWatch
         $"Fix main's failure in a pull request of its own off {branch} (gh pr create puts it on your task), so it can merge before "
         + "anything else. Deskbar tells the other tasks' sessions to leave it to you, and tells you when main is green again.";
 
+    // HELD WHILE THE OWNER ASKS THE USER (Deskbar task 78a8fdf9, 2026-12-14). The red main lives in memory, so every
+    // Deskbar restart (each auto-update) sees main "just went red" again and tells the owner afresh. FixOpen below covers
+    // an owner whose fix waits on a merge; it did not cover one waiting on the user's answer. On 2026-12-13 CRM2Alta.API's
+    // task 23a5b50e, asking the user which registry should hold the missing 9.0-ocr image, heard "Main is red ... you own
+    // its fix" for the same 545bf16 a few minutes after every release (2.6.229 to 2.6.237), answered "still the same" each
+    // time, and four of those wakes reloaded a cold session of 86K to 121K tokens.
+    // A task with an open question can do nothing until the user answers, so its owner nudge is not sent while it asks:
+    // the text is kept on the red main (RedMain.Held) and sent once the question is gone, or dropped when main is green.
+    // A restart while still asking holds it again, so the session hears it at most once per answer. Only the owner's
+    // nudge is held; the waiting tasks' "leave it to the owner" text is unchanged.
+    static bool Asking(TaskBoard board, Guid id) => board.Tasks.FirstOrDefault(t => t.Id == id) is { } task && task.Question.HasValue;
+
     // THE CULPRIT'S FIX IS ALREADY OPEN (Deskbar-reports #80, task 5abce182, 2026-12-13). The red main lives in memory, so
     // every Deskbar restart sees main "just went red" again and tells the owner afresh. On 2026-12-12 that was each
     // auto-update: CRM2Alta.API's task 23a5b50e heard "Main is red ... you own its fix" five times between 19:50 and
@@ -137,7 +149,10 @@ public static partial class RepoWatch
                 Url = failed.Count > 0 ? failed[0].Url : red.Url,
                 Checks = red.Checks.Concat(failed.Select(c => c.Name)).Distinct().ToValueList(),
             };
-            if (carried.Owner.HasValue && IsFlying(board, carried.Owner.Value)) return new(carried, [], breakers);
+            if (carried.Owner.HasValue && IsFlying(board, carried.Owner.Value))
+                return carried.Held.HasValue && !Asking(board, carried.Owner.Value)
+                    ? new(carried with { Held = Maybe<string>.None }, [new WatchNudge(carried.Owner.Value, carried.Held.Value)], breakers)
+                    : new(carried, [], breakers);
             // The owner left flight (closed, Done, between runs), or nobody owned it: the task whose merge broke main takes
             // the fix if one can be found now (report #70: its task may have been snoozed when main went red), or else a
             // task already told to wait (review finding: the waiting ones were told to push nothing, so no fresh failure
@@ -149,12 +164,17 @@ public static partial class RepoWatch
                 return new(carried with { Owner = Maybe<Guid>.None, Awaits = culprit.Value.TaskId }, [], breakers);
             var heir = culprit.HasValue ? culprit.Value.TaskId : carried.Told.FirstOrDefault(s => CanOwn(board, s.TaskId))?.TaskId;
             if (heir is not { } next) return new(carried with { Owner = Maybe<Guid>.None, Awaits = Maybe<Guid>.None }, [], breakers);
-            var inherited = carried with { Owner = next, Awaits = Maybe<Guid>.None, Told = carried.Told.Where(s => s.TaskId != next).ToValueList() };
-            return new(inherited,
-                [new WatchNudge(next, culprit.HasValue
-                    ? $"Main is still red: {RedWords(inherited)}, and {BrokeWords(culprit.Value.Merge)}, so you own its fix. {OwnerDuty(head.Branch)}"
-                    : $"Main is still red: {RedWords(inherited)}, and no task owns its fix any more, so you do now. {OwnerDuty(head.Branch)}")],
-                breakers);
+            var inherited = carried with
+            {
+                Owner = next, Awaits = Maybe<Guid>.None, Held = Maybe<string>.None, Told = carried.Told.Where(s => s.TaskId != next).ToValueList(),
+            };
+            var heirText = culprit.HasValue
+                ? $"Main is still red: {RedWords(inherited)}, and {BrokeWords(culprit.Value.Merge)}, so you own its fix. {OwnerDuty(head.Branch)}"
+                : $"Main is still red: {RedWords(inherited)}, and no task owns its fix any more, so you do now. {OwnerDuty(head.Branch)}";
+            // An heir that is asking the user hears it once the question is answered (HeldWhileAsking).
+            return Asking(board, next)
+                ? new(inherited with { Held = heirText }, [], breakers)
+                : new(inherited, [new WatchNudge(next, heirText)], breakers);
         }
 
         if (failed.Count == 0) return new(was, [], breakers);
@@ -209,7 +229,10 @@ public static partial class RepoWatch
             {
                 PullRequests = g.Select(x => x.Link.Key).Distinct().Order(StringComparer.Ordinal).ToValueList(),
             });
-        return new(started, [.. ownerNudge, .. waitNudges], breakers.Where(kv => kv.Key != BreakerKey(repository, head.Branch)).ToDictionary());
+        // HELD WHILE ASKING (task 78a8fdf9): an owner whose task has an open question keeps its nudge on the red main
+        // instead of hearing it now; the carried branch above sends it the poll after the question is answered.
+        var held = ownerNudge.Where(n => Asking(board, n.TaskId)).Select(n => n.Text).Select(Maybe.From).FirstOrDefault();
+        return new(started with { Held = held }, [.. ownerNudge.Where(n => !Asking(board, n.TaskId)), .. waitNudges], breakers.Where(kv => kv.Key != BreakerKey(repository, head.Branch)).ToDictionary());
     }
 
     // THE MERGE THAT BROKE MAIN, READ FROM GITHUB (report #70, 2026-12-12). The breaker above exists only while a merge
@@ -476,6 +499,12 @@ public sealed record RedMain(string Branch, string Since, ValueList<string> Chec
     /// takes the fix meanwhile; it is handed to this one the poll it can.
     /// </summary>
     public Maybe<Guid> Awaits { get; init; }
+
+    /// <summary>
+    /// The owner's nudge, kept back while its task has an open question to the user (task 78a8fdf9); sent the poll the
+    /// question is gone, and dropped when main is green or the fix changes hands.
+    /// </summary>
+    public Maybe<string> Held { get; init; }
 
     public ValueList<StoodDown> Told { get; init; } = [];
 }
