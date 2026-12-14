@@ -66,6 +66,39 @@ public class BarPlacementTests
         Assert.Equal(2000, manager.BarPlacementFor(Desk).Value.Left);
     }
 
+    // Deskbar task 1160895f: the shell's position notices re-dock the bar in bursts and every re-dock saves. A save of
+    // the values already held must not write state.json or raise StateChanged, because the bar answers StateChanged
+    // with a full rebuild; a burst of them kept a server's UI thread busy for ten minutes and then crashed it.
+    [Fact]
+    public void Saving_the_same_position_again_changes_nothing()
+    {
+        var manager = Started();
+        manager.SaveFloatingBar(At(2300, 1300) with { DockedEdge = "right", Width = 320 }, Desk);
+        var saves = store.SaveCount;
+        var changes = 0;
+        using var _ = manager.StateChanged.Subscribe(_ => changes++);
+
+        manager.SaveFloatingBar(At(2300, 1300) with { DockedEdge = "right", Width = 320 }, Desk);
+
+        Assert.Equal(saves, store.SaveCount);
+        Assert.Equal(0, changes);
+    }
+
+    // The skip must not swallow a real change: another position, or the same position on a layout not yet remembered.
+    [Fact]
+    public void A_different_position_or_a_new_layout_still_saves()
+    {
+        var manager = Started();
+        manager.SaveFloatingBar(At(2300, 1300), Desk);
+        var saves = store.SaveCount;
+
+        manager.SaveFloatingBar(At(2300, 1290), Desk);
+        manager.SaveFloatingBar(At(2300, 1290), Laptop);
+
+        Assert.Equal(saves + 2, store.SaveCount);
+        Assert.Equal(1290, manager.BarPlacementFor(Laptop).Value.Top);
+    }
+
     // A layout the bar has never been parked on has nothing to say, and the caller falls back to
     // clamping the last position into a screen that exists -- the behaviour before this feature.
     [Fact]

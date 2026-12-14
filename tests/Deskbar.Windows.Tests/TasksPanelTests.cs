@@ -608,6 +608,24 @@ public class TasksPanelTests
         rig.Close();
     });
 
+    // Deskbar task 1160895f: a burst of position notices queues ONE re-dock, not one each. One per notice filled a
+    // server's UI thread message queue (Win32Exception 1816) after ten minutes of re-docking. A notice after that
+    // re-dock ran queues the next one, as before.
+    [Fact]
+    public void A_burst_of_position_notices_re_asks_once() => StaThread.Run(() =>
+    {
+        var rig = new Rig().Open();
+
+        Enumerable.Range(0, 50).ToList().ForEach(_ => rig.Panel.OnShellMoved());
+        rig.Pump();
+        Assert.Equal([Call.Dock(PanelEdge.Right, 690)], rig.Calls);
+
+        rig.Panel.OnShellMoved();
+        rig.Pump();
+        Assert.Equal(2, rig.Calls.Count);
+        rig.Close();
+    });
+
     // A full-screen window on the panel's screen takes it out of the topmost band, as the bar steps aside; the 1 s
     // re-assert leaves it there, and the window closing puts it back.
     [Fact]

@@ -2940,20 +2940,30 @@ public sealed partial class WorkspaceManager(
     // different unknown layouts would share one entry and hand each other's position back.
     public Result SaveFloatingBar(FloatingBarState state, string layoutKey = MonitorLayoutKey.Unknown)
     {
-        Persist(State with
-        {
-            FloatingBar = state,
-            BarPlacements = MonitorLayoutKey.IsKnown(layoutKey)
-                ? State.BarPlacements
-                    // Every entry for this DESK goes, not only this exact key: a desk whose screen comes
-                    // back a few pixels off keeps one entry rather than a copy per reconnect (see
-                    // MonitorLayoutKey.SameDesk).
-                    .Where(p => !MonitorLayoutKey.SameDesk(p.Layout, layoutKey))
-                    .Append(new BarPlacement(layoutKey, state))
-                    .TakeLast(RememberedLayouts)
-                    .ToList()
-                : State.BarPlacements,
-        });
+        var placements = MonitorLayoutKey.IsKnown(layoutKey)
+            ? State.BarPlacements
+                // Every entry for this DESK goes, not only this exact key: a desk whose screen comes
+                // back a few pixels off keeps one entry rather than a copy per reconnect (see
+                // MonitorLayoutKey.SameDesk).
+                .Where(p => !MonitorLayoutKey.SameDesk(p.Layout, layoutKey))
+                .Append(new BarPlacement(layoutKey, state))
+                .TakeLast(RememberedLayouts)
+                .ToList()
+            : State.BarPlacements;
+
+        // A SAVE THAT CHANGES NOTHING IS NOT A CHANGE (Deskbar task 1160895f). The bar saves on every re-dock, and the
+        // shell asks it to re-dock on every app bar position notice, which come in bursts (29 in one RDP reconnect,
+        // measured 2026-11-02, see FloatingBar.DeskChanging). Each Persist writes state.json and raises StateChanged,
+        // and the bar answers StateChanged with a full rebuild, virtual desktop COM calls included. On a server
+        // reached over RDP (IT-PC094, 2026-12-14) such a burst kept the UI thread busy for ten minutes: the control
+        // pipe answered "busy", hosted comments waited, and the process died with Win32Exception 1816 (the thread's
+        // posted-message queue full) inside a re-dock's rebuild. A re-dock onto the strip the bar already holds saves
+        // the same values, so it now stops here. FloatingBarState and BarPlacement are records of scalars, so Equals
+        // compares values.
+        if (Equals(state, State.FloatingBar) && placements.SequenceEqual(State.BarPlacements))
+            return Result.Success();
+
+        Persist(State with { FloatingBar = state, BarPlacements = placements });
         return Result.Success();
     }
 
