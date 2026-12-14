@@ -160,12 +160,24 @@ public static class GitHubCli
     /// paginated so a long thread is read to its end. Read together by TaskIssues.Parse. A failure as for
     /// <see cref="Repository"/>; the issue's memory then stays as it was.
     /// </summary>
+    ///
+    /// A pull request's REVIEWS are read too (Deskbar-reports #109), from <c>pulls/N/reviews</c> through
+    /// <see cref="TaskIssues.ReviewsJq"/>: a review's own text is no comment, and a colleague's "changes requested" on stock
+    /// #749 never reached the session that owned the pull request. Whether to ask comes from the issue's answer
+    /// (TaskIssues.IsPullRequest), not the stored link. When the reviews cannot be read (a token that may read issues but
+    /// not pull requests), the look goes on with the comments alone: Reviews stays null, so the reviews' mark does not
+    /// move past a review that was not read, and the comments are watched as they were before reviews were.
     public static Task<Result<IssueFacts>> Issue(IssueLink link) =>
         Find() is { HasValue: true } gh
             ? new ClaudeCli(gh.Value).Run(["api", $"repos/{link.Owner}/{link.Repo}/issues/{link.Number}"], null, Timeout)
                 .Bind(issue => new ClaudeCli(gh.Value)
                     .Run(["api", "--paginate", $"repos/{link.Owner}/{link.Repo}/issues/{link.Number}/comments?per_page=100", "--jq", TaskIssues.CommentsJq], null, Timeout)
-                    .Bind(comments => TaskIssues.Parse(issue, comments)))
+                    .Bind(comments => TaskIssues.IsPullRequest(issue)
+                        ? new ClaudeCli(gh.Value)
+                            .Run(["api", "--paginate", $"repos/{link.Owner}/{link.Repo}/pulls/{link.Number}/reviews?per_page=100", "--jq", TaskIssues.ReviewsJq], null, Timeout)
+                            .Map(reviews => TaskIssues.Parse(issue, comments, reviews))
+                            .Match(parsed => parsed, _ => TaskIssues.Parse(issue, comments))
+                        : Task.FromResult(TaskIssues.Parse(issue, comments))))
             : Task.FromResult(Result.Failure<IssueFacts>("gh.exe is not on the PATH or in %ProgramFiles%\\GitHub CLI"));
 
     /// <summary>

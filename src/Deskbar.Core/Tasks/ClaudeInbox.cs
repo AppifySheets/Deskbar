@@ -446,7 +446,9 @@ public sealed class ClaudeInbox : IDisposable
             .ObserveOn(scheduler)
             .SelectMany(before => before.IsFailure
                 ? Stop(thread.Link.Key, $"cannot read {thread.Link.Key}: {before.Error}")
-                : again.HasValue && !InboxRules.AskedSince(before.Value.Comments, who, again.Value.ClosedAt, InboxRules.Reviews(thread, who))
+                // Deskbar-reports #109: a review written after the close (a colleague's "changes requested" with no
+                // comment beside it) is a new request too, so the reviews are read with the comments.
+                : again.HasValue && !InboxRules.AskedSince([.. before.Value.Comments, .. before.Value.Reviews ?? []], who, again.Value.ClosedAt, InboxRules.Reviews(thread, who))
                     ? Refuse(thread, "its task is closed and nothing new was asked on it since (the move was a bot, a label, a commit or others talking)")
                     : Settle(thread, before.Value, who, won,
                         whenNobody: posts
