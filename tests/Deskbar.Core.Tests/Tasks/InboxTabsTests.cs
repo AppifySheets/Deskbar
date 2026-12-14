@@ -955,6 +955,49 @@ public class InboxTabsTests
         Assert.Equal(("To merge", "a pull request waits for you"), InboxTabs.CaptionOf(InboxSection.Merges));
     }
 
+    // Deskbar task ac76f81c: the merge that turns a red main green heads the merges, in a section of its own, and the
+    // owner's count is the open tasks told to wait for it, the owner and closed ones left out.
+    [Fact]
+    public void A_red_mains_fix_heads_the_merges_and_counts_the_open_tasks_waiting()
+    {
+        var plain = Claudes("Ordinary merge", "m0");
+        Change(b => b.Ask(plain, "Merge [shop #41](https://github.com/Example/shop/pull/41): CI is green", clock));
+        var fix = Claudes("Fix red main", "m1");
+        Change(b => b.Ask(fix, "Merge [shop #44](https://github.com/Example/shop/pull/44): turns main green", clock));
+        var waiter = Claudes("Waits for green", "w0");
+        var closed = Claudes("Gone", "w1");
+        Change(b => b.Close(closed, clock, stoppingClaude: true, anyway: true));
+        var red = new RedMain("main", "abc", ["Build"], "https://example.com/run", clock)
+        {
+            Owner = fix,
+            Told = [new StoodDown(waiter, OpenPr), new StoodDown(waiter, MergedPr), new StoodDown(closed, OpenPr), new StoodDown(fix, OpenPr)],
+        };
+        var watch = RepoWatchState.Empty with { RedMains = new Dictionary<string, RedMain> { ["example/shop"] = red } };
+
+        var fixes = RedMainFixes.Of(watch, board);
+        var (listed, nested) = TaskViews.UnderParents(TaskViews.Grouped(board, TaskFilter.Open, TaskWorkspaceFilter.All));
+        var view = InboxTabs.Split(listed, nested, board, Limited, fixesRedMain: t => fixes.ContainsKey(t.Id));
+
+        Assert.Equal(new RedMainFix("example/shop", 1), Assert.Single(fixes).Value);
+        Assert.Equal("Fixes red main · 1 task waits", RedMainFixes.WordsOf(fixes[fix]));
+        var merges = view.In(InboxTab.NeedsYou).Where(l => l.Mark == InboxMark.ReadyToMerge).Select(l => (l.Section, l.Id)).ToArray();
+        Assert.Equal([(InboxSection.FixesRedMain, fix), (InboxSection.Merges, plain)], merges);
+        Assert.Equal(InboxTab.NeedsYou, InboxTabs.TabOf(InboxSection.FixesRedMain));
+        // Without the test, the fix is an ordinary merge, as before.
+        Assert.Equal(InboxSection.Merges, Inbox().Lines.Single(l => l.Id == fix).Section);
+    }
+
+    [Fact]
+    public void A_red_main_nobody_owns_yet_has_no_fix()
+    {
+        var red = new RedMain("main", "abc", ["Build"], "https://example.com/run", clock);
+        var watch = RepoWatchState.Empty with { RedMains = new Dictionary<string, RedMain> { ["example/shop"] = red } };
+
+        Assert.Empty(RedMainFixes.Of(watch, board));
+        Assert.Equal("Fixes red main", RedMainFixes.WordsOf(new RedMainFix("example/shop", 0)));
+        Assert.Equal("Fixes red main · 3 tasks wait", RedMainFixes.WordsOf(new RedMainFix("example/shop", 3)));
+    }
+
     [Fact]
     public void A_merged_or_unknown_pull_request_or_no_answer_leaves_the_task_idle()
     {

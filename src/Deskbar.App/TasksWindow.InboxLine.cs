@@ -395,6 +395,11 @@ public partial class TasksWindow
         // reason why"). A line held from its close (HeldFromClose) starts with the refusal's words, in the problem line's
         // orange, ahead of its status line, which still follows after a dot: the reason was only the tile's tooltip.
         var held = HeldFromClose(row, line) ? TaskViews.CloseSubtasksFirst(row.CloseHeldBy) : "";
+        // THE MERGE THAT TURNS A RED MAIN GREEN (Deskbar task ac76f81c, RedMainFixes): under Fixes red main the line leads
+        // with "Fixes red main · 3 tasks wait", in the same orange and weight as the refusal above, so the merge that
+        // unblocks the others reads apart from the ordinary ones at a glance. Only in that section: the same task asking a
+        // plain question is not a merge to make first.
+        if (line.Section == InboxSection.FixesRedMain && row.RedMainFix is { } fix) held = held.Length > 0 ? $"{fix} · {held}" : fix;
         if (words.Length == 0 && held.Length == 0) return null;
         var text = new TextBlock
         {

@@ -2244,11 +2244,18 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
             .Select(m => m.TaskId)
             .Distinct()
             .Any(id => RunWaitOf(before, id) != RunWaitOf(next, id));
-        if (changedWait) changed.OnNext(Unit.Default);
+        // A red main's owner or the tasks told to wait for it changed (task ac76f81c, RedMainFixes): the Inbox moves the
+        // owner's merge to Fixes red main, or back, and its line's count, so the board repaints as for a changed wait.
+        if (changedWait || RedFixesOf(before) != RedFixesOf(next)) changed.OnNext(Unit.Default);
     }
 
     static bool SameRedMains(IReadOnlyDictionary<string, RedMain> a, IReadOnlyDictionary<string, RedMain> b) =>
         a.Count == b.Count && a.All(kv => b.TryGetValue(kv.Key, out var other) && kv.Value == other);
+
+    // The red mains' owners and who waits on each, as one comparable string (see StoreWatch).
+    static string RedFixesOf(RepoWatchState state) =>
+        string.Join(';', state.RedMains.OrderBy(kv => kv.Key, StringComparer.Ordinal)
+            .Select(kv => $"{kv.Key}:{kv.Value.Owner.Map(o => o.ToString()).GetValueOrDefault("")}:{string.Join(',', kv.Value.Told.Select(t => t.TaskId).Distinct().Order())}"));
 
     // What a task's page says it waits for, as one comparable string (the words and the run's link), or null for none.
     static string? RunWaitOf(RepoWatchState state, Guid id) =>

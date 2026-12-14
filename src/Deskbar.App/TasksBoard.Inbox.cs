@@ -126,6 +126,14 @@ public sealed partial class TasksBoard
     // "of N" (task e11a8854); made only while a hiding filter is on.
     // `unfolded` is the same listing before any subtask was folded or moved into an open thread (TasksBoard.View's
     // underParents), for the held subtasks the Claude card counts with no line of their own (task 75f36dbb).
+    // THE RED MAINS' FIXES (Deskbar task ac76f81c, RedMainFixes in Core): the task owning each red main's fix, from the
+    // repository watch's memory, with how many tasks wait for it. Asked afresh at every paint: the watch changes at each
+    // poll, and a red main that turned green must drop its line from the section at once.
+    IReadOnlyDictionary<Guid, RedMainFix> RedFixes() => RedMainFixes.Of(tasks.Watch, tasks.Board);
+
+    // Asked per line, so it only looks for the owner (a handful of red mains at most) and leaves the counting to RedFixes.
+    bool FixesRedMain(TaskItem task) => tasks.Watch.RedMains.Values.Any(red => red.Owner.HasValue && red.Owner.Value == task.Id);
+
     TasksView WithInbox(TasksView view, IReadOnlyList<TaskGroup> listed, IReadOnlySet<Guid> nested, bool foundById,
         IReadOnlyDictionary<Guid, TaskGroupKind> ownKinds, IReadOnlyList<TaskGroup> unfolded,
         Func<(IReadOnlyList<TaskGroup> Listed, IReadOnlySet<Guid> Nested, IReadOnlyDictionary<Guid, TaskGroupKind> OwnKinds)> unfiltered)
@@ -164,7 +172,9 @@ public sealed partial class TasksBoard
                 rechecking: Rechecking,
                 // A start in flight (task 03b603f9): its own "Starting" section on top, so a task he has just added with
                 // Claude started is the first line he sees, not one under "Not started" at the bottom of the Claude tab.
-                starting: starting);
+                starting: starting,
+                // The owner of a red main's fix (task ac76f81c, RedMainFixes): its merge question heads the merges.
+                fixesRedMain: FixesRedMain);
         var inbox = SplitOf(listed, nested, ownKinds);
         // THE FILTERS THAT HIDE TASKS, NAMED (task e11a8854, InboxTabs.Hiding has the why): a chip each under the header
         // while the Filter sheet is folded. And, while any is on and the tabs apply, every tab's count with them all
@@ -298,7 +308,7 @@ public sealed partial class TasksBoard
             hollow: t => tasks.DeliveryOf(t).Shipping,
             tabbed: false, asksPermission: AsksPermission, @unchecked: t => tasks.DeliveryOf(t).Unchecked, replied: Replied,
             waitsForMerge: WaitsForMerge, waitsForMachine: InboxMarks.WaitsForMachine(knowsActivity()), waitsForSlot: SlotWait(),
-            rechecking: Rechecking);
+            rechecking: Rechecking, fixesRedMain: FixesRedMain);
         var page = new TasksView([], "", where, detail.Places, [new TaskGroupView(group.Kind, "", [detail.Row])], "",
             PlaceOf(manager.TaskWorkspaceId))
         {

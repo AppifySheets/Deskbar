@@ -3072,6 +3072,8 @@ public sealed partial class TasksBoard : IDisposable
         Cost = task.Cost.GetValueOrDefault(),
         DeployPullRequests = task.DeployPullRequests,
         DeployBuilt = DeployWait.Built(task).Map(built => (bool?)built).GetValueOrDefault(),
+        // The red main it fixes and how many tasks wait (task ac76f81c): the Inbox line's lead words under Fixes red main.
+        RedMainFix = FixesRedMain(task) && RedFixes().TryGetValue(task.Id, out var redFix) ? RedMainFixes.WordsOf(redFix) : null,
         // Whether a Done task's change runs in this Deskbar yet: the ring and the outlined chip until it does (task 8470d176).
         Delivery = tasks.DeliveryOf(task),
         // Whether its menu offers "Mark deployed": merged, and a pull request outside this build's repository not
@@ -3665,6 +3667,12 @@ internal sealed record TaskRowView(Guid Id, string Title, string Detail, TaskSta
     /// task has none, so the Inbox page's track leaves the Built step out.
     /// </summary>
     public bool? DeployBuilt { get; init; }
+
+    /// <summary>
+    /// When the task owns a red main's fix (Deskbar task ac76f81c, RedMainFixes): the words its Inbox line leads with under
+    /// Fixes red main, "Fixes red main · 3 tasks wait". Null for every other task.
+    /// </summary>
+    public string? RedMainFix { get; init; }
 
     /// <summary>
     /// Whether a Done task's change runs in this Deskbar yet (task 8470d176, RunningChanges): Shipping draws the hollow

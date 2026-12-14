@@ -214,9 +214,18 @@ public partial class FloatingBar
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(4, 0, 0, 0),
         };
+        // THE RED MAINS' FIXES (Deskbar task ac76f81c, RedMainFixes): a merge whose task owns a red main's fix is counted
+        // under "to merge" like any other, but the button says how many of them there are ("3 to merge, 1 fixes red main")
+        // and its tooltip names them first, since every other task on that repository waits for them. The panel lists
+        // them in a section of their own above To merge, where the button's press lands (BarKinds.SectionsOf).
+        var owners = kind.Kind == BarKind.ToMerge && taskService is { } service
+            ? service.Watch.RedMains.Values.Where(red => red.Owner.HasValue).Select(red => red.Owner.Value).ToHashSet()
+            : new HashSet<Guid>();
+        var redWords = BarKinds.RedMainWords(lines.Count(l => owners.Contains(l.Id)));
+        lines = lines.OrderBy(l => owners.Contains(l.Id) ? 0 : 1).ToArray();
         var words = new TextBlock
         {
-            Text = BarKinds.WordsOf(kind.Kind, kind.Count),
+            Text = BarKinds.WordsOf(kind.Kind, kind.Count) + redWords,
             FontSize = Text(9.5),
             Foreground = TaskInk,
             VerticalAlignment = VerticalAlignment.Center,
@@ -231,8 +240,8 @@ public partial class FloatingBar
         };
         var titles = lines.Take(KindTipTitles).Select(l => FirstLine(l.Title))
             .Concat(lines.Count > KindTipTitles ? new[] { $"and {lines.Count - KindTipTitles} more" } : Array.Empty<string>());
-        var tip = string.Join("\n", titles.Prepend($"{BarKinds.TextOf(kind)}, in the tasks panel:"));
-        var button = TaskButton(BarKinds.TextOf(kind), face, () => OpenKind?.Invoke(kind.Kind), tip, TaskClickIgnored);
+        var tip = string.Join("\n", titles.Prepend($"{BarKinds.TextOf(kind)}{redWords}, in the tasks panel:"));
+        var button = TaskButton(BarKinds.TextOf(kind) + redWords, face, () => OpenKind?.Invoke(kind.Kind), tip, TaskClickIgnored);
         button.Tag = KindButtonTag;
         button.Margin = new Thickness(0, 0, 4, 3);
         AutomationProperties.SetItemStatus(button, kind.Kind.ToString());
