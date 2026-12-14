@@ -35,6 +35,14 @@ namespace Deskbar.Core.Remote;
 // would run it anyway. Under
 // server, a machine or a task's StartOn it always waits: this PC was ruled out by whoever set that.
 //
+// THIS PC BY NAME OR LABEL (Deskbar-reports #101 and #102, Deskbar task ebc77e7a). A task filed by a session that knows it
+// must run on the PC that keeps the task list (it needs the infisical CLI, production access) said so only in its
+// description, and placement sent it to a server anyway. The filer now pins it with `task later|subtask|add ... --on
+// <where>`, and two words name this PC as well as a server: its own machine name, which means this PC alone (as "here"),
+// and a label this PC carries (`remote labels`, the same setting a server sends its client), which means any machine with
+// that label, servers first and this PC as the overflow under the same line as auto. Before, both meant "a server by that
+// name", and the start waited for a server that does not exist. ThisPc carries the two; ThisPc.Unknown matches neither.
+//
 // HIS CLICK on Start skips the wait, as it passes the busy hold today: the best candidate if there is one, else this PC at
 // once. Except when a specific machine (a repo's machine word) or the task's own StartOn is wanted: he asked for that
 // machine, so the start still waits for it.
@@ -52,9 +60,10 @@ public enum WantedKind
 
 /// <summary>
 /// The place a start asks for. <paramref name="Name"/> is the machine name or label of a Named place. <paramref name="FromTask"/>
-/// says it came from the task's own StartOn, which a click does not override.
+/// says it came from the task's own StartOn, which a click does not override. <paramref name="HereToo"/> marks a Named
+/// label this PC carries too (see the header): this PC may take the start as auto's overflow, and a click starts it here.
 /// </summary>
-public sealed record WantedPlace(WantedKind Kind, string Name = "", bool FromTask = false)
+public sealed record WantedPlace(WantedKind Kind, string Name = "", bool FromTask = false, bool HereToo = false)
 {
     public static WantedPlace Auto { get; } = new(WantedKind.Auto);
 }
@@ -88,6 +97,22 @@ public sealed record ThisPcLoad(Maybe<double> Cpu, Maybe<double> Memory, int Ses
     public Maybe<string> WouldWait { get; init; }
 
     public static ThisPcLoad Unknown { get; } = new(Maybe<double>.None, Maybe<double>.None, 0);
+}
+
+/// <summary>
+/// What names this PC in a pin or a repo's word (see the header): its machine name, and the labels its person gave it
+/// (AppState.RemoteLabels). Both matched case-insensitively.
+/// </summary>
+public sealed record ThisPc(string Machine, IReadOnlyList<string> Labels)
+{
+    /// <summary>A placement that knows nothing of this PC: no word names it but "here".</summary>
+    public static ThisPc Unknown { get; } = new("", []);
+
+    /// <summary>Whether the word is this PC's machine name.</summary>
+    public bool IsNamed(string word) => Machine.Length > 0 && string.Equals(Machine, word.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Whether the word is one of this PC's labels.</summary>
+    public bool Carries(string word) => Labels.Contains(word.Trim(), StringComparer.OrdinalIgnoreCase);
 }
 
 /// <summary>Where a start goes: a server, this PC, or nowhere yet with the reason.</summary>
@@ -138,20 +163,26 @@ public static class SessionPlacement
     /// A task's word that is no keyword is always a machine or label: he named it, so it waits for it even while no such
     /// server is paired. A repo's word that is no keyword is a machine or label only while some paired server has that
     /// name or label; otherwise it is an unknown word and reads as this PC, as an unknown word always has (the safe side:
-    /// nothing leaves this PC by a setting nobody can explain).
+    /// nothing leaves this PC by a setting nobody can explain). Either word that is this PC's machine name means this PC, as
+    /// "here"; one that is a label this PC carries means any machine with it, this PC included (<paramref name="thisPc"/>,
+    /// see the header). A machine name wins over a label, this PC's name over a server's.
     /// </summary>
-    public static WantedPlace WantedFor(Maybe<string> startOn, string repoWord, IReadOnlyList<ServerLink> servers) =>
-        startOn.Where(word => word.Trim().Length > 0).Match(
-            word => FromWord(word.Trim(), fromTask: true, known: true),
-            () => FromWord(repoWord.Trim(), fromTask: false, known: servers.Any(s => Matches(s, repoWord.Trim()))));
+    public static WantedPlace WantedFor(Maybe<string> startOn, string repoWord, IReadOnlyList<ServerLink> servers, ThisPc? thisPc = null)
+    {
+        var me = thisPc ?? ThisPc.Unknown;
+        return startOn.Where(word => word.Trim().Length > 0).Match(
+            word => FromWord(word.Trim(), fromTask: true, known: true, me),
+            () => FromWord(repoWord.Trim(), fromTask: false, known: servers.Any(s => Matches(s, repoWord.Trim())) || me.Carries(repoWord), me));
+    }
 
-    static WantedPlace FromWord(string word, bool fromTask, bool known) => word.ToLowerInvariant() switch
+    static WantedPlace FromWord(string word, bool fromTask, bool known, ThisPc me) => word.ToLowerInvariant() switch
     {
         SessionHosting.Auto or SessionHosting.Busy => WantedPlace.Auto with { FromTask = fromTask },
         SessionHosting.Here => new WantedPlace(WantedKind.Here, FromTask: fromTask),
         SessionHosting.ServerWord => new WantedPlace(WantedKind.AnyServer, FromTask: fromTask),
         "" => WantedPlace.Auto,
-        _ when known && SessionHosting.IsName(word) => new WantedPlace(WantedKind.Named, word, fromTask),
+        _ when me.IsNamed(word) => new WantedPlace(WantedKind.Here, FromTask: fromTask),
+        _ when known && SessionHosting.IsName(word) => new WantedPlace(WantedKind.Named, word, fromTask, HereToo: me.Carries(word)),
         _ => new WantedPlace(WantedKind.Here, FromTask: fromTask),
     };
 
@@ -161,14 +192,16 @@ public static class SessionPlacement
         var wanted = ask.Wanted;
         if (wanted.Kind == WantedKind.Here) return new Placed.Here();
         // Today's behaviour on a PC that never paired: every start is this PC's.
-        if (wanted.Kind == WantedKind.Auto && ask.Servers.Count == 0) return new Placed.Here();
+        // So is a label only this PC can carry when no server is paired: there is no other machine to wait for.
+        var mayRunHere = wanted.Kind == WantedKind.Auto || wanted.HereToo;
+        if (mayRunHere && ask.Servers.Count == 0) return new Placed.Here();
         var verdicts = Verdicts(wanted, ask.Servers, ask.SkippedUntil, ask.NeedsOs, ask.Now);
         var best = Ordered(verdicts.Where(v => v.Candidate).Select(v => v.Server)).TryFirst();
         if (best.HasValue) return new Placed.Server(best.Value.Id, NameOf(best.Value));
-        // His click goes here at once, unless he (or the repo) named the machine it must run on.
-        if (ask.Clicked && !wanted.FromTask && wanted.Kind != WantedKind.Named) return new Placed.Here();
-        var here = wanted.Kind == WantedKind.Auto ? WhyNotHere(ask.ThisPc, ask.Overflow) : Maybe<string>.None;
-        if (wanted.Kind == WantedKind.Auto && here.HasNoValue) return new Placed.Here();
+        // His click goes here at once, unless he (or the repo) named the machine it must run on, or a label this PC lacks.
+        if (ask.Clicked && (wanted.HereToo || !wanted.FromTask && wanted.Kind != WantedKind.Named)) return new Placed.Here();
+        var here = mayRunHere ? WhyNotHere(ask.ThisPc, ask.Overflow) : Maybe<string>.None;
+        if (mayRunHere && here.HasNoValue) return new Placed.Here();
         return new Placed.Wait(WaitLine(wanted, verdicts, here));
     }
 
@@ -250,9 +283,11 @@ public static class SessionPlacement
             .Concat(here.HasValue ? [here.Value] : Array.Empty<string>())
             .ToList();
         // A machine is named as it calls itself ("it-pc094" typed, "IT-PC094" shown); a label as it was typed.
-        var what = wanted.Kind == WantedKind.Named
-            ? verdicts.Where(v => Names(v.Server, wanted.Name)).Select(v => NameOf(v.Server)).FirstOrDefault() ?? wanted.Name
-            : "a server";
+        // A label this PC carries waits for any machine with it, this PC included, so the line names the label, not a server.
+        var what = wanted.HereToo ? $"a machine with label {wanted.Name}"
+            : wanted.Kind == WantedKind.Named
+                ? verdicts.Where(v => Names(v.Server, wanted.Name)).Select(v => NameOf(v.Server)).FirstOrDefault() ?? wanted.Name
+                : "a server";
         var none = verdicts.Count == 0
             ? wanted.Kind == WantedKind.Named ? $"no paired server is called {wanted.Name} or has that label" : "no server is paired"
             : "";

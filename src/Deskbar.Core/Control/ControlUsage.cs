@@ -111,8 +111,9 @@ public static class ControlUsage
                 + "      closed, unknown); subtasks indented, snoozed ones counted. It opens with two lines: the machine's load\n"
                 + "      against the machine-busy thresholds, and the tasks that hold keeps back and how"),
             new("task", "show <id>", "one task in full, its thread included (the JSON of list, for one task)"),
-            new("task", "add <title>|- [--workspace <name>|none] [--important] [--urgent] [--parent <id>] [--sort-out] [--session <session>]",
+            new("task", "add <title>|- [--workspace <name>|none] [--important] [--urgent] [--parent <id>] [--sort-out] [--on <where>] [--session <session>]",
                 "add a note to the backlog (with --session, linked as related to that session's own task);\n"
+                + "      --on pins where its sessions start, as task start --on does;\n"
                 + "      without --workspace it goes on the workspace of the VS Code window\n"
                 + "      whose folder holds the caller's own folder, else on the workspace of the\n"
                 + "      latest task worked on in that folder's repo; - reads the title from stdin;\n"
@@ -176,7 +177,8 @@ public static class ControlUsage
                 + "      --model names the model for this one session, otherwise it is the one claude-model holds;\n"
                 + "      --on pins where this task's sessions start from now on, before the repo's remote run-on: a server's\n"
                 + "      machine name or label (that server only, waiting while it has no room), here, or server; auto clears\n"
-                + "      the pin. Works with --anyway too"),
+                + "      the pin. This PC's own machine name is here; a label this PC carries (remote labels) takes any\n"
+                + "      machine with it, servers first and this PC as the overflow. Works with --anyway too"),
             // The twin of the line menus' "Sort it out" and "Sort it out again" (sort-out session design, final review I3).
             new("task", "sort-out <id>",
                 "start the short sort-out session on a task on no workspace: it asks you through the task where it\n"
@@ -255,14 +257,17 @@ public static class ControlUsage
             new("task", "done --session <session>", "a session marks its own task done; only you close it"),
             new("task", "hand-off <workspace> --folder <path> --session <session>", "a sort-out session files its task in a workspace and starts its session in that folder"),
             new("task", "comment <markdown>|- --session <session>", "a comment on the session's own task, signed by the session"),
-            new("task", "later <title>|- --session <session>",
+            new("task", "later <title>|- [--on <where>] --session <session>",
                 "a backlog note on the caller's workspace, a follow-up for later, linked as related to the session's\n"
                 + "      own task so it says where it came from; Deskbar starts a session on it once that task is no longer\n"
-                + "      worked on. In every form that takes text, -\n"
+                + "      worked on. --on pins where its sessions start, as task start --on does: a task that needs one PC\n"
+                + "      (a tool or access only it has) names that PC or a label it carries, here being the PC that keeps\n"
+                + "      the task list. In every form that takes text, -\n"
                 + "      reads the text from stdin (a heredoc in Git Bash): free text never goes on the command line"),
-            new("task", "subtask <title>|- [--no-start] [--model <model>] --session <session>",
+            new("task", "subtask <title>|- [--no-start] [--model <model>] [--on <where>] --session <session>",
                 "a Claude session splits its work: a subtask of its own task, assigned to Claude, and a background\n"
-                + "      session starts on it at once in the caller's repo, with no window (--model picks its model);\n"
+                + "      session starts on it at once in the caller's repo, with no window (--model picks its model;\n"
+                + "      --on pins where its sessions start, as task start --on does, before the first one);\n"
                 + "      --no-start leaves it in the backlog for a start by hand, and Deskbar's pickup leaves it too.\n"
                 + "      When its own task is already a\n"
                 + "      subtask, a sibling under the same parent, linked as related to the task it was split from.\n"
@@ -673,9 +678,11 @@ public static class ControlUsage
                 + "      can take runs here whenever this PC would run it anyway. A start overflows here only while this PC is\n"
                 + "      under all three"),
             new("remote", "labels [<a,b,...>|clear]",
-                "server: words a client can name with task start --on to send a task here, beside this PC's OS (windows\n"
-                + "      or linux), which is a label already. Lower case, comma-separated; clear removes them; no word shows\n"
-                + "      them. The client sees a change once the link reconnects, which the server makes happen at once"),
+                "words a task can name with --on to need a machine that has them: on a server, sent to its client, beside\n"
+                + "      its OS (windows or linux, a label already); on the PC that keeps the task list, they let it take such\n"
+                + "      a task itself when no server with the label has room. Lower case, comma-separated; clear removes them;\n"
+                + "      no word shows them. The client sees a server's change once the link reconnects, which the server\n"
+                + "      makes happen at once"),
             new("usage", "",
                 "the Claude account's usage as last read: how much of the five-hour window and of the week is used, when\n"
                 + "      each resets and when it was read. Read with a tiny Haiku request when Deskbar starts and while Claude\n"

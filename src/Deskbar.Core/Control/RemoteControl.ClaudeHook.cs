@@ -1628,8 +1628,12 @@ public sealed partial class RemoteControl
             // The follow-up is linked as related to the session's own task, when it has one (task fa1e6a74), so the note
             // says where it came from and the task lists what it left behind.
             // Its reply says Deskbar starts it, and what to do with one the session then does itself (LaterReply).
-            ["later", var title] => TaskText.ForSession(title)
-                .Bind(text => service.AddNoteFrom(session, text.Title, Here(), description: text.Description))
+            // --on <where> pins where its sessions start (FiledPin, Deskbar-reports #101), before pickup can start one.
+            ["later", .. var words] when words.Length > 0 => FiledPin(words)
+                .Ensure(p => p.Others.Length == 1, "task later takes one title, and --on <where> at most")
+                .Bind(p => TaskText.ForSession(p.Others[0])
+                    .Bind(text => service.AddNoteFrom(session, text.Title, Here(), description: text.Description))
+                    .Bind(t => FiledPinned(service, t, p.On)))
                 .Match(t => LaterReply(service.Board.Tasks.First(x => x.Id == t.Id)), ControlReply.Fail),
             // `task add` with --session: the script form with its flags, linked the same way as `later` (TaskAdd).
             ["add", .. var more] => TaskAdd(service, more, from, session),
@@ -1723,6 +1727,8 @@ public sealed partial class RemoteControl
             .Bind(w => TaskText.ForSession(w.Title!).Bind(text =>
                 (w.Model is { } given ? ClaudeStart.Model(given).Map(Maybe.From) : Result.Success(Maybe<string>.None))
                 .Bind(model => service.AddSubtask(session, text.Title, text.Description)
+                    // --on (FiledPin, Deskbar-reports #101) is stored before the start below, so it already goes there.
+                    .Bind(made => FiledPinned(service, made, w.On))
                     // --no-start is for a piece the user asked to wait (the briefing's rule), so pickup leaves it for a
                     // start by hand too (TaskItem.StartsByHand, Deskbar task 54139aa1).
                     .Check(made => w.Start ? Result.Success() : service.LeaveForStartByHand(made.Id))
@@ -1763,8 +1769,11 @@ public sealed partial class RemoteControl
     // The words of `task subtask` after the verb (--session is already off): the title and, in any order, --no-start and
     // --model <name>. The first other word is the title, even one starting with "--" (free text from stdin is taken as
     // it is); a second one, or a missing title, is refused with the form's usage line.
+    // --on <where> is read as `task start --on` reads it (StartOnPin): "auto" is no pin.
     sealed record SubtaskWords(string? Title, bool Start, string? Model)
     {
+        public Maybe<string> On { get; init; }
+
         public static Result<SubtaskWords> Parse(string[] words) => Parse(words, new SubtaskWords(null, true, null));
 
         static Result<SubtaskWords> Parse(string[] words, SubtaskWords so) => words switch
@@ -1772,12 +1781,14 @@ public sealed partial class RemoteControl
             [] => so.Title is null ? Result.Failure<SubtaskWords>($"A subtask needs a title.\n{Usage}") : Result.Success(so),
             ["--no-start", .. var rest] => Parse(rest, so with { Start = false }),
             ["--model", var model, .. var rest] => Parse(rest, so with { Model = model }),
+            ["--on", var where, .. var rest] => SessionHosting.Parse(where)
+                .Bind(word => Parse(rest, so with { On = word == SessionHosting.Auto ? Maybe<string>.None : Maybe.From(word) })),
             [var title, .. var rest] when so.Title is null =>
                 Parse(rest, so with { Title = title }),
             [var other, ..] => Result.Failure<SubtaskWords>($"task subtask does not take '{other}'.\n{Usage}"),
         };
 
-        const string Usage = "task subtask <title>|- [--no-start] [--model <model>] --session <session>";
+        const string Usage = "task subtask <title>|- [--no-start] [--model <model>] [--on <where>] --session <session>";
     }
 
     // The workspace a session's `task new` and `task later` go on (task f905b1a7: "tasks added to the deskbar by claude
