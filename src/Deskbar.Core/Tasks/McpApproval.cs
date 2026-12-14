@@ -87,6 +87,46 @@ public static class McpApproval
                 return root.ToJsonString(Written) + "\n";
             });
 
+    // ONE ANSWER PER REPOSITORY, NOT PER WORKTREE (Deskbar task 534e52bb, Deskbar-reports #104 to #106). Claude Code keeps
+    // the answer in the folder's own settings.local.json, and a hosted fresh start runs in a NEW worktree every time
+    // (<clone>\.claude\worktrees\remote-main-<task>, HostedClones.ForFreshStart). So a repository whose .mcp.json names
+    // servers nobody decided user-wide asked again on every task: on IT-PC094 the stock repository's eight servers were
+    // approved in three task worktrees and asked about in the other four, while the Deskbar repository's one server
+    // (serena) is refused in the user's settings and never asks. Petre's tasks started, another person's waited.
+    // The answer is therefore also kept in the main checkout's settings.local.json, and a new worktree takes the main
+    // checkout's answers before its session starts (McpApprovalFile.Answer and Inherit). The main checkout is the person's
+    // own folder on that PC and Claude Code reads the same file there, so it means what it already meant.
+
+    /// <summary>
+    /// The main checkout a worktree folder belongs to when it sits where Claude Code and Deskbar put task worktrees,
+    /// <c>&lt;main&gt;\.claude\worktrees\&lt;name&gt;</c>; none for any other folder. Only the path is read.
+    /// </summary>
+    public static Maybe<string> MainCheckoutOf(string folder)
+    {
+        var parts = folder.TrimEnd('\\', '/').Split('\\', '/');
+        return parts.Length >= 4
+               && string.Equals(parts[^3], ".claude", StringComparison.OrdinalIgnoreCase)
+               && string.Equals(parts[^2], "worktrees", StringComparison.OrdinalIgnoreCase)
+               && parts[^1].Length > 0
+            ? string.Join('\\', parts[..^3])
+            : Maybe<string>.None;
+    }
+
+    /// <summary>
+    /// Of the <paramref name="pending"/> servers, the ones the main checkout's settings.local.json text already answers:
+    /// those it approves (<c>Use</c>) and those it refuses (<c>Without</c>). A name in both lists counts as refused, the
+    /// safer reading. A missing or unreadable text answers nothing.
+    /// </summary>
+    public static (IReadOnlyList<string> Use, IReadOnlyList<string> Without) Carried(IReadOnlyList<string> pending, string? mainLocal) =>
+        Parse(mainLocal).Map(root =>
+            {
+                var refused = Names(root, DisabledKey).ToHashSet(StringComparer.Ordinal);
+                var approved = Names(root, EnabledKey).Where(name => !refused.Contains(name)).ToHashSet(StringComparer.Ordinal);
+                return ((IReadOnlyList<string>)pending.Where(approved.Contains).ToList(),
+                        (IReadOnlyList<string>)pending.Where(refused.Contains).ToList());
+            })
+            .GetValueOrDefault(([], []));
+
     // The strings of a list in a settings object; none when the key is missing or is not a list of strings.
     static IEnumerable<string> Names(JsonObject root, string key) =>
         root[key] is JsonArray list

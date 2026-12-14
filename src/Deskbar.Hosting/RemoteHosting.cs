@@ -965,6 +965,13 @@ public sealed class RemoteHosting : IDisposable
         // clone itself, trusted the same way.
         TrustForStart(folder.Value, clone);
 
+        // The MCP servers' answer the repository already has (Deskbar task 534e52bb): a new task worktree takes the main
+        // checkout's answers, so a repository answered once does not stop every later task at the question
+        // (McpApproval's ONE ANSWER PER REPOSITORY). A failure only means the session asks as before, so it is only traced.
+        McpApprovalFile.Inherit(folder.Value)
+            .Tap(names => { if (names.Count > 0) trace($"remote hosting: {start.TaskId} MCP answers carried into {folder.Value}: {string.Join(", ", names)}"); })
+            .TapError(error => trace($"remote hosting: {start.TaskId} MCP answers not carried into {folder.Value}: {error}"));
+
         // A RESUME (PR 3b, StartHosted.Resume): the transcript the client sent ahead goes where Claude Code reads it for this
         // folder, or the start is refused with the reason (nothing to resume). Before the launch window opens: the resumed
         // session's first hook may come at once.
