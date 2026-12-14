@@ -80,8 +80,20 @@ public static class WorkCarry
     /// (SessionMove.PerMachine). A failure carries git's reason (no HEAD yet, not a repo).
     /// </summary>
     public static async Task<Result<IReadOnlyList<string>>> Changed(IGit git, string folder) =>
-        (await git.Run(folder, "diff", "HEAD", "--no-renames", "--ignore-cr-at-eol", "--name-only", "-z").ConfigureAwait(false))
+        (await git.Run(folder, ["diff", "HEAD", "--no-renames", "--ignore-cr-at-eol", "--name-only", "-z", .. Literal]).ConfigureAwait(false))
         .Map(output => (IReadOnlyList<string>)Paths(output).Where(path => !SessionMove.IsPerMachine(path)).ToList());
+
+    // THE DIFF SEES THE FILES AS THEY ARE (Deskbar task 17444da3, measured on git 2.56 on 2026-12-14). Three settings of the
+    // user's or the repo's can make `git diff` hide or rewrite a real change, and each is switched off for every diff that
+    // decides what is work or carries it:
+    //   --no-textconv: a textconv driver diffs a file's converted text, and with --ignore-cr-at-eol a change that leaves
+    //     that text alone diffs as nothing. Git for Windows' own system gitattributes send *.doc, *.docx, *.pdf, *.rtf and
+    //     others through astextplain, so bolding a word in a .docx read as "no change" (and the folder as clean, which a
+    //     fresh worktree's removal then trusts); in the carried patch the converted text would replace the real bytes.
+    //   --no-ext-diff: an external diff tool with diff.trustExitCode can answer "no change" for a real one.
+    //   --no-relative: with diff.relative=true, a diff run in a subfolder (a session's folder may be one) prints paths from
+    //     that subfolder and leaves out every change outside it.
+    static readonly string[] Literal = ["--no-textconv", "--no-ext-diff", "--no-relative"];
 
     // A -z list's paths: NUL between them, maybe a newline at the end (ClaudeCli reads stdout as text).
     static IEnumerable<string> Paths(string output) =>
@@ -127,7 +139,7 @@ public static class WorkCarry
             var diff = Path.Combine(parts, "changes.diff");
             if (changed.Value.Count > 0)
             {
-                string[] whole = ["diff", "HEAD", "--no-renames", "--binary", "--full-index", $"--output={diff}"];
+                string[] whole = ["diff", "HEAD", "--no-renames", "--binary", "--full-index", .. Literal, $"--output={diff}"];
                 // Each path goes as ":(literal)<path>", quoted and spaced: thirteen characters more than the path (review).
                 var arguments = changed.Value.Sum(p => p.Length + 13) > PathspecBudget ? whole : [.. whole, "--", .. changed.Value.Select(p => ":(literal)" + p)];
                 if (await git.Run(folder, arguments).ConfigureAwait(false) is { IsFailure: true } diffed)

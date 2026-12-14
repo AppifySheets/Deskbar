@@ -85,6 +85,29 @@ public sealed class WorkCarryTests : IDisposable
         Assert.False(File.Exists(Package));
     }
 
+    // Deskbar task 17444da3: a textconv driver (Git for Windows sends *.docx and *.pdf through astextplain) or
+    // diff.relative must not hide a real change. Here the driver upper-cases the text, so "hello" to "HELLO" converts to the
+    // same text; and diff.relative, read from a subfolder, would leave out a change at the top.
+    [Fact]
+    public async Task A_real_change_is_seen_through_textconv_and_diff_relative()
+    {
+        File.WriteAllText(Path.Combine(A, ".git", "info", "attributes"), "*.zz diff=upper\n");
+        Git(A, "config", "diff.upper.textconv", "tr a-z A-Z <");
+        Git(A, "config", "diff.relative", "true");
+        File.WriteAllText(Path.Combine(A, "note.zz"), "hello\n");
+        Directory.CreateDirectory(Path.Combine(A, "sub"));
+        File.WriteAllText(Path.Combine(A, "sub", "keep.txt"), "k\n");
+        Git(A, "add", ".");
+        Git(A, "commit", "-m", "more");
+        File.WriteAllText(Path.Combine(A, "note.zz"), "HELLO\n");
+
+        var changed = await WorkCarry.Changed(git, Path.Combine(A, "sub"));
+        var facts = await SessionMove.ReadWork(git, Path.Combine(A, "sub"));
+
+        Assert.Equal(["note.zz"], changed.Value);
+        Assert.True(facts.Dirty);
+    }
+
     [Fact]
     public async Task Commits_changes_and_untracked_files_arrive_in_the_other_clone()
     {
