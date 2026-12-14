@@ -160,7 +160,10 @@ public sealed partial class TasksBoard
                 // Held by the busy machine (task 635f96d2): its own "Machine busy" section and chip, apart from the limit.
                 waitsForMachine: InboxMarks.WaitsForMachine(knowsActivity()),
                 // A recheck under way shows on a deploy wait too (task d2ad43c0).
-                rechecking: Rechecking);
+                rechecking: Rechecking,
+                // A start in flight (task 03b603f9): its own "Starting" section on top, so a task he has just added with
+                // Claude started is the first line he sees, not one under "Not started" at the bottom of the Claude tab.
+                starting: starting);
         var inbox = SplitOf(listed, nested, ownKinds);
         // THE FILTERS THAT HIDE TASKS, NAMED (task e11a8854, InboxTabs.Hiding has the why): a chip each under the header
         // while the Filter sheet is folded. And, while any is on and the tabs apply, every tab's count with them all

@@ -92,6 +92,23 @@ public sealed class InboxRecentTests : IDisposable
             view.Recent.Select(l => l.Section));
     }
 
+    // Task 03b603f9 ("put working and pending at the top ... and in recents too"): a start in flight leads the tab, then the
+    // running lines, then a start the cap holds, then questions, however old the task and whoever filed it.
+    [Fact]
+    public void Starting_running_and_slot_waiting_lines_lead_the_tab()
+    {
+        var question = Line(Now.AddDays(-1), InboxSection.Questions, mark: InboxMark.Asks, since: Now.AddMinutes(-1));
+        var queued = Line(Now.AddDays(-20), InboxSection.WaitingForSlot, filed: true, mark: InboxMark.WaitsForSlot, since: Now.AddMinutes(-30));
+        var running = Line(Now.AddDays(-30), InboxSection.WorkingNow, mark: InboxMark.Working, since: Now.AddHours(-2));
+        var added = Line(Now.AddSeconds(-5), InboxSection.Starting, mark: InboxMark.NotStarted);
+
+        var view = Recent(question, queued, running, added);
+
+        Assert.Equal([added.Id, running.Id, queued.Id, question.Id], view.Recent.Select(l => l.Id));
+        Assert.Equal([InboxSection.Starting, InboxSection.WorkingNow, InboxSection.WaitingForSlot, InboxSection.Questions],
+            view.Recent.Select(l => l.Section));
+    }
+
     // "tasks that have a question should go to the top and change their time mark to now": a task added a month ago that
     // asked this morning is in Recent, dated by its question; one that asked eight days ago is not.
     [Fact]
