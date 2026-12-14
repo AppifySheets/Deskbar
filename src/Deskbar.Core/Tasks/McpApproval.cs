@@ -108,7 +108,9 @@ public static class McpApproval
                && string.Equals(parts[^3], ".claude", StringComparison.OrdinalIgnoreCase)
                && string.Equals(parts[^2], "worktrees", StringComparison.OrdinalIgnoreCase)
                && parts[^1].Length > 0
-            ? string.Join('\\', parts[..^3])
+            // Joined back with the folder's own separator: a Linux server's folder (/home/...) has no backslash, and
+            // joining it with one named a folder that does not exist (Deskbar task 8495fd3e, the Linux CI run).
+            ? string.Join(folder.Contains('\\') ? '\\' : '/', parts[..^3])
             : Maybe<string>.None;
     }
 
