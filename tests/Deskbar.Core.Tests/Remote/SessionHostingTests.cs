@@ -229,7 +229,7 @@ public class SessionHostingTests
             {
                 ["symbolic-ref", "--quiet", "HEAD"] => detached ? Result.Failure<string>("not a symbolic ref") : Result.Success($"refs/heads/{branch}\n"),
                 ["symbolic-ref", "refs/remotes/origin/HEAD"] => Result.Success($"refs/remotes/origin/{originHead}\n"),
-                ["config", "--get", _] => hadUpstream ? Result.Success("refs/heads/x\n") : Result.Failure<string>("not set"),
+                ["config", "--get", _] => hadUpstream ? Result.Success($"refs/heads/{branch}\n") : Result.Failure<string>("not set"),
                 ["rev-parse", "--verify", "--quiet", var name] => name == $"refs/remotes/origin/{branch}" && remoteBranch ? Result.Success("abc\n") : Result.Failure<string>("not a ref"),
                 ["rev-list", "--count", "HEAD", "--not", "--remotes=origin"] => Result.Success($"{lacking}\n"),
                 ["push", ..] when pushFails => Result.Failure<string>("fatal: could not read from remote"),
@@ -267,6 +267,19 @@ public class SessionHostingTests
         Assert.Equal("topic", SessionHosting.Folder(Worktree, Repos, facts.Value).Value.Branch);
     }
 
+    // The usual worktree here tracks origin/main (`git worktree add -b topic ... origin/main`): its upstream is not its own,
+    // so it would go to the server as "main"; its branch is pushed instead (second review of the fix).
+    [Fact]
+    public async Task A_worktree_branch_tracking_origin_main_is_pushed_under_its_own_name()
+    {
+        var git = new PublishGit("topic");
+
+        var facts = await SessionHosting.Published(git, Worktree, Facts(upstream: "origin/main"));
+
+        Assert.Contains("push --set-upstream origin refs/heads/topic:refs/heads/topic", git.Calls);
+        Assert.Equal("topic", SessionHosting.Folder(Worktree, Repos, facts.Value).Value.Branch);
+    }
+
     [Theory]
     [InlineData("topic", 2, false, false, "main", false)]   // commits origin lacks: the person's to push
     [InlineData("topic", 0, true, false, "main", false)]    // origin has a branch of that name already
@@ -288,13 +301,17 @@ public class SessionHostingTests
     [Fact]
     public async Task A_dirty_worktree_a_main_checkout_a_branch_with_an_upstream_and_a_non_GitHub_origin_ask_git_nothing()
     {
-        foreach (var facts in new[] { NoUpstream(dirty: true), NoUpstream() with { MainCheckout = true }, Facts(), Facts(origin: "https://gitlab.com/a/b.git", upstream: null) })
+        foreach (var facts in new[] { NoUpstream(dirty: true), NoUpstream() with { MainCheckout = true }, Facts(origin: "https://gitlab.com/a/b.git", upstream: null) })
         {
             var git = new PublishGit("topic");
 
             Assert.Equal(facts, (await SessionHosting.Published(git, Worktree, facts)).Value);
             Assert.Empty(git.Calls);
         }
+        // A branch with its own upstream (origin/topic) reads only which branch it is on.
+        var own = new PublishGit("topic");
+        Assert.Equal(Facts(), (await SessionHosting.Published(own, Worktree, Facts())).Value);
+        Assert.DoesNotContain(own.Calls, c => c.StartsWith("push", StringComparison.Ordinal));
     }
 
     // A person's own `git worktree add` folder, outside .claude\worktrees, never gets a branch on origin (review of the fix).

@@ -2925,7 +2925,11 @@ public partial class App : Application
         async Task<ControlReply> RunPiped(IReadOnlyList<string> args)
         {
             var reply = await RunControl(args).ConfigureAwait(false);
-            return reply.Later is { } later ? laterReplies.Open(later, LaterBudget) : reply;
+            if (reply.Later is not { } later) return reply;
+            // The late answer's own trace line, so a refusal that comes after "(an answer follows)" shows in the log too.
+            _ = later.ContinueWith(done => ClickTrace.Write($"ctl {ControlArguments.ForTrace(args)} -> " +
+                (done.IsCompletedSuccessfully ? $"{done.Result.ExitCode} (the late answer)" : "the late answer failed")), TaskScheduler.Default);
+            return laterReplies.Open(later, LaterBudget);
         }
         async Task<ControlReply> RunControl(IReadOnlyList<string> args)
         {
