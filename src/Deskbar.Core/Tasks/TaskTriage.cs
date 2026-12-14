@@ -329,7 +329,7 @@ public static class TaskTriage
     static string Description(TaskItem task) => Cut(TaskImages.Split(TaskAudio.Strip(task.Description)).Text, DescriptionLength);
 
     // Claude Code's result document: its `result` string when the run succeeded, a failure naming what it was otherwise.
-    static Result<string> ResultText(string output)
+    internal static Result<string> ResultText(string output)
     {
         try
         {

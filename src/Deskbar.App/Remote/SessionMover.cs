@@ -66,7 +66,8 @@ public sealed class SessionMover : IDisposable
     /// <param name="claudeHome">This PC's Claude Code folder, whose projects folder a session moved here is resumed from.</param>
     public SessionMover(TaskService tasks, IRemoteLink link, IGit git, HostedStarts starts, HostedTranscripts mirror, ClaudeSessions sessions,
         Func<Guid, TaskSession, string, string, TimeSpan, Task<Result<HostedActDone>>> askServer, Func<TaskItem, TaskSession, bool> working,
-        Func<string?> reposFolder, Func<string> model, string claudeHome, string stateFolder, Action<string> trace)
+        Func<string?> reposFolder, Func<string> model, string claudeHome, string stateFolder, Action<string> trace,
+        System.Reactive.Concurrency.IScheduler? ui = null)
     {
         underWayFile = Path.Combine(stateFolder, "moves-under-way.json");
         this.tasks = tasks;
@@ -88,6 +89,66 @@ public sealed class SessionMover : IDisposable
             if (chunks.TryGetValue(m.Message.Move, out var waiting)) waiting.TrySetResult(m.Message);
         }));
         CutShort();
+        // The moves a session asked for at the end of its turn are tried every few seconds (RestartAfterTurn). Only with a
+        // scheduler on the UI thread, where the tasks live; a copy built without one (tests) never queues one.
+        this.ui = ui;
+        if (ui is not null)
+            subscriptions.Add(Observable.Interval(AfterTurnPoll, ui).Where(_ => !afterTurn.IsEmpty).Subscribe(_ => DueAfterTurn()));
+    }
+
+    // ---- a session that moves itself once its turn ends (Deskbar task baf4e710) ----
+    //
+    // A session on a server that finds its task needs this PC (infisical, production, a browser sign-in) used to park its
+    // task with "needs Petre's PC" and wait for him to move it. It can run `task restart <id> --on here` itself, but that
+    // is refused while Claude is in a turn, and the session running the command is always in one. So `--after-turn` queues
+    // the move: it is tried every AfterTurnPoll and made once the turn has ended, up to AfterTurnWithin; a refusal other
+    // than "in a turn" ends it with the reason in the thread, as a move's refusal always lands there. While it is queued,
+    // comments wait as they do for a move under way (Moving), or one would start the session's next turn on the server.
+
+    static readonly TimeSpan AfterTurnPoll = TimeSpan.FromSeconds(5);
+    static readonly TimeSpan AfterTurnWithin = TimeSpan.FromMinutes(30);
+
+    readonly System.Reactive.Concurrency.IScheduler? ui;
+    // The queued moves by task: where to, and until when the turn may take to end (UI thread).
+    ImmutableDictionary<Guid, (string Where, DateTimeOffset Until)> afterTurn = ImmutableDictionary<Guid, (string, DateTimeOffset)>.Empty;
+
+    /// <summary>
+    /// `task restart &lt;id&gt; --on &lt;where&gt; --after-turn`: the move at once when Claude is not in a turn on the session,
+    /// otherwise queued until the turn ends (see above). Every other refusal answers at once, as Restart's does.
+    /// </summary>
+    public Result<string> RestartAfterTurn(TaskItem task, string where)
+    {
+        if (ui is null) return Restart(task, where);
+        var begun = Begin(task, where);
+        if (begun.IsSuccess || begun.Error != SessionMove.InTurnRefusal) return begun.Map(b => b.Answer);
+        afterTurn = afterTurn.SetItem(task.Id, (where, ui.Now + AfterTurnWithin));
+        trace($"session mover: {task.Id} moves to {where} once its turn ends");
+        Say(task.Id, $"The session asked to move to {where} once its turn ends; Deskbar restarts it there with its conversation.");
+        return Result.Success($"Queued: once this turn ends, Deskbar restarts the session on {where} with its conversation. "
+                              + "Commit and push your work if you have not, then end your turn now.");
+    }
+
+    void DueAfterTurn()
+    {
+        foreach (var (taskId, (where, until)) in afterTurn.ToList())
+        {
+            var task = tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId);
+            if (task is null || !task.IsOpen)
+            {
+                afterTurn = afterTurn.Remove(taskId);
+                continue;
+            }
+            var begun = Begin(task, where);
+            if (begun.IsFailure && begun.Error == SessionMove.InTurnRefusal)
+            {
+                if (ui!.Now < until) continue;
+                Say(taskId, $"The session was not restarted on {where}: its turn did not end within {AfterTurnWithin.TotalMinutes:0} minutes.");
+            }
+            else if (begun.IsFailure)
+                Say(taskId, $"The session was not restarted on {where}: {begun.Error}");
+            // Begun: the move's own steps and outcome land in the thread from here, as for any restart.
+            afterTurn = afterTurn.Remove(taskId);
+        }
     }
 
     /// <summary>
@@ -95,7 +156,7 @@ public sealed class SessionMover : IDisposable
     /// and not joined yet (HostedStarts.Resuming). Comments wait meanwhile (CommentWaker.Moving): sent now, they would wake
     /// the session on the machine it left, or start a fresh one beside the resume.
     /// </summary>
-    public bool Moving(Guid taskId) => moving.Contains(taskId) || starts.Resuming(taskId);
+    public bool Moving(Guid taskId) => moving.Contains(taskId) || afterTurn.ContainsKey(taskId) || starts.Resuming(taskId);
 
     /// <summary>
     /// The machines the task's latest session can move to now, for the "Restart on" menu; empty for a task with no session,

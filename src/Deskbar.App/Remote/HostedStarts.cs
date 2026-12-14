@@ -78,6 +78,10 @@ public sealed class HostedStarts : IDisposable
     readonly IScheduler ui;
     readonly Action<string> trace;
     readonly CompositeDisposable subscriptions = new();
+    // The placement check (see the constructor) and the tasks it answered "anywhere" for in this run (UI thread). "This PC"
+    // needs no memory: it pins the task.
+    readonly Func<TaskItem, Task<Maybe<PlacementNeed>>>? checkPlace;
+    ImmutableHashSet<Guid> placeChecked = [];
     // Where the waiting starts and the unanswered sends are kept across a restart (HostedStartsSaved); none keeps them in
     // memory only. `restart` asks for a saved start again (ClaudeSessions.Start), and `lastSaved` is what was last written.
     readonly string? savedFile;
@@ -165,8 +169,12 @@ public sealed class HostedStarts : IDisposable
     public HostedStarts(WorkspaceManager manager, TaskService tasks, IRemoteLink link, IGit git, Func<ThisPcLoad> thisPc,
         IScheduler ui, Action<string> trace, string? savedFile = null, Action<TaskItem, string, bool>? restart = null,
         Func<TaskItem, string, bool, Task<Result<string>>>? hereAgain = null, Func<bool>? settled = null,
-        Func<TaskSession, Maybe<string>>? transcriptOf = null, Func<string, bool>? waitsHere = null)
+        Func<TaskSession, Maybe<string>>? transcriptOf = null, Func<string, bool>? waitsHere = null,
+        Func<TaskItem, Task<Maybe<PlacementNeed>>>? checkPlace = null)
     {
+        // Whether an unpinned task needs this PC (PlacementCheck, Deskbar task baf4e710): asked once per task before its
+        // first auto start that would leave this PC. None by default: no check, every start placed as before.
+        this.checkPlace = checkPlace;
         // Whether words wait in a session's inbox or mid-turn file on THIS PC (CommentInbox.Waiting), so ReadOnServer never
         // marks read a comment still waiting for a session of this PC (Deskbar task e27d08ab, review). None by default: no
         // session of this PC holds anything.
@@ -345,6 +353,15 @@ public sealed class HostedStarts : IDisposable
             trace($"hosted starts: {task.Id} starts here: no server can take it now and this PC is under its overflow line");
             return Maybe<Task<Result<string>>>.None;
         }
+        // THE PLACEMENT CHECK (PlacementCheck, Deskbar task baf4e710): a start under auto that would leave this PC asks
+        // first, once per task and run, whether the task needs this PC. It sits in `checking` like the git checks, so a
+        // second start waits on it and his click meanwhile is kept as his (clickedWhileChecking).
+        if (wanted.Kind == WantedKind.Auto && checkPlace is not null && !placeChecked.Contains(task.Id))
+        {
+            var checkedFirst = CheckThenTake(task, folder, model, clicked, here, checkPlace);
+            if (!checkedFirst.IsCompleted) checking = checking.SetItem(task.Id, checkedFirst);
+            return checkedFirst;
+        }
         var queued = Queue(task, folder, model, clicked, here);
         if (!queued.IsCompleted) checking = checking.SetItem(task.Id, queued);
         return queued;
@@ -409,6 +426,53 @@ public sealed class HostedStarts : IDisposable
         SessionPlacement.Place(new PlacementAsk(SessionPlacement.WantedFor(task.StartOn, SessionHosting.Of(manager.State.SessionHosts, folder), servers, Me()),
             servers, thisPc(), manager.State.Overflow, clicked, skipped, SessionPlacement.OsNeededBy(folder), ui.Now));
 
+    // The check, then the start as Take would place it with the answer in: "this PC" pins the task here (StartOn, so later
+    // starts and his "Start on" menu see it) and starts it on this PC's own road; "anywhere", or a check that decided
+    // nothing, places it as before. Every road out of here takes the task out of `checking` first, or Take would answer
+    // the next start with this finished check (Queue puts a start that goes on to the git checks back in, as Take does).
+    async Task<Result<string>> CheckThenTake(TaskItem task, string folder, Maybe<string> model, bool clicked, Func<Task<Result<string>>> here,
+        Func<TaskItem, Task<Maybe<PlacementNeed>>> check)
+    {
+        Maybe<PlacementNeed> need;
+        try
+        {
+            need = await check(task);
+        }
+        catch (Exception e)
+        {
+            // The check never stops a start: a fault decides nothing, as a failed call does.
+            trace($"hosted starts: placement check of {task.Id} failed: {e.Message}");
+            need = Maybe<PlacementNeed>.None;
+        }
+        finally
+        {
+            checking = checking.Remove(task.Id);
+        }
+        placeChecked = placeChecked.Add(task.Id);
+        // His click while the check ran makes the start his.
+        if (clickedWhileChecking.TryGetValue(task.Id, out var clickedInstead))
+        {
+            (clicked, here) = (true, clickedInstead);
+            clickedWhileChecking = clickedWhileChecking.Remove(task.Id);
+        }
+        var now = tasks.Board.Tasks.FirstOrDefault(t => t.Id == task.Id);
+        if (now is null || !now.IsOpen) return Result.Failure<string>("the task closed while Deskbar checked where it should run");
+        if (need.TryGetValue(out var answer) && answer.ThisPc && now.StartOn.HasNoValue)
+        {
+            trace($"hosted starts: {task.Id} needs this PC: {answer.Reason}".ReplaceLineEndings(" "));
+            // Pinned and said in the thread, so he sees why it did not go to a server and can take the pin off ("Start on",
+            // Automatic) if the check was wrong.
+            tasks.SetStartOn(task.Id, SessionHosting.Here).TapError(e => trace($"hosted starts: no pin on {task.Id}: {e}"));
+            tasks.Note(task.Id, $"Started on this PC: {answer.Reason} (Deskbar's placement check pinned it here; Start on, Automatic takes the pin off.)")
+                .TapError(e => trace($"hosted starts: no note on {task.Id}: {e}"));
+            return await here();
+        }
+        need.Tap(a => trace($"hosted starts: {task.Id} can run anywhere: {a.Reason}".ReplaceLineEndings(" ")));
+        // Placed again with the answer in: Take now skips the check and goes on as it always did; None means this PC.
+        var taken = Take(tasks.Board.Tasks.First(t => t.Id == task.Id), folder, model, clicked, here);
+        return await (taken.HasValue ? taken.Value : here());
+    }
+
     async Task<Result<string>> Queue(TaskItem task, string folder, Maybe<string> model, bool clicked, Func<Task<Result<string>>> here)
     {
         Result<HostedFolder> hosted;
@@ -435,7 +499,8 @@ public sealed class HostedStarts : IDisposable
             return await here();
         }
         var start = new StartHosted(task.Id, task.Title, hosted.Value,
-            ClaudeStart.Arguments(task, model.GetValueOrDefault(manager.State.ClaudeTaskModelInEffect)).ToValueList(),
+            // With the line that tells a session on a server how to move itself back here (Deskbar task baf4e710).
+            ClaudeStart.OnServer(ClaudeStart.Arguments(task, model.GetValueOrDefault(manager.State.ClaudeTaskModelInEffect)), task.Id, Environment.MachineName).ToValueList(),
             // The briefing and the task record are carried from step 4, which gives the session its task on the server.
             "", "");
         // His click while the checks ran makes the start his (review finding 3).

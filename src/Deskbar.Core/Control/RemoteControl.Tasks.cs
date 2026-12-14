@@ -140,6 +140,9 @@ public sealed partial class RemoteControl
         // or settle under that name, so its lines would show as the manager's or Deskbar's own (task 942ed8f3).
         // A session this PC runs for a task on the paired PC never gets here: Execute carries its commands there first
         // (HostedCommand, remote sessions step 4).
+        // `task restart` names its task by id, so a --session along with it (sessions add it to every command out of
+        // habit, and a session moving itself runs it, Deskbar task baf4e710) only says who asked: the by-id form runs.
+        if (session is not null && args is ["restart", ..] && !byManager) session = null;
         if (session is not null)
             return string.IsNullOrWhiteSpace(session)
                 ? ControlReply.Fail("--session needs the session's id")
@@ -261,6 +264,11 @@ public sealed partial class RemoteControl
             // Refused at once with the reason (unpushed work, a turn under way, a target not connected); otherwise the move's
             // steps and its outcome land in the task's thread, since a transcript upload takes longer than the pipe waits.
             ["restart", var id, "--on", var where] => WithSessions(c => TaskRestart(service, c, id, where)),
+            // A SESSION MOVING ITSELF (Deskbar task baf4e710): a session on a server that finds its task needs this PC runs
+            // `task restart <id> --on here --after-turn` and ends its turn. It cannot move while in a turn (the move ends it),
+            // so the move waits for the turn to end (the app's SessionMover.RestartAfterTurn). A --session that came along
+            // was set aside above, before the session forms.
+            ["restart", var id, "--on", var where, "--after-turn"] => WithSessions(c => TaskRestartAfterTurn(service, c, id, where)),
             ["restart", ..] => ControlReply.Fail("task restart needs where: task restart <id> --on <machine|here>"),
             ["close", var id, "--anyway"] => TaskChange(service, id, t => service.Close(t.Id, anyway: true)
                 .MapError(e => e == TaskViews.ClaudeStillWorkingRefusal ? $"{e} (task close {id} --stop-claude)" : e)),
@@ -1453,6 +1461,10 @@ public sealed partial class RemoteControl
                 : RestartReply(service, task.Id, commands.RestartOn(task, where)),
             ControlReply.Fail);
 
+    // `task restart --after-turn`: the move at once when the session is not in a turn, otherwise queued for the turn's end.
+    ControlReply TaskRestartAfterTurn(TaskService service, TaskSessionCommands commands, string id, string where) =>
+        service.Board.Find(id).Match(task => RestartReply(service, task.Id, commands.RestartAfterTurn(task, where)), ControlReply.Fail);
+
     // Awaited without ConfigureAwait(false) on purpose: it starts on the UI thread (Execute runs there), so RestartReply
     // reads the board there too.
     async Task<ControlReply> RestartAnswered(TaskService service, Guid id, Task<Result<string>> outcome) =>
@@ -1664,6 +1676,14 @@ public sealed record TaskSessionCommands(
     /// have passed or refused (the app's SessionMover.RestartChecked). Null: the command answers with RestartOn at once.
     /// </summary>
     public Func<TaskItem, string, Task<Result<string>>>? RestartOnChecked { get; init; }
+
+    /// <summary>
+    /// `task restart &lt;id&gt; --on &lt;where&gt; --after-turn` (Deskbar task baf4e710): RestartOn, except that a session
+    /// in a turn is not refused: the move is queued and made once its turn ends (the app's SessionMover.RestartAfterTurn).
+    /// It is how a session on a server moves itself to the PC its task needs. The default refuses.
+    /// </summary>
+    public Func<TaskItem, string, Result<string>> RestartAfterTurn { get; init; } =
+        (_, _) => Result.Failure<string>("Sessions cannot be moved to another machine in this copy of Deskbar");
 
     /// <summary>
     /// `task start &lt;id&gt; --anyway` (task baf83d68, ClaudeTaskActions.StartAnyway): the task starts or resumes now, past
