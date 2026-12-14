@@ -144,7 +144,7 @@ public sealed class ClaudeAccountSwitch(string store, Action<string>? trace = nu
     // knownAccounts, ClaudeAccounts.WithMovesApproved) that lacks one, tried a few
     // times like WriteProfile because running sessions rewrite that file. A failure is traced and never fails the list or
     // the switch it follows: the worst it costs is the picker Claude Code would have shown anyway.
-    void ApproveMoves(IReadOnlyList<ClaudeAccount> accounts)
+    void ApproveMoves(IReadOnlyList<ClaudeAccount> accounts, IReadOnlyCollection<string>? carried = null)
     {
         var last = Result.Failure("Not tried.");
         for (var attempt = 0; attempt < 3 && last.IsFailure; attempt++)
@@ -152,7 +152,7 @@ public sealed class ClaudeAccountSwitch(string store, Action<string>? trace = nu
             if (attempt > 0) Thread.Sleep(150);
             // The read, the change AND the write in one Try: a replace refused while another process holds the file is
             // retried and ends in the trace line, never an exception that would fail the list or the switch.
-            last = Result.Try(() => ClaudeAccounts.WithMovesApproved(ReadOrNull(ConfigPath), accounts).Map(text =>
+            last = Result.Try(() => ClaudeAccounts.WithMovesApproved(ReadOrNull(ConfigPath), accounts, carried ?? Carried()).Map(text =>
             {
                 text.Tap(changed =>
                 {
@@ -163,6 +163,60 @@ public sealed class ClaudeAccountSwitch(string store, Action<string>? trace = nu
             }), e => e.Message).Bind(done => done).Bind(_ => Result.Success());
         }
         if (last.IsFailure) trace?.Invoke($"claude accounts: moves not approved, {last.Error}");
+    }
+
+    // A HOSTED START FROM THE PAIRED CLIENT (Deskbar task db1f200c). The client's half: every login it knows (its
+    // knownAccounts and its stored accounts, uuids only), sent with each start (HostedStarts.Send, StartHosted.Logins). Read
+    // on the pool by the caller. A failure gives none and is traced: the start still goes, as it did before this.
+    public IReadOnlyList<string> Logins() =>
+        Result.Try(() => ClaudeAccounts.Logins(ReadOrNull(ConfigPath), Stored().ToList()), e => e.Message)
+            .TapError(error => trace?.Invoke($"claude accounts: logins not read for a hosted start, {error}"))
+            .GetValueOrDefault([]);
+
+    // The server's half: before a hosted session runs (RemoteHosting.Run), the moves between the client's logins, this PC's
+    // knownAccounts and its stored accounts are approved, so a session started as the client's account carries on as the
+    // one signed in here. Called on the pool; never throws, a failure is only traced (the picker is the worst it costs).
+    public void ApproveCarried(IReadOnlyCollection<string> logins) =>
+        Result.Try(() => ClaudeAccounts.Ordered(Stored()), e => e.Message)
+            .Tap(stored => ApproveMoves(stored, KeepCarried(logins)))
+            .TapError(error => trace?.Invoke($"claude accounts: carried moves not approved, {error}"));
+
+    // THE CARRIED LOGINS ARE KEPT (review of Deskbar task db1f200c, finding 2). Every running Claude session rewrites
+    // .claude.json, and one that read it before the approval and saves after it puts the old copy back (ClaudeTrustFile has
+    // the same race for trust). The session only finds out at its next turn, too late for a retry here. So the logins a
+    // client carried are kept beside the stored accounts, newest first and at most ClaudeAccounts.CarriedLimit, and every
+    // list (one at start) and every switch on this PC approves them again with the rest (ApproveMoves with no carried).
+    // Uuids only, as they came off the link; nothing secret.
+    string CarriedPath => Path.Combine(store, "carried-logins.txt");
+    readonly object carriedGate = new();
+
+    IReadOnlyList<string> Carried()
+    {
+        lock (carriedGate)
+            return Result.Try(() => File.Exists(CarriedPath) ? ClaudeAccounts.CarriedLogins(File.ReadAllLines(CarriedPath)) : [],
+                    e => e.Message)
+                .TapError(error => trace?.Invoke($"claude accounts: carried logins not read, {error}"))
+                .GetValueOrDefault([]);
+    }
+
+    // The new logins first, then the kept ones, capped; written back when that changed anything. Answers what to approve.
+    IReadOnlyList<string> KeepCarried(IReadOnlyCollection<string> logins)
+    {
+        lock (carriedGate)
+        {
+            var kept = Carried();
+            var merged = ClaudeAccounts.CarriedLogins(logins.Concat(kept));
+            if (!merged.SequenceEqual(kept))
+                Result.Try(() =>
+                    {
+                        Directory.CreateDirectory(store);
+                        var temp = $"{CarriedPath}.{Guid.NewGuid():N}.tmp";
+                        File.WriteAllLines(temp, merged);
+                        File.Move(temp, CarriedPath, overwrite: true);
+                    }, e => e.Message)
+                    .TapError(error => trace?.Invoke($"claude accounts: carried logins not kept, {error}"));
+            return merged;
+        }
     }
 
     IEnumerable<ClaudeAccount> Stored() =>

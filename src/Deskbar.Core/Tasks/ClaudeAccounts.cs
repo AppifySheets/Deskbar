@@ -113,13 +113,17 @@ public static class ClaudeAccounts
     /// nothing: every running session rewrites that file, and a write that changes nothing only races them for no gain.
     /// Text that is not a JSON object is a failure, never overwritten.
     /// </summary>
-    public static Result<Maybe<string>> WithMovesApproved(string? configJson, IReadOnlyCollection<ClaudeAccount> accounts) =>
+    public static Result<Maybe<string>> WithMovesApproved(string? configJson, IReadOnlyCollection<ClaudeAccount> accounts,
+        IEnumerable<string>? carried = null) =>
         ClaudeTrust.Parse(configJson).ToResult(".claude.json is not a JSON object Deskbar can read, so it was left as it is.")
             .Map(root =>
             {
                 var approved = root["approvedAccountMoves"] as JsonObject ?? new JsonObject();
                 var logins = Known(root)
                     .Concat(accounts.Select(Login).Where(login => login.HasValue).Select(login => login.Value))
+                    // The logins a client sent with a hosted start (Deskbar task db1f200c, see CarriedLogins): only those
+                    // shaped as Claude Code writes them, and only so many, since they come off the link.
+                    .Concat(CarriedLogins(carried ?? []))
                     .Distinct(StringComparer.Ordinal)
                     .ToList();
                 var missing = logins
@@ -133,8 +137,52 @@ public static class ClaudeAccounts
                 return Maybe.From(root.ToJsonString(ClaudeTrust.Written));
             });
 
-    // Every "login:<accountUuid>:<organizationUuid>" in knownAccounts; anything not shaped as measured is skipped.
+    // A SERVER THAT NEVER SAW THE ACCOUNT (Deskbar task db1f200c). A session moved to a paired server, or started there,
+    // belongs to the account the CLIENT runs as. When the server has never signed in to that account, its knownAccounts
+    // lacks it and the approvals above leave out the one move that matters (client's account > server's account), so the
+    // session still stopped on the picker. So the client sends its logins (Logins: its knownAccounts and stored accounts,
+    // account and organization uuids only, never a token) with every hosted start (StartHosted.Logins), and the server
+    // approves the moves between them and its own before the session runs (RemoteHosting.Run).
+
+    /// <summary>How many carried logins a server takes from one start; more are dropped (each to each is a square).</summary>
+    public const int CarriedLimit = 32;
+
+    /// <summary>
+    /// Every login this machine knows, as "login:&lt;accountUuid&gt;:&lt;organizationUuid&gt;": those in .claude.json's
+    /// "knownAccounts" and those of <paramref name="accounts"/> (the stored ones), each once. Uuids only, nothing secret,
+    /// so they may go to a paired server. A config that does not parse gives only the stored ones.
+    /// </summary>
+    public static IReadOnlyList<string> Logins(string? configJson, IReadOnlyCollection<ClaudeAccount> accounts) =>
+        ClaudeTrust.Parse(configJson).Map(Known).GetValueOrDefault([])
+            .Concat(accounts.Select(Login).Where(login => login.HasValue).Select(login => login.Value))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+    /// <summary>
+    /// The logins from another machine a server may approve: "login:&lt;uuid&gt;:&lt;uuid&gt;" with both parts real uuids
+    /// (what Claude Code writes; anything else would only be dead text in .claude.json), the first <see cref="CarriedLimit"/>.
+    /// </summary>
+    public static IReadOnlyList<string> CarriedLogins(IEnumerable<string> logins) =>
+        logins
+            .Where(login => login.Split(':') is ["login", var user, var organization]
+                            && Guid.TryParse(user, out _) && Guid.TryParse(organization, out _))
+            .Distinct(StringComparer.Ordinal)
+            .Take(CarriedLimit)
+            .ToList();
+
+    // Every "login:<accountUuid>:<organizationUuid>" in knownAccounts, and the signed-in one in "oauthAccount" (review of
+    // Deskbar task db1f200c: an older Claude Code, or a fresh /login, may not list it in knownAccounts yet, and on a server
+    // it is the very account a carried login must move to); anything not shaped as measured is skipped.
     static IEnumerable<string> Known(JsonObject root) =>
+        SignedInLogin(root).Concat(KnownAccounts(root));
+
+    static IEnumerable<string> SignedInLogin(JsonObject root) =>
+        root["oauthAccount"] is JsonObject profile && Text(profile, "accountUuid") is { Length: > 0 } user
+            && Text(profile, "organizationUuid") is { Length: > 0 } organization
+            ? [$"login:{user}:{organization}"]
+            : [];
+
+    static IEnumerable<string> KnownAccounts(JsonObject root) =>
         root["knownAccounts"] is JsonObject known
             ? known
                 // A value that is not an object is skipped: its string indexer would throw, not answer null.

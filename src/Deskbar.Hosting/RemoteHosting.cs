@@ -119,8 +119,14 @@ public sealed class RemoteHosting : IDisposable
         Func<HostedLoad>? load = null, Func<string, string, Maybe<string>>? transcriptOf = null,
         Func<string, string, string>? transcriptPathFor = null, Func<HostedRunRequest, IObservable<HostedRunPiece>>? run = null,
         Func<string, Maybe<HostedOutcome>>? outcomeOf = null, Func<string, Maybe<DateTimeOffset>>? jobBegan = null,
-        Func<string, bool>? unread = null, string? picturesFolder = null)
+        Func<string, bool>? unread = null, string? picturesFolder = null,
+        Action<IReadOnlyCollection<string>>? approveMoves = null)
     {
+        // Deskbar task db1f200c: approves, in this PC's .claude.json, the moves between the client's Claude logins carried on
+        // a start (StartHosted.Logins) and this PC's own, before the session runs (Run). None by default (a rig, the Linux
+        // host until it has one): nothing is approved, and a session started as an account this PC never saw may stop on
+        // Claude Code's "This session belongs to another account", as before.
+        this.approveMoves = approveMoves;
         // Deskbar task e27d08ab: whether words wait in a session's inbox or mid-turn file here, by its session id
         // (CommentInbox.Waiting), sent on each running row (HostedRow.Unread). None by default: the rows say nothing, and the
         // client's comments to that session stay Sent, as before.
@@ -1091,6 +1097,16 @@ public sealed class RemoteHosting : IDisposable
         if (start.Resume is { } resumed && PlaceMoved(resumed, folder.Value) is { IsFailure: true } notPlaced)
             return Result.Failure<Ran>(notPlaced.Error);
 
+        // THE CLIENT'S ACCOUNTS (Deskbar task db1f200c): a session resumed here started as the client's account, which this
+        // PC may never have signed in to, so its knownAccounts lacks it and Claude Code stopped the session at its next turn
+        // on "This session belongs to another account" (a background session cannot answer that picker). The moves between
+        // the logins the client carried and this PC's own are approved, the same way the tray's switch approves them
+        // (ClaudeAccountSwitch.ApproveCarried). Last before the launch, after the trust and MCP writes above, so the
+        // smallest window is left for another write of .claude.json to put an older copy back; the logins are also kept
+        // there, so every later list and switch on this PC writes them again (review of this change, finding 2). Never
+        // fails the start: a failure is traced inside, and costs only the picker.
+        if (start.Logins.Count > 0) approveMoves?.Invoke(start.Logins);
+
         lock (gate) launching = launching.SetItem(start.TaskId, folder.Value);
         try
         {
@@ -1480,6 +1496,7 @@ public sealed class RemoteHosting : IDisposable
 
     // Whether words wait in a hosted session's inbox here (see the constructor); null when this host has no inbox to look in.
     readonly Func<string, bool>? unread;
+    readonly Action<IReadOnlyCollection<string>>? approveMoves;
 
     // ONE SEND AT A TIME (review of the branch): the rows are taken, then the transcripts read for their warmth, which takes
     // a varying while; two polls close together could otherwise send their rows out of order, and the client would hold the
