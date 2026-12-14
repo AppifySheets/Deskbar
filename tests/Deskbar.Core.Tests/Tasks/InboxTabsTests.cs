@@ -837,6 +837,22 @@ public class InboxTabsTests
         Assert.False(WaitsForMerge(Task(deployOnly)));
     }
 
+    // The page header's pull request chip says the state in words (Deskbar task 86d66fb9): no answer yet is the bare label.
+    [Fact]
+    public void The_pull_request_chip_is_the_bare_label_when_GitHub_has_not_been_heard()
+    {
+        Assert.Equal("shop #41", InboxTabs.PullRequestChipLabel(OpenPr, Maybe<PullRequestState>.None));
+    }
+
+    [Theory]
+    [InlineData(PullRequestState.Open, "shop #41 \u00b7 open")]
+    [InlineData(PullRequestState.Merged, "shop #41 \u00b7 merged")]
+    [InlineData(PullRequestState.Closed, "shop #41 \u00b7 closed")]
+    public void The_pull_request_chip_says_the_state_in_words(PullRequestState state, string expected)
+    {
+        Assert.Equal(expected, InboxTabs.PullRequestChipLabel(OpenPr, Maybe.From(state)));
+    }
+
     [Fact]
     public void An_idle_task_with_an_open_pull_request_waits_for_merge_in_the_claude_tab()
     {

@@ -561,6 +561,20 @@ public static class InboxTabs
     public static bool HasOpenPullRequest(TaskItem task, Func<PullRequestLink, Maybe<PullRequestState>> stateOf) =>
         task.PullRequests.Any(link => stateOf(link).Map(state => state == PullRequestState.Open).GetValueOrDefault(false));
 
+    /// <summary>
+    /// The text of a pull request's chip in a task's page header: its label (<c>repo #12</c>), then, when GitHub's last answer
+    /// is known (<paramref name="state"/>, TaskService.StateOf in the app), the state in words: <c>repo #12 · merged</c>.
+    /// No answer yet draws the bare label.
+    /// </summary>
+    public static string PullRequestChipLabel(PullRequestLink link, Maybe<PullRequestState> state) =>
+        state.Map(s => s switch
+        {
+            PullRequestState.Open => $"{link.Label} · open",
+            PullRequestState.Merged => $"{link.Label} · merged",
+            PullRequestState.Closed => $"{link.Label} · closed",
+            _ => link.Label,
+        }).GetValueOrDefault(link.Label);
+
     // A DONE TASK WITH A SESSION AT WORK SHOWS CLAUDE WORKING (task 9b7ac449, 2026-11-29). Petre, with a screenshot of a
     // finished parent's page reading "Finished. Waits for its 9 open subtasks" under the done tick while a session on it
     // was busy with a probe: "running session should show progress, not done". Done stays the task's status (a reply
