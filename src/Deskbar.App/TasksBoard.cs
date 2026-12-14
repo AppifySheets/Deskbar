@@ -593,8 +593,12 @@ public sealed partial class TasksBoard : IDisposable
             // (`startClaudeInBackground`, no terminal; nothing opens, task bb7c200c) when the App gives that; the tests give
             // only `startClaude`.
             AddNoteAndStartClaude = (startClaudeInBackground ?? startClaude) is { } start
-                ? (title, workspace, quadrant, describe) => AddNoteAndStartClaude(start, title, workspace, quadrant, describe)
+                ? (title, workspace, quadrant, describe, onThisPc) => AddNoteAndStartClaude(start, title, workspace, quadrant, describe, onThisPc)
                 : null,
+            // The new-task window's "On this PC" box (Deskbar task 9f8b98d0): offered only while a server is paired, since
+            // with none every start is this PC's anyway (SessionPlacement.Place). Read at each paint, so a server paired or
+            // unpaired while the window is open shows or hides it at the next one.
+            StartHereOffered = pairedServers is null ? null : () => pairedServers() is { Count: > 0 },
             // A line menu's "Sort it out (again)": the same start on an existing task. Its failure is written to the task's
             // thread by the start itself (ClaudeTaskActions.SortOutRefused, and SortOutStartFailed, which also opens a
             // message box when Claude failed the start), so nothing waits on it here.
@@ -2431,12 +2435,23 @@ public sealed partial class TasksBoard : IDisposable
     // ClaudeTaskActions.Offer), so the one folder starts at once and several open the pick list, with every refusal that
     // item has. Queued on the panel's thread rather than run inside the click, so the window has closed before Offer asks
     // a question or opens its pick list. The add's result, as AddNote answers it: a refused note starts nothing.
+    //
+    // ON THIS PC (Deskbar task 9f8b98d0; Petre: "give me a checkbox for starting a job on this pc"). With servers paired,
+    // placement sends a start to a server first (SessionPlacement, server-first). Ticked, the new task is pinned to this PC
+    // before its start is queued, as "Start on ▸ This PC" pins it (TaskService.SetStartOn with "here", which
+    // SessionPlacement.WantedFor reads first), so this start and every later one of the task stays here. The pin is set
+    // synchronously inside `added`, so it is in the board before the queued start reads it. A pin refused (the task gone in
+    // between) is reported on the task's line and the start still runs, placed as auto: nothing is lost by starting it.
     Result AddNoteAndStartClaude(Action<Guid> startClaude, string title, Maybe<Guid> workspace, Quadrant quadrant,
-        Func<Guid, Result<string>>? describe) =>
+        Func<Guid, Result<string>>? describe, bool onThisPc = false) =>
         // Not selected or scrolled to (show: false, task 7b17a573; Petre: "don't even take me away from my current
         // thread"): the panel stays on the thread he has open, and the bar's "running · pending" chip lists the start (task bb7c200c).
         AddNote(title, workspace, quadrant, describe: describe, show: false,
-            added: id => window.Dispatcher.BeginInvoke(() => startClaude(id), System.Windows.Threading.DispatcherPriority.Input));
+            added: id =>
+            {
+                if (onThisPc) Report(tasks.SetStartOn(id, Maybe.From(Core.Remote.SessionHosting.Here)), id);
+                window.Dispatcher.BeginInvoke(() => startClaude(id), System.Windows.Threading.DispatcherPriority.Input);
+            });
 
     /// <summary>
     /// A subtask typed into the box in a thread, where "Add subtask" was (task 0eb943d8, Petre: "make it right there, at
@@ -4063,7 +4078,15 @@ internal sealed partial record TasksWindowActions(
     /// The new-task window's "Add and start Claude" (task 3c40dec9): AddNote's task, then "Start Claude on this" on it in
     /// the background; the add's result, a refusal with its reason. None, the button is not shown.
     /// </summary>
-    public Func<string, Maybe<Guid>, Quadrant, Func<Guid, Result<string>>?, Result>? AddNoteAndStartClaude { get; init; }
+    /// The last argument is the window's "On this PC" box (Deskbar task 9f8b98d0): true pins the task to this PC before it
+    /// starts (TaskItem.StartOn "here").
+    public Func<string, Maybe<Guid>, Quadrant, Func<Guid, Result<string>>?, bool, Result>? AddNoteAndStartClaude { get; init; }
+
+    /// <summary>
+    /// Whether the new-task window offers "On this PC" beside "Add and start Claude" (Deskbar task 9f8b98d0): only while a
+    /// server is paired, as "Start on ▸" shows only then. None (the tests, a copy without the link): never offered.
+    /// </summary>
+    public Func<bool>? StartHereOffered { get; init; }
 
     /// <summary>
     /// Whether Claude can start on a new task on this workspace (task 64c9eb8f's rule, ClaudeTaskActions.EnterStartsClaude:

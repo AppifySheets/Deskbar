@@ -17,11 +17,12 @@ namespace Deskbar.App;
 /// <paramref name="Voice"/> is the window's voice note, with its waiting recordings and any words still being made.
 /// <paramref name="TargetPicked"/>: the workspace was picked by hand, so it stays; otherwise the next open follows the
 /// workspace in front. <paramref name="VoiceInDescription"/>: the note was bound to the description, so words still
-/// being made land there at the next open, not in the title.
+/// being made land there at the next open, not in the title. <paramref name="OnThisPc"/>: the "On this PC" box was
+/// ticked (Deskbar task 9f8b98d0).
 /// </summary>
 internal sealed record AddTaskDraft(string Title, string Description, IReadOnlyList<TaskImageFiles.Pending> Pictures,
     Quadrant Quadrant, TaskPlaceChoice? Target, VoiceNote? Voice = null, bool TargetPicked = false,
-    bool VoiceInDescription = false);
+    bool VoiceInDescription = false, bool OnThisPc = false);
 
 // A NEW TASK IN A WINDOW OF ITS OWN (the tasks panel's "+ New", "+ Add" and Shift+N; the owner of the task: "a real window
 // for longer, multi-step tasks: title, description, pictures"). The XAML's header says what it looks like.
@@ -85,6 +86,7 @@ public partial class AddTaskWindow : Window
     internal const string UrgentText = "Add as urgent";
     internal const string WorkspaceChipText = "Add to workspace";
     internal const string SpeakText = "Speak a note";
+    internal const string OnThisPcText = "On this PC";
 
     /// <summary>What the problem line says when Shift+Enter finds nothing to add.</summary>
     internal const string WriteTitleFirstText = "Write a title first.";
@@ -104,6 +106,12 @@ public partial class AddTaskWindow : Window
     bool claudeStarts;
     // Set by Discard and by an add: the close that follows leaves no draft behind.
     bool cleared;
+    // THE "ON THIS PC" BOX (Deskbar task 9f8b98d0; Petre: "give me a checkbox for starting a job on this pc"). With a
+    // server paired, a start goes to a server first; ticked, "Add and start Claude" pins the new task to this PC first
+    // (TasksBoard.AddNoteAndStartClaude), so its sessions start here. Off by default at every fresh open, because
+    // servers-first is the rule he chose; a draft keeps it. Shown only beside "Add and start Claude" and only while a
+    // server is paired (StartHereOffered); "Add as a note" never pins: the box is about starting.
+    bool onThisPc;
 
     // The microphone's outline on the window's dark card, as in the tasks panel.
     static readonly Brush MicEdge = Frozen(0xFF, 0x5A, 0x5D, 0x66);
@@ -217,6 +225,7 @@ public partial class AddTaskWindow : Window
         targetPicked = kept is not null;
         JudgeClaude();
         quadrant = draft?.Quadrant ?? defaultQuadrant;
+        onThisPc = draft?.OnThisPc ?? false;
         TitleBox.Text = draft?.Title ?? "";
         DescriptionBox.Text = draft?.Description ?? "";
         pictures.Clear();
@@ -309,7 +318,7 @@ public partial class AddTaskWindow : Window
         voice.Away();
         if (cleared) voice.Reset();
         Leaving?.Invoke(cleared || !Written ? null : new AddTaskDraft(TitleBox.Text, DescriptionBox.Text, [.. pictures], quadrant,
-            target, voice, targetPicked, ReferenceEquals(voiceBox, DescriptionBox)));
+            target, voice, targetPicked, ReferenceEquals(voiceBox, DescriptionBox), onThisPc));
     }
 
     // Whether anything was written: a title, a description, a picture or a recording, a note still under way, or its words still to be placed. Flags
@@ -391,6 +400,12 @@ public partial class AddTaskWindow : Window
     /// </summary>
     bool CanStartClaude => claudeStarts;
 
+    // Whether "On this PC" is offered: a server is paired (TasksWindowActions.StartHereOffered). None (the tests): never.
+    bool OffersThisPc => Actions?.StartHereOffered?.Invoke() ?? false;
+
+    /// <summary>For the tests: whether "On this PC" is ticked.</summary>
+    internal bool OnThisPc { get => onThisPc; set { onThisPc = value; PaintAddButtons(); } }
+
     // Judged again whenever the workspace changes (Start, a pick, FollowDefault). No rule given (the tests): yes wherever
     // the action is.
     void JudgeClaude() =>
@@ -428,7 +443,12 @@ public partial class AddTaskWindow : Window
             RejudgeClaude();
             startClaude = claudeStarts;
         }
-        var add = startClaude ? Actions.AddNoteAndStartClaude : Actions.AddNote;
+        // "Add and start Claude" carries the "On this PC" box, counted only while it is on show (OffersThisPc), so a tick
+        // left in a draft from when a server was paired pins nothing after the server is gone.
+        var pinHere = startClaude && onThisPc && OffersThisPc;
+        Func<string, Maybe<Guid>, Quadrant, Func<Guid, Result<string>>?, Result>? add = startClaude
+            ? Actions.AddNoteAndStartClaude is { } start ? (t, w, q, d) => start(t, w, q, d, pinHere) : null
+            : Actions.AddNote;
         if (add is null) return false;
         // A workspace removed while the window was open: refused here rather than given a task that Prune would then free.
         if (AsNow(target) is not { } place)
@@ -491,6 +511,25 @@ public partial class AddTaskWindow : Window
     {
         AddEnd.Children.Clear();
         var canStart = CanStartClaude;
+        // "On this PC", left of the add buttons, as it changes what "Add and start Claude" does (see onThisPc).
+        if (canStart && OffersThisPc)
+        {
+            var box = new CheckBox
+            {
+                Content = OnThisPcText,
+                IsChecked = onThisPc,
+                Foreground = Ink,
+                FontSize = 12.5,
+                VerticalAlignment = VerticalAlignment.Center,
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 14, 0),
+                Focusable = false,
+                ToolTip = "Start Claude on this PC instead of a paired server; the task is pinned here, so later starts stay here too",
+            };
+            AutomationProperties.SetName(box, OnThisPcText);
+            box.Click += (_, _) => onThisPc = box.IsChecked == true;
+            AddEnd.Children.Add(box);
+        }
         var note = Make(AddAsNoteText, AddAsNoteText, () => Add(startClaude: false), canStart ? Look.Secondary : Look.Main,
             tip: canStart ? "Add the task for you, without starting Claude" : "Add the task for you, without starting Claude (Shift+Enter)");
         note.IsEnabled = CanAdd;

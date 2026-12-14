@@ -332,6 +332,43 @@ public partial class TasksBoardTests
         Assert.False(HasButtonNamed(OpenNewTask(plain), AddTaskWindow.AddAndStartClaudeText));
     });
 
+    // Deskbar task 9f8b98d0: with a server paired, "On this PC" sits beside "Add and start Claude"; ticked, the new task is
+    // pinned to this PC (StartOn "here") before its start runs, so placement keeps it here. Unticked, no pin. With no
+    // server paired the box is not there, since every start is this PC's anyway.
+    [Fact]
+    public void On_this_PC_pins_the_new_task_here_before_it_starts() => StaThread.Run(() =>
+    {
+        var started = new List<(Guid Id, string Pin)>();
+        Board? board = null;
+        using var t = Build(startClaude: id => started.Add((id, board!.Tasks.Board.Tasks.Single(x => x.Id == id).StartOn.GetValueOrDefault(""))),
+            pairedServers: TwoServers);
+        board = t;
+        t.Controller.Show();
+
+        var window = OpenNewTask(t);
+        window.TitleBox.Text = "Needs the local database";
+        var box = Inside(window).OfType<CheckBox>().Single(b => AutomationProperties.GetName(b) == AddTaskWindow.OnThisPcText);
+        Assert.False(box.IsChecked);
+        box.IsChecked = true;
+        box.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+        Click(ButtonNamed(window, AddTaskWindow.AddAndStartClaudeText));
+        t.Window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+        var pinned = t.Tasks.Board.Tasks.Single(x => x.Title == "Needs the local database");
+        Assert.Equal([(pinned.Id, "here")], started);
+
+        var plainWindow = OpenNewTask(t);
+        plainWindow.TitleBox.Text = "Anywhere is fine";
+        Click(ButtonNamed(plainWindow, AddTaskWindow.AddAndStartClaudeText));
+        t.Window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        var free = t.Tasks.Board.Tasks.Single(x => x.Title == "Anywhere is fine");
+        Assert.Equal((free.Id, ""), started[1]);
+
+        using var alone = Build(startClaude: _ => { }, pairedServers: () => []);
+        alone.Controller.Show();
+        Assert.DoesNotContain(Inside(OpenNewTask(alone)).OfType<CheckBox>(), b => AutomationProperties.GetName(b) == AddTaskWindow.OnThisPcText);
+    });
+
     // Shift+Enter adds and starts Claude where the panel can start it, from the title, from the description and with the
     // Preview on show; the key is used up.
     [Fact]
