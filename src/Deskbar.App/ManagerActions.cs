@@ -148,8 +148,9 @@ public sealed class ManagerActions : IDisposable
 
     // PAGE MESSAGES WAITING THEIR TURN (task 6c4c067f). A message sent from the manager's page while a click, a wake or an
     // earlier message holds `pending` waits here and goes out, in order, once that ends (Settled). Never dropped: the user
-    // already sees its bubble. Each entry is the text as delivered and its message as stored.
-    readonly Queue<(string Delivered, ManagerMessage Message)> queuedSends = new();
+    // already sees its bubble. Each entry is the text as delivered, its message as stored, and whether Send already marked
+    // today's record as the user having written it (Written), so its delivery does not mark it again (StoreOnNewRecord).
+    readonly Queue<(string Delivered, ManagerMessage Message, bool WrittenAtSend)> queuedSends = new();
     readonly SerialDisposable sending = new();
 
     // THE COLD COMPACTION (task a9ca4329, the rule in Core's ManagerCompaction). `compacting` holds `pending` like a wake,
@@ -304,8 +305,9 @@ public sealed class ManagerActions : IDisposable
         var message = new ManagerMessage(Guid.NewGuid(), scheduler.Now, words);
         // Today's record takes it now. With none (the first message of the day, the page opened before midnight) the
         // record the start makes takes it (Started).
-        if (manager.State.Manager is { } record && record.Day == today())
-            manager.SetManagerSession(Written(ManagerSession.WithMessage(record, message), delivered));
+        var writtenAtSend = manager.State.Manager is { } current && current.Day == today();
+        if (writtenAtSend)
+            manager.SetManagerSession(Written(ManagerSession.WithMessage(manager.State.Manager!, message), delivered));
         // NO RECORD FOR TODAY YET (Deskbar task 76925d6c; the owner: "my message to manager is gone?"): the message went
         // only into the queue, so the page, still on the day before's record, drew nothing of it while today's manager
         // started (a minute or more), and nothing at all if the start failed. It goes on the stored record at once, the
@@ -314,7 +316,7 @@ public sealed class ManagerActions : IDisposable
         // manager of yesterday's that the new day attaches to keeps it on its own record.
         else if (manager.State.Manager is { } older)
             manager.SetManagerSession(ManagerSession.WithMessage(older, message));
-        queuedSends.Enqueue((delivered, message));
+        queuedSends.Enqueue((delivered, message, writtenAtSend));
         if (!pending) Settled();
         return Result.Success();
     }
@@ -336,8 +338,8 @@ public sealed class ManagerActions : IDisposable
             return;
         }
         if (queuedSends.Count == 0) return;
-        var (delivered, message) = queuedSends.Dequeue();
-        Deliver(delivered, message);
+        var (delivered, message, writtenAtSend) = queuedSends.Dequeue();
+        Deliver(delivered, message, writtenAtSend);
     }
 
     // One page message to the manager. The list is read fresh (a poll can be fifteen seconds old, and resuming a manager
@@ -348,7 +350,7 @@ public sealed class ManagerActions : IDisposable
     //   * running (Attach, Claim): the comment roads over its one session, as a wake (CommentWake.PlanFor): its inbox while
     //     it is busy (never a stop that would kill the turn; its turn's Stop starts a waiter that finds the message at once)
     //     or has a live waiter, else a stop and a resume with the message.
-    void Deliver(string delivered, ManagerMessage message)
+    void Deliver(string delivered, ManagerMessage message, bool writtenAtSend)
     {
         pending = delivering = true;
         var day = today();
@@ -357,7 +359,7 @@ public sealed class ManagerActions : IDisposable
         sending.Disposable = OnScheduler(sessions.ListNow)
             .SelectMany(listed => listed.Match(
                 list => Road(ManagerSession.Next(Maybe.From(manager.State.Manager), day, list, TranscriptExists,
-                    agent => ManagerSession.IsManager(agent.Folder, folder, longPath), StartFlagsNow), list, day, delivered, message),
+                    agent => ManagerSession.IsManager(agent.Folder, folder, longPath), StartFlagsNow), list, day, delivered, message, writtenAtSend),
                 error => Observable.Return(Result.Failure(
                     $"Claude Code's list of sessions could not be read, so your message did not reach the manager:\n\n{error}"))))
             .Catch((Exception e) => Observable.Return(Result.Failure(e.Message)))
@@ -373,19 +375,20 @@ public sealed class ManagerActions : IDisposable
             });
     }
 
-    IObservable<Result> Road(ManagerStep step, IReadOnlyCollection<ClaudeAgent> listed, DateOnly day, string delivered, ManagerMessage message) =>
+    IObservable<Result> Road(ManagerStep step, IReadOnlyCollection<ClaudeAgent> listed, DateOnly day, string delivered, ManagerMessage message,
+        bool writtenAtSend) =>
         step switch
         {
             ManagerStep.StartNew start => StopFirst(start.StopFirst)
                 .SelectMany(_ => Started(day, delivered))
-                .Select(found => found.Tap(_ => StoreOnNewRecord(delivered, message)))
+                .Select(found => found.Tap(_ => StoreOnNewRecord(delivered, message, writtenAtSend)))
                 .Select(found => found.IsSuccess ? Result.Success() : Result.Failure(found.Error)),
             // Yesterday's job cleared (task b0a3537d), the message its first turn, as a start makes it; stored on the record
             // the clear made, as a start's message is.
             ManagerStep.Reuse reuse => Reused(reuse, day, delivered)
                 .Select(found =>
                 {
-                    StoreOnNewRecord(delivered, message);
+                    StoreOnNewRecord(delivered, message, writtenAtSend);
                     // Cleared, but its first turn did not start (review of task b0a3537d): the message waits in the cleared
                     // conversation's inbox, where its next turn's waiter finds it, as a wake's failed resume leaves it.
                     return found.IsSuccess ? Result.Success()
@@ -397,29 +400,36 @@ public sealed class ManagerActions : IDisposable
             // is stored here, on the record that exists by now, so its bubble is drawn and the answer still asks (AfterPrompt).
             ManagerStep.Resume resume => Observable.Defer(() =>
             {
-                StoreOnNewRecord(delivered, message);
+                StoreOnNewRecord(delivered, message, writtenAtSend);
                 return ResumedWith(resume.SessionId, delivered);
             }),
             ManagerStep.Attach attach => Observable.Defer(() =>
             {
-                StoreOnNewRecord(delivered, message);
+                StoreOnNewRecord(delivered, message, writtenAtSend);
                 return ToRunning(attach.Agent.SessionId, listed, delivered);
             }),
             ManagerStep.Claim claim => Observable.Defer(() =>
             {
                 manager.SetManagerSession(Claimed(claim.Agent, day));
-                StoreOnNewRecord(delivered, message);
+                StoreOnNewRecord(delivered, message, writtenAtSend);
                 return ToRunning(claim.Agent.SessionId, listed, delivered);
             }),
             _ => Observable.Return(Result.Failure($"Unknown manager step {step}")),
         };
 
-    // The page message on today's record when Send could not put it there (no record for today then): a start or a claim
-    // the send made, or the one the page's own Open made meanwhile. Once only: a message already on it is left.
-    void StoreOnNewRecord(string delivered, ManagerMessage message)
+    // The page message on today's record when Send could not mark it there (no record for today then): a start or a claim
+    // the send made, or the one the page's own Open made meanwhile. Once only: a message already on it is not added again.
+    // CARRIED OVER, NOT YET WRITTEN (red main after Deskbar #1315, ManagerActionsTests.Send_on_a_new_day_...): a new day's
+    // start takes today's messages off the day before's record (Started, ManagerSession.TodaysMessages), so the message
+    // can already sit on the new record while nothing has marked that record as the user having written (Replying set,
+    // the question cleared): it is marked here without being added twice. A message Send already marked on today's record
+    // (writtenAtSend) is left alone, per message and not by the record's Replying flag, which a wake or an earlier
+    // message's ended turn may have reset since: marking it again would clear a question or answer that came meanwhile.
+    void StoreOnNewRecord(string delivered, ManagerMessage message, bool writtenAtSend)
     {
-        if (manager.State.Manager is not { } record || record.Day != today() || record.Messages?.Any(m => m.Id == message.Id) == true) return;
-        manager.SetManagerSession(Written(ManagerSession.WithMessage(record, message), delivered));
+        if (writtenAtSend || manager.State.Manager is not { } record || record.Day != today()) return;
+        var present = record.Messages?.Any(m => m.Id == message.Id) == true;
+        manager.SetManagerSession(Written(present ? record : ManagerSession.WithMessage(record, message), delivered));
     }
 
     // A running manager: the road a comment takes to a task's running session (CommentWake.PlanFor over its one session).
