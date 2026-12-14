@@ -300,6 +300,45 @@ public sealed class TaskAssigneeTests : IDisposable
         Assert.Equal(TaskStatus.InProgress, task.Status);
     }
 
+    // Deskbar task a72cc5e5: a task no session could be reached on kept a two-day-old line ("Waiting for merge of Deskbar
+    // #1150 (CI running)") and read on the bar as work under way. Handed back unreached, its line says so, the old line after it.
+    [Fact]
+    public void HandBack_unreached_says_so_on_the_status_line_and_keeps_the_old_line()
+    {
+        var board = Claudes(TaskBoard.Empty, id1).SetStatusLine(id1, "Waiting for merge of #1150", clock).Value;
+
+        var task = Get(board.HandBack(id1, clock, unreached: true), id1);
+
+        Assert.Equal($"{StalledTasks.UnreachedPrefix} Last: Waiting for merge of #1150", task.StatusLine);
+        Assert.True(StalledTasks.SaysUnreached(task.StatusLine));
+        // A plain hand-back (the session did not answer) leaves the line alone, as before.
+        Assert.Equal("Waiting for merge of #1150", Get(board.HandBack(id1, clock), id1).StatusLine);
+    }
+
+    [Fact]
+    public void The_unreached_line_is_not_stacked_and_stands_alone_without_an_old_line()
+    {
+        Assert.Equal(StalledTasks.UnreachedPrefix, StalledTasks.UnreachedLine(""));
+        var once = StalledTasks.UnreachedLine("x");
+        Assert.Equal(once, StalledTasks.UnreachedLine(once));
+        Assert.Equal("x", StalledTasks.WithoutUnreached(once));
+        Assert.Equal("", StalledTasks.WithoutUnreached(StalledTasks.UnreachedPrefix));
+        Assert.Equal("plain", StalledTasks.WithoutUnreached("plain"));
+    }
+
+    // Once a session works on it again (TakeBack) or joins it, the line is no longer true: the old one comes back.
+    [Theory]
+    [InlineData("take-back")]
+    [InlineData("join")]
+    public void A_session_reaching_the_task_again_puts_the_old_line_back(string how)
+    {
+        var handed = Claudes(TaskBoard.Empty, id1).SetStatusLine(id1, "Fix built", clock).Value.HandBack(id1, clock, unreached: true);
+
+        var board = how == "join" ? handed.Join(id1, Session("s2"), clock).Value : handed.TakeBack(id1, clock);
+
+        Assert.Equal("Fix built", Get(board, id1).StatusLine);
+    }
+
     [Fact]
     public void TakeBack_returns_a_handed_back_task_to_Claude_and_clears_the_mark()
     {

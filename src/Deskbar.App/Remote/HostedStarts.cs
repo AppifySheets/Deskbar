@@ -1108,7 +1108,7 @@ public sealed class HostedStarts : IDisposable
             }
         }
         // The rows carry every record the server keeps (plan R12), so a live hosted session none of them names is over: its
-        // record was dropped a day after it ended, or the server lost its file, or this PC paired another server (review
+        // record was dropped a week after it ended (HostedBook.KeepEndedRecord), or the server lost its file, or this PC paired another server (review
         // finding 2). Without this the task would hold a live session nothing could ever end. With several servers that
         // means this server's sessions, and those of a server no longer paired (finding 2 again: nobody else's rows can
         // end them); a session of another paired server is that server's rows' business.

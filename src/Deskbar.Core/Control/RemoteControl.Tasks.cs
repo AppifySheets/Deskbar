@@ -841,7 +841,10 @@ public sealed partial class RemoteControl
         // Task a87891ca: the question is a deploy hand-over (`task ask --deploy`), not something to answer.
         questionIsDeploy = task.QuestionIsDeploy,
         claudes = task.IsClaudes,
-        sessions = task.Sessions.Select(s => new { id = s.Id, folder = s.Folder, live = s.IsLive }).ToArray(),
+        // hosted and endedByYou (Deskbar task a72cc5e5): "live: false" alone did not let the manager tell a session a comment
+        // still reaches (one of this PC, resumed with it; one on the other PC whose server still keeps it) from one nothing
+        // reaches (ended by the user, CommentWake.EndedByUserNote; on the other PC and no longer kept there, HostedEndedNote).
+        sessions = task.Sessions.Select(s => new { id = s.Id, folder = s.Folder, live = s.IsLive, hosted = s.Hosted, endedByYou = s.EndedByUser }).ToArray(),
         comments = task.Comments.Count,
         updatedAt = task.UpdatedAt,
         important = task.Important,

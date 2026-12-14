@@ -55,8 +55,24 @@ public sealed record HostedBook(ValueList<HostedSession> Sessions)
     // so the client's re-send can start it again instead of waiting forever on a start that died with the process.
     public static readonly TimeSpan StartLimit = TimeSpan.FromMinutes(15);
 
-    // Ended and refused records are kept this long for the client to see, then dropped, unless still listed.
+    // Refused records are kept this long for the client to see, then dropped, unless still listed. Also the age past which
+    // a job that never wrote its last state no longer counts as waiting at its start (WaitsAtStart).
     public static readonly TimeSpan KeepEnded = TimeSpan.FromDays(1);
+
+    // ENDED RECORDS ARE KEPT A WEEK (Deskbar task a72cc5e5). The client sends a comment or one of Deskbar's own messages to a
+    // hosted session only while this book still names it (HostedActSender.Refusal), and the server then resumes it in its
+    // folder. Dropped after a day, as refused ones are, a task whose session ended on the server on a Friday could not be
+    // reached on the Monday: on 2026-12-14 three tasks whose pull requests had merged two days earlier answered the
+    // manager's comment with "This task's last Claude session ran on the other PC and has ended, so the comment was not
+    // sent", and the stalled ask had handed them back as "could not be reached", while each session's transcript and
+    // worktree were still on IT-PC094 and a resume would have carried the work on. A week matches how long the server
+    // keeps the client's copy of the task (RemoteHosting.KeepMirrored). A fresh worktree goes with its record
+    // (RemoteHosting.RemoveFresh), so it now stays a week too, still only when it holds nothing origin lacks.
+    public static readonly TimeSpan KeepEndedRecord = TimeSpan.FromDays(7);
+
+    // How long a finished record stays: a week for an ended session, which a comment can still resume, a day for anything
+    // else (a refused start, which has nothing to resume).
+    public static TimeSpan KeptFor(HostedSession record) => record.State == HostedState.Ended ? KeepEndedRecord : KeepEnded;
 
     // Deskbar task e88e67d0 (report #93, measured on IT-PC094 on 2026-12-13): a resumed session is listed with no process
     // until its new process shows (ClaudeSessions says the same of a local resume). A moved session's resume was read as
@@ -151,8 +167,8 @@ public sealed record HostedBook(ValueList<HostedSession> Sessions)
     // A poll of `claude agents`. A record whose session is listed with a process is running (again, if it had ended) and
     // learns its session id and busy state; listed without one, its process is gone and it has ended, UNLESS
     // `waitsAtStart` says the session waits on a question at its start; missing for ListLag past its last listing (or its
-    // start), it has ended. A start stuck past StartLimit is refused. Finished records go after KeepEnded unless their
-    // session is still listed.
+    // start), it has ended. A start stuck past StartLimit is refused. Finished records go after KeptFor (a week for an
+    // ended one, a day for a refused one) unless their session is still listed.
     //
     // THE WAITING CASE (Deskbar task d077ef48, measured on IT-PC094 on 2026-12-13 with CLI 2.1.346). A hosted start in a
     // repo whose .mcp.json servers were never approved on the server stops at Claude Code's approval question: its process
@@ -211,7 +227,7 @@ public sealed record HostedBook(ValueList<HostedSession> Sessions)
 
         return new(Sessions
             .Select(Judged)
-            .Where(s => s.State is HostedState.Starting or HostedState.Running || RowOf(s) is not null || now - s.Since <= KeepEnded)
+            .Where(s => s.State is HostedState.Starting or HostedState.Running || RowOf(s) is not null || now - s.Since <= KeptFor(s))
             .ToValueList());
     }
 

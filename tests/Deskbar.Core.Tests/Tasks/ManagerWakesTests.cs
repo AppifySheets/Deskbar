@@ -219,6 +219,19 @@ public sealed class ManagerWakesTests
         Assert.Equal([id1], wake.Record.HandedBack);
     }
 
+    // Deskbar task a72cc5e5: a task handed back because no session of it could be reached is not one a comment wakes, so
+    // the wake says UNREACHED and not to nudge it, with the old line, instead of the status line to nudge on.
+    [Fact]
+    public void A_hand_back_no_session_could_take_says_unreached_and_do_not_nudge()
+    {
+        var unreached = HandedBack(id1, At(10)) with { StatusLine = StalledTasks.UnreachedLine("PR 512 green") };
+
+        var wake = Assert.IsType<ManagerWake.Wake>(Plan(Record(), Board(unreached), At(45)));
+
+        Assert.Contains("UNREACHED, no session of it can be reached, so a comment wakes nothing. Do not nudge; list it for the user. PR 512 green", wake.Message);
+        Assert.DoesNotContain("status line \"", wake.Message);
+    }
+
     // ---- the relay while away (task 7290502b, ManagerWakes.Relay) -----------------------------------------------------
     //
     // The user's pick: tasks' questions go to the manager, for the phone, only while they are away from the PC (30

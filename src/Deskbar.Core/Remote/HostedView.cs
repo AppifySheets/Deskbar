@@ -38,7 +38,7 @@ public sealed record HostedLine(
 /// <summary>
 /// Everything this PC runs for the paired client. Client is that PC's machine name, as the link last heard it; none before
 /// a client ever connected. Lines are newest first: running and starting sessions, then the ended and refused ones the
-/// server keeps for a day (HostedBook.KeepEnded).
+/// server keeps for a while (HostedBook.KeptFor: a week for an ended one, a day for a refused one).
 /// </summary>
 public sealed record HostedView(string? Client, ValueList<HostedLine> Lines)
 {
