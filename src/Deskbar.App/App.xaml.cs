@@ -2711,6 +2711,9 @@ public partial class App : Application
                 // The command line's form waits for the move's checks, so a refusal is its answer (Deskbar-reports #88).
                 RestartOnChecked = (task, where) => sessionMover?.RestartChecked(task, where)
                     ?? Task.FromResult(Result.Failure<string>("Sessions can move to another machine only while the remote link runs.")),
+                // `task restart --after-turn` (Deskbar task baf4e710): a session on a server moving itself here.
+                RestartAfterTurn = (task, where) => sessionMover?.RestartAfterTurn(task, where)
+                    ?? Result.Failure<string>("Sessions can move to another machine only while the remote link runs."),
                 // `task start <id> --anyway` and `task hold <id>` (task baf83d68), the line menu's Start anyway and Hold.
                 // Its reply says what went (a new session, a waiting start, already working, or queued N behind).
                 StartAnyway = (task, folder) => claudeActions is { } starting ? starting.SaidOnTask(task.Id, starting.StartAnyway(task, folder)) : Result.Failure<string>(ClaudeActionsNotReady),
@@ -3218,7 +3221,11 @@ public partial class App : Application
             transcriptOf: session => claudeSessions?.TranscriptOf(session) ?? CSharpFunctionalExtensions.Maybe<string>.None,
             // And a comment the server's waiter took turns read only when no session of this PC still holds words for the
             // task in its inbox here (Deskbar task e27d08ab, HostedStarts.ReadOnServer).
-            waitsHere: commentInbox.Waiting);
+            waitsHere: commentInbox.Waiting,
+            // Before an auto start of an unpinned task leaves this PC, one cheap call asks whether the task needs this PC
+            // (Core.Remote.PlacementCheck, Deskbar task baf4e710); "this PC" pins it here and starts it here.
+            checkPlace: task => claudeSessions?.CheckPlace(task, remoteLink!.Servers)
+                ?? System.Threading.Tasks.Task.FromResult(CSharpFunctionalExtensions.Maybe<Core.Remote.PlacementNeed>.None));
         // And runs what those sessions report (their hooks and task commands, carried here by the server) against their
         // tasks, through the same gate and handlers as the pipe (remote sessions step 4).
         hostedCalls = new Remote.HostedCallRunner(tasks!, picturesLink, hostedStarts, RunControl, Path.Combine(AppPaths.NewStateDir, "remote"),
@@ -3250,7 +3257,9 @@ public partial class App : Application
             (taskId, session, kind, text, within) => hostedActs.Ask(taskId, session, kind, text, within),
             (task, session) => claudeActions?.SessionsOf(task).Any(view => view.Id == session.Id && view.State == Core.Tasks.SessionState.Working) ?? true,
             () => manager.State.ReposFolder, () => manager.State.ClaudeTaskModelInEffect, claudeHome, Path.Combine(AppPaths.NewStateDir, "remote"),
-            ClickTrace.Write);
+            ClickTrace.Write,
+            // For a session that moves itself once its turn ends (`task restart --after-turn`, Deskbar task baf4e710).
+            new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)));
         // And runs a question's command on the server its session runs on (the Run button, PR 3b).
         remoteRuns = new Remote.RemoteRunSender(tasks!, remoteLink!,
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),

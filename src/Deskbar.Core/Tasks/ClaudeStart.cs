@@ -270,6 +270,22 @@ public static class ClaudeStart
     public static IReadOnlyList<string> Arguments(TaskItem task, string model, bool runsSkill = false) =>
         ["--bg", "--model", model, .. AutoCompact, "--settings", RemoteControlOff, BypassInCycle, .. NameArgument(task.Title), FirstMessage(task, runsSkill)];
 
+    // A SESSION ON A SERVER IS TOLD HOW TO COME BACK (Deskbar task baf4e710). Sessions placed on a server that found their
+    // task needed the PC that keeps the task list (its infisical, production access, scripts outside the repo) parked the
+    // task with "needs Petre's PC" and waited for him to move it. The move exists (`task restart --on here`), and with
+    // --after-turn a session can ask for its own. This line, after the join line of a start that goes to a server
+    // (HostedStarts), says when and how. It goes past MaxMessage on purpose: the cap keeps the title from pushing the join
+    // line off the end, and this line is fixed and short; a command line on Windows takes 32,767 characters.
+    /// <summary>The start's arguments with <see cref="OnServerLine"/> after its first message (the last argument).</summary>
+    public static IReadOnlyList<string> OnServer(IReadOnlyList<string> arguments, Guid taskId, string owner) =>
+        arguments.Count == 0 ? arguments : [.. arguments.Take(arguments.Count - 1), arguments[^1] + "\n" + OnServerLine(taskId, owner)];
+
+    /// <summary>What a session started on a server reads after its join line (see above). <paramref name="owner"/> is the machine name of the PC that keeps the task list.</summary>
+    public static string OnServerLine(Guid taskId, string owner) =>
+        $"This session runs on a server, not on {owner}, the PC that keeps the task list. If the work turns out to need {owner} "
+        + "(its secrets or infisical, production access, a browser sign-in, files outside the repository), do not park the task waiting for it: "
+        + $"commit and push what you have, run deskbar task restart {taskId} --on here --after-turn, and end your turn. Deskbar moves this conversation to {owner}.";
+
     // BYPASS IN THE SHIFT+TAB CYCLE (Deskbar task 423db406; the owner asked for "auto, manual, bypass, etc." on the task's
     // page). claude's own help: "--allow-dangerously-skip-permissions: Enable bypassing all permission checks as an option,
     // without it being enabled by default". The session still starts in the user's own default mode; the flag only puts
