@@ -39,8 +39,10 @@ namespace Deskbar.Hosting;
 // One act the client asked for on a hosted session (remote sessions step 5, part A), as RemoteHosting hands it to the app
 // that carries it out: Kind is one of HostedActKind, SessionId the session's full id, ShortId the one `claude --bg` printed
 // (none when the record never learned it), Folder the server's own folder it runs in, Text the message of a comment.
+// WaitsAtStart: the last poll judged the session waiting on a question at its start (HostedBook.WaitsAtStart, Deskbar task
+// deeb36dd), so a comment for it is kept in its inbox for its first turn rather than refused.
 public sealed record HostedActRequest(string Kind, string SessionId, Maybe<string> ShortId, string Folder, string Text, long? TurnAgeMs = null,
-    bool IntoTurnOnly = false, bool StopsTurn = false);
+    bool IntoTurnOnly = false, bool StopsTurn = false, bool WaitsAtStart = false);
 
 // What carrying an act out came to: the road (HostedActRoad), and for a keep-warm round's end the reply's call (part B).
 // WithUnread: a stop and send that carried messages the session had not read yet (HostedActDone.WithUnread).
@@ -571,7 +573,8 @@ public sealed class RemoteHosting : IDisposable
                     or HostedActKind.AnswerStart
                 ? await Carry(new HostedActRequest(request.Kind, known.Value.SessionId ?? request.SessionId,
                     known.Value.ShortId.AsMaybe(), known.Value.Folder, request.Text, request.TurnAgeMs,
-                    request.IntoTurnOnly, request.StopsTurn)).ConfigureAwait(false)
+                    request.IntoTurnOnly, request.StopsTurn,
+                    WaitsAtStart: lastWaiting.Contains(known.Value.SessionId ?? request.SessionId))).ConfigureAwait(false)
                 : Result.Failure<HostedActOutcome>($"this server does not know the act {request.Kind}");
         trace($"remote hosting: {request.Kind} {request.Id:N} for {request.SessionId} of task {request.TaskId}: {(done.IsSuccess ? done.Value.Road : done.Error)}");
         // An End or a Leave that worked ends the record now (Deskbar task e88e67d0, bug 2). It used to stay Running until
@@ -1273,6 +1276,7 @@ public sealed class RemoteHosting : IDisposable
             .Where(x => x.Row is { HasProcess: false } && WaitsAtStart(x.Record, x.Row, now))
             .Select(x => x.Row!.SessionId)
             .ToHashSet();
+        lastWaiting = waiting;
         lock (gate)
         {
             // Judged as of when the list was read, not now (Deskbar task 38c80a1e, HostedBook.Seen): it can arrive minutes late.
@@ -1293,6 +1297,11 @@ public sealed class RemoteHosting : IDisposable
     }
 
     readonly Func<string, Maybe<DateTimeOffset>> jobBegan;
+
+    // The sessions the last poll judged waiting at their start (Polled's `waiting`), for a comment's act (Deskbar task
+    // deeb36dd): the same test the rows carry, so a comment is kept only for a session that really waits, never for one
+    // that is listed without a process because it ended. Replaced whole on each poll; read from the act's pool thread.
+    volatile IReadOnlySet<string> lastWaiting = new HashSet<string>();
 
     // The files' half of HostedBook.Seen's waiting test, for a record whose session is listed with no process: no
     // transcript where Claude Code writes it for the record's folder, a job record that is not final, a job begun within a

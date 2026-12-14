@@ -269,7 +269,19 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         // watch again. Only with the waiter lapsed: a live one takes the comment from the inbox at once, job or no job.
         var jobOnly = !settling && row is { HasValue: true, Value: { Background: true, HasProcess: true, Busy: true, TurnOver: true, WaitsOnPrompt: false, ShortId.HasValue: true } }
             && inbox.Lapsed(request.SessionId);
-        var plan = settling
+        // A SESSION THAT HAS NOT BEGUN KEEPS THE COMMENT FOR ITS FIRST TURN (Deskbar task deeb36dd, 2026-12-14). A session
+        // waiting on a question at its start (the MCP servers', HostedBook's THE WAITING CASE) is listed here but has
+        // written no transcript yet, so PlanFor found nothing it could resume and answered "No session of this task can be
+        // resumed, so the comment was not sent to Claude": wrong, since the session is there and only waits, and the
+        // comment was dropped. On the report's task the person asked "what is going on" twice and got that line each time.
+        // For a session the last poll judged waiting (RemoteHosting's lastWaiting, HostedBook.WaitsAtStart: listed with no
+        // process, no transcript, its job not final and begun within a day) the comment goes into its inbox instead: once
+        // the question is answered the session begins, and its first turn's Stop hook hands the comment over. No resume and
+        // no stop: either would start the session into the same question. Nor a pickup watch, whose stop and resume would
+        // do the same. Not every row without a transcript (review): an ended session stays listed with no process, and its
+        // inbox would be read by nobody, so that one keeps the plain refusal.
+        var unbegun = !settling && request.WaitsAtStart && row.HasValue && !sessions.TranscriptExists(session);
+        var plan = settling || unbegun
             ? new WakePlan.Inbox(request.SessionId)
             : jobOnly
                 ? new WakePlan.StopThenResume(session, row.Value.ShortId.Value)
@@ -282,7 +294,7 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         // A resume marks the session resumed as well (see `resumed`): a ticked comment right after it spares the new turn.
         if (plan is WakePlan.Resume or WakePlan.StopThenResume) MarkResumed(request.SessionId);
         else if (plan is WakePlan.Inbox) Touch(request.SessionId);
-        trace($"hosted acts: comment for {request.SessionId} goes by {plan.GetType().Name}");
+        trace($"hosted acts: comment for {request.SessionId} goes by {plan.GetType().Name}{(unbegun ? " (the session has not begun: it waits at its start)" : "")}");
         return plan switch
         {
             // Not running yet listed as needing the inbox: its orphaned waiter is retired first, so the message waits for
@@ -293,7 +305,7 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
                 // the inbox ahead of this comment and the waiter hands both over at once (Deskbar task 9bb5abef).
                 .Bind(() => midTurnLive ? inbox.Deliver(id, request.Text) : inbox.DeliverAfterTurn(id, request.Text))
                 // An idle session's waiter is trusted to claim it at once; WatchPickup checks that it did (task 2a40fdf5).
-                .Tap(() => WatchPickup(request, settling, row))
+                .Tap(() => WatchPickup(request, settling || unbegun, row))
                 .Map(() => HostedActRoad.Inbox),
             WakePlan.Resume => await ResumedWithStranded(request, HostedActRoad.Resumed),
             WakePlan.StopThenResume(_, var shortId) => await StopFirst(shortId) is { IsFailure: true } notStopped
