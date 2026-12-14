@@ -118,8 +118,12 @@ public sealed class RemoteHosting : IDisposable
         Func<string, string, string>? transcriptPathFor = null, Func<HostedRunRequest, IObservable<HostedRunPiece>>? run = null,
         Func<string, Maybe<HostedOutcome>>? outcomeOf = null, Func<string, Maybe<DateTimeOffset>>? jobBegan = null,
         Func<string, bool>? unread = null, string? picturesFolder = null,
-        Action<IReadOnlyCollection<string>>? approveMoves = null)
+        Action<IReadOnlyCollection<string>>? approveMoves = null, Func<IReadOnlyList<string>>? logins = null)
     {
+        // Deskbar task ca4f20b4: this PC's Claude logins (ClaudeAccountSwitch.Logins, uuids only), sent with the rows
+        // (HostedRows.Logins) so the client can approve this PC's account before a session started here resumes there or on
+        // another server. None by default (a rig, the Linux host): the rows carry none, as before.
+        this.logins = logins;
         // Deskbar task db1f200c: approves, in this PC's .claude.json, the moves between the client's Claude logins carried on
         // a start (StartHosted.Logins) and this PC's own, before the session runs (Run). None by default (a rig, the Linux
         // host until it has one): nothing is approved, and a session started as an account this PC never saw may stop on
@@ -1495,6 +1499,14 @@ public sealed class RemoteHosting : IDisposable
     // Whether words wait in a hosted session's inbox here (see the constructor); null when this host has no inbox to look in.
     readonly Func<string, bool>? unread;
     readonly Action<IReadOnlyCollection<string>>? approveMoves;
+    readonly Func<IReadOnlyList<string>>? logins;
+
+    // The logins last read for the rows, and when (Environment.TickCount64). The rows go after every poll, and a read opens
+    // .claude.json (which can be large) and decrypts the stored accounts, so it is read again only once LoginsEvery has
+    // passed. Touched only inside SendRowsInTurn, which the sending semaphore runs one at a time.
+    ValueList<string> loginsRead = [];
+    long loginsReadAt = long.MinValue;
+    static readonly TimeSpan LoginsEvery = TimeSpan.FromMinutes(1);
 
     // ONE SEND AT A TIME (review of the branch): the rows are taken, then the transcripts read for their warmth, which takes
     // a varying while; two polls close together could otherwise send their rows out of order, and the client would hold the
@@ -1560,6 +1572,14 @@ public sealed class RemoteHosting : IDisposable
                     : row)
                 .ToValueList(),
         };
+        // This PC's Claude logins (Deskbar task ca4f20b4, HostedRows.Logins), at most once a minute from the files; a read
+        // that throws keeps the last ones (ClaudeAccountSwitch.Logins traces its own failures and gives none).
+        if (logins is { } read && (loginsReadAt == long.MinValue || Environment.TickCount64 - loginsReadAt >= (long)LoginsEvery.TotalMilliseconds))
+        {
+            loginsRead = Result.Try(() => read().ToValueList()).GetValueOrDefault(loginsRead);
+            loginsReadAt = Environment.TickCount64;
+        }
+        rows = rows with { Logins = loginsRead };
         var sent = await link.ToClient(rows).ConfigureAwait(false);
         if (sent.IsFailure) trace($"remote hosting: rows not sent: {sent.Error}");
     }

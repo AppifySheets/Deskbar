@@ -59,6 +59,7 @@ public sealed class SessionMover : IDisposable
     readonly Func<TaskItem, TaskSession, bool> working;
     readonly Func<string?> reposFolder;
     readonly Func<string> model;
+    readonly Action? approveAccounts;
     readonly string claudeHome;
     readonly Action<string> trace;
     readonly CompositeDisposable subscriptions = new();
@@ -78,8 +79,12 @@ public sealed class SessionMover : IDisposable
     public SessionMover(TaskService tasks, IRemoteLink link, IGit git, HostedStarts starts, HostedTranscripts mirror, ClaudeSessions sessions,
         Func<Guid, TaskSession, string, string, TimeSpan, Task<Result<HostedActDone>>> askServer, Func<TaskItem, TaskSession, bool> working,
         Func<string?> reposFolder, Func<string> model, string claudeHome, string stateFolder, Action<string> trace,
-        System.Reactive.Concurrency.IScheduler? ui = null)
+        System.Reactive.Concurrency.IScheduler? ui = null, Action? approveAccounts = null)
     {
+        // Deskbar task ca4f20b4: approves the moves between this PC's Claude accounts and the ones the servers reported
+        // (ClaudeAccountSwitch.ApproveCarried), run on the pool right before a session moved here resumes (ToHere). None by
+        // default (the tests): nothing is approved, as before.
+        this.approveAccounts = approveAccounts;
         underWayFile = Path.Combine(stateFolder, "moves-under-way.json");
         packages = Path.Combine(stateFolder, "moves");
         this.tasks = tasks;
@@ -772,6 +777,13 @@ public sealed class SessionMover : IDisposable
             .Bind(() => auto ? Result.Success() : tasks.SetStartOn(taskId, SessionHosting.Here))
             .Bind(() => tasks.Join(taskId, here));
         if (joined.IsFailure) return Result.Failure<string>(joined.Error);
+        // THE SERVER'S ACCOUNT (Deskbar task ca4f20b4): a session started on a server belongs to the account signed in
+        // there, which this PC may never have signed in to; without the move approved in .claude.json it stops at its next
+        // turn on "This session belongs to another account", which a background session cannot answer. The server's logins
+        // came with its rows and were approved then, but every running session here rewrites .claude.json and may have put
+        // an older copy back since, so they are approved again now, last before the resume. Never fails the move: a failure
+        // is traced inside and costs only the picker.
+        if (approveAccounts is { } approve) await Task.Run(approve);
         // Woken as the busy hold's carry-on would have woken it, for an automatic move: Deskbar's own wake, not his.
         var resumed = await sessions.ResumeWith(taskId, here,
             message ?? SessionMove.ResumeMessage(taskId, from, "this PC", startsFrom, applied.GetValueOrDefault(), How(auto, from, "this PC")),
