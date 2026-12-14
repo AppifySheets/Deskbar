@@ -136,7 +136,8 @@ public class InboxTabsTests
 
     // The All tab (the owner: "let's add all tasks here as well"): every line of the other three, each once, Needs you's
     // first, then Claude's, then Notes', each in its own tab's order; its count is theirs added up. No line is sorted
-    // INTO All: each line's own tab stays one of the three.
+    // INTO All: each line's own tab stays one of the three. Since task 03b603f9 the working and pending lines come first,
+    // above Needs you's (A_starting_task_and_the_working_and_pending_lines_lead_the_claude_and_all_tabs).
     [Fact]
     public void All_holds_the_other_tabs_lines_in_their_order_and_counts_them()
     {
@@ -148,7 +149,10 @@ public class InboxTabsTests
         var view = Inbox(Busy);
 
         var three = new[] { InboxTab.NeedsYou, InboxTab.Claude, InboxTab.Notes };
-        Assert.Equal(three.SelectMany(tab => view.In(tab)).Select(l => l.Id), view.In(InboxTab.All).Select(l => l.Id));
+        static bool OnTop(InboxLine l) => l.Section is InboxSection.Starting or InboxSection.WorkingNow or InboxSection.WaitingForSlot;
+        var claude = view.In(InboxTab.Claude);
+        Assert.Equal(claude.Where(OnTop).Concat(view.In(InboxTab.NeedsYou)).Concat(claude.Where(l => !OnTop(l))).Concat(view.In(InboxTab.Notes)).Select(l => l.Id),
+            view.In(InboxTab.All).Select(l => l.Id));
         Assert.Equal(three.Sum(tab => view.Count(tab)), view.Count(InboxTab.All));
         Assert.Equal(Listed(Busy).Count, view.Count(InboxTab.All));
         Assert.DoesNotContain(view.Lines, l => l.Tab == InboxTab.All);
@@ -253,10 +257,11 @@ public class InboxTabsTests
     }
 
     // Task f9b7a6cc: a task whose resume or start the cap holds back runs nothing, so it leaves the working and idle lines
-    // for "Waiting for a slot", below Idle and above the usage limit. A held resume's task has a live session (the Claude
-    // working block); a held start's task has none yet (its quadrant). Both land in the Claude tab.
+    // for "Waiting for a slot". A held resume's task has a live session (the Claude working block); a held start's task
+    // has none yet (its quadrant). Both land in the Claude tab, right under Working now since task 03b603f9 (pending
+    // with working on top), above Idle and the usage limit.
     [Fact]
-    public void A_task_held_by_the_cap_waits_for_a_slot_below_idle_and_above_the_usage_limit()
+    public void A_task_held_by_the_cap_waits_for_a_slot_under_working_and_above_idle()
     {
         var k = EveryKind();
         var heldResume = Claudes("Resume held", "s7");
@@ -268,8 +273,8 @@ public class InboxTabsTests
 
         var view = InboxTabs.Split(listed, nested, board, Limited, Busy, waitsForSlot: Waits);
 
-        Assert.Equal([(InboxSection.WorkingNow, k.Working), (InboxSection.Idle, k.Idle),
-                (InboxSection.WaitingForSlot, heldResume), (InboxSection.WaitingForSlot, heldStart), (InboxSection.UsageLimit, k.Limited)],
+        Assert.Equal([(InboxSection.WorkingNow, k.Working), (InboxSection.WaitingForSlot, heldResume), (InboxSection.WaitingForSlot, heldStart),
+                (InboxSection.Idle, k.Idle), (InboxSection.UsageLimit, k.Limited)],
             Sections(view, InboxTab.Claude));
         Assert.Equal(("Waiting for a slot", "starts when one frees"), InboxTabs.CaptionOf(InboxSection.WaitingForSlot));
         // Without the test (the bar's lines, a caller that does not know the cap) nothing moves: the held resume is idle.
@@ -299,10 +304,11 @@ public class InboxTabsTests
         var view = InboxTabs.Split(listed, nested, board, Limited, Busy, waitsForSlot: Waits, waitsForMachine: Machine);
 
         // The sections in order; inside Machine busy the List's own order stands, which these tests do not pin.
-        Assert.Equal([InboxSection.WorkingNow, InboxSection.Idle, InboxSection.WaitingForSlot,
+        // Waiting for a slot sits right under Working now since task 03b603f9.
+        Assert.Equal([InboxSection.WorkingNow, InboxSection.WaitingForSlot, InboxSection.Idle,
                 InboxSection.MachineBusy, InboxSection.MachineBusy, InboxSection.MachineBusy, InboxSection.UsageLimit],
             view.In(InboxTab.Claude).Select(l => l.Section));
-        Assert.Equal([k.Working, k.Idle, capped], view.In(InboxTab.Claude).Take(3).Select(l => l.Id));
+        Assert.Equal([k.Working, capped, k.Idle], view.In(InboxTab.Claude).Take(3).Select(l => l.Id));
         Assert.Equal(new[] { paused, told, queued }.Order(), view.In(InboxTab.Claude).Where(l => l.Section == InboxSection.MachineBusy).Select(l => l.Id).Order());
         Assert.Equal(k.Limited, view.In(InboxTab.Claude).Last().Id);
         Assert.All(view.Lines.Where(l => l.Section == InboxSection.MachineBusy), l => Assert.Equal(InboxMark.MachineBusy, l.Mark));
@@ -446,6 +452,34 @@ public class InboxTabsTests
         Assert.Equal(InboxMark.Note, view.Lines.Single(l => l.Id == mine).Mark);
         Assert.Contains(view.In(InboxTab.Notes), l => l.Id == mine);
         Assert.Equal(("Not started", "Claude's, no session yet"), InboxTabs.CaptionOf(InboxSection.NotStarted));
+    }
+
+    // Task 03b603f9 (Petre: "put working and pending at the top, not bottom in the inbox, so when i add a task, it's at the
+    // top of the list immediately"): a task whose start is in flight leaves Not started for Starting, and Starting, Working
+    // now and Waiting for a slot head the Claude tab and the All tab, above every question.
+    [Fact]
+    public void A_starting_task_and_the_working_and_pending_lines_lead_the_claude_and_all_tabs()
+    {
+        var k = EveryKind();
+        var added = Note("Just added");
+        Change(b => b.Assign(added, Assignee.Claude, clock));
+        var queued = Note("Start held");
+        Change(b => b.SetStatusLine(queued, "Waits to start: 10 task sessions are running", clock));
+        static bool Waits(TaskItem task) => task.StatusLine.StartsWith("Waits to ", StringComparison.Ordinal);
+        var (listed, nested) = TaskViews.UnderParents(TaskViews.Grouped(board, TaskFilter.Open, TaskWorkspaceFilter.All, busy: Busy));
+
+        var view = InboxTabs.Split(listed, nested, board, Limited, Busy, waitsForSlot: Waits, starting: t => t.Id == added);
+
+        var top = new[] { (InboxSection.Starting, added), (InboxSection.WorkingNow, k.Working), (InboxSection.WaitingForSlot, queued) };
+        Assert.Equal(top, Sections(view, InboxTab.Claude).Take(3));
+        Assert.Equal(top, Sections(view, InboxTab.All).Take(3));
+        // Needs you keeps its own order, the question first.
+        Assert.Equal(k.Asking, view.In(InboxTab.NeedsYou).First().Id);
+        Assert.Equal(InboxTab.Claude, view.Lines.Single(l => l.Id == added).Tab);
+        Assert.Equal(("Starting", "a session is on its way"), InboxTabs.CaptionOf(InboxSection.Starting));
+        // Without the test the same task is not started, last in the Claude tab, as before.
+        var before = InboxTabs.Split(listed, nested, board, Limited, Busy, waitsForSlot: Waits);
+        Assert.Equal((InboxSection.NotStarted, added), Sections(before, InboxTab.Claude).Last());
     }
 
     // A subtask drawn under its parent goes where the parent goes, even when its own state would put it elsewhere; its

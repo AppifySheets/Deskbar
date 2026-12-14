@@ -27,6 +27,13 @@ namespace Deskbar.Core.Tasks;
 //     newest state change first. Running is the most current thing there is, and the session cap keeps it short;
 //   * Questions: the lines waiting on Petre's answer (Asks, AsksPermission, ReadyToMerge), newest question first;
 //   * then the rest by the local day of their latest activity: Today, Yesterday, Earlier.
+// PENDING JOINS RUNNING ON TOP (Deskbar task 03b603f9, Petre: "put working and pending at the top, not bottom in the
+// inbox, so when i add a task, it's at the top of the list immediately, and in recents too"). A task he has just added
+// with Claude started has no session yet, so it wore no working mark and sat under Today, below every running line and
+// every question. Now the tab opens with the same three sections the other tabs put on top (InboxSection's comment):
+// Starting (a start in flight, the line Split placed there), Working now, then Waiting for a slot (a start or resume the
+// session cap holds, which runs as soon as one frees), then Questions, then the days. Like a running line, a pending one is
+// in the tab however old the task and whoever filed it.
 // A line's ACTIVITY is the latest of when the task was added, when its state began (the line's own time, InboxLine.Since:
 // when it asked, finished, last updated) and Petre's own last comment on it. The copy's time is set to that activity, so
 // the time the line shows is the time it is ordered by, and a comment he just wrote reads "now". The two top tiers keep
@@ -68,9 +75,9 @@ public static class InboxRecent
                 .Select(x => (x.Line, Task: x.Task.Value, Active: ActivityOf(x.Line, x.Task.Value)))
                 // Days before today; an activity stamped later than the clock (another machine's clock, a hand edit) is today's.
                 .Select(x => (x.Line, x.Task, x.Active, Ago: Math.Max(0, today.DayNumber - DayOf(x.Active, zone).DayNumber)))
-                .Where(x => x.Line.Mark == InboxMark.Working || AddedByYou(x.Task) && x.Ago < Days)
-                .Select(x => (x.Line, x.Active, Section: SectionOf(x.Line.Mark, x.Ago)))
-                // Tier by section (the enum's order puts Questions above WorkingNow, so the tier is spelled out), then the
+                .Where(x => OnTop(x.Line) || AddedByYou(x.Task) && x.Ago < Days)
+                .Select(x => (x.Line, x.Active, Section: SectionOf(x.Line, x.Ago)))
+                // Tier by section (spelled out, so the days' place in the enum does not matter), then the
                 // newest activity first. Stable, so two lines active in the same instant keep the order the other tabs give them.
                 .OrderBy(x => TierOf(x.Section))
                 .ThenByDescending(x => x.Active)
@@ -104,10 +111,19 @@ public static class InboxRecent
     /// </summary>
     public static bool AddedByYou(TaskItem task) => !task.FiledBySession;
 
-    // The line's caption in the tab: Working now, Questions, else the day of its latest activity.
-    static InboxSection SectionOf(InboxMark mark, int daysAgo) =>
-        mark == InboxMark.Working ? InboxSection.WorkingNow
-        : Asks(mark) ? InboxSection.Questions
+    // The lines that are in the tab whatever their age and whoever filed them (task 03b603f9): starting, working, or
+    // waiting for a slot. Starting is read from the section Split gave the line (no mark says it), the other two from the
+    // mark, as the run chip reads them.
+    static bool OnTop(InboxLine line) =>
+        line.Section == InboxSection.Starting || line.Mark is InboxMark.Working or InboxMark.WaitsForSlot;
+
+    // The line's caption in the tab: Starting, Working now, Waiting for a slot, Questions, else the day of its latest
+    // activity.
+    static InboxSection SectionOf(InboxLine line, int daysAgo) =>
+        line.Section == InboxSection.Starting ? InboxSection.Starting
+        : line.Mark == InboxMark.Working ? InboxSection.WorkingNow
+        : line.Mark == InboxMark.WaitsForSlot ? InboxSection.WaitingForSlot
+        : Asks(line.Mark) ? InboxSection.Questions
         : daysAgo switch
         {
             0 => InboxSection.AddedToday,
@@ -115,12 +131,15 @@ public static class InboxRecent
             _ => InboxSection.AddedEarlier,
         };
 
-    // The caption's place in the tab: running first, questions next, then the days in their own order.
+    // The caption's place in the tab: starting, running and waiting for a slot first, questions next, then the days in
+    // their own order.
     static int TierOf(InboxSection section) => section switch
     {
-        InboxSection.WorkingNow => 0,
-        InboxSection.Questions => 1,
-        _ => 2,
+        InboxSection.Starting => 0,
+        InboxSection.WorkingNow => 1,
+        InboxSection.WaitingForSlot => 2,
+        InboxSection.Questions => 3,
+        _ => 4,
     };
 
     // The calendar day a time falls on in the zone.

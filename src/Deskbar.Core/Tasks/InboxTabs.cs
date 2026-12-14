@@ -10,9 +10,10 @@ namespace Deskbar.Core.Tasks;
 //   Needs you   the questions (waiting on you), the tasks handed back because their session went quiet, the tasks
 //               that only wait for his merge, those that only wait for his deploy, then the Done tasks (full discs before rings, as the List's pinned block
 //               orders them);
-//   Claude      the List's Claude working block: working now, then the ones waiting for a pull request's merge, then
-//               idle, then the ones waiting for a slot under the cap on running sessions, then the ones the busy
-//               machine holds back, then the ones stopped on the usage limit;
+//   Claude      the List's Claude working block: starting, working now and waiting for a slot under the cap on running
+//               sessions first (task 03b603f9, see InboxSection), then his replies, the ones waiting for a pull
+//               request's merge, idle, then the ones the busy machine holds back, then the ones stopped on the usage
+//               limit;
 //   Notes       the List's four quadrants, captioned in plain words (Do first, Plan, Quick ones, Someday).
 //
 // THE INPUT IS THE LIST'S OWN GROUPS, after every filter and after the Subtasks checkbox has folded what it folds
@@ -34,9 +35,10 @@ namespace Deskbar.Core.Tasks;
 //
 // A FOURTH TAB, ALL (the owner: "let's add all tasks here as well"), holds every line the other three hold, each once. It
 // is not a place a line is sorted into: a line's own Tab is always one of the three, and All is only a way of looking at
-// them together (InboxView.Count and In answer for it from the three). Its order is the one the lines already have,
-// Needs you's lines first, then Claude's, then Notes', each in its own tab's order under its own captions: Split sorts
-// the lines by section, and the sections are declared tab by tab, so that order costs nothing and the captions still say
+// them together (InboxView.Count and In answer for it from the three). Its order is the one the lines already have:
+// since task 03b603f9 the starting, working and slot-waiting lines first (see InboxSection), then Needs you's lines, then
+// the rest of Claude's, then Notes', each in its own tab's order under its own captions: Split sorts
+// the lines by section, and the sections are declared tab by tab (but for those three), so that order costs nothing and the captions still say
 // which part a line is in. The List's order (WaitingOnYou, Claude working, the quadrants, Done last) was the other
 // candidate; it was not taken because it would part a tab's sections (Finished would go to the end, away from the
 // questions) and the captions would no longer match any tab's. All is declared last: its card is the row's last.
@@ -134,7 +136,17 @@ public enum InboxFilter { Status, Claude, Workspace, Assignee, Goal, WaitingForM
 // task was added (InboxRecent); since task 2a38121c by the day of its latest activity, under Working now and Questions,
 // which the tab borrows (the names stay, so no stored or traced number changes). They hold only the Recent tab's copies, never a line of the other tabs, so where they sit
 // in the order matters only among themselves: after Someday, before Matches, which stays last.
-public enum InboxSection { Pinned, Permissions, Questions, WentQuiet, Merges, Deploys, Finished, Replied, WorkingNow, WaitingForMerge, Idle, WaitingForSlot, MachineBusy, UsageLimit, HeldByYou, NotStarted, DoFirst, Plan, QuickOnes, Someday, AddedToday, AddedYesterday, AddedEarlier, Matches }
+// WORKING AND PENDING ON TOP (Deskbar task 03b603f9, Petre: "put working and pending at the top, not bottom in the inbox,
+// so when i add a task, it's at the top of the list immediately, and in recents too"). Starting (a start in flight, see
+// ForStarting), WorkingNow and WaitingForSlot are declared right after Pinned, so Split's OrderBy puts them above every
+// other section in every tab that holds them: on top of the Claude tab, and on top of All, above even the questions. They
+// are what moves right now or is about to, the same tasks the bar's "running · pending" chip lists first (ClaudeRuns), and a
+// task he has just added with Claude started is the newest of them, so he finds it at the top instead of under the Needs
+// you part and below every idle and held line, where "Not started" (its section until its session showed up) used to put
+// it. Needs you keeps its own order: none of the three is in it. The holds that wait for a reset or for him (Machine busy,
+// Usage limit, Held by you) stay low: the chip calls a limit stop pending too, but it can last hours, and a hundred of them
+// on top would bury the questions. Replied, which used to head the Claude tab, now comes right after these three.
+public enum InboxSection { Pinned, Starting, WorkingNow, WaitingForSlot, Permissions, Questions, WentQuiet, Merges, Deploys, Finished, Replied, WaitingForMerge, Idle, MachineBusy, UsageLimit, HeldByYou, NotStarted, DoFirst, Plan, QuickOnes, Someday, AddedToday, AddedYesterday, AddedEarlier, Matches }
 
 /// <summary>
 /// A line's state mark: one shape per state, so the marks are told apart without their colours (spec, "A line").
@@ -248,7 +260,7 @@ public static class InboxTabs
     {
         InboxSection.Permissions or InboxSection.Questions or InboxSection.WentQuiet or InboxSection.Merges or InboxSection.Deploys
             or InboxSection.Finished => InboxTab.NeedsYou,
-        InboxSection.Replied or InboxSection.WorkingNow or InboxSection.WaitingForMerge or InboxSection.Idle or InboxSection.WaitingForSlot or InboxSection.MachineBusy or InboxSection.UsageLimit or InboxSection.HeldByYou or InboxSection.NotStarted => InboxTab.Claude,
+        InboxSection.Starting or InboxSection.Replied or InboxSection.WorkingNow or InboxSection.WaitingForMerge or InboxSection.Idle or InboxSection.WaitingForSlot or InboxSection.MachineBusy or InboxSection.UsageLimit or InboxSection.HeldByYou or InboxSection.NotStarted => InboxTab.Claude,
         InboxSection.AddedToday or InboxSection.AddedYesterday or InboxSection.AddedEarlier => InboxTab.Recent,
         // A pinned line's own tab comes from the section its state would give it (Split), never from Pinned; Notes only
         // answers for a caller that asks about the section itself.
@@ -269,6 +281,8 @@ public static class InboxTabs
         InboxSection.Deploys => ("To deploy", "merged, not running yet"),
         InboxSection.Finished => ("Finished", "check, then close"),
         InboxSection.Replied => ("Your reply", "Claude's turn"),
+        // A start in flight (task 03b603f9): asked for, its session not found yet; it is a "Working now" line moments later.
+        InboxSection.Starting => ("Starting", "a session is on its way"),
         InboxSection.WorkingNow => ("Working now", ""),
         InboxSection.WaitingForMerge => ("Waiting for merge", "pull request open, nothing asked"),
         InboxSection.Idle => ("Idle", "finished a turn, asked nothing"),
@@ -324,11 +338,13 @@ public static class InboxTabs
     /// MachineLoadReport.WaitsForMachine); none leaves such a task where it was, idle or waiting for a slot.</param>
     /// <param name="rechecking">Whether Claude is at work on a recheck he pressed (task d2ad43c0,
     /// RepliedTasks.RecheckUnderWay): a deploy wait shows the working mark meanwhile. None: never.</param>
+    /// <param name="starting">Whether a start of the task is in flight (task 03b603f9, ClaudeTaskActions.Starting in the
+    /// app): its line goes under Starting, on top. None: never.</param>
     public static InboxView Split(IReadOnlyList<TaskGroup> listed, IReadOnlySet<Guid> nested, TaskBoard board,
         Func<TaskItem, bool> stoppedOnLimit, Func<TaskItem, bool>? busy = null, Func<TaskItem, bool>? hollow = null, bool tabbed = true,
         Func<TaskItem, bool>? asksPermission = null, Func<TaskItem, bool>? @unchecked = null, Func<TaskItem, bool>? waitsForSlot = null,
         IReadOnlyDictionary<Guid, TaskGroupKind>? ownKinds = null, Func<TaskItem, bool>? replied = null, Func<TaskItem, bool>? waitsForMerge = null,
-        Func<TaskItem, bool>? waitsForMachine = null, Func<TaskItem, bool>? rechecking = null)
+        Func<TaskItem, bool>? waitsForMachine = null, Func<TaskItem, bool>? rechecking = null, Func<TaskItem, bool>? starting = null)
     {
         // A BLOCK LEAVES QUESTIONS ONLY WHEN NOTHING IN IT STILL ASKS (task 1500626c, review finding). A line drawn under
         // its parent goes where its parent's block goes, so a parent he replied to would take a subtask's unanswered
@@ -344,7 +360,7 @@ public static class InboxTabs
         // its parent counts with the parent's block, as before.
         // The section a line's state gives it: the List's group first, then the moves the mark decides (each ForX below).
         InboxSection Place(TaskGroupKind kind, TaskItem task, InboxMark mark) =>
-            ForHeld(ForMachine(ForMerge(ForReply(ForMergeAsk(ForDeploy(SectionOf(kind, task, stoppedOnLimit, asksPermission, waitsForSlot), mark), mark), mark), mark), mark), mark);
+            ForStarting(ForHeld(ForMachine(ForMerge(ForReply(ForMergeAsk(ForDeploy(SectionOf(kind, task, stoppedOnLimit, asksPermission, waitsForSlot), mark), mark), mark), mark), mark), mark), task, starting);
         InboxTab TabUnder(TaskItem task, InboxSection section, InboxSection own, InboxMark mark) =>
             section == InboxSection.Pinned && ownKinds is not null && ownKinds.TryGetValue(task.Id, out var kind)
                 ? TabOf(Place(kind, task, mark))
@@ -453,6 +469,15 @@ public static class InboxTabs
     static InboxSection ForHeld(InboxSection section, InboxMark mark) =>
         mark == InboxMark.HeldByYou && section != InboxSection.Matches && TabOf(section) != InboxTab.NeedsYou
             ? InboxSection.HeldByYou : section;
+
+    // A task whose start is in flight goes to Starting (task 03b603f9, see the enum's comment): asked for, its session not
+    // found yet (ClaudeSessions.Starting). It wins over every other section but Matches (a closed or snoozed task under its
+    // own filter), as the run chip's "starting" wins over every other phase (ClaudeRuns.PhaseOf): the press he just made is
+    // the newest news about the task. In practice it moves a new task from Not started, its quadrant or Idle; once the
+    // session is found the line is Working now (or Waiting for a slot, if the cap holds it), still on top. The mark is left
+    // as MarkOf gives it, so this only decides where the line is drawn, not what it shows.
+    static InboxSection ForStarting(InboxSection section, TaskItem task, Func<TaskItem, bool>? starting) =>
+        starting?.Invoke(task) == true && section != InboxSection.Matches ? InboxSection.Starting : section;
 
     /// <summary>
     /// Claude's work that no session has taken up yet (task 72358c2f): open, assigned to Claude, no session ever on it.

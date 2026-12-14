@@ -113,6 +113,6 @@ public static class BarKinds
         BarKind.ToMerge => [InboxSection.Merges],
         BarKind.ToDeploy => [InboxSection.Deploys],
         BarKind.Finished => [InboxSection.Finished],
-        _ => [InboxSection.Replied, InboxSection.WorkingNow, InboxSection.Idle, InboxSection.WaitingForSlot, InboxSection.MachineBusy, InboxSection.UsageLimit, InboxSection.HeldByYou],
+        _ => [InboxSection.Starting, InboxSection.WorkingNow, InboxSection.WaitingForSlot, InboxSection.Replied, InboxSection.Idle, InboxSection.MachineBusy, InboxSection.UsageLimit, InboxSection.HeldByYou],
     };
 }
