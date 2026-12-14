@@ -41,6 +41,9 @@ public sealed class HostedCommandRuns(Func<RunTools> tools, Action<string> trace
     const int MaxPiece = 64 * 1024;
     // As a local run is given up (ClaudeTaskActions.RunGivenUp): no run holds the link's bookkeeping for more than a day.
     static readonly TimeSpan GivenUp = TimeSpan.FromHours(12);
+    // A run over SSH (Deskbar task 3cd9ec44) that the client's terminal has not started by then never will be: the login
+    // failed or the window was closed. Long enough for a password or a host key prompt.
+    static readonly TimeSpan NotStarted = TimeSpan.FromMinutes(5);
 
     public IObservable<HostedRunPiece> Run(HostedRunRequest request) =>
         Observable.Create<HostedRunPiece>(async (observer, cancel) =>
@@ -56,22 +59,15 @@ public sealed class HostedCommandRuns(Func<RunTools> tools, Action<string> trace
                 // send and only the exit code goes back.
                 CommandRun.Files(new CommandToRun(request.Command, shell, request.Private), request.Folder, runFolder, runTools).ToList()
                     .ForEach(file => File.WriteAllBytes(Path.Combine(runFolder, file.Name), CommandRun.BytesOf(file)));
-                // A hidden console of its own (CreateNoWindow), so the command's console calls work and nothing shows on
-                // this PC's desktop; stdin redirected and closed at once, so a prompt reads end of input.
-                var start = new ProcessStartInfo(runTools.PowerShell)
-                {
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    RedirectStandardInput = true,
-                    WorkingDirectory = request.Folder,
-                };
-                new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(runFolder, CommandRun.WrapperFile) }
-                    .ToList().ForEach(start.ArgumentList.Add);
-                process = Process.Start(start) ?? throw new InvalidOperationException($"{runTools.PowerShell} did not start");
-                process.StandardInput.Close();
-
                 var output = Path.Combine(runFolder, CommandRun.OutputFile);
                 var exitFile = Path.Combine(runFolder, CommandRun.ExitFile);
+                var startedFile = Path.Combine(runFolder, CommandRun.StartedFile);
+                // RUN OVER SSH (Deskbar task 3cd9ec44): nothing starts here. The client's terminal logs in and runs the
+                // wrapper itself, interactive, and the files it writes are read below as a headless run's are.
+                if (request.Attended)
+                    observer.OnNext(new HostedRunPiece("", null, CommandRun.OverSshCommand(runFolder)));
+                else
+                    process = StartHeadless(request, runTools, runFolder);
                 // The output's tail: how far it was read, and a decoder that keeps a character split between two reads.
                 var read = 0L;
                 var decoder = new UTF8Encoding(false).GetDecoder();
@@ -88,19 +84,28 @@ public sealed class HostedCommandRuns(Func<RunTools> tools, Action<string> trace
                         if (!full) return;
                     }
                 }
-                var deadline = DateTimeOffset.UtcNow + GivenUp;
+                var began = DateTimeOffset.UtcNow;
+                var deadline = began + GivenUp;
                 while (true)
                 {
                     await Task.Delay(Poll, cancel).ConfigureAwait(false);
                     // The wrapper writes exit.txt after the output is complete, so the output is drained after it is read.
+                    // The wrapper gone with no exit.txt is an end too: a headless one's own process, or for a run over SSH
+                    // the PowerShell its terminal started, whose id the wrapper wrote into started.txt (the window closed
+                    // mid-run). Exit 1 then, as ExitCodeOf reads a run that could not say.
                     var exit = ExitOf(exitFile)
-                        .Or(() => process.HasExited && ExitOf(exitFile).HasNoValue ? Maybe.From(process.ExitCode == 0 ? 1 : process.ExitCode) : Maybe<int>.None);
+                        .Or(() => (process is not null ? process.HasExited : WrapperGone(startedFile)) && ExitOf(exitFile).HasNoValue
+                            ? Maybe.From(process is { ExitCode: not 0 } ? process.ExitCode : 1)
+                            : Maybe<int>.None);
                     Drain();
                     if (exit.TryGetValue(out var code))
                     {
                         observer.OnNext(new HostedRunPiece("", code));
                         break;
                     }
+                    // A run over SSH that never started: the terminal did not log in or was closed first.
+                    if (request.Attended && !File.Exists(startedFile) && DateTimeOffset.UtcNow - began > NotStarted)
+                        throw new InvalidOperationException($"the SSH terminal did not start it within {NotStarted.TotalMinutes:0} minutes");
                     if (DateTimeOffset.UtcNow <= deadline) continue;
                     observer.OnNext(new HostedRunPiece($"\n[given up after {GivenUp.TotalHours:0} hours]", 1));
                     break;
@@ -124,6 +129,46 @@ public sealed class HostedCommandRuns(Func<RunTools> tools, Action<string> trace
                 Result.Try(() => Directory.Delete(runFolder, recursive: true));
             }
         });
+
+    // A headless run (Deskbar task 3cd9ec44 moved it here unchanged): a hidden console of its own (CreateNoWindow), so the
+    // command's console calls work and nothing shows on this PC's desktop; stdin redirected and closed at once, so a prompt
+    // reads end of input.
+    static Process StartHeadless(HostedRunRequest request, RunTools runTools, string runFolder)
+    {
+        var start = new ProcessStartInfo(runTools.PowerShell)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            WorkingDirectory = request.Folder,
+        };
+        new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(runFolder, CommandRun.WrapperFile) }
+            .ToList().ForEach(start.ArgumentList.Add);
+        var process = Process.Start(start) ?? throw new InvalidOperationException($"{runTools.PowerShell} did not start");
+        process.StandardInput.Close();
+        return process;
+    }
+
+    // Whether the wrapper a run over SSH started has gone: started.txt names its process id (CommandRun.Wrapper), and no
+    // process by that id is left. Not gone while it has not started, or when the file holds no id yet.
+    static bool WrapperGone(string startedFile)
+    {
+        try
+        {
+            if (!File.Exists(startedFile) || !int.TryParse(File.ReadAllText(startedFile).Trim(), out var id)) return false;
+            using var wrapper = Process.GetProcessById(id);
+            return wrapper.HasExited;
+        }
+        catch (ArgumentException)
+        {
+            // No process by that id: it has gone.
+            return true;
+        }
+        catch (Exception e) when (e is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
 
     // The text added to the file since `from`, decoded, and the new length read. Nothing while the file is not there yet.
     // At most `most` bytes, so one piece stays well under the link's largest frame once escaped.
@@ -187,10 +232,13 @@ public sealed class RemoteRunSender(TaskService tasks, IRemoteLink link, ISchedu
         // An older server would ignore Private, write the output to its disk and send it over the link (Deskbar-reports #82).
         if (run.Private && !server.Offers(LinkFeatures.PrivateRun))
             return Result.Failure<IObservable<string>>($"{name} runs a Deskbar that cannot keep a private command's output to itself; update it there first.");
+        // An older server would run a run over SSH headless instead (Deskbar task 3cd9ec44).
+        if (run.OverSsh && !server.Offers(LinkFeatures.AttendedRun))
+            return Result.Failure<IObservable<string>>($"{name} runs a Deskbar that cannot run a command over SSH yet; update it there first.");
         var id = Guid.NewGuid();
-        var command = new RunCommand(id, taskId, session.Id, run.Shell.ToString(), run.Command, run.Private);
+        var command = new RunCommand(id, taskId, session.Id, run.Shell.ToString(), run.Command, run.Private, run.OverSsh);
         trace($"remote runs: {id:N} for task {taskId} goes to {name} ({run.Shell}, {run.Command.Length} characters)");
-        tasks.Note(taskId, $"Running the command on {name}, where this session runs. "
+        tasks.Note(taskId, $"Running the command on {name}, where this session runs{(run.OverSsh ? ", in a terminal here that logs in over SSH" : "")}. "
                 + (run.Private ? "It is private: only its exit code comes back here when it ends." : "Its output comes back here when it ends."))
             .TapError(e => trace($"remote runs: no note on {taskId}: {e}"));
         return Result.Success(Observable.Create<string>(observer =>
@@ -213,6 +261,8 @@ public sealed class RemoteRunSender(TaskService tasks, IRemoteLink link, ISchedu
                 .Do(piece =>
                 {
                     if (piece.Error is null && piece.Text.Length > 0 && !run.Private) mirror.Output(piece.Text);
+                    // A run over SSH: the server wrote its scripts, so the terminal can log in and start it (task 3cd9ec44).
+                    if (piece.Attend is { Length: > 0 } attend) mirror.Attend?.Invoke(attend);
                 })
                 .Scan(ImmutableList<RunOutput>.Empty, (all, piece) => all.Add(piece))
                 .FirstAsync(all => all[^1].ExitCode.HasValue || all[^1].Error is not null)
@@ -245,7 +295,13 @@ public sealed class RemoteRunSender(TaskService tasks, IRemoteLink link, ISchedu
 
     /// <summary>The Run button's hover text for a hosted session's command: which PC, which shell, no window, where the output goes.</summary>
     public string Describe(TaskSession session, CommandToRun run) =>
-        $"Run on {NameOf(session)}, where this session runs, in {CommandRun.NameOf(run.Shell)}\n" +
+        run.OverSsh
+            ? $"Run on {NameOf(session)} over SSH, in {CommandRun.NameOf(run.Shell)}, in a terminal here you can type into\n" +
+              "Folder: the session's folder there; needs SSH to that PC, as Open Claude does\n" +
+              (run.Private
+                  ? "Private: only the exit code goes back to the session; the output stays in the terminal"
+                  : "The output goes back to the session when it ends")
+            : $"Run on {NameOf(session)}, where this session runs, in {CommandRun.NameOf(run.Shell)}\n" +
         "Folder: the session's folder there; a prompt for a key gets none\n" +
         (run.Private
             ? "A window here shows the command and its exit code. Private: only the exit code goes back to the session; the output is shown nowhere"

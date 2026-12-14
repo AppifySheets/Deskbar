@@ -53,10 +53,12 @@ public sealed record HostedActOutcome(string Road, UsageCall? Reply = null, bool
 // A question's Run button for a hosted session (server-first placement PR 3b), as RemoteHosting hands it to the app that
 // runs it: the shell's name (a CommandShell), the command as written, and the session's folder on this PC.
 // Private: RunCommand.Private, a run whose output must not leave the server (Deskbar-reports #82).
-public sealed record HostedRunRequest(string Shell, string Command, string Folder, bool Private = false);
+// Attended: RunCommand.Attended, a run the client starts over SSH (Deskbar task 3cd9ec44).
+public sealed record HostedRunRequest(string Shell, string Command, string Folder, bool Private = false, bool Attended = false);
 
 // One piece of a run's output as it came; the last one carries the exit code (and may carry no text).
-public sealed record HostedRunPiece(string Text, int? ExitCode);
+// Attend: for an attended run, the command line that starts it over SSH (RunOutput.Attend).
+public sealed record HostedRunPiece(string Text, int? ExitCode, string? Attend = null);
 
 public sealed class RemoteHosting : IDisposable
 {
@@ -814,9 +816,9 @@ public sealed class RemoteHosting : IDisposable
     async Task RunFor(RunCommand command)
     {
         var seq = 0L;
-        async Task Send(string text, int? exit, string? error)
+        async Task Send(string text, int? exit, string? error, string? attend = null)
         {
-            var sent = await link.ToClient(new RunOutput(command.Id, seq++, text, exit, error)).ConfigureAwait(false);
+            var sent = await link.ToClient(new RunOutput(command.Id, seq++, text, exit, error, attend)).ConfigureAwait(false);
             if (sent.IsFailure) trace($"remote hosting: output of run {command.Id:N} not sent: {sent.Error}");
         }
         var known = Known(command.TaskId, command.SessionId);
@@ -831,8 +833,8 @@ public sealed class RemoteHosting : IDisposable
         try
         {
             // One piece at a time, in order: Concat over the pieces' sends keeps Seq and the arrival order the same.
-            await run(new HostedRunRequest(command.Shell, command.Command, known.Value.Folder, command.Private))
-                .Select(piece => Observable.FromAsync(() => Send(piece.Text, piece.ExitCode, null)))
+            await run(new HostedRunRequest(command.Shell, command.Command, known.Value.Folder, command.Private, command.Attended))
+                .Select(piece => Observable.FromAsync(() => Send(piece.Text, piece.ExitCode, null, piece.Attend)))
                 .Concat()
                 .DefaultIfEmpty()
                 .LastOrDefaultAsync();

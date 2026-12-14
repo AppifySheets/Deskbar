@@ -70,6 +70,24 @@ public static class SshAttach
     public static ConsoleLaunch Console(SshAttachTarget target, string title, string home) =>
         new("ssh", Arguments(target), home, Maybe.From(title));
 
+    /// <summary>
+    /// A terminal here that logs in to the server and runs <paramref name="remoteCommand"/> there (Deskbar task 3cd9ec44:
+    /// Run over SSH, which starts the run's wrapper the server wrote). The same ssh arguments as an attach, with the
+    /// command in place of claude's; no "Deskbar Claude" profile, as no session is in it.
+    /// </summary>
+    public static ProgramLaunch RunWindow(SshAttachTarget target, string remoteCommand, string title, string home) =>
+        new("wt.exe", ["-w", "new", "--title", title, "ssh", .. RunArguments(target, remoteCommand)], home);
+
+    /// <summary>The same in a classic console window, for a PC without Windows Terminal.</summary>
+    public static ConsoleLaunch RunConsole(SshAttachTarget target, string remoteCommand, string title, string home) =>
+        new("ssh", RunArguments(target, remoteCommand), home, Maybe.From(title));
+
+    // The command one word per argument (CommandRun.OverSshCommand holds no quote and no space inside a word), since ssh
+    // joins them with spaces anyway, and wt.exe would quote one long argument in its own way.
+    static IReadOnlyList<string> RunArguments(SshAttachTarget target, string remoteCommand) =>
+        ["-t", .. target.Login.Map(l => (IReadOnlyList<string>)["-l", l]).GetValueOrDefault([]), target.Host,
+            .. remoteCommand.Split(' ', StringSplitOptions.RemoveEmptyEntries)];
+
     /// <summary>The process name of the console window <see cref="Console"/> opens.</summary>
     public const string ConsoleProcess = "ssh";
 

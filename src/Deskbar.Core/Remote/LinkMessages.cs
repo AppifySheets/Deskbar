@@ -506,11 +506,15 @@ public sealed record TranscriptPutDone(Guid Move, long Length, string? Error) : 
 // Private (Deskbar-reports #82): the fence said `private`, so the server keeps no output file and sends no output, only the
 // exit code. Optional with a default, so an older client's message still reads. A private run goes only to a server that
 // listed LinkFeatures.PrivateRun; the client drops any output that comes back for one all the same (RemoteRunSender).
-public sealed record RunCommand(Guid Id, Guid TaskId, string SessionId, string Shell, string Command, bool Private = false) : LinkMessage;
+// Attended (Deskbar task 3cd9ec44, LinkFeatures.AttendedRun): run it over SSH. The server writes the scripts but starts
+// nothing; its first RunOutput carries Attend, the command line the client's SSH terminal runs there, and the rest of the
+// run goes as any other, read from the wrapper's files.
+public sealed record RunCommand(Guid Id, Guid TaskId, string SessionId, string Shell, string Command, bool Private = false, bool Attended = false) : LinkMessage;
 
 // Server to client: output of run Id as it came (Text, maybe empty), in order by Seq from 0. The last one carries ExitCode;
 // Error, on a last one, says why the command never ran (no record of the session, a script that could not be written).
-public sealed record RunOutput(Guid Id, long Seq, string Text, int? ExitCode, string? Error) : LinkMessage;
+// Attend: for an Attended run, the command line its SSH terminal runs on the server; on one piece only, the first.
+public sealed record RunOutput(Guid Id, long Seq, string Text, int? ExitCode, string? Error, string? Attend = null) : LinkMessage;
 
 // ---- task pictures for a hosted session (remote sessions design, "Pictures"; LinkFeatures.TaskPictures) ----
 //
@@ -617,6 +621,11 @@ public static class LinkFeatures
     // no RunOutput text). Listed by the server; the client sends a private run only to a server that listed it, since an
     // older one would write the secret to its disk and send it over the link.
     public const string PrivateRun = "private-run";
+
+    // Deskbar task 3cd9ec44: the server reads RunCommand.Attended, writes the run's scripts without starting them and
+    // answers with RunOutput.Attend. Listed by the server; the client offers Run over SSH only through a server that listed
+    // it, since an older one would run the command headless instead.
+    public const string AttendedRun = "attended-run";
 
     // Deskbar task 203b7362: a move carries the work it would leave behind. The server packs it on a leave act sent with
     // HostedActKind.CarryWork and serves it (WorkWant), stages it from TranscriptPut.Work, and applies it for a start with
