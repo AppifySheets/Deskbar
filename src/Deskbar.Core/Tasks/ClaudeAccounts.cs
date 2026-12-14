@@ -137,11 +137,16 @@ public static class ClaudeAccounts
     /// <summary>
     /// Every login this machine knows, as "login:&lt;accountUuid&gt;:&lt;organizationUuid&gt;": those in .claude.json's
     /// "knownAccounts" and those of <paramref name="accounts"/> (the stored ones), each once. Uuids only, nothing secret,
-    /// so they may go to a paired server. A config that does not parse gives only the stored ones.
+    /// so they may go to a paired server. A config that does not parse gives only the stored ones. Then
+    /// <paramref name="carried"/>, the logins other machines sent here (Deskbar task ca4f20b4): a session started on one
+    /// server and moved on to another belongs to the first one's account, which only this PC has heard of. This machine's
+    /// own come first, so the receiver's <see cref="CarriedLimit"/> never drops them for another machine's.
     /// </summary>
-    public static IReadOnlyList<string> Logins(string? configJson, IReadOnlyCollection<ClaudeAccount> accounts) =>
+    public static IReadOnlyList<string> Logins(string? configJson, IReadOnlyCollection<ClaudeAccount> accounts,
+        IEnumerable<string>? carried = null) =>
         ClaudeTrust.Parse(configJson).Map(Known).GetValueOrDefault([])
             .Concat(accounts.Select(Login).Where(login => login.HasValue).Select(login => login.Value))
+            .Concat(CarriedLogins(carried ?? []))
             .Distinct(StringComparer.Ordinal)
             .ToList();
 
@@ -151,7 +156,9 @@ public static class ClaudeAccounts
     /// </summary>
     public static IReadOnlyList<string> CarriedLogins(IEnumerable<string> logins) =>
         logins
-            .Where(login => login.Split(':') is ["login", var user, var organization]
+            // A null element can come off the link from a buggy peer (the serializer does not check list elements); it
+            // is skipped, never a NullReferenceException that would lose the whole set (review of Deskbar task ca4f20b4).
+            .Where(login => login is not null && login.Split(':') is ["login", var user, var organization]
                             && Guid.TryParse(user, out _) && Guid.TryParse(organization, out _))
             .Distinct(StringComparer.Ordinal)
             .Take(CarriedLimit)
