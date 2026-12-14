@@ -2440,8 +2440,9 @@ public sealed partial class TasksBoard : IDisposable
     // placement sends a start to a server first (SessionPlacement, server-first). Ticked, the new task is pinned to this PC
     // before its start is queued, as "Start on ▸ This PC" pins it (TaskService.SetStartOn with "here", which
     // SessionPlacement.WantedFor reads first), so this start and every later one of the task stays here. The pin is set
-    // synchronously inside `added`, so it is in the board before the queued start reads it. A pin refused (the task gone in
-    // between) is reported on the task's line and the start still runs, placed as auto: nothing is lost by starting it.
+    // synchronously inside `added`, so it is in the board before the queued start reads it. SetStartOn refuses only a task
+    // that is missing or closed, which one made a line earlier is not; should it ever refuse, the start still runs, placed
+    // as auto.
     Result AddNoteAndStartClaude(Action<Guid> startClaude, string title, Maybe<Guid> workspace, Quadrant quadrant,
         Func<Guid, Result<string>>? describe, bool onThisPc = false) =>
         // Not selected or scrolled to (show: false, task 7b17a573; Petre: "don't even take me away from my current
@@ -4076,10 +4077,10 @@ internal sealed partial record TasksWindowActions(
 
     /// <summary>
     /// The new-task window's "Add and start Claude" (task 3c40dec9): AddNote's task, then "Start Claude on this" on it in
-    /// the background; the add's result, a refusal with its reason. None, the button is not shown.
+    /// the background; the add's result, a refusal with its reason. None, the button is not shown. The last argument is the
+    /// window's "On this PC" box (Deskbar task 9f8b98d0): true pins the task to this PC before it starts (TaskItem.StartOn
+    /// "here").
     /// </summary>
-    /// The last argument is the window's "On this PC" box (Deskbar task 9f8b98d0): true pins the task to this PC before it
-    /// starts (TaskItem.StartOn "here").
     public Func<string, Maybe<Guid>, Quadrant, Func<Guid, Result<string>>?, bool, Result>? AddNoteAndStartClaude { get; init; }
 
     /// <summary>
