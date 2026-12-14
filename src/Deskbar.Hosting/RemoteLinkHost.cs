@@ -207,6 +207,8 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
                 LinkFeatures.TaskPictureCheck,
                 // Deskbar-reports #82: a private run's output stays here (RunCommand.Private).
                 LinkFeatures.PrivateRun,
+                // Task 203b7362: a session's unpushed work moves with it (WorkWant, TranscriptPut.Work, StartHosted.CarriesWork).
+                LinkFeatures.WorkCarry,
             ],
             Host = new HostInfo(HostOs.Current, Environment.MachineName, appVersion, []),
         };
