@@ -111,9 +111,11 @@ public sealed class ClaudeAccountSwitch(string store, Action<string>? trace = nu
     Result<ClaudeAccount> SignIn(ClaudeAccount account) =>
         ClaudeAccounts.WithCredentials(ReadOrNull(CredentialsPath), account)
             .Tap(text => Replace(CredentialsPath, text))
+            // Pulsed once the credentials are in place, which is what Claude Code signs with: a profile write that fails
+            // below still leaves the new account signed in, and its usage is what the bar should show.
+            .Tap(_ => switched.OnNext(Unit.Default))
             .Bind(_ => WriteProfile(account))
             .Tap(() => trace?.Invoke($"claude accounts: switched to {account.Key}"))
-            .Tap(() => switched.OnNext(Unit.Default))
             .Map(() => account);
 
     // .claude.json is rewritten by every running session, so a read that does not parse (one caught halfway) is tried

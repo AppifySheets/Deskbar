@@ -551,6 +551,12 @@ public sealed record AppState(
     // which is a start with nothing learned, as before, so no migration.
     public Tasks.ReckoningMemory? ReckoningMemory { get; init; }
 
+    // WHICH CLAUDE ACCOUNT Usage AND ReckoningMemory BELONG TO (Deskbar task c8971750, ClaudeSessions.Account.cs): the key
+    // ClaudeAccounts.KeyOf gives (accountUuid/organizationUuid, no email). ClaudeSessions compares it with the signed-in
+    // account at its first look after a start, so a /login made while Deskbar was closed drops the old account's figures
+    // too. Null in every state.json that predates it: the first look then only records the account, as before.
+    public string? UsageAccount { get; init; }
+
     // THE USAGE INVESTIGATOR (step 2 of docs/superpowers/specs/2026-11-29-usage-watch-design.md, UsageInvestigations in
     // Core). The model its session runs on: `usage-investigator-model <model>` sets it, null or blank is the default
     // (Sonnet; Haiku is the cheaper choice). The investigations a local day may start sessions for: 0, in every state.json
