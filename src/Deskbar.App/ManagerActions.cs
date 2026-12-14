@@ -306,6 +306,14 @@ public sealed class ManagerActions : IDisposable
         // record the start makes takes it (Started).
         if (manager.State.Manager is { } record && record.Day == today())
             manager.SetManagerSession(Written(ManagerSession.WithMessage(record, message), delivered));
+        // NO RECORD FOR TODAY YET (Deskbar task 76925d6c; the owner: "my message to manager is gone?"): the message went
+        // only into the queue, so the page, still on the day before's record, drew nothing of it while today's manager
+        // started (a minute or more), and nothing at all if the start failed. It goes on the stored record at once, the
+        // message alone (the day before's question is not touched): the page draws today's messages wherever they sit
+        // (ManagerSession.TodaysMessages), the record the start makes takes it once it exists (StoreOnNewRecord), and a busy
+        // manager of yesterday's that the new day attaches to keeps it on its own record.
+        else if (manager.State.Manager is { } older)
+            manager.SetManagerSession(ManagerSession.WithMessage(older, message));
         queuedSends.Enqueue((delivered, message));
         if (!pending) Settled();
         return Result.Success();
@@ -476,7 +484,12 @@ public sealed class ManagerActions : IDisposable
                 // Since = now: the manager's first turn reads the board, so events are counted from its start (ManagerWakes).
                 .Select(found => found.Tap(agent => manager.SetManagerSession(new ManagerRecord(agent.SessionId, day, scheduler.Now)
                 {
-                    Messages = keepMessages && manager.State.Manager is { } before && before.Day == day ? before.Messages : null,
+                    // A new day's start takes the messages written TODAY off the day before's record (Deskbar task
+                    // 76925d6c: Send puts them there until this record exists), so a second message sent while the start
+                    // ran stays on the page instead of dropping off until its own delivery stores it again.
+                    Messages = !keepMessages || manager.State.Manager is not { } before ? null
+                        : before.Day == day ? before.Messages
+                        : ManagerSession.TodaysMessages(Maybe.From(before), day, TimeZoneInfo.Local) is { Count: > 0 } todays ? todays : null,
                     ResumeId = agent.SessionId,
                     StartedWith = ManagerSession.StartFlags(briefing, shim, asks),
                 })));
