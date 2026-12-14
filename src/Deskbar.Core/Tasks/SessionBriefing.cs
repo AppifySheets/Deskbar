@@ -1087,6 +1087,38 @@ public static class SessionBriefing
         return Bounded(lines, more);
     }
 
+    // --- the red mains around the task (Deskbar task cc516790, RedMainNotices) ---------------------------------------
+    //
+    // A session that took up "why are mains red?" rebuilt two fixes another task already had open, green, waiting on the
+    // user's merge. The red-main record knew the owner; the session was never told. These lines tell it, first in the
+    // around block so a long family never pushes them out (Start bounds that block from its end).
+
+    /// <summary>
+    /// What a session reads about the red mains that concern its task (RedMainNotices.For): per main, since when it is red
+    /// and on which checks, the task that owns the fix with its open pull requests and their CI, and that it must not fix
+    /// that main itself. "" when there are none. No trailing newline.
+    /// </summary>
+    public static string RedMains(IReadOnlyList<RedMainNotice> notices) =>
+        string.Join("\n", notices.SelectMany(RedMainLines));
+
+    static IEnumerable<string> RedMainLines(RedMainNotice n) =>
+    [
+        $"Main of {n.Repository} is red ({string.Join(", ", n.Red.Checks)} failed, first seen {n.Red.At.UtcDateTime:yyyy-MM-dd HH:mm} UTC: {n.Red.Url}).",
+        $"  Task {Brief(n.Owner)} {(n.Red.Owner.HasValue ? "owns the fix" : "gets the fix next")}"
+            + (n.Pulls.Count > 0 ? ", with " + string.Join(", ", n.Pulls.Select(p => $"[{p.Link.Label}]({p.Link.Url}){ChecksWords(p.Checks)}")) + " open" : ", with no pull request open yet")
+            + (n.WaitsOnMerge ? "; it waits only on the user's merge." : "."),
+        $"  Do not fix that main yourself, even when your task asks why it is red: read that task ({Shim} task show {n.Owner.Id.ToString()[..8]}) and its session, and build on its fix. If your own work needs a green main, wait for it.",
+    ];
+
+    // The CI words after a pull request's link: nothing when the watch has not seen its checks lately.
+    static string ChecksWords(HeadChecks checks) => checks switch
+    {
+        HeadChecks.Success => " (CI green)",
+        HeadChecks.Failure => " (CI red)",
+        HeadChecks.Pending => " (CI running)",
+        _ => "",
+    };
+
     const string Messaging = "A live session on this machine can be reached with Claude Code's own session messaging (ListAgents, SendMessage).";
 
     static IEnumerable<string> SubtaskLines(TaskItem parent, IReadOnlyList<TaskItem> siblings, bool anyLive,

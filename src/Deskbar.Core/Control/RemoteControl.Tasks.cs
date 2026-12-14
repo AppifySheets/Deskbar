@@ -962,10 +962,18 @@ public sealed partial class RemoteControl
     Maybe<string> LinksOf(TaskService service, TaskItem task) =>
         service.Board.Links(task.Id).Bind(l => l.Beside(service.Board.Family(task.Id))).Map(l => SessionBriefing.Links(l, Transcript));
 
-    // Everything around a task a session reads: its family, then its links; none when it has neither. What `task family`
-    // prints and the SessionStart briefing carries.
+    // The red mains that concern the task, owned by another task (Deskbar task cc516790, RedMainNotices); none when there
+    // are none. So a session asked "why is main red?" learns the owner and its fix before it builds a second one.
+    Maybe<string> RedMainsOf(TaskService service, TaskItem task) =>
+        RedMainNotices.For(task, service.Watch, service.Board) is { Count: > 0 } notices
+            ? SessionBriefing.RedMains(notices)
+            : Maybe<string>.None;
+
+    // Everything around a task a session reads: the red mains that concern it, its family, then its links; none when it
+    // has none of them. What `task family` prints and the SessionStart briefing carries. The red mains come first because
+    // the briefing bounds this block from its end (SessionBriefing.Start), and they are the lines a session must not miss.
     Maybe<string> AroundOf(TaskService service, TaskItem task) =>
-        new[] { FamilyOf(service, task), LinksOf(service, task) }.Where(m => m.HasValue).Select(m => m.Value).ToArray() is { Length: > 0 } parts
+        new[] { RedMainsOf(service, task), FamilyOf(service, task), LinksOf(service, task) }.Where(m => m.HasValue).Select(m => m.Value).ToArray() is { Length: > 0 } parts
             ? string.Join("\n", parts)
             : Maybe<string>.None;
 
@@ -981,6 +989,9 @@ public sealed partial class RemoteControl
         json["family"] = FamilyOf(service, task).Map(text => (System.Text.Json.Nodes.JsonNode?)text).GetValueOrDefault();
         // The linked tasks (task links spec; Petre: "when working on a task, claude should examine what's related to it").
         json["linked"] = LinksOf(service, task).Map(text => (System.Text.Json.Nodes.JsonNode?)text).GetValueOrDefault();
+        // The red mains another task owns (Deskbar task cc516790): a session joining mid-life never saw the SessionStart
+        // briefing, so the join reply carries them too.
+        json["redMains"] = RedMainsOf(service, task).Map(text => (System.Text.Json.Nodes.JsonNode?)text).GetValueOrDefault();
         return Sealed(json, task);
     }
 
