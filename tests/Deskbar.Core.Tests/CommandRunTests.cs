@@ -160,6 +160,63 @@ public class CommandRunTests
         Assert.Equal(@"E:\repo", console.WorkingDirectory);
     }
 
+    // The mirror of a run on a paired server (Deskbar task 3cd9ec44): a read-only window here that prints the output as it
+    // comes over the link, then the exit code or why the run did not finish.
+    [Fact]
+    public void The_mirror_window_runs_its_script_with_no_prompt_left_after_it()
+    {
+        var title = CommandRun.MirrorTitle("dotnet ef database update; echo done", "IT-PC094");
+        Assert.Equal("Run on IT-PC094: dotnet ef database update, echo done", title);
+        var window = CommandRun.MirrorWindow(@"C:\Users\me", @"C:\t\m", title, WithBash);
+        Assert.Equal(["-w", "new", "--title", title, "-d", @"C:\Users\me", WithBash.PowerShell,
+            "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", @"C:\t\m\mirror.ps1"], window.Arguments);
+        Assert.Equal(title, CommandRun.MirrorConsole(@"C:\Users\me", @"C:\t\m", title, NoBash).Title.GetValueOrDefault());
+    }
+
+    [Fact]
+    public void A_private_run_s_mirror_says_its_output_stays_on_the_server()
+    {
+        var text = CommandRun.MirrorScript(new CommandToRun("make-key", CommandShell.PowerShell, Private: true), "IT-PC094", @"C:\t\m").Text;
+        Assert.Contains("Private: its output stays on IT-PC094", text);
+        Assert.Contains("only the exit code", text);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_mirror_script_prints_the_output_and_its_end(bool failed)
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "deskbar-mirror-test-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(folder);
+        try
+        {
+            // A server name with a quote and a $ in it must come out as written, expanding nothing.
+            var script = CommandRun.MirrorScript(new CommandToRun("gh run list", CommandShell.GitBash), "PC \"$x\" o'k", folder);
+            File.WriteAllBytes(Path.Combine(folder, script.Name), CommandRun.BytesOf(script));
+            File.WriteAllText(Path.Combine(folder, CommandRun.OutputFile), "first line\nსერვერი\n");
+            File.WriteAllText(Path.Combine(folder, failed ? CommandRun.FailedFile : CommandRun.ExitFile), failed ? "the link dropped" : "3");
+            var info = new System.Diagnostics.ProcessStartInfo("powershell.exe",
+                $"-NoLogo -NoProfile -ExecutionPolicy Bypass -File \"{Path.Combine(folder, script.Name)}\"")
+            {
+                RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false,
+                StandardOutputEncoding = System.Text.Encoding.UTF8,
+            };
+            using var process = System.Diagnostics.Process.Start(info)!;
+            process.StandardInput.WriteLine();
+            process.StandardInput.Close();
+            var output = process.StandardOutput.ReadToEnd();
+            Assert.True(process.WaitForExit(30_000));
+            Assert.Contains("$ gh run list", output);
+            Assert.Contains("first line", output);
+            Assert.Contains("სერვერი", output);
+            Assert.Contains(failed ? "[did not finish on PC \"$x\" o'k: the link dropped]" : "[exit 3 on PC \"$x\" o'k;", output);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
     [Fact]
     public void The_reply_is_the_output_alone_in_a_code_block()
     {

@@ -25,6 +25,9 @@ namespace Deskbar.App.Remote;
 // only without a window: -NonInteractive, a hidden console, and stdin closed, so a command that waits for a key reads the
 // end of its input instead of waiting for good. Its output is read from the wrapper's output.txt as it grows, and its end
 // from exit.txt, as ClaudeTaskActions reads a local run's.
+//
+// SHOWN LIVE HERE (Deskbar task 3cd9ec44). The pieces also go, as they arrive, to the RunMirror the caller passes:
+// ClaudeTaskActions opens a read-only terminal on this PC that prints them (CommandRun.MirrorScript has the story).
 
 /// <summary>
 /// The server's half: runs one command headless in a hosted session's folder (RemoteHosting.RunFor hands it the request)
@@ -168,9 +171,10 @@ public sealed class RemoteRunSender(TaskService tasks, IRemoteLink link, ISchedu
     /// <summary>
     /// Runs <paramref name="run"/> on the server <paramref name="session"/> runs on. A failure, before anything was sent,
     /// says why it cannot (the server not paired, not connected, or an older Deskbar). A run the server could not start, or
-    /// whose link dropped, ends the observable with an error and says so in the task's thread.
+    /// whose link dropped, ends the observable with an error and says so in the task's thread. Each piece of output goes to
+    /// <paramref name="mirror"/> as it arrives, then the exit code or why the run failed (Deskbar task 3cd9ec44).
     /// </summary>
-    public Result<IObservable<string>> Run(Guid taskId, TaskSession session, CommandToRun run)
+    public Result<IObservable<string>> Run(Guid taskId, TaskSession session, CommandToRun run, RunMirror mirror)
     {
         if (!session.Host.TryGetValue(out var serverId)) return Result.Failure<IObservable<string>>("This session runs on this PC.");
         if (!link.Servers.Find(serverId).TryGetValue(out var server))
@@ -186,7 +190,7 @@ public sealed class RemoteRunSender(TaskService tasks, IRemoteLink link, ISchedu
         var id = Guid.NewGuid();
         var command = new RunCommand(id, taskId, session.Id, run.Shell.ToString(), run.Command, run.Private);
         trace($"remote runs: {id:N} for task {taskId} goes to {name} ({run.Shell}, {run.Command.Length} characters)");
-        tasks.Note(taskId, $"Running the command on {name}, where this session runs, without a window. "
+        tasks.Note(taskId, $"Running the command on {name}, where this session runs. "
                 + (run.Private ? "It is private: only its exit code comes back here when it ends." : "Its output comes back here when it ends."))
             .TapError(e => trace($"remote runs: no note on {taskId}: {e}"));
         return Result.Success(Observable.Create<string>(observer =>
@@ -195,6 +199,7 @@ public sealed class RemoteRunSender(TaskService tasks, IRemoteLink link, ISchedu
             {
                 trace($"remote runs: {id:N} on {name}: {why}");
                 ui.Schedule(() => tasks.Note(taskId, $"The command did not finish on {name}: {why}").TapError(e => trace($"remote runs: no note on {taskId}: {e}")));
+                mirror.Failed(why);
                 observer.OnError(new InvalidOperationException(why));
             }
             // The pieces of THIS run from THIS server; a link that drops mid-run ends it, since its pieces would never come.
@@ -203,6 +208,12 @@ public sealed class RemoteRunSender(TaskService tasks, IRemoteLink link, ISchedu
                 .Where(_ => link.Servers.Find(serverId).Map(s => s.Status.State != LinkState.Connected).GetValueOrDefault(true))
                 .Select(_ => new RunOutput(id, long.MaxValue, "", null, $"the link to {name} dropped during the run, so the rest of its output did not come back"));
             var subscription = pieces.Merge(dropped)
+                // To the mirror window as each piece comes (Deskbar task 3cd9ec44); a private run's output never, whatever
+                // an older server sent. Merge hands them on one at a time, in the order they came.
+                .Do(piece =>
+                {
+                    if (piece.Error is null && piece.Text.Length > 0 && !run.Private) mirror.Output(piece.Text);
+                })
                 .Scan(ImmutableList<RunOutput>.Empty, (all, piece) => all.Add(piece))
                 .FirstAsync(all => all[^1].ExitCode.HasValue || all[^1].Error is not null)
                 .Timeout(GivenUp)
@@ -217,6 +228,8 @@ public sealed class RemoteRunSender(TaskService tasks, IRemoteLink link, ISchedu
                     // In the order the server wrote them (one socket keeps it, Seq says it anyway).
                     var output = string.Concat(all.OrderBy(p => p.Seq).Select(p => p.Text));
                     trace($"remote runs: {id:N} on {name} ended with {last.ExitCode}");
+                    // The mirror's end comes after its last piece (the Do above ran for every one), so its window has it all.
+                    mirror.Ended(last.ExitCode!.Value);
                     // A private run's reply is its exit code alone, whatever an older server sent (Deskbar-reports #82).
                     observer.OnNext(CommandRun.ReplyOf(run, output, last.ExitCode!.Value));
                     observer.OnCompleted();
@@ -232,10 +245,13 @@ public sealed class RemoteRunSender(TaskService tasks, IRemoteLink link, ISchedu
 
     /// <summary>The Run button's hover text for a hosted session's command: which PC, which shell, no window, where the output goes.</summary>
     public string Describe(TaskSession session, CommandToRun run) =>
-        $"Run on {session.Host.Bind(link.Servers.Find).Map(SessionPlacement.NameOf).GetValueOrDefault("the PC this session runs on")}, " +
-        $"where this session runs, in {CommandRun.NameOf(run.Shell)}, without a window\n" +
+        $"Run on {NameOf(session)}, where this session runs, in {CommandRun.NameOf(run.Shell)}\n" +
         "Folder: the session's folder there; a prompt for a key gets none\n" +
         (run.Private
-            ? "Private: only the exit code goes back to the session; the output is shown nowhere"
-            : "The output goes back to the session when it ends");
+            ? "A window here shows the command and its exit code. Private: only the exit code goes back to the session; the output is shown nowhere"
+            : "A window here shows its output as it comes, which goes back to the session when it ends");
+
+    /// <summary>The name of the server a hosted session runs on, as the notes and the mirror window say it.</summary>
+    public string NameOf(TaskSession session) =>
+        session.Host.Bind(link.Servers.Find).Map(SessionPlacement.NameOf).GetValueOrDefault("the PC this session runs on");
 }
