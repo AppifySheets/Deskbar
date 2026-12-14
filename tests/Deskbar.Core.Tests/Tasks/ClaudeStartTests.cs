@@ -21,7 +21,7 @@ public class ClaudeStartTests
     {
         var task = Task(taskId, "Fix the bar", Maybe<Guid>.None);
 
-        Assert.Equal(["--bg", "--model", "sonnet", "--autocompact", "400000", "--settings", ClaudeStart.RemoteControlOff, ClaudeStart.BypassInCycle, "--name=Fix the bar", ClaudeStart.FirstMessage(task)],
+        Assert.Equal(["--bg", "--model", "sonnet", "--autocompact", "400000", "--settings", ClaudeStart.TaskSettings, ClaudeStart.BypassInCycle, "--name=Fix the bar", ClaudeStart.FirstMessage(task)],
             ClaudeStart.Arguments(task, "sonnet"));
         Assert.Equal("opus", ClaudeStart.DefaultModel);
     }
@@ -84,6 +84,29 @@ public class ClaudeStartTests
     [Fact]
     public void A_task_session_starts_with_remote_control_held_off() =>
         Assert.Equal("""{"remoteControlAtStartup":false}""", ClaudeStart.RemoteControlOff);
+
+    // Task d9c2b62c: a task session's commits and pull requests end with its model's name (*opus5.5*), never Claude
+    // Code's "Generated with Claude Code" footer. The layer is parsed here as claude parses it, so a stray quote or brace
+    // in the signature fails this test instead of every start; Remote Control stays held off in the same layer.
+    [Fact]
+    public void A_task_session_signs_its_commits_and_pull_requests_with_its_model()
+    {
+        using var settings = System.Text.Json.JsonDocument.Parse(ClaudeStart.TaskSettings);
+        var root = settings.RootElement;
+        var attribution = root.GetProperty("attribution");
+
+        Assert.Equal(System.Text.Json.JsonValueKind.False, root.GetProperty("remoteControlAtStartup").ValueKind);
+        Assert.Equal(ClaudeStart.ModelSignature, attribution.GetProperty("commit").GetString());
+        Assert.Equal(ClaudeStart.ModelSignature, attribution.GetProperty("pr").GetString());
+        Assert.DoesNotContain("Claude Code", ClaudeStart.ModelSignature);
+    }
+
+    // A session moved to a server resumes with the same layer, or its first commit there would sign as Claude Code.
+    [Fact]
+    public void A_session_moved_to_a_server_keeps_the_model_signature() =>
+        Assert.Equal(ClaudeStart.TaskSettings,
+            Deskbar.Core.Remote.SessionMove.ResumeArguments("abcd", "moved", "opus") is var arguments
+                ? arguments[arguments.ToList().IndexOf("--settings") + 1] : "");
 
     [Theory]
     [InlineData("opus", "opus")]

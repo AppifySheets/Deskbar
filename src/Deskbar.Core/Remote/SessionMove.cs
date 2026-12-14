@@ -423,12 +423,12 @@ public static class SessionMove
 
     /// <summary>
     /// The arguments of the resume on a server: a background resume with the message, and the options a task session starts
-    /// with (model, the 400K window, Remote Control off, the bypass mode in the cycle), since the server has no saved options
+    /// with (model, the 400K window, the settings layer with Remote Control off and the model signature, the bypass mode in the cycle), since the server has no saved options
     /// for the session's job (ClaudeStart.AutoCompact explains them). Flags on a resume may bring the session up under a new
     /// id; the server's rows name whatever id it got, and that one joins the task.
     /// </summary>
     public static IReadOnlyList<string> ResumeArguments(string sessionId, string message, string model) =>
-        ["--bg", "--model", model, .. ClaudeStart.AutoCompact, "--settings", ClaudeStart.RemoteControlOff, ClaudeStart.BypassInCycle,
+        ["--bg", "--model", model, .. ClaudeStart.AutoCompact, "--settings", ClaudeStart.TaskSettings, ClaudeStart.BypassInCycle,
             "--resume", sessionId, message];
 
     /// <summary>
