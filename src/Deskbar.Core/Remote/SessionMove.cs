@@ -392,9 +392,14 @@ public static class SessionMove
     /// Task 12bb31f2: origin's default branch when the folder there is a repo's main checkout or a fresh worktree at that
     /// branch (the session began from a main checkout), so the message says to start from it in a worktree of its own.
     /// </param>
-    public static string ResumeMessage(Guid taskId, string from, string to, Maybe<string> defaultBranch = default, CarriedWork? carried = null) =>
-        carried is not null ? CarriedMessage(taskId, from, to, carried) :
-        $"Deskbar moved this session from {from} to {to} (Restart on). Its folder here is a different checkout: your work " +
+    /// <param name="how">
+    /// How the move came about, after "moved this session from X to Y": "(Restart on)" for his click or a session's own
+    /// `task restart`, BusyMove.How for a session moved off a busy machine (Deskbar task 06a12c6c).
+    /// </param>
+    public static string ResumeMessage(Guid taskId, string from, string to, Maybe<string> defaultBranch = default, CarriedWork? carried = null,
+        string how = "(Restart on)") =>
+        carried is not null ? CarriedMessage(taskId, from, to, carried, how) :
+        $"Deskbar moved this session from {from} to {to} {how}. Its folder here is a different checkout: your work " +
         $"reached it only through origin. Run git fetch and bring your branch up to date (git status, git pull --ff-only, or " +
         $"check out the branch you pushed) before you go on, then carry on with the task." +
         defaultBranch.Match(
@@ -408,8 +413,8 @@ public static class SessionMove
     /// folder already, so it carries on; a branch it was on that this folder could not take, and untracked files that stayed,
     /// are said.
     /// </summary>
-    public static string CarriedMessage(Guid taskId, string from, string to, CarriedWork carried) =>
-        $"Deskbar moved this session from {from} to {to} (Restart on), and its work came with it: {carried.Summary}. This folder " +
+    public static string CarriedMessage(Guid taskId, string from, string to, CarriedWork carried, string how = "(Restart on)") =>
+        $"Deskbar moved this session from {from} to {to} {how}, and its work came with it: {carried.Summary}. This folder " +
         $"is a different checkout, now at the commit you left (HEAD {carried.Head[..Math.Min(8, carried.Head.Length)]}" +
         (carried.Branch is { } branch ? $", branch {branch} on {from}; if git status shows HEAD detached, make that branch again with git switch -c" : "") +
         $") with your uncommitted changes in place. Check with git status and git log, then carry on with the task." +

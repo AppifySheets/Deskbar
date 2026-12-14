@@ -433,8 +433,27 @@ public sealed class HostedStarts : IDisposable
     // One placement against these servers (the link's, or a pass's view of them, see PlaceWaiting), with the rest read now:
     // this PC's load and the overflow settings.
     Placed Place(TaskItem task, string folder, bool clicked, IReadOnlyDictionary<Guid, DateTimeOffset> skipped, IReadOnlyList<ServerLink> servers) =>
-        SessionPlacement.Place(new PlacementAsk(SessionPlacement.WantedFor(task.StartOn, SessionHosting.Of(manager.State.SessionHosts, folder), servers, Me()),
-            servers, thisPc(), manager.State.Overflow, clicked, skipped, SessionPlacement.OsNeededBy(folder), ui.Now));
+        Place(SessionPlacement.WantedFor(task.StartOn, SessionHosting.Of(manager.State.SessionHosts, folder), servers, Me()),
+            folder, clicked, skipped, servers);
+
+    Placed Place(WantedPlace wanted, string folder, bool clicked, IReadOnlyDictionary<Guid, DateTimeOffset> skipped, IReadOnlyList<ServerLink> servers) =>
+        SessionPlacement.Place(new PlacementAsk(wanted, servers, thisPc(), manager.State.Overflow, clicked, skipped,
+            SessionPlacement.OsNeededBy(folder), ui.Now));
+
+    /// <summary>
+    /// WHERE A SESSION WAITING OUT A BUSY MACHINE WOULD MOVE NOW (Deskbar task 06a12c6c, Core's BusyMove): placement's answer
+    /// for an auto start of its task, not clicked, with the server it runs on skipped (that one is busy), as a move target.
+    /// None when the task or its repo names a machine (someone put it there on purpose), when no server is paired, or when
+    /// nowhere has room (placement says wait). This PC counts only under its overflow line and when a start would launch at
+    /// once (ThisPcLoad.WouldWait), as for any auto start.
+    /// </summary>
+    public Maybe<MoveTarget> RoomFor(TaskItem task, TaskSession session)
+    {
+        var servers = View();
+        if (servers.Count == 0 || Wanted(task, session.Folder).Kind != WantedKind.Auto) return Maybe<MoveTarget>.None;
+        var placed = Place(WantedPlace.Auto, session.Folder, clicked: false, BusyMove.Skipping(session.Host), servers);
+        return BusyMove.TargetOf(placed, session.Host, servers);
+    }
 
     // The check, then the start as Take would place it with the answer in: "this PC" pins the task here (StartOn, so later
     // starts and his "Start on" menu see it) and starts it on this PC's own road; "anywhere", or a check that decided
@@ -640,7 +659,13 @@ public sealed class HostedStarts : IDisposable
         }
         // Skips that have run out are dropped, so the entry does not carry them for good.
         var skipped = entry.Skipped.RemoveRange(entry.Skipped.Where(kv => kv.Value <= ui.Now).Select(kv => kv.Key));
-        var placed = Place(task, entry.Folder, entry.Clicked, skipped, servers);
+        // A restart on another machine is placed as wanted ON ITS TARGET, whatever the task's pin says (Deskbar task
+        // 06a12c6c): an automatic move off a busy machine leaves the task unpinned, and placed as auto the resume would wait
+        // for good whenever placement preferred another server. A move by hand pins the task to the target anyway, so for
+        // it this changes nothing.
+        var placed = entry.Target is { } resumeOn
+            ? Place(new WantedPlace(WantedKind.Named, resumeOn.ToString(), FromTask: true), entry.Folder, entry.Clicked, skipped, servers)
+            : Place(task, entry.Folder, entry.Clicked, skipped, servers);
         // A restart on another machine goes to its target and nowhere else (review of PR 3b, finding 7): placed here, it would
         // be started anew here without its conversation; placed on another server, its staged transcript is not there.
         if (entry.Target is { } target && (placed is Placed.Here || placed is Placed.Server(var elsewhere, _) && elsewhere != target))
