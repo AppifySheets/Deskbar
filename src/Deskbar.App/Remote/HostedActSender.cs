@@ -32,7 +32,9 @@ namespace Deskbar.App.Remote;
 // What Takes says: the session's server is still paired, and its latest rows still name the session (a server keeps a
 // record a day after the session ended, so a comment then resumes it there), or no rows have come from it since this PC
 // started (it may be asleep; the act waits). A connected server that does not offer HostedActs is an older Deskbar: Takes
-// says no, and the waker writes HostedNote, which says to update it.
+// says no, and the waker writes HostedNote, which says to update it. A session that joined less than JoinGrace ago is taken
+// even before the rows name it, since rows lag a fresh start and the server refuses a session it does not know anyway
+// (Deskbar-reports #95). Stop and End answer the specific reason (Refusal), never HostedNote, which speaks of comments.
 //
 // Threads: everything on the UI thread (`ui`): the queue, the tasks, the link's messages observed there.
 public sealed class HostedActSender : IDisposable
@@ -70,11 +72,31 @@ public sealed class HostedActSender : IDisposable
     }
 
     /// <summary>Whether a message, stop or end for this hosted session can go to its server (see the header).</summary>
-    public bool Takes(TaskSession session) =>
-        session.Host.HasValue
-        && link.Servers.FirstOrDefault(s => s.Id == session.Host.Value) is { } server
-        && !(server.Status.State == LinkState.Connected && !server.Status.PeerFeatures.Contains(LinkFeatures.HostedActs))
-        && starts.Knows(server.Id, session.Id).GetValueOrDefault(true);
+    public bool Takes(TaskSession session) => Refusal(session).HasNoValue;
+
+    // A session that joined this long ago or less goes to its server even when the server's latest rows do not name it yet
+    // (Deskbar-reports #95): a session on IT-PC094 ran `task start --on IT-PC094` and `task end-sessions` straight after,
+    // and the end was refused here because the rows, sent every few seconds, still predated the new session. The server
+    // checks every act against its own book (RemoteHosting.Act) and answers a session it does not know with a refusal,
+    // which lands on the task, so letting a new one through costs nothing.
+    static readonly TimeSpan JoinGrace = TimeSpan.FromMinutes(2);
+
+    /// <summary>
+    /// Why a message, stop or end for this hosted session cannot go to its server, none when it can (see the header). Each
+    /// reason is its own sentence (Deskbar-reports #95): Stop and End used to answer CommentWake.HostedNote, which speaks of
+    /// comments and says to update the other PC even when both run the same version and the server just had not listed
+    /// the session yet.
+    /// </summary>
+    public Maybe<string> Refusal(TaskSession session) =>
+        !session.Host.HasValue
+            ? "This session does not run on another PC."
+            : link.Servers.FirstOrDefault(s => s.Id == session.Host.Value) is not { } server
+                ? "This session ran on a PC that is no longer paired with this one, so Deskbar cannot reach it."
+                : server.Status.State == LinkState.Connected && !server.Status.PeerFeatures.Contains(LinkFeatures.HostedActs)
+                    ? $"Deskbar on {MachineOf(server.Id)} is too old to take this; update it there."
+                    : !starts.Knows(server.Id, session.Id).GetValueOrDefault(true) && ui.Now - session.Joined > JoinGrace
+                        ? $"{MachineOf(server.Id)} no longer keeps a record of session {Short(session.Id)}, so it has ended there."
+                        : Maybe<string>.None;
 
     /// <summary>
     /// A message for the hosted session (CommentWaker's WakePlan.Server): queued and sent. <paramref name="comments"/>: the
@@ -141,7 +163,7 @@ public sealed class HostedActSender : IDisposable
     // A stop or an end is queued once per session while one waits (a second click adds nothing).
     Result Once(Guid taskId, TaskSession session, string kind)
     {
-        if (!Takes(session)) return Result.Failure(CommentWake.HostedNote);
+        if (Refusal(session).TryGetValue(out var why)) return Result.Failure(why);
         if (queue.Waits(session.Id, kind)) return Result.Success();
         Queue(taskId, session, kind, "", []);
         return Result.Success();

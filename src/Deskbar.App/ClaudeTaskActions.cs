@@ -1011,7 +1011,14 @@ public sealed class ClaudeTaskActions : IDisposable
             : Endable(task) is { Count: > 0 } endable
                 ? Result.Success(endable)
                 : Result.Failure<IReadOnlyList<TaskSession>>("No session of this task is running, so there is nothing to end.");
-        return chosen.Tap(sessions => sessions.ToList().ForEach(session => EndOne(task.Id, session))).Map(sessions => sessions.Count);
+        // An end refused at once (a hosted one whose server cannot take it, a session Deskbar is resuming right now) is not
+        // counted (Deskbar-reports #95): `task end-sessions` answered "Ending 1 session" over a refusal, and nothing ended.
+        // When every end was refused, the answer is the refusals themselves, so the caller is told why instead of success.
+        return chosen
+            .Map(sessions => sessions.Select(session => EndOne(task.Id, session)).ToList())
+            .Bind(outcomes => outcomes.Count(refused => refused.HasNoValue) is var started and > 0
+                ? Result.Success(started)
+                : Result.Failure<int>(string.Join(" ", outcomes.Select(refused => refused.GetValueOrDefault("")).Distinct())));
     }
 
     /// <summary>
@@ -1032,15 +1039,29 @@ public sealed class ClaudeTaskActions : IDisposable
             _ => Result.Failure<TaskSession>($"More than one session of this task starts with {name}; give more of its id."),
         };
 
-    // One End, off the UI thread through the seam; its outcome is said in the thread by ClaudeSessions.EndSession.
-    void EndOne(Guid taskId, TaskSession session)
+    // One End through the seam; its outcome is said in the thread by ClaudeSessions.EndSession. The answer is the refusal
+    // when the seam refused at once (its task already done and failed: a hosted end whose server cannot take it, or a session
+    // Deskbar is resuming right now, both decided before anything runs), and none when the end was started. A local end that
+    // fails later, after `claude stop` or the kill, is said in the thread only, as before.
+    Maybe<string> EndOne(Guid taskId, TaskSession session)
     {
         trace?.Invoke($"claude actions: ending session {session.Id} of task {taskId} at the user's word");
-        Observable.FromAsync(() => seams.EndSession(taskId, session))
+        // Called here rather than inside Observable.FromAsync, so a refusal can be seen at once; a throw from the seam is
+        // still caught and said in the thread, as FromAsync's onError said it before.
+        Task<Result<string>> ending;
+        try { ending = seams.EndSession(taskId, session); }
+        catch (Exception e) { ending = Task.FromException<Result<string>>(e); }
+        if (ending.IsCompletedSuccessfully && ending.Result.IsFailure)
+        {
+            trace?.Invoke($"claude actions: session {session.Id} not ended: {ending.Result.Error}");
+            return ending.Result.Error;
+        }
+        Observable.FromAsync(() => ending)
             .ObserveOn(scheduler)
             .Subscribe(
                 ended => ended.TapError(e => trace?.Invoke($"claude actions: session {session.Id} not ended: {e}")),
                 error => Note(taskId, $"Session {ShortOf(session.Id)} could not be ended: {error.Message}"));
+        return Maybe<string>.None;
     }
 
     /// <summary>
