@@ -3243,6 +3243,9 @@ public partial class App : Application
         // And sends the starts of repos set to run there (`remote run-on`) to the paired server, joining what it runs.
         // Pickup leaves a task alone while its start is on the way to the server (report Deskbar-reports#78, fault 1).
         claudeSessions.WaitsForServer = taskId => hostedStarts?.Waits(taskId) ?? false;
+        // And a start under way to a server is "starting" like one here (Deskbar task 0ea9c4b1): the Inbox puts the task
+        // on top the moment it is added and started, not when its session joins from the server's rows.
+        claudeSessions.StartsOnServer = taskId => hostedStarts?.Starts(taskId) ?? false;
         // And picks up only a task whose start would go somewhere now, never one that would wait for a server (server-first
         // placement PR 3): pickup's starts go now or not at all.
         claudeSessions.PlaceFor = (task, folder) => hostedStarts?.PlaceFor(task, folder) ?? new Core.Remote.Placed.Here();

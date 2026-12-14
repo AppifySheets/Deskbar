@@ -752,6 +752,9 @@ public sealed partial class ClaudeSessions : IDisposable
                 // would otherwise outlive the start he made, and a later check would read it as "held".
                 EndHold(task.Id);
             }
+            // The windows hear it at once (Deskbar task 0ea9c4b1): the start is now Starting (StartsOnServer), so the Inbox
+            // draws the task on top now rather than when the server's session joins. Launch pulses for a start here.
+            Pulse();
             return sent.Value;
         }
         return StartHere(task, folder, model, capped, reason);
@@ -921,7 +924,14 @@ public sealed partial class ClaudeSessions : IDisposable
     /// The task's window leaves "Start Claude on this" out meanwhile (TaskRowView.Starting); the change pulses
     /// TakingMessageChanged, so the windows redraw.
     /// </summary>
-    public bool Starting(Guid taskId) => launching.ContainsKey(taskId);
+    // A start sent to a server counts too (Deskbar task 0ea9c4b1, StartsOnServer): it never enters `launching`.
+    public bool Starting(Guid taskId) => launching.ContainsKey(taskId) || StartsOnServer(taskId);
+
+    /// <summary>
+    /// Whether a start of the task is under way to a paired server (HostedStarts.Starts, Deskbar task 0ea9c4b1), which
+    /// <see cref="Starting"/> counts as a start in flight. Left unset (tests, a PC never paired), none is.
+    /// </summary>
+    public Func<Guid, bool> StartsOnServer { get; set; } = _ => false;
 
     // The starts in flight, by task (see Launch), each with the result its callers wait for. UI thread only.
     ImmutableDictionary<Guid, Task<Result<string>>> launching = ImmutableDictionary<Guid, Task<Result<string>>>.Empty;
