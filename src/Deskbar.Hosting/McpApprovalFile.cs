@@ -32,26 +32,38 @@ public static class McpApprovalFile
         McpApproval.Pending(Read(McpPath(folder)), [Read(UserPath), Read(Path.Combine(folder, ".claude", "settings.json")), Read(LocalPath(folder))]);
 
     /// <summary>
-    /// Answers for every server of the folder's .mcp.json not decided yet: approved when <paramref name="use"/>, refused
-    /// otherwise, in its settings.local.json. The names answered, or a failure saying why nothing was written (no server
-    /// waits, the file cannot be read or written). Runs off the UI thread or on it alike: the files are small.
+    /// Answers for every server of the folder's .mcp.json not decided yet, in its settings.local.json: the ones
+    /// <paramref name="answer"/> approves join enabledMcpjsonServers and the others disabledMcpjsonServers (McpAnswer.Split:
+    /// every server for "Use them", none for "Start without them", the ticked ones for the card, Deskbar task 8495fd3e).
+    /// The names answered, or a failure saying why nothing was written (no server waits, the file cannot be read or
+    /// written). Runs off the UI thread or on it alike: the files are small.
     /// </summary>
-    public static Result<IReadOnlyList<string>> Answer(string folder, bool use)
+    public static Result<IReadOnlyList<string>> Answer(string folder, McpAnswer answer)
     {
         try
         {
             var names = Pending(folder);
             if (names.Count == 0) return Result.Failure<IReadOnlyList<string>>($"No MCP server in {McpPath(folder)} waits for an answer.");
+            var (use, without) = answer.Split(names);
             var path = LocalPath(folder);
-            return McpApproval.Answered(Read(path), names, use)
+            return Both(Read(path), use, without)
                 .Tap(text => Replace(path, text))
-                .Tap(_ => KeepInMainCheckout(folder, names, use))
+                .Tap(_ => KeepInMainCheckout(folder, use, without))
                 .Map(_ => names);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             return Result.Failure<IReadOnlyList<string>>(e.Message);
         }
+    }
+
+    // A settings.local.json text with both lists answered, in one text so the file is written once. An empty list changes
+    // nothing; both empty is not possible here (the callers have at least one name), and would fail in Answered anyway.
+    static Result<string> Both(string? text, IReadOnlyList<string> use, IReadOnlyList<string> without)
+    {
+        Result<string?> After(Result<string?> before, IReadOnlyList<string> names, bool approve) =>
+            names.Count == 0 ? before : before.Bind(t => McpApproval.Answered(t, names, approve).Map(written => (string?)written));
+        return After(After(Result.Success(text), use, true), without, false).Map(written => written!);
     }
 
     /// <summary>
@@ -72,10 +84,8 @@ public static class McpApprovalFile
             if (use.Count + without.Count == 0) return Result.Success<IReadOnlyList<string>>([]);
             var path = LocalPath(folder);
             // Both answers go into one text before it is written once (Carried keeps a name out of one of the two lists).
-            Result<string?> After(Result<string?> text, IReadOnlyList<string> names, bool approve) =>
-                names.Count == 0 ? text : text.Bind(t => McpApproval.Answered(t, names, approve).Map(written => (string?)written));
-            return After(After(Result.Success(Read(path)), use, true), without, false)
-                .Tap(text => Replace(path, text!))
+            return Both(Read(path), use, without)
+                .Tap(text => Replace(path, text))
                 .Map(_ => (IReadOnlyList<string>)[.. use, .. without]);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -92,7 +102,7 @@ public static class McpApprovalFile
     // moves a server from one of the main checkout's lists to the other, because that would change what the person's own
     // checkout runs without anyone being asked about that folder. Everything, reads included, is inside the try, so a
     // failure here can never turn the worktree's written answer into a reported failure (which would skip the respawn).
-    static void KeepInMainCheckout(string folder, IReadOnlyList<string> names, bool use)
+    static void KeepInMainCheckout(string folder, IReadOnlyList<string> use, IReadOnlyList<string> without)
     {
         if (!McpApproval.MainCheckoutOf(folder).TryGetValue(out var main)) return;
         try
@@ -100,10 +110,12 @@ public static class McpApprovalFile
             var path = LocalPath(main);
             var local = Read(path);
             var known = McpApproval.Servers(Read(McpPath(main))).ToHashSet(StringComparer.Ordinal);
-            var (decidedUse, decidedWithout) = McpApproval.Carried(names, local);
-            var kept = names.Where(name => known.Contains(name) && !decidedUse.Contains(name) && !decidedWithout.Contains(name)).ToList();
-            if (kept.Count == 0) return;
-            McpApproval.Answered(local, kept, use).Tap(text => Replace(path, text));
+            var (decidedUse, decidedWithout) = McpApproval.Carried([.. use, .. without], local);
+            bool Open(string name) => known.Contains(name) && !decidedUse.Contains(name) && !decidedWithout.Contains(name);
+            // A per-server pick (task 8495fd3e) keeps both halves: the ticked ones approved, the others refused there too.
+            var (keptUse, keptWithout) = (use.Where(Open).ToList(), without.Where(Open).ToList());
+            if (keptUse.Count + keptWithout.Count == 0) return;
+            Both(local, keptUse, keptWithout).Tap(text => Replace(path, text));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

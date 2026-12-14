@@ -126,7 +126,9 @@ public partial class TasksBoardTests
         Func<Maybe<Guid>, bool>? claudeStartsOn = null,
         // "Restart on" and the page's machine menu (Deskbar task d2788f42): where the task can move, and the move. None: nowhere.
         Func<TaskItem, IReadOnlyList<Deskbar.Core.Remote.MoveTarget>>? restartTargets = null,
-        Func<TaskItem, string, Result<string>>? restartOn = null)
+        Func<TaskItem, string, Result<string>>? restartOn = null,
+        // The MCP servers' checkbox card (Deskbar task 8495fd3e): the servers a task's card offers, and its pick. None: no card.
+        Func<Guid, IReadOnlyList<string>>? mcpServers = null, Func<Guid, IReadOnlyList<string>, Result>? mcpPick = null)
     {
         var harness = Harness.Build();
         var minutes = 0;
@@ -166,7 +168,7 @@ public partial class TasksBoardTests
             stopsClaude: stopsClaude, stopClaude: stopClaude, startWhenRoom: startWhenRoom,
             sessionModeOf: sessionModeOf, switchMode: switchMode, startSortOut: startSortOut, machineOf: machineOf, servers: servers,
             pairedServers: pairedServers, claudeStartsOn: claudeStartsOn,
-            restartTargets: restartTargets, restartOn: restartOn)
+            restartTargets: restartTargets, restartOn: restartOn, mcpServers: mcpServers, mcpPick: mcpPick)
         {
             // The manager line's click (task 61e4d143); none by default, so no manager line is drawn.
             OpenManager = openManager,

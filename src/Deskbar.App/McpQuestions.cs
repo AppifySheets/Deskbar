@@ -35,6 +35,14 @@ namespace Deskbar.App;
 // For AskAgainAfter after a click, the question is not asked again for that task: the respawned session takes a moment to
 // show a process, and until then every road above still sees it waiting.
 //
+// SERVER BY SERVER (Deskbar task 8495fd3e). The servers the question is about are remembered with where it was asked
+// (`asked`): read from the folder for a session here, sent on the server's waiting row for a hosted one (HostedRow.McpPending,
+// renewed on every row so a server decided meanwhile in a terminal drops off). ServersOf gives them to the task's page,
+// which docks a checkbox card under the question (TasksWindow.McpCard), and Pick carries out its "Start with the ticked"
+// exactly as a button is carried out, only with McpAnswer.Only. A hosted session gets the card only from a server that
+// takes a pick (HostedActSender.AnswersPick). After a restart of Deskbar a hosted row brings the names back with its next
+// poll; for a session here the card comes back only when the question is asked again, and the buttons work meanwhile.
+//
 // UI thread only, like TaskService's other callers here.
 public sealed class McpQuestions(TaskService tasks, ClaudeSessions sessions, Func<Remote.HostedActSender?> hosted,
     Func<Guid, Maybe<string>> machineOf, Action<string> trace)
@@ -42,8 +50,9 @@ public sealed class McpQuestions(TaskService tasks, ClaudeSessions sessions, Fun
     /// <summary>How long after a click the question is not asked again on the same task (see the header).</summary>
     public static readonly TimeSpan AskAgainAfter = TimeSpan.FromMinutes(3);
 
-    // Where a task's question was asked: a hosted session (its id, server and machine name), or none for this PC.
-    sealed record Asked(Maybe<(string SessionId, Guid Server, string Machine)> Remote);
+    // Where a task's question was asked: a hosted session (its id, server and machine name), or none for this PC; and the
+    // servers it is about, for the checkbox card (none: the card is not drawn).
+    sealed record Asked(Maybe<(string SessionId, Guid Server, string Machine)> Remote, IReadOnlyList<string> Servers);
 
     ImmutableDictionary<Guid, Asked> asked = ImmutableDictionary<Guid, Asked>.Empty;
 
@@ -69,21 +78,38 @@ public sealed class McpQuestions(TaskService tasks, ClaudeSessions sessions, Fun
             trace($"mcp question: {taskId} waits at its start in {folder}, but no MCP server waits for an answer there; not asked");
             return;
         }
+        // Remembered BEFORE the ask (review of task 8495fd3e): Ask redraws the page synchronously, and the card reads the
+        // servers from here then, so set after it the card would wait for the next unrelated redraw.
+        asked = asked.SetItem(taskId, new Asked(Maybe<(string, Guid, string)>.None, servers));
         tasks.Ask(taskId, McpQuestion.Text(folder, servers), TaskComment.DeskbarAuthor, McpQuestion.Options)
-            .Tap(() => asked = asked.SetItem(taskId, new Asked(Maybe<(string, Guid, string)>.None)))
+            .TapError(_ => asked = asked.Remove(taskId))
             .Tap(() => trace($"mcp question: {taskId} asks about {string.Join(", ", servers)} in {folder}"))
             .TapError(e => trace($"mcp question: {taskId} not asked: {e}"));
     }
 
     /// <summary>
     /// Session <paramref name="sessionId"/> of the task on <paramref name="server"/> (<paramref name="machine"/>) waits at
-    /// its start (HostedBook.WaitingProblem): asked, when that server carries out the answer.
+    /// its start (HostedBook.WaitingProblem): asked, when that server carries out the answer. <paramref name="servers"/>:
+    /// the MCP servers its row says wait there (HostedRow.McpPending; none from an older server), kept for the card and
+    /// renewed on every row while the question asked for this session shows.
     /// </summary>
-    public void AskOn(Guid taskId, string sessionId, Guid server, string machine)
+    public void AskOn(Guid taskId, string sessionId, Guid server, string machine, IReadOnlyList<string> servers)
     {
-        if (hosted()?.AnswersStart(server) != true || Askable(taskId) is not { HasValue: true }) return;
+        if (hosted()?.AnswersStart(server) != true) return;
+        var remote = Maybe.From((sessionId, server, machine));
+        // Already asked (by this run of Deskbar for this session, or before a restart, when nothing is remembered): only
+        // the names are renewed, so the card follows what still waits there.
+        if (tasks.Board.Tasks.TryFirst(t => t.Id == taskId) is { HasValue: true } shown && McpQuestion.Asks(shown.Value))
+        {
+            if (!asked.TryGetValue(taskId, out var was) || was.Remote.Map(r => r.SessionId == sessionId).GetValueOrDefault(false))
+                asked = asked.SetItem(taskId, new Asked(remote, servers));
+            return;
+        }
+        if (Askable(taskId) is not { HasValue: true }) return;
+        // Remembered before the ask, for the same reason as in AskHere.
+        asked = asked.SetItem(taskId, new Asked(remote, servers));
         tasks.Ask(taskId, McpQuestion.HostedText(machine), TaskComment.DeskbarAuthor, McpQuestion.Options)
-            .Tap(() => asked = asked.SetItem(taskId, new Asked(Maybe.From((sessionId, server, machine)))))
+            .TapError(_ => asked = asked.Remove(taskId))
             .Tap(() => trace($"mcp question: {taskId} asks about the MCP servers of session {sessionId} on {machine}"))
             .TapError(e => trace($"mcp question: {taskId} not asked: {e}"));
     }
@@ -112,9 +138,32 @@ public sealed class McpQuestions(TaskService tasks, ClaudeSessions sessions, Fun
     /// </summary>
     public Maybe<Result> Answer(Guid taskId, string option) =>
         tasks.Board.Tasks.TryFirst(t => t.Id == taskId)
-            .Bind(task => McpQuestion.Chosen(task, option).Map(use => Carry(task, use)));
+            .Bind(task => McpQuestion.Chosen(task, option).Map(answer => Carry(task, answer)));
 
-    Result Carry(TaskItem task, bool use)
+    /// <summary>
+    /// The servers the task's checkbox card offers (Deskbar task 8495fd3e): the ones the question is about, while the task
+    /// shows it and the answer can be a pick there (a hosted session's server takes one). None: no card.
+    /// </summary>
+    public IReadOnlyList<string> ServersOf(Guid taskId) =>
+        // Not while an answer here is being carried out (a respawn takes seconds): a second click would be swallowed by
+        // `carrying`, so the card steps aside until the question is settled or the failure is noted, which redraws.
+        !carrying.Contains(taskId)
+        && asked.TryGetValue(taskId, out var where) && where.Servers.Count > 0
+        && tasks.Board.Tasks.TryFirst(t => t.Id == taskId) is { HasValue: true } task && McpQuestion.Asks(task.Value)
+        && where.Remote.Map(r => hosted()?.AnswersPick(r.Server) == true).GetValueOrDefault(true)
+            ? where.Servers
+            : [];
+
+    /// <summary>
+    /// The card's "Start with the ticked": <paramref name="ticked"/> approved, every other server that waits refused
+    /// (McpAnswer.Only), carried out as a button's answer is. A failure when the task no longer asks the question.
+    /// </summary>
+    public Result Pick(Guid taskId, IReadOnlyList<string> ticked) =>
+        tasks.Board.Tasks.TryFirst(t => t.Id == taskId) is { HasValue: true } task && McpQuestion.Asks(task.Value)
+            ? Carry(task.Value, McpAnswer.Only(ticked))
+            : Result.Failure(McpQuestion.NoLongerWaits);
+
+    Result Carry(TaskItem task, McpAnswer answer)
     {
         // Where it was asked, or after a restart the task's newest live hosted session (none: this PC).
         var remote = asked.TryGetValue(task.Id, out var where)
@@ -122,10 +171,10 @@ public sealed class McpQuestions(TaskService tasks, ClaudeSessions sessions, Fun
             : task.Sessions.Where(s => s.Hosted && s.IsLive).MaxBy(s => s.Joined) is { } newest
                 ? Maybe.From((newest.Id, newest.Host.Value, machineOf(newest.Host.Value).GetValueOrDefault("the server")))
                 : Maybe<(string SessionId, Guid Server, string Machine)>.None;
-        return remote.HasValue ? ToServer(task, use, remote.Value) : HereStarted(task, use);
+        return remote.HasValue ? ToServer(task, answer, remote.Value) : HereStarted(task, answer);
     }
 
-    Result ToServer(TaskItem task, bool use, (string SessionId, Guid Server, string Machine) remote)
+    Result ToServer(TaskItem task, McpAnswer answer, (string SessionId, Guid Server, string Machine) remote)
     {
         if (task.Sessions.FirstOrDefault(s => s.Id == remote.SessionId && s.IsLive) is not { } session)
         {
@@ -133,29 +182,29 @@ public sealed class McpQuestions(TaskService tasks, ClaudeSessions sessions, Fun
             return Result.Success();
         }
         if (hosted() is not { } sender) return Result.Failure($"{remote.Machine} cannot be reached from here yet.");
-        return sender.AnswerStart(task.Id, session, use)
+        return sender.AnswerStart(task.Id, session, answer)
             .Tap(() => answered = answered.SetItem(task.Id, tasks.Now))
-            .Tap(() => Settle(task.Id, McpQuestion.SentTo(use, remote.Machine)))
-            .Tap(() => trace($"mcp question: {task.Id}'s answer ({(use ? "use" : "without")}) goes to {remote.Machine} for {session.Id}"));
+            .Tap(() => Settle(task.Id, McpQuestion.SentTo(answer, remote.Machine)))
+            .Tap(() => trace($"mcp question: {task.Id}'s answer ({McpQuestion.Words(answer)}) goes to {remote.Machine} for {session.Id}"));
     }
 
     // The answer for a session on this PC, carried out in the background (a list read, a file, a respawn); the click itself
     // only starts it.
-    Result HereStarted(TaskItem task, bool use)
+    Result HereStarted(TaskItem task, McpAnswer answer)
     {
         if (carrying.Contains(task.Id)) return Result.Success();
         carrying = carrying.Add(task.Id);
         answered = answered.SetItem(task.Id, tasks.Now);
-        _ = Here(task.Id, use);
+        _ = Here(task.Id, answer);
         return Result.Success();
     }
 
-    async Task Here(Guid taskId, bool use)
+    async Task Here(Guid taskId, McpAnswer answer)
     {
         try
         {
-            var done = await Respawned(taskId, use);
-            if (done.IsSuccess) Settle(taskId, McpQuestion.Settled(use));
+            var done = await Respawned(taskId, answer);
+            if (done.IsSuccess) Settle(taskId, McpQuestion.Settled(answer));
             else if (done.Error == McpQuestion.NoLongerWaits) Settle(taskId, McpQuestion.NoLongerWaits);
             else
             {
@@ -179,7 +228,7 @@ public sealed class McpQuestions(TaskService tasks, ClaudeSessions sessions, Fun
             tasks.SettleQuestion(new Settlement(taskId, found.Value.Question.Value, line, []));
     }
 
-    async Task<Result> Respawned(Guid taskId, bool use)
+    async Task<Result> Respawned(Guid taskId, McpAnswer answer)
     {
         var listed = await sessions.ListNow();
         if (listed.IsFailure) return Result.Failure($"Claude's sessions could not be read ({listed.Error}).");
@@ -187,12 +236,12 @@ public sealed class McpQuestions(TaskService tasks, ClaudeSessions sessions, Fun
         if (WaitingAtStart.Of(task.Value, listed.Value.ToList(), sessions.Unbegun, tasks.Now) is not { HasValue: true } waiting)
             return Result.Failure(McpQuestion.NoLongerWaits);
         var folder = waiting.Value.Folder;
-        var saved = await Task.Run(() => McpApprovalFile.Answer(folder, use));
+        var saved = await Task.Run(() => McpApprovalFile.Answer(folder, answer));
         if (saved.IsFailure) return Result.Failure(saved.Error);
         // WaitingAtStart.Of only gives a session whose id is listed, so this row is there.
         var row = listed.Value.First(agent => agent.SessionId == waiting.Value.Id);
         var shortId = row.ShortId.GetValueOrDefault(row.SessionId[..Math.Min(8, row.SessionId.Length)]);
-        trace($"mcp question: {string.Join(", ", saved.Value)} {(use ? "approved" : "refused")} in {folder}, respawning {shortId}");
+        trace($"mcp question: {string.Join(", ", saved.Value)} answered ({McpQuestion.Words(answer)}) in {folder}, respawning {shortId}");
         return (await sessions.Respawn(shortId)).MapError(e => $"the answer was saved, but the session did not start again: {e}");
     }
 

@@ -73,6 +73,8 @@ public partial class TasksWindow
     {
         var area = new StackPanel { Tag = DockedAreaTag };
         if (PermissionCards(row.Id) is { } cards) area.Children.Add(cards);
+        // The MCP servers' checkbox card under Deskbar's start question (Deskbar task 8495fd3e, TasksWindow.McpCard).
+        if (McpCard(row.Id) is { } mcp) area.Children.Add(mcp);
         // What Claude is doing now (task e89c5fa8): its to-do list and the working line, just above the box, for a page that
         // follows a session (TasksWindow.Transcript.cs ProgressFor). Collapsed while no turn is under way.
         if (ProgressFor(row.Id) is { } progress) area.Children.Add(progress);

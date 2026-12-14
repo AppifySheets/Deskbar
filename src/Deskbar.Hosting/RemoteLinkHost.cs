@@ -199,6 +199,8 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
                 LinkFeatures.SessionMove, LinkFeatures.RemoteRun,
                 // Task e0324eb0: the answer to the MCP servers' question a hosted session waits on (HostedActKind.AnswerStart).
                 LinkFeatures.AnswerStart,
+                // Task 8495fd3e: that answer may pick servers one by one, and waiting rows name the servers (McpPending).
+                LinkFeatures.AnswerStartPick,
                 // Task 12bb31f2: a start from the client's main checkout gets a worktree of the task's own here.
                 LinkFeatures.FreshStart,
                 // Task pictures: the client's pictures are written here and its paths to them rewritten (HostedPictures).

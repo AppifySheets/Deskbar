@@ -33,8 +33,8 @@ public class McpQuestionTests
     {
         var task = Waiting(McpQuestion.Text(@"D:\repos\X", ["serena"]), McpQuestion.Options);
         Assert.True(McpQuestion.Asks(task));
-        Assert.Equal(Maybe.From(true), McpQuestion.Chosen(task, McpQuestion.UseOption));
-        Assert.Equal(Maybe.From(false), McpQuestion.Chosen(task, McpQuestion.WithoutOption));
+        Assert.Equal(Maybe.From(McpAnswer.Everything), McpQuestion.Chosen(task, McpQuestion.UseOption));
+        Assert.Equal(Maybe.From(McpAnswer.Nothing), McpQuestion.Chosen(task, McpQuestion.WithoutOption));
         Assert.True(McpQuestion.Chosen(task, "Something else").HasNoValue);
     }
 

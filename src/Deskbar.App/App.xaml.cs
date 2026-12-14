@@ -4555,6 +4555,9 @@ public partial class App : Application
                         ? hosted.AnswerStartAgain(id, option, actions.StartForComment)
                         : Maybe<Result>.None)
                     .Or(() => mcpQuestions?.Answer(id, option) ?? Maybe<Result>.None),
+                // Its checkbox card (Deskbar task 8495fd3e): the servers to tick, and the ticked ones carried out.
+                mcpServers: id => mcpQuestions?.ServersOf(id) ?? [],
+                mcpPick: (id, ticked) => mcpQuestions?.Pick(id, ticked) ?? Result.Failure(Core.Tasks.McpQuestion.NoLongerWaits),
                 // The comment boxes' "/" list of skills (task 29bdd158): the skills where the task's session runs.
                 taskSkills: TaskSkillsOf,
                 taskMentions: TaskMentionsOf,
