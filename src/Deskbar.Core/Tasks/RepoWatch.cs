@@ -192,10 +192,12 @@ public static partial class RepoWatch
                 yield return ($"{label} merged. Deskbar follows the runs on its merge commit and nudges you with the result; you need not wait on them in a loop.", false);
         }
 
-        // The repeat of a rebase nudge the task already had at this head, while it waits on the user's answer (#91 above).
+        // The repeat of a rebase nudge THIS task already had at this head, while it waits on the user's answer (#91 above).
+        // Per task (review finding): another task on the same pull request that never heard of the block is not held. An
+        // empty head (GitHub left the commit out of its answer) never holds, since a push could not lift it.
         bool HeldForAnswer(PullFacts f, TaskItem task) =>
-            task.Question.HasValue
-            && state.RebaseAsked.TryGetValue(f.Link.Key, out var askedAt) && askedAt == f.HeadCommit;
+            task.Question.HasValue && f.HeadCommit.Length > 0
+            && state.RebaseAsked.TryGetValue(RebaseAskedKey(task.Id, f.Link.Key), out var askedAt) && askedAt == f.HeadCommit;
 
         bool IsNewMerge(PullFacts f) =>
             f.State == PullRequestState.Merged && f.MergeCommit.HasValue
@@ -255,11 +257,12 @@ public static partial class RepoWatch
                 open.Where(f => CannotLand(f).HasValue).Select(f => KeyValuePair.Create(f.Link.Key, f.BaseHead))),
             // Deskbar-reports #91: the head each rebase nudge of this poll was about, for HeldForAnswer. A clear forgets it
             // with ConflictNudged, and so does the pull request's end (it is no longer open, so it is never asked about).
-            RebaseAsked = Updated(state.RebaseAsked.Where(kv => !cleared.Contains(kv.Key) && !endingNow.Contains(kv.Key)).ToDictionary(),
-                nudges.Where(n => n.Rebase).SelectMany(n => n.PullRequests)
-                    .Select(key => open.FirstOrDefault(f => f.Link.Key == key))
-                    .Where(f => f is not null)
-                    .Select(f => KeyValuePair.Create(f!.Link.Key, f.HeadCommit))),
+            RebaseAsked = Updated(
+                state.RebaseAsked.Where(kv => !cleared.Contains(PullOfAsked(kv.Key)) && !endingNow.Contains(PullOfAsked(kv.Key))).ToDictionary(),
+                nudges.Where(n => n.Rebase)
+                    .SelectMany(n => n.PullRequests.Select(key => (n.TaskId, Fact: open.FirstOrDefault(f => f.Link.Key == key))))
+                    .Where(x => x.Fact is not null)
+                    .Select(x => KeyValuePair.Create(RebaseAskedKey(x.TaskId, x.Fact!.Link.Key), x.Fact.HeadCommit))),
             Following = [.. state.Following, .. newMerges],
             LastSuccess = Updated(state.LastSuccess, [KeyValuePair.Create(repository.ToLowerInvariant(), now)]),
             // Task e741a4e0: each open pull request's head and checks as seen now; a merged or closed one is forgotten, and
@@ -373,6 +376,10 @@ public static partial class RepoWatch
     public static bool RebaseStillDue(RepoWatchState state, IEnumerable<string> keys) =>
         keys.Any(key => !state.Seen.TryGetValue(key, out var seen)
             || seen == PullRequestState.Open && state.ConflictNudged.ContainsKey(key));
+
+    // RepoWatchState.RebaseAsked's key: the pull request's link key, then the task (a link key holds no '|').
+    static string RebaseAskedKey(Guid task, string pull) => $"{pull}|{task}";
+    static string PullOfAsked(string key) => key[..key.LastIndexOf('|')];
 
     // A copy of a dictionary with the updates written over it (the last of a key wins).
     static IReadOnlyDictionary<string, T> Updated<T>(IReadOnlyDictionary<string, T> old, IEnumerable<KeyValuePair<string, T>> updates) =>
@@ -964,7 +971,7 @@ public sealed record RepoWatchState(
     public IReadOnlyDictionary<string, Breaker> Breakers { get; init; } = new Dictionary<string, Breaker>();
 
     /// <summary>
-    /// Per open pull request (link key), its head commit when the watch last sent a rebase nudge about it (Deskbar-reports
+    /// Per task and open pull request ("link key|task id"), the pull request's head commit when the watch last sent that task a rebase nudge about it (Deskbar-reports
     /// #91). While the task has an open question and the head has not moved, a base that moves again does not repeat the
     /// nudge (RepoWatch.HeldForAnswer). An entry leaves when GitHub can land the pull request, or when it ends.
     /// </summary>
