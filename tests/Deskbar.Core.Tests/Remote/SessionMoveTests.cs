@@ -135,6 +135,21 @@ public sealed class SessionMoveTests : IDisposable
         Assert.Contains("3 commits that no branch", SessionMove.NotPushed("C:\\r", new SessionMove.WorkFacts(false, 3)).Value);
     }
 
+    // Deskbar task deeb36dd: the refusal names the changed files, and Claude Code's per-machine settings file (which Deskbar
+    // writes itself when the MCP question is answered from the task) is not work that holds a session back.
+    [Fact]
+    public void The_changed_files_are_named_and_the_per_machine_settings_do_not_count()
+    {
+        var porcelain = " M src/a.cs\nM  .claude/settings.local.json\nR  old.txt -> docs/new.txt\n M \"with space.md\"\n";
+        Assert.Equal(["src/a.cs", "docs/new.txt", "with space.md"], SessionMove.ChangedFiles(porcelain));
+        Assert.Empty(SessionMove.ChangedFiles(" M .claude/settings.local.json"));
+        Assert.Empty(SessionMove.ChangedFiles(""));
+        Assert.Contains("uncommitted changes (src/a.cs, b.cs).",
+            SessionMove.NotPushed("C:\\r", new SessionMove.WorkFacts(true, 0) { Changed = ["src/a.cs", "b.cs"] }).Value);
+        Assert.Contains("(1, 2, 3, 4, 5 and 2 more)",
+            SessionMove.NotPushed("C:\\r", new SessionMove.WorkFacts(true, 0) { Changed = ["1", "2", "3", "4", "5", "6", "7"] }).Value);
+    }
+
     // The folders a move checks: the one it joined from, the transcript's last cwd, and each worktree it worked in.
     [Fact]
     public void The_work_folders_are_the_joined_one_the_last_cwd_and_the_worktrees_worked_in()

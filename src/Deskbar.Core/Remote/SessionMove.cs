@@ -116,6 +116,8 @@ public static class SessionMove
     {
         public bool NotARepo { get; init; }
         public string? Problem { get; init; }
+        /// <summary>The changed tracked files git named (ChangedFiles), for the refusal's words; empty when not read.</summary>
+        public IReadOnlyList<string> Changed { get; init; } = [];
     }
 
     /// <summary>The folder's WorkFacts as git tells them (second review of PR 3b: a git failure is said as one, not read as dirty).</summary>
@@ -128,12 +130,43 @@ public static class SessionMove
         var status = await git.Run(folder, "status", "--porcelain", "--untracked-files=no").ConfigureAwait(false);
         if (status.IsFailure) return new WorkFacts(false, Maybe<int>.None) { Problem = status.Error.Trim() };
         var count = await git.Run(folder, "rev-list", "--count", "HEAD", "--not", "--remotes=origin").ConfigureAwait(false);
-        return new WorkFacts(status.Value.Trim().Length > 0,
+        var changed = ChangedFiles(status.Value);
+        return new WorkFacts(changed.Count > 0,
             count.IsSuccess && int.TryParse(count.Value.Trim(), out var n) ? n : Maybe<int>.None)
         {
             Problem = count.IsFailure ? count.Error.Trim() : null,
+            Changed = changed,
         };
     }
+
+    // THE CHANGED FILES THAT COUNT AS WORK (Deskbar task deeb36dd, 2026-12-14). A restart of a session waiting on its start
+    // question on a server was refused three times with "has uncommitted changes. Commit and push them first", which named
+    // no file, so nobody could tell what held it, and nobody could commit them either: the session there had not begun.
+    // Two things follow. The refusal names the files (NotPushed). And Claude Code's per-machine settings file,
+    // .claude\settings.local.json, is not work: Deskbar writes it itself on the server when the MCP servers' question is
+    // answered from the task (McpApprovalFile), and in a repo that tracks it that write alone made the folder "dirty" for
+    // good. It is never carried by origin on purpose, so leaving it behind loses nothing.
+    static readonly string[] PerMachine = [".claude/settings.local.json"];
+
+    /// <summary>
+    /// The paths `git status --porcelain` lists (its "XY path" lines; a rename's new path), without the per-machine files
+    /// above. Quoted paths are kept as git quotes them: they are only shown.
+    /// </summary>
+    public static IReadOnlyList<string> ChangedFiles(string porcelain) =>
+        porcelain.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => line.TrimEnd('\r'))
+            .Where(line => line.Length > 3)
+            .Select(line => line[3..])
+            .Select(path => path.Contains(" -> ", StringComparison.Ordinal) ? path[(path.IndexOf(" -> ", StringComparison.Ordinal) + 4)..] : path)
+            .Select(path => path.Trim('"'))
+            .Where(path => !PerMachine.Contains(path.Replace('\\', '/'), StringComparer.OrdinalIgnoreCase))
+            .ToList();
+
+    // The changed files for the refusal: the first few, and how many more.
+    static string Named(IReadOnlyList<string> changed) =>
+        changed.Count == 0 ? ""
+        : changed.Count <= 5 ? $" ({string.Join(", ", changed)})"
+        : $" ({string.Join(", ", changed.Take(5))} and {changed.Count - 5} more)";
 
     /// <summary>
     /// Why the work in <paramref name="folder"/> would stay behind if the session moved (Petre's call 2: no silent loss):
@@ -142,7 +175,7 @@ public static class SessionMove
     /// </summary>
     public static Maybe<string> NotPushed(string folder, WorkFacts facts) =>
         facts.NotARepo ? Maybe<string>.None
-        : facts.Dirty ? $"{folder} has uncommitted changes. Commit and push them first, or they would stay behind."
+        : facts.Dirty ? $"{folder} has uncommitted changes{Named(facts.Changed)}. Commit and push them first, or they would stay behind."
         : facts.NotOnOrigin.HasNoValue
             ? $"git could not tell whether {folder} holds work origin lacks ({(string.IsNullOrEmpty(facts.Problem) ? "no reason given" : facts.Problem)}), so the session stays where it is."
         : facts.NotOnOrigin.Value > 0
