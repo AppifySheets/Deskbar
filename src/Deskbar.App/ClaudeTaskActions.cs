@@ -176,8 +176,11 @@ public sealed class ClaudeTaskActions : IDisposable
                 // The Stop hooks' times too (task c33113c5): a session whose turn ended while a background job of its own
                 // runs on can stay listed busy/working, and only its Stop hook says it is idle (ClaudeActivity's header).
                 // And the sessions with a subagent out (Deskbar task a4094a85): work handed to subagents counts as working.
+                // Not one the Stop button just stopped (JustStopped, the same hold Stoppable keeps): the transcript still shows
+                // its agents out for a while, and the page would say "agents working" over a session just stopped.
                 activity = activity.Next(list, scheduler.Now, tasks.TurnsStarted, tasks.TurnsEnded,
-                    list.Select(agent => agent.SessionId).Where(id => seams.BackgroundOf(id).AgentsOut).ToHashSet(StringComparer.Ordinal));
+                    list.Select(agent => agent.SessionId).Where(id => seams.BackgroundOf(id).AgentsOut && !JustStopped(id))
+                        .ToHashSet(StringComparer.Ordinal));
                 changed.OnNext(Unit.Default);
             }),
             // A session starting or stopping to take a message (task 573d3323) changes TakingMessage between two lists, so
