@@ -111,6 +111,7 @@ public class McpApprovalTests
     [Theory]
     [InlineData(@"D:\users\x\remote-work\stock\.claude\worktrees\remote-main-67e606e2", @"D:\users\x\remote-work\stock")]
     [InlineData(@"D:\repos\a\.Claude\Worktrees\topic\", @"D:\repos\a")]
+    [InlineData("/home/x/stock/.claude/worktrees/remote-main-1", "/home/x/stock")]
     public void A_task_worktree_belongs_to_the_folder_above_its_claude_worktrees(string folder, string main) =>
         Assert.Equal(main, McpApproval.MainCheckoutOf(folder).Value);
 
