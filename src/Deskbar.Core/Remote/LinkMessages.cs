@@ -150,6 +150,14 @@ public sealed record StartHosted(Guid TaskId, string Title, HostedFolder Folder,
     // ahead (TranscriptPut with Work), and the server applies it in the folder it prepared (WorkCarry.Apply) before the
     // resume runs, or refuses the start with the reason. Sent true only to a server that listed work-carry.
     public bool CarriesWork { get; init; }
+
+    // THE CLIENT'S CLAUDE ACCOUNTS (Deskbar task db1f200c, ClaudeAccounts.CarriedLogins): every login the client knows, as
+    // "login:<accountUuid>:<organizationUuid>", uuids only and never a token. The server approves the moves between these
+    // and its own accounts in its .claude.json before the session runs, so a session started as one of the client's
+    // accounts carries on as the server's instead of stopping on "This session belongs to another account". Filled in at
+    // each send (HostedStarts.Send), never saved with a waiting start. An init property: an older client sends none and an
+    // older server ignores it, both as before. Never null, for the same reason as HostedRow.McpPending.
+    public ValueList<string> Logins { get; init; } = [];
 }
 
 // One hosted session as the server knows it. State is one of HostedState. ShortId once `claude --bg`
