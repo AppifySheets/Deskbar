@@ -2388,6 +2388,11 @@ public partial class App : Application
         Voice.NoteWriter.Gemini = () => manager.State.VoiceGemini;
         // Recordings left waiting under a box by an earlier run that closed or crashed are swept once, off the UI thread.
         _ = Task.Run(Voice.VoiceNotes.SweepTemp);
+        // The stored Claude accounts are listed once at start, off the UI thread (Deskbar task 77bcb706): the list approves
+        // the moves between them in .claude.json (ClaudeAccountSwitch.ApproveMoves), so a server that never opens its tray
+        // menu still lets a hosted session started as another stored account carry on as the one signed in here. A failure
+        // is only traced, inside the list: nothing at start depends on it.
+        _ = Task.Run(() => claudeAccounts.List());
 
         // Time tracking (#53). Its own file beside state.json, because this is the one thing the
         // app stores that grows without bound -- one row per workspace per day, forever -- and
