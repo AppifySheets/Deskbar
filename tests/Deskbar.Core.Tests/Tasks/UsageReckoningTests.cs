@@ -90,6 +90,48 @@ public class UsageReckoningTests
         Assert.True(UsageReckoning.Learn(readings, UsageLedger.Empty).HasNoValue);
     }
 
+    // Deskbar-reports #103: the meter rose 4% to 12% over 54 minutes from use this machine could not see while it spent a
+    // cent on keep-warm pings. That window would have taught a fraction of a cent a point, and the next $0.70 turn would
+    // have reckoned as a hundred points and more. A rate under MinRate is not learned.
+    [Fact]
+    public void Points_spent_elsewhere_teach_no_rate()
+    {
+        var readings = new[] { Reading(0, 4), Reading(54, 12) };
+        var ledger = new UsageLedger([Spent(5, 0.005m), Spent(30, 0.005m)]);
+
+        Assert.True(UsageReckoning.Learn(readings, ledger).HasNoValue);
+        Assert.Equal(UsageReckoning.Default, UsageReckoning.RateFor(readings, ledger, Maybe<ReckoningRate>.None));
+    }
+
+    // At the floor the rate still counts: it only refuses a rate far below anything this machine's own work has taught.
+    [Fact]
+    public void A_rate_at_the_floor_is_still_learned()
+    {
+        var readings = new[] { Reading(0, 10), Reading(40, 20) };
+        var ledger = new UsageLedger([Spent(5, 5m)]);
+
+        Assert.Equal(UsageReckoning.MinRate, UsageReckoning.Learn(readings, ledger).Value.DollarsPerPoint);
+    }
+
+    // A state.json from before the floor can hand a too-low rate on as the window before's: the default is used instead.
+    [Fact]
+    public void A_too_low_rate_from_the_window_before_gives_way_to_the_default()
+    {
+        var before = Maybe.From(new ReckoningRate(0.002m, "learned over 54 min and 8 points"));
+
+        Assert.Equal(UsageReckoning.Default, UsageReckoning.RateFor(Maybe<ReckoningRate>.None, before));
+    }
+
+    // After a reset, a too-low Carried from a state.json written before the floor must not hide a good Before.
+    [Fact]
+    public void A_restart_after_the_reset_skips_a_too_low_carried_rate()
+    {
+        var good = new ReckoningRate(2.88m, "learned over 61 min and 12 points");
+        var memory = new ReckoningMemory([Reading(0, 4), Reading(54, 12)], good, new ReckoningRate(0.002m, "learned over 54 min and 8 points"));
+
+        Assert.Equal(good, UsageReckoning.Restore(memory, Reset.AddMinutes(5)).Before.Value);
+    }
+
     // A refused reading reads 100% whatever was spent.
     [Fact]
     public void A_refused_reading_is_left_out_of_the_rate()
