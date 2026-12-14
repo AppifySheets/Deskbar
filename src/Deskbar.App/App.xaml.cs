@@ -933,6 +933,8 @@ public partial class App : Application
             // A session that asked to move here once its turn ends (`task restart --after-turn`, Deskbar task baf4e710):
             // the queue lives in memory, so a restart now would drop the move with the session already idle on the server.
             (sessionMover?.HasQueuedMoves == true, "a session waiting to move"),
+            // A move under way (Deskbar task 06a12c6c: the automatic ones come by themselves): a restart would cut it short.
+            (sessionMover?.MovesUnderWay == true, "a session moving to another machine"),
             (UserIsPresenting(), "a full-screen or presentation app"),
         }.Where(hold => hold.Holds).Select(hold => hold.Name).ToList();
 
@@ -3272,6 +3274,8 @@ public partial class App : Application
             ClickTrace.Write,
             // For a session that moves itself once its turn ends (`task restart --after-turn`, Deskbar task baf4e710).
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)));
+        // The busy hold leaves a task alone while its session moves (Deskbar task 06a12c6c).
+        claudeSessions.MovingTask = sessionMover.Moving;
         // And runs a question's command on the server its session runs on (the Run button, PR 3b).
         remoteRuns = new Remote.RemoteRunSender(tasks!, remoteLink!,
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),

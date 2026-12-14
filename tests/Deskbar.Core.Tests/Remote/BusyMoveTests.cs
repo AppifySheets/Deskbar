@@ -1,0 +1,96 @@
+using CSharpFunctionalExtensions;
+using Deskbar.Core.Remote;
+using Deskbar.Core.Tasks;
+
+namespace Deskbar.Core.Tests.Remote;
+
+// A paused session moves to a machine with room (Deskbar task 06a12c6c, BusyMove): which lines count as waiting, the
+// cooldown, the busy server skipped, and the target taken from placement's answer.
+public sealed class BusyMoveTests
+{
+    static readonly DateTimeOffset Now = new(2026, 12, 14, 12, 0, 0, TimeSpan.Zero);
+
+    static ServerLink Server(string machine, bool moves = true) =>
+        new(Guid.NewGuid(), machine, new LinkStatus(LinkState.Connected, "100.64.0.1:47821", machine)
+        {
+            PeerFeatures = moves ? [LinkFeatures.HostedStart, LinkFeatures.SessionMove] : [LinkFeatures.HostedStart],
+        });
+
+    [Fact]
+    public void Waiting_is_the_soft_pause_or_the_memory_stop_never_the_carry_on()
+    {
+        Assert.True(BusyMove.Waiting(BusyPause.Line));
+        Assert.True(BusyMove.Waiting(BusyPause.ReapLine));
+        Assert.False(BusyMove.Waiting(BusyPause.CarryOnLine));
+        Assert.False(BusyMove.Waiting("PR 12 green, waiting for merge"));
+        Assert.False(BusyMove.Waiting(""));
+    }
+
+    [Fact]
+    public void A_task_is_tried_again_only_after_the_cooldown()
+    {
+        Assert.True(BusyMove.Due(Maybe<DateTimeOffset>.None, Now));
+        Assert.False(BusyMove.Due(Now - BusyMove.Cooldown + TimeSpan.FromSeconds(1), Now));
+        Assert.True(BusyMove.Due(Now - BusyMove.Cooldown, Now));
+    }
+
+    [Fact]
+    public void The_busy_server_a_session_runs_on_is_skipped_for_good()
+    {
+        var host = Guid.NewGuid();
+        Assert.Equal(DateTimeOffset.MaxValue, BusyMove.Skipping(host)[host]);
+        Assert.Empty(BusyMove.Skipping(Maybe<Guid>.None));
+    }
+
+    [Fact]
+    public void A_session_here_goes_to_the_server_placement_picks()
+    {
+        var server = Server("IT-PC094");
+        var target = BusyMove.TargetOf(new Placed.Server(server.Id, "IT-PC094"), Maybe<Guid>.None, [server]);
+        Assert.Equal(server.Id, target.Value.Server.Value);
+        Assert.Equal("IT-PC094", target.Value.Label);
+    }
+
+    [Fact]
+    public void A_session_on_a_server_comes_here_when_placement_answers_here()
+    {
+        var server = Server("IT-PC094");
+        Assert.True(BusyMove.TargetOf(new Placed.Here(), server.Id, [server]).Value.Here);
+    }
+
+    [Fact]
+    public void Nothing_moves_when_placement_waits_or_names_where_the_session_is()
+    {
+        var server = Server("IT-PC094");
+        Assert.True(BusyMove.TargetOf(new Placed.Wait("no room"), Maybe<Guid>.None, [server]).HasNoValue);
+        // A session here and placement's "here": it is already here.
+        Assert.True(BusyMove.TargetOf(new Placed.Here(), Maybe<Guid>.None, [server]).HasNoValue);
+        // The server it runs on (Skipping keeps placement from naming it; this is the second guard).
+        Assert.True(BusyMove.TargetOf(new Placed.Server(server.Id, "IT-PC094"), server.Id, [server]).HasNoValue);
+    }
+
+    [Fact]
+    public void A_server_that_takes_no_moved_session_is_no_target()
+    {
+        var older = Server("OLD-PC", moves: false);
+        Assert.True(BusyMove.TargetOf(new Placed.Server(older.Id, "OLD-PC"), Maybe<Guid>.None, [older]).HasNoValue);
+    }
+
+    [Fact]
+    public void The_resume_message_says_the_move_was_deskbars_and_the_wait_is_over()
+    {
+        var message = SessionMove.ResumeMessage(Guid.NewGuid(), "this PC", "IT-PC094", how: BusyMove.How("this PC", "IT-PC094"));
+        Assert.Contains("from this PC to IT-PC094 by itself", message);
+        Assert.Contains("do not need to wait any more", message);
+        Assert.DoesNotContain("Restart on", message);
+        Assert.Contains("git fetch", message);
+    }
+
+    [Fact]
+    public void The_moving_line_is_not_read_as_waiting_so_the_busy_hold_leaves_it_alone()
+    {
+        Assert.False(BusyMove.Waiting(BusyMove.MovingLine("IT-PC094")));
+        Assert.False(BusyMove.Waiting(BusyMove.MovedLine("IT-PC094")));
+        Assert.False(BusyPause.Marked(BusyMove.MovingLine("IT-PC094")));
+    }
+}

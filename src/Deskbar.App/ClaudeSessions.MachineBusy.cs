@@ -4,6 +4,7 @@ using System.IO;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using CSharpFunctionalExtensions;
+using Deskbar.Core.Remote;
 using Deskbar.Core.Tasks;
 
 namespace Deskbar.App;
@@ -38,6 +39,13 @@ public sealed partial class ClaudeSessions
 
     // Sessions this run of Deskbar told to carry on after a spell, with when.
     ImmutableDictionary<string, DateTimeOffset> busyCarriedOn = ImmutableDictionary<string, DateTimeOffset>.Empty;
+
+    /// <summary>
+    /// Whether the task's session is being moved to another machine (SessionMover.Moving; Deskbar task 06a12c6c). The busy
+    /// hold leaves such a task alone: its Mark, MarkReap or CarryOn would write over the move's "Moving to" line and queue a
+    /// wake for a session that is leaving.
+    /// </summary>
+    public Func<Guid, bool> MovingTask { get; set; } = _ => false;
 
     // Sessions this run of Deskbar sent back to a command Claude Code stopped for low memory, with that stop's moment
     // (MemoryReap; Deskbar task c8277135). Memory only: after a restart the transcript carries the carry-on's words.
@@ -158,7 +166,7 @@ public sealed partial class ClaudeSessions
         RecoverBusyTold(entries, now);
         var candidates = tasks.Board.Tasks
             // Not a helper (Deskbar task 2cac9192): its starter decides when it runs, and Deskbar never writes into it.
-            .Where(task => task.IsClaudes && task.IsOpen && !task.IsHelper)
+            .Where(task => task.IsClaudes && task.IsOpen && !task.IsHelper && !MovingTask(task.Id))
             .Select(task => (Task: task, Session: LatestSession(task)))
             .Where(pair => pair.Session.HasValue && !InKeepWarm(pair.Session.Value.Id))
             .Select(pair => (pair.Task, Session: pair.Session.Value, Agent: listed.TryFirst(agent => agent.SessionId == pair.Session.Value.Id)))
@@ -289,6 +297,21 @@ public sealed partial class ClaudeSessions
         recovered.ForEach(pair => trace?.Invoke(
             $"claude sessions: {pair.Key} was asked to wait out the busy machine at {Clock(pair.Value)}, before this start, and nothing has woken it since; taken up as told"));
     }
+
+    /// <summary>
+    /// THE SESSIONS A BUSY MACHINE COULD LET GO (Deskbar task 06a12c6c, Core's BusyMove): the open tasks whose session ended
+    /// its turn to wait out a busy machine (BusyMove.Waiting: the soft pause's line, or a command Claude Code stopped for low
+    /// memory), with that session. Left out as the busy hold leaves them out: a helper, a session inside a keep-warm round,
+    /// and one with a Deskbar terminal open on its task (Petre may be typing in it). Where it may go is HostedStarts.RoomFor's
+    /// to say; whether it is in a turn after all, SessionMover's own check.
+    /// </summary>
+    internal IReadOnlyList<(TaskItem Task, TaskSession Session)> WaitingOutBusy() =>
+        tasks.Board.Tasks
+            .Where(task => task.IsClaudes && task.IsOpen && !task.IsHelper && BusyMove.Waiting(task.StatusLine))
+            .Select(task => (Task: task, Session: LatestSession(task)))
+            .Where(pair => pair.Session.HasValue && !InKeepWarm(pair.Session.Value.Id) && !WindowOpenOn(pair.Task.Id))
+            .Select(pair => (pair.Task, pair.Session.Value))
+            .ToList();
 
     // The open task whose latest session this is, if any.
     Maybe<TaskItem> LatestOfOpenTask(string sessionId) =>
