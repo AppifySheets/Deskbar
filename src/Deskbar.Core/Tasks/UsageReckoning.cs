@@ -27,7 +27,9 @@ namespace Deskbar.Core.Tasks;
 // THE RATE (k, dollars a point) is learned per five-hour window, from its widest span of readings at least 30 minutes and
 // 5 points apart: with one-percent resolution a shorter span says little. Until the window has such a span the rate learned
 // in the window before is used, and before any the default. A refused reading (the limit holds) is left out: it reads
-// 100% whatever was spent. The window's readings and the rate of the window before are kept in state.json
+// 100% whatever was spent. A rate under MinRate is not learned either (Deskbar-reports #103): it means this machine's
+// spend explains almost none of the points the meter moved, so the points came from use it cannot see (claude.ai,
+// another computer), and pricing this machine's next call at it turns cents into a hundred points. The window's readings and the rate of the window before are kept in state.json
 // (ReckoningMemory), so a restart learns the rate again on its first sum instead of falling back to the default.
 //
 // THE ESTIMATE is the latest reading plus what was spent since it, divided by the rate. Each reading resets it, so drift
@@ -150,6 +152,24 @@ public static class UsageReckoning
     /// <summary>A span of readings must move at least this many points to teach a rate.</summary>
     public const double LearnPoints = 5;
 
+    /// <summary>
+    /// The lowest rate a window may teach, or carry over from the window before: under it the points came mostly from
+    /// use this machine cannot see, and the rate is set aside (the window before's or the default is used instead).
+    /// </summary>
+    /// <remarks>
+    /// Deskbar-reports #103, 2026-12-13 on IT-PC094: the meter rose from 4% at 07:44 to 12% at 08:38 (UTC) while this
+    /// machine ran only keep-warm pings, a few cents. The window learned about a fifth of a cent a point, and the manager's
+    /// next turn (about $0.70 of 1-hour cache writes) reckoned as 153 points: the estimate read 165.8% while the meter
+    /// read 13%, and fast burn and runaway tripped. Every rate learned from this machine's own work has been $1.20 to
+    /// $3.40 a point (the default $1.18, a window's $2.88 and $3.31 in state.json), so half a dollar leaves room under
+    /// the lowest of them while still refusing a rate a hundred times too low. Other use only ever pulls a learned rate
+    /// DOWN (it adds points, never dollars), so there is no matching ceiling.
+    /// </remarks>
+    public const decimal MinRate = 0.50m;
+
+    /// <summary>Whether a rate is high enough to reckon with (see <see cref="MinRate"/>).</summary>
+    public static bool Plausible(ReckoningRate rate) => rate.DollarsPerPoint >= MinRate;
+
     /// <summary>How long the five-hour window is: a window's start is its reset less this.</summary>
     public static readonly TimeSpan Window = TimeSpan.FromHours(5);
 
@@ -206,7 +226,9 @@ public static class UsageReckoning
                     ? Maybe.From(new ReckoningRate(units / (decimal)points,
                         Inv($"learned over {(int)(latest.ReadAt - first.ReadAt).TotalMinutes} min and {points:0} points")))
                     : Maybe<ReckoningRate>.None;
-            });
+            })
+            // Too low a rate says the points were spent elsewhere, not what this machine's dollars buy (MinRate).
+            .Where(Plausible);
     }
 
     /// <summary>
@@ -216,8 +238,14 @@ public static class UsageReckoning
         RateFor(Learn(readings, ledger), before);
 
     /// <summary>The same, given what the window taught (ClaudeSessions keeps it while its ledger covers the window).</summary>
+    /// <remarks>
+    /// Both are held to MinRate here as well as in Learn: a state.json written before that floor existed can carry a rate
+    /// learned from someone else's points into the next window (ReckoningMemory's Before and Carried).
+    /// </remarks>
     public static ReckoningRate RateFor(Maybe<ReckoningRate> own, Maybe<ReckoningRate> before) =>
-        own.Or(() => before.Map(rate => rate with { Source = "learned in the window before" })).GetValueOrDefault(Default);
+        own.Where(Plausible)
+            .Or(() => before.Where(Plausible).Map(rate => rate with { Source = "learned in the window before" }))
+            .GetValueOrDefault(Default);
 
     // --- across a restart (ReckoningMemory, Deskbar task 4ac85cbd) ----------------------------------------------------------
 
@@ -241,13 +269,21 @@ public static class UsageReckoning
     /// the window is still running at <paramref name="now"/>; when it has reset, no readings and the rate it would have
     /// handed on. Nothing from a state.json without it.
     /// </summary>
+    /// <remarks>
+    /// A rate under MinRate is dropped here, so a state.json written before that floor (Deskbar-reports #103) neither
+    /// hides a good Before behind a bad Carried nor keeps handing the bad one on through Remember.
+    /// </remarks>
     public static (IReadOnlyList<UsageWindow> Readings, Maybe<ReckoningRate> Before) Restore(ReckoningMemory? memory, DateTimeOffset now) =>
         memory switch
         {
             null => ([], Maybe<ReckoningRate>.None),
-            { Readings: [.., var latest] } when !latest.ResetBy(now) => (memory.Readings, Maybe.From(memory.Before!)),
-            _ => ([], Maybe.From(memory.Carried ?? memory.Before!)),
+            { Readings: [.., var latest] } when !latest.ResetBy(now) => (memory.Readings, PlausibleOf(memory.Before)),
+            _ => ([], PlausibleOf(memory.Carried).Or(() => PlausibleOf(memory.Before))),
         };
+
+    // A stored rate as a Maybe, none when absent or under MinRate.
+    static Maybe<ReckoningRate> PlausibleOf(ReckoningRate? rate) =>
+        rate is null ? Maybe<ReckoningRate>.None : Maybe.From(rate).Where(Plausible);
 
     /// <summary>
     /// The five-hour window's estimated share used at <paramref name="now"/>: the reading plus what was spent since, or
