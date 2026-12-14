@@ -1650,7 +1650,7 @@ public class RemoteControlTaskTests
              // Deskbar-reports #32: End and End all sessions' twin.
              "end-sessions <id> [<session>]",
              // Server-first placement PR 3b: the menus' "Restart on" twin.
-             "restart <id> --on <machine|here>", "reopen <id>",
+             "restart <id> --on <machine|here> [--after-turn]", "reopen <id>",
              "status <id> <backlog|in-progress|waiting|done>", "rename <id> <title>|-", "move <id> <workspace>|none",
              "comment <id> <markdown>|-", "delete <id>", "flag <id> important|urgent on|off", "order <id> top|end|<n>",
              // Task 9: going to a task, starting Claude on it and opening one of its sessions.
