@@ -397,9 +397,10 @@ public partial class TasksWindow
         var held = HeldFromClose(row, line) ? TaskViews.CloseSubtasksFirst(row.CloseHeldBy) : "";
         // THE MERGE THAT TURNS A RED MAIN GREEN (Deskbar task ac76f81c, RedMainFixes): under Fixes red main the line leads
         // with "Fixes red main · 3 tasks wait", in the same orange and weight as the refusal above, so the merge that
-        // unblocks the others reads apart from the ordinary ones at a glance. Only in that section: the same task asking a
-        // plain question is not a merge to make first.
-        if (line.Section == InboxSection.FixesRedMain && row.RedMainFix is { } fix) held = held.Length > 0 ? $"{fix} · {held}" : fix;
+        // unblocks the others reads apart from the ordinary ones at a glance. Only on a merge ask: the same task asking a
+        // plain question is not a merge to make first. Asked of the mark, not the section: a subtask drawn under its parent,
+        // or a pinned task, keeps its block's section but is still the merge the bar's "to merge" button names (review).
+        if (line.Mark == InboxMark.ReadyToMerge && row.RedMainFix is { } fix) held = held.Length > 0 ? $"{fix} · {held}" : fix;
         if (words.Length == 0 && held.Length == 0) return null;
         var text = new TextBlock
         {
