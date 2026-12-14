@@ -1379,12 +1379,16 @@ public sealed partial class RemoteControl
     //
     // With RestartOnChecked set (the app), the answer waits for the move's own checks (Deskbar-reports #88), so a refusal
     // found there (no transcript, work not on origin, a folder the server cannot take) is a failure with exit 1, not a
-    // "Restarting" with exit 0 and the refusal only in the thread. The wait is a ControlReply.Later, awaited by the app off
-    // the UI thread and the command gate.
+    // "Restarting" with exit 0 and the refusal only in the thread. The wait is a ControlReply.Later, which the pipe answers
+    // with a ticket the caller polls (LaterReplies). A refusal known at once (a turn under way, an unknown target) is
+    // answered at once; the reply's own answer, for a caller that cannot poll, says the move began.
     ControlReply TaskRestart(TaskService service, TaskSessionCommands commands, string id, string where) =>
         service.Board.Find(id).Match(
             task => commands.RestartOnChecked is { } checkedRestart
-                ? new ControlReply(ControlReply.Ok, "") { Later = RestartAnswered(service, task.Id, checkedRestart(task, where)) }
+                ? checkedRestart(task, where) is var outcome && outcome.IsCompletedSuccessfully
+                    ? RestartReply(service, task.Id, outcome.Result)
+                    : RestartReply(service, task.Id, Result.Success("Restarting the session; the steps land in the task's thread."))
+                        with { Later = RestartAnswered(service, task.Id, outcome) }
                 : RestartReply(service, task.Id, commands.RestartOn(task, where)),
             ControlReply.Fail);
 
@@ -1393,14 +1397,15 @@ public sealed partial class RemoteControl
     async Task<ControlReply> RestartAnswered(TaskService service, Guid id, Task<Result<string>> outcome) =>
         RestartReply(service, id, await outcome);
 
-    // The task as every task verb answers, plus `outcome`; or the refusal.
+    // The task as every task verb answers, plus `outcome`; or the refusal. A task removed while the checks ran (review of
+    // the #88 fix) answers the outcome alone rather than throwing.
     ControlReply RestartReply(TaskService service, Guid id, Result<string> outcome) =>
-        outcome.Match(went =>
+        outcome.Match(went => service.Board.Tasks.TryFirst(t => t.Id == id).Match(task =>
         {
-            var reply = System.Text.Json.JsonSerializer.SerializeToNode(Describe(service.Board.Tasks.First(t => t.Id == id)), Json)!.AsObject();
+            var reply = System.Text.Json.JsonSerializer.SerializeToNode(Describe(task), Json)!.AsObject();
             reply["outcome"] = went;
             return Success(reply);
-        }, ControlReply.Fail);
+        }, () => new ControlReply(ControlReply.Ok, went)), ControlReply.Fail);
 
     ControlReply TaskSessionStep(TaskService service, string id, string session, Func<TaskItem, string, Result> step) =>
         TaskChange(service, id, task => task.Sessions

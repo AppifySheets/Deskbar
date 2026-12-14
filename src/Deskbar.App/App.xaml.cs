@@ -39,6 +39,10 @@ public partial class App : Application
     // The remote control's listening end (`Deskbar.exe ctl ...` from another process). See
     // ControlCommandLine for the asking end and RemoteControl for the commands.
     ControlPipeServer? controlServer;
+    // Control replies that complete a few seconds late, answered by ticket through `proxy-wait` (Deskbar-reports #88, RunPiped).
+    readonly Core.Control.LaterReplies laterReplies = new();
+    // A late reply's ticket outlives SessionMover.ChecksWithin (15 s), so the answer is always there before it lapses.
+    static readonly TimeSpan LaterBudget = TimeSpan.FromSeconds(20);
     // The remote link's host (docs/superpowers/specs/2026-12-07-remote-sessions-design.md); null until built and after ExitApp.
     Deskbar.Hosting.RemoteLinkHost? remoteLink;
     // The link as the hosted-session parts that can name a task picture send through it (PictureCarryingLink).
@@ -2590,7 +2594,9 @@ public partial class App : Application
                 // A session this PC runs for the paired client has no task here: its hooks and task commands go to the
                 // client's task (remote sessions step 4, RemoteHosting.Hosted), and its caller polls for the answer.
                 Hosted = caller => remoteHosting?.Hosted(caller) ?? Maybe<ControlReply>.None,
-                ProxyWait = ticket => remoteHosting?.ProxyWait(ticket) ?? Core.Remote.HostedCalls.ForPoll(Core.Remote.HostedCalls.Unknown),
+                // This PC's own late answers first (LaterReplies, `task restart` waiting for its checks), then the hosted book.
+                ProxyWait = ticket => laterReplies.Poll(ticket).Match(answer => answer,
+                    () => remoteHosting?.ProxyWait(ticket) ?? Core.Remote.HostedCalls.ForPoll(Core.Remote.HostedCalls.Unknown)),
                 // A hosted session's permission questions (plan 2026-12-11-hosted-permission-cards): registered and relayed
                 // here when this PC runs the session; shown as copies, and their dialogs led to the page, when this PC is
                 // the client.
@@ -2723,17 +2729,25 @@ public partial class App : Application
         // paired PC answers, so it is answered here from RemoteHosting's tickets, without the gate, the UI thread or a trace
         // line per poll.
         var controlGate = new SemaphoreSlim(1, 1);
+        // A reply that completes later (ControlReply.Later: `task restart` waiting for its move's checks, Deskbar-reports
+        // #88). The pipe has one instance, so it never waits for one: it answers Pending with a ticket (LaterReplies, the
+        // hosted calls' contract) and the caller's own process polls `proxy-wait` for the answer. A hosted session's call
+        // (HostedCallRunner, one call at a time, hooks behind it on a 3 s budget) takes the reply's own immediate answer.
+        async Task<ControlReply> RunPiped(IReadOnlyList<string> args)
+        {
+            var reply = await RunControl(args).ConfigureAwait(false);
+            return reply.Later is { } later ? laterReplies.Open(later, LaterBudget) : reply;
+        }
         async Task<ControlReply> RunControl(IReadOnlyList<string> args)
         {
-            ControlReply first;
             await controlGate.WaitAsync().ConfigureAwait(false);
             try
             {
-                first = await Dispatcher.InvokeAsync(() =>
+                return await Dispatcher.InvokeAsync(() =>
                 {
                     var reply = control.Execute(args);
                     // A hook's JSON (the user's prompt, Claude's last reply) never reaches the trace (ForTrace).
-                    ClickTrace.Write($"ctl {ControlArguments.ForTrace(args)} -> {(reply.Later is null ? reply.ExitCode.ToString() : "later")}");
+                    ClickTrace.Write($"ctl {ControlArguments.ForTrace(args)} -> {reply.ExitCode}{(reply.Later is null ? "" : " (an answer follows)")}");
                     return reply;
                 }).Task.ConfigureAwait(false);
             }
@@ -2741,17 +2755,12 @@ public partial class App : Application
             {
                 controlGate.Release();
             }
-            // A reply that completes later (ControlReply.Later, `task restart` waiting for its checks, Deskbar-reports #88)
-            // is awaited here, after the gate and the UI thread are free, so other commands run meanwhile.
-            if (first.Later is not { } later) return first;
-            var answer = await later.ConfigureAwait(false);
-            ClickTrace.Write($"ctl {ControlArguments.ForTrace(args)} -> {answer.ExitCode} (later)");
-            return answer;
         }
         controlServer = new ControlPipeServer(ControlCommandLine.PipeName,
             args => args is [ControlArguments.ProxyWaitVerb, var ticket]
-                ? Task.FromResult(remoteHosting?.ProxyWait(ticket) ?? Core.Remote.HostedCalls.ForPoll(Core.Remote.HostedCalls.Unknown))
-                : RunControl(args),
+                ? Task.FromResult(laterReplies.Poll(ticket).Match(answer => answer,
+                    () => remoteHosting?.ProxyWait(ticket) ?? Core.Remote.HostedCalls.ForPoll(Core.Remote.HostedCalls.Unknown)))
+                : RunPiped(args),
             ClickTrace.On ? ClickTrace.Write : null);
 
         // ...and the fixed path callers use to reach it (see ControlCommandLine.WriteShim for why it is
