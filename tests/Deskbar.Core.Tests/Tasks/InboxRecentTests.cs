@@ -6,7 +6,9 @@ using TaskStatus = Deskbar.Core.Tasks.TaskStatus;
 namespace Deskbar.Core.Tests.Tasks;
 
 // The Inbox's Recent tab (InboxRecent, Deskbar task 21476d41): the tasks Petre added in the last week, newest first, under
-// a caption per day, and the flag that keeps the tasks a session files out of it (TaskItem.FiledBySession).
+// a caption per day, and the flag that keeps the tasks a session files out of it (TaskItem.FiledBySession). Since task
+// 2a38121c the tab is ordered by activity: running lines on top whatever their age, then questions, then the rest by
+// their latest activity (added, state change, his comment), which is also the time the line shows.
 public sealed class InboxRecentTests : IDisposable
 {
     // A zone two hours ahead of UTC, so "today" is decided by the local calendar and not by UTC's.
@@ -22,14 +24,20 @@ public sealed class InboxRecentTests : IDisposable
         if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
     }
 
-    // A line for a task made at `created`, in the section the other tabs put it in.
-    InboxLine Line(DateTimeOffset created, InboxSection section = InboxSection.Someday, bool filed = false, bool nested = false)
+    // A line for a task made at `created`, in the section the other tabs put it in, with the mark and state time given
+    // (a note's: the time it was made), and the comments given.
+    InboxLine Line(DateTimeOffset created, InboxSection section = InboxSection.Someday, bool filed = false, bool nested = false,
+        InboxMark mark = InboxMark.Note, DateTimeOffset? since = null, params TaskComment[] comments)
     {
         var task = new TaskItem(Guid.NewGuid(), "A task", Maybe<Guid>.None, TaskStatus.Backlog, "", Maybe<string>.None,
-            created, created, created, [], []) { FiledBySession = filed };
+            created, created, created, [], comments) { FiledBySession = filed };
         tasks[task.Id] = task;
-        return new InboxLine(task.Id, InboxTabs.TabOf(section), section, InboxMark.Note, created, nested, false) { Group = Maybe<Guid>.None };
+        return new InboxLine(task.Id, InboxTabs.TabOf(section), section, mark, since ?? created, nested, false) { Group = Maybe<Guid>.None };
     }
+
+    // A comment written at `at`: his own with no session, a session's with one.
+    static TaskComment Comment(DateTimeOffset at, string? session = null) =>
+        new(Guid.NewGuid(), session is null ? Maybe<string>.None : Maybe<string>.From(session), at, "a comment");
 
     InboxView Recent(params InboxLine[] lines) => Recent(new InboxView(true, lines));
 
@@ -65,6 +73,62 @@ public sealed class InboxRecentTests : IDisposable
 
         Assert.Equal([justAfterMidnight.Id, lateYesterday.Id, sixDaysAgo.Id], view.Recent.Select(l => l.Id));
         Assert.Equal([InboxSection.AddedToday, InboxSection.AddedYesterday, InboxSection.AddedEarlier], view.Recent.Select(l => l.Section));
+    }
+
+    // Petre (task 2a38121c): "if it asked me a question 10 minutes ago and there's something else that's currently
+    // running, currently running goes to the top, doesn't matter if it was added a month ago".
+    [Fact]
+    public void Running_lines_lead_whatever_their_age_then_questions_then_the_rest()
+    {
+        var fresh = Line(Now.AddMinutes(-1));
+        var question = Line(Now.AddDays(-3), InboxSection.Questions, mark: InboxMark.Asks, since: Now.AddMinutes(-10));
+        var running = Line(Now.AddDays(-30), InboxSection.WorkingNow, mark: InboxMark.Working, since: Now.AddHours(-2));
+        var filedRunning = Line(Now.AddDays(-40), InboxSection.WorkingNow, filed: true, mark: InboxMark.Working, since: Now.AddMinutes(-5));
+
+        var view = Recent(fresh, question, running, filedRunning);
+
+        Assert.Equal([filedRunning.Id, running.Id, question.Id, fresh.Id], view.Recent.Select(l => l.Id));
+        Assert.Equal([InboxSection.WorkingNow, InboxSection.WorkingNow, InboxSection.Questions, InboxSection.AddedToday],
+            view.Recent.Select(l => l.Section));
+    }
+
+    // "tasks that have a question should go to the top and change their time mark to now": a task added a month ago that
+    // asked this morning is in Recent, dated by its question; one that asked eight days ago is not.
+    [Fact]
+    public void A_question_dates_the_line_by_when_it_was_asked()
+    {
+        var asked = Line(Now.AddDays(-30), InboxSection.Questions, mark: InboxMark.Asks, since: Now.AddMinutes(-3));
+        var stale = Line(Now.AddDays(-30), InboxSection.Questions, mark: InboxMark.Asks, since: Now.AddDays(-8));
+
+        var line = Recent(asked, stale).Recent.Single();
+
+        Assert.Equal(asked.Id, line.Id);
+        Assert.Equal(Now.AddMinutes(-3), line.Since);
+    }
+
+    // "or what i added a comment to": his comment is activity, and becomes the line's time; a session's comment is not his.
+    [Fact]
+    public void His_comment_brings_a_task_back_and_is_its_time()
+    {
+        var older = Line(Now.AddHours(-1));
+        var commented = Line(Now.AddDays(-20), comments: [Comment(Now.AddMinutes(-2))]);
+        var sessionCommented = Line(Now.AddDays(-20), comments: [Comment(Now.AddMinutes(-1), session: "s1")]);
+
+        var view = Recent(older, commented, sessionCommented);
+
+        Assert.Equal([commented.Id, older.Id], view.Recent.Select(l => l.Id));
+        Assert.Equal(Now.AddMinutes(-2), view.Recent[0].Since);
+        Assert.Equal(InboxSection.AddedToday, view.Recent[0].Section);
+    }
+
+    // A state change is activity too: a task added days ago that finished a minute ago sits above one added an hour ago.
+    [Fact]
+    public void The_lines_state_time_counts_as_activity()
+    {
+        var addedAnHourAgo = Line(Now.AddHours(-1));
+        var finishedJustNow = Line(Now.AddDays(-4), InboxSection.Finished, mark: InboxMark.Finished, since: Now.AddMinutes(-1));
+
+        Assert.Equal([finishedJustNow.Id, addedAnHourAgo.Id], Recent(addedAnHourAgo, finishedJustNow).Recent.Select(l => l.Id));
     }
 
     [Fact]

@@ -801,10 +801,10 @@ public sealed partial class TasksBoard : IDisposable
             // Petre's touches on the panel, which hold the lines still while a thread is open (task 106bc422,
             // TasksBoard.LineHold.cs).
             WatchTouches(),
-            // MIDNIGHT FOR THE INBOX'S RECENT TAB (Deskbar task 21476d41, review finding). Its captions (Added today,
+            // MIDNIGHT FOR THE INBOX'S RECENT TAB (Deskbar task 21476d41, review finding). Its captions (Today,
             // Yesterday, Earlier) and its seven-day cut are worked out from the clock when the view is made, and the
             // window's own minute tick only rewrites the times on the lines. Without this, on a quiet machine nothing
-            // rebuilt the view after midnight, and yesterday's tasks stayed under "Added today". A minute's check of the
+            // rebuilt the view after midnight, and yesterday's tasks stayed under "Today". A minute's check of the
             // local date is enough: the redraw is skipped by the window when nothing drawn changed.
             Observable.Interval(TimeSpan.FromMinutes(1)).Subscribe(_ => OnUiThread(RefreshOnNewDay)));
         shownDay = DateOnly.FromDateTime(this.now().LocalDateTime);
