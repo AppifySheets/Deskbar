@@ -112,6 +112,9 @@ public sealed class SessionMover : IDisposable
     // The queued moves by task: where to, and until when the turn may take to end (UI thread).
     ImmutableDictionary<Guid, (string Where, DateTimeOffset Until)> afterTurn = ImmutableDictionary<Guid, (string, DateTimeOffset)>.Empty;
 
+    /// <summary>Whether a session waits for its turn to end to be moved (App's restart holds: the queue is not saved).</summary>
+    public bool HasQueuedMoves => !afterTurn.IsEmpty;
+
     /// <summary>
     /// `task restart &lt;id&gt; --on &lt;where&gt; --after-turn`: the move at once when Claude is not in a turn on the session,
     /// otherwise queued until the turn ends (see above). Every other refusal answers at once, as Restart's does.
