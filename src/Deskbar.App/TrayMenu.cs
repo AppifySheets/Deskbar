@@ -1,4 +1,7 @@
-﻿using System.Windows.Controls;
+﻿using System.Windows;
+using System.Windows.Controls;
+using CSharpFunctionalExtensions;
+using Deskbar.Core.Tasks;
 
 namespace Deskbar.App;
 
@@ -50,7 +53,7 @@ public static class TrayMenu
     // that one takes seconds, closes folders and fixes the taskbar, none of which a stale Deskbar needs.
     public static ContextMenu Build(bool compatibilityMode, Action openManage, Action exit, Action checkNow,
         (string Label, Action Open)? update = null, (string Label, Action Toggle)? bar = null, Action? report = null,
-        Action? restart = null, TestBuildItems? testBuild = null)
+        Action? restart = null, TestBuildItems? testBuild = null, IClaudeAccounts? claudeAccounts = null)
     {
         var menu = new ContextMenu();
 
@@ -97,6 +100,11 @@ public static class TrayMenu
             menu.Items.Add(item);
         }
 
+        // "Claude account" (Deskbar task 6ff7038b): the stored Claude sign-ins, one click to switch. Under the bar's item
+        // rather than among the app's own commands below, because it is about the work, not about Deskbar.
+        if (claudeAccounts is not null)
+            AddClaudeAccountItems(menu, claudeAccounts, (glyph, header) => new MenuItem { Header = $"{glyph} {header}" });
+
         var check = new MenuItem { Header = "Check for updates…" };
         check.Click += (_, _) => checkNow();
         menu.Items.Add(check);
@@ -134,6 +142,60 @@ public static class TrayMenu
         var restart = item("⟳", regular.Label);
         restart.Click += (_, _) => regular.Restart();
         menu.Items.Add(restart);
+    }
+
+    // THE "Claude account" SUBMENU (Deskbar task 6ff7038b; ClaudeAccountSwitch in the app has the why), shared by the tray
+    // and the bar's background menu (FloatingBar.FillBarMenu) as AddTestBuildItems is, so the two cannot drift. `item`
+    // makes the parent in the caller's style. Its children are made each time it opens, from a fresh list, which is also
+    // the moment the signed-in account is remembered: one placeholder child is there before, or WPF shows no arrow. The
+    // control pipe twin is `claude-account`.
+    public static void AddClaudeAccountItems(ItemsControl menu, IClaudeAccounts accounts, Func<string, string, MenuItem> item)
+    {
+        var parent = item("⇄", "Claude account");
+        parent.Items.Add(new MenuItem { Header = "…", IsEnabled = false });
+        // SubmenuOpened bubbles up from nested items too; only the parent's own opening refills it.
+        parent.SubmenuOpened += (_, e) =>
+        {
+            if (ReferenceEquals(e.OriginalSource, parent)) FillClaudeAccounts(parent, accounts);
+        };
+        menu.Items.Add(parent);
+    }
+
+    // One line per stored account, the one Claude Code uses now ticked, and "Sign in to another account…" last. A click
+    // on the ticked one does nothing; a failure (a file held, an account gone) is said in a box rather than lost.
+    static void FillClaudeAccounts(MenuItem parent, IClaudeAccounts accounts)
+    {
+        parent.Items.Clear();
+        static void Fail(string error) => MessageBox.Show(error, "Deskbar", MessageBoxButton.OK, MessageBoxImage.Warning);
+        // An underscore in a header is WPF's access-key marker, and emails have them ("first_last@..."): doubled, it shows.
+        static string Plain(string text) => text.Replace("_", "__");
+
+        accounts.List().Match(
+            list =>
+            {
+                if (list.Accounts.Count == 0)
+                    parent.Items.Add(new MenuItem { Header = "No Claude sign-in remembered yet", IsEnabled = false });
+                list.Accounts.ToList().ForEach(account =>
+                {
+                    var current = account.Key == list.CurrentKey;
+                    var line = new MenuItem
+                    {
+                        Header = Plain(ClaudeAccounts.Label(account)),
+                        IsChecked = current,
+                        ToolTip = account.SignInUntil is { } until
+                            ? $"Signed in until {until.LocalDateTime:d MMM yyyy}; after that, switching to it asks for /login again"
+                            : null,
+                    };
+                    if (!current) line.Click += (_, _) => accounts.Use(account.Key).TapError(Fail);
+                    parent.Items.Add(line);
+                });
+            },
+            error => parent.Items.Add(new MenuItem { Header = Plain(error), IsEnabled = false }));
+
+        parent.Items.Add(new Separator());
+        var another = new MenuItem { Header = "Sign in to another account…" };
+        another.Click += (_, _) => accounts.SignInAnother().TapError(Fail);
+        parent.Items.Add(another);
     }
 }
 

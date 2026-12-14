@@ -802,6 +802,16 @@ public static class ControlUsage
                 "Show the previous workspace (\"↩ <name>\") at the end of every screen strip, in the titled list and on the taskbar, or hide it\n"
                 + "(until chosen: on while the window list is on the screens and the taskbar auto-hides)"),
         ]),
+        new("Tray menu: Claude account", [
+            new("claude-account", "[list]",
+                "the Claude sign-ins Deskbar keeps, as JSON: number, email, organization, plan, which one Claude Code\n"
+                + "      uses now, and until when each sign-in holds. Listing remembers the signed-in account first"),
+            new("claude-account", "use <number|email>",
+                "sign Claude Code in to a stored account, as /login would, with no browser. New sessions use it"),
+            new("claude-account", "forget <number|email>", "drop a stored account; the signed-in one cannot be dropped"),
+            new("claude-account", "sign-in",
+                "open a terminal running `claude auth login`, to add an account; it is remembered once signed in"),
+        ]),
         new("Diagnostics", [
             new("dump", "", "Save debug dump: write a diagnostics file (screens, the bar, every window in z-order) and print its path"),
             new("report", "<text>|- [--session <id>]",
