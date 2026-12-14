@@ -146,7 +146,12 @@ public enum InboxFilter { Status, Claude, Workspace, Assignee, Goal, WaitingForM
 // it. Needs you keeps its own order: none of the three is in it. The holds that wait for a reset or for him (Machine busy,
 // Usage limit, Held by you) stay low: the chip calls a limit stop pending too, but it can last hours, and a hundred of them
 // on top would bury the questions. Replied, which used to head the Claude tab, now comes right after these three.
-public enum InboxSection { Pinned, Starting, WorkingNow, WaitingForSlot, Permissions, Questions, WentQuiet, Merges, Deploys, Finished, Replied, WaitingForMerge, Idle, MachineBusy, UsageLimit, HeldByYou, NotStarted, DoFirst, Plan, QuickOnes, Someday, AddedToday, AddedYesterday, AddedEarlier, Matches }
+// FixesRedMain (Deskbar task ac76f81c, RedMainFixes): a merge question from the task that owns a red main's fix
+// (RedMain.Owner). Every other task on that repository was told to wait for it, so it is the merge that unblocks the rest,
+// and it used to wait in "To merge" among the others (a one-line fix sat 2h20m on 2026-12-14). Declared right above
+// Merges: the top of the merges, still below the questions and the quiet sessions, which stop a session each. Placed by
+// the mark (ForMergeAsk), so the line still wears the merge glyph; its words say how many tasks wait.
+public enum InboxSection { Pinned, Starting, WorkingNow, WaitingForSlot, Permissions, Questions, WentQuiet, FixesRedMain, Merges, Deploys, Finished, Replied, WaitingForMerge, Idle, MachineBusy, UsageLimit, HeldByYou, NotStarted, DoFirst, Plan, QuickOnes, Someday, AddedToday, AddedYesterday, AddedEarlier, Matches }
 
 /// <summary>
 /// A line's state mark: one shape per state, so the marks are told apart without their colours (spec, "A line").
@@ -258,7 +263,7 @@ public static class InboxTabs
     /// <summary>The tab a section belongs to.</summary>
     public static InboxTab TabOf(InboxSection section) => section switch
     {
-        InboxSection.Permissions or InboxSection.Questions or InboxSection.WentQuiet or InboxSection.Merges or InboxSection.Deploys
+        InboxSection.Permissions or InboxSection.Questions or InboxSection.WentQuiet or InboxSection.FixesRedMain or InboxSection.Merges or InboxSection.Deploys
             or InboxSection.Finished => InboxTab.NeedsYou,
         InboxSection.Starting or InboxSection.Replied or InboxSection.WorkingNow or InboxSection.WaitingForMerge or InboxSection.Idle or InboxSection.WaitingForSlot or InboxSection.MachineBusy or InboxSection.UsageLimit or InboxSection.HeldByYou or InboxSection.NotStarted => InboxTab.Claude,
         InboxSection.AddedToday or InboxSection.AddedYesterday or InboxSection.AddedEarlier => InboxTab.Recent,
@@ -277,6 +282,7 @@ public static class InboxTabs
         InboxSection.Permissions => ("Asks permission", "a yes or a no"),
         InboxSection.Questions => ("Questions", ""),
         InboxSection.WentQuiet => ("Went quiet", "no update for a while"),
+        InboxSection.FixesRedMain => ("Fixes red main", "merge first, other tasks wait on it"),
         InboxSection.Merges => ("To merge", "a pull request waits for you"),
         InboxSection.Deploys => ("To deploy", "merged, not running yet"),
         InboxSection.Finished => ("Finished", "check, then close"),
@@ -340,11 +346,14 @@ public static class InboxTabs
     /// RepliedTasks.RecheckUnderWay): a deploy wait shows the working mark meanwhile. None: never.</param>
     /// <param name="starting">Whether a start of the task is in flight (task 03b603f9, ClaudeTaskActions.Starting in the
     /// app): its line goes under Starting, on top. None: never.</param>
+    /// <param name="fixesRedMain">Whether the task owns a red main's fix (task ac76f81c, RedMainFixes.Of): its merge
+    /// question goes under Fixes red main, above To merge. None: never.</param>
     public static InboxView Split(IReadOnlyList<TaskGroup> listed, IReadOnlySet<Guid> nested, TaskBoard board,
         Func<TaskItem, bool> stoppedOnLimit, Func<TaskItem, bool>? busy = null, Func<TaskItem, bool>? hollow = null, bool tabbed = true,
         Func<TaskItem, bool>? asksPermission = null, Func<TaskItem, bool>? @unchecked = null, Func<TaskItem, bool>? waitsForSlot = null,
         IReadOnlyDictionary<Guid, TaskGroupKind>? ownKinds = null, Func<TaskItem, bool>? replied = null, Func<TaskItem, bool>? waitsForMerge = null,
-        Func<TaskItem, bool>? waitsForMachine = null, Func<TaskItem, bool>? rechecking = null, Func<TaskItem, bool>? starting = null)
+        Func<TaskItem, bool>? waitsForMachine = null, Func<TaskItem, bool>? rechecking = null, Func<TaskItem, bool>? starting = null,
+        Func<TaskItem, bool>? fixesRedMain = null)
     {
         // A BLOCK LEAVES QUESTIONS ONLY WHEN NOTHING IN IT STILL ASKS (task 1500626c, review finding). A line drawn under
         // its parent goes where its parent's block goes, so a parent he replied to would take a subtask's unanswered
@@ -360,7 +369,7 @@ public static class InboxTabs
         // its parent counts with the parent's block, as before.
         // The section a line's state gives it: the List's group first, then the moves the mark decides (each ForX below).
         InboxSection Place(TaskGroupKind kind, TaskItem task, InboxMark mark) =>
-            ForStarting(ForHeld(ForMachine(ForMerge(ForReply(ForMergeAsk(ForDeploy(SectionOf(kind, task, stoppedOnLimit, asksPermission, waitsForSlot), mark), mark), mark), mark), mark), mark), task, starting);
+            ForStarting(ForHeld(ForMachine(ForMerge(ForReply(ForMergeAsk(ForDeploy(SectionOf(kind, task, stoppedOnLimit, asksPermission, waitsForSlot), mark), mark, fixesRedMain?.Invoke(task) == true), mark), mark), mark), mark), task, starting);
         InboxTab TabUnder(TaskItem task, InboxSection section, InboxSection own, InboxMark mark) =>
             section == InboxSection.Pinned && ownKinds is not null && ownKinds.TryGetValue(task.Id, out var kind)
                 ? TabOf(Place(kind, task, mark))
@@ -432,9 +441,12 @@ public static class InboxTabs
     // A question that only asks for his merge moves from Questions to Merges (task fc4c01dd, see the section's comment).
     // Asked of the mark, as ForDeploy is, so the section never disagrees with the merge glyph: a merge ask he has replied
     // to shows Claude's turn (MarkOf ranks the reply above the glyph) and goes on to Replied, and one with answer buttons
-    // is a plain question and stays.
-    static InboxSection ForMergeAsk(InboxSection section, InboxMark mark) =>
-        section == InboxSection.Questions && mark == InboxMark.ReadyToMerge ? InboxSection.Merges : section;
+    // is a plain question and stays. The red main's owner (task ac76f81c, `fixesRedMain`) goes above the rest, to Fixes red
+    // main: its merge is the one the other tasks on that repository wait for.
+    static InboxSection ForMergeAsk(InboxSection section, InboxMark mark, bool fixesRedMain) =>
+        section == InboxSection.Questions && mark == InboxMark.ReadyToMerge
+            ? fixesRedMain ? InboxSection.FixesRedMain : InboxSection.Merges
+            : section;
 
     // A question Petre has replied to leaves Questions for the Claude tab's Replied section (task 1500626c, see the
     // section's comment). Asked of the mark, as ForDeploy is, so the section and the mark MarkOf gives a replied question

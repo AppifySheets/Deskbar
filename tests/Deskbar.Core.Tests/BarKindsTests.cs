@@ -33,6 +33,14 @@ public class BarKindsTests
     [InlineData(InboxMark.Snoozed)]
     public void Notes_closed_and_snoozed_tasks_have_no_kind(InboxMark mark) => Assert.True(BarKinds.KindOf(mark).HasNoValue);
 
+    // Task ac76f81c: the "to merge" button names the merges that turn a red main green.
+    [Theory]
+    [InlineData(0, "")]
+    [InlineData(1, ", 1 fixes red main")]
+    [InlineData(2, ", 2 fix red mains")]
+    public void The_to_merge_button_names_red_main_fixes(int fixes, string words) =>
+        Assert.Equal(words, BarKinds.RedMainWords(fixes));
+
     [Fact]
     public void Count_orders_by_kind_and_skips_kinds_with_none() =>
         Assert.Equal(
@@ -54,7 +62,8 @@ public class BarKindsTests
     [Fact]
     public void A_merge_question_opens_the_question_section_and_working_opens_the_claude_tab()
     {
-        Assert.Equal([InboxSection.Merges], BarKinds.SectionsOf(BarKind.ToMerge));
+        // A red main's fix heads the merges (task ac76f81c): the button opens the panel there first.
+        Assert.Equal([InboxSection.FixesRedMain, InboxSection.Merges], BarKinds.SectionsOf(BarKind.ToMerge));
         // The working button opens the Claude tab's sections, the busy machine's included (task 635f96d2).
         Assert.Contains(InboxSection.MachineBusy, BarKinds.SectionsOf(BarKind.Working));
         Assert.Equal(InboxTab.Claude, BarKinds.TabOf(BarKind.Working));

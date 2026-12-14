@@ -1395,7 +1395,10 @@ public partial class FloatingBar
             $"{InboxBarOn}|{taskListExpanded}|{ToggleTasksPanel is null}|{TextOffset}|{problem.GetValueOrDefault("")}|{slots}|{editingTask}|{managerAsk}|{PermissionShape()}|" +
             $"{fold.At}|{fold.KeptSelected}|{string.Join(',', fold.Folded.Select(l => $"{l.Id}:{l.Status}:{l.Title}"))}|" +
             // The kind buttons (task a0dabf4c): a count, a kind or a tooltip title changed repaints them.
-            KindsShape(claudeLines) + "|" + RunsShape(runs)));
+            KindsShape(claudeLines) + "|" + RunsShape(runs) + "|" +
+            // The red mains' owners (task ac76f81c): the "to merge" button names their merges, so a main going red or green
+            // repaints it with no line changing.
+            string.Join(',', taskService.Watch.RedMains.Values.Where(red => red.Owner.HasValue).Select(red => red.Owner.Value).Order())));
         if (shape == lastTaskListShape) return;
         lastTaskListShape = shape;
 

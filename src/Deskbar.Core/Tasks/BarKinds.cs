@@ -68,6 +68,18 @@ public static class BarKinds
         _ => "working",
     };
 
+    /// <summary>
+    /// What the "to merge" button adds when some of its merges turn a red main green (Deskbar task ac76f81c, RedMainFixes):
+    /// ", 1 fixes red main" or ", 2 fix red mains"; empty for none. The other tasks on that repository wait for those
+    /// merges, so the button says so rather than hiding them in its count.
+    /// </summary>
+    public static string RedMainWords(int fixes) => fixes switch
+    {
+        <= 0 => "",
+        1 => ", 1 fixes red main",
+        var n => $", {n} fix red mains",
+    };
+
     /// <summary>The button's text: the count, then its words ("9 questions").</summary>
     public static string TextOf(BarKindCount kind) => $"{kind.Count} {WordsOf(kind.Kind, kind.Count)}";
 
@@ -110,7 +122,7 @@ public static class BarKinds
     public static IReadOnlyList<InboxSection> SectionsOf(BarKind kind) => kind switch
     {
         BarKind.Questions => [InboxSection.Permissions, InboxSection.Questions, InboxSection.WentQuiet],
-        BarKind.ToMerge => [InboxSection.Merges],
+        BarKind.ToMerge => [InboxSection.FixesRedMain, InboxSection.Merges],
         BarKind.ToDeploy => [InboxSection.Deploys],
         BarKind.Finished => [InboxSection.Finished],
         _ => [InboxSection.Starting, InboxSection.WorkingNow, InboxSection.WaitingForSlot, InboxSection.Replied, InboxSection.Idle, InboxSection.MachineBusy, InboxSection.UsageLimit, InboxSection.HeldByYou],
