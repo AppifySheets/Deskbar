@@ -63,6 +63,11 @@ public class ClaudeTaskActionsTests
         public List<string> Forgotten { get; } = [];
         // `claude stop <short id>` calls, for "Stop Claude and close" (task 37cd7081), and what each answers.
         public List<string> Stopped { get; } = [];
+        // The End seam (Deskbar-reports #95): each session asked to end is recorded, and answered by EndAnswer, which starts
+        // every end unless a test refuses one; a refusal comes back as an already finished, failed task, as ClaudeSessions
+        // answers a hosted end its server cannot take.
+        public List<string> Ended { get; } = [];
+        public Func<TaskSession, Result<string>> EndAnswer { get; set; } = session => Result.Success($"Session {session.Id[..8]} ended");
         public Func<string, Result> StopAnswer { get; set; } = _ => Result.Success();
         // The Stop button's seam (task e58a63c4, ClaudeSessions.StopTurn): each turn stopped, by session id and short id.
         public List<(string Session, string ShortId)> TurnsStopped { get; } = [];
@@ -173,6 +178,11 @@ public class ClaudeTaskActionsTests
                 Tell = Told.Add,
                 ShowHeldTask = id => TaskWindows.Add((id, Starts.Count)),
                 OpenTaskWindow = id => OpenedWindows.Add((id, Starts.Count)),
+                EndSession = (_, session) =>
+                {
+                    Ended.Add(session.Id);
+                    return System.Threading.Tasks.Task.FromResult(EndAnswer(session));
+                },
                 StartUncapped = (task, folder, model) =>
                 {
                     Starts.Add((task.Title, folder));
@@ -1717,6 +1727,41 @@ public class ClaudeTaskActionsTests
         Assert.Equal([SessionId[..8]], rig.Stopped);
         Assert.Contains(rig.TaskOf(task.Id).Comments, c => c.Markdown.StartsWith("Claude stopped by Deskbar"));
         Assert.Contains(rig.TaskOf(task.Id).Comments, c => c.Markdown.StartsWith("Claude's window is still open"));
+    });
+
+    // Deskbar-reports #95: `task end-sessions` answered "Ending 1 session" while the only end was refused at once (a hosted
+    // session its server could not take yet), and nothing ended. A refused end is not counted, and when every end is refused
+    // the answer is the refusal, so the caller hears why instead of a success.
+    [Fact]
+    public void End_sessions_refused_at_once_answers_the_refusal() => StaThread.Run(() =>
+    {
+        using var rig = new Rig();
+        var task = rig.ClaudeTask();
+        rig.Listed(Agent(SessionId, background: true));
+        rig.EndAnswer = _ => Result.Failure<string>("IT-PC094 has not reported this session yet.");
+
+        var ended = rig.Actions.EndSessions(rig.TaskOf(task.Id));
+
+        Assert.Equal("IT-PC094 has not reported this session yet.", ended.Error);
+        Assert.Equal([SessionId], rig.Ended);
+    });
+
+    // Deskbar-reports #95: with two sessions and one end refused, the count is the one that was started.
+    [Fact]
+    public void End_sessions_counts_only_the_ends_that_started() => StaThread.Run(() =>
+    {
+        using var rig = new Rig();
+        var task = rig.ClaudeTask();
+        var other = "22222222-3333-4444-5555-666666666666";
+        Assert.True(rig.Tasks.Join(task.Id, new TaskSession(other, Folder, DateTimeOffset.UnixEpoch, Maybe<DateTimeOffset>.None)).IsSuccess);
+        rig.Listed(Agent(SessionId, background: true), Agent(other, background: true));
+        rig.EndAnswer = session => session.Id == other ? Result.Failure<string>("refused") : Result.Success("ended");
+
+        var ended = rig.Actions.EndSessions(rig.TaskOf(task.Id));
+        rig.Settle();
+
+        Assert.Equal(1, ended.Value);
+        Assert.Equal(2, rig.Ended.Count);
     });
 
     // Task e58a63c4: the Stop button ends the turn of each background session working on the task, by its short id, keeps
