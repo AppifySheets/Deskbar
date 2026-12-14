@@ -205,6 +205,8 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
                 LinkFeatures.TaskPictures,
                 // Task 3c74b7be: the client asks before it sends a picture, and sends only the ones this PC lacks.
                 LinkFeatures.TaskPictureCheck,
+                // Deskbar-reports #82: a private run's output stays here (RunCommand.Private).
+                LinkFeatures.PrivateRun,
             ],
             Host = new HostInfo(HostOs.Current, Environment.MachineName, appVersion, []),
         };
