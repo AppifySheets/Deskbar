@@ -340,6 +340,27 @@ public sealed class TaskFromThreadTests
         Assert.Equal(TaskIssues.AskerMarker, TaskIssues.OwnMarker(reviewed));
     }
 
+    // Deskbar task 6fa3e0a8 (stock#773, WEB-728): a click on a pull request already handed to this login (labelled claude,
+    // assigned to it alone) is the inbox's take by hand, so another login's pull request is marked for review, not as a
+    // click, and the session is told to review it and ask the user for a verdict, not to question its owner.
+    [Fact]
+    public async Task A_click_on_a_pull_request_handed_to_this_login_is_taken_for_review()
+    {
+        var click = new Click { Answer = Result.Success(Facts(labels: ["claude"], assignees: [Me])) };
+
+        var made = await click.From.Open(Pull);
+
+        var task = click.Tasks.Board.Tasks.Single(t => t.Id == made.Value);
+        var thread = Assert.Single(task.Issues);
+        Assert.True(task.Unclaimed);
+        Assert.False(thread.Clicked);
+        Assert.True(thread.Reviews);
+        Assert.Equal(TaskIssues.AskerMarker, TaskIssues.OwnMarker(thread));
+        var prompt = SessionBriefing.Prompt("s1", task, Maybe<TaskItem>.None);
+        Assert.Contains("is a pull request assigned to your user", prompt);
+        Assert.DoesNotContain("clicked to ask its owner", prompt);
+    }
+
     // A clicked issue keeps the executor marker: the clicker works on what the issue asks, as a pick-up does.
     [Fact]
     public async Task A_clicked_issue_keeps_the_executor_marker()

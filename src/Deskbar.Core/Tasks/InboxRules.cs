@@ -252,8 +252,10 @@ public static class InboxRules
     public static string ClickedDescription(InboxThread thread, Func<string, Maybe<string>>? nameOf = null) =>
         Described(Heading(thread, nameOf, Maybe<string>.None), thread.Body);
 
+    // The body loses the Start a Deskbar task button's head first (PullRequestButtons.WithoutHead, Deskbar task 6fa3e0a8):
+    // it is GitHub's way back to Deskbar, not part of the request, and it filled the prompt line's excerpt of it.
     static string Described(string heading, string body) =>
-        string.Join("\n\n", new[] { heading, body.Trim() }.Where(part => part.Length > 0));
+        string.Join("\n\n", new[] { heading, PullRequestButtons.WithoutHead(body).Trim() }.Where(part => part.Length > 0));
 
     // A tracker's issue key: uppercase letters, then a dash and a number, either opening the title ("WEB-728 Prepared
     // downloads: ...") or in square brackets anywhere ("Fix the grid [GPH-12]"). Only there, because an uppercase token

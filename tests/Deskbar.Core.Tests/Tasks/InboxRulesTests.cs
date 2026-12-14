@@ -357,6 +357,18 @@ public sealed class InboxRulesTests
             InboxRules.ClickedDescription(thread, Names));
     }
 
+    // Deskbar task 6fa3e0a8: the Start a Deskbar task button's head atop a pull request's description is GitHub's way back
+    // to Deskbar, not the request, so a task's description leaves it out, and a body without it is kept as it was.
+    [Fact]
+    public void Descriptions_leave_out_the_start_buttons_head()
+    {
+        var head = PullRequestButtons.Marker + "\r\n[Deskbar task 1a2b3c4d](https://deskbar.app/task#x) · [![Start a Deskbar task](b)](n)\r\n\r\n";
+        var thread = Pull("WEB-728 Prepared downloads") with { Body = head + "## Problem\r\nThe file is refused." };
+
+        Assert.EndsWith("(jdoe).\n\n## Problem\r\nThe file is refused.", InboxRules.ClickedDescription(thread, Names));
+        Assert.Equal("Body " + PullRequestButtons.Marker, PullRequestButtons.WithoutHead("Body " + PullRequestButtons.Marker));
+    }
+
     [Fact]
     public async System.Threading.Tasks.Task Person_names_keep_answers_and_ask_again_after_a_failure()
     {

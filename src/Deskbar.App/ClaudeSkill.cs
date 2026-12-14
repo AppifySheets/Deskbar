@@ -941,6 +941,11 @@ static class ClaudeSkill
 
         ## Ask a colleague's Claude
 
+        GitHub is how Deskbars pass work between people: each person follows their work in their own Deskbar, and
+        only the Claudes on each side read the issues and pull requests in between. So write there for the other
+        side's Claude, complete enough to act on without asking back (what is asked, why, the files, commits and
+        steps), and bring your user what they must know or decide on your task, never only on the thread.
+
         To put a question to a colleague, assign it to them on GitHub with the label `claude`: their Deskbar takes it
         and starts their Claude on it, and replies come back to you as comments. The same goes for a pull request
         that needs a colleague to review or merge it: assign it to them with the label. And the same goes for any work

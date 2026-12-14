@@ -138,9 +138,13 @@ public sealed class TaskFromThread(TaskService tasks, Func<IssueLink, Task<Resul
         // Step 3: the take. A companion issue is placed by the code repository its body names (PlacementRepo), and is related
         // to the task its body names when that task is on this board.
         var related = TaskIssueBody.TaskIdOf(f.Body).Bind(id => tasks.Board.Tasks.Any(t => t.Id == id) ? Maybe.From(id) : Maybe<Guid>.None);
-        return tasks.TakeClicked(
-            new InboxThread(thread, f.Title, f.Body, f.Author, f.Association, tasks.CurrentTime(), Intake: false),
-            place(TaskIssueBody.PlacementRepo(thread, f.Body)), related, Unclaimed(thread, f), names is null ? null : names.Of)
+        // Deskbar task 6fa3e0a8: a thread free for Claude is one the inbox would have taken, so the take marks it as the
+        // inbox does (TaskService.TakeClicked's comment), Reviews included: another login's pull request is handed over for
+        // review. With no login known, no pull request is free (FreeForClaude: only an intake issue is), and Reviews is false.
+        var asThread = new InboxThread(thread, f.Title, f.Body, f.Author, f.Association, tasks.CurrentTime(), Intake: false);
+        var reviews = login().Match(me => InboxRules.Reviews(asThread, me), () => false);
+        return tasks.TakeClicked(asThread, place(TaskIssueBody.PlacementRepo(thread, f.Body)), related, Unclaimed(thread, f),
+                names is null ? null : names.Of, reviews)
             .Map(t => t.Id);
     }
 
