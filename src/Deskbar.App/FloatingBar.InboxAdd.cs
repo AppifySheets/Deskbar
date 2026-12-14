@@ -20,7 +20,8 @@ namespace Deskbar.App;
 //                           chip on an Inbox line. "none" has no dot and its word in the second ink;
 //   the parent chip         "↳ <parent> ×", only while "Add subtask…" adds under a task; its press drops the parent.
 //                           Kept, restyled the same quiet way;
-//   the three modes         note, open-in-window and play (Deskbar task 9f8b98d0: they pick what Enter does, one on).
+//   the two modes           note and open-in-window (Deskbar task 9f8b98d0: they pick what Enter does, at most one on;
+//                           the play glyph went in task 34d27173).
 //                           Off: the glyph in the second ink on nothing; on: a light filled pill with the glyph dark on
 //                           it, so on and off differ by fill, not by colour alone. Their tooltips say what Enter does;
 //   On this PC              a PC glyph toggle after the modes (OnThisPcToggle), drawn as a mode toggle: filled while on.
@@ -128,12 +129,12 @@ public partial class FloatingBar
         }
     }
 
-    // The toggles drawn as pills here, each with its glyph: the three modes, then "On this PC".
+    // The toggles drawn as pills here, each with its glyph: the two modes, then "On this PC".
     List<(Button Button, string Glyph)> ModeButtons() =>
         new[]
             {
                 (taskAddNote, ModeLook(TaskAddMode.Note).Glyph), (taskAddStartOpen, ModeLook(TaskAddMode.StartAndOpen).Glyph),
-                (taskAddStartClaude, ModeLook(TaskAddMode.Start).Glyph), (taskAddOnThisPc, OnThisPcGlyph),
+                (taskAddOnThisPc, OnThisPcGlyph),
             }
             .Where(x => x.Item1 is not null).Select(x => (x.Item1!, x.Item2)).ToList();
 

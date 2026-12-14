@@ -3882,9 +3882,9 @@ public partial class FloatingBarTaskListTests
     });
 
     // The add row's modes (Deskbar task 9f8b98d0, which replaced task 3c40dec9's Start Claude button, task 567c28f9's note
-    // and open-in-window buttons and their add-at-press). A press on one of the three only picks what Enter does, and adds
-    // nothing; pressing the one that is on goes back to Start, the default. A bar the App gave no Claude seam shows only
-    // the note toggle.
+    // and open-in-window buttons and their add-at-press). A press on one of the two only picks what Enter does, and adds
+    // nothing; pressing the one that is on goes back to Start, the default, which has no glyph since task 34d27173. A bar
+    // the App gave no Claude seam shows only the note toggle.
     static void Drain(ListBar t) => t.Bar.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
 
     static readonly Func<Maybe<Guid>, Maybe<Guid>, bool> EnterStarts = (_, _) => true;
@@ -3895,11 +3895,11 @@ public partial class FloatingBarTaskListTests
         var started = new List<Guid>();
         using var t = Build(startClaude: _ => { }, enterStartsClaude: EnterStarts,
             startClaudeInBackground: started.Add, startClaudeAndOpen: (id, _) => started.Add(id));
-        var play = t.Bar.TaskAddStartClaudeButton!;
         var open = t.Bar.TaskAddStartOpenButton!;
         var note = t.Bar.TaskAddNoteButton!;
-        Assert.Equal(Visibility.Visible, play.Visibility);
-        Assert.Equal(FloatingBar.AddAndStartClaudeText, AutomationProperties.GetName(play));
+        Assert.Equal(Visibility.Visible, open.Visibility);
+        // No play glyph: Start is what Enter does while neither toggle is on (task 34d27173).
+        Assert.DoesNotContain(Inside(t.List).OfType<Button>(), b => AutomationProperties.GetName(b) == "Add and start Claude");
         Assert.Equal(FloatingBar.AddStartAndOpenText, AutomationProperties.GetName(open));
         Assert.Equal(FloatingBar.AddAsNoteText, AutomationProperties.GetName(note));
         Assert.Equal(FloatingBar.TaskAddMode.Start, t.Bar.TaskAddModeOn);
@@ -3919,8 +3919,9 @@ public partial class FloatingBarTaskListTests
         Assert.Equal(FloatingBar.TaskAddMode.Start, t.Bar.TaskAddModeOn);
         Assert.Equal("off", AutomationProperties.GetItemStatus(open));
         Click(note);
-        Click(play);
+        Click(note);
         Assert.Equal(FloatingBar.TaskAddMode.Start, t.Bar.TaskAddModeOn);
+        Assert.Equal("off", AutomationProperties.GetItemStatus(note));
 
         // No press added anything, and the text is still in the box.
         Drain(t);
@@ -3929,7 +3930,6 @@ public partial class FloatingBarTaskListTests
         Assert.Equal("Fix the build", t.Box.Text);
 
         using var plain = Build();
-        Assert.Equal(Visibility.Collapsed, plain.Bar.TaskAddStartClaudeButton!.Visibility);
         Assert.Equal(Visibility.Collapsed, plain.Bar.TaskAddStartOpenButton!.Visibility);
         Assert.Equal(Visibility.Visible, plain.Bar.TaskAddNoteButton!.Visibility);
     });

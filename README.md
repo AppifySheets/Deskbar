@@ -537,9 +537,8 @@ the few you use are a press or two away. They stay in their usual places below a
 Claude: it is added and Claude starts on it in the background, in the workspace's one folder or one you pick. Where Claude
 has no folder to start in (a workspace with no repo, Claude sessions turned off, or Claude Code not installed), Enter only adds the note. To only
 add it anywhere, press Ctrl+Enter instead (it asks for the workspace the same way): the new note is selected and glows
-blue for a moment, so you can see where it landed. The play button after the flag toggles starts Claude as Enter does,
-and asks for a folder when the workspace has none. Two buttons sit just
-before the play button: the note adds the task for you without Claude, as Ctrl+Enter does, and the window button adds it,
+blue for a moment, so you can see where it landed. Two buttons after the workspace chip change what Enter does: with the
+note on, Enter adds the task for you without Claude, as Ctrl+Enter does, and with the window button on, Enter adds it,
 starts Claude and then opens the task in a window of its own, for a task you want to follow from its first message. When Claude starts, no
 terminal or window opens, and the keyboard goes back to where you were typing: the task starts in the background. The
 "running · pending" chip after the kind buttons counts every task Claude runs or is about to run, whoever it is assigned
