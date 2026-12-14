@@ -7908,6 +7908,9 @@ public partial class FloatingBar : Window
         Add("⚙", "Manage…", app.OpenManage);
         Add("↻", "Check for updates…", app.CheckForUpdates);
         if (app.ReportProblem is { } report) Add("⚑", "Report a problem…", report);
+        // The stored Claude sign-ins (Deskbar task 6ff7038b), the same submenu the tray has (TrayMenu.AddClaudeAccountItems).
+        if (app.ClaudeAccounts is { } accounts)
+            TrayMenu.AddClaudeAccountItems(menu, accounts, (glyph, header) => new MenuItem { Header = header, Icon = MenuGlyph(glyph) });
         menu.Items.Add(new Separator());
         // Restarting Deskbar itself (App.RestartApp), beside Exit as its kin and in the same place the tray puts
         // it. Not beside Restart Explorer above, although the names rhyme: that one fixes the taskbar, this one
@@ -7921,8 +7924,11 @@ public partial class FloatingBar : Window
     // "Save debug dump", optional so a caller that has no report window to offer leaves the item out; Restart is the
     // tray's "Restart Deskbar" (App.RestartApp), optional for the same reason. TestBuild is what a test build shows at
     // the top of the app section (App.TestBuildMenu, Deskbar task 7dd83c89): null, or answering null, in a release.
+    // ClaudeAccounts is the tray's "Claude account" submenu's store (ClaudeAccountSwitch, Deskbar task 6ff7038b); null leaves
+    // the submenu out, as the tests do.
     public sealed record AppCommands(Action OpenManage, Action CheckForUpdates, Action Exit, Func<(string Label, Action Open)?> PendingUpdate,
-        Action? ReportProblem = null, Action? Restart = null, Func<TestBuildItems?>? TestBuild = null);
+        Action? ReportProblem = null, Action? Restart = null, Func<TestBuildItems?>? TestBuild = null,
+        Deskbar.Core.Tasks.IClaudeAccounts? ClaudeAccounts = null);
 
     public AppCommands? AppActions { get; init; }
 

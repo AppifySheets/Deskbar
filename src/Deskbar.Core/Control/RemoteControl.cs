@@ -162,7 +162,11 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
     // button"): called once for each pull request NEWLY put on a task, by the hook's `gh pr create` or by `task pr`, with
     // the pull request (Kind PullRequest) and the task's id. The app puts the button atop the description (it works off the
     // UI thread). Left null, nothing is done. A pull request the task already listed does not call it again.
-    Action<Tasks.IssueLink, Guid>? pullRequestRecorded = null)
+    Action<Tasks.IssueLink, Guid>? pullRequestRecorded = null,
+    // `claude-account` (RemoteControl.ClaudeAccounts.cs, Deskbar task 6ff7038b): the stored Claude sign-ins and switching
+    // between them, the twin of the tray's "Claude account" submenu. Claude Code's files and DPAPI are the app's business
+    // (ClaudeAccountSwitch); left null, `claude-account` refuses.
+    IClaudeAccounts? claudeAccounts = null)
 {
     // `longPath` turns an 8.3 short path into its long form (GetLongPathNameW, LongPath on the Windows side), for
     // FolderPath. Left null, a path is taken as it is, which is all a test that names long paths needs.
@@ -406,6 +410,12 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
 
         // Report a problem… without the window's hands (RemoteControl.Report.cs): the text and the caller's folder.
         ("report", _) => Report(rest),
+
+        // Switching Claude subscriptions (RemoteControl.ClaudeAccounts.cs), the tray's "Claude account" submenu.
+        ("claude-account", [] or ["list"]) => ClaudeAccountsList(),
+        ("claude-account", ["use", _, ..]) => ClaudeAccountUse(string.Join(" ", rest.Skip(1))),
+        ("claude-account", ["forget", _, ..]) => ClaudeAccountForget(string.Join(" ", rest.Skip(1))),
+        ("claude-account", ["sign-in"]) => ClaudeAccountSignIn(),
 
         // The file is the answer, not a window: whoever asked through the pipe reads it back from the path.
         ("dump", []) => dump is null

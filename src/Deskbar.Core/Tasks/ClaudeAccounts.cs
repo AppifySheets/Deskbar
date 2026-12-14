@@ -1,0 +1,192 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using CSharpFunctionalExtensions;
+
+namespace Deskbar.Core.Tasks;
+
+// SWITCHING CLAUDE SUBSCRIPTIONS, THE PURE HALF (Deskbar task 6ff7038b). Petre: "give me a simple way to switch between my
+// claude subscriptions. what /login would do but with users stored".
+//
+// What /login leaves behind, measured 2026-12-14 on Claude Code 2.1.346 (Windows):
+//   * ~/.claude/.credentials.json, under "claudeAiOauth": accessToken, refreshToken, expiresAt, refreshTokenExpiresAt,
+//     scopes, subscriptionType, rateLimitTier, accountUuid, organizationUuid. This is what Claude Code signs its requests
+//     with. The same file holds other keys ("mcpOAuth": MCP servers' sign-ins), which belong to no one account and stay.
+//   * ~/.claude.json, under "oauthAccount": the profile /status shows (emailAddress, organizationName, planDisplayName,
+//     accountUuid, organizationUuid and more). Everything else in that file (projects, trust, tips) stays as it is.
+// Both live in %CLAUDE_CONFIG_DIR% instead when that is set; the disk half (ClaudeAccountSwitch in the app) finds them.
+//
+// So an account is those two objects, kept whole and opaque: nothing here reads a token, refreshes one or talks to
+// Anthropic. Switching writes a stored pair back in place of the signed-in pair, which is exactly the state a /login into
+// that account would have left, without the browser round trip.
+//
+// AN ACCOUNT IS A USER IN AN ORGANIZATION. One email can sign in to a personal Max plan and to a Team organization, and
+// each is its own sign-in with its own limits, so the key is accountUuid/organizationUuid, never the email alone.
+//
+// A HALF-WRITTEN SIGN-IN IS NOT AN ACCOUNT. While /login runs, one file can already name the new account and the other
+// still the old one; the credentials carry the account's uuid too, so a pair whose two uuids differ is refused rather
+// than stored under the wrong name.
+public static class ClaudeAccounts
+{
+    /// <summary>The signed-in account read from the text of .credentials.json and of .claude.json.</summary>
+    public static Result<ClaudeAccount> SignedIn(string? credentialsJson, string? configJson)
+    {
+        var credentials = ClaudeTrust.Parse(credentialsJson).Map(root => root["claudeAiOauth"] as JsonObject);
+        var profile = ClaudeTrust.Parse(configJson).Map(root => root["oauthAccount"] as JsonObject);
+        if (credentials.GetValueOrDefault() is not { } oauth || Text(oauth, "refreshToken") is null)
+            return Result.Failure<ClaudeAccount>("Claude Code is not signed in to a Claude subscription here.");
+        if (profile.GetValueOrDefault() is not { } account || Text(account, "accountUuid") is not { } user)
+            return Result.Failure<ClaudeAccount>("Claude Code's profile (oauthAccount in .claude.json) is missing.");
+        // The credentials name their account since some 2.1 release; an older file does not, and then only the profile says.
+        if (Text(oauth, "accountUuid") is { } signed && signed != user)
+            return Result.Failure<ClaudeAccount>("Claude Code is halfway through a sign-in (its two files name different accounts).");
+        var organization = Text(account, "organizationUuid") ?? Text(oauth, "organizationUuid") ?? "";
+        return new ClaudeAccount(
+            Key: $"{user}/{organization}",
+            Email: Text(account, "emailAddress") ?? user,
+            Organization: Text(account, "organizationName") ?? "",
+            Plan: Text(oauth, "subscriptionType") ?? Text(account, "planDisplayName") ?? "",
+            SignInUntil: Milliseconds(oauth, "refreshTokenExpiresAt"),
+            Credentials: oauth.ToJsonString(),
+            Profile: account.ToJsonString());
+    }
+
+    /// <summary>
+    /// The text of .credentials.json with <paramref name="account"/>'s sign-in in place of whatever was there, every
+    /// other key (MCP servers' sign-ins) as it was. A missing or empty file becomes one holding only the sign-in.
+    /// </summary>
+    public static Result<string> WithCredentials(string? credentialsJson, ClaudeAccount account) =>
+        Put(credentialsJson, "claudeAiOauth", account.Credentials, ".credentials.json", Compact);
+
+    /// <summary>
+    /// The text of .claude.json with <paramref name="account"/>'s profile as "oauthAccount", everything else as it was.
+    /// Text that is not a JSON object (a session halfway through its own write) is a failure, never overwritten.
+    /// </summary>
+    public static Result<string> WithProfile(string? configJson, ClaudeAccount account) =>
+        Put(configJson, "oauthAccount", account.Profile, ".claude.json", ClaudeTrust.Written);
+
+    /// <summary>
+    /// The stored account <paramref name="named"/> picks: its number in <paramref name="accounts"/> (from 1, as `list`
+    /// shows), its key, or its email when only one stored account has it. Case does not matter.
+    /// </summary>
+    public static Result<ClaudeAccount> Find(IReadOnlyList<ClaudeAccount> accounts, string named)
+    {
+        var wanted = named.Trim();
+        if (wanted.Length == 0) return Result.Failure<ClaudeAccount>("Name an account: its number, as `claude-account` lists them, or its email.");
+        if (int.TryParse(wanted, NumberStyles.None, CultureInfo.InvariantCulture, out var number))
+            return number >= 1 && number <= accounts.Count
+                ? accounts[number - 1]
+                : Result.Failure<ClaudeAccount>($"There is no account {number}; {accounts.Count} are stored.");
+        var byKey = accounts.Where(a => a.Key.Equals(wanted, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (byKey.Count == 1) return byKey[0];
+        var byEmail = accounts.Where(a => a.Email.Equals(wanted, StringComparison.OrdinalIgnoreCase)).ToList();
+        return byEmail.Count switch
+        {
+            1 => byEmail[0],
+            0 => Result.Failure<ClaudeAccount>($"No stored account is '{wanted}'. Sign in to it once and Deskbar remembers it."),
+            _ => Result.Failure<ClaudeAccount>($"{wanted} is stored in {byEmail.Count} organizations; name it by its number instead."),
+        };
+    }
+
+    /// <summary>The stored accounts in the order menus and `list` show them: by email, then organization.</summary>
+    public static IReadOnlyList<ClaudeAccount> Ordered(IEnumerable<ClaudeAccount> accounts) =>
+        accounts.OrderBy(a => a.Email, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(a => a.Organization, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+    /// <summary>How a menu names an account: "me@example.com (Acme, max)", the parts that are known.</summary>
+    public static string Label(ClaudeAccount account)
+    {
+        var details = new[] { account.Organization, account.Plan }.Where(part => part.Length > 0).ToList();
+        return details.Count == 0 ? account.Email : $"{account.Email} ({string.Join(", ", details)})";
+    }
+
+    /// <summary>
+    /// An account as the pipe reports it: never a token. <paramref name="number"/> is what `use` and `forget` accept.
+    /// </summary>
+    public static object Describe(ClaudeAccount account, int number, bool current) => new
+    {
+        number,
+        email = account.Email,
+        organization = account.Organization,
+        plan = account.Plan,
+        current,
+        signInUntil = account.SignInUntil?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+    };
+
+    /// <summary>The stored form, which the app encrypts before it reaches the disk.</summary>
+    public static string Serialize(ClaudeAccount account) => JsonSerializer.Serialize(account);
+
+    /// <summary>A stored account read back; none for text that is not one (a damaged or older file).</summary>
+    public static Maybe<ClaudeAccount> Deserialize(string text)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<ClaudeAccount>(text) is { Key.Length: > 0, Credentials.Length: > 0, Profile.Length: > 0 } account
+                ? account
+                : Maybe<ClaudeAccount>.None;
+        }
+        catch (JsonException)
+        {
+            return Maybe<ClaudeAccount>.None;
+        }
+    }
+
+    // .credentials.json as Claude Code writes it: one line, no indent (measured 2026-12-14), text unescaped.
+    static readonly JsonSerializerOptions Compact = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    // The file's text with `key` set to the stored object, everything else as it was, written the way Claude Code writes
+    // that file: .claude.json indented (ClaudeTrust.Written), .credentials.json on one line (Compact).
+    static Result<string> Put(string? json, string key, string value, string file, JsonSerializerOptions written) =>
+        ClaudeTrust.Parse(json).ToResult($"{file} is not a JSON object Deskbar can read, so it was left as it is.")
+            .Bind(root => ClaudeTrust.Parse(value).ToResult($"The stored account's {key} is damaged; sign in to it again.")
+                .Map(stored =>
+                {
+                    root[key] = stored;
+                    return root.ToJsonString(written);
+                }));
+
+    static string? Text(JsonObject node, string key) =>
+        node[key] is JsonValue value && value.TryGetValue<string>(out var text) && text.Length > 0 ? text : null;
+
+    static DateTimeOffset? Milliseconds(JsonObject node, string key) =>
+        node[key] is JsonValue value && value.TryGetValue<double>(out var ms) && ms > 0
+            ? DateTimeOffset.FromUnixTimeMilliseconds((long)ms)
+            : null;
+}
+
+/// <summary>
+/// One stored Claude sign-in: <see cref="Credentials"/> is Claude Code's "claudeAiOauth" object and <see cref="Profile"/>
+/// its "oauthAccount", both as JSON text, kept whole. <see cref="SignInUntil"/> is when the refresh token runs out: past
+/// it, switching to the account leaves Claude Code asking for /login again.
+/// </summary>
+public sealed record ClaudeAccount(
+    string Key,
+    string Email,
+    string Organization,
+    string Plan,
+    DateTimeOffset? SignInUntil,
+    string Credentials,
+    string Profile);
+
+/// <summary>The stored accounts in menu order, and the key of the one Claude Code is signed in with now, if any.</summary>
+public sealed record ClaudeAccountList(IReadOnlyList<ClaudeAccount> Accounts, string? CurrentKey);
+
+/// <summary>
+/// What the tray's "Claude account" submenu and the pipe's `claude-account` act through (ClaudeAccountSwitch in the app,
+/// which owns the files and the encryption).
+/// </summary>
+public interface IClaudeAccounts
+{
+    /// <summary>Remembers the signed-in account (or refreshes its stored copy), then answers every stored one.</summary>
+    Result<ClaudeAccountList> List();
+
+    /// <summary>Signs Claude Code in to the stored account <paramref name="named"/> picks (ClaudeAccounts.Find).</summary>
+    Result<ClaudeAccount> Use(string named);
+
+    /// <summary>Drops a stored account. The signed-in one is refused: it would be remembered again at once.</summary>
+    Result<ClaudeAccount> Forget(string named);
+
+    /// <summary>Opens a terminal running `claude auth login`, for an account not stored yet.</summary>
+    Result SignInAnother();
+}

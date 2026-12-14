@@ -95,10 +95,10 @@ public static class ClaudeTrust
                 return root.ToJsonString(Written);
             });
 
-    // How Claude Code writes the file: indented by two spaces, "\n" line ends (not Windows' "\r\n", which would rewrite
+    // How Claude Code writes the file (also ClaudeAccounts, for .credentials.json and .claude.json): indented by two spaces, "\n" line ends (not Windows' "\r\n", which would rewrite
     // every line of it), and its text as it is (no \uXXXX for a Georgian name or a "+"). Keeping all three keeps the file
     // readable and a diff of it down to the lines that changed.
-    static readonly JsonSerializerOptions Written = new()
+    internal static readonly JsonSerializerOptions Written = new()
     {
         WriteIndented = true,
         NewLine = "\n",
@@ -110,7 +110,7 @@ public static class ClaudeTrust
     // The file's root object; none for text that is not one. Empty or missing text is a new, empty object. Any parse
     // failure is none, not an exception: a duplicate key, say, throws ArgumentException rather than JsonException, and
     // this runs from a menu click.
-    static Maybe<JsonObject> Parse(string? json)
+    internal static Maybe<JsonObject> Parse(string? json)
     {
         if (string.IsNullOrWhiteSpace(json)) return new JsonObject();
         try

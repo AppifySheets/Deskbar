@@ -45,6 +45,10 @@ public partial class App : Application
     static readonly TimeSpan LaterBudget = TimeSpan.FromSeconds(20);
     // The remote link's host (docs/superpowers/specs/2026-12-07-remote-sessions-design.md); null until built and after ExitApp.
     Deskbar.Hosting.RemoteLinkHost? remoteLink;
+
+    // The stored Claude sign-ins (Deskbar task 6ff7038b, ClaudeAccountSwitch): one object behind the tray's and the bar's
+    // "Claude account" submenu and the pipe's `claude-account`, so all three read and write the same store.
+    readonly ClaudeAccountSwitch claudeAccounts = new(Path.Combine(AppPaths.NewStateDir, "claude-accounts"), ClickTrace.Write);
     // The link as the hosted-session parts that can name a task picture send through it (PictureCarryingLink).
     Core.Remote.PictureCarryingLink? picturesLink;
     // What the link and the server role read of this app's settings (Deskbar.Hosting.IHostSettings over AppState).
@@ -2686,6 +2690,8 @@ public partial class App : Application
             openThreadTask: OpenThreadTask,
             // The button atop a pull request newly put on a task (App.TaskIssues.cs, PullRequestButtons).
             pullRequestRecorded: PullRequestRecorded,
+            // `claude-account` (Deskbar task 6ff7038b): the tray's "Claude account" submenu's twin, the same store.
+            claudeAccounts: claudeAccounts,
             // `goal ...` and `task goal`, the planner's pipe twins (RemoteControl.Goals.cs).
             goals: goals,
             // `voice-microphone` (Deskbar task 7387962b): the microphones Windows has, listed when the command arrives.
@@ -3740,7 +3746,7 @@ public partial class App : Application
                 : IsTestBuild ? $"Deskbar {TestBuildLabel}"
                 : "Deskbar",
             ContextMenu = TrayMenu.Build(compatibilityMode, OpenManage, ExitApp, CheckForUpdateNow, null, BarToggle(), ReportProblem, RestartApp,
-                TestBuildMenu()),
+                TestBuildMenu(), claudeAccounts),
             // Petre: "left click gives us the main window, right click gives exit and
             // manage". RightClick only, so a left-click is free to open Manage (wired
             // below) instead of raising the same menu twice.
@@ -3906,7 +3912,7 @@ public partial class App : Application
                 DetachStats = () => ShowDetachedStats(manager.State.DetachedStats ?? FirstDetachedStatsPlace()),
                 // The tray's own commands, for the bar's background menu, so both menus run the same code.
                 AppActions = new FloatingBar.AppCommands(OpenManage, CheckForUpdateNow, ExitApp, () => pendingUpdate, ReportProblem, RestartApp,
-                    TestBuildMenu),
+                    TestBuildMenu, claudeAccounts),
                 // ...and the Search button's: quick find, built further down, so reached through the field.
                 OpenFind = () => quickFind?.ToggleFromBar(),
                 // ...and the Deskbar Pro reminder line's (FloatingBar.ProReminder.cs): when it is due, what "Get Pro"
@@ -5354,7 +5360,7 @@ public partial class App : Application
     {
         if (trayIcon is null) return;
         trayIcon.ContextMenu = TrayMenu.Build(compatibilityMode, OpenManage, ExitApp, CheckForUpdateNow,
-            pendingUpdate, BarToggle(), ReportProblem, RestartApp, TestBuildMenu());
+            pendingUpdate, BarToggle(), ReportProblem, RestartApp, TestBuildMenu(), claudeAccounts);
     }
 
     (string Label, Action Toggle)? BarToggle() =>
