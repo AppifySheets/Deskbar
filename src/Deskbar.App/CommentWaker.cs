@@ -92,9 +92,10 @@ sealed class CommentWaker : IDisposable
     readonly Func<int> freeSlots;
     bool AtCap() => freeSlots() <= 0;
 
-    // What holds Deskbar's own messages now, in the pace's words (ClaudeSessions.MessagesHeldBecause; Deskbar task
-    // a70d8864): ReportHeld reads it to tell a message the usage holds from one waiting for a slot. None, nothing holds.
-    readonly Func<Maybe<string>> messagesHeldBecause;
+    // Why the usage holds Deskbar's own messages now, in the pace's words (ClaudeSessions.MessagesHeldByUsage, which asks
+    // the usage alone in a busy spell; Deskbar task a70d8864): ReportHeld reads it to tell a message the usage holds from
+    // one waiting for a slot. None, the usage does not hold them.
+    readonly Func<Maybe<string>> messagesHeldByUsage;
 
     // Whether the pace is 0 (UsagePace's PaceDecision.Stops: the reserves, the usage watch's hold, the machine busy) rather
     // than merely full. ClaudeSessions.StopsAutomaticWork in the app.
@@ -440,10 +441,10 @@ sealed class CommentWaker : IDisposable
         Func<int>? freeSlotsBesideBusy = null, Func<Guid, bool>? finished = null,
         Func<string, bool>? cardHeld = null, Func<string, DateTimeOffset, bool>? answeredOnCardSince = null,
         Func<bool>? inReserve = null, Func<Guid, bool>? priorityRuns = null, Func<string, Maybe<string>>? coldWakeHeld = null,
-        PendingNudges? pendingNudges = null, Func<Maybe<string>>? messagesHeldBecause = null)
+        PendingNudges? pendingNudges = null, Func<Maybe<string>>? messagesHeldByUsage = null)
     {
-        // Deskbar task a70d8864 (ReportHeld). None: nothing names what holds the messages, so every held one waits for a slot.
-        this.messagesHeldBecause = messagesHeldBecause ?? (() => Maybe<string>.None);
+        // Deskbar task a70d8864 (ReportHeld). None: the usage never holds the messages, so every held one waits for a slot.
+        this.messagesHeldByUsage = messagesHeldByUsage ?? (() => Maybe<string>.None);
         this.inReserve = inReserve ?? (() => false);
         // Deskbar task 861bbb5a (SkipsPace). None: no task is a priority task, and every message waits its turn.
         this.priorityRuns = priorityRuns ?? (_ => false);
@@ -2306,22 +2307,24 @@ sealed class CommentWaker : IDisposable
     // WHICH OF THEM THE USAGE HOLDS (Deskbar task a70d8864, TaskService.WakeHeldByUsage). On 2026-12-15 the week at 99%
     // held eight iam.ge tasks' wakes here, and the panel filed them all under "Waiting for a slot", which read as Deskbar
     // idling while nothing ran. So each held message also says what holds it: one held cold (ColdReason) waits for the
-    // reset, in the words Deliver held it with; any other waits for whatever holds Deskbar's messages now
-    // (messagesHeldBecause, ClaudeSessions.MessagesHeldBecause), and that is the usage when its words are a usage reason
-    // (UsagePace.IsUsageReason: the alarm, the reserve, the week reserve, the pace's own sum), a slot otherwise (the cap,
-    // starts and resumes ahead, the busy machine). A task counts as held by the usage only when every message of it that
+    // reset while the line still holds it cold, asked afresh (HeldCold), since ColdReason is only rewritten when Deliver
+    // holds it again and would keep a past reset's words once the window reset under a full cap (review of the branch);
+    // any other, and a cold one no longer cold, waits for the usage when messagesHeldByUsage names a usage reason
+    // (UsagePace.IsUsageReason: the alarm, the reserve, the week reserve, the pace's own sum), for a slot otherwise (the
+    // cap, starts and resumes ahead, the busy machine alone). A task counts as held by the usage only when every message of it that
     // waits does: one released message, or one only a slot holds, keeps it under "Waiting for a slot", since that one goes
     // as soon as a slot frees. Read afresh on every list (Released calls this each time), so the panel follows the pace
     // from the reserve to the cap and back.
     void ReportHeld()
     {
         var waiting = held.Where(h => !heldByYou(h.TaskId) && !h.WaitsForLimits).ToList();
-        var usage = messagesHeldBecause().Where(UsagePace.IsUsageReason);
+        var usage = messagesHeldByUsage().Where(UsagePace.IsUsageReason);
         var releasingTasks = releasing.Values.Select(r => r.TaskId).ToHashSet();
         var byUsage = waiting
             .GroupBy(h => h.TaskId)
             .Where(group => !releasingTasks.Contains(group.Key))
-            .Select(group => (TaskId: group.Key, Words: group.Select(h => h.ColdReason is { } cold ? Maybe.From(cold) : usage).ToList()))
+            .Select(group => (TaskId: group.Key, Words: group
+                .Select(h => (h.ColdReason is null ? Maybe<string>.None : HeldCold(h, ChosenSession(h.TaskId))).Or(usage)).ToList()))
             .Where(item => item.Words.All(words => words.HasValue))
             // The first message's words: they are the same pace's words for all but a cold one, which waits longer anyway.
             .ToImmutableDictionary(item => item.TaskId, item => item.Words[0].Value);

@@ -137,13 +137,30 @@ public sealed partial class ClaudeSessions
 
     /// <summary>
     /// What holds Deskbar's own messages now, or None while one may go: the words a carry-on's line gets (NoteCarryOnWaits),
-    /// and what CommentWaker reads to tell a wake the usage holds from one that waits for a slot (Deskbar task a70d8864,
-    /// TaskService.WakeHeldByUsage): a usage reason (UsagePace.IsUsageReason) means the former.
+    /// and, outside a busy spell, what MessagesHeldByUsage reads for CommentWaker (Deskbar task a70d8864).
     /// </summary>
     public Maybe<string> MessagesHeldBecause() =>
         FreeSlotsForMessages() > 0 ? Maybe<string>.None
         : FreeSlots() == 0 ? Maybe.From(HeldBecause("runs"))
         : Maybe.From(QueuedAhead(QueuedForSlot() + pendingStarts.Count()));
+
+    /// <summary>
+    /// Why the USAGE holds Deskbar's own messages now, in the pace's words, or None while nothing does or only a slot does
+    /// (the cap, starts and resumes ahead). CommentWaker reads it to file a held wake under Usage limit rather than under
+    /// "Waiting for a slot" (Deskbar task a70d8864, TaskService.WakeHeldByUsage).
+    /// </summary>
+    // THE BUSY MACHINE HIDES THE USAGE (review of the branch). UsagePace.Target decides the busy machine before the reserves,
+    // so in a busy spell MessagesHeldBecause gives "machine busy" even with the week at 99%, and every held wake would read
+    // as a slot's although the week reserve still holds it once the load drops. So in a busy spell the usage alone is asked,
+    // as UsagePace.BesideBusy does: what holds the messages with the machine set aside, and only if that is a usage reason.
+    // That is also exactly what holds a finished task's message (CommentWaker's PastBusy, held on FreeSlotsBesideBusy).
+    public Maybe<string> MessagesHeldByUsage()
+    {
+        if (CurrentPace().Mode != PaceMode.Busy) return MessagesHeldBecause().Where(UsagePace.IsUsageReason);
+        var alone = UsagePace.Target(PaceInputNow() with { Busy = Maybe<string>.None });
+        return ClaudeRunning.FreeSlots(alone.Pace, Running()) > 0 ? Maybe<string>.None
+            : Maybe.From(UsagePace.QueuedReason(alone, HeldUntil(alone.Mode), TimeZoneInfo.Local)).Where(UsagePace.IsUsageReason);
+    }
 
     // The words for starts and resumes that take every free slot ahead of the messages (FreeSlotsForMessages).
     static string QueuedAhead(int ahead) =>
