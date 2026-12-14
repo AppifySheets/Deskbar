@@ -457,10 +457,13 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// <paramref name="reviews"/> (<see cref="TaskIssue.Reviews"/>, InboxRules.Reviews): the thread is a pull request of
     /// another login's, taken for review, so its side asks the owner with the asker marker.
     /// </summary>
+    /// <paramref name="nameOf"/> (PersonNames.Of, Deskbar task a9ade916): a login's GitHub profile name, so the
+    /// description and the first line name people as "Full Name (login)"; without it they show by login, as before.
     public Result<TaskItem> TakeThread(InboxThread thread, string assigner, InboxPlace place, Maybe<Guid> relatedTo, Maybe<DateTimeOffset> since = default,
-        bool reviews = false) =>
-        Take(thread, InboxRules.TakenDescription(thread, assigner), place.Workspace, place.Folder.HasValue ? Assignee.Claude : Assignee.Me,
-            relatedTo, since, unclaimed: false, clicked: false, InboxRules.TakenLine(thread.Link, assigner), reviews);
+        bool reviews = false, Func<string, Maybe<string>>? nameOf = null) =>
+        Take(thread, InboxRules.TakenDescription(thread, assigner, nameOf), place.Workspace, place.Folder.HasValue ? Assignee.Claude : Assignee.Me,
+            relatedTo, since, unclaimed: false, clicked: false,
+            InboxRules.TakenLine(thread.Link, InboxRules.Person(assigner, nameOf?.Invoke(assigner) ?? Maybe<string>.None)), reviews);
 
     /// <summary>
     /// A click on the "Start a Deskbar task" button made this task (TaskFromThread, spec
@@ -468,13 +471,16 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// (one code path, <see cref="Take"/>), with three differences that all come from nobody having assigned the thread to
     /// Claude: the task is always the person's (<see cref="Assignee.Me"/>, even when the placement found a clone, because a
     /// Claude assignee is something the session start or the stall rules could pick up, and a click starts nothing: only
-    /// Start, pressed in Deskbar, may claim the thread and start a session); the description is the link and the body, with
+    /// Start, pressed in Deskbar, may claim the thread and start a session); the description is the heading and the body, with
     /// no "assigned to your Claude by" sentence; and the first line says the task came from a click.
     /// <paramref name="unclaimed"/> sets <see cref="TaskItem.Unclaimed"/>: the thread was free for Claude to take (it carries
     /// the label and nobody else is assigned), which is what lets Start claim it later.
     /// </summary>
-    public Result<TaskItem> TakeClicked(InboxThread thread, InboxPlace place, Maybe<Guid> relatedTo, bool unclaimed) =>
-        Take(thread, string.Join("\n\n", new[] { thread.Link.Url, thread.Body.Trim() }.Where(part => part.Length > 0)), place.Workspace, Assignee.Me,
+    /// The description opens with the same heading as the inbox's (InboxRules.ClickedDescription: the tracker key, the
+    /// thread's number and its author by name through <paramref name="nameOf"/>), then the body.
+    public Result<TaskItem> TakeClicked(InboxThread thread, InboxPlace place, Maybe<Guid> relatedTo, bool unclaimed,
+        Func<string, Maybe<string>>? nameOf = null) =>
+        Take(thread, InboxRules.ClickedDescription(thread, nameOf), place.Workspace, Assignee.Me,
             relatedTo, Maybe<DateTimeOffset>.None, unclaimed, clicked: true,
             $"Made from a click on [{thread.Link.Repo} #{thread.Link.Number}]({thread.Link.Url}); press Start to start Claude on it.", reviews: false);
 

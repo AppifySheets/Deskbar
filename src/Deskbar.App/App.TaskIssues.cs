@@ -57,7 +57,8 @@ public partial class App
                 return await GitHubCli.Thread(link);
             },
             () => ghLogin is { Length: > 0 } login ? login : Maybe<string>.None,
-            repo => PlaceThread(workspaces, taskService, repo));
+            repo => PlaceThread(workspaces, taskService, repo),
+            personNames);
 
     // `task new-from <url>`: the reply is at once (a control command answers on the UI thread and the read takes a gh call), so
     // the work runs on and its outcome is shown here. The window opens on the UI thread, as `task open` does.

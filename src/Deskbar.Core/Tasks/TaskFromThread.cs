@@ -71,8 +71,10 @@ public sealed record ThreadFacts(string Title, string Body, string Author, strin
 /// <param name="read">gh's reading of one thread (GitHubCli.Thread).</param>
 /// <param name="login">This PC's gh login if it is known by now (the read has learnt it); none counts as nobody's.</param>
 /// <param name="place">Where a thread of a repository goes (InboxPlacement.Place over the app's workspaces).</param>
+/// <param name="names">People's GitHub profile names (Deskbar task a9ade916): the author's is learnt before the take, so the
+/// description names them by name; without it they show by login.</param>
 public sealed class TaskFromThread(TaskService tasks, Func<IssueLink, Task<Result<ThreadFacts>>> read, Func<Maybe<string>> login,
-    Func<string, InboxPlace> place)
+    Func<string, InboxPlace> place, PersonNames? names = null)
 {
     // Clicks whose read is still out, by thread key. A second click on the same thread (a double-click in the browser, the
     // link followed twice) awaits the first one's answer instead of starting its own, so one thread never yields two tasks.
@@ -125,6 +127,10 @@ public sealed class TaskFromThread(TaskService tasks, Func<IssueLink, Task<Resul
             return Result.Failure<Guid>($"Could not read {thread.Label}: {facts.Error.Split('\n')[0].Trim()}");
         var f = facts.Value;
 
+        // The author's name for the description's heading (Deskbar task a9ade916). Learn never fails: a failed call leaves
+        // the author shown by login. It runs before the holder check below, which must stay the last thing before the take.
+        if (names is not null) await names.Learn([f.Author]);
+
         // The read took a moment: the inbox may have taken the thread meanwhile. The holder is looked up again right before
         // the take; both run on the UI thread, so nothing can slip in between this check and TakeClicked.
         if (Holder(thread) is { HasValue: true } taken) return Result.Success(taken.Value);
@@ -134,7 +140,7 @@ public sealed class TaskFromThread(TaskService tasks, Func<IssueLink, Task<Resul
         var related = TaskIssueBody.TaskIdOf(f.Body).Bind(id => tasks.Board.Tasks.Any(t => t.Id == id) ? Maybe.From(id) : Maybe<Guid>.None);
         return tasks.TakeClicked(
             new InboxThread(thread, f.Title, f.Body, f.Author, f.Association, tasks.CurrentTime(), Intake: false),
-            place(TaskIssueBody.PlacementRepo(thread, f.Body)), related, Unclaimed(thread, f))
+            place(TaskIssueBody.PlacementRepo(thread, f.Body)), related, Unclaimed(thread, f), names is null ? null : names.Of)
             .Map(t => t.Id);
     }
 

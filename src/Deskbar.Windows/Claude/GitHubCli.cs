@@ -250,6 +250,17 @@ public static class GitHubCli
             : Task.FromResult(Result.Failure<Maybe<string>>(NoGh));
 
     /// <summary>
+    /// A person's GitHub profile name (<c>gh api users/&lt;login&gt; --jq .name</c>), for the tasks made from threads
+    /// (Deskbar task a9ade916, PersonNames): None when the profile has no name (jq prints an empty line for null), a
+    /// failure when gh cannot be found or the call fails, which PersonNames does not keep.
+    /// </summary>
+    public static Task<Result<Maybe<string>>> NameOf(string login) =>
+        Find() is { HasValue: true } gh
+            ? new ClaudeCli(gh.Value).Run(["api", $"users/{Uri.EscapeDataString(login)}", "--jq", ".name // \"\""], null, Timeout)
+                .Map(name => name.Trim() is { Length: > 0 } named ? Maybe.From(named) : Maybe<string>.None)
+            : Task.FromResult(Result.Failure<Maybe<string>>(NoGh));
+
+    /// <summary>
     /// Posts a comment and returns its id (<c>--jq .id</c>), which a claim is ranked and deleted by. ClaudeCli.Run closes
     /// stdin at once and cannot feed it, so the body goes through a temp file read with `-F body=@file` (`-F`, not `-f`:
     /// only `-F` reads a file), deleted afterwards. That also keeps a multi-line body out of the argument list.
