@@ -3003,6 +3003,8 @@ public sealed partial class TasksBoard : IDisposable
         NextRun = task.NextRun.Map(next => (DateTimeOffset?)next).GetValueOrDefault(),
         RepeatModel = task.Repeat.Map(r => r.Model).GetValueOrDefault(),
         PullRequests = task.PullRequests,
+        PullRequestStates = task.PullRequests.Select(pr => (pr.Key, State: tasks.StateOf(pr))).Where(x => x.State.HasValue)
+            .ToDictionary(x => x.Key, x => x.State.Value),
         Issues = task.Issues,
         Cost = task.Cost.GetValueOrDefault(),
         DeployPullRequests = task.DeployPullRequests,
@@ -3569,6 +3571,13 @@ internal sealed record TaskRowView(Guid Id, string Title, string Detail, TaskSta
     /// "Pull requests" section, one link each.
     /// </summary>
     public IReadOnlyList<PullRequestLink> PullRequests { get; init; } = [];
+
+    /// <summary>
+    /// What GitHub last said about each of <see cref="PullRequests"/> (TaskService.StateOf), keyed by PullRequestLink.Key.
+    /// Only the pull requests whose state is known are in it: the page header's chip says the state in words
+    /// (InboxTabs.PullRequestChipLabel), and a pull request not in here draws its bare label.
+    /// </summary>
+    public IReadOnlyDictionary<string, PullRequestState> PullRequestStates { get; init; } = System.Collections.Immutable.ImmutableDictionary<string, PullRequestState>.Empty;
 
     /// <summary>
     /// The GitHub issues Deskbar watches for the task (task 4c1efc97, TaskItem.Issues), oldest first: a chip each beside

@@ -319,7 +319,7 @@ public partial class TasksWindow
     // Part of the redraw signature: the page's stack and the task's PR links (which no other signature reads).
     string InboxPageSignature(TasksView view) =>
         inboxPage is not { } id ? ""
-        : $"|page{id}|{string.Join(',', inboxPageStack)}|" + string.Join(',', AllRows(view).Where(r => r.Id == id).SelectMany(r => r.PullRequests).Select(p => p.Key))
+        : $"|page{id}|{string.Join(',', inboxPageStack)}|" + string.Join(',', AllRows(view).Where(r => r.Id == id).SelectMany(r => r.PullRequests.Select(p => p.Key + (r.PullRequestStates.TryGetValue(p.Key, out var s) ? ":" + s : ""))))
             // Its issue chips (task 4c1efc97): a new issue, or one that closed, redraws.
             + "|" + string.Join(',', AllRows(view).Where(r => r.Id == id).SelectMany(r => r.Issues).Select(i => i.Link.Key + (i.Closed ? "!" : "")))
             // Its brief (final review F10, PageBrief): SetBrief stamps a new time on every new text, so the time is enough.
@@ -888,9 +888,19 @@ public partial class TasksWindow
             chip.Margin = new Thickness(0, 0, 10, 4);
             second.Children.Add(chip);
         }
+        // THE CHIP SAYS WHAT GITHUB LAST SAID (Deskbar task 86d66fb9). The user looked at a task whose pull request had merged,
+        // saw its header read "Claude is idle", and took it for a bug ("it waits for merge, why idle?"). The header was right:
+        // a merged pull request no longer waits for a merge, so the task is idle. The chip was the only place that could have
+        // told the user why, and it showed the bare label. So it adds the state in words ("repo #12 · merged"), not in colour alone,
+        // and greys a merged or closed one as the closed issue chip below does. A pull request GitHub has not been heard
+        // about (PullRequestStates holds only known ones) draws the bare label in blue, as before. The accessible name follows
+        // the visible text.
         row.PullRequests.ToList().ForEach(pr =>
         {
-            var link = InboxButton(Row(InboxMarks.Icon("pr", 13, InboxLook.Blue), Text(pr.Label, 12, InboxLook.Blue)), pr.Label,
+            var known = row.PullRequestStates.TryGetValue(pr.Key, out var prState);
+            var chipText = InboxTabs.PullRequestChipLabel(pr, known ? prState : Maybe<PullRequestState>.None);
+            var prInk = known && prState != PullRequestState.Open ? InboxLook.Ink2 : InboxLook.Blue;
+            var link = InboxButton(Row(InboxMarks.Icon("pr", 13, prInk), Text(chipText, 12, prInk)), chipText,
                 () => OpenPullRequest(row.Id, pr), new Thickness(4, 1, 4, 1), Brushes.Transparent, 6, ignoredWhen: ClickIgnored);
             // The task's own pull request is also watched for comments (PR comment watch): its Author thread draws no chip of
             // its own, so this chip's tooltip says so while the thread is live.
