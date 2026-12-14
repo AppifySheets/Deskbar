@@ -113,7 +113,12 @@ public sealed partial class CommentWakerTests : IDisposable
         },
         cardHeld: cardsHeld.Contains,
         // Deskbar task 3fa342e8: whether usage is inside the reserve, for his held comments (CommentWakerTests.Marks.cs).
-        inReserve: () => inReserve);
+        inReserve: () => inReserve,
+        // Deskbar task a70d8864: what holds Deskbar's messages now (ClaudeSessions.MessagesHeldBecause), set by a test.
+        messagesHeldBecause: () => heldBecause);
+
+    // What holds Deskbar's messages, in the pace's words (CommentWaker.ReportHeld); none by default.
+    Maybe<string> heldBecause;
 
     // Sessions whose dialog or permission card the desk still holds (Deskbar task 6dd2fd82, CommentWaker.AnswersDialog).
     readonly HashSet<string> cardsHeld = [];
@@ -716,6 +721,37 @@ public sealed partial class CommentWakerTests : IDisposable
         live.OnNext([]);
         Assert.Contains("no session has worked on your task", Assert.Single(resumed).Message);
         Assert.False(tasks.WaitsForSlot(id));
+    }
+
+    // Deskbar task a70d8864 (2026-12-15): the week at 99% held eight tasks' wakes, and the panel filed them under "Waiting
+    // for a slot". A wake held while the usage holds Deskbar's messages (a usage reason, UsagePace.IsUsageReason) is now
+    // reported as held by the usage, with those words; the same wake held by the cap is a slot's. Either way the task waits
+    // (WaitsForSlot), so the stall rule leaves it alone.
+    [Fact]
+    public void A_wake_held_while_the_week_reserve_holds_messages_waits_for_the_usage_not_a_slot()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        atCap = true;
+        heldBecause = Maybe.From("week reserve until Fri 10:00");
+        live.OnNext([]);
+        using var waker = Waker();
+        clock = At.AddMinutes(16);
+        tasks.Stalled(new HashSet<string>(), new HashSet<string>(), holdAsks: true, askInTurn: true);
+
+        Assert.True(tasks.WaitsForSlot(id));
+        Assert.True(tasks.WakeWaitsForUsage(id));
+        Assert.Equal("week reserve until Fri 10:00", tasks.WakeHeldByUsage(id).GetValueOrDefault());
+
+        // The reserve over, the cap is what holds it: a slot's wait, read again on the next list.
+        heldBecause = Maybe.From("10 task sessions are running, the most Deskbar runs at once");
+        live.OnNext([]);
+        Assert.True(tasks.WaitsForSlot(id));
+        Assert.False(tasks.WakeWaitsForUsage(id));
+
+        atCap = false;
+        live.OnNext([]);
+        Assert.False(tasks.WaitsForSlot(id));
+        Assert.False(tasks.WakeWaitsForUsage(id));
     }
 
     // A held ask the session answered meanwhile (a status line) is dropped on the next list, so it neither wakes the session

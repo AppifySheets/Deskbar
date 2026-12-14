@@ -202,11 +202,18 @@ internal static class InboxMarks
     // ClaudeSessions' poll (NoteQueuedResumes, RequeueStart), which runs only while Deskbar reads Claude's activity
     // (ClaudeTaskActions.KnowsActivity). With the feature off, or before the first list, a leftover line would keep the
     // limit's mark for good, so callers pass that signal, as the panel already does for "Waiting for a slot".
-    internal static Func<TaskItem, bool> WaitsForLimit(bool readsQueue) => task =>
+    //   * no line at all, a Claude task whose wake (a merge's news, a stall ask) CommentWaker holds because the usage holds
+    //     Deskbar's messages, not for a slot (Deskbar task a70d8864, TaskService.WakeWaitsForUsage, passed in as
+    //     `wakeWaitsForUsage`): on 2026-12-15 the week at 99% held eight iam.ge tasks that way and the panel filed them
+    //     under "Waiting for a slot", which read as Deskbar idling. Only with a session list, as the slot test, and not
+    //     while the session works anyway (`busy`): that one is working. SlotWait leaves these out, so the two never both
+    //     claim a task.
+    internal static Func<TaskItem, bool> WaitsForLimit(bool readsQueue, Func<Guid, bool>? wakeWaitsForUsage = null, Func<TaskItem, bool>? busy = null) => task =>
         task.StatusLine.StartsWith(ClaudeSessions.LimitLine, StringComparison.Ordinal)
         || ReserveStop.StoppedForLimits(task.StatusLine)
         || CarryOnWait.HeldBy(task.StatusLine, CarryOnHold.Usage)
-        || readsQueue && UsagePace.WaitReason(task.StatusLine).Map(UsagePace.IsUsageReason).GetValueOrDefault(false);
+        || readsQueue && UsagePace.WaitReason(task.StatusLine).Map(UsagePace.IsUsageReason).GetValueOrDefault(false)
+        || readsQueue && task.Assignee.IsClaude && wakeWaitsForUsage?.Invoke(task.Id) == true && busy?.Invoke(task) != true;
 
 
     /// <summary>
@@ -238,8 +245,11 @@ internal static class InboxMarks
     /// the task would wear the queue mark for good. One test, so the panel's section, its card, the bar's lines and the run
     /// chip count the same tasks.
     /// </summary>
-    internal static Func<TaskItem, bool>? SlotWait(bool knows, Func<Guid, bool> wakeWaits, Func<TaskItem, bool>? busy) =>
-        knows ? task => WaitsForSlot(task) || (task.Assignee.IsClaude && wakeWaits(task.Id) && busy?.Invoke(task) != true) : null;
+    // A wake the usage holds rather than a slot (`wakeWaitsForUsage`, Deskbar task a70d8864) is left out: it is filed
+    // under Usage limit (WaitsForLimit above), and the queue mark would say a slot will free it.
+    internal static Func<TaskItem, bool>? SlotWait(bool knows, Func<Guid, bool> wakeWaits, Func<TaskItem, bool>? busy, Func<Guid, bool>? wakeWaitsForUsage = null) =>
+        knows ? task => WaitsForSlot(task)
+            || (task.Assignee.IsClaude && wakeWaits(task.Id) && wakeWaitsForUsage?.Invoke(task.Id) != true && busy?.Invoke(task) != true) : null;
 
     /// <summary>The mockup's icon for a state mark (its glyph(), r2-data.js).</summary>
     internal static string IconOf(InboxMark mark) => mark switch

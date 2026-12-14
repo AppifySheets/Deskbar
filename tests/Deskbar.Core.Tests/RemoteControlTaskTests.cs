@@ -1311,6 +1311,26 @@ public class RemoteControlTaskTests
         Assert.NotEqual(queued, plain);
     }
 
+    // Deskbar task a70d8864: a Claude task whose wake CommentWaker holds for the usage, not a slot, says so in waitsToStart
+    // with the pace's words; one held only for a slot keeps the slot's words.
+    [Fact]
+    public void Task_list_says_a_wake_waits_for_the_usage_with_the_paces_words()
+    {
+        var manager = Started();
+        Run(manager, "task", "assign", Prefix(Added(manager, "Held by the week")), "claude");
+        Run(manager, "task", "assign", Prefix(Added(manager, "Held for a slot")), "claude");
+        var week = tasks.Board.Tasks.Single(t => t.Title == "Held by the week").Id;
+        var slot = tasks.Board.Tasks.Single(t => t.Title == "Held for a slot").Id;
+
+        tasks.WaitingForSlot([week, slot], new Dictionary<Guid, string> { [week] = "week reserve until Fri 10:00" });
+
+        var all = Json(Run(manager, "task", "list")).EnumerateArray().ToList();
+        Assert.Equal("its wake waits for the usage: week reserve until Fri 10:00",
+            all.Single(e => e.GetProperty("title").GetString() == "Held by the week").GetProperty("waitsToStart").GetString());
+        Assert.Equal("its wake waits for a free slot",
+            all.Single(e => e.GetProperty("title").GetString() == "Held for a slot").GetProperty("waitsToStart").GetString());
+    }
+
     // Task 6da8d7eb: the snooze button's twin. `task snooze` hides a task until then and `list` says when it comes back;
     // `task wake` brings it back; a length the pipe cannot read changes nothing.
     [Fact]

@@ -173,10 +173,10 @@ public partial class FloatingBar
     // "questions" never opens a section that holds fewer than the button said. Kept out of BarMarkOf, which also draws the
     // old lines. `busy` is the session list's test (ClaudeBusyTest), none without a list.
     InboxMark KindMarkOf(TaskItem task, TaskLine line, Func<TaskItem, bool> replied, Func<TaskItem, bool>? busy) =>
-        InboxTabs.MarkOf(task, InboxMarks.WaitsForLimit(KnowsClaudeActivity()), busy: busy, hollow: _ => line.Delivery.Shipping,
+        InboxTabs.MarkOf(task, InboxMarks.WaitsForLimit(KnowsClaudeActivity(), taskService is { } usage ? usage.WakeWaitsForUsage : null, busy), busy: busy, hollow: _ => line.Delivery.Shipping,
             asksPermission: AsksPermission, @unchecked: _ => line.Delivery.Unchecked, replied: replied,
             waitsForMachine: InboxMarks.WaitsForMachine(KnowsClaudeActivity()),
-            waitsForSlot: taskService is { } service ? InboxMarks.SlotWait(KnowsClaudeActivity(), service.WaitsForSlot, busy) : null);
+            waitsForSlot: taskService is { } service ? InboxMarks.SlotWait(KnowsClaudeActivity(), service.WaitsForSlot, busy, service.WakeWaitsForUsage) : null);
 
     // What the buttons show, for the paint's shape: each kind, its count and the titles its tooltip names.
     static string KindsShape(IReadOnlyList<(TaskLine Line, BarKind Kind)> kinds) =>

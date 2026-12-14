@@ -110,14 +110,18 @@ public sealed partial class TasksBoard
     // working or idle by the session list, finished. The one thing Split adds, a replied parent that still asks through a
     // subtask under it (blockReplied), is about where a block is drawn and does not apply to a single tile.
     InboxMark InboxMarkOf(TaskItem task) =>
-        InboxTabs.MarkOf(task, InboxMarks.WaitsForLimit(knowsActivity()), busy: knowsActivity() ? Busy : null,
+        InboxTabs.MarkOf(task, LimitWait(), busy: knowsActivity() ? Busy : null,
             hollow: t => tasks.DeliveryOf(t).Shipping, asksPermission: AsksPermission,
             @unchecked: t => tasks.DeliveryOf(t).Unchecked, replied: Replied, waitsForMerge: WaitsForMerge,
             waitsForMachine: InboxMarks.WaitsForMachine(knowsActivity()), waitsForSlot: SlotWait(), rechecking: Rechecking);
 
     // The panel's test for "Waiting for a slot" and the queue mark (InboxMarks.SlotWait, task 0a64f87a): one test for the
     // section, the lines' marks, a subtask's tile and the Claude card's queued count.
-    Func<TaskItem, bool>? SlotWait() => InboxMarks.SlotWait(knowsActivity(), tasks.WaitsForSlot, Busy);
+    Func<TaskItem, bool>? SlotWait() => InboxMarks.SlotWait(knowsActivity(), tasks.WaitsForSlot, Busy, tasks.WakeWaitsForUsage);
+
+    // The panel's test for "Usage limit" (InboxMarks.WaitsForLimit), with the wakes CommentWaker holds for the usage rather
+    // than a slot (Deskbar task a70d8864, TaskService.WakeWaitsForUsage): one test for the section, the marks and the tiles.
+    Func<TaskItem, bool> LimitWait() => InboxMarks.WaitsForLimit(knowsActivity(), tasks.WakeWaitsForUsage, knowsActivity() ? Busy : null);
 
     // The view with the Inbox's lines, while the Inbox shows; untouched otherwise, so List, Matrix and Stats draw from
     // exactly the view they always had. `listed` and `nested` are the List's groups and nesting as View made them;
@@ -150,7 +154,7 @@ public sealed partial class TasksBoard
             InboxRecent.With(SplitOnly(groups, moved, kinds), id => byId.TryGetValue(id, out var task) ? task : Maybe<TaskItem>.None, at, TimeZoneInfo.Local,
                 starting);
         InboxView SplitOnly(IReadOnlyList<TaskGroup> groups, IReadOnlySet<Guid> moved, IReadOnlyDictionary<Guid, TaskGroupKind> kinds) =>
-            InboxTabs.Split(groups, moved, tasks.Board, InboxMarks.WaitsForLimit(knowsActivity()),
+            InboxTabs.Split(groups, moved, tasks.Board, LimitWait(),
                 busy: knowsActivity() ? Busy : null,
                 hollow: t => tasks.DeliveryOf(t).Shipping,
                 tabbed: tabbed, asksPermission: AsksPermission,
@@ -303,7 +307,7 @@ public sealed partial class TasksBoard
     {
         if (!PanelState.Inbox) return detail;
         var group = new TaskGroup(TaskViews.KindOf(detail.Row.Quadrant), [task]);
-        var inbox = InboxTabs.Split([group], new HashSet<Guid>(), tasks.Board, InboxMarks.WaitsForLimit(knowsActivity()),
+        var inbox = InboxTabs.Split([group], new HashSet<Guid>(), tasks.Board, LimitWait(),
             busy: knowsActivity() ? Busy : null,
             hollow: t => tasks.DeliveryOf(t).Shipping,
             tabbed: false, asksPermission: AsksPermission, @unchecked: t => tasks.DeliveryOf(t).Unchecked, replied: Replied,

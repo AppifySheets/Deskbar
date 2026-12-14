@@ -3463,7 +3463,10 @@ public partial class App : Application
             // Deskbar task 7b445bda (Petre's "A: hold cold wakes past 85%"): past the reserve setting's own line, a message
             // of Deskbar's that would wake a session gone cold waits for the reset, however far the shrinking reserve has
             // moved the pace's line.
-            coldWakeHeld: claudeSessions.ColdWakeHeld)
+            coldWakeHeld: claudeSessions.ColdWakeHeld,
+            // Deskbar task a70d8864: what holds Deskbar's messages now, so a wake the usage holds is filed under Usage
+            // limit, not under "Waiting for a slot" (CommentWaker.ReportHeld, TaskService.WakeHeldByUsage).
+            messagesHeldBecause: claudeSessions.MessagesHeldBecause)
         {
             // Deskbar-reports #32: while a session of the task waits on a question at its start (the project's MCP servers to
             // approve, say), a comment starts and resumes nothing there and the thread says so once (WakePlan.WaitsAtStart).

@@ -57,14 +57,15 @@ public partial class FloatingBar
         if (taskService is not { } service) return [];
         var busy = ClaudeBusyTest;
         var knows = KnowsClaudeActivity();
-        var limit = InboxMarks.WaitsForLimit(knows);
+        // With the wakes the usage holds (Deskbar task a70d8864), as the panel's Usage limit counts them.
+        var limit = InboxMarks.WaitsForLimit(knows, service.WakeWaitsForUsage, busy);
         // The panel's own test for "Machine busy" (TasksBoard.Inbox's SplitOf), so the chip's pending half holds what the
         // Claude card's teal chip counts (task e543e92e).
         var machine = InboxMarks.WaitsForMachine(knows);
         bool Replied(TaskItem t) => RepliedTasks.LastWordIsYours(t, service.PromptTimes, service.TurnsStarted, service.TurnsEnded);
         // The panel's own test for "Waiting for a slot" (InboxMarks.SlotWait, as TasksBoard.Inbox's SplitOf), so the list and
         // the panel agree; the mark gets it too (task 0a64f87a), as the panel's lines do.
-        var slot = InboxMarks.SlotWait(knows, service.WaitsForSlot, busy);
+        var slot = InboxMarks.SlotWait(knows, service.WaitsForSlot, busy, service.WakeWaitsForUsage);
         bool WaitsForSlot(TaskItem t) => slot?.Invoke(t) == true;
         InboxMark MarkOf(TaskItem t) =>
             InboxTabs.MarkOf(t, limit, busy: busy, hollow: x => service.DeliveryOf(x).Shipping, asksPermission: AsksPermission,
