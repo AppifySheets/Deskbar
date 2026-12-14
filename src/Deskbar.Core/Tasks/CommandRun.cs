@@ -337,9 +337,11 @@ public static class CommandRun
     /// <summary>
     /// The script a mirror window runs: says where the command runs, shows it as the wrapper would, then prints
     /// <see cref="OutputFile"/> in <paramref name="mirrorFolder"/> as it grows until <see cref="ExitFile"/> or
-    /// <see cref="FailedFile"/> appears, and ends on the exit code or the reason, waiting for Enter to close.
+    /// <see cref="FailedFile"/> appears, and ends on the exit code or the reason, waiting for Enter to close. It stops
+    /// watching, and says so, once the Deskbar with process id <paramref name="watcher"/> is gone or the folder is: then no
+    /// end will ever be written (review of task 3cd9ec44: Deskbar restarted mid-run left the window polling for good).
     /// </summary>
-    public static RunFile MirrorScript(CommandToRun run, string server, string mirrorFolder)
+    public static RunFile MirrorScript(CommandToRun run, string server, string mirrorFolder, int watcher)
     {
         var echo = run.Command.Replace("\r\n", "\n").Split('\n').Select(line => $"Write-Host {Literal("$ " + line)} -ForegroundColor Green");
         var where = $"On {server}, in the session's folder there ({NameOf(run.Shell)}). This window shows its output as it comes; it cannot type into it.";
@@ -376,20 +378,26 @@ public static class CommandRun
             "}",
             // The end is looked for BEFORE the read: Deskbar writes it after the last piece, so the read that follows
             // seeing it gets everything.
+            $"$folder = {Literal(mirrorFolder)}",
             "while ($true) {",
             "    $done = (Test-Path -LiteralPath $exit) -or (Test-Path -LiteralPath $failed)",
             "    Show-New",
             "    if ($done) { break }",
+            $"    if (-not (Test-Path -LiteralPath $folder) -or -not (Get-Process -Id {watcher} -ErrorAction SilentlyContinue)) {{ break }}",
             "    Start-Sleep -Milliseconds 250",
             "}",
             "Write-Host ''",
+            // UTF-8 named: Windows PowerShell reads a file with no mark as the ANSI code page, and a reason holds the
+            // server's name and localised messages (review of task 3cd9ec44).
             "if (Test-Path -LiteralPath $exit) {",
-            "    $code = (Get-Content -LiteralPath $exit -Raw).Trim()",
+            "    $code = \"$(Get-Content -LiteralPath $exit -Raw -Encoding UTF8)\".Trim()",
             run.Private
                 ? $"    Write-Host \"[exit $code on {Escaped(server)}; private: Deskbar sends the session only the exit code]\" -ForegroundColor DarkGray"
                 : $"    Write-Host \"[exit $code on {Escaped(server)}; Deskbar sends this output to the session]\" -ForegroundColor DarkGray",
+            "} elseif (Test-Path -LiteralPath $failed) {",
+            $"    Write-Host ({Literal($"[did not finish on {server}: ")} + \"$(Get-Content -LiteralPath $failed -Raw -Encoding UTF8)\".Trim() + ']') -ForegroundColor Red",
             "} else {",
-            $"    Write-Host ({Literal($"[did not finish on {server}: ")} + (Get-Content -LiteralPath $failed -Raw).Trim() + ']') -ForegroundColor Red",
+            $"    Write-Host {Literal($"[Deskbar stopped watching this run on {server}, so the rest of its output does not show here]")} -ForegroundColor Yellow",
             "}",
             "[void](Read-Host 'Press Enter to close')",
         })) + "\r\n", ByteOrderMark: true);
