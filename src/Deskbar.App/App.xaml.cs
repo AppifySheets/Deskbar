@@ -923,6 +923,9 @@ public partial class App : Application
             (tasksBoard?.HoldsUnsavedWork == true, "a new task being written"),
             (claudeSessions?.HoldsStarts == true, "starts waiting to run"),
             (hostedStarts?.StartsUnderWay == true, "a start on its way to a server"),
+            // A session that asked to move here once its turn ends (`task restart --after-turn`, Deskbar task baf4e710):
+            // the queue lives in memory, so a restart now would drop the move with the session already idle on the server.
+            (sessionMover?.HasQueuedMoves == true, "a session waiting to move"),
             (UserIsPresenting(), "a full-screen or presentation app"),
         }.Where(hold => hold.Holds).Select(hold => hold.Name).ToList();
 

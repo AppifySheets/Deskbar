@@ -82,6 +82,8 @@ public sealed class HostedStarts : IDisposable
     // needs no memory: it pins the task.
     readonly Func<TaskItem, Task<Maybe<PlacementNeed>>>? checkPlace;
     ImmutableHashSet<Guid> placeChecked = [];
+    // The tasks started on this PC by another road while their check ran (Take's "this PC by the setting" branch).
+    ImmutableHashSet<Guid> superseded = [];
     // Where the waiting starts and the unanswered sends are kept across a restart (HostedStartsSaved); none keeps them in
     // memory only. `restart` asks for a saved start again (ClaudeSessions.Start), and `lastSaved` is what was last written.
     readonly string? savedFile;
@@ -319,6 +321,9 @@ public sealed class HostedStarts : IDisposable
                       + $"{task.StartOn.Map(on => $"; the task is pinned to {on}").GetValueOrDefault("")})");
             Drop(task.Id, "it now starts on this PC");
             restoring = restoring.Remove(task.Id);
+            // A placement check still running for this task (review of Deskbar task baf4e710, finding 1): this start here
+            // replaces the one being checked, which must not start the task a second time when its answer comes.
+            if (checking.ContainsKey(task.Id)) superseded = superseded.Add(task.Id);
             return Maybe<Task<Result<string>>>.None;
         }
         // A start restored from before the restart and not asked for again yet: a start nobody clicked for gets it (it
@@ -356,7 +361,10 @@ public sealed class HostedStarts : IDisposable
         // THE PLACEMENT CHECK (PlacementCheck, Deskbar task baf4e710): a start under auto that would leave this PC asks
         // first, once per task and run, whether the task needs this PC. It sits in `checking` like the git checks, so a
         // second start waits on it and his click meanwhile is kept as his (clickedWhileChecking).
-        if (wanted.Kind == WantedKind.Auto && checkPlace is not null && !placeChecked.Contains(task.Id))
+        // Only before the task's first session (review, finding 3): what a task needs is known from its words by then, and
+        // a task that has had a session has had its check. So a pin he took off ("Start on", Automatic) stays off, after a
+        // restart too, when `placeChecked` is empty again.
+        if (wanted.Kind == WantedKind.Auto && checkPlace is not null && !placeChecked.Contains(task.Id) && task.Sessions.Count == 0)
         {
             var checkedFirst = CheckThenTake(task, folder, model, clicked, here, checkPlace);
             if (!checkedFirst.IsCompleted) checking = checking.SetItem(task.Id, checkedFirst);
@@ -449,6 +457,14 @@ public sealed class HostedStarts : IDisposable
             checking = checking.Remove(task.Id);
         }
         placeChecked = placeChecked.Add(task.Id);
+        // Started on this PC by another road while the check ran (see Take): that start is the task's, this one goes.
+        if (superseded.Contains(task.Id))
+        {
+            superseded = superseded.Remove(task.Id);
+            clickedWhileChecking = clickedWhileChecking.Remove(task.Id);
+            trace($"hosted starts: {task.Id} started on this PC while its placement check ran; the checked start goes");
+            return Result.Success(Sent);
+        }
         // His click while the check ran makes the start his.
         if (clickedWhileChecking.TryGetValue(task.Id, out var clickedInstead))
         {
