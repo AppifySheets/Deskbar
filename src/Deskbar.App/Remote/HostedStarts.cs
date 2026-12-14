@@ -966,7 +966,7 @@ public sealed class HostedStarts : IDisposable
                     if (InFlightTo(row.TaskId, server)) sent = sent.Remove(row.TaskId);
                     // Filed as a Deskbar task for its cause to be fixed (Deskbar task b98773f1), before the start falls back
                     // (PlaceWaiting, via SendDue below) or the restart is given up (just below). "Not now" files nothing.
-                    if (!notNow) FileRefusal(row.TaskId, machine, row.Problem ?? "", restart: entry.Target is not null);
+                    if (!notNow) FileRefusal(row.TaskId, machine, row.Problem ?? "", entry.Target is not null ? RefusedAct.Resume : RefusedAct.Start);
                     // A restart on another machine waits only for its target, so a refusal that does not pass (no access to
                     // the repo) would hold it, and the task's messages, for good: given up after a few (second review).
                     if (entry.Target is not null)
@@ -1292,18 +1292,19 @@ public sealed class HostedStarts : IDisposable
     // a note on the refused task names it. Not related (review finding 3): pickup reads a task's Related as the tasks it
     // was filed from, and would hold the refused task back while the filed one runs, and start it in the Deskbar repo.
     // A failure only goes to the trace: the fallback goes on anyway.
-    void FileRefusal(Guid taskId, string machine, string problem, bool restart)
+    // Public for SessionMover too (Deskbar-reports #104): a server that will not let a session go to this PC.
+    public void FileRefusal(Guid taskId, string machine, string problem, RefusedAct act)
     {
         var refusedTitle = tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId)?.Title ?? "";
         var key = StartRefusals.KeyOf(machine, problem);
         var filed = StartRefusals.OpenFor(tasks.Board, key).Match(
-            open => tasks.Note(open.Id, StartRefusals.Again(machine, problem, taskId, refusedTitle, restart)).Map(() => (Task: open, New: false)),
-            () => tasks.AddNote(StartRefusals.Title(machine), DeskbarWorkspace(), description: StartRefusals.Description(machine, problem, taskId, refusedTitle, restart, key))
+            open => tasks.Note(open.Id, StartRefusals.Again(machine, problem, taskId, refusedTitle, act)).Map(() => (Task: open, New: false)),
+            () => tasks.AddNote(StartRefusals.Title(machine, act), DeskbarWorkspace(), description: StartRefusals.Description(machine, problem, taskId, refusedTitle, act, key))
                 .Check(made => tasks.Assign(made.Id, Assignee.Claude))
                 .Map(made => (Task: made, New: true)));
         filed
             // A refused task that is itself the filed one (its own start was refused for the same cause) has its comment.
-            .Check(f => f.Task.Id == taskId ? Result.Success() : tasks.Note(taskId, StartRefusals.Filed(machine, f.Task.Id)))
+            .Check(f => f.Task.Id == taskId ? Result.Success() : tasks.Note(taskId, StartRefusals.Filed(machine, f.Task.Id, act)))
             .Tap(f => trace($"hosted starts: {taskId}'s refusal by {machine} {(f.New ? "filed as" : "added to")} task {f.Task.Id}"))
             .TapError(e => trace($"hosted starts: {taskId}'s refusal by {machine} not filed: {e}"));
     }

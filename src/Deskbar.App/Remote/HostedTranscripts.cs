@@ -99,6 +99,9 @@ public sealed class HostedTranscripts : IDisposable
     /// after this call says there is nothing more. A failure when the server cannot be asked, refuses, the files cannot be
     /// written, or <paramref name="within"/> passes. Called on the UI thread; completes there.
     /// </summary>
+    /// <summary>CatchUp's failure when the server has no transcript of the session at all (SessionMover.HereAnyway).</summary>
+    public const string NoTranscript = "the server had no transcript of it";
+
     public Task<Result<string>> CatchUp(Guid taskId, TaskSession session, TimeSpan within)
     {
         if (!session.Host.HasValue || !Offers(session.Host.Value))
@@ -136,7 +139,7 @@ public sealed class HostedTranscripts : IDisposable
             Ask(taskId, session, ui.Now);
             return;
         }
-        Finish(session.Id, PathOf(session).ToResult("the server had no transcript of it"));
+        Finish(session.Id, PathOf(session).ToResult(NoTranscript));
     }
 
     // ---- the rounds (UI thread) ----
