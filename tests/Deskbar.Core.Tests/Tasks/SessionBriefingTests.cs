@@ -69,6 +69,17 @@ public sealed class SessionBriefingTests
         Assert.DoesNotContain(Dashes, text.Contains);
     }
 
+    // Task a90c68b6: work a session makes for a colleague reaches their Deskbar only assigned to them AND labelled claude,
+    // so every briefing says so, a session on a task and one without alike.
+    [Fact]
+    public void Every_briefing_says_work_for_a_colleague_is_assigned_and_labelled_claude()
+    {
+        var rule = "Work for a colleague goes on GitHub assigned to them and labelled claude";
+
+        Assert.Contains(rule, SessionBriefing.Start(Start(), Task("Stock export"), []));
+        Assert.Contains(rule, SessionBriefing.Start(Start(), Maybe<TaskItem>.None, []));
+    }
+
     // `task brief` (task-issue design spec): a session on a task that holds a Briefing issue is asked to keep its task's
     // context current, told which issue shows it, and given the command with its own session id (final review F9). A task
     // without its own issue has nowhere the brief is published, so its briefing does not ask for one.
