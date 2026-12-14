@@ -151,13 +151,16 @@ public sealed class HostedCommandRuns(Func<RunTools> tools, Action<string> trace
 
     // Whether the wrapper a run over SSH started has gone: started.txt names its process id (CommandRun.Wrapper), and no
     // process by that id is left. Not gone while it has not started, or when the file holds no id yet.
+    //   By the id alone, never HasExited (review): an SSH logon of an administrator gets an elevated token, whose process
+    //   this unelevated Deskbar cannot open, so HasExited threw on every poll and a closed terminal was never noticed.
+    //   GetProcessById finds a process without opening it.
     static bool WrapperGone(string startedFile)
     {
         try
         {
             if (!File.Exists(startedFile) || !int.TryParse(File.ReadAllText(startedFile).Trim(), out var id)) return false;
             using var wrapper = Process.GetProcessById(id);
-            return wrapper.HasExited;
+            return false;
         }
         catch (ArgumentException)
         {
@@ -294,8 +297,14 @@ public sealed class RemoteRunSender(TaskService tasks, IRemoteLink link, ISchedu
     }
 
     /// <summary>The Run button's hover text for a hosted session's command: which PC, which shell, no window, where the output goes.</summary>
+    /// <remarks>
+    /// Empty for a run over SSH through a server whose Deskbar cannot do one: the right-click item is offered only when
+    /// this is not empty (MarkdownBlocks.RunButton), so it does not show only to fail.
+    /// </remarks>
     public string Describe(TaskSession session, CommandToRun run) =>
-        run.OverSsh
+        run.OverSsh && !session.Host.Bind(link.Servers.Find).Map(s => s.Offers(LinkFeatures.AttendedRun)).GetValueOrDefault(false)
+            ? ""
+            : run.OverSsh
             ? $"Run on {NameOf(session)} over SSH, in {CommandRun.NameOf(run.Shell)}, in a terminal here you can type into\n" +
               "Folder: the session's folder there; needs SSH to that PC, as Open Claude does\n" +
               (run.Private
