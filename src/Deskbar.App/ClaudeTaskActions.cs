@@ -2141,7 +2141,11 @@ public sealed class ClaudeTaskActions : IDisposable
             why => End(CommandRun.FailedFile, why));
         // RUN OVER SSH (Deskbar task 3cd9ec44, the Run button's right-click): the view is the SSH terminal itself, opened
         // once the server has written the scripts and said how to start them; nothing is mirrored.
-        if (run.OverSsh) return seams.RunHosted(task.Id, session, run, RunMirror.None with { Attend = remote => scheduler.Schedule(() => OpenOverSsh(task, session, run, remote)) });
+        // The login is worked out first, so a server with no known address fails before anything is sent.
+        if (run.OverSsh)
+            return seams.HostedSsh(session)
+                .MapError(e => $"Deskbar cannot open an SSH terminal for this command:\n\n{e}")
+                .Bind(target => seams.RunHosted(task.Id, session, run, RunMirror.None with { Attend = remote => scheduler.Schedule(() => OpenOverSsh(task, session, run, target, remote)) }));
         var made = Result.Try(() => System.IO.Directory.CreateDirectory(mirrorFolder), e => e.Message);
         return seams.RunHosted(task.Id, session, run, made.IsSuccess ? mirror : RunMirror.None)
             .Tap(_ =>
@@ -2158,15 +2162,13 @@ public sealed class ClaudeTaskActions : IDisposable
             .Map(ended => ended.Finally(() => DeleteLater(mirrorFolder, MirrorKept)));
     }
 
-    // The terminal of a run over SSH: logs in to the session's server as Open Claude does (seams.HostedAttach) and runs the
-    // command line the server gave. One that cannot open says so in the trace; the server gives the run up when it never
-    // starts, and the task's thread then says why.
-    void OpenOverSsh(TaskItem task, TaskSession session, CommandToRun run, string remote)
+    // The terminal of a run over SSH: logs in to the session's server as Open Claude does and runs the command line the
+    // server gave. One that cannot open says so on the task at once (the server would give the run up only minutes later).
+    void OpenOverSsh(TaskItem task, TaskSession session, CommandToRun run, Core.Remote.SshAttachTarget target, string remote)
     {
         var title = CommandRun.MirrorTitle(run.Command, seams.HostedServerName(session));
-        seams.HostedAttach(session)
-            .Bind(target => Launch(task.WorkspaceId, Core.Remote.SshAttach.RunWindow(target, remote, title, Home), Core.Remote.SshAttach.RunConsole(target, remote, title, Home)))
-            .TapError(e => trace?.Invoke($"claude actions: no SSH terminal for a run for {task.Id}: {e}"));
+        Launch(task.WorkspaceId, Core.Remote.SshAttach.RunWindow(target, remote, title, Home), Core.Remote.SshAttach.RunConsole(target, remote, title, Home))
+            .TapError(e => SayAndTell(task.Id, $"Deskbar could not open the SSH terminal for the command:\n\n{e}"));
     }
 
     static void DeleteLater(string folder, TimeSpan after) =>
@@ -2703,6 +2705,13 @@ public sealed record ClaudeTaskSeams(
     /// </summary>
     public Func<Guid, TaskSession, CommandToRun, RunMirror, Result<IObservable<string>>> RunHosted { get; init; } =
         (_, _, _, _) => Result.Failure<IObservable<string>>("This session runs on another PC, and this copy of Deskbar cannot run commands there.");
+
+    /// <summary>
+    /// Where Run over SSH logs in for a hosted session (Deskbar task 3cd9ec44): its server's host and login, with no short
+    /// id, since no session is attached to. The default refuses, as a copy with no link knows no server.
+    /// </summary>
+    public Func<TaskSession, Result<Core.Remote.SshAttachTarget>> HostedSsh { get; init; } =
+        _ => Result.Failure<Core.Remote.SshAttachTarget>("This task's Claude session runs on another PC, and Deskbar cannot reach it from here.");
 
     /// <summary>The name of the server a hosted session runs on, for the mirror window of a run there (RemoteRunSender.NameOf).</summary>
     public Func<TaskSession, string> HostedServerName { get; init; } = _ => "the PC this session runs on";

@@ -96,6 +96,15 @@ public partial class App : Application
                 .ToResult($"{server.Machine} does not list this task's Claude session as running, so there is nothing to attach to.")
                 .Bind(shortId => Core.Remote.SshAttach.Target(server, shortId)));
 
+    // Where Run over SSH logs in (Deskbar task 3cd9ec44): the session's server as the link knows it, with no short id and
+    // no check that the session runs there, since the command runs in its folder whether or not it does (review: a session
+    // that had ended, the usual state once it has asked its question, never got a terminal through HostedAttachTarget).
+    Result<Core.Remote.SshAttachTarget> HostedSshTarget(Core.Tasks.TaskSession session) =>
+        session.Host.ToResult("This task's Claude session ran on another PC.")
+            .Bind(server => Core.Remote.ServerLinks.Find(remoteLink?.Servers ?? [], server)
+                .ToResult("This task's Claude session runs on a PC this one is no longer paired with, so Deskbar cannot log in to it from here."))
+            .Bind(server => Core.Remote.SshAttach.Target(server, ""));
+
     // The private bytes under each Claude session on this PC, keyed by its short id (SessionMemory.ByShortId): one read of
     // every process, the command line read only of claude ones. On the pool, from RemoteHosting's memory sample.
     static IReadOnlyDictionary<string, long> SampleSessionMemory()
@@ -3562,6 +3571,7 @@ public partial class App : Application
                 HostedStop = (taskId, session) => hostedActs?.Stop(taskId, session) ?? Result.Failure("Deskbar is still starting up"),
                 // Open Claude on a hosted session (remote sessions step 7): ssh to its server and `claude attach` there.
                 HostedAttach = HostedAttachTarget,
+                HostedSsh = HostedSshTarget,
                 // A waiting session's subagents still out count it working (Deskbar task a4094a85).
                 BackgroundOf = claudeSessions.BackgroundOf,
                 TakingMessageChanged = claudeSessions.TakingMessageChanged,
@@ -4713,8 +4723,10 @@ public partial class App : Application
                 // a reply when it ends (ClaudeTaskActions.RunCommand), and the button's hover text.
                 RunCommandIn = (id, run) => claudeActions?.RunCommand(id, run)
                     ?? Result.Failure<IObservable<string>>(ClaudeActionsNotReady),
+                // Empty for a run over SSH: before the actions are ready nothing says the session is on a server, and the
+                // Run button's right-click offers that item only when this is not empty (task 3cd9ec44).
                 DescribeRun = (id, run) => claudeActions?.DescribeRun(id, run)
-                    ?? $"Run in {Core.Tasks.CommandRun.NameOf(run.Shell)}, in a new terminal",
+                    ?? (run.OverSsh ? "" : $"Run in {Core.Tasks.CommandRun.NameOf(run.Shell)}, in a new terminal"),
                 // "Open in a new workspace" on a task (Deskbar task fdbc8832): the throwaway workspace below the one in front,
                 // grouped with it (WorkspaceManager.NewThrowawayBesideCurrent); the board then brings the task's page in.
                 NewThrowawayWorkspace = title => manager is { } m
