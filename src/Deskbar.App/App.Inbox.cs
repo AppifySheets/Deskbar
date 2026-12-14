@@ -24,6 +24,10 @@ public partial class App
 {
     Core.Tasks.ClaudeInbox? claudeInbox;
 
+    // People's GitHub profile names (Deskbar task a9ade916), one cache for the inbox's takes and the Start a Deskbar task
+    // button's (App.TaskIssues.cs), so a colleague's name is asked for once per run of the app.
+    readonly Core.Tasks.PersonNames personNames = new(GitHubCli.NameOf);
+
     // Called once at start-up, right after the issue watch is built, on the UI thread. claudeActions is built a little
     // later in the same start-up, but the inbox queues its first look AFTER start-up (on the scheduler, behind the code
     // that is still running here), so there is no race with claudeActions: it is set before any take can run. Should it
@@ -47,7 +51,8 @@ public partial class App
             enabled: () => workspaces.State.ClaudeInboxInEffect(workspaces.State.RemoteServer && ServesAClient()),
             // Start's claim on a click-made task reads the thread again first (labels, assignees), with the same gh read
             // the Start a Deskbar task button uses (task issue spec, "The button" step 4; ClaudeInbox.ClaimForStart).
-            read: GitHubCli.Thread);
+            read: GitHubCli.Thread,
+            names: personNames);
 
     // Whether this PC, as a server, has a client paired: the link's stored client keys (the same store and folder the link
     // host is built with in App.xaml.cs, read the way LinkServer.Start reads them). Read on each inbox tick, once a minute,

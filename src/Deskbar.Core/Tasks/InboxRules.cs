@@ -237,12 +237,65 @@ public static class InboxRules
         $"{assigner} assigned [{link.Repo} #{link.Number}]({link.Url}) to your Claude.";
 
     /// <summary>
-    /// The description of a task the inbox made: the thread's link, who assigned it, and the question (the issue's body,
-    /// or for a pull request the asker's newest comment, which the inbox hands in as the thread's body). An empty question
-    /// leaves its paragraph out.
+    /// The description of a task the inbox made: its <see cref="Heading"/> (the tracker key, the thread's number and
+    /// link, who wrote it and who assigned it), then the question (the issue's body, or for a pull request the asker's
+    /// newest comment, which the inbox hands in as the thread's body). An empty question leaves its paragraph out.
+    /// <paramref name="nameOf"/> gives a login's profile name (PersonNames.Of); without one, people show by login.
     /// </summary>
-    public static string TakenDescription(InboxThread thread, string assigner) =>
-        string.Join("\n\n", new[] { thread.Link.Url, $"Assigned to your Claude by {assigner}.", thread.Body.Trim() }.Where(part => part.Length > 0));
+    public static string TakenDescription(InboxThread thread, string assigner, Func<string, Maybe<string>>? nameOf = null) =>
+        Described(Heading(thread, nameOf, Maybe.From(assigner)), thread.Body);
+
+    /// <summary>
+    /// The description of a task the Start a Deskbar task button made (TaskService.TakeClicked): its <see cref="Heading"/>
+    /// with no assigner (nobody handed the thread to Claude), then the thread's body.
+    /// </summary>
+    public static string ClickedDescription(InboxThread thread, Func<string, Maybe<string>>? nameOf = null) =>
+        Described(Heading(thread, nameOf, Maybe<string>.None), thread.Body);
+
+    static string Described(string heading, string body) =>
+        string.Join("\n\n", new[] { heading, body.Trim() }.Where(part => part.Length > 0));
+
+    // A tracker's issue key at the start of a thread's title or anywhere in it ("WEB-728 Prepared downloads: ...", or
+    // "[GPH-12] ..."): letters, then a dash and a number. The first one counts. Uppercase only, so an ordinary hyphenated
+    // word ("re-run", "utf-8") is never taken for one.
+    static readonly Regex TrackerKey = new(@"\b[A-Z][A-Z0-9]{1,9}-\d+\b", RegexOptions.CultureInvariant);
+
+    /// <summary>The tracker key a thread's title names (WEB-728), or None.</summary>
+    public static Maybe<string> TrackerKeyOf(string title) =>
+        TrackerKey.Match(title) is { Success: true } match ? Maybe.From(match.Value) : Maybe<string>.None;
+
+    /// <summary>
+    /// A person as a task names them: "Full Name (login)" when their GitHub profile has a name, else the login alone. A
+    /// name that only repeats the login is left out.
+    /// </summary>
+    public static string Person(string login, Maybe<string> name) =>
+        name.Map(n => n.Trim())
+            .Where(n => n.Length > 0 && !string.Equals(n, login, StringComparison.OrdinalIgnoreCase))
+            .Match(n => $"{n} ({login})", () => login);
+
+    /// <summary>
+    /// THE FIRST LINE OF A TASK MADE FROM A GITHUB THREAD (Deskbar task a9ade916: "include people's names in the task
+    /// description, and a pr number alongside the issue number"). It used to be the bare url, then for the inbox's take
+    /// "Assigned to your Claude by login.", so the board showed neither the pull request's number beside the tracker key
+    /// the title carries nor who the people were. Now one line holds both:
+    /// "WEB-728 · [stock#773](url): pull request by Full Name (login), assigned to your Claude by Full Name (login)."
+    /// The key is left out when the title names none, the author when GitHub gave none, the assigner when there is none
+    /// (a click) and, when the assigner is the author, the second name is not repeated ("assigned to your Claude by them").
+    /// The url stays in the line, inside the link, so everything that looked for it in the description still finds it.
+    /// </summary>
+    public static string Heading(InboxThread thread, Func<string, Maybe<string>>? nameOf, Maybe<string> assigner)
+    {
+        var named = nameOf ?? (_ => Maybe<string>.None);
+        var key = TrackerKeyOf(thread.Title).Match(k => $"{k} · ", () => "");
+        var kind = thread.Link.Kind == IssueKind.PullRequest ? "pull request" : "issue";
+        var author = thread.Author.Length > 0 ? $": {kind} by {Person(thread.Author, named(thread.Author))}" : "";
+        var assigned = assigner.Where(a => a.Length > 0).Match(
+            a => string.Equals(a, thread.Author, StringComparison.OrdinalIgnoreCase) && author.Length > 0
+                ? ", assigned to your Claude by them"
+                : $"{(author.Length > 0 ? "," : ":")} assigned to your Claude by {Person(a, named(a))}",
+            () => "");
+        return $"{key}[{thread.Link.Label}]({thread.Link.Url}){author}{assigned}.";
+    }
 
     /// <summary>
     /// The nudge for an open task that already holds a thread on the receiving side when the thread comes (back) into the

@@ -281,4 +281,101 @@ public sealed class InboxRulesTests
             {"assignee":"p","actor":"bob","type":"User"}
             """, "p"));
     }
+
+    // THE HEADING OF A TASK MADE FROM A THREAD (Deskbar task a9ade916): the tracker key beside the thread's number, and the
+    // people by name with their login. The names here are made up, as everywhere in this repository.
+    static readonly IssueLink Pull773 = new("o", "stock", 773, IssueKind.PullRequest);
+
+    static InboxThread Pull(string title, string author = "jdoe") =>
+        new(Pull773, title, "Body", author, "MEMBER", T, false);
+
+    static Maybe<string> Names(string login) => login switch
+    {
+        "jdoe" => Maybe.From("Jane Doe"),
+        "rroe" => Maybe.From("Rick Roe"),
+        "plain" => Maybe.From("plain"),
+        _ => Maybe<string>.None,
+    };
+
+    [Fact]
+    public void Heading_puts_the_tracker_key_beside_the_number_and_names_both_people()
+    {
+        var heading = InboxRules.Heading(Pull("WEB-728 Prepared downloads: own the file"), Names, Maybe.From("rroe"));
+
+        Assert.Equal("WEB-728 · [stock#773](https://github.com/o/stock/pull/773): pull request by Jane Doe (jdoe), "
+            + "assigned to your Claude by Rick Roe (rroe).", heading);
+    }
+
+    [Fact]
+    public void Heading_does_not_repeat_an_author_who_assigned_it_themselves()
+    {
+        var heading = InboxRules.Heading(Pull("WEB-728 Prepared downloads"), Names, Maybe.From("JDoe"));
+
+        Assert.EndsWith("pull request by Jane Doe (jdoe), assigned to your Claude by them.", heading);
+    }
+
+    [Fact]
+    public void Heading_without_a_key_names_or_assigner_falls_back_to_logins()
+    {
+        Assert.Equal("[r#3](https://github.com/o/r/issues/3): issue by asker.", InboxRules.Heading(Thread(T), null, Maybe<string>.None));
+        Assert.Equal("[r#3](https://github.com/o/r/issues/3): issue by asker, assigned to your Claude by rroe.",
+            InboxRules.Heading(Thread(T), null, Maybe.From("rroe")));
+    }
+
+    [Fact]
+    public void Heading_with_no_author_still_names_the_assigner()
+    {
+        var thread = Thread(T) with { Author = "" };
+
+        Assert.Equal("[r#3](https://github.com/o/r/issues/3): assigned to your Claude by Rick Roe (rroe).",
+            InboxRules.Heading(thread, Names, Maybe.From("rroe")));
+    }
+
+    [Theory]
+    [InlineData("WEB-728 Prepared downloads", "WEB-728")]
+    [InlineData("[GPH-12] Fix the grid", "GPH-12")]
+    [InlineData("Order formation for WEB-727 and WEB-9", "WEB-727")]
+    [InlineData("re-run the utf-8 check", null)]
+    [InlineData("Why this cache?", null)]
+    public void Tracker_key_is_the_first_uppercase_key_in_the_title(string title, string? key) =>
+        Assert.Equal(key, InboxRules.TrackerKeyOf(title).GetValueOrDefault());
+
+    [Fact]
+    public void Person_leaves_out_a_name_that_only_repeats_the_login() =>
+        Assert.Equal("plain", InboxRules.Person("plain", Names("plain")));
+
+    [Fact]
+    public void Descriptions_open_with_the_heading_then_the_body()
+    {
+        var thread = Pull("WEB-728 Prepared downloads");
+
+        Assert.Equal("WEB-728 · [stock#773](https://github.com/o/stock/pull/773): pull request by Jane Doe (jdoe), "
+            + "assigned to your Claude by Rick Roe (rroe).\n\nBody", InboxRules.TakenDescription(thread, "rroe", Names));
+        Assert.Equal("WEB-728 · [stock#773](https://github.com/o/stock/pull/773): pull request by Jane Doe (jdoe).\n\nBody",
+            InboxRules.ClickedDescription(thread, Names));
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task Person_names_keep_answers_and_ask_again_after_a_failure()
+    {
+        var asked = new List<string>();
+        var fail = true;
+        var names = new PersonNames(login =>
+        {
+            asked.Add(login);
+            return System.Threading.Tasks.Task.FromResult(login == "flaky" && fail
+                ? Result.Failure<Maybe<string>>("gh timed out")
+                : Result.Success(Names(login)));
+        });
+
+        await names.Learn(["jdoe", "JDOE", "nobody", "flaky", ""]);
+        Assert.Equal("Jane Doe", names.Of("jdoe").GetValueOrDefault());
+        Assert.False(names.Of("nobody").HasValue);
+        Assert.True(names.Knows(["jdoe", "nobody", ""]));
+        Assert.False(names.Knows(["flaky"]));
+
+        fail = false;
+        await names.Learn(["jdoe", "nobody", "flaky"]);
+        Assert.Equal(["jdoe", "nobody", "flaky", "flaky"], asked);
+    }
 }

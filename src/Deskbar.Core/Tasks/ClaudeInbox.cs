@@ -116,6 +116,7 @@ public sealed class ClaudeInbox : IDisposable
     readonly Action<string>? trace;
     readonly Func<bool> enabled;
     readonly Func<IssueLink, Task<Result<ThreadFacts>>>? read;
+    readonly PersonNames? names;
     readonly SerialDisposable lookCall = new();
     readonly CompositeDisposable subscriptions = new();
 
@@ -174,6 +175,8 @@ public sealed class ClaudeInbox : IDisposable
     /// <param name="enabled">Whether sessions keep their tasks at all (AppState.ClaudeTasksInEffect): a tick asks nothing while it is false.</param>
     /// <param name="read">What GitHub says about one thread's labels and assignees (GitHubCli.Thread), for Start's claim
     /// (<see cref="ClaimForStart"/>); without it that claim fails and starts nothing.</param>
+    /// <param name="names">People's GitHub profile names (Deskbar task a9ade916), learnt before a take so the task's
+    /// description names its author and assigner by name; without it they show by login.</param>
     public ClaudeInbox(TaskService tasks, Func<Task<Result<IReadOnlyList<InboxThread>>>> assigned,
         Func<string, string, Task<Result<IReadOnlyList<InboxThread>>>> intake, Func<IssueLink, string, Task<Result<Maybe<string>>>> assignedBy,
         Func<IssueLink, Task<Result<IssueFacts>>> look, Func<IssueLink, string, Task<Result<long>>> post,
@@ -181,7 +184,8 @@ public sealed class ClaudeInbox : IDisposable
         Func<IssueLink, string, Task<Result>> unassignSelf, Func<Task<Result<string>>> login, Guid machineId, string machine,
         Func<IReadOnlyList<string>> intakeRepos, Func<string, InboxPlace> place, Func<IReadOnlySet<string>> leftAlone,
         Action<string> leaveAlone, Action<TaskItem, string> start, IScheduler scheduler, IScheduler? background = null,
-        Action<string>? trace = null, Func<bool>? enabled = null, Func<IssueLink, Task<Result<ThreadFacts>>>? read = null)
+        Action<string>? trace = null, Func<bool>? enabled = null, Func<IssueLink, Task<Result<ThreadFacts>>>? read = null,
+        PersonNames? names = null)
     {
         this.tasks = tasks;
         this.assigned = assigned;
@@ -205,6 +209,7 @@ public sealed class ClaudeInbox : IDisposable
         this.trace = trace;
         this.enabled = enabled ?? (() => true);
         this.read = read;
+        this.names = names;
         subscriptions.Add(Observable.Interval(Every, scheduler).StartWith(scheduler, 0L).Subscribe(_ => Look()));
         subscriptions.Add(lookCall);
     }
@@ -564,26 +569,54 @@ public sealed class ClaudeInbox : IDisposable
     // made its task yet). Both run on the UI thread, so nothing can slip in between this check and TakeThread. When the
     // board no longer answers Take or TakeAgain, the claim stays won and nothing is made: the click's task holds the
     // thread, and Start pressed on it finds this PC's claim the earliest and wins at once (StandingOf).
+    // THE NAMES COME FIRST (Deskbar task a9ade916). The description names the thread's author and its assigner by their
+    // GitHub profile names, which cost a call each the first time (PersonNames). A take whose people are all known already
+    // makes its task at once, as before; otherwise the names are asked for (on `background`) and the task is made when
+    // they answer, back on `scheduler`. A failed lookup only leaves that person shown by login. The wait is why the holder
+    // check below sits in Make, after it: a second Won for the same thread while the names are out (the next tick's claim
+    // finds this PC's claim the earliest and wins again) is then stopped by the first one's task, since both re-check on
+    // `scheduler` right before TakeThread.
     void Won(InboxThread thread, IssueFacts facts, Maybe<InboxStep.TakeAgain> again, string who)
     {
         var key = thread.Link.Key;
         var wasIntake = thread.Intake || selfAssigned.Contains(key);
         Settled(key);
-        if (InboxRules.Decide(thread, tasks.Board, leftAlone()) is not (InboxStep.Take or InboxStep.TakeAgain))
-        {
-            assigners.Remove(key);
-            trace?.Invoke($"claude inbox: claimed {key}, but a task on this board took it meanwhile; no second task is made");
-            return;
-        }
         var asked = Asked(thread, facts, who, wasIntake);
         // An assigned thread names the person who assigned it, from the event. An intake issue was never assigned by a
         // person (this login assigned itself), so its requester, the issue's author, is the asker.
         var assigner = !wasIntake && assigners.TryGetValue(key, out var actor) ? actor : asked.Assigner;
         assigners.Remove(key);
+        var people = new[] { thread.Author, assigner };
+        if (names is null || names.Knows(people))
+        {
+            Make(thread, asked.Question, assigner, again, who);
+            return;
+        }
+        subscriptions.Add(Observable.FromAsync(() => names.Learn(people), background)
+            .ObserveOn(scheduler)
+            .Subscribe(
+                _ => Make(thread, asked.Question, assigner, again, who),
+                error =>
+                {
+                    trace?.Invoke($"claude inbox: the names for {key} could not be learnt, people show by login: {error.Message}");
+                    Make(thread, asked.Question, assigner, again, who);
+                }));
+    }
+
+    // The task itself, once the claim is won and the names are in. `thread` is the thread as listed, whose own body places
+    // it (a companion issue names its code repository there); `question` is what the description carries as the body.
+    void Make(InboxThread thread, string question, string assigner, Maybe<InboxStep.TakeAgain> again, string who)
+    {
+        var key = thread.Link.Key;
+        if (InboxRules.Decide(thread, tasks.Board, leftAlone()) is not (InboxStep.Take or InboxStep.TakeAgain))
+        {
+            trace?.Invoke($"claude inbox: claimed {key}, but a task on this board took it meanwhile; no second task is made");
+            return;
+        }
         var where = place(TaskIssueBody.PlacementRepo(thread.Link, thread.Body));
         // `who` is this login: a pull request someone else wrote is taken for review (InboxRules.Reviews, task 7e033766).
-        tasks.TakeThread(thread with { Body = asked.Question }, assigner, where, again.Map(a => a.ClosedTaskId), again.Map(a => a.ClosedAt),
-                InboxRules.Reviews(thread, who))
+        tasks.TakeThread(thread with { Body = question }, assigner, where, again.Map(a => a.ClosedTaskId), again.Map(a => a.ClosedAt),
+                InboxRules.Reviews(thread, who), names is null ? null : names.Of)
             .Tap(task => trace?.Invoke($"claude inbox: took {key} as task {task.Id:N}" + (where.Folder.HasValue ? "" : " (no local clone: it waits for its person)")))
             .Tap(task => where.Folder.Tap(folder => start(task, folder)))
             .TapError(error => trace?.Invoke($"claude inbox: claimed {key} but could not make its task: {error}"));
