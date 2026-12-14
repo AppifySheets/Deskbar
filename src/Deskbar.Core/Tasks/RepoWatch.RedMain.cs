@@ -139,11 +139,18 @@ public static partial class RepoWatch
         // "an entry left from yesterday would tell green again to long-gone waiters"), and that dropped the waiting list
         // with it, so tasks still waiting on main never heard it turn green (task 53e2e06b). The waiters' worry is answered
         // where they are told: GreenNudges and the heir only reach tasks still in flight, and a waiter in flight still
-        // waits. What is left of the finding is "a new, different red carried without its owner": so only a red on other
-        // checks than the known one starts afresh, with its own owner and nudges, and takes the old waiting list along
-        // (they still wait for a green main). Red on the same checks, green, or still running is the same red main.
+        // waits. What is left of the finding is "a new, different red carried without its owner": so a stale red main is
+        // the same red only while main's head is the one it was last seen red at (a restart's minute, a night asleep with
+        // nothing merged) and fails one of its checks. Red at a newer head (review finding: in a one-check repository a
+        // red main left from last week would swallow this week's red on the same "build", and Breaking, dating the break
+        // from the old At, would never find this week's culprit) or on other checks starts afresh, with its own owner and
+        // nudges, and takes the old waiting list along (they still wait for a green main). Green or still running is the
+        // same red main either way. A default branch that changed name drops it (review finding: saved, it would
+        // otherwise sit on the old branch for good and keep every red on the new one from being seen).
         var fresh = state.LastSuccess.TryGetValue(repository, out var last) && now - last <= RedMainFresh;
-        var afresh = known.HasValue && !fresh && failed.Count > 0 && !failed.Any(c => known.Value.Checks.Contains(c.Name));
+        var afresh = known.HasValue
+            && (known.Value.Branch != head.Branch
+                || !fresh && failed.Count > 0 && (head.Head != known.Value.Head || !failed.Any(c => known.Value.Checks.Contains(c.Name))));
         var was = afresh ? Maybe<RedMain>.None : known;
         var earlier = afresh ? known.Value.Told : [];
         // A main seen passing with nothing failing clears its branch's breaker (review finding): a merge whose run failed
@@ -155,7 +162,6 @@ public static partial class RepoWatch
         if (was.HasValue)
         {
             var red = was.Value;
-            if (red.Branch != head.Branch) return new(was, [], breakers);
             if (GreenFor(red, head)) return new(Maybe<RedMain>.None, GreenNudges(board, red, head), breakers);
             var carried = red with
             {
