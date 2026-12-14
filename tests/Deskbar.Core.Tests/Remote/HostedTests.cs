@@ -395,7 +395,8 @@ public class HostedTests
     // A job record mid-way, no transcript, begun an hour ago: waiting.
     [InlineData("working", false, 1, true)]
     [InlineData("blocked", false, 1, true)]
-    // A transcript means it began; a final record means it is over; a job older than KeepEnded is not taken for waiting.
+    // A transcript written by the job means it began; a final record means it is over; a job older than KeepEnded is not
+    // taken for waiting.
     [InlineData("working", true, 1, false)]
     [InlineData("done", false, 1, false)]
     [InlineData("failed", false, 1, false)]
@@ -403,15 +404,32 @@ public class HostedTests
     public void Waiting_at_start_needs_no_transcript_an_unfinished_job_and_a_recent_start(string state, bool transcript, int hoursAgo, bool waits)
     {
         var job = Maybe.From(new HostedOutcome(state, "stuck on a startup dialog", null));
-        Assert.Equal(waits, HostedBook.WaitsAtStart(job, T0.AddHours(-hoursAgo), transcript, T0));
+        var began = T0.AddHours(-hoursAgo);
+        // "A transcript" here is one this job wrote: a minute after it began.
+        var written = transcript ? Maybe.From(began.AddMinutes(1)) : Maybe<DateTimeOffset>.None;
+        Assert.Equal(waits, HostedBook.WaitsAtStart(job, began, written, T0));
+    }
+
+    // Deskbar task 64568c3b: a session moved here ("Restart on") has its conversation copied before the resume runs, so it
+    // has a transcript while it still waits at a start question. Measured on IT-PC094: copy last written 13:36:16, job
+    // began 13:36:42, record "working", detail "stuck on a startup dialog". It waits; once it writes, it has begun.
+    [Fact]
+    public void A_moved_session_waits_at_its_start_while_its_copied_transcript_is_older_than_the_job()
+    {
+        var job = Maybe.From(new HostedOutcome("working", "stuck on a startup dialog", null));
+        var began = T0.AddMinutes(-2);
+        Assert.True(HostedBook.WaitsAtStart(job, began, began.AddSeconds(-26), T0));
+        Assert.False(HostedBook.WaitsAtStart(job, began, began.AddSeconds(30), T0));
     }
 
     [Fact]
     public void Waiting_at_start_needs_a_job_record_and_its_start()
     {
         var job = Maybe.From(new HostedOutcome("working", null, null));
-        Assert.False(HostedBook.WaitsAtStart(Maybe<HostedOutcome>.None, T0.AddHours(-1), false, T0));
-        Assert.False(HostedBook.WaitsAtStart(job, Maybe<DateTimeOffset>.None, false, T0));
+        Assert.False(HostedBook.WaitsAtStart(Maybe<HostedOutcome>.None, T0.AddHours(-1), Maybe<DateTimeOffset>.None, T0));
+        Assert.False(HostedBook.WaitsAtStart(job, Maybe<DateTimeOffset>.None, Maybe<DateTimeOffset>.None, T0));
+        // Without the job's start there is nothing to compare a copied transcript with: not waiting.
+        Assert.False(HostedBook.WaitsAtStart(job, Maybe<DateTimeOffset>.None, T0.AddHours(-1), T0));
     }
 
     // The ended verdict counts from the last listing, not from the start: a long-running session missed by one poll stays.

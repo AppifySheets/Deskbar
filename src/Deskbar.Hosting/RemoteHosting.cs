@@ -1431,13 +1431,19 @@ public sealed class RemoteHosting : IDisposable
     volatile IReadOnlySet<string> lastWaiting = new HashSet<string>();
 
     // The files' half of HostedBook.Seen's waiting test, for a record whose session is listed with no process: no
-    // transcript where Claude Code writes it for the record's folder, a job record that is not final, a job begun within a
+    // transcript written by this job where Claude Code writes it for the record's folder (none, or a moved session's copy
+    // last written before the job began, Deskbar task 64568c3b), a job record that is not final, a job begun within a
     // day (HostedBook.WaitsAtStart). Without a transcript path (a rig) nothing waits. A read that throws counts as no.
     bool WaitsAtStart(HostedSession record, ListedSession row, DateTimeOffset now) =>
         transcriptPathFor is { } pathFor
         && JobOf(record.ShortId, row.SessionId) is { Length: > 0 } job
-        && Result.Try(() => HostedBook.WaitsAtStart(outcomeOf(job), jobBegan(job), File.Exists(pathFor(row.SessionId, record.Folder)), now))
+        && Result.Try(() => HostedBook.WaitsAtStart(outcomeOf(job), jobBegan(job), TranscriptWritten(pathFor(row.SessionId, record.Folder)), now))
             .GetValueOrDefault(false);
+
+    // When the transcript at this path was last written, none when there is no file. In UTC, as jobBegan's folder
+    // creation time is, so the two compare on one clock even across a daylight-saving change.
+    static Maybe<DateTimeOffset> TranscriptWritten(string path) =>
+        File.Exists(path) ? Maybe.From(new DateTimeOffset(File.GetLastWriteTimeUtc(path))) : Maybe<DateTimeOffset>.None;
 
     readonly Func<string, string, Maybe<HostedWarmth>> warmth;
     readonly Func<HostedLoad>? load;
