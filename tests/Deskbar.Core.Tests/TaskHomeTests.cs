@@ -135,4 +135,45 @@ public class TaskHomeTests
 
         Assert.True(manager.TaskHomeOf(old.Id).HasNoValue);
     }
+
+    // A LINK CLICKED WHILE STANDING IN A THROWAWAY (Deskbar task 54daae76, TasksBoard.OpenLink): the panel asks
+    // InThrowaway before switching to a link's task workspace, and stays put when it is true. The fake desktops do not
+    // follow a switch, so these stand in a throwaway on record rather than in one broken out here.
+    [Fact]
+    public void Standing_in_a_proper_workspace_is_not_standing_in_a_throwaway()
+    {
+        var manager = Started();
+
+        Assert.False(manager.InThrowaway);
+    }
+
+    [Fact]
+    public void Standing_in_a_break_out_is_standing_in_a_throwaway()
+    {
+        var manager = StandingIn(out _);
+
+        Assert.True(manager.InThrowaway);
+    }
+
+    [Fact]
+    public void A_renamed_break_out_is_no_longer_a_throwaway_to_stand_in()
+    {
+        var manager = StandingIn(out var breakOut);
+
+        Assert.True(manager.RenameWorkspace(breakOut.Id, "Kept").IsSuccess);
+
+        Assert.False(manager.InThrowaway);
+    }
+
+    // A manager whose desktop in front is a break-out of Work.
+    WorkspaceManager StandingIn(out Workspace breakOut)
+    {
+        breakOut = new Workspace(Guid.NewGuid(), "Broken out", Guid.NewGuid()) { BrokenOut = true, BrokenOutFrom = work.Id };
+        desktops.Desktops.Add(new DesktopInfo(breakOut.DesktopId!.Value, breakOut.Name));
+        var manager = Started(AppState.Empty with { Workspaces = [work, breakOut, other] });
+        // Started puts Work in front; the desktop change event is how the manager hears of another one.
+        desktops.CurrentDesktopId = breakOut.DesktopId!.Value;
+        desktops.CurrentChangedSubject.OnNext(breakOut.DesktopId!.Value);
+        return manager;
+    }
 }
