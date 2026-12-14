@@ -264,6 +264,9 @@ public static class SessionMove
         $"fetch and look at what you have here (git status, git log) before you go on; redo or recover what is missing, or " +
         $"tell the person what stayed on {from} if it matters.\n{SessionKeeper.TaskLine(taskId)}";
 
+    // A folder as text that compares whichever separators git or Windows wrote it with (git prints D:/x, Windows D:\x).
+    static string Comparable(string folder) => folder.Replace('\\', '/').TrimEnd('/');
+
     /// <summary>
     /// The message a session brought to this PC without the work it carried is resumed with (Deskbar task 203b7362): the
     /// work could not be fetched or did not apply here, so it is told where that work is.
@@ -316,7 +319,7 @@ public static class SessionMove
         foreach (var named in folders.Where(exists))
         {
             var top = await git.Run(named, "rev-parse", "--show-toplevel").ConfigureAwait(false);
-            var folder = top.IsSuccess && top.Value.Trim() is { Length: > 0 } root ? Path.GetFullPath(root).TrimEnd('\\', '/') : named;
+            var folder = top.IsSuccess && top.Value.Trim() is { Length: > 0 } root ? root.Replace('/', Path.DirectorySeparatorChar).TrimEnd('\\', '/') : named;
             if (!seen.Add(folder)) continue;
             var facts = await ReadWork(git, folder).ConfigureAwait(false);
             if (NotPushed(folder, facts) is { HasValue: true } why) held.Add((folder, why.Value, facts));
@@ -334,7 +337,7 @@ public static class SessionMove
         {
             [] => Maybe<string>.None,
             [var one] when one.Facts.NotOnOrigin.HasNoValue => Result.Failure<Maybe<string>>(one.Why),
-            [var one] when string.Equals(Path.GetFullPath(one.Folder).TrimEnd('\\', '/'), Path.GetFullPath(sent).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase)
+            [var one] when string.Equals(Comparable(one.Folder), Comparable(sent), StringComparison.OrdinalIgnoreCase)
                 => Maybe.From(one.Folder),
             [var one] => Result.Failure<Maybe<string>>($"{one.Why} It is not the folder the session resumes from ({sent}), so a move cannot carry it."),
             var several => Result.Failure<Maybe<string>>(
