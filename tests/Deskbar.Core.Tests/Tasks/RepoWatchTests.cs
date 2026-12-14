@@ -210,6 +210,18 @@ public sealed class RepoWatchTests
         Assert.Single(answered.Nudges);
     }
 
+    // Review finding: GitHub sometimes leaves the head commit out of its answer. An empty head would match every later
+    // empty head, so a push could never lift the hold; it never holds instead.
+    [Fact]
+    public void EmptyHeadNeverHoldsTheRepeat()
+    {
+        var (board, ids) = Board(Pr1);
+        var first = Poll(RepoWatchState.Empty, board, Open(Pr1, "h1", Mergeable.Conflicting));
+        var asking = board.Ask(ids[0], "Drop main's new code?", Now).Value;
+
+        Assert.Single(Poll(first.State, asking, Open(Pr1, "h2", Mergeable.Conflicting)).Nudges);
+    }
+
     // A question asked before the conflict (say, "merge it") never holds the first nudge of a blocked spell, and a clear
     // starts a new spell.
     [Fact]
