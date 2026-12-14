@@ -197,6 +197,36 @@ public sealed class RunningQuestionsTests
         Assert.Empty(nudges);
     }
 
+    // Deskbar-reports #97: task 86c23055's session knew this PC already ran 2.6.231 and asked for the same version's install
+    // on another machine. It names no older build it read, so it is no race with the update, and this PC's version says
+    // nothing about that machine.
+    [Fact]
+    public void A_hand_over_for_an_install_on_another_machine_is_left_alone()
+    {
+        var (s, id, nudges) = RunningAlready();
+
+        Assert.True(s.Ask(id,
+            "Install [Deskbar v2.6.77](https://github.com/AppifySheets/Deskbar/releases/tag/v2.6.77) on the Windows 10 PC over RDP, then turn the server on and pair it with this PC. Tell me here once it is paired.",
+            deploy: true).IsSuccess);
+
+        Assert.Equal(TaskStatus.WaitingOnYou, Task(s, id).Status);
+        Assert.Empty(nudges);
+    }
+
+    // The race lasts as long as a session takes to read the version and ask: a hand-over asked long after the start is
+    // not one, even if it names an older build (it may be another machine's).
+    [Fact]
+    public void A_hand_over_asked_long_after_the_start_is_left_alone()
+    {
+        var (s, id, nudges) = RunningAlready();
+        clock = clock.AddMinutes(30);
+
+        Assert.True(s.Ask(id, Handover, deploy: true).IsSuccess);
+
+        Assert.Equal(TaskStatus.WaitingOnYou, Task(s, id).Status);
+        Assert.Empty(nudges);
+    }
+
     // A hand-over naming no version may be about another deploy ("redeploy the site"): the age rule still guards it.
     [Fact]
     public void A_hand_over_naming_no_version_is_left_alone_when_asked_after_the_start()
@@ -339,13 +369,59 @@ public sealed class RunningQuestionsTests
         Assert.Equal(TaskStatus.WaitingOnYou, Task(s, id).Status);
     }
 
-    // The task also waits on the portal's redeploy, which Deskbar's own version says nothing about.
+    // Deskbar-reports #98: task df176d67 recorded Deskbar #1053 and a colleague's stock #730, asked only for the Deskbar
+    // install, and still waited four days after a newer Deskbar ran, since nobody reports stock #730 deployed. A question
+    // that asks for Deskbar's release by name is answered once Deskbar's part runs; the session hears the rest is not
+    // reported deployed, so it does not report it on the strength of Deskbar's version.
     [Fact]
-    public void A_task_still_waiting_on_another_apps_deploy_is_left_alone()
+    public void A_deskbar_install_on_a_task_that_also_changed_another_app_is_settled()
     {
-        var (s, id, _) = Waiting(Update, deploy: true, options: null, Pr697, Portal);
+        var (s, id, nudges) = Waiting(
+            "Install Deskbar [v2.6.77](https://github.com/AppifySheets/Deskbar/releases/tag/v2.6.77) (tray, Check for updates). It has the fix; the running copy is 2.6.76.",
+            deploy: true, options: null, Pr697, Portal);
 
         Updated(s, Facts((Pr697, Running), (Portal, MergedNotHere)));
+
+        Assert.Equal(TaskStatus.InProgress, Task(s, id).Status);
+        var text = Assert.Single(nudges).Text;
+        Assert.Contains("That is Deskbar's part only: portal #301 (https://github.com/AppifySheets/portal/pull/301) is not reported deployed.", text);
+        Assert.DoesNotContain("That is the deploy", text);
+    }
+
+    // The same with "Deskbar 2.6.77" written out and no release link: the name before the version says which install.
+    [Fact]
+    public void A_deskbar_install_named_without_a_link_is_settled_on_a_task_that_also_changed_another_app()
+    {
+        var (s, id, _) = Waiting("Update Deskbar 2.6.77 from the tray. You run 2.6.76.", deploy: true, options: null, Pr697, Portal);
+
+        Updated(s, Facts((Pr697, Running), (Portal, MergedNotHere)));
+
+        Assert.Equal(TaskStatus.InProgress, Task(s, id).Status);
+    }
+
+    // A question that also asks for the other app's deploy, or names no Deskbar release at all, is about that deploy too,
+    // which Deskbar's own version says nothing about.
+    [Theory]
+    [InlineData("Update Deskbar to [v2.6.77](https://github.com/AppifySheets/Deskbar/releases/tag/v2.6.77), then redeploy the portal.")]
+    [InlineData("Redeploy the portal from its pipeline.")]
+    [InlineData("Install 2.6.77 from the tray.")]
+    public void A_question_about_the_other_apps_deploy_is_left_alone(string question)
+    {
+        var (s, id, nudges) = Waiting(question, deploy: true, options: null, Pr697, Portal);
+
+        Updated(s, Facts((Pr697, Running), (Portal, MergedNotHere)));
+
+        Assert.Equal(TaskStatus.WaitingOnYou, Task(s, id).Status);
+        Assert.Empty(nudges);
+    }
+
+    // A Deskbar install is not settled while Deskbar's own part does not run, whatever the other app does.
+    [Fact]
+    public void A_deskbar_install_waits_for_deskbars_own_part_on_a_task_that_also_changed_another_app()
+    {
+        var (s, id, _) = Waiting(Update, deploy: true, options: null, Pr697, Pr698, Portal);
+
+        Updated(s, Facts((Pr697, Running), (Pr698, MergedNotHere), (Portal, MergedNotHere)));
 
         Assert.Equal(TaskStatus.WaitingOnYou, Task(s, id).Status);
     }
