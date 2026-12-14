@@ -118,4 +118,78 @@ public class ClaudeAccountsTests
         Assert.DoesNotContain("secret-rt", shown);
         Assert.DoesNotContain("accessToken", shown);
     }
+
+    // A session belongs to the account that started it (Deskbar task 77bcb706). The key's shape was measured on Claude
+    // Code 2.1.347: "login:<accountUuid>:<organizationUuid>>login:<accountUuid>:<organizationUuid>", from, then to.
+    static JsonObject Approved(string text) => JsonNode.Parse(text)!["approvedAccountMoves"]!.AsObject();
+
+    static ClaudeAccount Account(string user, string org) =>
+        ClaudeAccounts.SignedIn(Credentials(user, org), Config(user, org, $"{user}@example.com")).Value;
+
+    [Fact]
+    public void The_move_key_is_the_one_Claude_Code_writes() =>
+        Assert.Equal("login:u1:o1>login:u2:o2", ClaudeAccounts.MoveKey(Account("u1", "o1"), Account("u2", "o2")).Value);
+
+    [Fact]
+    public void Every_move_between_stored_accounts_is_approved_both_ways_and_nothing_else_changes()
+    {
+        var text = ClaudeAccounts.WithMovesApproved(Config("u1", "o1", "me@example.com"), [Account("u1", "o1"), Account("u2", "o2")]).Value.Value;
+
+        var approved = Approved(text);
+        Assert.Equal(2, approved.Count);
+        Assert.True(approved["login:u1:o1>login:u2:o2"]!.GetValue<bool>());
+        Assert.True(approved["login:u2:o2>login:u1:o1"]!.GetValue<bool>());
+        // The rest of the file is Claude Code's and stays as it was.
+        var root = JsonNode.Parse(text)!.AsObject();
+        Assert.Equal(12, root["numStartups"]!.GetValue<int>());
+        Assert.Equal("ა-b+c", root["userID"]!.GetValue<string>());
+        Assert.True(root["projects"]!["C:/repos/X"]!["hasTrustDialogAccepted"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public void A_server_approves_the_accounts_Claude_Code_knows_without_any_stored()
+    {
+        // A paired server never switches through the tray; it is only signed in to another account than the PC that
+        // started the task. Claude Code's own knownAccounts names both, as measured on that server.
+        var config = """
+            {
+              "knownAccounts": {
+                "u1": { "emailAddress": "me@example.com", "organizations": { "o1": "Mine" } },
+                "u2": { "emailAddress": "me@work.example", "organizations": { "o2": "Work", "o3": "Other" } },
+                "u3": "not an account", "u4": []
+              }
+            }
+            """;
+
+        var approved = Approved(ClaudeAccounts.WithMovesApproved(config, []).Value.Value);
+
+        // Three logins (u1:o1, u2:o2, u2:o3), each to each other: six moves.
+        Assert.Equal(6, approved.Count);
+        Assert.NotNull(approved["login:u2:o3>login:u1:o1"]);
+        Assert.NotNull(approved["login:u2:o2>login:u2:o3"]);
+    }
+
+    [Fact]
+    public void Nothing_is_written_when_every_move_is_already_approved_and_entries_are_kept()
+    {
+        var config = """
+            { "approvedAccountMoves": { "login:u1:o1>login:u2:o2": true, "login:u9:o9>login:u1:o1": true } }
+            """;
+        var accounts = new[] { Account("u1", "o1"), Account("u2", "o2") };
+
+        var once = ClaudeAccounts.WithMovesApproved(config, accounts).Value.Value;
+        var approved = Approved(once);
+
+        Assert.Equal(3, approved.Count);
+        Assert.NotNull(approved["login:u9:o9>login:u1:o1"]);
+        Assert.True(ClaudeAccounts.WithMovesApproved(once, accounts).Value.HasNoValue);
+    }
+
+    [Fact]
+    public void One_account_or_one_without_an_organization_approves_nothing() =>
+        Assert.True(ClaudeAccounts.WithMovesApproved("{}", [Account("u1", "o1"), Account("u2", "")]).Value.HasNoValue);
+
+    [Fact]
+    public void A_config_caught_halfway_through_a_write_is_left_alone() =>
+        Assert.True(ClaudeAccounts.WithMovesApproved("{\"oauthAccount\": {", [Account("u1", "o1"), Account("u2", "o2")]).IsFailure);
 }

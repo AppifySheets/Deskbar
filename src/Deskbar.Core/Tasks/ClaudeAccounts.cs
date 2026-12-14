@@ -65,6 +65,79 @@ public static class ClaudeAccounts
     public static Result<string> WithProfile(string? configJson, ClaudeAccount account) =>
         Put(configJson, "oauthAccount", account.Profile, ".claude.json", ClaudeTrust.Written);
 
+    // A SESSION BELONGS TO THE ACCOUNT THAT STARTED IT (Deskbar task 77bcb706, measured 2026-12-15 on Claude Code 2.1.347).
+    // After a switch, or on a server signed in to another account than the PC that started the task, a session stops at its
+    // next turn on "This session belongs to another account" (Exit / Change login / Copy to … / Continue, and don't ask
+    // again for A → B). A background session has no screen for it: it sends nothing and answers only "This session belongs
+    // to another account, so nothing was sent", so keep-warm, comments and wake-ups reach nobody and the task stalls.
+    //
+    // The last choice is remembered in .claude.json as
+    //   "approvedAccountMoves": { "login:<accountUuid>:<organizationUuid>>login:<accountUuid>:<organizationUuid>": true }
+    // (from, then ">", then to), measured by answering the picker on a server. Petre chose (on the task) to have Deskbar
+    // pre-approve every move between his stored accounts, so a switch never stalls a session. The trade-off he accepted: a
+    // session that carries on as another account sends its conversation to that account's organization.
+    //
+    // WHICH ACCOUNTS. Every account in .claude.json's "knownAccounts" (Claude Code's own list of the sign-ins it has seen on
+    // this machine: { "<accountUuid>": { "organizations": { "<organizationUuid>": "<name>" } } }, measured on the same
+    // server) and every account Deskbar stored (ClaudeAccountSwitch), each to each, both directions. knownAccounts is what
+    // covers a paired server: nothing switches there through the tray, it is simply signed in to another account than
+    // the PC that started the task, and sessions moved to it stopped on the picker.
+    //
+    // An account with no organization uuid gets no entry: what Claude Code writes for one was not measured, and a guessed
+    // key would only be dead text in his config.
+
+    /// <summary>
+    /// The key Claude Code remembers "Continue, and don't ask again" under, for a session started as
+    /// <paramref name="from"/> continuing as <paramref name="to"/>; none for an account with no organization uuid.
+    /// </summary>
+    public static Maybe<string> MoveKey(ClaudeAccount from, ClaudeAccount to) =>
+        Login(from).Bind(start => Login(to).Map(now => $"{start}>{now}"));
+
+    /// <summary>
+    /// The text of .claude.json with every move between two different accounts approved, the accounts being those in its
+    /// "knownAccounts" and <paramref name="accounts"/> (the stored ones), entries
+    /// already there (other accounts, or ones Claude Code wrote) kept. None when nothing is missing, so the caller writes
+    /// nothing: every running session rewrites that file, and a write that changes nothing only races them for no gain.
+    /// Text that is not a JSON object is a failure, never overwritten.
+    /// </summary>
+    public static Result<Maybe<string>> WithMovesApproved(string? configJson, IReadOnlyCollection<ClaudeAccount> accounts) =>
+        ClaudeTrust.Parse(configJson).ToResult(".claude.json is not a JSON object Deskbar can read, so it was left as it is.")
+            .Map(root =>
+            {
+                var approved = root["approvedAccountMoves"] as JsonObject ?? new JsonObject();
+                var logins = Known(root)
+                    .Concat(accounts.Select(Login).Where(login => login.HasValue).Select(login => login.Value))
+                    .Distinct(StringComparer.Ordinal)
+                    .ToList();
+                var missing = logins
+                    .SelectMany(from => logins.Where(to => to != from).Select(to => $"{from}>{to}"))
+                    .Where(key => approved[key] is null)
+                    .ToList();
+                if (missing.Count == 0) return Maybe<string>.None;
+                missing.ForEach(key => approved[key] = true);
+                // Attached only now: a new object is set into the root once, an existing one is already in it.
+                if (root["approvedAccountMoves"] is not JsonObject) root["approvedAccountMoves"] = approved;
+                return Maybe.From(root.ToJsonString(ClaudeTrust.Written));
+            });
+
+    // Every "login:<accountUuid>:<organizationUuid>" in knownAccounts; anything not shaped as measured is skipped.
+    static IEnumerable<string> Known(JsonObject root) =>
+        root["knownAccounts"] is JsonObject known
+            ? known
+                // A value that is not an object is skipped: its string indexer would throw, not answer null.
+                .Where(account => account.Key.Length > 0 && account.Value is JsonObject entry && entry["organizations"] is JsonObject)
+                .SelectMany(account => ((JsonObject)account.Value!["organizations"]!)
+                    .Where(organization => organization.Key.Length > 0)
+                    .Select(organization => $"login:{account.Key}:{organization.Key}"))
+                .ToList()
+            : [];
+
+    // "login:<accountUuid>:<organizationUuid>", read from the Key SignedIn built ("<accountUuid>/<organizationUuid>").
+    static Maybe<string> Login(ClaudeAccount account) =>
+        account.Key.Split('/') is [{ Length: > 0 } user, { Length: > 0 } organization]
+            ? Maybe.From($"login:{user}:{organization}")
+            : Maybe<string>.None;
+
     /// <summary>
     /// The stored account <paramref name="named"/> picks: its number in <paramref name="accounts"/> (from 1, as `list`
     /// shows), its key, or its email when only one stored account has it. Case does not matter.

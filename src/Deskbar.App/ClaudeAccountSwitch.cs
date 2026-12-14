@@ -30,8 +30,10 @@ namespace Deskbar.App;
 // file. A session that read .claude.json before the write and saves its copy after it can put the old profile back: that
 // only changes the name /status shows, never which account is used, and the next switch or list sets it right.
 //
-// WHAT IT CANNOT DO: a Claude session already running keeps the sign-in it holds in memory, maybe until it is restarted
-// (not measured: switching on a PC whose sessions are working would have cost them). New sessions start on the new one.
+// A RUNNING SESSION AFTER A SWITCH (measured 2026-12-15, Deskbar task 77bcb706): Claude Code notices the new sign-in and,
+// at the session's next turn, stops on "This session belongs to another account" unless the move from the account the
+// session started as is approved. So every list and every switch approves the moves between the stored accounts
+// (ApproveMoves; ClaudeAccounts.MoveKey has the key's shape and the trade-off Petre chose). New sessions start on the new one.
 // A stored sign-in past its refresh token's end (SignInUntil, about a month after its last use) switches in and then asks
 // for /login, and the new sign-in replaces the stale copy.
 public sealed class ClaudeAccountSwitch(string store, Action<string>? trace = null) : IClaudeAccounts
@@ -51,7 +53,11 @@ public sealed class ClaudeAccountSwitch(string store, Action<string>? trace = nu
         Result.Try(() =>
         {
             var current = Remember();
-            return new ClaudeAccountList(ClaudeAccounts.Ordered(Stored()), current.GetValueOrDefault()?.Key);
+            var stored = ClaudeAccounts.Ordered(Stored());
+            // Every list also approves the moves between the stored accounts (Deskbar task 77bcb706), so an account
+            // signed in by /login rather than by a switch is covered too, and so is a server, which lists at its start.
+            ApproveMoves(stored);
+            return new ClaudeAccountList(stored, current.GetValueOrDefault()?.Key);
         }, e => $"Could not read the Claude accounts: {e.Message}");
 
     public Result<ClaudeAccount> Use(string named) =>
@@ -102,6 +108,9 @@ public sealed class ClaudeAccountSwitch(string store, Action<string>? trace = nu
             .Tap(text => Replace(CredentialsPath, text))
             .Bind(_ => WriteProfile(account))
             .Tap(() => trace?.Invoke($"claude accounts: switched to {account.Key}"))
+            // After the switch, so the running sessions that started as another stored account carry on as this one
+            // instead of stopping on "This session belongs to another account" (ClaudeAccounts.MoveKey has the why).
+            .Tap(() => ApproveMoves(ClaudeAccounts.Ordered(Stored())))
             .Map(() => account);
 
     // .claude.json is rewritten by every running session, so a read that does not parse (one caught halfway) is tried
@@ -115,6 +124,31 @@ public sealed class ClaudeAccountSwitch(string store, Action<string>? trace = nu
             last = ClaudeAccounts.WithProfile(ReadOrNull(ConfigPath), account).Tap(text => Replace(ConfigPath, text)).Bind(_ => Result.Success());
         }
         return last.IsSuccess ? last : Result.Failure($"Signed in, but the profile in .claude.json was not updated: {last.Error}");
+    }
+
+    // Writes "approvedAccountMoves" in .claude.json for every pair of accounts (the stored ones and Claude Code's own
+    // knownAccounts, ClaudeAccounts.WithMovesApproved) that lacks one, tried a few
+    // times like WriteProfile because running sessions rewrite that file. A failure is traced and never fails the list or
+    // the switch it follows: the worst it costs is the picker Claude Code would have shown anyway.
+    void ApproveMoves(IReadOnlyList<ClaudeAccount> accounts)
+    {
+        var last = Result.Failure("Not tried.");
+        for (var attempt = 0; attempt < 3 && last.IsFailure; attempt++)
+        {
+            if (attempt > 0) Thread.Sleep(150);
+            // The read, the change AND the write in one Try: a replace refused while another process holds the file is
+            // retried and ends in the trace line, never an exception that would fail the list or the switch.
+            last = Result.Try(() => ClaudeAccounts.WithMovesApproved(ReadOrNull(ConfigPath), accounts).Map(text =>
+            {
+                text.Tap(changed =>
+                {
+                    Replace(ConfigPath, changed);
+                    trace?.Invoke("claude accounts: approved the moves between the known accounts");
+                });
+                return text;
+            }), e => e.Message).Bind(done => done).Bind(_ => Result.Success());
+        }
+        if (last.IsFailure) trace?.Invoke($"claude accounts: moves not approved, {last.Error}");
     }
 
     IEnumerable<ClaudeAccount> Stored() =>
@@ -141,7 +175,9 @@ public sealed class ClaudeAccountSwitch(string store, Action<string>? trace = nu
     {
         Directory.CreateDirectory(store);
         var target = FileOf(account);
-        var temp = $"{target}.tmp";
+        // A temp name of its own per write: the list at start (App) and one from the menu or the pipe can save the same
+        // account at the same moment, and a shared name made one of them fail.
+        var temp = $"{target}.{Guid.NewGuid():N}.tmp";
         File.WriteAllBytes(temp, ProtectedData.Protect(Encoding.UTF8.GetBytes(ClaudeAccounts.Serialize(account)), null, DataProtectionScope.CurrentUser));
         File.Move(temp, target, overwrite: true);
     }
