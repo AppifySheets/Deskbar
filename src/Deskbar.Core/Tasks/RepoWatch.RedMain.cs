@@ -37,10 +37,18 @@ namespace Deskbar.Core.Tasks;
 //     it once, and the waiting ones are told how to rerun their checks on the fixed main (gh pr update-branch --rebase,
 //     which GitHub does on its side, so the session needs no local rebase).
 //
-// In memory only, like the rest of the watch: after a restart a main still red is seen afresh, the first task failing at
-// that moment owns it and the others are told again to wait. A red check that never runs on main again (a renamed
-// workflow) keeps main red until that restart, since green needs the same check to pass. While main is red, no release ships, so the
-// auto-update does not restart Deskbar in the middle of one.
+// SAVED, NOT IN MEMORY ONLY (Deskbar task 53e2e06b, 2026-12-15). Until then the red main lived in memory like the rest of
+// the watch, on the theory that "while main is red, no release ships, so the auto-update does not restart Deskbar in the
+// middle of one". That holds for Deskbar's own repository only. A red main in iam.ge or CRM2Alta.API stays red for hours
+// while Deskbar merges and releases itself several times, and every restart dropped the red main with its waiting list
+// (Told). Measured on 2026-12-14: iam.ge main went red at 18:54Z and its fix merged at 21:17Z; afterwards seven tasks
+// still named the red main or an older fix (fix PR 1284, long merged) in their status lines, because the "main is green
+// again" nudge only goes to the waiting list, and the list was gone. Their sessions had been told "Deskbar tells you when
+// main is green again" and waited for a nudge nothing would send. Every restart also saw main "just went red" and told
+// the owner afresh (problem report #80). So the red mains are written to redmains.json whenever they change and read back
+// at start (RedMainsFile, TaskService.RestoreRedMains), and a red main not seen for a while is no longer thrown away (see
+// MainStep's freshness). A red check that never runs on main again (a renamed workflow) keeps main red, since green needs
+// the same check to pass; the next red on other checks starts afresh and takes the waiting list along.
 public static partial class RepoWatch
 {
     // How long a breaker (a followed merge whose run failed before the poll saw main red, RepoWatchState.Breakers) waits
@@ -122,14 +130,22 @@ public static partial class RepoWatch
     static RedMainStep MainStep(RepoWatchState state, TaskBoard board, string repository, Maybe<MainFacts> main,
         IReadOnlyList<(TaskItem Task, PullRequestLink Link)> flying, IReadOnlyList<PullFacts> facts, Func<PullFacts, bool> toldNow, DateTimeOffset now)
     {
-        // A red main is only carried while the repository was polled lately (review finding): a repository is polled only
-        // while a task there is in flight, so an entry left from yesterday would tell "green again" to long-gone waiters,
-        // or carry a new, different red without its owner and its already-failing nudges. Older than that, start afresh.
-        var fresh = state.LastSuccess.TryGetValue(repository, out var last) && now - last <= RedMainFresh;
-        var was = fresh && state.RedMains.TryGetValue(repository, out var known) ? Maybe.From(known) : Maybe<RedMain>.None;
-        if (main.HasNoValue) return new(was, [], state.Breakers);
+        var known = state.RedMains.TryGetValue(repository, out var saved) ? Maybe.From(saved) : Maybe<RedMain>.None;
+        if (main.HasNoValue) return new(known, [], state.Breakers);
         var head = main.Value;
         var failed = FailedOn(head);
+        // A RED MAIN NOT SEEN LATELY (the repository was not polled for half an hour: Deskbar restarted, the PC slept, gh
+        // failed, or no task there was in flight). It used to be dropped whatever main looked like now (review finding:
+        // "an entry left from yesterday would tell green again to long-gone waiters"), and that dropped the waiting list
+        // with it, so tasks still waiting on main never heard it turn green (task 53e2e06b). The waiters' worry is answered
+        // where they are told: GreenNudges and the heir only reach tasks still in flight, and a waiter in flight still
+        // waits. What is left of the finding is "a new, different red carried without its owner": so only a red on other
+        // checks than the known one starts afresh, with its own owner and nudges, and takes the old waiting list along
+        // (they still wait for a green main). Red on the same checks, green, or still running is the same red main.
+        var fresh = state.LastSuccess.TryGetValue(repository, out var last) && now - last <= RedMainFresh;
+        var afresh = known.HasValue && !fresh && failed.Count > 0 && !failed.Any(c => known.Value.Checks.Contains(c.Name));
+        var was = afresh ? Maybe<RedMain>.None : known;
+        var earlier = afresh ? known.Value.Told : [];
         // A main seen passing with nothing failing clears its branch's breaker (review finding): a merge whose run failed
         // while main's head had moved on, and whose failure never showed on main, must not own an unrelated red an hour later.
         var breakers = failed.Count == 0 && head.Checks.Any(c => c.State == CheckState.Passed)
@@ -206,7 +222,11 @@ public static partial class RepoWatch
             Head = head.Head,
             Owner = owner,
             Awaits = awaits,
-            Told = waiting.Select(x => new StoodDown(x.Task.Id, x.Link)).ToValueList(),
+            // The tasks waiting on an older red main seen afresh (above) keep waiting, now for this one's green.
+            Told = waiting.Select(x => new StoodDown(x.Task.Id, x.Link))
+                .Concat(earlier.Where(s => IsFlying(board, s.TaskId) && s.TaskId != owner.GetValueOrDefault() && s.TaskId != awaits.GetValueOrDefault()))
+                .Distinct()
+                .ToValueList(),
         };
         // The culprit whose fix is already open is not told (report #80, FixOpen): after a restart this branch runs again for
         // a main that has been red for hours.
@@ -292,8 +312,8 @@ public static partial class RepoWatch
     static string BrokeWords(PullFacts merge) =>
         $"the run on your merge of {merge.Link.Label} ({Short(merge.MergeCommit.GetValueOrDefault(""))}) failed the same check";
 
-    // How recent the repository's last poll must be for its red main to be carried (see MainStep): polls come each minute,
-    // so half an hour rides out gh trouble and still drops what an idle night left behind.
+    // How recent the repository's last poll must be for its red main to be carried whatever main looks like now (see
+    // MainStep): polls come each minute, so half an hour rides out gh trouble. Older, a red on other checks starts afresh.
     static readonly TimeSpan RedMainFresh = TimeSpan.FromMinutes(30);
 
     // The key of a breaker: per repository AND branch, so a stacked pull request's red run (its base a feature branch)
@@ -301,6 +321,12 @@ public static partial class RepoWatch
     static string BreakerKey(string repository, string branch) => $"{repository}|{branch}";
 
     // Main is green again: everyone told to wait, and the owner, hears it once. Only tasks still in flight.
+    // A MERGED PULL REQUEST WAITED TOO (task 53e2e06b): a task whose merge's run failed on the red main (RedRunOnMain,
+    // StoodDown.Merged) has nothing to rerun; its change is on the green main, and what follows its merge (main's build,
+    // the release, the deploy) goes on from here, so it is told that instead of the update-branch command. Both end
+    // with the status line, which on 2026-12-14 still named the red main on a dozen tasks after it was fixed.
+    const string StatusLineToo = " Update your task's status line if it still names the red main.";
+
     static IReadOnlyList<WatchNudge> GreenNudges(TaskBoard board, RedMain red, MainFacts head)
     {
         var passed = Joined(red.Checks.Where(n => head.Checks.Any(c => c.Name == n && c.State == CheckState.Passed)).ToArray());
@@ -308,16 +334,22 @@ public static partial class RepoWatch
         var waiting = red.Told
             .Where(s => IsFlying(board, s.TaskId))
             .GroupBy(s => s.TaskId)
-            .Select(g => new WatchNudge(g.Key, green + " " + string.Join(" ", g.Select(s => s.Link).DistinctBy(l => l.Key).Select(l =>
-                    $"If {l.Label} is still open and failed only on main's failure, rerun its checks on the fixed {red.Branch}: "
-                    + $"gh pr update-branch {l.Number} --repo {l.Owner}/{l.Repo} --rebase (GitHub rebases it on its side; pull before you work on the branch again)."))
-                + " Deskbar tells you when its checks finish.")
+            .Select(g => new WatchNudge(g.Key, green + " " + string.Join(" ", g
+                    .GroupBy(s => s.Link.Key)
+                    .Select(l => (Link: l.First().Link, Merged: l.Any(s => s.Merged)))
+                    .Select(x => x.Merged
+                        ? $"{x.Link.Label} is merged, so the green {red.Branch} carries it: carry on with what follows its merge (its release or deploy), "
+                          + "as your briefing says."
+                        : $"If {x.Link.Label} is still open and failed only on main's failure, rerun its checks on the fixed {red.Branch}: "
+                          + $"gh pr update-branch {x.Link.Number} --repo {x.Link.Owner}/{x.Link.Repo} --rebase (GitHub rebases it on its side; pull before you work on the branch again). "
+                          + "Deskbar tells you when its checks finish."))
+                + StatusLineToo)
             {
                 PullRequests = g.Select(s => s.Link.Key).Distinct().Order(StringComparer.Ordinal).ToValueList(),
             });
         var owner = red.Owner.HasValue && IsFlying(board, red.Owner.Value) && red.Told.All(s => s.TaskId != red.Owner.Value)
             ? [new WatchNudge(red.Owner.Value, green + " You owned its fix: if your fix is not what turned it green (a flaky test, another merge), "
-                + "say so on your task, and carry on as the briefing says.")]
+                + "say so on your task, and carry on as the briefing says." + StatusLineToo)]
             : Array.Empty<WatchNudge>();
         return [.. waiting, .. owner];
     }
@@ -382,7 +414,8 @@ public static partial class RepoWatch
             if (red.Owner.HasNoValue && (board is null || CanOwn(board, merge.TaskId)) || red.Owner.HasValue && red.Owner.Value == merge.TaskId)
                 return (state with { RedMains = Updated(state.RedMains, [KeyValuePair.Create(repository, red with { Owner = merge.TaskId, Awaits = Maybe<Guid>.None })]) },
                     $" Main is red with it ({RedWords(red)}) and you own its fix. {OwnerDuty(red.Branch)}");
-            var stood = new StoodDown(merge.TaskId, merge.Link);
+            // Merged (task 53e2e06b): its green nudge says to carry on after the merge, not to rerun a pull request's checks.
+            var stood = new StoodDown(merge.TaskId, merge.Link) { Merged = true };
             var told = red with { Told = red.Told.Contains(stood) ? red.Told : red.Told.Append(stood).ToValueList() };
             return (state with { RedMains = Updated(state.RedMains, [KeyValuePair.Create(repository, told)]) },
                 $" Main was red already ({RedWords(red)}) and {(board is null ? "another task" : OwnerWords(board, red))} owns its fix: "
@@ -509,8 +542,14 @@ public sealed record RedMain(string Branch, string Since, ValueList<string> Chec
     public ValueList<StoodDown> Told { get; init; } = [];
 }
 
-/// <summary>A task told to leave main's failure to the owner, with the pull request it was told about.</summary>
-public sealed record StoodDown(Guid TaskId, PullRequestLink Link);
+/// <summary>
+/// A task told to leave main's failure to the owner, with the pull request it was told about; <see cref="Merged"/> when it
+/// was told about its merge's failed run (RedRunOnMain), so the green nudge has nothing of the pull request's to rerun.
+/// </summary>
+public sealed record StoodDown(Guid TaskId, PullRequestLink Link)
+{
+    public bool Merged { get; init; }
+}
 
 /// <summary>A followed merge whose run failed before the poll saw main red: it becomes the owner when the poll does (task fdf06e82).</summary>
 public sealed record Breaker(Guid TaskId, string Base, DateTimeOffset At);
