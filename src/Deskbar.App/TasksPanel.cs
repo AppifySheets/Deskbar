@@ -501,11 +501,21 @@ internal sealed class TasksPanel : IDisposable
     // The shell's plain position notice (ABN_POSCHANGED: something on an edge moved): ask again, WITHOUT giving the
     // registration up, as the bar does (FloatingBar.OnShellMovedStrips). Queued, because it arrives inside the shell's
     // own message. Not while waiting for the bar after an Explorer restart. Internal so a test can send it.
-    internal void OnShellMoved() =>
+    //
+    // One re-dock queued at a time, as the bar does (FloatingBar.OnShellMovedStrips has the 2026-12-14 crash this
+    // stops): a notice arriving while one is queued is answered by that one. The flag clears before the dock.
+    internal void OnShellMoved()
+    {
+        if (shellRedockQueued) return;
+        shellRedockQueued = true;
         window.Dispatcher.BeginInvoke(new Action(() =>
         {
+            shellRedockQueued = false;
             if (docked && !awaitingBar && !shutDown) _ = Dock(fresh: false, "position changed");
         }));
+    }
+
+    bool shellRedockQueued;
 
     // Explorer restarted (TaskbarCreated): wait for the bar (see `awaitingBar`). The panel must not answer it by itself:
     // registering now could put it before the bar's own re-registration, and so outside the bar. Internal so a test can

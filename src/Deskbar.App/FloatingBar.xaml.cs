@@ -1039,8 +1039,34 @@ public partial class FloatingBar : Window
     // notice arrives inside the shell's own message. Not during a width drag: the strip follows the new
     // width once, when the drag ends (see the mouse-up), and a re-dock in the middle put the window back
     // under the pointer.
-    void OnShellMovedStrips() =>
-        Dispatcher.BeginInvoke(new Action(() => { if (dockedEdge is { } e && resizing is null) DockTo(e); }));
+    //
+    // ONE RE-DOCK QUEUED AT A TIME (Deskbar task 1160895f). The shell sends these in bursts (an RDP reconnect, a
+    // resolution change, every other app bar re-asking), and each notice used to queue its own re-dock. A burst faster
+    // than the re-docks drain filled the UI thread's posted-message queue: on IT-PC094 on 2026-12-14 the bar's UI thread
+    // stayed busy for ten minutes (the control pipe said "busy", hosted comments waited) and then died with
+    // Win32Exception 1816, "Not enough quota", inside a re-dock. A notice that arrives while a re-dock is still queued
+    // adds nothing: that re-dock reads the shell's answer when it runs, which is after this notice. The flag is cleared
+    // before the dock, so a notice the dock itself causes queues the next one, as before.
+    void OnShellMovedStrips()
+    {
+        if (shellRedockQueued)
+        {
+            shellNoticesFolded++;
+            return;
+        }
+        shellRedockQueued = true;
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            shellRedockQueued = false;
+            if (shellNoticesFolded > 0 && ClickTrace.On) ClickTrace.Write($"dock: {shellNoticesFolded} shell notice(s) folded into one re-dock");
+            shellNoticesFolded = 0;
+            if (dockedEdge is { } e && resizing is null) DockTo(e);
+        }));
+    }
+
+    // Whether a re-dock for the shell's position notice is queued, and how many notices it absorbed (for the trace).
+    bool shellRedockQueued;
+    int shellNoticesFolded;
 
     // Reserves the strip and moves the window into it. Also the way to RE-dock, after a width drag, a
     // display change or a notification that something else on the edge moved.

@@ -445,11 +445,22 @@ public sealed class ScreenStrip : Window
     // SETPOS that grants the rectangle already held sends no further notice (measured, probe notes section 1). Nor does
     // it dock while the strip's screen cannot be read: Dock refuses then. Internal so a test can send the notice without
     // the shell, which only sends it to a registered app bar.
-    internal void OnShellMovedStrips() =>
+    //
+    // One re-dock queued at a time, as the bar does (FloatingBar.OnShellMovedStrips has the 2026-12-14 crash this
+    // stops): a notice arriving while one is queued is answered by that one, which reads the shell when it runs. The
+    // flag clears before the dock, so a notice the dock causes still queues the next.
+    internal void OnShellMovedStrips()
+    {
+        if (shellRedockQueued) return;
+        shellRedockQueued = true;
         Dispatcher.BeginInvoke(new Action(() =>
         {
+            shellRedockQueued = false;
             if (docked) _ = Dock();
         }));
+    }
+
+    bool shellRedockQueued;
 
     // Topmost is a shared band (CLAUDE.md): the taskbar and the Start menu climb over anything in it when activated,
     // so the strips join the bar's re-assertion on foreground change and on the 1 s timer. Not while a full-screen
