@@ -3217,7 +3217,10 @@ public partial class App : Application
             // And says on each running row whether words still wait in that session's inbox or mid-turn file here (Deskbar
             // task e27d08ab), so the client turns the comments its waiter took from "sent" to "read". File looks only, safe
             // on the pool where the rows are put together.
-            unread: commentInbox.Waiting);
+            unread: commentInbox.Waiting,
+            // And approves the moves from the client's Claude accounts, carried on each start, to this PC's (Deskbar task
+            // db1f200c), so a session started as an account this PC never signed in to does not stop on the account picker.
+            approveMoves: claudeAccounts.ApproveCarried);
         // And relays a hosted session's permission questions to the client's task page, applying the clicks that come back.
         hostedQuestionRelay = new Deskbar.Hosting.HostedQuestionRelay(PermissionDesk, remoteLink!, remoteHosting.TaskOfSession,
             manager.StateChanged.StartWith(System.Reactive.Unit.Default).Select(_ => manager.State.ClaudePermissionsInEffect),
@@ -3253,7 +3256,10 @@ public partial class App : Application
             // Before an auto start of an unpinned task leaves this PC, one cheap call asks whether the task needs this PC
             // (Core.Remote.PlacementCheck, Deskbar task baf4e710); "this PC" pins it here and starts it here.
             checkPlace: task => claudeSessions?.CheckPlace(task, remoteLink!.Servers)
-                ?? System.Threading.Tasks.Task.FromResult(CSharpFunctionalExtensions.Maybe<Core.Remote.PlacementNeed>.None));
+                ?? System.Threading.Tasks.Task.FromResult(CSharpFunctionalExtensions.Maybe<Core.Remote.PlacementNeed>.None),
+            // Every start and move carries this PC's Claude logins (uuids only), so the server approves the session's account
+            // before it runs there (Deskbar task db1f200c, StartHosted.Logins).
+            logins: claudeAccounts.Logins);
         // And runs what those sessions report (their hooks and task commands, carried here by the server) against their
         // tasks, through the same gate and handlers as the pipe (remote sessions step 4).
         hostedCalls = new Remote.HostedCallRunner(tasks!, picturesLink, hostedStarts, RunControl, Path.Combine(AppPaths.NewStateDir, "remote"),

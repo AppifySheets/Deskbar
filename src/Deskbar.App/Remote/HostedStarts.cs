@@ -81,6 +81,7 @@ public sealed class HostedStarts : IDisposable
     // The placement check (see the constructor) and the tasks it answered "anywhere" for in this run (UI thread). "This PC"
     // needs no memory: it pins the task.
     readonly Func<TaskItem, Task<Maybe<PlacementNeed>>>? checkPlace;
+    readonly Func<IReadOnlyList<string>>? logins;
     ImmutableHashSet<Guid> placeChecked = [];
     // The tasks started on this PC by another road while their check ran (Take's "this PC by the setting" branch).
     ImmutableHashSet<Guid> superseded = [];
@@ -172,8 +173,12 @@ public sealed class HostedStarts : IDisposable
         IScheduler ui, Action<string> trace, string? savedFile = null, Action<TaskItem, string, bool>? restart = null,
         Func<TaskItem, string, bool, Task<Result<string>>>? hereAgain = null, Func<bool>? settled = null,
         Func<TaskSession, Maybe<string>>? transcriptOf = null, Func<string, bool>? waitsHere = null,
-        Func<TaskItem, Task<Maybe<PlacementNeed>>>? checkPlace = null)
+        Func<TaskItem, Task<Maybe<PlacementNeed>>>? checkPlace = null, Func<IReadOnlyList<string>>? logins = null)
     {
+        // This PC's Claude logins (ClaudeAccountSwitch.Logins), read on the pool at every send and carried on the start
+        // (StartHosted.Logins, Deskbar task db1f200c). None by default: a start carries none and its send stays synchronous,
+        // as before (the tests' rig reads its sends right after Take).
+        this.logins = logins;
         // Whether an unpinned task needs this PC (PlacementCheck, Deskbar task baf4e710): asked once per task before its
         // first auto start that would leave this PC. None by default: no check, every start placed as before.
         this.checkPlace = checkPlace;
@@ -776,6 +781,11 @@ public sealed class HostedStarts : IDisposable
             trace($"hosted starts: {start.TaskId} goes without its fresh worktree: the server runs an older Deskbar");
             start = start with { Folder = start.Folder with { Fresh = false } };
         }
+        // THIS PC'S CLAUDE LOGINS (Deskbar task db1f200c): read at each send, on the pool (.claude.json can be large and the
+        // stored accounts are decrypted), so a restored or resumed start carries them too and an account signed in since the
+        // first send is included. The entry keeps the start without them; the server reads them off the message.
+        // Only with a source wired: the hop to the pool would otherwise make every send asynchronous for nothing.
+        if (logins is { } read) start = start with { Logins = (await Task.Run(read)).ToValueList() };
         var went = await link.ToServer(server, start);
         ui.Schedule(() => SendWent(server, start.TaskId, went));
     }

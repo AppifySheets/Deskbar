@@ -192,4 +192,57 @@ public class ClaudeAccountsTests
     [Fact]
     public void A_config_caught_halfway_through_a_write_is_left_alone() =>
         Assert.True(ClaudeAccounts.WithMovesApproved("{\"oauthAccount\": {", [Account("u1", "o1"), Account("u2", "o2")]).IsFailure);
+
+    // A server that never saw the client's account (Deskbar task db1f200c): the client carries its logins on the start.
+    const string ClientUser = "11111111-1111-1111-1111-111111111111", ClientOrg = "22222222-2222-2222-2222-222222222222";
+    const string ServerUser = "33333333-3333-3333-3333-333333333333", ServerOrg = "44444444-4444-4444-4444-444444444444";
+
+    [Fact]
+    public void The_client_sends_its_known_and_stored_logins_once_each_and_nothing_secret()
+    {
+        var config = $$"""
+            { "knownAccounts": { "{{ClientUser}}": { "organizations": { "{{ClientOrg}}": "Mine" } } } }
+            """;
+
+        var logins = ClaudeAccounts.Logins(config, [Account(ClientUser, ClientOrg), Account("u2", "o2")]);
+
+        Assert.Equal([$"login:{ClientUser}:{ClientOrg}", "login:u2:o2"], logins);
+        Assert.Equal(["login:u2:o2"], ClaudeAccounts.Logins("{\"oauthAccount\": {", [Account("u2", "o2")]));
+    }
+
+    [Fact]
+    public void The_server_approves_the_move_from_an_account_it_never_saw_to_its_own()
+    {
+        var config = $$"""
+            { "knownAccounts": { "{{ServerUser}}": { "organizations": { "{{ServerOrg}}": "Work" } } } }
+            """;
+
+        var approved = Approved(ClaudeAccounts.WithMovesApproved(config, [], [$"login:{ClientUser}:{ClientOrg}"]).Value.Value);
+
+        Assert.Equal(2, approved.Count);
+        Assert.True(approved[$"login:{ClientUser}:{ClientOrg}>login:{ServerUser}:{ServerOrg}"]!.GetValue<bool>());
+        Assert.NotNull(approved[$"login:{ServerUser}:{ServerOrg}>login:{ClientUser}:{ClientOrg}"]);
+    }
+
+    [Fact]
+    public void Carried_logins_not_shaped_as_Claude_Code_writes_them_are_dropped_and_capped()
+    {
+        var bad = new[] { "login:u1:o1", "login:x", $"login:{ClientUser}:{ClientOrg}>login:{ServerUser}:{ServerOrg}", $"logout:{ClientUser}:{ClientOrg}" };
+        var good = Enumerable.Range(0, ClaudeAccounts.CarriedLimit + 5).Select(_ => $"login:{Guid.NewGuid()}:{ClientOrg}").ToList();
+
+        var carried = ClaudeAccounts.CarriedLogins(bad.Concat(good));
+
+        Assert.Equal(good.Take(ClaudeAccounts.CarriedLimit), carried);
+    }
+
+    [Fact]
+    public void The_signed_in_account_counts_even_when_knownAccounts_does_not_list_it()
+    {
+        // A fresh /login on a server, not in knownAccounts yet: the carried login must still move to it.
+        var config = Config(ServerUser, ServerOrg, "me@work.example");
+
+        var approved = Approved(ClaudeAccounts.WithMovesApproved(config, [], [$"login:{ClientUser}:{ClientOrg}"]).Value.Value);
+
+        Assert.True(approved[$"login:{ClientUser}:{ClientOrg}>login:{ServerUser}:{ServerOrg}"]!.GetValue<bool>());
+    }
 }
