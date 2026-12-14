@@ -666,7 +666,7 @@ public sealed class SessionBriefingTests
         Assert.Contains("title is a few words", text);
         Assert.Contains("under about 60 characters", text);
         Assert.Contains("Comments are rare", text);
-        Assert.Contains("no progress logs, measurements, spike notes or findings", text);
+        Assert.Contains("no progress logs or findings dumps", text);
         // Task 59d0aac1: the "first words" rule lives on the ask line alone, where the lean line used to repeat it.
         Assert.Contains("what they must do in the first words", text);
         Assert.Contains("what they must do is task ask", text);
@@ -679,7 +679,7 @@ public sealed class SessionBriefingTests
     {
         var text = SessionBriefing.Start(Start(), Maybe<TaskItem>.None, []);
 
-        Assert.Contains("also settles, that is folds away, your comments written since you asked", text);
+        Assert.Contains("also folds away your comments since you asked", text);
         Assert.Contains($"task comment-settle <comment-id> --session {Sid}", text);
         Assert.True(text.Length < 10_000, $"{text.Length} characters");
     }
