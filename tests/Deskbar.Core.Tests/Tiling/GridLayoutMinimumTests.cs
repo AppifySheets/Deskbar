@@ -134,4 +134,28 @@ public class GridLayoutMinimumTests
         Assert.Equal(
             GridLayout.Arrange(Area, 3, Gap, ThreeColumns),
             GridLayout.Arrange(Area, 3, Gap, ThreeColumns, [], [null, new TileMaximum(null, 300), null]));
+
+    // A split dragged by hand on a screen whose shares no longer say where the tiles are (a capped middle column) moves
+    // from what the screen shows: the right column's left edge dragged right makes it narrower and leaves the left
+    // column alone. Moved on the shares alone, the right column came out wider and the left one shrank.
+    [Fact]
+    public void A_drag_beside_a_capped_column_moves_from_what_the_screen_shows()
+    {
+        var area = new WindowRect(0, 0, 1920, 800);
+        TileMaximum?[] caps = [null, new TileMaximum(300, null), null];
+        var before = GridLayout.Arrange(area, 3, 0, ThreeColumns, [], caps);
+        Assert.Equal(1110, before[2].Left);
+
+        var basis = GridLayout.AsShown(area, 3, 0, ThreeColumns, [], caps);
+        var moved = SplitMove.Apply(basis, area, 0, 2, Edges.Left, before[2] with { Left = 1210 }, regroup: false).Value;
+        var after = GridLayout.Arrange(area, 3, 0, moved.Layout, [], caps);
+
+        Assert.True(after[2].Width < before[2].Width, $"the dragged column grew: {before[2]} to {after[2]}");
+        Assert.Equal(300, after[1].Width);
+    }
+
+    // No limits: the layout as it is, so a plain screen's drag is the drag it always was.
+    [Fact]
+    public void The_layout_as_shown_without_limits_is_the_layout() =>
+        Assert.Same(ThreeColumns, GridLayout.AsShown(Area, 3, Gap, ThreeColumns, [null, null, null], []));
 }

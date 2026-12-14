@@ -134,11 +134,21 @@ public partial class TaskDetailWindow
         CapToColumn();
     }
 
+    // The cap comes off with the Inbox look. The window does not grow by itself, so the Tiler, which learned the capped
+    // width as the window's maximum, would keep its tile cut to it; it is told (App subscribes, Tiler.ForgetLimits).
     void UncapFromColumn()
     {
         Loaded -= CapOnLoad;
+        if (double.IsPositiveInfinity(MaxWidth)) return;
         MaxWidth = double.PositiveInfinity;
+        if (listedHandle != 0) uncapped.OnNext(listedHandle);
     }
+
+    // Every task window whose width cap came off, by handle, on the UI thread.
+    static readonly System.Reactive.Subjects.Subject<nint> uncapped = new();
+
+    /// <summary>The handle of each task window whose width cap just came off (UncapFromColumn).</summary>
+    internal static IObservable<nint> Uncapped => uncapped;
 
     // The Inbox was left: the old window comes back and draws once more from the view it is handed.
     void LeaveInboxLook()

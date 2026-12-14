@@ -1502,9 +1502,12 @@ public sealed partial class TilerTests : IDisposable
         Assert.Equal(1920 - Gap, surface.Frames[W(2)].Right);
         Assert.Contains(traced, line => line.Contains("will not go above 700"));
 
-        // Settled: left alone from then on.
-        var placed = PlacedWindows.Count(w => w == W(1));
+        // Then left alone: the edge column is half a gap wider than the window, and that no-op at its corner is asked
+        // once more (the second strike, PlaceIfNeeded) and from then on taken as its answer.
         Settles(W(1), surface.Frames[W(1)]);
+        tiler.Refresh();
+        var placed = PlacedWindows.Count(w => w == W(1));
+        tiler.Refresh();
         tiler.Refresh();
         Assert.Equal(placed, PlacedWindows.Count(w => w == W(1)));
     }
@@ -1526,6 +1529,22 @@ public sealed partial class TilerTests : IDisposable
         // The column on the screen's edge is up to half a gap wider than the window (GridLayout.Cap reserves a whole gap).
         Assert.InRange(surface.Frames[W(2)].Left - surface.Frames[W(1)].Right, Gap, Gap + Gap / 2 + 1);
         Assert.Equal(1920 - Gap, surface.Frames[W(2)].Right);
+    }
+
+    // The cap comes off (the task window left the Inbox look): told so, the Tiler forgets the maximum and the window gets
+    // its half back.
+    [Fact]
+    public void A_window_whose_limits_are_forgotten_gets_its_half_back()
+    {
+        new[] { 1, 2 }.ToList().ForEach(n => Exists(W(n), alpha));
+        surface.MaximumWidth[W(1)] = 700;
+        Start();
+        Assert.Equal(700, surface.Frames[W(1)].Width);
+
+        surface.MaximumWidth.Remove(W(1));
+        tiler.ForgetLimits(W(1));
+
+        AssertTiled([W(1), W(2)]);
     }
 
     // A window a few pixels short of its slot (a console rounding to whole character cells) has no maximum.

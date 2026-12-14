@@ -63,6 +63,44 @@ public static class GridLayout
         return opening is { } open ? cells.Where((_, slot) => slot != open).ToList() : cells;
     }
 
+    // The layout with every split's shares rewritten to the sizes the screen actually shows, once learned minimums and
+    // maximums have stretched or cut its cells (Fit, Trim). A drag of a split by hand (SplitMove) works out the new
+    // boundary from the shares; with limits in play the shares no longer say where the tiles are, and a drag moved the
+    // wrong boundary (review of task 7086a39e: three columns, the middle one capped, the right tile's left edge dragged
+    // right made it wider). Moved on this layout instead, the drag starts from what is on screen. With no limits at
+    // all, the layout as it is, unchanged.
+    public static TileLayout AsShown(WindowRect area, int count, int gap, TileLayout layout,
+        IReadOnlyList<TileMinimum?> minimums, IReadOnlyList<TileMaximum?> maximums)
+    {
+        if (minimums.All(m => m is null) && maximums.All(m => m is null)) return layout;
+        var opening = layout.HasOpeningFor(count) ? layout.Opening : null;
+        var perLeaf = PerLeaf(layout, opening, minimums);
+        var capPerLeaf = PerLeaf(layout, opening, maximums);
+        return layout with { Root = Shown(layout.Root, InnerArea(area, gap), 0, perLeaf, capPerLeaf, gap) };
+    }
+
+    // A node with its splits' shares made the sizes Place gives their children, all the way down.
+    static TileNode Shown(TileNode node, WindowRect rect, int first, IReadOnlyList<TileMinimum?> perLeaf,
+        IReadOnlyList<TileMaximum?> capPerLeaf, int gap)
+    {
+        if (node is not TileBranch branch) return node;
+        var firsts = FirstLeaves(branch, first);
+        var across = branch.Axis == Axis.Across;
+        var span = across ? rect.Width : rect.Height;
+        if (span <= 0) return node;
+        var needs = branch.Children.Select((child, i) => Need(child.Node, firsts[i], perLeaf, gap)).Select(n => across ? n.Width : n.Height).ToList();
+        var caps = branch.Children.Select((child, i) => Cap(child.Node, firsts[i], capPerLeaf, gap)).Select(c => across ? c.Width : c.Height).ToList();
+        var rects = ChildRects(branch, rect, needs, caps);
+        return branch with
+        {
+            Children = branch.Children
+                .Select((child, i) => new TileChild(
+                    Shown(child.Node, rects[i], firsts[i], perLeaf, capPerLeaf, gap),
+                    (double)(across ? rects[i].Width : rects[i].Height) / span))
+                .ToValueList(),
+        };
+    }
+
     // One entry per window spread over the layout's leaves, the opening's leaf skipped (it holds no window).
     static IReadOnlyList<T?> PerLeaf<T>(TileLayout layout, int? opening, IReadOnlyList<T?> perWindow) where T : class
     {

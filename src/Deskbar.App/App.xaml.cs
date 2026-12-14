@@ -511,6 +511,9 @@ public partial class App : Application
         // the UI thread during the evaluate; the bar is read when it arrives, so a bar not built yet, or none at all in
         // compatibility mode, shows nothing. Disposed with the Tiler, whose Dispose completes the stream.
         tiler.Arrivals.Subscribe(notice => floatingBar?.ShowArrival(notice));
+        // A task window leaving the Inbox look drops its width cap (task 7086a39e): the Tiler forgets the maximum it
+        // learned from it, so its tile can be as wide as before. Read through the field, so a later Tiler is told too.
+        TaskDetailWindow.Uncapped.Subscribe(hwnd => tiler?.ForgetLimits(new Core.Domain.WindowHandle(hwnd)));
         // The tile options pill (task 44994962, FloatingBar.TileOptions.cs): rest the pointer on a tile's title bar and
         // Whole screen, the four halves and Break out drop in below it. Watched from now on; it shows only for tiles.
         floatingBar?.WatchTileTitleBars();

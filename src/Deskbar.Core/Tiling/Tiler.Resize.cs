@@ -340,6 +340,13 @@ public sealed partial class Tiler
     // there hands the stretch to the other side, moving tiles the drag should have left alone (final review of the
     // crossing work, Important 1: B and D jumped 196 px). So a stretched screen keeps the whole-line move. A slot list
     // that does not fit (empty) counts as stretched.
+    // The layout a split drag starts from: the layout itself on an unstretched screen, otherwise its shares rewritten to
+    // the sizes the learned minimums and maximums give the tiles on screen (GridLayout.AsShown).
+    TileLayout DragBasis(TileScreen screen, IReadOnlyList<WindowHandle> windows, TileLayout layout, bool unstretched) =>
+        unstretched
+            ? layout
+            : GridLayout.AsShown(screen.WorkArea, windows.Count, GapOn(screen), layout, MinimumsOn(screen, windows), MaximumsOn(screen, windows));
+
     bool Unstretched(TileScreen screen, IReadOnlyList<WindowHandle> windows, TileLayout layout)
     {
         var slots = SlotsOf(screen, windows, layout);
@@ -395,7 +402,11 @@ public sealed partial class Tiler
             return true;
         }
 
-        SplitMove.Apply(shown, screen.WorkArea, GapOn(screen), leaf, moved, frame, Unstretched(screen, windows, shown)).Match(
+        // Moved on the layout as the screen shows it (DragBasis): with learned limits the shares alone put the boundary
+        // somewhere else. Only where a stretched screen keeps the whole-line move anyway, so a plain screen is unchanged.
+        var unstretched = Unstretched(screen, windows, shown);
+        var basis = DragBasis(screen, windows, shown, unstretched);
+        SplitMove.Apply(basis, screen.WorkArea, GapOn(screen), leaf, moved, frame, unstretched).Match(
             result =>
             {
                 // A regroup at a crossing put the leaves in a new order (SplitMoved.Order). The screen's windows are
@@ -419,7 +430,7 @@ public sealed partial class Tiler
                     .GetValueOrDefault(split);
                 // A drag held against the 10% clamp, or one that comes out at the split there already, changes
                 // nothing: no store (final review, item 3). The re-tile below still runs and puts the window back.
-                if (next == shown)
+                if (next == basis)
                     trace?.Invoke($"tile: {workspace.Name} screen {screen.Number}: {window.Value:X} resized by its {moved} edge, split unchanged");
                 else
                     StoreLayout(workspace, KeyOf(screen), next)
