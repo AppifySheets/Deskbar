@@ -6,6 +6,7 @@ using System.Windows.Media;
 using CSharpFunctionalExtensions;
 using Deskbar.App;
 using Deskbar.Core.Persistence;
+using Deskbar.Core.Remote;
 using Deskbar.Core.Tasks;
 
 namespace Deskbar.Windows.Tests;
@@ -1496,7 +1497,7 @@ public partial class TasksBoardTests
         Assert.Equal(hosted, t.Window.InboxPageShown);
         var chip = Assert.Single(Inside(t.Window.InboxPage).OfType<Button>(), b => Equals(b.Tag, TasksWindow.PageServerChipTag));
         Assert.Equal(TasksWindow.HostChipName, AutomationProperties.GetName(chip));
-        Assert.Equal("Runs on the server. Click to list only the tasks running there.", chip.ToolTip);
+        Assert.Equal("Runs on the server. Click to move it to another machine, or to list the tasks running there.", chip.ToolTip);
         // Named once in the header row (Deskbar task d0db52bd, "two chips"): the machine chip beside the workspace chip does
         // not repeat it. Scoped to the chip's own row, since the session line in the thread below has its own server chip.
         Assert.Single(Inside((FrameworkElement)chip.Parent).OfType<FrameworkElement>(), e => AutomationProperties.GetName(e) == TasksWindow.HostChipName);
@@ -1504,7 +1505,12 @@ public partial class TasksBoardTests
         Assert.Contains(Inside(chip).OfType<Border>(), b => b.Background == InboxLook.ServerFill && b.BorderBrush == InboxLook.ServerCyan);
         Assert.Contains(Inside(chip).OfType<TextBlock>(), b => b.Foreground == InboxLook.ServerCyan);
 
+        // A click opens the machine menu (Deskbar task d2788f42); its last item is the filter the click used to make alone.
         Click(chip);
+        var menu = Assert.IsType<ContextMenu>(t.Window.OpenedMenu);
+        ClickMenuItem(menu, TasksWindow.ListOnServerText("the server"));
+        menu.IsOpen = false;
+        PumpInput(t);
         Assert.Equal([hosted], t.Window.InboxShown!.Lines.Select(l => l.Id));
 
         // A task with no hosted session: no server in its header.
@@ -1513,6 +1519,66 @@ public partial class TasksBoardTests
         Assert.Equal(k.Idle, t.Window.InboxPageShown);
         Assert.DoesNotContain(Inside(t.Window.InboxPage).OfType<FrameworkElement>(), e => Equals(e.Tag, TasksWindow.PageServerChipTag));
     });
+
+    // Deskbar task d2788f42 ("clicking the chip inside the task should offer me to take it to another server, or local"):
+    // the page's server chip offers Move to each other server and to this PC, each running the "Restart on" move with its
+    // word; this PC's chip offers the servers. With nowhere to go, the menu says so in a greyed line.
+    [Fact]
+    public void The_pages_machine_chip_offers_to_move_the_task_to_another_machine() => StaThread.Run(() =>
+    {
+        var server = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        var moves = new List<(Guid Task, string Where)>();
+        var targets = new List<MoveTarget>();
+        using var t = Build(workingOf: _ => 0, servers: () => [server, other],
+            machineOf: id => id == server ? Maybe.From("IT-PC094") : id == other ? Maybe.From("IT-PC120") : Maybe<string>.None,
+            restartTargets: _ => targets.ToList(),
+            restartOn: (task, where) => { moves.Add((task.Id, where)); return Result.Success("moving"); });
+        var hosted = t.Tasks.Create("Runs on the server", t.Gepha, Session("s-hosted") with { Host = server }).Value.Id;
+        var local = t.Tasks.Create("Runs here", t.Gepha, Session("s-local")).Value.Id;
+        t.Controller.Show();
+        ChooseInbox(t);
+
+        targets.AddRange([new MoveTarget("IT-PC120", Maybe.From(other), "IT-PC120"), SessionMove.HereTarget]);
+        t.Controller.ShowTask(hosted);
+        Click(Assert.Single(Inside(t.Window.InboxPage).OfType<Button>(), b => Equals(b.Tag, TasksWindow.PageServerChipTag)));
+        var menu = Assert.IsType<ContextMenu>(t.Window.OpenedMenu);
+        Assert.Equal(["Move to IT-PC120", "Move to this PC", TasksWindow.ListOnServerText("IT-PC094")], MenuTexts(menu));
+        ClickMenuItem(menu, "Move to this PC");
+        menu.IsOpen = false;
+        PumpInput(t);
+        Assert.Equal([(hosted, "here")], moves);
+
+        // This PC's chip offers the servers, and has no filter of its own.
+        targets.Clear();
+        targets.Add(new MoveTarget("IT-PC094", Maybe.From(server), "IT-PC094"));
+        t.Controller.ShowTask(local);
+        Click(Assert.Single(Inside(t.Window.InboxPage).OfType<Button>(), b => AutomationProperties.GetName(b) == TasksWindow.LocalMachineChipName));
+        menu = Assert.IsType<ContextMenu>(t.Window.OpenedMenu);
+        Assert.Equal(["Move to IT-PC094"], MenuTexts(menu));
+        ClickMenuItem(menu, "Move to IT-PC094");
+        menu.IsOpen = false;
+        PumpInput(t);
+        Assert.Equal((local, "IT-PC094"), moves[^1]);
+
+        // Nowhere to go: one greyed line says so.
+        targets.Clear();
+        Click(Assert.Single(Inside(t.Window.InboxPage).OfType<Button>(), b => AutomationProperties.GetName(b) == TasksWindow.LocalMachineChipName));
+        menu = Assert.IsType<ContextMenu>(t.Window.OpenedMenu);
+        var none = Assert.Single(menu.Items.OfType<MenuItem>());
+        Assert.False(none.IsEnabled);
+        Assert.Equal(TasksWindow.NowhereToMoveText, ((TextBlock)none.Header).Text);
+        menu.IsOpen = false;
+    });
+
+    // A machine menu's item, clicked as WPF does; its act runs once the input queue drains (OpenMachineMenu's Later).
+    static void ClickMenuItem(ContextMenu menu, string text) =>
+        menu.Items.OfType<MenuItem>().Single(i => i.Header is TextBlock b && b.Text == text).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+
+    static void PumpInput(Board t) => t.Window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+    static IReadOnlyList<string> MenuTexts(ContextMenu menu) =>
+        menu.Items.OfType<MenuItem>().Select(i => i.Header is TextBlock b ? b.Text : i.Header?.ToString() ?? "").ToList();
 
     // Deskbar-reports #86 (Deskbar task be7c23d5): the page open on a pinned task that runs on this PC was put back into
     // the list under "Only tasks running on" a server (TaskViews.WithOpenPage), so the filter showed a task that never ran

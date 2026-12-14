@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
+using Deskbar.Core.Remote;
 using Deskbar.Core.Tasks;
 
 namespace Deskbar.App;
@@ -514,23 +515,89 @@ public partial class TasksWindow
     /// <summary>The automation name of the page header's chip naming this PC (Deskbar task c853011f), for the tests.</summary>
     internal const string LocalMachineChipName = "Runs on this PC";
 
-    // The page header's machine chip for THIS PC (see "WHERE IT RUNS" in the header): this PC's name in an outlined pill
-    // with no click (there is no server to list), else none. A session on a paired server draws nothing here: the bright
-    // server chip right after the state words (Deskbar task f5789254, PageServerChipTag) already names that machine, and
-    // returning a second HostChip here drew the server twice side by side (Deskbar task d0db52bd, "two chips").
+    // The page header's machine chip for THIS PC (see "WHERE IT RUNS" in the header): this PC's name in an outlined pill,
+    // else none. A session on a paired server draws nothing here: the bright server chip right after the state words
+    // (Deskbar task f5789254, PageServerChipTag) already names that machine, and returning a second HostChip here drew the
+    // server twice side by side (Deskbar task d0db52bd, "two chips").
+    // A click opens the machine menu (Deskbar task d2788f42, OpenMachineMenu) to move the session to a server. It has no
+    // click when the app cannot move sessions (no RestartOn) or the line is in its undo window, as before.
     UIElement? PageMachineChip(TaskRowView row)
     {
         if (row.Host.HasValue && row.HostMachine is not null) return null;
         if (row.LocalMachine is not { } here) return null;
         var margin = new Thickness(0, 0, 8, 4);
-        var chip = new Border
+        var name = Text(here, 11, InboxLook.Ink2);
+        if (row.Closing || Actions?.RestartOn is null)
         {
-            Child = Text(here, 11, InboxLook.Ink2), Padding = new Thickness(6, 0, 6, 0), CornerRadius = new CornerRadius(9),
-            BorderThickness = new Thickness(1), BorderBrush = InboxLook.StrongLine, Margin = margin,
-            VerticalAlignment = VerticalAlignment.Center, ToolTip = $"Runs on {here}, this PC",
-        };
-        AutomationProperties.SetName(chip, LocalMachineChipName);
+            var still = new Border
+            {
+                Child = name, Padding = new Thickness(6, 0, 6, 0), CornerRadius = new CornerRadius(9),
+                BorderThickness = new Thickness(1), BorderBrush = InboxLook.StrongLine, Margin = margin,
+                VerticalAlignment = VerticalAlignment.Center, ToolTip = $"Runs on {here}, this PC",
+            };
+            AutomationProperties.SetName(still, LocalMachineChipName);
+            return still;
+        }
+        Button? chip = null;
+        chip = InboxButton(name, LocalMachineChipName, () => OpenMachineMenu(row.Id, Maybe<Guid>.None, here, chip),
+            new Thickness(6, 0, 6, 0), Brushes.Transparent, 9, InboxLook.StrongLine, ClickIgnored);
+        chip.Margin = margin;
+        chip.VerticalAlignment = VerticalAlignment.Center;
+        chip.ToolTip = $"Runs on {here}, this PC. Click to move it to a server.";
         return chip;
+    }
+
+    // The page header's chip for a paired server (Deskbar task d2788f42): the line's bright HostChip, except that a click
+    // opens the machine menu rather than filtering at once. Quiet (an undo window) or with nothing to do, HostChip's own.
+    FrameworkElement PageServerChip(TaskRowView row, Guid host, string machine)
+    {
+        var margin = new Thickness(0, 0, 10, 4);
+        if (row.Closing || (Actions?.RestartOn is null && Actions?.ShowOnServer is null))
+            return HostChip(host, machine, row.Closing, margin, fontSize: 12);
+        Button? chip = null;
+        chip = InboxButton(Text(machine, 12, InboxLook.ServerCyan), HostChipName,
+            () => OpenMachineMenu(row.Id, Maybe.From(host), machine, chip), new Thickness(6, 0, 6, 0),
+            InboxLook.ServerFill, 9, InboxLook.ServerCyan, ClickIgnored);
+        chip.Margin = margin;
+        chip.VerticalAlignment = VerticalAlignment.Center;
+        chip.ToolTip = $"Runs on {machine}. Click to move it to another machine, or to list the tasks running there.";
+        return chip;
+    }
+
+    /// <summary>The machine menu's words (Deskbar task d2788f42), for the tests.</summary>
+    internal static string MoveToMachineText(MoveTarget target) => target.Here ? "Move to this PC" : $"Move to {target.Label}";
+
+    internal static string ListOnServerText(string machine) => $"List tasks on {machine}";
+
+    internal const string NowhereToMoveText = "No other machine can take it now";
+
+    /// <summary>
+    /// THE MACHINE MENU (Deskbar task d2788f42, "clicking the chip inside the task should offer me to take it to another
+    /// server, or local"), under the page header's machine chip: one "Move to" per machine the task's latest session can
+    /// move to now (RestartTargets, the same list as the "⋯" menu's "Restart on", so the same move, SessionMover.Restart),
+    /// greyed words when there is none, then, on a server's chip, the line chip's filter ("List tasks on"), which the click
+    /// used to do alone. Each item runs once the menu has closed. Internal, and answering the menu, for the tests.
+    /// </summary>
+    internal ContextMenu OpenMachineMenu(Guid id, Maybe<Guid> host, string machine, UIElement? anchor)
+    {
+        var menu = new ContextMenu { PlacementTarget = anchor, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        void Later(Action act) => Dispatcher.BeginInvoke(act, System.Windows.Threading.DispatcherPriority.Input);
+        var targets = Actions?.RestartOn is null ? [] : Actions.RestartTargets?.Invoke(id) ?? [];
+        targets.ToList().ForEach(target => menu.Items.Add(
+            Item(MoveToMachineText(target), () => Later(() => Actions?.RestartOn?.Invoke(id, target.Word))).WithIcon(TaskMenuIcons.RestartOn)));
+        if (targets.Count == 0)
+        {
+            var none = Item(NowhereToMoveText).WithIcon(TaskMenuIcons.RestartOn);
+            none.IsEnabled = false;
+            menu.Items.Add(none);
+        }
+        if (host.HasValue && Actions?.ShowOnServer is { } show)
+        {
+            menu.Items.Add(new Separator());
+            menu.Items.Add(Item(ListOnServerText(machine), () => Later(() => show(host.Value))).WithIcon(TaskMenuIcons.ShowInPanel));
+        }
+        OpenMenu(menu);
+        return menu;
     }
 
     // The state in words, the page's second row (spec, "The page").
@@ -841,11 +908,14 @@ public partial class TasksWindow
         // THE SERVER IT RUNS ON, AT THE TOP OF THE CHAT (Deskbar task f5789254; Petre, on the bright server chip of the
         // task's line: "put this at the top of the chat as well, bright, everywhere"). A task whose live session runs on a
         // paired server names that machine in the docked header, right after the state words, in the same cyan chip as
-        // its lines (HostChip), so the page says where Claude works without opening the session list. A click lists only
-        // the tasks running there, as on the line. A task whose sessions all run on this PC has no chip, as on its line.
+        // its lines (HostChip), so the page says where Claude works without opening the session list. A task whose sessions
+        // all run on this PC has no chip, as on its line.
+        // A CLICK OFFERS TO MOVE IT (Deskbar task d2788f42, "clicking the chip inside the task should offer me to take it to
+        // another server, or local"): unlike a line's chip, which only filters, the page's chip opens the machine menu
+        // (OpenMachineMenu): Move to each other server, Move to this PC, then the line chip's "List tasks on" filter.
         if (row.Host.HasValue && row.HostMachine is { } hostMachine)
         {
-            var server = HostChip(row.Host.Value, hostMachine, row.Closing, new Thickness(0, 0, 10, 4), fontSize: 12);
+            var server = PageServerChip(row, row.Host.Value, hostMachine);
             server.VerticalAlignment = VerticalAlignment.Top;
             server.Tag = PageServerChipTag;
             second.Children.Add(server);

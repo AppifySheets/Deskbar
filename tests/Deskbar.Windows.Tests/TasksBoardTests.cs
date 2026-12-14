@@ -123,7 +123,10 @@ public partial class TasksBoardTests
         // The panel's N: the bar's add box taking the keyboard (TasksBoard.TypeInBar). None: the bar has no box to give.
         Func<bool>? typeInBar = null,
         // Whether Claude can start on a new task on a workspace (the App's EnterStartsClaude). None: wherever it can start.
-        Func<Maybe<Guid>, bool>? claudeStartsOn = null)
+        Func<Maybe<Guid>, bool>? claudeStartsOn = null,
+        // "Restart on" and the page's machine menu (Deskbar task d2788f42): where the task can move, and the move. None: nowhere.
+        Func<TaskItem, IReadOnlyList<Deskbar.Core.Remote.MoveTarget>>? restartTargets = null,
+        Func<TaskItem, string, Result<string>>? restartOn = null)
     {
         var harness = Harness.Build();
         var minutes = 0;
@@ -162,7 +165,8 @@ public partial class TasksBoardTests
             compactSession: compactSession, clearSession: clearSession,
             stopsClaude: stopsClaude, stopClaude: stopClaude, startWhenRoom: startWhenRoom,
             sessionModeOf: sessionModeOf, switchMode: switchMode, startSortOut: startSortOut, machineOf: machineOf, servers: servers,
-            pairedServers: pairedServers, claudeStartsOn: claudeStartsOn)
+            pairedServers: pairedServers, claudeStartsOn: claudeStartsOn,
+            restartTargets: restartTargets, restartOn: restartOn)
         {
             // The manager line's click (task 61e4d143); none by default, so no manager line is drawn.
             OpenManager = openManager,
