@@ -139,7 +139,8 @@ public sealed partial class TasksBoard
         var byId = tasks.Board.Tasks.ToDictionary(t => t.Id);
         var at = now();
         InboxView SplitOf(IReadOnlyList<TaskGroup> groups, IReadOnlySet<Guid> moved, IReadOnlyDictionary<Guid, TaskGroupKind> kinds) =>
-            InboxRecent.With(SplitOnly(groups, moved, kinds), id => byId.TryGetValue(id, out var task) ? task : Maybe<TaskItem>.None, at, TimeZoneInfo.Local);
+            InboxRecent.With(SplitOnly(groups, moved, kinds), id => byId.TryGetValue(id, out var task) ? task : Maybe<TaskItem>.None, at, TimeZoneInfo.Local,
+                starting);
         InboxView SplitOnly(IReadOnlyList<TaskGroup> groups, IReadOnlySet<Guid> moved, IReadOnlyDictionary<Guid, TaskGroupKind> kinds) =>
             InboxTabs.Split(groups, moved, tasks.Board, InboxMarks.WaitsForLimit(knowsActivity()),
                 busy: knowsActivity() ? Busy : null,
