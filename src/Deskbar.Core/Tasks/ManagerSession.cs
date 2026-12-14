@@ -355,6 +355,20 @@ public static class ManagerSession
     public static ManagerRecord WithMessage(ManagerRecord record, ManagerMessage message) =>
         record with { Messages = (record.Messages ?? []).Append(message).TakeLast(MessagesKept).ToList() };
 
+    /// <summary>
+    /// The user's messages the manager's page draws: those written today on <paramref name="zone"/>'s clock, oldest first.
+    /// </summary>
+    // TODAY'S CHAT ONLY (Deskbar task 76925d6c; the owner, a screenshot of the page showing the day before's bubbles and
+    // not the one he had just sent: "my message to manager is gone? these seem to be old messages, they shouldn't appear
+    // when i open the manager"). Until today's manager exists the stored record is the day before's, and the page drew its
+    // messages as if they were today's chat. A new day is a new chat (ManagerRecord's comment), so the page keeps a
+    // message by the day it was WRITTEN, not by the record it sits on: yesterday's are left out, and a message sent today
+    // is drawn even while it sits on yesterday's record (ManagerActions.Send puts it there until today's record exists,
+    // and a busy manager of yesterday's, which a new day never stops, gets it there for good).
+    public static IReadOnlyList<ManagerMessage> TodaysMessages(Maybe<ManagerRecord> record, DateOnly today, TimeZoneInfo zone) =>
+        record.Map(r => (r.Messages ?? []).Where(m => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(m.At, zone).DateTime) == today).ToList())
+            .GetValueOrDefault([]);
+
     // The user's own message, not one Deskbar typed: a wake carries the wake prefix (looked for anywhere, as
     // ManagerQuestion.AfterPrompt does), and a fresh manager's first turn is FirstMessage itself.
     static bool IsUsersMessage(string prompt) =>

@@ -89,6 +89,20 @@ public sealed class ManagerPageTests : IDisposable
         Assert.Equal($"message {ManagerSession.MessagesKept + 4}", record.Messages[^1].Text);
     }
 
+    // Deskbar task 76925d6c: the page drew the day before's bubbles on a new day. It keeps a message by the day it was
+    // written, whatever record it sits on.
+    [Fact]
+    public void TodaysMessages_leaves_out_the_day_befores()
+    {
+        var yesterday = new ManagerMessage(Guid.NewGuid(), at.AddDays(-1), "old");
+        var todays = Message(1);
+        var record = new ManagerRecord(Id, today.AddDays(-1), Messages: [yesterday, todays]);
+
+        Assert.Equal([todays], ManagerSession.TodaysMessages(Maybe.From(record), today, TimeZoneInfo.Utc));
+        Assert.Empty(ManagerSession.TodaysMessages(Maybe.From(record), today.AddDays(1), TimeZoneInfo.Utc));
+        Assert.Empty(ManagerSession.TodaysMessages(Maybe<ManagerRecord>.None, today, TimeZoneInfo.Utc));
+    }
+
     [Fact]
     public void Records_with_equal_messages_are_equal()
     {

@@ -1260,6 +1260,31 @@ public class ManagerActionsTests
         Assert.True(stored.Replying);
     }
 
+    // Deskbar task 76925d6c: a message sent while only the day before's record exists went into the queue alone, so the page
+    // showed nothing of it while today's manager started. It goes on the stored record at once (yesterday's question left
+    // alone), and the record the start makes takes it, once.
+    [Fact]
+    public void Send_on_a_new_day_stores_the_message_at_once_and_moves_it_to_todays_record()
+    {
+        using var rig = new Rig(wakes: true);
+        rig.Harness.Manager.SetManagerSession(new ManagerRecord(Earlier, Today.AddDays(-1)) { Question = "Which one?", AskedAt = Origin });
+
+        rig.Manager.Send("a new day", Maybe<TaskItem>.None);
+
+        var before = rig.Harness.Manager.State.Manager!;
+        Assert.Equal(Earlier, before.SessionId);
+        Assert.Equal("a new day", Assert.Single(before.Messages!).Text);
+        Assert.Equal("Which one?", before.Question);
+
+        rig.Settle();
+
+        var stored = rig.Harness.Manager.State.Manager!;
+        Assert.Equal(Today, stored.Day);
+        Assert.Equal(rig.Cli.NextId, stored.SessionId);
+        Assert.Equal("a new day", Assert.Single(stored.Messages!).Text);
+        Assert.True(stored.Replying);
+    }
+
     [Fact]
     public void Two_sends_during_a_pending_click_go_in_order()
     {

@@ -631,7 +631,9 @@ public sealed partial class TasksBoard : IDisposable
             // closes only once the terminal is on its way (review finding): a refusal leaves it open with the reason on it.
             OpenManagerTerminal = () => ReportManager(OpenManagerTerminal?.Invoke() ?? Result.Failure("The manager is not available."))
                 .Tap(HideManager),
-            ManagerMessages = () => manager.State.Manager?.Messages ?? [],
+            // Today's only (Deskbar task 76925d6c, ManagerSession.TodaysMessages): the day before's record must not fill a new day's page.
+            ManagerMessages = () => ManagerSession.TodaysMessages(Maybe.From(manager.State.Manager),
+                DateOnly.FromDateTime(this.now().LocalDateTime), TimeZoneInfo.Local),
             // The two menus a close can open in its place. A menu that a task window's close opened comes back here, and
             // closes that window too once the task is closed (AfterWindowMenu, see CLOSE IN A TASK WINDOW).
             StopClaudeAndClose = id => AfterWindowMenu(id, Close(id, stopClaude: true)),
