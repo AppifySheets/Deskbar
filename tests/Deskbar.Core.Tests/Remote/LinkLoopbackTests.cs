@@ -23,7 +23,8 @@ public class LinkLoopbackTests
     // the heartbeat tests measure, but on a loaded CI runner (50 sends queued on the thread pool at
     // once) a heartbeat can arrive late, the link is dropped as silent, and the sends after it fail
     // with "not connected" (Deskbar-reports #67). A minute of allowed silence takes that drop out of
-    // the tests that never meant to test it; the heartbeat itself still goes every 100 ms.
+    // the tests that never meant to test it; the heartbeat itself still goes every 100 ms, which is
+    // why Heartbeats_keep_last_seen_moving uses it too (Deskbar-reports #99).
     static readonly LinkTimings Steady = Fast with { SilenceLimit = TimeSpan.FromMinutes(1) };
 
     static readonly TimeSpan Ceiling = TimeSpan.FromSeconds(5);
