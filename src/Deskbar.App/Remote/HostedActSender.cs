@@ -30,7 +30,7 @@ namespace Deskbar.App.Remote;
 // An act that has waited GiveUp (two days) for its server is dropped and said on the task.
 //
 // What Takes says: the session's server is still paired, and its latest rows still name the session (a server keeps a
-// record a day after the session ended, so a comment then resumes it there), or no rows have come from it since this PC
+// record a week after the session ended, HostedBook.KeepEndedRecord, so a comment then resumes it there), or no rows have come from it since this PC
 // started (it may be asleep; the act waits). A connected server that does not offer HostedActs is an older Deskbar: Takes
 // says no, and the waker writes HostedNote, which says to update it. A session that joined less than JoinGrace ago is taken
 // even before the rows name it, since rows lag a fresh start and the server refuses a session it does not know anyway

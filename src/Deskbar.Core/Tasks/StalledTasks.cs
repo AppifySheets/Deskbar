@@ -139,6 +139,34 @@ namespace Deskbar.Core.Tasks;
 // in for the quiet clock after a restart, and a restart that forgets an ask only means the session is asked again.
 public static class StalledTasks
 {
+    /// <summary>
+    /// How the status line of a task handed back because NO session of it could be reached starts (Deskbar task a72cc5e5,
+    /// TaskBoard.HandBack's `unreached`, TaskService.NudgeUndelivered). Before this such a task kept its old line, such as
+    /// "Waiting for merge of Deskbar #1150 (CI running)" two days after the merge, so on the bar it read as work under way,
+    /// and the only trace of "it came to you" was a line deep in the thread. The old line follows after "Last: ", so where
+    /// the work stood is not lost. ManagerWakes reads the prefix too: a comment cannot wake such a task, so the manager
+    /// names it to the user instead of commenting.
+    /// </summary>
+    public const string UnreachedPrefix = "No Claude session of this task can be reached: Start Claude on it to go on.";
+
+    /// <summary>The status line a task handed back unreached gets: the prefix, then the old line after "Last: " when there was one.</summary>
+    public static string UnreachedLine(string statusLine) =>
+        statusLine.StartsWith(UnreachedPrefix, StringComparison.Ordinal) ? statusLine
+        : string.IsNullOrWhiteSpace(statusLine) ? UnreachedPrefix
+        : $"{UnreachedPrefix} Last: {statusLine.Trim()}";
+
+    /// <summary>Whether a task's status line says no session of it could be reached (<see cref="UnreachedLine"/>).</summary>
+    public static bool SaysUnreached(string statusLine) => statusLine.StartsWith(UnreachedPrefix, StringComparison.Ordinal);
+
+    /// <summary>
+    /// The old line back, once a session works on the task again (TaskBoard.TakeBack): what followed "Last: ", or empty.
+    /// A line that does not say unreached is returned as it is.
+    /// </summary>
+    public static string WithoutUnreached(string statusLine) =>
+        !SaysUnreached(statusLine) ? statusLine
+        : statusLine[UnreachedPrefix.Length..].TrimStart() is var rest && rest.StartsWith("Last: ", StringComparison.Ordinal) ? rest["Last: ".Length..]
+        : "";
+
     /// <summary>How long a Claude task may sit with no session working on it before it is handed back to Petre.</summary>
     public static readonly TimeSpan After = TimeSpan.FromMinutes(15);
 

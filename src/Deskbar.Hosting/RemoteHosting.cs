@@ -1305,7 +1305,7 @@ public sealed class RemoteHosting : IDisposable
 
     // REMOVING A FRESH WORKTREE (review of PR 1209, finding 1): nothing else would, since the server's own worktree sweep
     // judges by its own task board, which has no hosted tasks. Asked for when the leave act let the session go, and when the
-    // record is dropped from the book (a day after it ended, HostedBook.KeepEnded). Not when the record merely ends: a
+    // record is dropped from the book (a week after it ended, HostedBook.KeepEndedRecord). Not when the record merely ends: a
     // comment resumes an ended session in the same folder (Known). The folder goes only when it holds nothing origin lacks
     // (SessionMove.NotPushed: tracked changes, or commits no branch on origin has), no worktree of the clone lies inside it
     // (a session that made its own would lose it), and no live record uses it; otherwise it stays and the trace says why.
@@ -1435,9 +1435,9 @@ public sealed class RemoteHosting : IDisposable
         {
             // Judged as of when the list was read, not now (Deskbar task 38c80a1e, HostedBook.Seen): it can arrive minutes late.
             var next = book.Seen(listed, now, (_, row) => waiting.Contains(row.SessionId), read.ReadAt);
-            // Fresh records the book drops now (a day after they ended): their worktrees may go (RemoveFresh), on the pool.
+            // Fresh records the book drops now (a week after they ended, HostedBook.KeptFor): their worktrees may go (RemoveFresh), on the pool.
             book.Sessions.Where(s => s.Fresh && s.Folder.Length > 0 && next.Of(s.TaskId).HasNoValue).ToList()
-                .ForEach(s => _ = Task.Run(() => RemoveFresh(s.TaskId, s.Folder, "its record ended a day ago")));
+                .ForEach(s => _ = Task.Run(() => RemoveFresh(s.TaskId, s.Folder, "its record ended a week ago")));
             if (next != book)
             {
                 book = next;

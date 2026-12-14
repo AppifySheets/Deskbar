@@ -709,10 +709,12 @@ public static class ManagerSession
         $"\"Current task\", \"this task\", \"the open task\" mean the one named after \"{OpenTaskOpening}\"; with no such line none was open: ask which.",
         "You act when the user messages you, or when a message starts with \"Deskbar wake.\" (event wakes, ManagerWakes).",
         "On a Deskbar wake:",
-        $"- Each handed-back task not marked AGAIN: one comment ({shim} task comment <id> -) to wake its session.",
+        // UNREACHED (Deskbar task a72cc5e5, ManagerWakes.Message): no session of the task could be reached, so a comment
+        // wakes nothing; it is named to the user like an AGAIN one.
+        $"- Each handed-back task not marked AGAIN or UNREACHED: one comment ({shim} task comment <id> -) to wake its session.",
         "  If its status line says the next move is the user's, tell it to run task ask with that move.",
         "  Otherwise tell it to finish (a merged change once it is deployed) with task done, or carry on with the work.",
-        "- A task marked AGAIN gets no comment: its session stopped twice, so name it to the user in one line.",
+        "- A task marked AGAIN (its session stopped twice) or UNREACHED (no session can be reached) gets no comment: name it to the user in one line.",
         "- Run the overview only if the wake does not tell you enough.",
         // Task 6a87df67: the user, on the manager listing every merge and question after each wake: "manager doesn't have
         // to tell me each merge and needs you now", "tasks do it themselves already on the bar". Every task already shows

@@ -258,8 +258,22 @@ public class HostedTests
         var ended = book.Seen([], T0 + HostedBook.ListLag + TimeSpan.FromSeconds(1));
         Assert.Equal(HostedState.Ended, ended.Sessions[0].State);
         Assert.Equal(HostedState.Ended, Assert.Single(ended.Rows().Rows).State);
-        // And is dropped a day later.
-        Assert.Empty(ended.Seen([], T0 + HostedBook.ListLag + HostedBook.KeepEnded + TimeSpan.FromMinutes(1)).Sessions);
+        // Still kept two days later, so a comment can still resume it there (Deskbar task a72cc5e5: the three tasks whose
+        // sessions ended on a Friday were out of reach by the Monday), and dropped a week later.
+        var endedAt = ended.Sessions[0].Since;
+        Assert.Equal(HostedState.Ended, Assert.Single(ended.Seen([], endedAt + TimeSpan.FromDays(2)).Sessions).State);
+        Assert.Empty(ended.Seen([], endedAt + HostedBook.KeepEndedRecord + TimeSpan.FromMinutes(1)).Sessions);
+    }
+
+    // A refused start has nothing a comment could resume, so its record still goes a day later (HostedBook.KeptFor).
+    [Fact]
+    public void A_refused_record_is_dropped_a_day_later()
+    {
+        var a = Guid.NewGuid();
+        var refused = HostedBook.Empty.With(Session(a, HostedState.Refused));
+
+        Assert.Single(refused.Seen([], T0 + HostedBook.KeepEnded - TimeSpan.FromMinutes(1)).Sessions);
+        Assert.Empty(refused.Seen([], T0 + HostedBook.KeepEnded + TimeSpan.FromMinutes(1)).Sessions);
     }
 
     // A listed row without a process is a session whose process is gone: ended at once. Listed with one again (a

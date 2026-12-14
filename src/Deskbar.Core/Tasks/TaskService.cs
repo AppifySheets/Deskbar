@@ -2326,7 +2326,8 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     {
         if (!nudged.ContainsKey(id)) return;
         nudged = nudged.Remove(id);
-        var next = Board.HandBack(id, now());
+        // unreached (Deskbar task a72cc5e5): its status line says that no session can be reached, so the bar shows it.
+        var next = Board.HandBack(id, now(), unreached: true);
         if (ReferenceEquals(next, Board)) return;
         trace?.Invoke($"tasks: handed back {Line(next, id)}, the ask could not reach any of its sessions");
         Commit(next);

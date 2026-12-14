@@ -1617,7 +1617,10 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     /// status line, and carries the mark that lets <see cref="TakeBack"/> return it. Only an open, In progress task with
     /// sessions that is Claude's is handed back; anything else returns this same board.
     /// </summary>
-    public TaskBoard HandBack(Guid id, DateTimeOffset now) =>
+    // unreached (Deskbar task a72cc5e5): the ask could not reach ANY session of the task (TaskService.NudgeUndelivered), so
+    // nothing will carry it on until someone starts Claude on it. The status line says so (StalledTasks.UnreachedLine),
+    // keeping the old line after it, because the old one alone read on the bar as work under way.
+    public TaskBoard HandBack(Guid id, DateTimeOffset now, bool unreached = false) =>
         Tasks.FirstOrDefault(t => t.Id == id) is { IsOpen: true, Status: TaskStatus.InProgress, IsClaudes: true } task && task.Assignee.IsClaude
             ? Replaced(task.QuestionSetAside.HasValue
                 // A question Deskbar set aside while the session worked (task 8bd18246) that the session never settled nor
@@ -1626,7 +1629,11 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
                 // RepliedTasks.Restore normally does this on the first quiet poll; this is the fallback.
                 ? Restored(task, now)
                 // HandBackAsked (Deskbar task bb52a87a): every road here comes after an ask, unanswered or undeliverable.
-                : task with { Assignee = Assignee.Me, HandedBack = now, HandBackAsked = true, UpdatedAt = now })
+                : task with
+                {
+                    Assignee = Assignee.Me, HandedBack = now, HandBackAsked = true, UpdatedAt = now,
+                    StatusLine = unreached ? StalledTasks.UnreachedLine(task.StatusLine) : task.StatusLine,
+                })
             : this;
 
     /// <summary>
@@ -1637,7 +1644,13 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     // which is ordered by UpdatedAt (StalledTasks.Step).
     public TaskBoard TakeBack(Guid id, DateTimeOffset now, bool touch = true) =>
         Tasks.FirstOrDefault(t => t.Id == id) is { HandedBack.HasValue: true } task && task.Assignee.IsMe
-            ? Replaced(task with { Assignee = Assignee.Claude, HandedBack = Maybe<DateTimeOffset>.None, HandBackAsked = false, UpdatedAt = touch ? now : task.UpdatedAt })
+            // A line that said no session could be reached (HandBack's `unreached`, Deskbar task a72cc5e5) is no longer
+            // true: the old line comes back until the session writes its own.
+            ? Replaced(task with
+            {
+                Assignee = Assignee.Claude, HandedBack = Maybe<DateTimeOffset>.None, HandBackAsked = false, UpdatedAt = touch ? now : task.UpdatedAt,
+                StatusLine = StalledTasks.WithoutUnreached(task.StatusLine),
+            })
             : this;
 
     // --- snoozing (task 6da8d7eb; TaskItem.SnoozedUntil, TaskSnooze.cs) -----------------------------------------------
@@ -3017,9 +3030,17 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     // The same for a question Deskbar set aside (TaskItem.QuestionSetAside, task 8bd18246): it belongs to the In progress
     // stretch while the session works after Petre's reply. An ask, done, a status by hand or a close moves the task on, and
     // the old question no longer stands for anything, so it goes.
+    //
+    // A status line that says no session could be reached (HandBack's `unreached`, Deskbar task a72cc5e5) goes with the
+    // mark, the old line coming back (StalledTasks.WithoutUnreached), unless the change wrote a line of its own: a session
+    // that joined, an ask or done has reached the task, so the line would no longer be true.
     static TaskItem Unmarked(TaskItem was, TaskItem now) =>
         FinishedCloseKept(Unduplicated(SetAsideKept(now.HandedBack.HasValue && (now.Assignee != was.Assignee || now.Status != was.Status)
-            ? now with { HandedBack = Maybe<DateTimeOffset>.None, HandBackAsked = false }
+            ? now with
+            {
+                HandedBack = Maybe<DateTimeOffset>.None, HandBackAsked = false,
+                StatusLine = now.StatusLine == was.StatusLine ? StalledTasks.WithoutUnreached(now.StatusLine) : now.StatusLine,
+            }
             : now)));
 
     // "Close when finished" (TaskItem.CloseWhenFinished, Deskbar task 4283d685) belongs to an open task: once a change
