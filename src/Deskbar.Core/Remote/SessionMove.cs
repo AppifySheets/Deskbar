@@ -184,6 +184,32 @@ public static class SessionMove
         : Maybe<string>.None;
 
     /// <summary>
+    /// Whether a leave act's failure is the server's NotPushed refusal (work would stay behind, or git could not tell), as
+    /// opposed to the link failing or the server not answering (Deskbar-reports #104: only the refusal is overridden toward
+    /// this PC, SessionMover.HereAnyway).
+    /// </summary>
+    public static bool IsWorkRefusal(string error) =>
+        error.Contains("would stay behind", StringComparison.Ordinal)
+        || error.StartsWith("git could not tell whether", StringComparison.Ordinal);
+
+    /// <summary>
+    /// A NotPushed refusal's first sentence, what is there, without its advice ("Commit and push them first, ..."), for a
+    /// line that says the move went anyway. The folder path holds dots but never ". ".
+    /// </summary>
+    public static string WhatStayed(string refusal) =>
+        refusal.IndexOf(". ", StringComparison.Ordinal) is var cut and > 0 ? refusal[..cut] : refusal.TrimEnd('.');
+
+    /// <summary>
+    /// The message a session brought to this PC against its server's refusal is resumed with (Deskbar-reports #104): unlike
+    /// ResumeMessage's, its work did NOT all reach origin, so it is told where that work stayed.
+    /// </summary>
+    public static string ResumeAgainstRefusal(Guid taskId, string from, string stayed) =>
+        $"Deskbar moved this session from {from} to this PC (Restart on) although {from} refused: {stayed}. That work did NOT " +
+        $"come with it: it is still in the session's folder on {from}, and this folder has only what reached origin. Run git " +
+        $"fetch and look at what you have here (git status, git log) before you go on; redo or recover what is missing, or " +
+        $"tell the person what stayed on {from} if it matters.\n{SessionKeeper.TaskLine(taskId)}";
+
+    /// <summary>
     /// Every folder whose work a move checks (review of PR 3b): the folder the session joined from, the folder its
     /// transcript last worked in, and every worktree it worked in (WorktreeOwnership.WorkedIn). A session that entered a
     /// worktree after joining commits there, not in the folder it joined from. Distinct, case ignored, empty ones left out.

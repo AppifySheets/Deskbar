@@ -17,7 +17,8 @@ namespace Deskbar.App.Remote;
 // time. The order is chosen so nothing is lost and nothing runs twice:
 //   1. refusals that need nothing slow (no session, the target, a turn under way) come back at once, to the menu or the pipe;
 //   2. the work must be on origin: checked by this PC's git for a session here, by the server for a hosted one (the leave
-//      act, which also ends it there); refused with the reason, nothing stopped;
+//      act, which also ends it there); refused with the reason, nothing stopped. Toward THIS PC a server's refusal does not
+//      stop it (HereAnyway, Deskbar-reports #104): the session is ended there with its folder left as it is, and comes here;
 //   3. the session is ended where it runs (End here, the leave act there), so two copies never run;
 //   4. the transcript is fetched (from the mirror, caught up once more, for a hosted session) and sent to the target in
 //      chunks (TranscriptPut, each answered), or copied into this PC's projects folder for a move here;
@@ -348,7 +349,11 @@ public sealed class SessionMover : IDisposable
         // ended session too: its folder may still hold work nobody pushed.
         var left = await askServer(taskId, session, HostedActKind.Leave, "", LeaveWithin);
         if (left.IsFailure && !await LeftAnyway(session, server, left.Error))
-            return Result.Failure<string>($"{from} did not let it go: {left.Error}");
+            // To this PC the session comes anyway over the server's refusal to leave work behind (Deskbar-reports #104,
+            // HereAnyway). Any other failure (no answer, the link down) may leave it running there, so it still refuses.
+            return target.Here && SessionMove.IsWorkRefusal(left.Error)
+                ? await HereAnyway(taskId, session, from, left.Error)
+                : Result.Failure<string>($"{from} did not let it go: {left.Error}");
         // Ended there: the board says so now, not at the server's next rows.
         tasks.SessionEnded(session.Id);
         var transcript = await mirror.CatchUp(taskId, session, CatchUpWithin);
@@ -356,6 +361,52 @@ public sealed class SessionMover : IDisposable
         return target.Here
             ? await ToHere(taskId, session, transcript.Value, from)
             : await ToServer(taskId, session, target, transcript.Value, hosted.Value, session.Folder, from);
+    }
+
+    // "RESTART ON THIS PC" THAT THE SERVER REFUSED (Deskbar-reports #104, Deskbar task b98773f1). Petre, 2026-12-14: "it
+    // should start on this pc if remote is fucked up" and "it can't restart on local either". A session waiting on a
+    // question at its start on IT-PC094 took no comments, and "Restart on This PC" was refused because its worktree there
+    // had uncommitted changes, so the task could run nowhere. The leave act refuses to protect work that would stay behind;
+    // toward this PC nothing is lost by going anyway, as long as the server's folder is left as it is: the End act ends the
+    // session and, unlike a leave, does not remove the fresh worktree (RemoteHosting.Act), so the changes stay there.
+    //
+    // Only the server's own NotPushed refusal is overridden (SessionMove.IsWorkRefusal; review finding 4): a link that
+    // failed, or a server with no record of the session, may leave it running there, so those still refuse. In order:
+    //   1. End there; a refused End starts nothing here.
+    //   2. The thread says where the work stayed BEFORE anything starts here (review finding 1), and the refusal is filed.
+    //   3. With its conversation mirrored here it resumes here (ToHere), told that its work did NOT reach origin. Only when
+    //      the server has no transcript of it (a session that never got going) does a new session start here instead; any
+    //      other catch-up failure fails as a move does, and a second Restart on retries (review finding 3).
+    //   4. A new session's old hosted entry is marked ended by him (review finding 2), so no server row joins it back beside
+    //      the new one and no comment goes to it there.
+    async Task<Result<string>> HereAnyway(Guid taskId, TaskSession session, string from, string why)
+    {
+        var ended = await askServer(taskId, session, HostedActKind.End, "", LeaveWithin);
+        if (ended.IsFailure)
+            return Result.Failure<string>($"{from} did not let it go: {why} It could not be ended there either, so nothing started here: {ended.Error}");
+        tasks.SessionEnded(session.Id);
+        var stayed = SessionMove.WhatStayed(why);
+        Say(taskId, $"{from} did not let session {Short(session.Id)} go ({stayed}). Deskbar ended it there and brings it to this PC anyway; " +
+                    $"that work stays in the session's folder on {from}.");
+        starts.FileRefusal(taskId, from, why, RefusedAct.Leave);
+        var transcript = await mirror.CatchUp(taskId, session, CatchUpWithin);
+        if (transcript.IsSuccess)
+            return await ToHere(taskId, session, transcript.Value, from, SessionMove.ResumeAgainstRefusal(taskId, from, stayed));
+        if (transcript.Error != HostedTranscripts.NoTranscript)
+            return Result.Failure<string>($"it was ended on {from}, but {transcript.Error}. Restart it on this PC again to retry.");
+        var fresh = tasks.EndedByUser(taskId, session.Id)
+            .Bind(() => tasks.SetStartOn(taskId, SessionHosting.Here))
+            // The line it had (waiting on a question on the server) would go into the new session's brief.
+            .Bind(() => tasks.SetStatusLine(taskId, $"Started on this PC: {from} would not let its session go."));
+        if (fresh.IsFailure) return Result.Failure<string>($"it was ended on {from}, but no session could start here: {fresh.Error}");
+        if (tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId) is not { IsOpen: true } task)
+            return Result.Failure<string>($"it was ended on {from}, and the task was closed meanwhile, so no session started here.");
+        // His click (uncapped): "Restart on" is his act. The pin above keeps it off the servers.
+        var started = await sessions.Start(task, session.Folder, capped: false);
+        return started.IsFailure
+            ? Result.Failure<string>($"it was ended on {from}, which had no conversation of it to bring, and a new session did not start here: {started.Error}")
+            : $"{from} had no conversation of session {Short(session.Id)} to bring (it never got going there), so a new session started on this PC. " +
+              $"The task's sessions start here from now on (task start {taskId} --on auto undoes that).";
     }
 
     // A leave act that went unanswered in time (review of PR 3b) may still have ended the session: a session that was live
@@ -442,7 +493,8 @@ public sealed class SessionMover : IDisposable
 
     // ---- to this PC ----
 
-    async Task<Result<string>> ToHere(Guid taskId, TaskSession session, string mirrored, string from)
+    // `message`: what it is resumed with; none for a plain move (SessionMove.ResumeMessage), HereAnyway's otherwise.
+    async Task<Result<string>> ToHere(Guid taskId, TaskSession session, string mirrored, string from, string? message = null)
     {
         var folder = session.Folder;
         // The work came by origin: fetched here, so the session can bring its branch up to date (its message says how). A
@@ -472,7 +524,7 @@ public sealed class SessionMover : IDisposable
             .Bind(() => tasks.SetStartOn(taskId, SessionHosting.Here))
             .Bind(() => tasks.Join(taskId, here));
         if (joined.IsFailure) return Result.Failure<string>(joined.Error);
-        var resumed = await sessions.ResumeWith(taskId, here, SessionMove.ResumeMessage(taskId, from, "this PC", startsFrom), reason: WakeReason.UserStart);
+        var resumed = await sessions.ResumeWith(taskId, here, message ?? SessionMove.ResumeMessage(taskId, from, "this PC", startsFrom), reason: WakeReason.UserStart);
         return resumed.IsFailure
             ? Result.Failure<string>($"its transcript is here, but the resume failed: {resumed.Error}. Open it to try again.")
             : $"Session {Short(session.Id)} left {from} and runs on this PC again, with its conversation. " +

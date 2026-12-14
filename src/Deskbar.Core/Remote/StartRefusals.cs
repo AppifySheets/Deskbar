@@ -19,6 +19,12 @@ namespace Deskbar.Core.Remote;
 // starts those. They keep the old way, skipped for two minutes and placed again, and file nothing: there is no cause to fix.
 //
 // Pure text and a board lookup; HostedStarts does the filing and assigning.
+/// <summary>
+/// What the server refused: a start sent to it, a restart there (resuming a session moved to it), or letting a session
+/// it runs go to this PC ("Restart on" this PC, Deskbar-reports #104).
+/// </summary>
+public enum RefusedAct { Start, Resume, Leave }
+
 public static class StartRefusals
 {
     /// <summary>The line in a filed task's description that names its cause (see the header).</summary>
@@ -53,29 +59,44 @@ public static class StartRefusals
                              || p.Trim().Equals("Deskbar restarted on the server during the start.", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>The note on the refused task that names the filed one.</summary>
-    public static string Filed(string machine, Guid filedId) =>
-        $"{machine} refused to start this task; Deskbar filed it as task {Short(filedId)} for the cause to be fixed.";
+    public static string Filed(string machine, Guid filedId, RefusedAct act = RefusedAct.Start) =>
+        $"{machine} {(act == RefusedAct.Leave ? "would not let this task's session go" : "refused to start this task")}; " +
+        $"Deskbar filed it as task {Short(filedId)} for the cause to be fixed.";
 
     /// <summary>The filed task's title.</summary>
-    public static string Title(string machine) => $"{machine} refused to start a task";
+    public static string Title(string machine, RefusedAct act = RefusedAct.Start) =>
+        act == RefusedAct.Leave ? $"{machine} would not let a session go" : $"{machine} refused to start a task";
 
     /// <summary>
     /// The filed task's description: what was refused, the server's own words, what Deskbar did instead, and what is asked.
     /// The key line comes last so a person reads the story first.
     /// </summary>
-    public static string Description(string machine, string problem, Guid taskId, string taskTitle, bool restart, string key) =>
-        $"Deskbar task {Short(taskId)} \"{taskTitle}\" was refused by {machine} when it {(restart ? "was to resume its session there" : "was sent there to start")}.\n\n"
+    public static string Description(string machine, string problem, Guid taskId, string taskTitle, RefusedAct act, string key) =>
+        $"Deskbar task {Short(taskId)} \"{taskTitle}\" was refused by {machine} when {act switch
+        {
+            RefusedAct.Resume => "its session was to resume there",
+            RefusedAct.Leave => $"its session was to leave {machine} for this PC",
+            _ => "it was sent there to start",
+        }}.\n\n"
         + $"{machine} said: {Said(problem)}\n\n"
-        + (restart
-            ? "Deskbar gave the restart up at once and put the session back where it ran before, so it carries on there.\n\n"
-            : "Deskbar started it on this PC instead (or on another server with room), so the work did not wait.\n\n")
+        + act switch
+        {
+            RefusedAct.Resume => "Deskbar gave the restart up at once and put the session back where it ran before, so it carries on there.\n\n",
+            RefusedAct.Leave => $"Deskbar ended the session on {machine} and brought it to this PC anyway. What it refused over stays in the session's folder on {machine}.\n\n",
+            _ => "Deskbar started it on this PC instead (or on another server with room), so the work did not wait.\n\n",
+        }
         + $"Find out why {machine} refused it and fix the cause, in Deskbar if it is a Deskbar fault, or say what has to change on {machine}. "
         + "Each further start refused for the same reason is added below as a comment.\n\n"
         + KeyPrefix + key;
 
     /// <summary>The comment a further refusal with the same cause adds to the filed task.</summary>
-    public static string Again(string machine, string problem, Guid taskId, string taskTitle, bool restart) =>
-        $"{machine} refused Deskbar task {Short(taskId)} \"{taskTitle}\" too{(restart ? " (a restart there)" : "")}: {Said(problem)}";
+    public static string Again(string machine, string problem, Guid taskId, string taskTitle, RefusedAct act) =>
+        $"{machine} refused Deskbar task {Short(taskId)} \"{taskTitle}\" too{act switch
+        {
+            RefusedAct.Resume => " (a restart there)",
+            RefusedAct.Leave => " (a restart on this PC)",
+            _ => "",
+        }}: {Said(problem)}";
 
     /// <summary>The open task already filed for this cause, if any (see the header).</summary>
     public static Maybe<TaskItem> OpenFor(TaskBoard board, string key) =>

@@ -52,7 +52,7 @@ public class StartRefusalsTests
     {
         var problem = new string('x', 229) + " tail of a long git error";
         var key = StartRefusals.KeyOf("IT-PC094", problem);
-        var board = Board(StartRefusals.Description("IT-PC094", problem, Guid.NewGuid(), "Work", restart: false, key));
+        var board = Board(StartRefusals.Description("IT-PC094", problem, Guid.NewGuid(), "Work", RefusedAct.Start, key));
 
         Assert.False(key.EndsWith(' '));
         Assert.True(StartRefusals.OpenFor(board, key).HasValue);
@@ -79,7 +79,7 @@ public class StartRefusalsTests
     {
         var key = StartRefusals.KeyOf("A", "at its cap");
         var refused = Guid.NewGuid();
-        var filed = Board(StartRefusals.Description("A", "at its cap", refused, "Work", restart: false, key));
+        var filed = Board(StartRefusals.Description("A", "at its cap", refused, "Work", RefusedAct.Start, key));
 
         Assert.Equal(filed.Tasks[0].Id, StartRefusals.OpenFor(filed, key).Value.Id);
         Assert.True(StartRefusals.OpenFor(filed, StartRefusals.KeyOf("B", "at its cap")).HasNoValue);
@@ -92,13 +92,14 @@ public class StartRefusalsTests
     public void The_description_names_the_refused_task_the_words_and_what_Deskbar_did()
     {
         var refused = Guid.Parse("1ad6d8b4-0285-409c-a793-8c65d9bd75ae");
-        var text = StartRefusals.Description("IT-PC094", "no access to the repo", refused, "Review PR", restart: false, "k");
+        var text = StartRefusals.Description("IT-PC094", "no access to the repo", refused, "Review PR", RefusedAct.Start, "k");
 
         Assert.Contains("Deskbar task 1ad6d8b4 \"Review PR\"", text);
         Assert.Contains("IT-PC094 said: no access to the repo", text);
         Assert.Contains("started it on this PC", text);
         Assert.EndsWith(StartRefusals.KeyPrefix + "k", text);
-        Assert.Contains("put the session back", StartRefusals.Description("IT-PC094", "x", refused, "Review PR", restart: true, "k"));
+        Assert.Contains("put the session back", StartRefusals.Description("IT-PC094", "x", refused, "Review PR", RefusedAct.Resume, "k"));
+        Assert.Contains("brought it to this PC anyway", StartRefusals.Description("IT-PC094", "x", refused, "Review PR", RefusedAct.Leave, "k"));
     }
 
     static TaskBoard Board(string description)

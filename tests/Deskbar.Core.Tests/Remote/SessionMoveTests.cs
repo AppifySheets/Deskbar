@@ -392,4 +392,18 @@ public sealed class SessionMoveTests : IDisposable
         Assert.Equal(saved.Moves[0].Arguments, read.Moves[0].Arguments);
         Assert.Equal(target, read.Moves[0].Target);
     }
+
+    // Deskbar-reports #104: only the server's own refusal to leave work behind is overridden toward this PC, and the line
+    // that says so keeps what is there without the advice to commit first.
+    [Fact]
+    public void A_work_refusal_is_told_apart_from_a_link_failure_and_keeps_its_first_sentence()
+    {
+        var refusal = SessionMove.NotPushed(@"D:\users\x\remote-work\stock\.claude\worktrees\remote-main-67e606e2",
+            new SessionMove.WorkFacts(true, 0)).Value;
+
+        Assert.True(SessionMove.IsWorkRefusal(refusal));
+        Assert.False(SessionMove.IsWorkRefusal("no answer within 90 seconds"));
+        Assert.False(SessionMove.IsWorkRefusal("the other PC is not connected"));
+        Assert.Equal(@"D:\users\x\remote-work\stock\.claude\worktrees\remote-main-67e606e2 has uncommitted changes", SessionMove.WhatStayed(refusal));
+    }
 }

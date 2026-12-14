@@ -314,7 +314,7 @@ public class HostedStartsTests
         Assert.Equal(from.Id, SessionOf(rig, task.Id).Host.Value);
         Assert.Empty(rig.StartedHere);
         Assert.Contains(rig.Tasks.Board.Tasks.First(t => t.Id == task.Id).Comments, c => c.Markdown.Contains("was given up") && c.Markdown.Contains("Restart on again"));
-        Assert.Contains(rig.Tasks.Board.Tasks, t => t.Title == StartRefusals.Title("B") && t.Description.Contains("resume its session"));
+        Assert.Contains(rig.Tasks.Board.Tasks, t => t.Title == StartRefusals.Title("B") && t.Description.Contains("its session was to resume there"));
     }
 
     // Finding 2: a Running row of another session of the task on the target is not the restart's answer, and must not join
