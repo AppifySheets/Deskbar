@@ -201,6 +201,31 @@ public static class ClaudeStart
     //    with Remote Control on keeps it until its task is finished; only new starts are covered.
     public const string RemoteControlOff = """{"remoteControlAtStartup":false}""";
 
+    // A TASK SESSION SIGNS WITH ITS MODEL, NOT CLAUDE CODE (Deskbar task d9c2b62c, Petre: "all prs and claude-made items
+    // should carry model name and version, opus5.5, not generated with claude code"; a colleague's pull request had ended
+    // with "Generated with Claude Code"). Claude Code adds that footer to pull requests, and a Co-Authored-By trailer to
+    // commits, through a system reminder built from the `attribution` setting (the older includeCoAuthoredBy turns on
+    // its defaults). A personal CLAUDE.md that says otherwise does not reach a colleague's machine, so the start brings
+    // its own setting. Its text cannot carry the model's name: Deskbar passes an alias ("opus"), the alias moves to a new
+    // version on its own, and /model can switch a running session. So the text names what to write, and the session,
+    // which knows its own model, writes it. Probed 2026-12-14 on IT-PC094 (user settings includeCoAuthoredBy true,
+    // `claude -p --model haiku --settings` with this attribution): the reminder said "End git commit messages with:
+    // *<your model ...>*", the --settings layer won over the user's file, and the session's last line was "*haiku5.5*".
+    // Not on the investigators (MemoryInvestigator, UsageInvestigation): they open no pull request and commit nothing.
+    /// <summary>
+    /// The attribution a task session's commits and pull requests end with: one italic line with the model's short name
+    /// and version, such as <c>*opus5.5*</c> (see above). The angle brackets mark what the session fills in.
+    /// </summary>
+    public const string ModelSignature = "*<your model's short name and version, such as opus5.5>*";
+
+    /// <summary>
+    /// The settings layer a task session starts and moves with: Remote Control held off (<see cref="RemoteControlOff"/>)
+    /// and the commit and pull request attribution set to <see cref="ModelSignature"/>, which replaces Claude Code's
+    /// "Generated with Claude Code" footer and its Co-Authored-By trailer.
+    /// </summary>
+    public const string TaskSettings =
+        $$$"""{"remoteControlAtStartup":false,"attribution":{"commit":"{{{ModelSignature}}}","pr":"{{{ModelSignature}}}"}}""";
+
     // EVERY SESSION DESKBAR STARTS COMPACTS AT 400K (task bb2edec8, 2026-11-29; it replaced the 200K of task 1dd62279).
     // On the 1M-window models Claude Code compacts on its own only near 967K tokens, so before PR 765 Deskbar's sessions
     // sat at 200K to 495K uncompacted. The first window, 200K, came from a replay of three days of transcripts priced in
@@ -262,13 +287,13 @@ public static class ClaudeStart
 
     /// <summary>
     /// The arguments of `claude` that start a background session on the task: always with <c>--model</c>, the 400K
-    /// auto-compaction window (<see cref="AutoCompact"/>), Remote Control held off (<see cref="RemoteControlOff"/>), the
+    /// auto-compaction window (<see cref="AutoCompact"/>), the settings layer (<see cref="TaskSettings"/>), the
     /// session named after the task (<see cref="SessionName"/>), then the first message. A plain `claude --bg --resume`
     /// keeps the model and the window the session started with (measured: it wakes "with its saved options"), so only the
     /// start names them, provided the resume does not follow a stop at once (<see cref="ResumeAfterStop"/>).
     /// </summary>
     public static IReadOnlyList<string> Arguments(TaskItem task, string model, bool runsSkill = false) =>
-        ["--bg", "--model", model, .. AutoCompact, "--settings", RemoteControlOff, BypassInCycle, .. NameArgument(task.Title), FirstMessage(task, runsSkill)];
+        ["--bg", "--model", model, .. AutoCompact, "--settings", TaskSettings, BypassInCycle, .. NameArgument(task.Title), FirstMessage(task, runsSkill)];
 
     // A SESSION ON A SERVER IS TOLD HOW TO COME BACK (Deskbar task baf4e710). Sessions placed on a server that found their
     // task needed the PC that keeps the task list (its infisical, production access, scripts outside the repo) parked the
