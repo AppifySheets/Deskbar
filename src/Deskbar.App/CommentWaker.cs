@@ -268,6 +268,8 @@ sealed class CommentWaker : IDisposable
     // The press's own words go after the unread ones (WithUnread) and are worded as his comment (SessionBriefing.Commented),
     // so the prompt opens as a comment's does whichever way it goes. They ask for the waiting messages, and stand alone when
     // nothing was left unread (the turn took them at a tool call while the stop ran), so a lone press still reads well.
+    // Only the stop road, though (IsPress): anywhere else the press goes nowhere and says so, rather than adding its pointer
+    // to the inbox or resuming a session with the pointer alone (DeliverOnce).
     // No CommentId: nothing new is kept in the queue's file (PendingComments), the comments it is about were already
     // delivered there, and a restart forgets a press, which is his to repeat.
     Delivery StopAndSendNow(Guid taskId) =>
@@ -277,11 +279,20 @@ sealed class CommentWaker : IDisposable
             StopsTurn = true,
             MidTurn = true,
             Reason = WakeReason.UserComment,
+            IsPress = true,
             Carries = tasks.Board.Tasks.Where(t => t.Id == taskId).SelectMany(t => t.Comments)
                 .Where(TaskService.WaitsForClaude)
                 .Select(c => c.Id).ToList(),
-            Unsent = "No session of this task can be resumed, so nothing was stopped for your messages.",
+            Unsent = PressNotStoppedLine,
         };
+
+    // Whether a comment is still his and marked "sent, not read yet" (a press's Carries, DeliverOnce).
+    bool StillWaits(Guid commentId) =>
+        tasks.Board.Tasks.SelectMany(t => t.Comments).Any(c => c.Id == commentId && TaskService.WaitsForClaude(c));
+
+    // The thread's line for a press that found no turn to stop (DeliverOnce).
+    internal const string PressNotStoppedLine =
+        "Nothing was stopped: no session of this task runs in the background where Deskbar can stop it. Your messages wait for it as they were.";
 
     // The press's words to the session (StopAndSendNow), as his comment.
     internal const string StopAndSendWords =
@@ -1035,6 +1046,8 @@ sealed class CommentWaker : IDisposable
         // Carries: the comments a delivery without a CommentId of its own is about, for their marks (CommentOf): a "Stop
         // and send" press carries his comments still marked Sent (Deskbar task 7db38826, StopAndSendNow). Empty otherwise.
         public IReadOnlyCollection<Guid> Carries { get; init; } = [];
+        // IsPress: a "Stop and send" press (StopAndSendNow), which only ever takes the stop road (DeliverOnce).
+        public bool IsPress { get; init; }
         // At: when such a comment, or a kept watch nudge, first joined the queue, set only on one queued again after a restart.
         public Maybe<DateTimeOffset> At { get; init; }
         // NudgeId: set on a watch nudge worth keeping across a restart (Deskbar task 2d78c194, KeepsAcrossRestart): its entry
@@ -1077,7 +1090,9 @@ sealed class CommentWaker : IDisposable
         // resume of its session. A skill only typing runs (Typing) is not typed into the batch's session, since it was not
         // typed there: it goes as words. Only a comment (the user's or the manager's, CommentDelivery) is carried; Deskbar's
         // own messages about the subtask are about a session it no longer has, and fall to the note rule below.
-        if (delivery.CommentId.HasValue && tasks.Board.BatchOf(taskId) is { HasValue: true } batch
+        // A "Stop and send" press (IsPress, Deskbar task 7db38826) is carried the same way: the comments it is about wait in
+        // the batch session's inbox, so that is the session to stop.
+        if ((delivery.CommentId.HasValue || delivery.IsPress) && tasks.Board.BatchOf(taskId) is { HasValue: true } batch
             && tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId) is { } subtask)
         {
             // A batch with no session yet has nobody to take it (review of the branch, finding 4): said on the subtask, not
@@ -1197,6 +1212,25 @@ sealed class CommentWaker : IDisposable
         var underDialog = stopsTurn && plan is WakePlan.StopThenResume(var stoppedSession, _)
             && listed.Any(agent => agent.SessionId == stoppedSession.Id && AnswersDialog(delivery, agent));
         if (delivery.StopsTurn && !stopsTurn) NotStoppable(taskId, planned, listed);
+        // A "STOP AND SEND" PRESS ONLY EVER STOPS (Deskbar task 7db38826, review of the branch, findings 3 to 5). Its own
+        // words are only a pointer to the comments already waiting, so on any road but the stop they would add a message
+        // to the inbox per press, or resume or start a session with the pointer alone and mark the waiting comments read
+        // while their words still sit in the old inbox. So a press that does not stop goes nowhere and says why, unless
+        // NotStoppable just did. A hosted session's press goes to its server, which stops it or leaves it in the inbox.
+        // And a press whose comments were all read meanwhile (a double click, a press that waited in the queue) stops
+        // nothing: the turn already took them.
+        if (delivery.IsPress && !delivery.Carries.Any(StillWaits))
+        {
+            trace?.Invoke($"comment waker: a stop and send on {taskId} found nothing waiting any more");
+            return System.Reactive.Unit.Default;
+        }
+        if (delivery.IsPress && !stopsTurn && plan is not WakePlan.Server)
+        {
+            trace?.Invoke($"comment waker: a stop and send on {taskId} had no turn to stop ({plan.GetType().Name})");
+            if (!(planned is WakePlan.Inbox(var shown) && listed.Any(agent => agent.SessionId == shown && agent is { Background: false, HasProcess: true } && InTurn(agent))))
+                tasks.Note(taskId, PressNotStoppedLine);
+            return System.Reactive.Unit.Default;
+        }
         // THE MACHINE-BUSY PAUSE (task c454d19a, MidTurnOnly): only into a running turn, the way a comment reaches one (the
         // Inbox case below, with a live waiter and a turn running). A session whose turn ended meanwhile is not woken to be
         // told to wait: the message is dropped, and BusyPause has nothing to carry on for it either.
@@ -1368,6 +1402,9 @@ sealed class CommentWaker : IDisposable
                     // The words already composed go on as they are (review, finding 1): Compose takes the inbox for a
                     // restart or a stranded comment's retry, and run again it would find it empty and lose them. A typed
                     // comment keeps its Typing, which only reads.
+                    // A press (IsPress) has nothing of its own to deliver: the line above said the stop failed, and its
+                    // comments still wait where they were.
+                    if (delivery.IsPress) return System.Reactive.Unit.Default;
                     var composed = message;
                     return await DeliverOnce(delivery with { StopsTurn = false, Compose = typed.HasValue ? delivery.Compose : _ => Task.FromResult(composed) }, listed);
                 }

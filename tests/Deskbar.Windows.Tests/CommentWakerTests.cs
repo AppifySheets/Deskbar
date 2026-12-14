@@ -1146,6 +1146,27 @@ public sealed partial class CommentWakerTests : IDisposable
         Assert.DoesNotContain(tasks.Board.Tasks.Single().Comments, TaskService.WaitsForClaude);
     }
 
+    // A press to a session Deskbar cannot stop (a terminal window) adds nothing to what waits: no second message in its
+    // mid-turn file, no resume, only the line saying why (review of Deskbar task 7db38826's branch, finding 3).
+    [Fact]
+    public void Stop_and_send_to_a_terminal_session_adds_no_message()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        MidTurn("aaaaaaaa-1");
+        live.OnNext([Running("aaaaaaaa-1", background: false) with { Busy = true }]);
+        using var waker = Waker();
+        tasks.Comment(id, Maybe<string>.None, "what are you doing?");
+        var waiting = Assert.Single(tasks.Board.Tasks.Single().Comments, TaskService.WaitsForClaude);
+
+        Assert.True(tasks.StopAndSend(waiting.Id).IsSuccess);
+
+        Assert.Empty(stopped);
+        Assert.Empty(resumed);
+        Assert.DoesNotContain(CommentWaker.StopAndSendWords, File.ReadAllText(NowPath("aaaaaaaa-1")));
+        Assert.Equal(CommentWaker.NotStoppableLine, Assert.Single(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar).Markdown);
+        Assert.Contains(tasks.Board.Tasks.Single().Comments, TaskService.WaitsForClaude);
+    }
+
     // With nothing unread, the thread says only that the turn was stopped.
     [Fact]
     public void A_stop_and_send_comment_with_nothing_unread_says_the_turn_was_stopped()
