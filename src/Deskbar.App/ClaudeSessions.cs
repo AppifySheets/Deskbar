@@ -4125,13 +4125,15 @@ public sealed partial class ClaudeSessions : IDisposable
     // Given up, the last read's row decides the words (GaveUpWaiting, Deskbar-reports #32): `waitingLine` for a recent row
     // with no process and no transcript, `notListed` otherwise (and always when `waitingLine` is null, as for the manager's
     // resume, whose session has a transcript). A list that cannot be read has no row.
-    IObservable<Result<ClaudeAgent>> Found(string id, string folder, int attemptsLeft, string notListed, string? waitingLine) =>
+    // `pause` is the wait between reads: FindPause unless given (the manager's late wait reads less often, ManagerLatePause).
+    IObservable<Result<ClaudeAgent>> Found(string id, string folder, int attemptsLeft, string notListed, string? waitingLine,
+        TimeSpan? pause = null) =>
         OffThread(() => cli.Run(AgentsArguments, null, ReadTimeout))
             .Select(read => read.Bind(ClaudeAgents.Parse).GetValueOrDefault(Array.Empty<ClaudeAgent>()))
             .SelectMany(list => list.TryFirst(agent => Matches(agent, id) && agent.HasProcess) is { HasValue: true } found
                 ? Observable.Return(Result.Success(found.Value))
                 : attemptsLeft > 1
-                    ? Observable.Timer(FindPause, scheduler).SelectMany(_ => Found(id, folder, attemptsLeft - 1, notListed, waitingLine))
+                    ? Observable.Timer(pause ?? FindPause, scheduler).SelectMany(_ => Found(id, folder, attemptsLeft - 1, notListed, waitingLine, pause))
                     : Observable.Return(Result.Failure<ClaudeAgent>(
                         GaveUpWaiting(list.TryFirst(agent => Matches(agent, id)), folder, notListed, waitingLine))));
 
@@ -4151,15 +4153,62 @@ public sealed partial class ClaudeSessions : IDisposable
                     : ClaudeAgents.ShortIdFromStart(output).ToResult($"Claude did not say which session it started: {output}"))
                 // A START (no session id given) listed with no process and no transcript at the end is waiting on a question
                 // (Deskbar-reports #32). A resume has its old transcript, so it keeps the old wording.
-                .Match(id => Found(id, folder, FindAttempts,
-                        $"Claude started session {id}, but did not list it within {FindAttempts * FindPause.TotalSeconds:0} seconds, so no window was opened on it.",
-                        sessionId is null ? WaitingAtStart.ManagerLine(id, folder) : null),
+                .Match(id => sessionId is null
+                        ? ManagerStartFound(id, folder)
+                        : Found(id, folder, FindAttempts,
+                            $"Claude started session {id}, but did not list it within {FindAttempts * FindPause.TotalSeconds:0} seconds, so no window was opened on it.",
+                            null),
                     error => Observable.Return(Result.Failure<ClaudeAgent>(error))))
             // A fault the CLI did not turn into a Result is a failure like any other, never a dispatcher crash.
             .Catch((Exception e) => Observable.Return(Result.Failure<ClaudeAgent>(e.Message)))
             .TakeUntil(stopping)
             .DefaultIfEmpty(Result.Failure<ClaudeAgent>("Deskbar closed before the session was found."))
             .ToTask();
+
+    // A MANAGER START CLAUDE CODE LISTS LATE (Deskbar task "would this be reported automatically?", 2026-12-14). On a busy
+    // machine `claude --bg` printed the new manager's short id, so the session existed, but `claude agents --json` had not
+    // listed it after the usual wait (FindAttempts reads, about twelve seconds). The click then showed a modal box, "Deskbar
+    // could not open the manager session: Claude started session ..., but did not list it within 12 seconds", which said a
+    // start that worked had failed, and opened no window once the session did show. A task's start stopped treating this
+    // as a failure long ago (LateListing, task 2d7d202f); the manager's was left out because it has no task and no claim.
+    //
+    // So a manager start reads the list the usual way first, and when the session is simply not listed yet (not waiting on
+    // a question at its start: that keeps WaitingAtStart.ManagerLine and its box, since it needs the user), it keeps
+    // reading, ManagerLatePause apart, until LateListing.HoldsFor has passed since the start. Found then, it is answered
+    // exactly as a prompt find is: ManagerActions stores it as today's manager and attaches when the click asked for a
+    // window. The click's `pending` stays held all that while, so another click or a wake cannot start a second manager
+    // beside the late one. Only after HoldsFor does the user hear about it, and the words say what the next click does
+    // (ManagerStep.Claim takes over a session running in the manager folder).
+    //
+    // The late wait checks the waiting-at-start case once more at its end, with the same rule, because a session can be
+    // listed with no process for the first time during it.
+    IObservable<Result<ClaudeAgent>> ManagerStartFound(string id, string folder)
+    {
+        var notListedYet = $"Claude started session {id}, but did not list it within {FindAttempts * FindPause.TotalSeconds:0} seconds.";
+        var waiting = WaitingAtStart.ManagerLine(id, folder);
+        return Found(id, folder, FindAttempts, notListedYet, waiting)
+            .SelectMany(first => first.IsFailure && first.Error == notListedYet
+                ? Observable.Defer(() =>
+                {
+                    trace?.Invoke($"claude sessions: manager start {id} not listed after {FindAttempts * FindPause.TotalSeconds:0} s, still looking for up to {LateListing.HoldsFor.TotalMinutes:0} minutes");
+                    return Found(id, folder, ManagerLateAttempts, ManagerNotListedLine(id), waiting, ManagerLatePause);
+                })
+                : Observable.Return(first));
+    }
+
+    // The late wait's reads: one every ManagerLatePause until LateListing.HoldsFor has passed since the start (the first
+    // wait's FindAttempts reads took the rest). Five seconds apart, since each read runs `claude agents --json` on a machine
+    // that is already slow, and the window coming a few seconds later than it could matters less than adding to its load.
+    internal static readonly TimeSpan ManagerLatePause = TimeSpan.FromSeconds(5);
+    internal static int ManagerLateAttempts =>
+        (int)Math.Ceiling((LateListing.HoldsFor - FindPause * FindAttempts) / ManagerLatePause);
+
+    // What the user is told when even the late wait did not find the manager's session. The session may still show later,
+    // and the next click takes it over then (ManagerStep.Claim) rather than starting a second manager.
+    static string ManagerNotListedLine(string id) =>
+        $"Claude started session {id}, but Claude Code had not listed it after {LateListing.HoldsFor.TotalMinutes:0} minutes, so no window "
+        + "was opened on it. A busy computer can cause this. Click Manager again in a while: once the session is listed, the click "
+        + "opens it instead of starting another.";
 
     /// <summary>
     /// `claude agents --json` read now, for the manager's click, which must not decide on a list up to a poll old: a
