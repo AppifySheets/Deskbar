@@ -75,7 +75,7 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         ui(() => request.Kind switch
         {
             HostedActKind.Comment => Comment(request),
-            HostedActKind.Stop => Road(Stop(request)),
+            HostedActKind.Stop => Stopped(request, Stop(request)),
             HostedActKind.End => Road(End(request)),
             HostedActKind.KeepWarm => Road(KeepWarmRound(request)),
             HostedActKind.KeepWarmEnd => KeepWarmEnd(request),
@@ -84,6 +84,15 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         });
 
     static async Task<Result<HostedActOutcome>> Road(Task<Result<string>> work) => (await work).Map(road => new HostedActOutcome(road));
+
+    // A Stop's outcome carries the turn it ended (`stoppedTurns`, HostedActDone.StoppedTurn, task 1d876eae).
+    async Task<Result<HostedActOutcome>> Stopped(HostedActRequest request, Task<Result<string>> work) =>
+        (await work).Map(road => new HostedActOutcome(road, StoppedTurn: stoppedTurns.GetValueOrDefault(request.SessionId)));
+
+    // The turn each session's last Stop here ended, by session id (task 1d876eae): read in Escape once `claude stop` has
+    // returned, before the bare resume, as the client's own Stop button reads it (ClaudeSessions.StopTurnNow). A second
+    // Stop of the same Esc (`escapes`) answers with the same id. UI thread only.
+    ImmutableDictionary<string, string> stoppedTurns = ImmutableDictionary<string, string>.Empty;
 
     // ---- keep-warm rounds (part B, see the header) ----
 
@@ -456,6 +465,10 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         if (!Runs(listed, request.SessionId)) return Result.Failure<string>("Claude is not running on the other PC for this task.");
         var stopped = await StopFirst(ShortIdOf(request, listed));
         if (stopped.IsFailure) return Result.Failure<string>($"Claude's turn could not be stopped: {stopped.Error}");
+        // The process is gone, so the transcript's last turn is the one stopped. Read on the pool: it reads the whole file.
+        var session = new TaskSession(request.SessionId, request.Folder, DateTimeOffset.MinValue, Maybe<DateTimeOffset>.None);
+        var turn = await Task.Run(() => sessions.LastTurnIdOf(session));
+        stoppedTurns = turn.HasValue ? stoppedTurns.SetItem(request.SessionId, turn.Value) : stoppedTurns.Remove(request.SessionId);
         inbox.Retire(request.SessionId);
         var back = await sessions.RunAndFind(["--bg", "--resume", request.SessionId], request.Folder, request.SessionId);
         if (back.IsSuccess)

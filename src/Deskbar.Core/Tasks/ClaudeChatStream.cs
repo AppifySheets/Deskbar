@@ -185,6 +185,12 @@ public sealed record ChatSource(ChatSourceKind Kind, string? Path, string? Sessi
     public Maybe<DateTimeOffset> Until { get; init; }
 
     /// <summary>
+    /// The turn the Stop button last ended on the followed session (TaskSession.StoppedTurn, task 1d876eae): the page ends
+    /// that turn itself (ClaudeChatSource.Stopped), since the transcript never does. None when no stop was recorded.
+    /// </summary>
+    public Maybe<string> StoppedTurn { get; init; }
+
+    /// <summary>
     /// The task the followed session moved on to, as a markdown link in a chat line (TaskService.LinkTo), when
     /// <see cref="Until"/> is set and that task is still on the board (TaskBoard.MovedTo, Deskbar task 3dba7cb0). The page's
     /// last line then names it, "This session moved on to [title](link)", so a comment's reply is one click away. Set by
@@ -256,8 +262,9 @@ public static class ClaudeChatSource
         {
             var live = Running(session, state);
             if (pathOf(session).TryGetValue(out var path))
-                return new ChatSource(live ? ChatSourceKind.Live : ChatSourceKind.Ended, path, session.Id) { Until = session.MovedAt };
-            if (live) return new ChatSource(ChatSourceKind.Live, null, session.Id);
+                return new ChatSource(live ? ChatSourceKind.Live : ChatSourceKind.Ended, path, session.Id)
+                    { Until = session.MovedAt, StoppedTurn = session.StoppedTurn };
+            if (live) return new ChatSource(ChatSourceKind.Live, null, session.Id) { StoppedTurn = session.StoppedTurn };
         }
         // No transcript for any of them. The one the page would have followed (the first in rank) says why: a session that ran
         // on a paired server keeps its record there (ChatSource.Host, Deskbar task 8a0fc428), anything else has lost it.
@@ -277,6 +284,34 @@ public static class ClaudeChatSource
                 Progress = ChatProgress.None,
             }
             : update;
+
+    /// <summary>
+    /// A turn the Stop button ended, ended on the page too (task 1d876eae). `claude stop` kills the process mid-turn and the
+    /// bare resume after it writes no line that ends the turn: measured on 2026-12-14 over this machine's transcripts of
+    /// sessions with a TaskSession.StoppedTurn, the file goes on from the stopped entry (a tool call, here) with only
+    /// bookkeeping lines (cost-state, last-prompt, tools-used), no tool result and no "[Request interrupted by user]". So the
+    /// chat kept the turn open, and the page of a live, idle session said "Working · running git diff..." for good. When the
+    /// transcript's last entry is still the stopped one (ChatProgress.LastTurn equals <paramref name="stoppedTurn"/>), the
+    /// turn is over: no working line, and each step still without a result is Stopped instead of running. Any later entry
+    /// (the next comment's prompt) means a new turn, and the update is left as it is. Unchanged with no stopped turn.
+    /// Only the stopped turn's own steps change (from the turn's start, ChatProgress.Since, on; the newest run when either
+    /// time is missing): a step left without a result by an older turn keeps its "no result".
+    /// </summary>
+    public static ChatUpdate Stopped(ChatUpdate update, Maybe<string> stoppedTurn)
+    {
+        if (stoppedTurn.HasNoValue || update.Progress.LastTurn != stoppedTurn) return update;
+        var since = update.Progress.Since;
+        var newest = update.Items.LastOrDefault(item => item is ChatSteps);
+        bool OfTurn(ChatSteps run, ChatStep step) =>
+            step.At.HasValue && since.HasValue ? step.At.Value >= since.Value : ReferenceEquals(run, newest);
+        return update with
+        {
+            Items = update.Items.Select(item => item is ChatSteps run && run.Steps.Any(s => !s.Done && !s.Stopped && OfTurn(run, s))
+                ? run with { Steps = run.Steps.Select(s => !s.Done && OfTurn(run, s) ? s with { Stopped = true } : s).ToList() }
+                : item).ToList(),
+            Progress = update.Progress with { Working = false },
+        };
+    }
 
     // Running for this task: listed as working or idle, and not a session that moved to another task (see the header).
     static bool Running(TaskSession session, SessionState state) =>

@@ -183,10 +183,13 @@ internal sealed class ChatStepsView : Border
     static string SummaryOf(IReadOnlyList<ChatStep> steps, bool live)
     {
         var parts = new List<string>();
-        if (live && steps.LastOrDefault(s => !s.Done) is { } running) parts.Add("running " + ChatStepIcons.TextOf(running));
+        if (live && steps.LastOrDefault(s => !s.Done && !s.Stopped) is { } running) parts.Add("running " + ChatStepIcons.TextOf(running));
         var failed = steps.Count(s => s.Failed);
         if (failed > 0) parts.Add($"{failed} failed");
-        var unanswered = live ? 0 : steps.Count(s => !s.Done);
+        // A step the Stop button cut off (ChatStep.Stopped, task 1d876eae): neither running nor waiting for a result.
+        var stopped = steps.Count(s => s.Stopped && !s.Done);
+        if (stopped > 0) parts.Add($"{stopped} stopped");
+        var unanswered = live ? 0 : steps.Count(s => !s.Done && !s.Stopped);
         if (unanswered > 0) parts.Add(unanswered == 1 ? "1 with no result" : $"{unanswered} with no result");
         var files = steps.Where(s => s.Kind is StepKind.Edit or StepKind.Write).Select(s => s.Label).Distinct().Count();
         if (files > 0) parts.Add(files == 1 ? "1 file changed" : $"{files} files changed");
@@ -266,6 +269,13 @@ internal sealed class ChatStepsView : Border
                 word.Visibility = Visibility.Visible;
                 state.Child = InboxMarks.Icon("fail", 14, InboxLook.Ink);
             }
+            else if (step.Stopped && !step.Done)
+            {
+                // The Stop button ended the turn while this step ran (task 1d876eae): no result is coming, and it did not fail.
+                word.Text = "stopped";
+                word.Visibility = Visibility.Visible;
+                state.Child = InboxMarks.Icon("blank", 14, InboxLook.Ink3);
+            }
             else if (!step.Done && live)
             {
                 word.Text = "running";
@@ -286,7 +296,7 @@ internal sealed class ChatStepsView : Border
                 state.Child = InboxMarks.Icon("tick", 14, InboxLook.Ink3);
             }
             var said = step.Result.Length > 0 ? ", " + step.Result : "";
-            AutomationProperties.SetName(Frame, step.Failed ? words + ", failed" + said : !step.Done ? words + (live ? ", running" : ", no result") : words + said);
+            AutomationProperties.SetName(Frame, step.Failed ? words + ", failed" + said : step.Stopped && !step.Done ? words + ", stopped" : !step.Done ? words + (live ? ", running" : ", no result") : words + said);
         }
     }
 

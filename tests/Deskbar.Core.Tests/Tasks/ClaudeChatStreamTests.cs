@@ -340,6 +340,64 @@ public class ClaudeChatStreamTests
         Assert.True(withOwn.Until.HasNoValue);
     }
 
+    // Deskbar task 1d876eae: the Stop button's `claude stop` kills the process mid-tool-call, and the bare resume after it
+    // writes only bookkeeping lines (measured 2026-12-14), so the transcript leaves the turn open. The page ends it on the
+    // stopped turn's id (TaskSession.StoppedTurn), and its step is "stopped", not "running".
+    static string Answer(string id, int at) =>
+        $$$"""{"type":"user","uuid":"r-{{{id}}}","timestamp":"{{{Stamp(at)}}}","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":{{{J(id)}}},"content":"output","is_error":false}]}}""";
+
+    static ChatUpdate Read(params string[] lines) => new(ClaudeChat.Parse(lines), true, 1) { Progress = ClaudeChat.ProgressOf(lines) };
+
+    static IReadOnlyList<ChatStep> Steps(ChatUpdate update) => update.Items.OfType<ChatSteps>().SelectMany(r => r.Steps).ToList();
+
+    const string Bookkeeping = """{"type":"last-prompt","lastPrompt":"start","sessionId":"s"}""";
+
+    [Fact]
+    public void A_turn_the_Stop_button_ended_is_over_and_its_unfinished_step_says_stopped()
+    {
+        var read = Read(Human("start", 0), Shell("t1", "git status", 1), Answer("t1", 2), Shell("t2", "git diff", 3), Bookkeeping);
+        Assert.True(read.Progress.Working);
+        Assert.Equal("a-t2", read.Progress.LastTurn.GetValueOrDefault());
+
+        var shown = ClaudeChatSource.Stopped(read, "a-t2");
+
+        Assert.False(shown.Progress.Working);
+        Assert.Equal([false, true], Steps(shown).Select(s => s.Stopped));
+        Assert.True(Steps(shown)[0].Done);
+        Assert.False(Steps(shown)[1].Done);
+    }
+
+    [Fact]
+    public void A_stop_is_history_once_the_transcript_goes_on_and_unchanged_without_one()
+    {
+        var read = Read(Human("start", 0), Shell("t1", "git diff", 1), Human("go on", 10), Shell("t2", "dotnet build", 11));
+
+        Assert.Same(read, ClaudeChatSource.Stopped(read, "a-t1"));
+        Assert.Same(read, ClaudeChatSource.Stopped(read, Maybe<string>.None));
+    }
+
+    [Fact]
+    public void Only_the_stopped_turn_steps_change_an_older_turn_keeps_its_no_result()
+    {
+        // t1 lost its result in an older turn (a session killed long ago); the stop ends t3's turn only.
+        const string Ended = """{"type":"assistant","uuid":"a-end","timestamp":"2026-01-02T03:00:02Z","message":{"id":"m-end","model":"claude-test","stop_reason":"end_turn","content":[{"type":"text","text":"done"}]}}""";
+        var read = Read(Human("one", 0), Shell("t1", "old", 1), Ended, Human("two", 10), Shell("t3", "git diff", 11));
+
+        var shown = ClaudeChatSource.Stopped(read, "a-t3");
+
+        Assert.Equal([false, true], Steps(shown).Select(s => s.Stopped));
+    }
+
+    [Fact]
+    public void Choose_carries_the_followed_session_stopped_turn()
+    {
+        var session = Session("s", 0) with { StoppedTurn = "a-t2" };
+
+        var source = Choose([session], new Dictionary<string, SessionState> { ["s"] = SessionState.Idle }, "s");
+
+        Assert.Equal("a-t2", source.StoppedTurn.GetValueOrDefault());
+    }
+
     [Fact]
     public void Cut_keeps_the_chat_up_to_the_move_and_drops_the_turn()
     {

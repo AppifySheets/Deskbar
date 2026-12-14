@@ -1861,7 +1861,8 @@ public sealed partial class ClaudeSessions : IDisposable
     // stop mid-reply the last entries are the request's own records, which can be bigger than TailBytes. None when there
     // is no transcript or it cannot be read; the stop is then not remembered, and a later resume may tell the session to
     // continue, as before the button existed. Off the UI thread.
-    Maybe<string> LastTurnIdOf(TaskSession session)
+    // Public for a hosted session's stop on a server (HostedSessionActs.Escape, task 1d876eae), which sends the id to the client.
+    public Maybe<string> LastTurnIdOf(TaskSession session)
     {
         try
         {

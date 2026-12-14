@@ -304,6 +304,8 @@ public static class ClaudeChat
                 var root = document.RootElement;
                 if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("type", out var type) || type.ValueKind != JsonValueKind.String) return;
                 var lane = ClaudeTranscript.IsTrue(root, "isSidechain") ? side : main;
+                // The last entry the cut-off rule would read, by its id (ChatProgress.LastTurn, task 1d876eae).
+                if (ClaudeTranscript.TurnIdOf(root) is { } turnId) lastTurn = turnId;
                 switch (type.GetString())
                 {
                     case "assistant": AddAssistant(lane, root); break;
@@ -340,7 +342,11 @@ public static class ClaudeChat
         public IReadOnlyList<ChatItem> Snapshot() => Shown.Snapshot();
 
         /// <summary>Whether Claude is in a turn, since when, its tokens and its to-do list (ChatProgress), from the lane Snapshot shows.</summary>
-        public ChatProgress Progress() => Shown.Progress() with { Mode = mode };
+        public ChatProgress Progress() => Shown.Progress() with { Mode = mode, LastTurn = lastTurn ?? Maybe<string>.None };
+
+        // The id of the main conversation's last user or assistant entry, as ClaudeTranscript.LastTurnId names it (see
+        // ChatProgress.LastTurn); null before one.
+        string? lastTurn;
 
         // The last permission mode the transcript named, none before one (see the "permission-mode" case).
         Maybe<SessionMode> mode;
@@ -1261,6 +1267,12 @@ public sealed record ChatStep(string Id, StepKind Kind, string Label, bool Faile
 
     /// <summary>How many lines it showed beyond <see cref="Output"/>.</summary>
     public int More { get; init; }
+
+    /// <summary>
+    /// The Stop button ended the turn while this step ran (task 1d876eae, ClaudeChatSource.Stopped): `claude stop` kills the
+    /// process, so no result is ever written for it. Not running, not failed; the page says "stopped". Done stays false.
+    /// </summary>
+    public bool Stopped { get; init; }
 }
 
 /// <summary>Where an item of Claude's to-do list stands.</summary>
@@ -1291,10 +1303,17 @@ public sealed record ChatProgress(bool Working, Maybe<DateTimeOffset> Since, lon
     /// </summary>
     public Maybe<SessionMode> Mode { get; init; }
 
+    /// <summary>
+    /// The id ("uuid") of the main conversation's last user or assistant entry, the one ClaudeTranscript.LastTurnId names
+    /// and TaskSession.StoppedTurn keeps for a turn the Stop button ended (task 1d876eae). The page compares the two to end
+    /// a stopped turn the transcript leaves open (ClaudeChatSource.Stopped). None before such an entry.
+    /// </summary>
+    public Maybe<string> LastTurn { get; init; }
+
     // By value, the plan and the background included: the page compares two polls' progress to know whether to draw again.
     public bool Equals(ChatProgress? other) =>
         other is not null && Working == other.Working && Since == other.Since && OutputTokens == other.OutputTokens && Plan.SequenceEqual(other.Plan)
-        && StepCount == other.StepCount && Background.SequenceEqual(other.Background) && Mode == other.Mode;
+        && StepCount == other.StepCount && Background.SequenceEqual(other.Background) && Mode == other.Mode && LastTurn == other.LastTurn;
 
     public override int GetHashCode() => HashCode.Combine(Working, Since, OutputTokens, Plan.Count, Background.Count);
 }

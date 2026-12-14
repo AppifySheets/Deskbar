@@ -47,7 +47,8 @@ public sealed record HostedActRequest(string Kind, string SessionId, Maybe<strin
 // What carrying an act out came to: the road (HostedActRoad), and for a keep-warm round's end the reply's call (part B).
 // WithUnread: a stop and send that carried messages the session had not read yet (HostedActDone.WithUnread).
 // A leave act that carried its work (Deskbar task 203b7362): what was packed, for the client to fetch (WorkWant).
-public sealed record HostedActOutcome(string Road, UsageCall? Reply = null, bool WithUnread = false, CarriedWork? Carried = null);
+// StoppedTurn: for a Stop, the id of the turn it ended (HostedActDone.StoppedTurn, task 1d876eae); null when unknown.
+public sealed record HostedActOutcome(string Road, UsageCall? Reply = null, bool WithUnread = false, CarriedWork? Carried = null, string? StoppedTurn = null);
 
 // A question's Run button for a hosted session (server-first placement PR 3b), as RemoteHosting hands it to the app that
 // runs it: the shell's name (a CommandShell), the command as written, and the session's folder on this PC.
@@ -596,7 +597,7 @@ public sealed class RemoteHosting : IDisposable
                 await RemoveFresh(request.TaskId, known.Value.Folder, "its session left for another machine").ConfigureAwait(false);
             });
         var reply = done.IsSuccess
-            ? new HostedActDone(request.Id, done.Value.Road, null) { Reply = done.Value.Reply, WithUnread = done.Value.WithUnread, Carried = done.Value.Carried }
+            ? new HostedActDone(request.Id, done.Value.Road, null) { Reply = done.Value.Reply, WithUnread = done.Value.WithUnread, Carried = done.Value.Carried, StoppedTurn = done.Value.StoppedTurn }
             : new HostedActDone(request.Id, HostedActRoad.None, done.Error);
         acts.Finish(reply);
         await Answer(reply).ConfigureAwait(false);
