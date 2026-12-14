@@ -150,10 +150,10 @@ public sealed class RepoWatchRedMainTests
         Assert.Empty(step.State.RedMains[Repository].Told);
     }
 
-    // A red main left from a repository nobody polled for a while is not carried (review finding): its waiters are long
-    // gone, so a main green by now tells nobody, and a main still red starts afresh with its owner.
+    // A red main not seen for a while (Deskbar restarted, the PC slept) still tells its waiters when main is green (task
+    // 53e2e06b): on 2026-12-14 iam.ge tasks told to wait never heard the green, because each restart dropped the waiting list.
     [Fact]
-    public void AStaleRedMainIsNotCarried()
+    public void AStaleRedMainStillTellsItsWaitersWhenMainIsGreen()
     {
         var (board, ids) = Board(Pr1);
         var red = Poll(RepoWatchState.Empty, board, Open(Pr1, HeadChecks.Pending, RedMain));
@@ -165,8 +165,93 @@ public sealed class RepoWatchRedMainTests
 
         var green = Poll(stale, board, Open(Pr1, HeadChecks.Pending, GreenMain));
 
-        Assert.Empty(green.Nudges);
+        Assert.Contains("Main is green again", Assert.Single(green.Nudges).Text);
         Assert.Empty(green.State.RedMains);
+    }
+
+    // A restored red main (no poll since the restart) that is still red on the same check keeps its owner, and nobody is
+    // told anything again (report #80: every restart used to tell the owner afresh).
+    [Fact]
+    public void ARestoredRedMainOnTheSameCheckKeepsItsOwnerWithoutAWord()
+    {
+        var (board, ids) = Board(Pr1, Pr2);
+        var restored = RepoWatchState.Empty with
+        {
+            RedMains = new Dictionary<string, RedMain>
+            {
+                [Repository] = new RedMain("main", "bad0000001", ["build"], "https://run/1", Now.AddHours(-3))
+                {
+                    Head = "bad0000001", Owner = ids[0], Told = [new StoodDown(ids[1], Pr2)],
+                },
+            },
+        };
+
+        var step = Poll(restored, board, Open(Pr1, HeadChecks.Pending, RedMain), Open(Pr2, HeadChecks.Pending, RedMain));
+
+        Assert.Empty(step.Nudges);
+        Assert.Equal(ids[0], step.State.RedMains[Repository].Owner.Value);
+        Assert.Equal([new StoodDown(ids[1], Pr2)], step.State.RedMains[Repository].Told);
+    }
+
+    // A stale red main whose main is now red on another check is a new red: it starts afresh with its own owner, and the
+    // tasks waiting on the old one keep waiting, now for this one's green.
+    [Fact]
+    public void AStaleRedMainOnOtherChecksStartsAfreshAndKeepsItsWaiters()
+    {
+        var (board, ids) = Board(Pr1, Pr2);
+        var old = new RedMain("main", "old0000001", ["publish"], "https://run/0", Now.AddDays(-1)) { Head = "old0000001", Told = [new StoodDown(ids[1], Pr2)] };
+        var stale = RepoWatchState.Empty with
+        {
+            LastSuccess = new Dictionary<string, DateTimeOffset> { [Repository] = Now.AddHours(-12) },
+            RedMains = new Dictionary<string, RedMain> { [Repository] = old },
+        };
+        var failing = Poll(stale with { RedMains = new Dictionary<string, RedMain>() }, board, Open(Pr1, HeadChecks.Failure, GreenMain)).State;
+
+        var step = Poll(failing with { LastSuccess = stale.LastSuccess, RedMains = stale.RedMains }, board, Open(Pr1, HeadChecks.Failure, RedMain));
+
+        var red = step.State.RedMains[Repository];
+        Assert.Equal(["build"], red.Checks);
+        Assert.Equal(ids[0], red.Owner.Value);
+        Assert.Contains(new StoodDown(ids[1], Pr2), red.Told);
+        Assert.Contains("no task owned its fix yet, so you do", Assert.Single(step.Nudges, n => n.TaskId == ids[0]).Text);
+    }
+
+    // A task whose merge's run failed on the red main waited with a merged pull request: at green it is told to carry on
+    // after its merge, not to rerun the checks of a pull request that is closed, and to fix its status line.
+    [Fact]
+    public void AMergedWaiterHearsToCarryOnAfterItsMerge()
+    {
+        var (board, ids) = Board(Pr1, Pr3);
+        var owned = Poll(Poll(RepoWatchState.Empty, board, Open(Pr1, HeadChecks.Pending, RedMain)).State, board, Open(Pr1, HeadChecks.Failure, RedMain));
+        var merge = new FollowedMerge(ids[1], Pr3, "merge3", Now.AddMinutes(-20)) { Base = "main" };
+        var waits = RepoWatch.Follow(owned.State with { Following = [merge] }, merge, [new RunFacts("Release", "https://run/9", true, "failure")], Now, board: board);
+
+        var green = Poll(waits.State, board, Open(Pr1, HeadChecks.Failure, GreenMain));
+
+        var text = Assert.Single(green.Nudges, n => n.TaskId == ids[1]).Text;
+        Assert.Contains("Deskbar #3 is merged, so the green main carries it", text);
+        Assert.DoesNotContain("update-branch", text);
+        Assert.Contains("Update your task's status line", text);
+    }
+
+    // The red mains are saved and read back whole (RedMainsFile): owner, awaited culprit, held nudge and the waiting list.
+    [Fact]
+    public void RedMainsRoundTripThroughTheirFile()
+    {
+        var owner = Guid.NewGuid();
+        var waiter = Guid.NewGuid();
+        var reds = new Dictionary<string, RedMain>
+        {
+            [Repository] = new RedMain("main", "bad0000001", ["build", "test"], "https://run/1", Now)
+            {
+                Head = "bad0000002", Owner = owner, Held = "Main is red", Told = [new StoodDown(waiter, Pr2), new StoodDown(waiter, Pr3) { Merged = true }],
+            },
+        };
+
+        var back = RedMainsFile.Parse(RedMainsFile.Serialize(reds));
+
+        Assert.Equal(reds[Repository], back[Repository]);
+        Assert.Empty(RedMainsFile.Parse("[]"));
     }
 
     // A breaker whose failure never showed on main (main seen passing since) does not own a later, unrelated red.
@@ -261,7 +346,7 @@ public sealed class RepoWatchRedMainTests
         };
         var waits = RepoWatch.Follow(owned, merge, [red], Now, board: board);
         Assert.Contains($"task {ids[1].ToString()[..8]} \"Task for 2\" owns its fix", Assert.Single(waits.Nudges).Text);
-        Assert.Equal([new StoodDown(ids[2], Pr3)], waits.State.RedMains[Repository].Told);
+        Assert.Equal([new StoodDown(ids[2], Pr3) { Merged = true }], waits.State.RedMains[Repository].Told);
     }
 
     // --- THE GH ANSWER ---------------------------------------------------------------------------------------------------

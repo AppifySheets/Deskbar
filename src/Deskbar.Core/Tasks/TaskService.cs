@@ -2176,6 +2176,24 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
                 .DistinctBy(m => (m.TaskId, m.Link.Key))],
         });
 
+    // THE RED MAINS OUTLIVE A RESTART TOO (task 53e2e06b, RedMainsFile): a red main in another repository stays red through
+    // several of Deskbar's own updates, and losing it lost the tasks waiting for "main is green again".
+    readonly Subject<IReadOnlyDictionary<string, RedMain>> redMainsChanged = new();
+
+    /// <summary>The red mains each time one starts, changes (owner, waiting list, head) or ends: the app saves them.</summary>
+    public IObservable<IReadOnlyDictionary<string, RedMain>> RedMainsChanged => redMainsChanged;
+
+    /// <summary>
+    /// Takes back the red mains saved before a restart (task 53e2e06b): each repository's joins RedMains unless the watch
+    /// already has one there, and the next poll of that repository carries it (RepoWatch.MainStep), so its waiters hear
+    /// when main is green and its owner is not told again.
+    /// </summary>
+    public void RestoreRedMains(IReadOnlyDictionary<string, RedMain> reds) =>
+        StoreWatch(watch with
+        {
+            RedMains = reds.Where(kv => !watch.RedMains.ContainsKey(kv.Key)).Concat(watch.RedMains).ToDictionary(),
+        });
+
     /// <summary>The messages the watch sends to sessions. They leave no thread line, delivered or not.</summary>
     public IObservable<WatchNudge> WatchNudges => watchNudges;
 
@@ -2220,12 +2238,17 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         // The follows are saved apart from the rest of the memory (FollowsFile, task 425d78cb): told only when the list
         // itself changed, a merge followed or a follow ended, so the minute's looks write nothing.
         if (!before.Following.SequenceEqual(next.Following)) followsChanged.OnNext(next.Following);
+        // The red mains likewise (RedMainsFile, task 53e2e06b): only when one started, changed or ended, never per minute.
+        if (!SameRedMains(before.RedMains, next.RedMains)) redMainsChanged.OnNext(next.RedMains);
         var changedWait = before.Following.Concat(next.Following)
             .Select(m => m.TaskId)
             .Distinct()
             .Any(id => RunWaitOf(before, id) != RunWaitOf(next, id));
         if (changedWait) changed.OnNext(Unit.Default);
     }
+
+    static bool SameRedMains(IReadOnlyDictionary<string, RedMain> a, IReadOnlyDictionary<string, RedMain> b) =>
+        a.Count == b.Count && a.All(kv => b.TryGetValue(kv.Key, out var other) && kv.Value == other);
 
     // What a task's page says it waits for, as one comparable string (the words and the run's link), or null for none.
     static string? RunWaitOf(RepoWatchState state, Guid id) =>

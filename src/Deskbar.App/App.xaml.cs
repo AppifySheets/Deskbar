@@ -2437,6 +2437,12 @@ public partial class App : Application
         var followsPath = Path.Combine(stateDir, Core.Tasks.FollowsFile.FileName);
         tasks.RestoreFollows(Core.Tasks.FollowsFile.Read(followsPath, ClickTrace.On ? ClickTrace.Write : null));
         tasks.FollowsChanged.Subscribe(follows => saves.Write(followsPath, Core.Tasks.FollowsFile.Serialize(follows)));
+        // THE RED MAINS OUTLIVE A RESTART TOO (task 53e2e06b, Core.Tasks.RedMainsFile): a main red in another repository
+        // stays red through several of these updates, and its waiting tasks must still hear when it is green. Taken back
+        // here, before the watch starts, and saved through the same deferred writes whenever a red main changes.
+        var redMainsPath = Path.Combine(stateDir, Core.Tasks.RedMainsFile.FileName);
+        tasks.RestoreRedMains(Core.Tasks.RedMainsFile.Read(redMainsPath, ClickTrace.On ? ClickTrace.Write : null));
+        tasks.RedMainsChanged.Subscribe(reds => saves.Write(redMainsPath, Core.Tasks.RedMainsFile.Serialize(reds)));
         // SNOOZED TASKS COME BACK BY THEMSELVES (task 6da8d7eb, TaskBoard.WakeDue): once now, for a snooze that ran out
         // while Deskbar was not running, then every SnoozeSweep on the UI thread, where every task change runs. A snooze
         // ends up to that much late, which nobody snoozing for an hour notices; a sweep that finds nothing due saves and
