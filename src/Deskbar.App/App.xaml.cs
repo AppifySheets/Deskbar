@@ -2878,7 +2878,9 @@ public partial class App : Application
                 Offered: id => claudeActions?.OfferedFolders(id) ?? manager.State.Workspaces.Where(w => w.Id == id && w.Folder is not null).Select(w => w.Folder!).ToList(),
                 Keep: (id, folder) => claudeActions?.KeepWorkspaceFolder(id, folder) ?? manager.SetWorkspaceFolder(id, folder)),
             // `remote ...`: the link built above (docs/superpowers/specs/2026-12-07-remote-sessions-design.md).
-            remote: remoteLink);
+            remote: remoteLink,
+            // `main-pc this` (App.MainPc.cs, Deskbar task 8875a256): the helper Manage's button uses.
+            makeMainPc: () => MakeThisPcMain(manager));
         // A Deskbar that just started holds only the permission questions a restarting copy handed it (task 760a75f5,
         // App.PermissionHandover.cs): those are put back before the pipe serves, and every other slot left from before is
         // deleted, its hook script, if still waiting, ending printing nothing (PermissionDesk).
@@ -3364,6 +3366,10 @@ public partial class App : Application
         // task and starts a capped session where this PC has a clone. Silent while ClaudeTasksInEffect is off, as above.
         StartClaudeInbox(manager, tasks!,
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)));
+        // The main PC (App.MainPc.cs, Deskbar task 8875a256): which PC of this gh login takes labelled threads, read from the
+        // login's gist once a minute. The inbox above runs only on that PC (AppState.ClaudeInboxInEffect).
+        StartMainPcWatch(manager,
+            new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)));
 
         // The task issue's writer (App.TaskIssues.cs, spec 2026-12-10-task-issue-design.md): once a minute it opens the own
         // GitHub issue of a task in a switched-on repository (one a minute), keeps its title and body current and closes or
@@ -3784,7 +3790,8 @@ public partial class App : Application
         // Clicking the notification is what a notification saying "click here to update" has to do.
         // Subscribed ONCE, here, rather than alongside each ShowNotification: routed-event handlers
         // accumulate, so re-adding it per check would run the flow twice after the second check.
-        trayIcon.TrayBalloonTipClicked += (_, _) => OnUpdateNotificationClicked();
+        // The update offer, or with no update waiting and no PC main, Manage's GitHub tab (OnBalloonClicked, App.MainPc.cs).
+        trayIcon.TrayBalloonTipClicked += (_, _) => OnBalloonClicked();
 
         // AFTER ForceCreate, necessarily: a balloon needs a registered shell icon to come out of,
         // and announcing an update into a tray icon that does not exist yet is a silent no-op.
@@ -5088,7 +5095,9 @@ public partial class App : Application
             stats: systemStats,
             placementLoad: () => claudeSessions?.PlacementLoad() ?? Core.Remote.ThisPcLoad.Unknown,
             // The task issue switches' effective state, from what the writer has learned (ManageWindow.TaskIssues.cs).
-            taskIssues: taskIssueWriter);
+            taskIssues: taskIssueWriter,
+            // The GitHub tab's "Make this PC the main one" (App.MainPc.cs, Deskbar task 8875a256).
+            makeMainPc: () => MakeThisPcMain(manager!));
         manageWindow.Closed += (_, _) => manageWindow = null;
         manageWindow.Show();
     }

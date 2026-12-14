@@ -497,6 +497,8 @@ public static class ManagerSession
         "workspaces", "windows", "desktops", "version", "goal list:*", "bookmark list:*", "keep-clear", "help",
         // The team intake list (Claude inbox): bare and `list` read it; `intake add` and `intake remove` change it, so they stay out.
         "intake", "intake list",
+        // The main PC (bare and `status` read it; `main-pc this` changes it, so it stays out).
+        "main-pc", "main-pc status",
     ];
 
     /// <summary>The manager's read rules: one Bash rule per ReadVerbs entry on the shim's full path, then Read, Grep and Glob anywhere.</summary>

@@ -1957,6 +1957,34 @@ public sealed partial class RemoteControl
 
     object DescribeIntake() => new { teamIntake = manager.State.TeamIntakeRepos };
 
+    // `main-pc [status] | this` (Deskbar task 8875a256, MainPc in Core): status, or no word, says which PC this one last read
+    // as the main one; `this` makes this PC the main one through the app (makeMainPc), answered once GitHub has the gist
+    // (a Later reply, as the write takes a second or two), or refused on a PC that runs sessions for another one.
+    ControlReply MainPcCommand(string[] words) => words switch
+    {
+        [] or ["status"] => Success(DescribeMainPc()),
+        ["this"] when makeMainPc is null => ControlReply.Fail("This Deskbar cannot set the main PC."),
+        ["this"] => Tasks.MainPc.CanBeMain(manager.State).Match(
+            () => new ControlReply(ControlReply.Ok, "Making this PC the main one.") { Later = MainPcAnswered(makeMainPc()) },
+            ControlReply.Fail),
+        _ => ControlReply.Fail(ControlUsage.LineFor("main-pc")),
+    };
+
+    // Awaited without ConfigureAwait(false) on purpose: it starts on the UI thread (Execute runs there), so the state is read
+    // there too.
+    async Task<ControlReply> MainPcAnswered(Task<Result<string>> made) =>
+        (await made).Match(_ => Success(DescribeMainPc()), ControlReply.Fail);
+
+    object DescribeMainPc() => new
+    {
+        mainPc = manager.State.MainPcName,
+        mainPcId = manager.State.MainPcId,
+        thisPc = manager.State.MainPcId == manager.MachineId(),
+        takesThreads = manager.State.ClaudeInboxInEffect(manager.MachineId()),
+        lastRead = manager.State.MainPcReadAt,
+        line = Tasks.MainPc.Describe(manager.State, manager.MachineId()),
+    };
+
     // `task-issues [list] | on|off|clear <owner|owner/repo>` (task-issue design, AppState.TaskIssueSwitches): which owners and
     // repositories get a GitHub issue per task. A top-level verb like `intake`. list, or no word, shows both maps; a key that
     // is neither "owner" nor "owner/repo" is refused by name, and clear takes a switch away so the default applies again.

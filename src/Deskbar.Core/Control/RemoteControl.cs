@@ -166,7 +166,11 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
     // `claude-account` (RemoteControl.ClaudeAccounts.cs, Deskbar task 6ff7038b): the stored Claude sign-ins and switching
     // between them, the twin of the tray's "Claude account" submenu. Claude Code's files and DPAPI are the app's business
     // (ClaudeAccountSwitch); left null, `claude-account` refuses.
-    IClaudeAccounts? claudeAccounts = null)
+    IClaudeAccounts? claudeAccounts = null,
+    // `main-pc this` (RemoteControl.ClaudeHook.cs, Deskbar task 8875a256): makes this PC the main one, the PC that takes GitHub
+    // threads labelled claude, by writing the login's gist (App.MakeThisPcMain, the same helper Manage's button uses).
+    // GitHub is the app's business; left null, `main-pc this` refuses and `main-pc status` still answers.
+    Func<Task<Result<string>>>? makeMainPc = null)
 {
     // `longPath` turns an 8.3 short path into its long form (GetLongPathNameW, LongPath on the Windows side), for
     // FolderPath. Left null, a path is taken as it is, which is all a test that names long paths needs.
@@ -349,6 +353,8 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
         // The team intake the Claude inbox takes labelled, unassigned issues from (PR comment watch part 2,
         // RemoteControl.ClaudeHook.cs): Manage's "Team intake" box.
         ("intake", var intakeWords) => IntakeCommand(intakeWords),
+        // The main PC, the one PC of this gh login that takes labelled threads (Deskbar task 8875a256, MainPc in Core).
+        ("main-pc", var mainPcWords) => MainPcCommand(mainPcWords),
         // The per-owner and per-repository switches for a GitHub issue per task (task-issue design, TaskIssueRepos).
         ("task-issues", var taskIssueWords) => TaskIssuesCommand(taskIssueWords),
         // The link to another PC (remote sessions design, RemoteControl.Remote.cs): status, the role, pairing, the folders.
