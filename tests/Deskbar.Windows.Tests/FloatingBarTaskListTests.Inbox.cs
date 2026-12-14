@@ -642,10 +642,9 @@ public partial class FloatingBarTaskListTests
         Assert.Equal(FloatingBar.InboxFieldEdge, t.Box.BorderBrush);
         Assert.Equal(Deskbar.App.InboxLook.Ink2, Placeholder(t).Foreground);
         Assert.NotSame(oldChipFace, chip.Content);
-        Assert.NotSame(t.Chips, play.Parent);
-        Assert.True(AddRow(t).Children.Contains(play));
-        // The play glyph itself, the old button's (U+E768), in its quiet round face.
-        Assert.Contains(Inside(play).OfType<TextBlock>(), b => b.Text == "");
+        // The play toggle stays among the chips, in a pill face now (no longer moved to the row's right-hand column).
+        Assert.Same(t.Chips, play.Parent);
+        Assert.Contains(Inside(play).OfType<Border>(), b => Equals(b.Tag, FloatingBar.InboxAddToggleTag));
 
         InboxLook(t, on: false);
         Assert.False(t.Bar.AddRowInInboxLook);
@@ -675,19 +674,22 @@ public partial class FloatingBarTaskListTests
 
     // The toggles: on and off differ by fill, not by colour alone, and the tooltip says the state.
     [Fact]
-    public void The_add_toggles_differ_by_fill_and_say_their_state() => StaThread.Run(() =>
+    public void The_add_mode_toggles_differ_by_fill() => StaThread.Run(() =>
     {
-        using var t = Build();
+        using var t = Build(startClaude: _ => { });
         InboxLook(t);
-        var important = AddToggle(t, "Add as important");
-        Border Pill() => Inside(important).OfType<Border>().Single(b => Equals(b.Tag, FloatingBar.InboxAddToggleTag));
-        Assert.Equal(Brushes.Transparent, Pill().Background);
-        Assert.StartsWith("Important: off", $"{important.ToolTip}");
+        var note = AddToggle(t, FloatingBar.AddAsNoteText);
+        var play = AddToggle(t, FloatingBar.AddAndStartClaudeText);
+        Border Pill(Button b) => Inside(b).OfType<Border>().Single(x => Equals(x.Tag, FloatingBar.InboxAddToggleTag));
+        // Start is on by default; the note is off.
+        Assert.Equal(Brushes.Transparent, Pill(note).Background);
+        Assert.Equal(FloatingBar.InboxToggleOnFill, Pill(play).Background);
 
-        Click(important);
-        Assert.Equal(FloatingBar.InboxToggleOnFill, Pill().Background);
-        Assert.StartsWith("Important: on", $"{important.ToolTip}");
-        Assert.StartsWith("Urgent: off", $"{AddToggle(t, "Add as urgent").ToolTip}");
+        Click(note);
+        Assert.Equal(FloatingBar.InboxToggleOnFill, Pill(note).Background);
+        Assert.Equal(Brushes.Transparent, Pill(play).Background);
+        Click(note);
+        Assert.Equal(Brushes.Transparent, Pill(note).Background);
     });
 
     // The box still adds a note on Enter and clears on Esc in the Inbox look, and its edge follows the keyboard.

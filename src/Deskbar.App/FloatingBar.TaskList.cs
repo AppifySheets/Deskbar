@@ -1027,28 +1027,26 @@ public partial class FloatingBar
         // the play glyph, "All tasks" and "Manager" are 2 DIP a side instead of 3 to 6 (the glyph margins of
         // AddFlagToggle and AddAndStartClaudeButton, TaskChip's and ParentChipButton's right margin, the two right-hand
         // buttons' padding and left margin). The row still wraps, rather than clips, on a bar too narrow for it.
-        // The important and urgent toggles of a task line, for the note about to be added (Ruling 37), at the end of the
-        // chip row: in the wrap, so on a narrow bar they wrap with the chips instead of widening the bar (the whole list
-        // sits in TakesNoWidth), and the docked fit pass measures the row as it is.
-        taskAddImportant = AddFlagToggle(TaskFlag.Important);
-        taskAddUrgent = AddFlagToggle(TaskFlag.Urgent);
-        // ADD AND START CLAUDE (task 3c40dec9; Petre: "when adding a task, have a button to start immediately with
-        // claude"), after the two flags: AddAndStartClaudeButton says what it does.
-        taskAddStartClaude = AddAndStartClaudeButton();
-        // A TASK FROM THE WINDOW ON SCREEN (task 494d34ee): the camera right after the two toggles, before the play glyph,
-        // since Petre asked for it "near the urgent/important buttons" (FloatingBar.TaskFromWindow.cs).
-        taskAddFromWindow = AddFromWindowButton();
-        // THE NOTE AND THE OPEN-IN-WINDOW BUTTONS (task 567c28f9), after the camera and before the play glyph:
-        // AddAsNoteButton and AddStartAndOpenButton say what they do.
-        taskAddNote = AddAsNoteButton();
-        taskAddStartOpen = AddStartAndOpenButton();
+        // WHAT ENTER DOES, PICKED BEFORE IT (Deskbar task 9f8b98d0; Petre: "remove important and urgent from there and
+        // make the other buttons, like open in another window or open in the inbox strip not do anything until i press
+        // enter", "if i activate a note, the text + enter after it is a note. if i activate open in a new window it does
+        // that on enter"). The important and urgent toggles (Ruling 37) and the camera (task 494d34ee: "i've never used
+        // the screenshot icon either, get rid of it") are gone from the row. The note, open-in-window and play glyphs no
+        // longer add at their press: each is a mode toggle (TaskAddMode), one of them on, and Enter adds the way the one
+        // that is on says. The play glyph, Enter's own way since task 64c9eb8f, is on by default and again after every add
+        // or Esc (EndTyping). Then "On this PC" (TaskAddOnThisPc), while a server is paired. All in the wrap, so on a
+        // narrow bar they wrap with the chip instead of widening the bar (the whole list sits in TakesNoWidth).
+        taskAddNote = AddModeToggle(TaskAddMode.Note);
+        taskAddStartOpen = AddModeToggle(TaskAddMode.StartAndOpen);
+        taskAddStartClaude = AddModeToggle(TaskAddMode.Start);
+        taskAddOnThisPc = OnThisPcToggle();
         taskAddChips = new WrapPanel
         {
             Tag = "task-add-chips",
             Margin = new Thickness(0, 3, 0, 0),
-            Children = { taskAddChip.Button, ParentChipButton(), taskAddImportant.Button, taskAddUrgent.Button, taskAddFromWindow, taskAddNote, taskAddStartOpen, taskAddStartClaude },
+            Children = { taskAddChip.Button, ParentChipButton(), taskAddNote, taskAddStartOpen, taskAddStartClaude, taskAddOnThisPc },
         };
-        PaintAddFlags();
+        PaintAddModes();
         // RULING 50 (Petre: "move all tasks to the top to save vertical space, next to workspace selection"). "All tasks" /
         // "+N more" / "+N waiting" / "Less" used to be a line of its own under the last task. It sits in the chip row now,
         // right-aligned after the chip and the flag toggles, so the bottom line is gone and the docked fit pass (which
@@ -2409,8 +2407,10 @@ public partial class FloatingBar
             // The next note starts from the workspace in front again, not from this one's pick (task 701c71a8).
             taskAddTargetPicked = false;
             taskAddSortOut = false;
-            // The toggles are off again after an add (and after Esc): each note says its own flags (Ruling 37).
-            taskAddFlags = (false, false);
+            // After an add (and after Esc) Enter starts Claude again and "On this PC" is off: each note says its own way
+            // (Deskbar task 9f8b98d0), as each said its own flags before (Ruling 37).
+            taskAddMode = TaskAddMode.Start;
+            taskAddHereTicked = false;
             // A subtask's parent is for that one add (subtasks spec): the next note is a plain one again.
             taskAddParent = Maybe<Guid>.None;
             // The pasted pictures go with the text (FloatingBar.TaskPictures.cs), and so does a voice note: a recording
@@ -2418,7 +2418,6 @@ public partial class FloatingBar
             // already copied them under the task).
             ClearTaskAddPictures();
             taskAddVoice?.Reset();
-            PaintAddFlags();
             PaintTaskChips();
             if (handBack) GiveTaskKeyboardBack();
         }
@@ -2589,8 +2588,10 @@ public partial class FloatingBar
                 picked = true;
                 TaskAddPickMenu = null;
                 ChooseTaskTarget(target);
-                // Judged after the pick, on the workspace the note now goes to, not the one the menu opened on.
-                CommitTaskNote(startClaude: !onlyAdd && EnterStartsClaudeHere());
+                // Judged after the pick, on the workspace the note now goes to, not the one the menu opened on. The mode
+                // on in the row says how (Deskbar task 9f8b98d0): a note never starts Claude, open-in-window opens it.
+                CommitTaskNote(startClaude: !onlyAdd && taskAddMode != TaskAddMode.Note && EnterStartsClaudeHere(),
+                    openWindow: taskAddMode == TaskAddMode.StartAndOpen);
             },
             taskAddChip.Button, ChipMenuWidth,
             // "Sort it out" picked here adds at once too. It counts as "Enter starts Claude" with no folder to judge
@@ -2601,7 +2602,7 @@ public partial class FloatingBar
                 picked = true;
                 TaskAddPickMenu = null;
                 ChooseSortOut();
-                CommitTaskNote(startClaude: !onlyAdd);
+                CommitTaskNote(startClaude: !onlyAdd && taskAddMode != TaskAddMode.Note);
             }));
         // Closed comes late: the popup hides at once but raises Closed from its destroy timer (up to 150 ms with the
         // menu fade on, measured in WPF's Popup.HideWindow), so for a pick it runs after the note was added. Only a menu
@@ -2637,16 +2638,15 @@ public partial class FloatingBar
     // keyboard. The first line is the title and any lines after it the description (TaskNote.Split, task 98420dbc).
     // Pasted pictures go in the description too, after that text, and with nothing typed the task is called "Picture"
     // (FloatingBar.TaskPictures.cs). The note added is then highlighted (ShowAddedTask). With `startClaude` (the Start
-    // Claude button, task 3c40dec9, or Enter since task 64c9eb8f) the note is then handed to Claude (StartAddedTask). A `shot` (the
-    // camera button, task 494d34ee) is one more picture after the pasted ones, with the line naming its window under the
-    // typed words; it counts as a picture for the title, so a shot with nothing typed is a "Picture" task.
-    // `openWindow` (the open-in-window button, task 567c28f9) starts Claude through StartClaudeInBackgroundAndOpen instead,
-    // which opens the task's own window once the start has gone off.
-    void CommitTaskNote(bool startClaude = false, WindowShot.Shot? shot = null, bool openWindow = false)
+    // Claude: Enter since task 64c9eb8f, unless the note mode is on) the note is then handed to Claude (StartAddedTask).
+    // `openWindow` (the open-in-window mode, task 567c28f9) starts Claude through StartClaudeInBackgroundAndOpen instead,
+    // which opens the task's own window once the start has gone off. A note from here has no flags since the important and
+    // urgent toggles left the row (Deskbar task 9f8b98d0): it lands in quadrant IV, the panel's own default.
+    void CommitTaskNote(bool startClaude = false, bool openWindow = false)
     {
         if (taskService is null || taskAddBox is null) return;
-        var (title, body) = TaskNote.Split(taskAddBox.Text, taskAddImages.Count + (shot is null ? 0 : 1));
-        var quadrant = QuadrantOf.Flags(taskAddFlags.Important, taskAddFlags.Urgent);
+        var (title, body) = TaskNote.Split(taskAddBox.Text, taskAddImages.Count);
+        var quadrant = Quadrant.IV;
         // The workspace is settled at Enter, not when the box opened (task 701c71a8): unless Petre picked one by hand,
         // the note goes to the workspace in front now, even if no repaint has caught a desktop switch made since.
         if (TaskAddTargetFollowsFront) taskAddTarget = manager.TaskWorkspaceId;
@@ -2659,7 +2659,7 @@ public partial class FloatingBar
         // the sort-out session is a short background job that reaches Petre through the task's own question.
         if (taskAddSortOut && taskAddParent.HasNoValue && startClaude && StartSortOut is { } sortOut)
         {
-            var describeIt = TaskAddDescription(body, shot);
+            var describeIt = TaskAddDescription(body);
             (describeIt is not null ? taskService.AddSortOut(title, quadrant, describeIt) : taskService.AddSortOut(title, quadrant))
                 .Tap(task =>
                 {
@@ -2674,7 +2674,7 @@ public partial class FloatingBar
                 .TapError(err => ClickTrace.Write($"task list: sort-out note not added: {err}"));
             return;
         }
-        (TaskAddDescription(body, shot) is { } describe
+        (TaskAddDescription(body) is { } describe
                 ? taskService.AddNote(title, taskAddTarget, quadrant, taskAddParent, describe)
                 : taskService.AddNote(title, taskAddTarget, quadrant, taskAddParent))
             .Tap(task =>
@@ -2682,6 +2682,12 @@ public partial class FloatingBar
                 // A "Sort it out" note that got here has no sort-out start (see above): it is never handed to an ordinary
                 // start either, whose folder pick list would ask where the note goes, the very thing it was not told.
                 var starts = startClaude && AddedTaskStarter is not null && !taskAddSortOut;
+                // ON THIS PC (Deskbar task 9f8b98d0): ticked, the task is pinned to this PC before its start is queued,
+                // as "Start on > This PC" pins it, so placement keeps this start and later ones here instead of sending
+                // them to a server first. Read before EndTyping, which unticks it.
+                if (starts && TaskAddPinsHere)
+                    taskService.SetStartOn(task.Id, Maybe.From(Core.Remote.SessionHosting.Here))
+                        .TapError(err => ClickTrace.Write($"task list: not pinned to this PC: {err}"));
                 EndTyping(clear: true, handBack: !starts);
                 // A note handed to Claude is not selected or scrolled to (task 7b17a573, Petre: "don't even take me away
                 // from my current thread"): the selection is shared with the tasks panel, and moving it would scroll the
@@ -2693,82 +2699,139 @@ public partial class FloatingBar
             .TapError(err => ClickTrace.Write($"task list: note not added: {err}"));
     }
 
-    // ADD AND START CLAUDE (task 3c40dec9; Petre: "when adding a task, have a button to start immediately with claude").
-    // Before this, a note meant for Claude took three steps: Enter, find its line, right-click and "Start Claude on this".
-    // The button after the flag toggles (and Enter in the box, since task 64c9eb8f) does all three: it adds the note exactly as Enter
-    // does, then runs the line menu's "Start Claude on this" on it (StartClaude, the App's ClaudeTaskActions.Offer). So
-    // everything that item does holds here too: it starts in the workspace's one folder, or opens the folder pick list
-    // at the pointer, and a refusal (Claude sessions off, Claude Code missing) is told the same way. With nothing typed
-    // and no picture, the board refuses the note as Enter's add is refused, and nothing starts. Shown only while the App
-    // wired StartClaude, as the menu item is (PaintTaskChips, since the init property is set after this list is built).
-    // The glyph is the tasks panel line's Start Claude button, Segoe's "Play" (U+E768), so the two read as one action.
+    // THE ADD ROW'S MODES (Deskbar task 9f8b98d0; see BuildTaskList). Before, each glyph added at its press: the play
+    // glyph added and started Claude (task 3c40dec9), the note glyph added a note and the open-in-window glyph added,
+    // started and opened the task's window (task 567c28f9). Now a press only picks what Enter will do, and Enter adds:
+    //   Start          the play glyph (Segoe's "Play", U+E768, the panel line's Start Claude): added and Claude started
+    //                  in the background, nothing opening (task bb7c200c). On by default.
+    //   StartAndOpen   the open-in-window glyph ("OpenInNewWindow", U+E8A7): added, started, and the task's own window
+    //                  opens once the start has gone off (StartClaudeInBackgroundAndOpen).
+    //   Note           the note glyph ("QuickNote", U+E70B): added and left for Petre, no Claude.
+    // Pressing the mode that is on turns it off, which is the default, Start. Ctrl+Enter still only adds, whatever is on.
+    // Where Claude cannot start (no StartClaude, or EnterStartsClaude says no for the workspace) Enter adds a note
+    // whichever mode is on, as it always did; only the note glyph shows without StartClaude (PaintTaskChips).
+    internal enum TaskAddMode { Start, StartAndOpen, Note }
+
+    TaskAddMode taskAddMode = TaskAddMode.Start;
     Button? taskAddStartClaude;
+    Button? taskAddNote;
+    Button? taskAddStartOpen;
+    // The glyph of each mode toggle, so the paint can light the one that is on.
+    readonly Dictionary<TaskAddMode, TextBlock> taskAddModeGlyphs = [];
 
     internal const string AddAndStartClaudeText = "Add and start Claude";
+    internal const string AddAsNoteText = "Add as a note";
+    internal const string AddStartAndOpenText = "Add, start Claude and open its window";
+    const string AddAndStartClaudeGlyph = "\uE768";
+    const string AddAsNoteGlyph = "\uE70B";
+    const string AddStartAndOpenGlyph = "\uE8A7";
 
-    Button AddAndStartClaudeButton()
-    {
-        var button = AddRowButton(AddAndStartClaudeText, "", () => CommitTaskNote(startClaude: true),
-            "Add and start Claude (Enter): adds the task and starts a Claude session on it");
-        button.Visibility = Visibility.Collapsed;
-        return button;
-    }
+    /// <summary>For the tests: what Enter does with the note now.</summary>
+    internal TaskAddMode TaskAddModeOn => taskAddMode;
 
-    // One of the add row's add buttons (the play glyph, and since task 567c28f9 the note and the open-in-window buttons):
-    // a glyph in the second ink, whose press runs `commit`. Pressed on an idle box (a draft left in it), it takes the
-    // keyboard first, as a chip or a flag toggle does, so the add hands it back to the window noted now (BeginTyping)
-    // and not to one noted long ago. On an idle, empty box (a stray press, or the second press of a double-click after
-    // the first added the note) there is nothing to add, so the press does nothing rather than take the keyboard for an
-    // empty box.
-    Button AddRowButton(string name, string glyphText, Action commit, string tooltip)
+    static (string Name, string Glyph, string Tip) ModeLook(TaskAddMode mode) => mode switch
     {
+        TaskAddMode.Note => (AddAsNoteText, AddAsNoteGlyph, "Enter adds it as a note, without starting Claude"),
+        TaskAddMode.StartAndOpen => (AddStartAndOpenText, AddStartAndOpenGlyph, "Enter adds it, starts Claude and opens the task in a window of its own"),
+        _ => (AddAndStartClaudeText, AddAndStartClaudeGlyph, "Enter adds it and starts Claude in the background (the default)"),
+    };
+
+    // A mode toggle: its glyph in the dim ink while off and the bright ink while on, with automation status "on" or
+    // "off" (the Inbox look's pill face follows that status). Like a chip, a press on an idle box takes the keyboard first
+    // (BeginTyping), so the Enter that follows lands in the box. The play and open-in-window toggles start collapsed and
+    // show once the App wired their starts (PaintTaskChips).
+    Button AddModeToggle(TaskAddMode mode)
+    {
+        var look = ModeLook(mode);
         var glyph = new TextBlock
         {
-            Text = glyphText,
+            Text = look.Glyph,
             FontFamily = IconFont,
             FontSize = Text(8.5),
             Foreground = TaskDimInk,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(2, 1, 2, 1),
         };
-        return TaskButton(name, glyph, () =>
-            {
-                if (!taskTyping && taskAddBox?.Text.Length is null or 0 && taskAddImages.Count == 0) return;
-                if (!taskTyping) BeginTyping();
-                commit();
-            },
-            tooltip);
+        taskAddModeGlyphs[mode] = glyph;
+        var button = TaskButton(look.Name, glyph, () => PickAddMode(mode), look.Tip);
+        if (mode != TaskAddMode.Note) button.Visibility = Visibility.Collapsed;
+        return button;
     }
 
-    // TWO MORE WAYS TO ADD (Deskbar task 567c28f9; Petre: "two more buttons for adding a note and adding a task AND
-    // opening its window"). Enter adds and starts Claude in the background and nothing opens (task bb7c200c), so the row
-    // had a button for that and none for the other two things a new task can be:
-    //   Add as a note   the note glyph (Segoe's "QuickNote", U+E70B): added and left for Petre, no Claude, exactly what
-    //                   Ctrl+Enter does. Shown always, since a note needs no Claude.
-    //   Add and open    the open-in-window glyph (Segoe's "OpenInNewWindow", U+E8A7): added, Claude started as the play
-    //                   button starts it, and once the start has gone off the task's own window opens in front
-    //                   (StartClaudeInBackgroundAndOpen, the App's ClaudeTaskActions.OfferInBackgroundAndOpen), for a
-    //                   task Petre wants to watch from its first message. What every add-box start did from task
-    //                   2d3ccb8d until task bb7c200c, now only when asked. Shown with the play button.
-    // Neither goes through Enter's workspace menu, as the play button does not: the chip beside them says where it goes.
-    Button? taskAddNote;
-    Button? taskAddStartOpen;
-
-    internal const string AddAsNoteText = "Add as a note";
-    internal const string AddStartAndOpenText = "Add, start Claude and open its window";
-    const string AddAsNoteGlyph = "";
-    const string AddStartAndOpenGlyph = "";
-
-    Button AddAsNoteButton() =>
-        AddRowButton(AddAsNoteText, AddAsNoteGlyph, () => CommitTaskNote(),
-            "Add as a note (Ctrl+Enter): adds the task for you, without starting Claude");
-
-    Button AddStartAndOpenButton()
+    void PickAddMode(TaskAddMode mode)
     {
-        var button = AddRowButton(AddStartAndOpenText, AddStartAndOpenGlyph, () => CommitTaskNote(startClaude: true, openWindow: true),
-            "Add, start Claude and open its window: adds the task, starts a Claude session on it and opens the task in a window of its own");
+        if (!taskTyping) BeginTyping();
+        taskAddMode = taskAddMode == mode ? TaskAddMode.Start : mode;
+        PaintAddModes();
+        taskAddBox?.Focus();
+    }
+
+    // ON THIS PC (Deskbar task 9f8b98d0; Petre: "give me a checkbox for starting a job on this pc", "i want it right
+    // under the Add to Deskbar textbox", then his pick: "Toggle beside ! and the clock", a glyph toggle as the flags
+    // were, with no words). With a server paired, a start goes to a server first (SessionPlacement); on, the note's start
+    // is pinned to this PC (CommitTaskNote). Segoe's "PC1" glyph (U+E977), lit while on, a filled pill in the Inbox look
+    // (FloatingBar.InboxAdd.cs), its tooltip saying the state. Shown only while a server is paired, Claude can be started and the mode starts
+    // Claude: a note never starts, so it has nothing to pin.
+    internal const string OnThisPcText = "On this PC";
+    Button? taskAddOnThisPc;
+    bool taskAddHereTicked;
+    TextBlock? taskAddOnThisPcGlyph;
+    const string OnThisPcGlyph = "\uE977";
+
+    /// <summary>
+    /// Whether a server is paired, read at each paint (the App's remote link). None (the tests, a copy without the link):
+    /// "On this PC" never shows.
+    /// </summary>
+    internal Func<bool>? ServersPaired { get; init; }
+
+    /// <summary>For the tests: the "On this PC" checkbox, and whether it is ticked.</summary>
+    internal Button? TaskAddOnThisPcButton => taskAddOnThisPc;
+    internal bool TaskAddOnThisPc => taskAddHereTicked;
+
+    // Whether the checkbox is on show (see above).
+    bool OffersOnThisPc => StartClaude is not null && taskAddMode != TaskAddMode.Note && ServersPaired?.Invoke() == true;
+
+    // Whether this add pins its task here: ticked and on show, so a tick left from before a server was unpaired pins nothing.
+    bool TaskAddPinsHere => taskAddHereTicked && OffersOnThisPc;
+
+    Button OnThisPcToggle()
+    {
+        taskAddOnThisPcGlyph = new TextBlock
+        {
+            Text = OnThisPcGlyph, FontFamily = IconFont, FontSize = Text(8.5), Foreground = TaskDimInk,
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 1, 2, 1),
+        };
+        var button = TaskButton(OnThisPcText, taskAddOnThisPcGlyph,
+            () =>
+            {
+                if (!taskTyping) BeginTyping();
+                taskAddHereTicked = !taskAddHereTicked;
+                PaintAddModes();
+                taskAddBox?.Focus();
+            },
+            "Start Claude on this PC instead of a paired server; the task is pinned here, so later starts stay here too");
         button.Visibility = Visibility.Collapsed;
         return button;
+    }
+
+    // The modes and the checkbox as they stand: the mode that is on in the bright ink, the others dim; the checkbox's
+    // glyph ticked or not, and shown only where it applies (OffersOnThisPc). Automation status "on" or "off" on each.
+    void PaintAddModes()
+    {
+        new[] { (TaskAddMode.Note, taskAddNote), (TaskAddMode.StartAndOpen, taskAddStartOpen), (TaskAddMode.Start, taskAddStartClaude) }
+            .Where(x => x.Item2 is not null).ToList().ForEach(x =>
+            {
+                var on = taskAddMode == x.Item1;
+                if (taskAddModeGlyphs.TryGetValue(x.Item1, out var glyph)) glyph.Foreground = on ? TaskInk : TaskDimInk;
+                AutomationProperties.SetItemStatus(x.Item2!, on ? "on" : "off");
+            });
+        if (taskAddOnThisPc is null || taskAddOnThisPcGlyph is null) return;
+        taskAddOnThisPc.Visibility = OffersOnThisPc ? Visibility.Visible : Visibility.Collapsed;
+        taskAddOnThisPcGlyph.Foreground = taskAddHereTicked ? TaskInk : TaskDimInk;
+        taskAddOnThisPc.ToolTip = taskAddHereTicked
+            ? "On this PC: on. Claude starts here, not on a paired server, and the task stays pinned here. Click to turn it off"
+            : "On this PC: off. Claude starts on a paired server first. Click to start it on this PC instead";
+        AutomationProperties.SetItemStatus(taskAddOnThisPc, taskAddHereTicked ? "on" : "off");
     }
 
     // For the tests: the add row's note and open-in-window buttons.
@@ -2932,48 +2995,6 @@ public partial class FloatingBar
     /// </summary>
     internal Func<bool>? SortOutAvailable { get; init; }
 
-    // FLAGS WHEN ADDING (Ruling 37; Petre: "i should be able to say urgent or important or both when adding"). The note
-    // about to be added has the two flags a task line has, as toggles at the end of the chip row: neither, either or
-    // both, picked before Enter, and the note lands at the top of the quadrant they give. Like a chip, a toggle pressed
-    // on an idle box takes the keyboard first (BeginTyping). Off again after Enter or Esc (EndTyping).
-    (bool Important, bool Urgent) taskAddFlags;
-    TaskAddToggle? taskAddImportant;
-    TaskAddToggle? taskAddUrgent;
-
-    sealed record TaskAddToggle(Button Button, TextBlock Glyph, TaskFlag Flag);
-
-    TaskAddToggle AddFlagToggle(TaskFlag flag)
-    {
-        var name = flag == TaskFlag.Important ? "Add as important" : "Add as urgent";
-        var glyph = new TextBlock
-        {
-            Text = flag == TaskFlag.Important ? "\uE8C9" : "\uE823",
-            FontFamily = IconFont,
-            FontSize = Text(8.5),
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(2, 1, 2, 1),
-        };
-        var button = TaskButton(name, glyph, () => ToggleAddFlag(flag), name);
-        return new TaskAddToggle(button, glyph, flag);
-    }
-
-    void ToggleAddFlag(TaskFlag flag)
-    {
-        if (!taskTyping) BeginTyping();
-        taskAddFlags = flag == TaskFlag.Important ? taskAddFlags with { Important = !taskAddFlags.Important } : taskAddFlags with { Urgent = !taskAddFlags.Urgent };
-        PaintAddFlags();
-        taskAddBox?.Focus();
-    }
-
-    // On: the glyph in its flag's colour; off: the dim ink of an off toggle. Automation status "on" or "off".
-    void PaintAddFlags() =>
-        new[] { taskAddImportant, taskAddUrgent }.OfType<TaskAddToggle>().ToList().ForEach(toggle =>
-        {
-            var on = toggle.Flag == TaskFlag.Important ? taskAddFlags.Important : taskAddFlags.Urgent;
-            toggle.Glyph.Foreground = on ? (toggle.Flag == TaskFlag.Important ? TaskImportantInk : TaskUrgentInk) : TaskDimInk;
-            AutomationProperties.SetItemStatus(toggle.Button, on ? "on" : "off");
-        });
-
     // The chip's menu (Ruling 45): "none" first, then every workspace as its chip in its colour, grouped as on the bar
     // (WorkspaceChipMenu), the chosen target ticked; a pick goes through ChooseTaskTarget and changes the chip. Held open
     // the way the bar's other menus are (HoldFadeWhileOpen), so the bar neither fades nor rebuilds out from under it
@@ -3007,15 +3028,16 @@ public partial class FloatingBar
         taskAddChip.Label.Foreground = TaskInk;
         taskAddChip.Face.Background = fill;
         taskAddChip.Face.BorderBrush = fill;
-        // The Start Claude button shows once the App has wired StartClaude (AddAndStartClaudeButton).
+        // The play toggle shows once the App has wired StartClaude (TaskAddMode.Start).
         if (taskAddStartClaude is not null)
             taskAddStartClaude.Visibility = StartClaude is null ? Visibility.Collapsed : Visibility.Visible;
-        // The camera too: it adds and starts Claude in one press, so it needs what the play button needs (task 494d34ee).
-        if (taskAddFromWindow is not null)
-            taskAddFromWindow.Visibility = StartClaude is null ? Visibility.Collapsed : Visibility.Visible;
-        // The open-in-window button (task 567c28f9) needs its own start as well as the play button's.
+        // The open-in-window toggle (task 567c28f9) needs its own start as well as the play toggle's.
         if (taskAddStartOpen is not null)
             taskAddStartOpen.Visibility = StartClaude is null || StartClaudeInBackgroundAndOpen is null ? Visibility.Collapsed : Visibility.Visible;
+        // A mode whose toggle is hidden cannot stay on: Enter would do what no glyph shows.
+        if (taskAddMode == TaskAddMode.StartAndOpen && taskAddStartOpen?.Visibility != Visibility.Visible) taskAddMode = TaskAddMode.Start;
+        // The modes' inks and "On this PC" (Deskbar task 9f8b98d0), which follows whether a server is paired now.
+        PaintAddModes();
         PaintParentChip();
         PaintPlaceholder();
         PaintInboxAdd(); // the Inbox look's add row (FloatingBar.InboxAdd.cs)

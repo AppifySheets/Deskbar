@@ -4013,6 +4013,8 @@ public partial class App : Application
                 StartClaudeInBackground = id => claudeActions?.OfferInBackground(id),
                 // The add row's open-in-window button (task 567c28f9): the same start, then the task's own window.
                 StartClaudeInBackgroundAndOpen = (id, opened) => claudeActions?.OfferInBackgroundAndOpen(id, opened),
+                // The add row's "On this PC" checkbox (Deskbar task 9f8b98d0) shows only while a server is paired.
+                ServersPaired = () => remoteLink?.Servers is { Count: > 0 },
                 // Whether a plain Enter in the add box starts Claude (task 64c9eb8f): sessions on and a folder to start in.
                 EnterStartsClaude = (workspace, parent) => claudeActions?.EnterStartsClaude(workspace, parent) == true,
                 // The add chip's "Sort it out" and the line menu's "Sort it out again" (sort-out session design): the short
