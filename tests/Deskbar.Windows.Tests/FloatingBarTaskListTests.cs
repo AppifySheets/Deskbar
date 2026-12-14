@@ -112,7 +112,7 @@ public partial class FloatingBarTaskListTests
         Action<Guid>? startClaude = null, IObservable<bool>? panelShown = null, string? stateDir = null,
         Action<Guid>? openParent = null, Action? openManager = null, Func<ManagerAsk?>? managerAsks = null,
         Func<TaskItem, bool>? opensClaudeSession = null, Action<Guid>? startClaudeInBackground = null,
-        Func<nint, Result<WindowShot.Shot>>? shootWindow = null, Action<string>? showRefusal = null,
+        Func<bool>? serversPaired = null, Func<Maybe<Guid>, Maybe<Guid>, bool>? enterStartsClaude = null, Action<string>? showRefusal = null,
         Func<Maybe<Deskbar.Core.Tasks.UsageLine>>? usageLine = null, Func<Maybe<ClaudeSlots>>? sessionSlots = null,
         Func<int, Result>? setSessionCap = null, Action<BarKind>? openKind = null, Action<byte[]>? openPendingImage = null,
         Func<bool>? knowsActivity = null, Func<TaskItem, bool>? claudeBusy = null, Func<TaskItem, bool>? claudeStarting = null,
@@ -177,8 +177,9 @@ public partial class FloatingBarTaskListTests
             SortOutAvailable = sortOutAvailable,
             OpensClaudeSession = opensClaudeSession,
             OpenParentTask = openParent,
-            // The camera never captures a real window in a test (task 494d34ee); without a probe it refuses.
-            ShootWindow = shootWindow ?? (_ => Result.Failure<WindowShot.Shot>(WindowShot.NoWindowText)),
+            // Whether Enter starts Claude on a workspace, and whether a server is paired ("On this PC"): none unless a test says so.
+            EnterStartsClaude = enterStartsClaude,
+            ServersPaired = serversPaired,
             ShowRefusal = showRefusal,
             // Pictures pasted into the add box are written here, never into the real profile.
             TaskStateDir = stateDir ?? Path.GetTempPath(),
@@ -3183,43 +3184,6 @@ public partial class FloatingBarTaskListTests
         Assert.DoesNotContain(Inside(t.Lines[0]).OfType<TextBlock>(), b => b.Text.Contains("Ship it"));
     });
 
-    // Ruling 37: flags when adding. The add box's chip row carries a task line's two toggles; the note takes the flags
-    // they say and lands at the top of that quadrant, and the toggles are off again after the add.
-    [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public void A_note_added_on_the_bar_takes_the_toggles_flags(bool important, bool urgent) => StaThread.Run(() =>
-    {
-        using var t = Build();
-        t.Tasks.AddNote("already there", t.Gepha, QuadrantOf.Flags(important, urgent));
-
-        ClickBox(t);
-        t.Box.Text = "Pay rent";
-        if (important) Click(ButtonNamed(t.List, "Add as important"));
-        if (urgent) Click(ButtonNamed(t.List, "Add as urgent"));
-        Assert.Equal(important ? "on" : "off", AutomationProperties.GetItemStatus(ButtonNamed(t.List, "Add as important")));
-        Press(t.Bar, t.Box, Key.Enter);
-
-        var added = t.Tasks.Board.Tasks.Single(x => x.Title == "Pay rent");
-        Assert.Equal((important, urgent), (added.Important, added.Urgent));
-        Assert.Equal(added.Id, t.Tasks.Board.Group(QuadrantOf.Flags(important, urgent))[0].Id);
-        Assert.Equal("off", AutomationProperties.GetItemStatus(ButtonNamed(t.List, "Add as important")));
-        Assert.Equal("off", AutomationProperties.GetItemStatus(ButtonNamed(t.List, "Add as urgent")));
-    });
-
-    // The toggles sit in the chip row's wrap, inside the list that takes no width: on a narrow bar they wrap, and the bar
-    // is no wider for them.
-    [Fact]
-    public void The_add_toggles_wrap_with_the_chips_and_take_no_width() => StaThread.Run(() =>
-    {
-        using var t = Build();
-        var chips = Inside(t.List).OfType<WrapPanel>().Single(w => Equals(w.Tag, "task-add-chips"));
-
-        Assert.Contains(ButtonNamed(t.List, "Add as important"), chips.Children.OfType<Button>());
-        Assert.Contains(ButtonNamed(t.List, "Add as urgent"), chips.Children.OfType<Button>());
-    });
     // Ruling 44 on the bar: a right-click on a task line opens its menu, Edit first, then the rest of the line's actions.
     // Edit opens an editor in the line itself with the whole title; Enter saves through Rename, the keyboard goes back
     // to the window Petre was typing in, and the line shows the new title.
@@ -3370,7 +3334,7 @@ public partial class FloatingBarTaskListTests
         Assert.False(barMenu.IsOpen);
 
         // Anything else in the list: the add box (its own text menu), the chip row, the lines: the event ends in the list.
-        new UIElement[] { t.Chips, AddChip(t), ButtonNamed(t.Chips, "Add as important"), line }.ToList().ForEach(source =>
+        new UIElement[] { t.Chips, AddChip(t), ButtonNamed(t.Chips, FloatingBar.AddAsNoteText), line }.ToList().ForEach(source =>
         {
             var opening = Opening(source);
             source.RaiseEvent(opening);
@@ -3397,7 +3361,7 @@ public partial class FloatingBarTaskListTests
         // Right-aligned, on the chip row's own line, after the chip and the toggles.
         Rect In(FrameworkElement e) => e.TransformToAncestor(t.List).TransformBounds(new Rect(e.RenderSize));
         var chip = In(AddChip(t));
-        var urgent = In(ButtonNamed(t.Chips, "Add as urgent"));
+        var urgent = In(ButtonNamed(t.Chips, FloatingBar.AddAsNoteText));
         Assert.True(In(more).Left >= urgent.Right - 0.5, $"button {In(more)} after the toggles {urgent}");
         Assert.True(In(more).Top < chip.Bottom, $"button {In(more)} on the chip's row {chip}");
         Assert.True(In(more).Right >= t.List.ActualWidth - 8, $"button {In(more)} at the right of a list {t.List.ActualWidth} wide");
@@ -3431,7 +3395,7 @@ public partial class FloatingBarTaskListTests
     {
         using var t = Build(openWindow: () => { });
         Enumerable.Range(1, 5).ToList().ForEach(i => t.Tasks.AddNote($"Note {i}", t.Gepha));
-        t.Bar.ApplyWidth(140);
+        t.Bar.ApplyWidth(90);
         t.Bar.RequestRebuild();
         t.Bar.UpdateLayout();
 
@@ -3917,279 +3881,230 @@ public partial class FloatingBarTaskListTests
         plainMenu.IsOpen = false;
     });
 
-    // Task 3c40dec9 (Petre: "when adding a task, have a button to start immediately with claude"): the add row's Start
-    // Claude button, after the flag toggles, adds the typed note as Enter does and hands it to "Start Claude on this"
-    // (the App's ClaudeTaskActions.Offer) once the add has settled. An empty box adds and starts nothing. A bar the App
-    // gave no such seam shows no such button.
+    // The add row's modes (Deskbar task 9f8b98d0, which replaced task 3c40dec9's Start Claude button, task 567c28f9's note
+    // and open-in-window buttons and their add-at-press). A press on one of the three only picks what Enter does, and adds
+    // nothing; pressing the one that is on goes back to Start, the default. A bar the App gave no Claude seam shows only
+    // the note toggle.
+    static void Drain(ListBar t) => t.Bar.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+
+    static readonly Func<Maybe<Guid>, Maybe<Guid>, bool> EnterStarts = (_, _) => true;
+
     [Fact]
-    public void The_add_rows_Start_Claude_button_adds_the_note_and_starts_Claude_on_it() => StaThread.Run(() =>
+    public void The_add_rows_mode_toggles_pick_a_mode_and_add_nothing() => StaThread.Run(() =>
     {
         var started = new List<Guid>();
-        var handedBack = new List<nint>();
-        using var t = Build(handedBack: handedBack, startClaude: id =>
-        {
-            started.Add(id);
-        });
-        var button = t.Bar.TaskAddStartClaudeButton!;
-        Assert.Equal(Visibility.Visible, button.Visibility);
-        Assert.Equal(FloatingBar.AddAndStartClaudeText, AutomationProperties.GetName(button));
+        using var t = Build(startClaude: _ => { }, enterStartsClaude: EnterStarts,
+            startClaudeInBackground: started.Add, startClaudeAndOpen: (id, _) => started.Add(id));
+        var play = t.Bar.TaskAddStartClaudeButton!;
+        var open = t.Bar.TaskAddStartOpenButton!;
+        var note = t.Bar.TaskAddNoteButton!;
+        Assert.Equal(Visibility.Visible, play.Visibility);
+        Assert.Equal(FloatingBar.AddAndStartClaudeText, AutomationProperties.GetName(play));
+        Assert.Equal(FloatingBar.AddStartAndOpenText, AutomationProperties.GetName(open));
+        Assert.Equal(FloatingBar.AddAsNoteText, AutomationProperties.GetName(note));
+        Assert.Equal(FloatingBar.TaskAddMode.Start, t.Bar.TaskAddModeOn);
 
-        // Nothing typed: the board refuses the note, and nothing starts.
         ClickBox(t);
-        Click(button);
-        t.Bar.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        t.Box.Text = "Fix the build";
+        Click(note);
+        Assert.Equal(FloatingBar.TaskAddMode.Note, t.Bar.TaskAddModeOn);
+        Assert.Equal("on", AutomationProperties.GetItemStatus(note));
+        Assert.Equal("off", AutomationProperties.GetItemStatus(open));
+        Click(open);
+        Assert.Equal(FloatingBar.TaskAddMode.StartAndOpen, t.Bar.TaskAddModeOn);
+        Assert.Equal("on", AutomationProperties.GetItemStatus(open));
+        Assert.Equal("off", AutomationProperties.GetItemStatus(note));
+        // The one that is on, pressed again: back to Start.
+        Click(open);
+        Assert.Equal(FloatingBar.TaskAddMode.Start, t.Bar.TaskAddModeOn);
+        Assert.Equal("off", AutomationProperties.GetItemStatus(open));
+        Click(note);
+        Click(play);
+        Assert.Equal(FloatingBar.TaskAddMode.Start, t.Bar.TaskAddModeOn);
+
+        // No press added anything, and the text is still in the box.
+        Drain(t);
         Assert.Empty(t.Tasks.Board.Tasks);
         Assert.Empty(started);
-
-        t.Box.Text = "Fix the build";
-        Click(button);
-        var task = Assert.Single(t.Tasks.Board.Tasks);
-        Assert.Equal("Fix the build", task.Title);
-        Assert.Equal(t.Gepha, task.WorkspaceId.Value);
-        Assert.Equal("", t.Box.Text);
-        // The keyboard stays with the bar until "Start Claude on this" has had its say, so a pick list it opens has it.
-        Assert.Empty(handedBack);
-        // Run once the add has settled (an Input-priority dispatch): a lower priority runs after it.
-        t.Bar.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
-        Assert.Equal([task.Id], started);
-        // No pick list (one folder): the keyboard goes back to the editor.
-        Assert.Equal([Editor], handedBack);
-
-        // A second press on the idle, empty box (a double-click's): nothing added, nothing started, keyboard left alone.
-        Click(button);
-        t.Bar.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
-        Assert.Single(t.Tasks.Board.Tasks);
-        Assert.Equal([task.Id], started);
-        Assert.Equal([Editor], handedBack);
+        Assert.Equal("Fix the build", t.Box.Text);
 
         using var plain = Build();
         Assert.Equal(Visibility.Collapsed, plain.Bar.TaskAddStartClaudeButton!.Visibility);
-    });
-
-    // Task 567c28f9 (Petre: "two more buttons for adding a note and adding a task AND opening its window"). The note
-    // button adds the typed note for Petre and starts nothing, as Ctrl+Enter does, even on a bar that can start Claude;
-    // the keyboard goes back to the editor at once, as after a plain add. It is shown on a bar with no Claude too.
-    [Fact]
-    public void The_add_rows_note_button_adds_without_starting_Claude() => StaThread.Run(() =>
-    {
-        var started = new List<Guid>();
-        var handedBack = new List<nint>();
-        using var t = Build(handedBack: handedBack,
-            startClaude: id =>
-            {
-                started.Add(id);
-            },
-            startClaudeInBackground: id =>
-            {
-                started.Add(id);
-            });
-        var note = t.Bar.TaskAddNoteButton!;
-        Assert.Equal(Visibility.Visible, note.Visibility);
-        Assert.Equal(FloatingBar.AddAsNoteText, AutomationProperties.GetName(note));
-        // Between the camera and the play glyph, before the open-in-window button.
-        var row = Assert.IsType<WrapPanel>(note.Parent);
-        Assert.Equal(row.Children.IndexOf(t.Bar.TaskAddStartOpenButton!) - 1, row.Children.IndexOf(note));
-        Assert.Equal(row.Children.IndexOf(t.Bar.TaskAddStartClaudeButton!) - 1, row.Children.IndexOf(t.Bar.TaskAddStartOpenButton!));
-
-        // An idle, empty box: nothing added.
-        Click(note);
-        t.Bar.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
-        Assert.Empty(t.Tasks.Board.Tasks);
-
-        ClickBox(t);
-        t.Box.Text = "Call the bank";
-        Click(note);
-        t.Bar.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
-        var task = Assert.Single(t.Tasks.Board.Tasks);
-        Assert.Equal("Call the bank", task.Title);
-        Assert.Equal("", t.Box.Text);
-        Assert.Empty(started);
-        Assert.Equal([Editor], handedBack);
-
-        using var plain = Build();
+        Assert.Equal(Visibility.Collapsed, plain.Bar.TaskAddStartOpenButton!.Visibility);
         Assert.Equal(Visibility.Visible, plain.Bar.TaskAddNoteButton!.Visibility);
     });
 
-    // Task 567c28f9: the open-in-window button adds the note and starts Claude through the start that opens the task's
-    // window (StartClaudeInBackgroundAndOpen), never the plain background start. When that start says the window opens,
-    // the window takes the keyboard and the bar hands nothing back to the editor; when it opens none (a refusal, the
-    // reserve's No), the keyboard goes back as after the play button. Hidden while the App wired no such start, or no
-    // Claude at all.
+    // The default mode: Enter adds the typed note and starts Claude on it in the background, as it always did.
     [Fact]
-    public void The_add_rows_open_button_starts_Claude_and_leaves_the_keyboard_to_the_window() => StaThread.Run(() =>
+    public void Enter_in_the_default_mode_adds_the_note_and_starts_Claude_in_the_background() => StaThread.Run(() =>
+    {
+        var started = new List<Guid>();
+        var handedBack = new List<nint>();
+        using var t = Build(handedBack: handedBack, startClaude: _ => { }, enterStartsClaude: EnterStarts, startClaudeInBackground: started.Add);
+
+        ClickBox(t);
+        t.Box.Text = "Fix the build";
+        Press(t.Bar, t.Box, Key.Enter);
+        Drain(t);
+
+        var task = Assert.Single(t.Tasks.Board.Tasks);
+        Assert.Equal("Fix the build", task.Title);
+        Assert.Equal(Quadrant.IV, task.Quadrant);
+        Assert.Equal([task.Id], started);
+        Assert.Equal([Editor], handedBack);
+    });
+
+    // Note mode, then Enter: a plain note, nothing started, the keyboard back at the editor, the mode back to Start.
+    [Fact]
+    public void Picking_note_then_Enter_adds_a_note_and_starts_nothing() => StaThread.Run(() =>
+    {
+        var started = new List<Guid>();
+        var handedBack = new List<nint>();
+        using var t = Build(handedBack: handedBack, enterStartsClaude: EnterStarts,
+            startClaude: started.Add, startClaudeInBackground: started.Add, startClaudeAndOpen: (id, _) => started.Add(id));
+
+        ClickBox(t);
+        t.Box.Text = "Call the bank";
+        Click(t.Bar.TaskAddNoteButton!);
+        Press(t.Bar, t.Box, Key.Enter);
+        Drain(t);
+
+        var task = Assert.Single(t.Tasks.Board.Tasks);
+        Assert.Equal("Call the bank", task.Title);
+        Assert.Equal(Quadrant.IV, task.Quadrant);
+        Assert.Empty(started);
+        Assert.Equal([Editor], handedBack);
+        Assert.Equal("", t.Box.Text);
+        // The mode went back to Start (c): the next Enter starts Claude again.
+        Assert.Equal(FloatingBar.TaskAddMode.Start, t.Bar.TaskAddModeOn);
+        Assert.Equal("off", AutomationProperties.GetItemStatus(t.Bar.TaskAddNoteButton!));
+    });
+
+    // Open-in-window mode, then Enter: started through StartClaudeInBackgroundAndOpen, never the plain background start.
+    // A start that opens its window leaves the keyboard to it; one that opens none hands it back to the editor. Then the
+    // mode is Start again, so the next Enter uses the plain background start.
+    [Fact]
+    public void Picking_open_in_window_then_Enter_starts_Claude_through_the_opening_start_and_the_mode_resets() => StaThread.Run(() =>
     {
         var background = new List<Guid>();
         var opened = new List<Guid>();
         var handedBack = new List<nint>();
-        using var t = Build(handedBack: handedBack,
-            startClaude: _ => { },
-            startClaudeInBackground: id =>
-            {
-                background.Add(id);
-            },
+        using var t = Build(handedBack: handedBack, startClaude: _ => { }, enterStartsClaude: EnterStarts,
+            startClaudeInBackground: background.Add,
             startClaudeAndOpen: (id, windowOpens) =>
             {
                 opened.Add(id);
                 // The second task's start is refused: no window opens.
                 if (opened.Count == 1) windowOpens();
             });
-        var open = t.Bar.TaskAddStartOpenButton!;
-        Assert.Equal(Visibility.Visible, open.Visibility);
-        Assert.Equal(FloatingBar.AddStartAndOpenText, AutomationProperties.GetName(open));
 
         ClickBox(t);
         t.Box.Text = "Fix the build";
-        Click(open);
-        t.Bar.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        Click(t.Bar.TaskAddStartOpenButton!);
+        Press(t.Bar, t.Box, Key.Enter);
+        Drain(t);
         var task = Assert.Single(t.Tasks.Board.Tasks);
-        Assert.Equal("Fix the build", task.Title);
         Assert.Equal([task.Id], opened);
         Assert.Empty(background);
         Assert.Empty(handedBack);
+        Assert.Equal(FloatingBar.TaskAddMode.Start, t.Bar.TaskAddModeOn);
 
-        // No window opened: the keyboard goes back to the editor.
         ClickBox(t);
         t.Box.Text = "Refused one";
-        Click(open);
-        t.Bar.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        Click(t.Bar.TaskAddStartOpenButton!);
+        Press(t.Bar, t.Box, Key.Enter);
+        Drain(t);
         Assert.Equal(2, opened.Count);
         Assert.Equal([Editor], handedBack);
 
-        using var noOpen = Build(startClaude: _ => { }, startClaudeInBackground: _ => { });
-        Assert.Equal(Visibility.Collapsed, noOpen.Bar.TaskAddStartOpenButton!.Visibility);
-        using var plain = Build(startClaudeAndOpen: (_, _) => { });
-        Assert.Equal(Visibility.Collapsed, plain.Bar.TaskAddStartOpenButton!.Visibility);
+        // The mode was reset after each add: this plain Enter starts in the background.
+        ClickBox(t);
+        t.Box.Text = "Third";
+        Press(t.Bar, t.Box, Key.Enter);
+        Drain(t);
+        Assert.Equal(2, opened.Count);
+        Assert.Equal([t.Tasks.Board.Tasks.Single(x => x.Title == "Third").Id], background);
     });
 
-    // A picture of a window, made of four black pixels, for the camera's tests (task 494d34ee).
-    internal static WindowShot.Shot FakeShot(string caption) =>
-        new(TaskImageFiles.FromBitmap(System.Windows.Media.Imaging.BitmapSource.Create(2, 2, 96, 96, PixelFormats.Bgr32, null, new byte[16], 8)).Value, caption);
-
-    // Task 494d34ee (Petre: "add a task from the window open on the screen as a separate button near the urgent/important
-    // buttons, to start immediately in the current workspace"): the camera after the two toggles takes a picture of the
-    // window Petre was in (the one the box hands the keyboard back to), adds it as a task in the workspace in front and
-    // starts Claude on it in the background. Nothing typed makes a "Picture" task; typed words are its title. Its
-    // description names the window and holds the picture. Shown only while the play button is.
+    // Esc puts the mode back to Start and adds nothing.
     [Fact]
-    public void The_add_rows_camera_adds_the_window_in_front_as_a_task_and_starts_Claude() => StaThread.Run(() =>
+    public void Esc_resets_the_mode_and_adds_nothing() => StaThread.Run(() =>
     {
-        var stateDir = Directory.CreateTempSubdirectory("deskbar-shot-").FullName;
-        try
-        {
-            var shot = new List<nint>();
-            var background = new List<Guid>();
-            var handedBack = new List<nint>();
-            using var t = Build(handedBack: handedBack, stateDir: stateDir,
-                startClaude: _ => { },
-                startClaudeInBackground: id =>
-                {
-                    background.Add(id);
-                },
-                shootWindow: hwnd =>
-                {
-                    shot.Add(hwnd);
-                    return Result.Success(FakeShot("Picture of the window \"Build failed\" (Code) on screen."));
-                });
-            var camera = t.Bar.TaskAddFromWindowButton!;
-            Assert.Equal(Visibility.Visible, camera.Visibility);
-            Assert.Equal(FloatingBar.AddFromWindowText, AutomationProperties.GetName(camera));
-            // Beside the toggles: right after Urgent, before the note button (task 567c28f9) and the play glyph.
-            var row = Assert.IsType<WrapPanel>(camera.Parent);
-            Assert.Equal(row.Children.IndexOf(t.Bar.TaskAddNoteButton!) - 1, row.Children.IndexOf(camera));
-            Assert.True(row.Children.IndexOf(camera) < row.Children.IndexOf(t.Bar.TaskAddStartClaudeButton!));
-
-            // On the idle, empty box: the editor's picture, a "Picture" task in the workspace in front, started.
-            Click(camera);
-            t.Bar.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
-            Assert.Equal([Editor], shot);
-            var picture = Assert.Single(t.Tasks.Board.Tasks);
-            Assert.Equal("Picture", picture.Title);
-            Assert.Equal(t.Gepha, picture.WorkspaceId.Value);
-            Assert.Contains("Picture of the window \"Build failed\" (Code) on screen.", picture.Description);
-            Assert.Contains("task-images", picture.Description);
-            Assert.Equal([picture.Id], background);
-            Assert.Equal([Editor], handedBack);
-
-            // With words typed: they are the title, and the caption goes under the later lines.
-            ClickBox(t);
-            t.Box.Text = "Why is this red\nIt was green this morning";
-            Click(camera);
-            t.Bar.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
-            var typed = t.Tasks.Board.Tasks.Single(x => x.Title == "Why is this red");
-            Assert.StartsWith("It was green this morning\n\nPicture of the window", typed.Description);
-            Assert.Equal([picture.Id, typed.Id], background);
-            Assert.Equal("", t.Box.Text);
-
-            using var plain = Build();
-            Assert.Equal(Visibility.Collapsed, plain.Bar.TaskAddFromWindowButton!.Visibility);
-        }
-        finally
-        {
-            Directory.Delete(stateDir, recursive: true);
-        }
-    });
-
-    // Task 494d34ee: with no window to take (an empty desktop, only the taskbar), the camera says so and adds nothing;
-    // the idle box it opened goes back to idle and the keyboard goes back. A draft being typed stays in the box, and Enter
-    // later still hands the keyboard back. The refusal's stand-in deactivates the bar, as the real message box does by
-    // taking the foreground (OnDeactivated ends typing and forgets the window; review of task 494d34ee).
-    [Fact]
-    public void The_add_rows_camera_with_no_window_says_so_and_adds_nothing() => StaThread.Run(() =>
-    {
-        var refusals = new List<string>();
-        var background = new List<Guid>();
-        var handedBack = new List<nint>();
-        FloatingBar? shown = null;
-        var deactivate = typeof(Window).GetMethod("OnDeactivated", BindingFlags.NonPublic | BindingFlags.Instance)!;
-        using var t = Build(handedBack: handedBack,
-            showRefusal: text =>
-            {
-                refusals.Add(text);
-                deactivate.Invoke(shown, [EventArgs.Empty]);
-            },
-            startClaude: _ => { },
-            startClaudeInBackground: id =>
-            {
-                background.Add(id);
-            });
-        shown = t.Bar;
-
-        Click(t.Bar.TaskAddFromWindowButton!);
-        t.Bar.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
-        Assert.Equal([WindowShot.NoWindowText], refusals);
-        Assert.Empty(t.Tasks.Board.Tasks);
-        Assert.Empty(background);
-        Assert.Equal([Editor], handedBack);
+        var started = new List<Guid>();
+        using var t = Build(startClaude: _ => { }, enterStartsClaude: EnterStarts,
+            startClaudeInBackground: started.Add, startClaudeAndOpen: (id, _) => started.Add(id));
 
         ClickBox(t);
-        t.Box.Text = "Half a thought";
-        Click(t.Bar.TaskAddFromWindowButton!);
-        Assert.Equal(2, refusals.Count);
+        t.Box.Text = "Draft";
+        Click(t.Bar.TaskAddStartOpenButton!);
+        Press(t.Bar, t.Box, Key.Escape);
+        Drain(t);
+
+        Assert.Equal(FloatingBar.TaskAddMode.Start, t.Bar.TaskAddModeOn);
         Assert.Empty(t.Tasks.Board.Tasks);
-        Assert.Equal("Half a thought", t.Box.Text);
-        // The draft's Enter still hands the keyboard back to the editor.
-        t.Bar.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
-        Press(t.Bar, t.Box, Key.Enter);
-        Assert.Single(t.Tasks.Board.Tasks);
-        Assert.Equal([Editor, Editor], handedBack);
+        Assert.Empty(started);
     });
 
-    // Task 494d34ee: the window noted when the box opened is only pictured while it is on the desktop in front. After a
-    // switch it is left behind, and the camera falls back to the last outside window on this desktop, here none.
+    // "On this PC" (Deskbar task 9f8b98d0): hidden unless Claude can start, a server is paired and the mode is not Note.
     [Fact]
-    public void The_add_rows_camera_never_pictures_a_window_on_another_desktop() => StaThread.Run(() =>
+    public void On_this_PC_shows_only_with_a_paired_server_and_a_mode_that_starts() => StaThread.Run(() =>
     {
-        var shot = new List<nint>();
-        using var t = Build(onCurrentDesktop: _ => false, startClaude: _ => { }, showRefusal: _ => { },
-            shootWindow: hwnd =>
-            {
-                shot.Add(hwnd);
-                return Result.Failure<WindowShot.Shot>(WindowShot.NoWindowText);
-            });
-        Click(t.Bar.TaskAddFromWindowButton!);
-        Assert.Equal([(nint)0], shot);
-        Assert.Empty(t.Tasks.Board.Tasks);
+        var paired = false;
+        using var t = Build(startClaude: _ => { }, serversPaired: () => paired);
+        var box = t.Bar.TaskAddOnThisPcButton!;
+        ClickBox(t);
+        t.Bar.PaintTaskList();
+        Assert.Equal(Visibility.Collapsed, box.Visibility);
+
+        paired = true;
+        Click(t.Bar.TaskAddNoteButton!);
+        Assert.Equal(Visibility.Collapsed, box.Visibility);
+        Click(t.Bar.TaskAddNoteButton!);
+        Assert.Equal(Visibility.Visible, box.Visibility);
+        Assert.Equal(FloatingBar.OnThisPcText, AutomationProperties.GetName(box));
+        Assert.False(t.Bar.TaskAddOnThisPc);
+        Click(box);
+        Assert.True(t.Bar.TaskAddOnThisPc);
+        Assert.Equal("on", AutomationProperties.GetItemStatus(box));
+
+        // No ServersPaired seam, or no Claude start: never shown.
+        using var unwired = Build(startClaude: _ => { });
+        ClickBox(unwired);
+        Assert.Equal(Visibility.Collapsed, unwired.Bar.TaskAddOnThisPcButton!.Visibility);
+        using var noClaude = Build(serversPaired: () => true);
+        ClickBox(noClaude);
+        Assert.Equal(Visibility.Collapsed, noClaude.Bar.TaskAddOnThisPcButton!.Visibility);
     });
+
+    // Ticked, the task is pinned to this PC ("here") before its start runs; unticked it is not pinned. The tick clears
+    // after an add.
+    [Fact]
+    public void A_ticked_On_this_PC_pins_the_task_here_before_the_start_runs() => StaThread.Run(() =>
+    {
+        var startOnAtStart = new List<(string Title, string? StartOn)>();
+        var service = new TaskService(new MemoryStore(), () => Start);
+        using var t = Build(tasks: service, startClaude: _ => { }, enterStartsClaude: EnterStarts, serversPaired: () => true,
+            startClaudeInBackground: id =>
+            {
+                var task = service.Board.Tasks.Single(x => x.Id == id);
+                startOnAtStart.Add((task.Title, task.StartOn.HasValue ? task.StartOn.Value : null));
+            });
+
+        ClickBox(t);
+        t.Box.Text = "Pinned";
+        Click(t.Bar.TaskAddOnThisPcButton!);
+        Press(t.Bar, t.Box, Key.Enter);
+        Drain(t);
+        Assert.False(t.Bar.TaskAddOnThisPc);
+
+        ClickBox(t);
+        t.Box.Text = "Free";
+        Press(t.Bar, t.Box, Key.Enter);
+        Drain(t);
+
+        Assert.Equal([("Pinned", Deskbar.Core.Remote.SessionHosting.Here), ("Free", (string?)null)], startOnAtStart);
+    });
+
 
     // Task 7b17a573 (Petre: "only start a task and don't open a terminal. confirm it has started as a mild notification,
     // don't even take me away from my current thread"): with the App's background start wired, the add box's start goes
@@ -4201,7 +4116,7 @@ public partial class FloatingBarTaskListTests
         var clicked = new List<Guid>();
         var background = new List<Guid>();
         var handedBack = new List<nint>();
-        using var t = Build(handedBack: handedBack,
+        using var t = Build(handedBack: handedBack, enterStartsClaude: EnterStarts,
             startClaude: id =>
             {
                 clicked.Add(id);
@@ -4215,7 +4130,7 @@ public partial class FloatingBarTaskListTests
 
         ClickBox(t);
         t.Box.Text = "Fix the build";
-        Click(t.Bar.TaskAddStartClaudeButton!);
+        Press(t.Bar, t.Box, Key.Enter);
         t.Bar.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
 
         var task = t.Tasks.Board.Tasks.Single(x => x.Title == "Fix the build");
