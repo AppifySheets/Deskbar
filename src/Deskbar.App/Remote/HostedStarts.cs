@@ -1150,9 +1150,10 @@ public sealed class HostedStarts : IDisposable
     /// <summary>
     /// A session of the task on a server waits at its start: the task, the session's id, the server, its machine name and
     /// the MCP servers its row says wait there (McpQuestions.AskOn, Deskbar tasks e0324eb0 and 8495fd3e; none from an
-    /// older server).
+    /// older server), and whether its row says the folder is not trusted there (HostedRow.TrustPending, Deskbar task
+    /// 9b507251; false from an older server).
     /// </summary>
-    public Action<Guid, string, Guid, string, IReadOnlyList<string>>? StartWaits { get; set; }
+    public Action<Guid, string, Guid, string, IReadOnlyList<string>, bool>? StartWaits { get; set; }
 
     /// <summary>
     /// A session of the task on a server does not wait at its start (it runs, ended, or is gone): the task and the
@@ -1169,7 +1170,7 @@ public sealed class HostedStarts : IDisposable
         var waits = HostedBook.Waits(row.Problem);
         // Deskbar task e0324eb0: the question itself goes on the task, with buttons that answer it from here
         // (McpQuestions), and goes once the row no longer waits (answered at the server's terminal, or from the buttons).
-        if (waits) StartWaits?.Invoke(row.TaskId, id, server, machine, row.McpPending is { } names ? [.. names] : []);
+        if (waits) StartWaits?.Invoke(row.TaskId, id, server, machine, row.McpPending is { } names ? [.. names] : [], row.TrustPending == true);
         else StartGoes?.Invoke(row.TaskId, id);
         var next = waits ? Waits(machine) : Running(machine);
         var ours = waits

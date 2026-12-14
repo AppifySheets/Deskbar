@@ -79,6 +79,40 @@ public static class ClaudeTrust
             .GetValueOrDefault(false);
 
     /// <summary>
+    /// Whether Claude Code counts <paramref name="folder"/> as trusted by <paramref name="json"/>: the folder itself or any
+    /// folder above it is accepted (<see cref="IsAccepted"/>), which is how Claude Code decides (see the header: a yes on a
+    /// folder covers everything under it, so a server's trusted clone covers each task worktree inside it). Deskbar task
+    /// 9b507251 asks this to tell a session waiting on the folder's trust from one waiting on the MCP servers.
+    /// </summary>
+    /// Either drive-letter spelling of a folder counts here (IsAccepted asks for both): which one Claude Code looks up
+    /// depends on who started it, and a wrong "trusted" only means the MCP question is asked instead, as before this task.
+    public static bool IsTrusted(string? json, string folder) =>
+        Parse(json).Map(root => root["projects"] is JsonObject projects
+                && Lineage(Key(folder)).SelectMany(Keys).Any(key => projects.TryGetPropertyValue(key, out var entry)
+                    && entry is JsonObject found
+                    && found["hasTrustDialogAccepted"] is JsonValue value
+                    && value.TryGetValue<bool>(out var accepted) && accepted))
+            .GetValueOrDefault(false);
+
+    /// <summary>Whether <paramref name="json"/> is a .claude.json Deskbar can read (missing or empty text counts as one).</summary>
+    public static bool Readable(string? json) => Parse(json).HasValue;
+
+    // The folder's key and the key of every folder above it, nearest first, down to the drive's root ("C:/") or, for a
+    // path with no drive letter, to its first segment.
+    static IEnumerable<string> Lineage(string key)
+    {
+        for (var current = key; current.Length > 0;)
+        {
+            yield return current;
+            var cut = current.TrimEnd('/').LastIndexOf('/');
+            if (cut < 0) yield break;
+            // "C:/Users" goes up to "C:/" (the root keeps its slash, Key's rule); "/home/me" goes up to "/home", then "/".
+            var parent = current[..cut];
+            current = IsDrive(parent) ? parent + "/" : parent.Length == 0 ? (current == "/" ? "" : "/") : parent;
+        }
+    }
+
+    /// <summary>
     /// The text of .claude.json with <paramref name="folder"/> trusted: under each of its <see cref="Keys"/>, the entry
     /// made when there is none and <c>hasTrustDialogAccepted</c> set to true on it, everything else as it was. A missing
     /// or empty text is a new file holding only that. Text that is not a JSON object is a failure, never overwritten: it

@@ -555,6 +555,8 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
     // client puts in the thread (HostedActSender.Answered).
     async Task<Result<string>> AnswerStart(HostedActRequest request)
     {
+        // The yes to the folder trust question (Deskbar task 9b507251, TrustQuestion): its own road below.
+        if (request.Text == HostedActKind.AnswerTrust) return await TrustAnswered(request);
         // The two buttons' words, or a per-server pick (Deskbar task 8495fd3e, McpAnswer.ActText).
         if (!McpAnswer.FromActText(request.Text, HostedActKind.AnswerUse, HostedActKind.AnswerWithout).TryGetValue(out var answer))
             return Result.Failure<string>($"no answer in \"{request.Text}\"");
@@ -567,6 +569,23 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         return (await sessions.Respawn(ShortIdOf(request, listed)))
             .Map(() => string.Join(", ", answered.Value))
             .MapError(e => $"the answer was saved, but the session did not start again: {e}");
+    }
+
+    // THE FOLDER TRUSTED, THEN THE SESSION RESPAWNED (Deskbar task 9b507251). The client asked because this server's row
+    // said the folder is not trusted here (HostedRow.TrustPending); the person said yes on the task. The same write a picked
+    // folder gets (ClaudeTrustFile.Accept, which leaves the rest of .claude.json alone and refuses the home folder and a
+    // drive's root), then `claude respawn`, as the MCP answer above. A session that no longer waits is left alone.
+    async Task<Result<string>> TrustAnswered(HostedActRequest request)
+    {
+        var listed = await Listed();
+        if (listed.TryFirst(agent => agent.SessionId == request.SessionId) is not { HasValue: true, Value.HasProcess: false })
+            return Result.Failure<string>(McpQuestion.NoLongerWaits);
+        var trusted = await Task.Run(() => ClaudeTrustFile.Accept(ClaudeTrustFile.DefaultPath, request.Folder));
+        if (trusted.IsFailure) return Result.Failure<string>($"the folder could not be marked trusted: {trusted.Error}");
+        trace($"hosted acts: {request.Folder} trusted for Claude Code, respawning {request.SessionId}");
+        return (await sessions.Respawn(ShortIdOf(request, listed)))
+            .Map(() => HostedActKind.AnswerTrust)
+            .MapError(e => $"the folder was trusted, but the session did not start again: {e}");
     }
 
     // The list's short id first (a resume can print a new one), then the record's, then the id's first eight characters,

@@ -153,6 +153,26 @@ public sealed class HostedActSender : IDisposable
         return Result.Success();
     }
 
+    /// <summary>
+    /// The yes to the folder trust question the hosted session waits on at its start (Deskbar task 9b507251, TrustQuestion):
+    /// queued as the MCP answer is, with Text AnswerTrust; the server trusts its folder and respawns the session
+    /// (HostedSessionActs.TrustAnswered). The "No, exit" answer is End.
+    /// </summary>
+    public Result AnswerTrust(Guid taskId, TaskSession session)
+    {
+        if (!Takes(session) || !AnswersTrust(session.Host.Value)) return Result.Failure(CommentWake.HostedNote);
+        if (queue.Waits(session.Id, HostedActKind.AnswerStart)) return Result.Success();
+        Queue(taskId, session, HostedActKind.AnswerStart, HostedActKind.AnswerTrust, []);
+        return Result.Success();
+    }
+
+    /// <summary>
+    /// Whether the server trusts a folder for the trust question's yes and says on its rows when one is not trusted
+    /// (LinkFeatures.AnswerTrust, Deskbar task 9b507251; connected now).
+    /// </summary>
+    public bool AnswersTrust(Guid server) =>
+        link.Servers.FirstOrDefault(s => s.Id == server) is { } found && found.Offers(LinkFeatures.AnswerTrust);
+
     /// <summary>Whether the server carries out the MCP servers' answer (LinkFeatures.AnswerStart; connected now).</summary>
     public bool AnswersStart(Guid server) =>
         link.Servers.FirstOrDefault(s => s.Id == server) is { } found && found.Offers(LinkFeatures.AnswerStart);
@@ -296,6 +316,8 @@ public sealed class HostedActSender : IDisposable
             {
                 HostedActKind.Stop => $"Claude's turn on {machine} was not stopped: {error}",
                 HostedActKind.End => $"Session {Short(pending.Act.SessionId)} on {machine} was not ended: {error}",
+                HostedActKind.AnswerStart when pending.Act.Text == HostedActKind.AnswerTrust =>
+                    $"Your answer about trusting the folder was not carried out on {machine}: {error}",
                 HostedActKind.AnswerStart => $"Your answer about the project's MCP servers was not carried out on {machine}: {error}",
                 _ => $"Not sent to Claude on {machine}: {error}",
             });
@@ -311,8 +333,11 @@ public sealed class HostedActSender : IDisposable
                     recordWake(new WakeEntry(ui.Now, pending.Act.SessionId, Maybe.From(taskId), reason, IntoTurn: pending.Act.TurnAgeMs.HasValue));
                 break;
             // The server saved the answer for these servers and respawned the session (HostedSessionActs.AnswerStart).
+            // Or trusted the folder (Deskbar task 9b507251, HostedSessionActs.TrustAnswered).
             case HostedActKind.AnswerStart:
-                tasks.Note(taskId, $"{machine} saved your answer for {done.Road} and started the session again.");
+                tasks.Note(taskId, pending.Act.Text == HostedActKind.AnswerTrust
+                    ? $"{machine} marked the folder trusted and started the session again."
+                    : $"{machine} saved your answer for {done.Road} and started the session again.");
                 break;
             case HostedActKind.Stop:
                 // The turn it ended, as this PC's own Stop button saves it (TaskService.TurnStopped, task 1d876eae): the task's

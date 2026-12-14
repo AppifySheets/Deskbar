@@ -69,6 +69,26 @@ public static class ClaudeTrustFile
         }
     }
 
+    /// <summary>
+    /// Whether Claude Code counts <paramref name="folder"/> as trusted by the file at <paramref name="path"/>, itself or a
+    /// folder above it (ClaudeTrust.IsTrusted, Deskbar task 9b507251). None when the file is missing, cannot be read, or
+    /// does not parse (a session halfway through its own write): then nothing is known, and the caller asks no trust
+    /// question on a guess.
+    /// </summary>
+    public static Maybe<bool> Trusts(string path, string folder)
+    {
+        try
+        {
+            if (!File.Exists(path)) return Maybe<bool>.None;
+            var text = File.ReadAllText(path);
+            return ClaudeTrust.Readable(text) ? ClaudeTrust.IsTrusted(text, folder) : Maybe<bool>.None;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return Maybe<bool>.None;
+        }
+    }
+
     static bool SameFolder(string a, string b) =>
         string.Equals(ClaudeTrust.Key(a), ClaudeTrust.Key(b), StringComparison.OrdinalIgnoreCase);
 

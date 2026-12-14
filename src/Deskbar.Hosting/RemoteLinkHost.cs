@@ -201,6 +201,8 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
                 LinkFeatures.AnswerStart,
                 // Task 8495fd3e: that answer may pick servers one by one, and waiting rows name the servers (McpPending).
                 LinkFeatures.AnswerStartPick,
+                // Task 9b507251: that answer may also trust the folder, and waiting rows say when it is not trusted (TrustPending).
+                LinkFeatures.AnswerTrust,
                 // Task 12bb31f2: a start from the client's main checkout gets a worktree of the task's own here.
                 LinkFeatures.FreshStart,
                 // Task pictures: the client's pictures are written here and its paths to them rewritten (HostedPictures).

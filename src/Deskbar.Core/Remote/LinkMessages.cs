@@ -177,6 +177,13 @@ public sealed record HostedRow(Guid TaskId, string State, string? ShortId, strin
     // draw a checkbox per server (TasksWindow.McpCard). None from an older server, for any other row, or when the folder's
     // files could not be read: the client then offers only the question's two buttons, as before.
     public ValueList<string>? McpPending { get; init; }
+
+    // Deskbar task 9b507251: for a running session that waits at its start, true when Claude Code does not trust its folder
+    // on the server (ClaudeTrustFile.Trusts is false, the folder and every folder above it), so the client asks the folder
+    // trust question (TrustQuestion) instead of the MCP servers' one: Claude Code asks for the trust first. None from an
+    // older server, for any other row, or when the server could not read its .claude.json: the client then asks the MCP
+    // question, as before.
+    public bool? TrustPending { get; init; }
 }
 
 // Server to client after every poll of `claude agents`: every hosted session the server has a record
@@ -384,6 +391,11 @@ public static class HostedActKind
     public const string AnswerStart = "answer-start";
     public const string AnswerUse = "use";
     public const string AnswerWithout = "without";
+    // Deskbar task 9b507251: AnswerStart's Text for the yes to the folder trust question (TrustQuestion): the server marks
+    // the session's folder trusted in its Claude Code's .claude.json (ClaudeTrustFile.Accept) and respawns the session.
+    // Sent only to a server that lists LinkFeatures.AnswerTrust; an older one would answer "no answer in ...". The "No,
+    // exit" answer needs no text of its own: it is the End act.
+    public const string AnswerTrust = "trust";
 }
 
 public static class HostedActRoad
@@ -589,6 +601,11 @@ public static class LinkFeatures
     // McpAnswer.PickPrefix and a name per line) and sends the waiting servers' names on its rows (HostedRow.McpPending).
     // The client draws the checkbox card only for a server that lists it; an older one would refuse the pick's text.
     public const string AnswerStartPick = "answer-start-pick";
+
+    // Deskbar task 9b507251: the server also takes HostedActKind.AnswerTrust in HostedActKind.AnswerStart (trust the
+    // session's folder, then respawn it) and says on its waiting rows when the folder is not trusted (HostedRow.
+    // TrustPending). The client asks the folder trust question only for a server that lists it.
+    public const string AnswerTrust = "answer-trust";
 
     // Server-first placement PR 3b: the server runs RunCommand for its hosted sessions and streams RunOutput back. Listed by
     // the server; without it the Run button of a hosted session's question says the server cannot run commands yet.

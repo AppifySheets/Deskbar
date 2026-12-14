@@ -1541,6 +1541,15 @@ public sealed class RemoteHosting : IDisposable
                     && Result.Try(() => McpApprovalFile.Pending(waiting.Folder)) is { IsSuccess: true, Value.Count: > 0 } pending
                     ? row with { McpPending = pending.Value.ToValueList() }
                     : row)
+                // And says when Claude Code does not trust its folder here (Deskbar task 9b507251, HostedRow.TrustPending),
+                // which Claude Code asks about before the MCP servers, so the client asks the folder trust question instead.
+                // The same file look as the client's own (ClaudeTrustFile.Trusts: the folder or one above it); a file that
+                // cannot be read says nothing, and the client asks the MCP question as before.
+                .Select(row => row.State == HostedState.Running && HostedBook.Waits(row.Problem)
+                    && sessions.FirstOrDefault(s => s.TaskId == row.TaskId) is { } waiting
+                    && Result.Try(() => ClaudeTrustFile.Trusts(ClaudeTrustFile.DefaultPath, waiting.Folder)) is { IsSuccess: true, Value: { HasValue: true, Value: false } }
+                    ? row with { TrustPending = true }
+                    : row)
                 .ToValueList(),
         };
         var sent = await link.ToClient(rows).ConfigureAwait(false);
