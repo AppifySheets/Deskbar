@@ -1175,7 +1175,17 @@ public sealed class RemoteHosting : IDisposable
         var remote = $"refs/remotes/origin/{branch}";
 
         if ((await git.Run(clone, "rev-parse", "--verify", "--quiet", remote).ConfigureAwait(false)).IsFailure)
-            return Result.Failure<string>($"origin has no branch {branch}: push it from the other PC first.");
+        {
+            // A FRESH START names no branch of its own: the client sent origin's default branch AS IT KNEW IT, and a
+            // client clone can know it wrong (Deskbar task 527bea21: a repo whose default was renamed master to main on
+            // GitHub, whose clone on the other PC still had origin/HEAD at master, and the start was refused with
+            // "origin has no branch master"). Nothing on the client's side is lost by starting where origin's default
+            // branch really is, so the server asks origin itself and starts there, in a folder named for that branch.
+            if (!plan.Detached || await OriginDefaultBranch(clone).ConfigureAwait(false) is not { HasValue: true } actual)
+                return Result.Failure<string>($"origin has no branch {branch}: push it from the other PC first.");
+            trace($"remote hosting: {taskId} fresh start sent for origin/{branch}, which origin lacks; starting at its default branch {actual.Value}");
+            (branch, folder, remote) = (actual.Value, HostedClones.FreshFolder(clone, actual.Value, taskId), $"refs/remotes/origin/{actual.Value}");
+        }
 
         if (Directory.Exists(folder))
             return plan.Detached
@@ -1212,6 +1222,23 @@ public sealed class RemoteHosting : IDisposable
     // A worktree from an earlier start is used again only while it really is a worktree on that branch, nothing else is in
     // it and it holds no uncommitted work (plan, R10). Without the first two checks git would find the enclosing clone from
     // a leftover plain folder and fast-forward the person's main checkout (review finding 2).
+    // ORIGIN'S DEFAULT BRANCH AS ORIGIN SAYS IT NOW, for a fresh start sent on a branch origin lacks (Prepare, task 527bea21).
+    // `git remote set-head origin --auto` asks origin over the network and stores the answer as origin/HEAD, so it also
+    // mends a clone of this PC's own whose origin/HEAD went stale the same way; the answer counts only when that branch is
+    // in the clone after the fetch Prepare just made. None when origin cannot be asked or the answer is not usable.
+    async Task<Maybe<string>> OriginDefaultBranch(string clone)
+    {
+        var asked = await git.Run(clone, FetchTimeout, "remote", "set-head", "origin", "--auto").ConfigureAwait(false);
+        if (asked.IsFailure) { trace($"remote hosting: asking origin's default branch in {clone} failed: {asked.Error}"); return Maybe<string>.None; }
+        var head = await git.Run(clone, "symbolic-ref", "refs/remotes/origin/HEAD").ConfigureAwait(false);
+        var named = head.IsSuccess ? SessionHosting.DefaultBranchFromSymbolicRef(head.Value) : Maybe<string>.None;
+        // Through the same check every branch from the other PC goes through, though this one is origin's own.
+        return named.HasValue && HostedClones.SafeBranch(named.Value).IsSuccess
+            && (await git.Run(clone, "rev-parse", "--verify", "--quiet", $"refs/remotes/origin/{named.Value}").ConfigureAwait(false)).IsSuccess
+                ? named
+                : Maybe<string>.None;
+    }
+
     async Task<Result<string>> Reuse(string folder, string branch, string remote, Guid taskId)
     {
         bool inUse;

@@ -212,6 +212,51 @@ public class SessionHostingTests
     [InlineData("", null)]
     public void The_default_branch_from_ls_remote(string output, string? branch) =>
         Assert.Equal(Maybe.From(branch!), SessionHosting.DefaultBranchFromLsRemote(output));
+    // ---- origin/HEAD naming a branch that is gone (Deskbar task 527bea21, SessionHosting.WithDefaultBranch) ----
+
+    // Git for WithDefaultBranch: origin/HEAD names `originHead`, and only the branches in `present` exist as origin/<name>.
+    // `lsRemote` is what origin itself answers. Every call is recorded.
+    sealed class HeadGit(string originHead, string[] present, string? lsRemote = null) : IGit
+    {
+        public List<string> Calls { get; } = [];
+
+        public Task<Result<string>> Run(string repoOrWorktree, params string[] arguments)
+        {
+            Calls.Add(string.Join(' ', arguments));
+            return Task.FromResult(arguments switch
+            {
+                // As git does: the target is printed even when that ref does not exist (measured, exit 0).
+                ["symbolic-ref", "refs/remotes/origin/HEAD"] => Result.Success($"refs/remotes/origin/{originHead}\n"),
+                ["rev-parse", "--verify", "--quiet", var name] => present.Any(b => name == $"refs/remotes/origin/{b}")
+                    ? Result.Success("abc\n") : Result.Failure<string>("not a ref"),
+                ["ls-remote", "--symref", "origin", "HEAD"] => lsRemote is null ? Result.Failure<string>("offline") : Result.Success(lsRemote),
+                ["remote", "set-head", "origin", _] => Result.Success(""),
+                _ => Result.Failure<string>($"unexpected git {string.Join(' ', arguments)}"),
+            });
+        }
+
+        public Task<Result<string>> Run(string repoOrWorktree, TimeSpan timeout, params string[] arguments) => Run(repoOrWorktree, arguments);
+    }
+
+    static SessionHosting.FolderFacts CleanMainCheckout() => Facts(upstream: "origin/main") with { MainCheckout = true };
+
+    [Fact]
+    public async Task An_origin_HEAD_that_still_exists_is_the_default_branch() =>
+        Assert.Equal(Maybe.From("develop"), (await SessionHosting.WithDefaultBranch(new HeadGit("develop", ["develop", "main"]), Repo, CleanMainCheckout())).DefaultBranch);
+
+    // The repo renamed master to main on GitHub: the clone's origin/HEAD still says master, whose ref fetch --prune removed.
+    [Fact]
+    public async Task An_origin_HEAD_naming_a_branch_that_is_gone_falls_through_to_origin_main() =>
+        Assert.Equal(Maybe.From("main"), (await SessionHosting.WithDefaultBranch(new HeadGit("master", ["main"]), Repo, CleanMainCheckout())).DefaultBranch);
+
+    [Fact]
+    public async Task An_origin_HEAD_naming_a_branch_that_is_gone_asks_origin_and_stores_its_answer()
+    {
+        var git = new HeadGit("master", ["develop"], lsRemote: "ref: refs/heads/develop\tHEAD\n");
+        Assert.Equal(Maybe.From("develop"), (await SessionHosting.WithDefaultBranch(git, Repo, CleanMainCheckout())).DefaultBranch);
+        Assert.Contains("remote set-head origin develop", git.Calls);
+    }
+
     // ---- a task branch never pushed (Deskbar-reports #88, SessionHosting.Published) ----
 
     // Git for Published: a linked worktree on `branch`, with origin's default branch main and `lacking` commits origin lacks;

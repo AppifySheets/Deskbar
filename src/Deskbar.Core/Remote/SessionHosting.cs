@@ -137,7 +137,7 @@ public static class SessionHosting
     static readonly TimeSpan LsRemoteTimeout = TimeSpan.FromSeconds(10);
 
     // ORIGIN'S DEFAULT BRANCH, cheapest first (review of PR 1209, finding 4):
-    //   1. `git symbolic-ref refs/remotes/origin/HEAD`, set by `git clone`;
+    //   1. `git symbolic-ref refs/remotes/origin/HEAD`, set by `git clone`, when the branch it names still exists locally;
     //   2. origin/main, then origin/master, when they exist locally (a clone whose origin/HEAD was never set, such as one
     //      made with `git init` and `remote add`, which is how this repo's own main checkout is: measured 2026-12-13);
     //   3. `git ls-remote --symref origin HEAD`, which asks origin, within LsRemoteTimeout. Its answer is then stored with
@@ -145,7 +145,15 @@ public static class SessionHosting
     static async Task<Maybe<string>> DefaultBranchOf(IGit git, string folder)
     {
         var local = await git.Run(folder, "symbolic-ref", "refs/remotes/origin/HEAD").ConfigureAwait(false);
-        if (local.IsSuccess && DefaultBranchFromSymbolicRef(local.Value) is { HasValue: true } known) return known;
+        // Only while the branch it names is still there (Deskbar task 527bea21). `git symbolic-ref` prints origin/HEAD's
+        // target even when that ref is gone (measured: exit 0 for a dangling target), and a repo whose default branch
+        // was renamed on GitHub (master to main) keeps a clone's origin/HEAD at origin/master forever, as `fetch --prune`
+        // drops origin/master but never moves origin/HEAD. The server was then sent "master" and refused the start
+        // ("origin has no branch master"). A dangling answer falls through to the steps below, and step 3 stores the
+        // right one.
+        if (local.IsSuccess && DefaultBranchFromSymbolicRef(local.Value) is { HasValue: true } known
+            && (await git.Run(folder, "rev-parse", "--verify", "--quiet", $"refs/remotes/origin/{known.Value}").ConfigureAwait(false)).IsSuccess)
+            return known;
         foreach (var guess in new[] { "main", "master" })
             if ((await git.Run(folder, "rev-parse", "--verify", "--quiet", $"refs/remotes/origin/{guess}").ConfigureAwait(false)).IsSuccess)
                 return guess;
