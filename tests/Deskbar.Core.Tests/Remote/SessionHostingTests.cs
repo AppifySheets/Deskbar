@@ -1,5 +1,6 @@
 using CSharpFunctionalExtensions;
 using Deskbar.Core.Remote;
+using Deskbar.Core.Tasks;
 
 namespace Deskbar.Core.Tests.Remote;
 
@@ -211,4 +212,89 @@ public class SessionHostingTests
     [InlineData("", null)]
     public void The_default_branch_from_ls_remote(string output, string? branch) =>
         Assert.Equal(Maybe.From(branch!), SessionHosting.DefaultBranchFromLsRemote(output));
+    // ---- a task branch never pushed (Deskbar-reports #88, SessionHosting.Published) ----
+
+    // Git for Published: a linked worktree on `branch`, with origin's default branch main and `lacking` commits origin lacks;
+    // `remoteBranch` says origin/<branch> exists. Once pushed, the upstream reads origin/<branch>. Every call is recorded.
+    sealed class PublishGit(string branch, int lacking = 0, bool remoteBranch = false, bool pushFails = false) : IGit
+    {
+        public List<string> Calls { get; } = [];
+        bool pushed;
+
+        public Task<Result<string>> Run(string repoOrWorktree, params string[] arguments)
+        {
+            Calls.Add(string.Join(' ', arguments));
+            return Task.FromResult(arguments switch
+            {
+                ["symbolic-ref", "--quiet", "--short", "HEAD"] => Result.Success(branch + "\n"),
+                ["symbolic-ref", "refs/remotes/origin/HEAD"] => Result.Success("refs/remotes/origin/main\n"),
+                ["rev-parse", "--verify", "--quiet", var name] => name == $"refs/remotes/origin/{branch}" && remoteBranch ? Result.Success("abc\n") : Result.Failure<string>("not a ref"),
+                ["rev-list", "--count", "HEAD", "--not", "--remotes=origin"] => Result.Success($"{lacking}\n"),
+                ["push", ..] when pushFails => Result.Failure<string>("fatal: could not read from remote"),
+                ["push", ..] => Ok(() => pushed = true),
+                ["remote", "get-url", "origin"] => Result.Success(Origin + "\n"),
+                ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"] => pushed ? Result.Success($"origin/{branch}\n") : Result.Failure<string>("no upstream"),
+                ["rev-list", "--count", "@{u}..HEAD"] => Result.Success("0\n"),
+                ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"] => Result.Success("E:/repos/Deskbar/.git/worktrees/topic\nE:/repos/Deskbar/.git\n"),
+                _ => Result.Success(""),
+            });
+        }
+
+        static Result<string> Ok(Action act)
+        {
+            act();
+            return Result.Success("");
+        }
+
+        public Task<Result<string>> Run(string repoOrWorktree, TimeSpan timeout, params string[] arguments) => Run(repoOrWorktree, arguments);
+    }
+
+    static SessionHosting.FolderFacts NoUpstream(bool dirty = false) => Facts(upstream: null, dirty: dirty);
+
+    [Fact]
+    public async Task A_clean_worktree_branch_with_nothing_of_its_own_is_pushed_and_then_taken()
+    {
+        var git = new PublishGit("topic");
+
+        var facts = await SessionHosting.Published(git, Worktree, NoUpstream());
+
+        Assert.Contains("push --set-upstream origin refs/heads/topic:refs/heads/topic", git.Calls);
+        Assert.Equal("origin/topic", facts.Value.Upstream.Value);
+        Assert.Equal("topic", SessionHosting.Folder(Worktree, Repos, facts.Value).Value.Branch);
+    }
+
+    [Theory]
+    [InlineData("topic", 2, false)]   // commits origin lacks: the person's to push
+    [InlineData("topic", 0, true)]    // origin has a branch of that name already
+    [InlineData("main", 0, false)]    // the default branch is never pushed to
+    [InlineData("master", 0, false)]
+    public async Task Anything_else_is_left_to_Folder_as_it_was(string branch, int lacking, bool remoteBranch)
+    {
+        var git = new PublishGit(branch, lacking, remoteBranch);
+
+        var facts = await SessionHosting.Published(git, Worktree, NoUpstream());
+
+        Assert.DoesNotContain(git.Calls, c => c.StartsWith("push", StringComparison.Ordinal));
+        Assert.True(facts.Value.Upstream.HasNoValue);
+    }
+
+    [Fact]
+    public async Task A_dirty_worktree_a_main_checkout_and_a_branch_with_an_upstream_ask_git_nothing()
+    {
+        foreach (var facts in new[] { NoUpstream(dirty: true), NoUpstream() with { MainCheckout = true }, Facts() })
+        {
+            var git = new PublishGit("topic");
+
+            Assert.Equal(facts, (await SessionHosting.Published(git, Worktree, facts)).Value);
+            Assert.Empty(git.Calls);
+        }
+    }
+
+    [Fact]
+    public async Task A_push_that_fails_is_the_refusal_with_gits_reason()
+    {
+        var refused = await SessionHosting.Published(new PublishGit("topic", pushFails: true), Worktree, NoUpstream());
+
+        Assert.Contains("could not read from remote", refused.Error);
+    }
 }

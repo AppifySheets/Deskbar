@@ -23,4 +23,12 @@ public sealed record ControlReply(int ExitCode, string Output)
     public const int Pending = 4;
 
     public static ControlReply Fail(string message) => new(Failed, message);
+
+    /// <summary>
+    /// A reply that is not ready when the command returns (Deskbar-reports #88: `task restart --on` waits for its move's
+    /// checks): the one entry into the commands (the app's RunControl) awaits it after it has let go of the UI thread and
+    /// the command gate, and answers with what it completes with. This reply's own code and text are then never sent.
+    /// The task is started on the UI thread, so its continuations run there and may read the board.
+    /// </summary>
+    public Task<ControlReply>? Later { get; init; }
 }

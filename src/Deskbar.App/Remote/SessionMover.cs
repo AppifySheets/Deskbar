@@ -112,49 +112,85 @@ public sealed class SessionMover : IDisposable
     /// `task restart &lt;id&gt; --on &lt;where&gt;` and the menu's "Restart on": the refusals that need nothing slow, at once;
     /// otherwise the move begins and the answer says so. Its steps and its end land in the task's thread.
     /// </summary>
-    public Result<string> Restart(TaskItem task, string where)
+    public Result<string> Restart(TaskItem task, string where) => Begin(task, where).Map(begun => begun.Answer);
+
+    // How long `task restart` waits for the move's own checks (report Deskbar-reports #88) before it answers that the move
+    // began. Well inside the control client's 30 s reply wait; the checks are git reads, a transcript read and, for a new
+    // branch, one push, so they almost always finish well before this.
+    static readonly TimeSpan ChecksWithin = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    /// `task restart &lt;id&gt; --on &lt;where&gt;` from the command line (Deskbar-reports #88): as <see cref="Restart"/>, but the
+    /// answer waits, up to <see cref="ChecksWithin"/>, for the checks the move makes before it changes anything (the
+    /// transcript is here, the work is on origin, the folder can go to the server). A refusal there used to land only in the
+    /// thread while the command had already answered "Restarting" with exit 0; now it is the command's failure, the way "Claude
+    /// is in a turn" already was. Past the checks, or past the wait, the answer is the usual "Restarting ..." and the rest
+    /// lands in the thread as before. The thread still gets the refusal too, for whoever reads the task there.
+    /// </summary>
+    public async Task<Result<string>> RestartChecked(TaskItem task, string where)
     {
-        if (moving.Contains(task.Id)) return Result.Failure<string>("A move of this task's session is under way already.");
+        var begun = Begin(task, where);
+        if (begun.IsFailure) return Result.Failure<string>(begun.Error);
+        var checks = begun.Value.Checked;
+        if (await Task.WhenAny(checks, Task.Delay(ChecksWithin)) != checks) return begun.Value.Answer;
+        var passed = await checks;
+        return passed.IsSuccess ? begun.Value.Answer : Result.Failure<string>(passed.Error);
+    }
+
+    // A move that began: the answer to give at once, and the move's checks (Checked), which complete with success once the
+    // move is past every refusal that leaves the session as it was, or with the refusal's sentence (the one the thread gets).
+    sealed record Begun(string Answer, Task<Result> Checked);
+
+    Result<Begun> Begin(TaskItem task, string where)
+    {
+        if (moving.Contains(task.Id)) return Result.Failure<Begun>("A move of this task's session is under way already.");
         // A start or a restart on its way to a server (review of PR 3b, finding 3): a second restart now would put the
         // session on two machines. A restart not sent yet is the exception (second review, finding 1): the new one
         // replaces it, so a target that cannot take it is not waited on for good. Its session counts as where it ran.
         var replaces = starts.UnsentResume(task.Id, out var origin);
         if (!replaces && starts.Waits(task.Id))
-            return Result.Failure<string>("A start of this task is on its way to a server. Wait until it runs there, then restart it.");
-        if (!task.IsOpen) return Result.Failure<string>("The task is closed; reopen it first.");
+            return Result.Failure<Begun>("A start of this task is on its way to a server. Wait until it runs there, then restart it.");
+        if (!task.IsOpen) return Result.Failure<Begun>("The task is closed; reopen it first.");
         if (SessionMove.SessionOf(task) is not { HasValue: true } found)
-            return Result.Failure<string>($"The task has no session to restart. Start one where you want it: task start {task.Id} --on {where}");
+            return Result.Failure<Begun>($"The task has no session to restart. Start one where you want it: task start {task.Id} --on {where}");
         var session = replaces ? found.Value with { Host = origin } : found.Value;
         // Only the latest session moves, so another one still running would be left behind, working beside the moved one
         // (second review, finding 2): it is ended first, by him.
         if (task.Sessions.FirstOrDefault(s => s.IsLive && s.Id != session.Id) is { } other)
-            return Result.Failure<string>($"Session {Short(other.Id)} of this task still runs{(other.Hosted ? $" on {MachineOf(other)}" : "")}. End it first, then restart.");
+            return Result.Failure<Begun>($"Session {Short(other.Id)} of this task still runs{(other.Hosted ? $" on {MachineOf(other)}" : "")}. End it first, then restart.");
         var target = SessionMove.Resolve(where, session.Host, link.Servers);
-        if (target.IsFailure) return Result.Failure<string>(target.Error);
-        if (session.IsLive && working(task, session)) return Result.Failure<string>(SessionMove.InTurnRefusal);
+        if (target.IsFailure) return Result.Failure<Begun>(target.Error);
+        if (session.IsLive && working(task, session)) return Result.Failure<Begun>(SessionMove.InTurnRefusal);
         // From a server, that server must be there to check its folder and end the session; from here, the folder must be.
         if (session.Host.TryGetValue(out var from) && !link.Servers.Find(from).Map(s => s.Offers(LinkFeatures.SessionMove)).GetValueOrDefault(false))
-            return Result.Failure<string>($"{MachineOf(session)} is not connected (or runs an older Deskbar), so its folder cannot be checked and the session cannot leave it now.");
+            return Result.Failure<Begun>($"{MachineOf(session)} is not connected (or runs an older Deskbar), so its folder cannot be checked and the session cannot leave it now.");
         if (session.Folder.Length == 0 || (!session.Hosted || target.Value.Here) && !Directory.Exists(session.Folder))
-            return Result.Failure<string>($"The session's folder {session.Folder} is not on this PC any more, so it cannot move {(session.Hosted ? "here" : "from here")}.");
+            return Result.Failure<Begun>($"The session's folder {session.Folder} is not on this PC any more, so it cannot move {(session.Hosted ? "here" : "from here")}.");
         if (replaces && !starts.Withdraw(task.Id))
-            return Result.Failure<string>("The waiting restart was sent to its server just now. Wait until it runs there, then restart it.");
+            return Result.Failure<Begun>("The waiting restart was sent to its server just now. Wait until it runs there, then restart it.");
         moving = moving.Add(task.Id);
         Noted(task.Id, session.Id, MachineOf(session), target.Value.Label, under: true);
         trace($"session mover: {task.Id} moves {session.Id} from {MachineOf(session)} to {target.Value.Label}");
-        _ = Move(task.Id, session, target.Value);
-        return $"Restarting the session on {target.Value.Label}; the steps land in the task's thread.";
+        // Completed by the move once it is past its last refusal that leaves the session as it was (Passed), or with the
+        // refusal; RunContinuationsAsynchronously so a waiting `task restart` never runs inside the move's own step.
+        var checks = new TaskCompletionSource<Result>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _ = Move(task.Id, session, target.Value, checks);
+        return new Begun($"Restarting the session on {target.Value.Label}; the steps land in the task's thread.", checks.Task);
     }
 
-    async Task Move(Guid taskId, TaskSession session, MoveTarget target)
+    async Task Move(Guid taskId, TaskSession session, MoveTarget target, TaskCompletionSource<Result> checks)
     {
         var from = MachineOf(session);
         try
         {
-            var moved = await (session.Hosted ? FromServer(taskId, session, target) : FromHere(taskId, session, target));
-            Say(taskId, moved.Match(
+            var moved = await (session.Hosted ? FromServer(taskId, session, target, checks) : FromHere(taskId, session, target, checks));
+            var said = moved.Match(
                 went => went,
-                why => $"The session was not restarted on {target.Label}: {why}"));
+                why => $"The session was not restarted on {target.Label}: {why}");
+            Say(taskId, said);
+            // A refusal before Passed is the waiting command's answer, in the thread's words; one after it changes nothing
+            // (the checks were already answered with success).
+            checks.TrySetResult(moved.IsSuccess ? Result.Success() : Result.Failure(said));
             trace($"session mover: {taskId} from {from} to {target.Label}: {(moved.IsSuccess ? "moved" : moved.Error)}");
         }
         catch (Exception e)
@@ -162,6 +198,7 @@ public sealed class SessionMover : IDisposable
             // Every step returns a Result; a fault is still said, so a move never ends in silence.
             trace($"session mover: {taskId} failed: {e}");
             Say(taskId, $"The session was not restarted on {target.Label}: {e.Message}");
+            checks.TrySetResult(Result.Failure($"The session was not restarted on {target.Label}: {e.Message}"));
         }
         finally
         {
@@ -172,7 +209,7 @@ public sealed class SessionMover : IDisposable
 
     // ---- from this PC ----
 
-    async Task<Result<string>> FromHere(Guid taskId, TaskSession session, MoveTarget target)
+    async Task<Result<string>> FromHere(Guid taskId, TaskSession session, MoveTarget target, TaskCompletionSource<Result> checks)
     {
         if (sessions.TranscriptOf(session) is not { HasValue: true } transcript)
             return Result.Failure<string>("its transcript is not on this PC, so there is no conversation to carry over.");
@@ -191,9 +228,17 @@ public sealed class SessionMover : IDisposable
         // one shared remote-<branch> worktree behind any other session of the repo. A main checkout on another branch
         // Folder takes, and every linked worktree, keep Folder's answer (review of PR 1209, finding 3). One rule with a
         // fresh start: SessionHosting.StartFolder.
-        var facts = await SessionHosting.ReadFacts(git, folder);
-        var hosted = SessionHosting.StartFolder(folder, reposFolder(), await SessionHosting.WithDefaultBranch(git, folder, facts));
+        //
+        // A task's worktree whose branch was never pushed (Deskbar-reports #88: "is on a branch with no upstream; push it
+        // first" for a fresh worktree with nothing of its own) gets its branch pushed here first (SessionHosting.Published),
+        // since the work checks above already found every commit on origin: the push only gives the server the branch's name.
+        var read = await SessionHosting.ReadFacts(git, folder);
+        var published = await SessionHosting.Published(git, folder, read, trace);
+        if (published.IsFailure) return Result.Failure<string>(published.Error);
+        var hosted = SessionHosting.StartFolder(folder, reposFolder(), await SessionHosting.WithDefaultBranch(git, folder, published.Value));
         if (hosted.IsFailure) return Result.Failure<string>(hosted.Error);
+        // Past every refusal that leaves the session as it was: from here on it is ended here, so `task restart` answers now.
+        checks.TrySetResult(Result.Success());
         if (session.IsLive)
         {
             var ended = await sessions.EndSession(taskId, session);
@@ -211,7 +256,7 @@ public sealed class SessionMover : IDisposable
 
     // ---- from a server ----
 
-    async Task<Result<string>> FromServer(Guid taskId, TaskSession session, MoveTarget target)
+    async Task<Result<string>> FromServer(Guid taskId, TaskSession session, MoveTarget target, TaskCompletionSource<Result> checks)
     {
         var from = MachineOf(session);
         var server = session.Host.Value;
@@ -232,6 +277,9 @@ public sealed class SessionMover : IDisposable
             if (folder.IsFailure) return Result.Failure<string>(folder.Error);
             hosted = folder.Value;
         }
+        // The folder check is the last refusal this PC makes alone; the leave act below is the server's, which can take
+        // LeaveWithin and leaves the session running when it refuses, so `task restart` answers before it.
+        checks.TrySetResult(Result.Success());
         // The server checks every folder the session worked in and ends it (the leave act), or says why not. Sent for an
         // ended session too: its folder may still hold work nobody pushed.
         var left = await askServer(taskId, session, HostedActKind.Leave, "", LeaveWithin);
