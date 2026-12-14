@@ -1231,7 +1231,13 @@ public sealed class RemoteHosting : IDisposable
         // not work origin would carry), so the same folder must be usable again when the session comes back to this PC.
         var status = await git.Run(folder, "status", "--porcelain", "--untracked-files=no").ConfigureAwait(false);
         if (status.IsFailure) return Result.Failure<string>($"git status in {folder} failed: {status.Error}");
-        if (status.Value.Trim().Length > 0) return Result.Failure<string>($"{folder} has changes nobody committed; clean it up on this PC first.");
+        // A file that differs from HEAD only in its line endings is not a change anybody made (Deskbar task 17444da3, as in
+        // SessionMove.ReadWork): status lists it, so when status lists anything the changes are read again through
+        // WorkCarry.Changed, and status alone stays the answer when that read fails. The fast-forward below carries such a
+        // file along, or refuses if it is in the way, which loses nothing.
+        if (status.Value.Trim().Length > 0
+            && await WorkCarry.Changed(git, folder).ConfigureAwait(false) is not { IsSuccess: true, Value.Count: 0 })
+            return Result.Failure<string>($"{folder} has changes nobody committed; clean it up on this PC first.");
         // A detached worktree is moved to origin's copy below, which would drop a commit no branch on origin has, so it is
         // refused then (second review of PR 3b). A worktree on its branch only fast-forwards, which loses nothing.
         if (detached && SessionMove.NotPushed(folder, await SessionMove.ReadWork(git, folder).ConfigureAwait(false)) is { HasValue: true } held)
