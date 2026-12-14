@@ -45,11 +45,69 @@ public static class McpApprovalFile
             var path = LocalPath(folder);
             return McpApproval.Answered(Read(path), names, use)
                 .Tap(text => Replace(path, text))
+                .Tap(_ => KeepInMainCheckout(folder, names, use))
                 .Map(_ => names);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             return Result.Failure<IReadOnlyList<string>>(e.Message);
+        }
+    }
+
+    /// <summary>
+    /// Before a session starts in a task worktree (<c>&lt;main&gt;\.claude\worktrees\&lt;name&gt;</c>): every server of its
+    /// .mcp.json not decided yet that the main checkout's settings.local.json already answers is answered the same way in
+    /// the worktree's own file, so the session does not stop at the question again (McpApproval's ONE ANSWER PER
+    /// REPOSITORY). The names carried over, none when there was nothing to carry; a failure only when a file could not be
+    /// read or written, which leaves the session to ask as before.
+    /// </summary>
+    public static Result<IReadOnlyList<string>> Inherit(string folder)
+    {
+        try
+        {
+            if (!McpApproval.MainCheckoutOf(folder).TryGetValue(out var main)) return Result.Success<IReadOnlyList<string>>([]);
+            var pending = Pending(folder);
+            if (pending.Count == 0) return Result.Success<IReadOnlyList<string>>([]);
+            var (use, without) = McpApproval.Carried(pending, Read(LocalPath(main)));
+            if (use.Count + without.Count == 0) return Result.Success<IReadOnlyList<string>>([]);
+            var path = LocalPath(folder);
+            // Both answers go into one text before it is written once (Carried keeps a name out of one of the two lists).
+            Result<string?> After(Result<string?> text, IReadOnlyList<string> names, bool approve) =>
+                names.Count == 0 ? text : text.Bind(t => McpApproval.Answered(t, names, approve).Map(written => (string?)written));
+            return After(After(Result.Success(Read(path)), use, true), without, false)
+                .Tap(text => Replace(path, text!))
+                .Map(_ => (IReadOnlyList<string>)[.. use, .. without]);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return Result.Failure<IReadOnlyList<string>>(e.Message);
+        }
+    }
+
+    // The answer just written for a task worktree is written into its main checkout's settings.local.json too, so the next
+    // worktree of the repository inherits it (Inherit). Only when the main checkout has the same .mcp.json servers named:
+    // a server the main checkout does not know is not decided there. Best effort: the worktree's own answer stands
+    // whatever happens here, and a main checkout file Deskbar may not rewrite (comments, not an object) is left alone.
+    // Only names the main checkout has NOT decided are added (review of the change, task 534e52bb): an answer given for a worktree never
+    // moves a server from one of the main checkout's lists to the other, because that would change what the person's own
+    // checkout runs without anyone being asked about that folder. Everything, reads included, is inside the try, so a
+    // failure here can never turn the worktree's written answer into a reported failure (which would skip the respawn).
+    static void KeepInMainCheckout(string folder, IReadOnlyList<string> names, bool use)
+    {
+        if (!McpApproval.MainCheckoutOf(folder).TryGetValue(out var main)) return;
+        try
+        {
+            var path = LocalPath(main);
+            var local = Read(path);
+            var known = McpApproval.Servers(Read(McpPath(main))).ToHashSet(StringComparer.Ordinal);
+            var (decidedUse, decidedWithout) = McpApproval.Carried(names, local);
+            var kept = names.Where(name => known.Contains(name) && !decidedUse.Contains(name) && !decidedWithout.Contains(name)).ToList();
+            if (kept.Count == 0) return;
+            McpApproval.Answered(local, kept, use).Tap(text => Replace(path, text));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // The worktree's answer was written; the next worktree asks again, as it did before this was added.
         }
     }
 

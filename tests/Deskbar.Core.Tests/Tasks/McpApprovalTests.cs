@@ -107,5 +107,40 @@ public class McpApprovalTests
     public void No_names_is_no_answer() =>
         Assert.True(McpApproval.Answered("{}", [], use: true).IsFailure);
 
+    // Deskbar task 534e52bb: a task worktree's main checkout, where the repository's answer is kept.
+    [Theory]
+    [InlineData(@"D:\users\x\remote-work\stock\.claude\worktrees\remote-main-67e606e2", @"D:\users\x\remote-work\stock")]
+    [InlineData(@"D:\repos\a\.Claude\Worktrees\topic\", @"D:\repos\a")]
+    public void A_task_worktree_belongs_to_the_folder_above_its_claude_worktrees(string folder, string main) =>
+        Assert.Equal(main, McpApproval.MainCheckoutOf(folder).Value);
+
+    [Theory]
+    [InlineData(@"D:\repos\a")]
+    [InlineData(@"D:\repos\a\.claude\worktrees")]
+    [InlineData(@"D:\repos\a\worktrees\topic")]
+    [InlineData(@"D:\repos\a\.claude\worktrees\topic\src")]
+    public void Any_other_folder_has_no_main_checkout(string folder) =>
+        Assert.True(McpApproval.MainCheckoutOf(folder).HasNoValue);
+
+    [Fact]
+    public void The_main_checkout_carries_its_answers_for_pending_servers_only()
+    {
+        var (use, without) = McpApproval.Carried(["serena", "grafana", "youtrack"],
+            """{ "enabledMcpjsonServers": ["grafana", "playwright", "serena"], "disabledMcpjsonServers": ["serena"] }""");
+        Assert.Equal(["grafana"], use);
+        // In both lists: refused, the safer reading.
+        Assert.Equal(["serena"], without);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("not json")]
+    public void A_main_checkout_without_readable_answers_carries_nothing(string? text)
+    {
+        var (use, without) = McpApproval.Carried(["serena"], text);
+        Assert.Empty(use);
+        Assert.Empty(without);
+    }
+
     static IReadOnlyList<string> Strings(JsonNode? node) => node!.AsArray().Select(item => item!.GetValue<string>()).ToList();
 }
