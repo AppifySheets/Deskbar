@@ -87,4 +87,15 @@ public class SshAttachTests
         Assert.Equal(SshAttach.ConsoleProcess, console.Program);
         Assert.Equal("Fix it", console.Title.Value);
     }
+
+    // Run over SSH (Deskbar task 3cd9ec44): the terminal logs in and runs the command line the server gave, one word each.
+    [Fact]
+    public void A_run_over_ssh_logs_in_and_runs_the_servers_command_word_by_word()
+    {
+        var target = SshAttach.Target(Server("10.186.39.20:47821", Windows(@"corp\name", null)), "1a2b3c4d").Value;
+        var window = SshAttach.RunWindow(target, "powershell.exe -NoLogo -EncodedCommand QQBCAA==", "Run on SERVER1: x", @"C:\Users\me");
+        Assert.Equal(["-w", "new", "--title", "Run on SERVER1: x", "ssh", "-t", "-l", @"corp\name", "10.186.39.20",
+            "powershell.exe", "-NoLogo", "-EncodedCommand", "QQBCAA=="], window.Arguments);
+        Assert.Equal("ssh", SshAttach.RunConsole(target, "a b", "t", @"C:\Users\me").Program);
+    }
 }

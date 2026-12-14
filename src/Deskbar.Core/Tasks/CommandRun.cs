@@ -56,8 +56,10 @@ public enum CommandShell
 /// <summary>
 /// A command to run and the shell to run it in, as the text it was written in says. <paramref name="Private"/>: the fence
 /// said `private` (Deskbar-reports #82), so only the exit code goes back to the session, never the output.
+/// <paramref name="OverSsh"/>: asked from the Run button's right-click on a hosted session's command (Deskbar task
+/// 3cd9ec44): the command runs on the server in a terminal here that logs in over SSH, so it can be typed into.
 /// </summary>
-public sealed record CommandToRun(string Command, CommandShell Shell, bool Private = false);
+public sealed record CommandToRun(string Command, CommandShell Shell, bool Private = false, bool OverSsh = false);
 
 /// <summary>
 /// The programs a run needs on this machine: the PowerShell that drives every run (pwsh.exe or powershell.exe), and Git
@@ -70,7 +72,9 @@ public sealed record RunTools(string PowerShell, Maybe<string> GitBash);
 /// exit code or why it did not finish, exactly one of the two. RemoteRunSender calls it; ClaudeTaskActions' mirror writes
 /// the files the mirror window reads (CommandRun.MirrorScript). <see cref="None"/> shows nothing.
 /// </summary>
-public sealed record RunMirror(Action<string> Output, Action<int> Ended, Action<string> Failed)
+/// <paramref name="Attend"/>, for a run over SSH: the command line the server's SSH shell runs to start it, once the
+/// server has written its scripts; the caller opens the terminal that logs in and runs it.
+public sealed record RunMirror(Action<string> Output, Action<int> Ended, Action<string> Failed, Action<string>? Attend = null)
 {
     public static readonly RunMirror None = new(_ => { }, _ => { }, _ => { });
 }
@@ -85,6 +89,12 @@ public static class CommandRun
 
     /// <summary>The file the wrapper writes the exit code to once the command has ended: the run's end, to Deskbar.</summary>
     public const string ExitFile = "exit.txt";
+
+    /// <summary>
+    /// The file the wrapper writes as it starts: how the server knows a run over SSH was started at all (Deskbar task
+    /// 3cd9ec44), since nothing else would tell it the terminal never logged in.
+    /// </summary>
+    public const string StartedFile = "started.txt";
 
     /// <summary>The PowerShell script that drives the run (Wrapper).</summary>
     public const string WrapperFile = "run.ps1";
@@ -259,6 +269,9 @@ public static class CommandRun
             "$OutputEncoding = [System.Text.Encoding]::UTF8",
             $"$Host.UI.RawUI.WindowTitle = {Literal(Title(command))}",
             $"Set-Location -LiteralPath {Literal(folder)}",
+            // That the run started, and by which process (StartedFile): a run over SSH on a server is given up when this
+            // never comes, and ended when that process has gone with no exit.txt (its terminal closed mid-run).
+            $"Set-Content -LiteralPath {Literal(Path.Combine(runFolder, StartedFile))} -Value $PID",
             $"Write-Host {Literal($"{folder}  ({NameOf(shell)})")} -ForegroundColor DarkGray",
         }.Concat(echo).Concat(new[]
         {
@@ -410,6 +423,20 @@ public static class CommandRun
     /// <summary>The same in a console window of its own, for a machine without Windows Terminal.</summary>
     public static ConsoleLaunch MirrorConsole(string folder, string mirrorFolder, string title, RunTools tools) =>
         new(tools.PowerShell, MirrorArguments(mirrorFolder), folder, title);
+
+    /// <summary>
+    /// The command line a server's SSH shell runs to start a run over SSH (Deskbar task 3cd9ec44): Windows PowerShell by its
+    /// bare name, which System32 puts on every logon's PATH, on the wrapper, kept open at a prompt there afterwards
+    /// (-NoExit) as a run here is. The wrapper is written for Windows PowerShell too, since a PC without PowerShell 7 runs
+    /// it there anyway.
+    /// </summary>
+    // No quotes and no space inside any word, so it comes through every hand unchanged: wt.exe re-joins its arguments,
+    // ssh joins its own with spaces into one line, and the server's shell (Windows PowerShell as measured, SshAttach, or
+    // cmd) splits that again. A run folder under a profile with a space in its name would need quoting each of those reads
+    // differently, so the wrapper's path goes inside -EncodedCommand (UTF-16LE in Base64), whose alphabet has neither.
+    public static string OverSshCommand(string runFolder) =>
+        "powershell.exe -NoLogo -NoProfile -NoExit -ExecutionPolicy Bypass -EncodedCommand "
+        + Convert.ToBase64String(Encoding.Unicode.GetBytes($"& {Literal(Path.Combine(runFolder, WrapperFile))}"));
 
     // No -NoExit: the script waits for Enter itself, and a prompt left here would look like one on the server.
     static IReadOnlyList<string> MirrorArguments(string mirrorFolder) =>

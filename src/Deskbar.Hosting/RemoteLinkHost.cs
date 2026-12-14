@@ -209,6 +209,8 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
                 LinkFeatures.TaskPictureCheck,
                 // Deskbar-reports #82: a private run's output stays here (RunCommand.Private).
                 LinkFeatures.PrivateRun,
+                // Deskbar task 3cd9ec44: a run over SSH is written here and started by the client's SSH terminal.
+                LinkFeatures.AttendedRun,
                 // Task 203b7362: a session's unpushed work moves with it (WorkWant, TranscriptPut.Work, StartHosted.CarriesWork).
                 LinkFeatures.WorkCarry,
             ],

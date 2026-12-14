@@ -2139,6 +2139,9 @@ public sealed class ClaudeTaskActions : IDisposable
             text => Write(CommandRun.OutputFile, () => System.IO.File.AppendAllText(output, text, new System.Text.UTF8Encoding(false))),
             code => End(CommandRun.ExitFile, code.ToString()),
             why => End(CommandRun.FailedFile, why));
+        // RUN OVER SSH (Deskbar task 3cd9ec44, the Run button's right-click): the view is the SSH terminal itself, opened
+        // once the server has written the scripts and said how to start them; nothing is mirrored.
+        if (run.OverSsh) return seams.RunHosted(task.Id, session, run, RunMirror.None with { Attend = remote => scheduler.Schedule(() => OpenOverSsh(task, session, run, remote)) });
         var made = Result.Try(() => System.IO.Directory.CreateDirectory(mirrorFolder), e => e.Message);
         return seams.RunHosted(task.Id, session, run, made.IsSuccess ? mirror : RunMirror.None)
             .Tap(_ =>
@@ -2155,6 +2158,17 @@ public sealed class ClaudeTaskActions : IDisposable
             .Map(ended => ended.Finally(() => DeleteLater(mirrorFolder, MirrorKept)));
     }
 
+    // The terminal of a run over SSH: logs in to the session's server as Open Claude does (seams.HostedAttach) and runs the
+    // command line the server gave. One that cannot open says so in the trace; the server gives the run up when it never
+    // starts, and the task's thread then says why.
+    void OpenOverSsh(TaskItem task, TaskSession session, CommandToRun run, string remote)
+    {
+        var title = CommandRun.MirrorTitle(run.Command, seams.HostedServerName(session));
+        seams.HostedAttach(session)
+            .Bind(target => Launch(task.WorkspaceId, Core.Remote.SshAttach.RunWindow(target, remote, title, Home), Core.Remote.SshAttach.RunConsole(target, remote, title, Home)))
+            .TapError(e => trace?.Invoke($"claude actions: no SSH terminal for a run for {task.Id}: {e}"));
+    }
+
     static void DeleteLater(string folder, TimeSpan after) =>
         _ = Task.Delay(after).ContinueWith(_ => Result.Try(() => System.IO.Directory.Delete(folder, recursive: true)), TaskScheduler.Default);
 
@@ -2162,10 +2176,14 @@ public sealed class ClaudeTaskActions : IDisposable
     /// The Run button's hover text for a command on the task: the shell it will run in on this machine, the folder, and
     /// that the output goes back to the session. The click is the approval, so this is what it approves.
     /// </summary>
+    /// <remarks>
+    /// Empty for a run over SSH on a task whose session is not on a server: there is nothing to log in to, and the Run
+    /// button's right-click offers that item only when its hover text is not empty (MarkdownBlocks.RunButton).
+    /// </remarks>
     public string DescribeRun(Guid taskId, CommandToRun run) =>
         Current(taskId).Bind(RunSessionOf).Where(session => session.Hosted).Match(
             hosted => seams.DescribeHostedRun(hosted, run),
-            () => DescribeLocalRun(taskId, run));
+            () => run.OverSsh ? "" : DescribeLocalRun(taskId, run));
 
     string DescribeLocalRun(Guid taskId, CommandToRun run) =>
         $"Run in {CommandRun.NameOf(CommandRun.ShellOn(run.Shell, seams.RunTools()))}, in a new terminal\n" +

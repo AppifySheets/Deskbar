@@ -247,6 +247,38 @@ public class CommandRunTests
         }
     }
 
+    // Run over SSH (Deskbar task 3cd9ec44): the line the server's SSH shell runs holds no quote and no space inside a
+    // word, and starts the wrapper even from a folder whose path has a space and a quote in it.
+    [Fact]
+    public void The_over_ssh_command_starts_the_wrapper_from_any_folder()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "deskbar ssh o'k " + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(folder);
+        try
+        {
+            File.WriteAllText(Path.Combine(folder, CommandRun.WrapperFile), "Write-Output ('ran ' + $PID)");
+            var line = CommandRun.OverSshCommand(folder).Replace(" -NoExit", "");
+            Assert.DoesNotContain("\"", line);
+            Assert.DoesNotContain("'", line);
+            var words = line.Split(' ');
+            var info = new System.Diagnostics.ProcessStartInfo(words[0]) { RedirectStandardOutput = true, UseShellExecute = false };
+            words.Skip(1).ToList().ForEach(info.ArgumentList.Add);
+            using var process = System.Diagnostics.Process.Start(info)!;
+            var output = process.StandardOutput.ReadToEnd();
+            Assert.True(process.WaitForExit(30_000));
+            Assert.StartsWith("ran ", output.Trim());
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void The_wrapper_says_it_started_and_by_which_process() =>
+        Assert.Contains("started.txt' -Value $PID",
+            CommandRun.Files(new CommandToRun("gh run list", CommandShell.GitBash), @"E:\repo", @"C:\t\r", WithBash).Single(f => f.Name == CommandRun.WrapperFile).Text);
+
     [Fact]
     public void The_reply_is_the_output_alone_in_a_code_block()
     {

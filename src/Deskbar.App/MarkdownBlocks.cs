@@ -659,6 +659,12 @@ internal static class MarkdownBlocks
     /// <summary>The item on backticked text's right-click that runs it.</summary>
     internal const string RunInTerminalText = "Run in a terminal";
 
+    /// <summary>
+    /// The item on the Run button's right-click for a hosted session's command (Deskbar task 3cd9ec44): the command runs
+    /// on the server in a terminal here that logs in over SSH, so a prompt in it can be answered.
+    /// </summary>
+    internal const string RunOverSshText = "Run over SSH, in a terminal you can type into";
+
     /// <summary>The note at the pointer once a run has been asked for.</summary>
     internal const string RunStartedNote = "Running in a new terminal";
 
@@ -710,6 +716,26 @@ internal static class MarkdownBlocks
             armed = e.ClickCount <= 1;
         };
         face.MouseLeave += (_, _) => armed = false;
+        // RUN OVER SSH ON THE RIGHT-CLICK (Deskbar task 3cd9ec44, Petre's "Both: mirror, SSH on right-click"). A left click
+        // on a hosted session's command runs it on the server headless and mirrors its output here, read-only; this item
+        // runs it there in an SSH terminal instead, which can be typed into. Offered only where it can run: the runner
+        // describes such a run with no text when the task's session is on this PC (ClaudeTaskActions.DescribeRun).
+        face.ContextMenuOpening += (_, e) =>
+        {
+            e.Handled = true;
+            var overSsh = run with { OverSsh = true };
+            if (runner.Describe(overSsh).Length == 0) return;
+            var menu = OwnMenus.AtPointer(null);
+            var item = new System.Windows.Controls.MenuItem { Header = RunOverSshText, ToolTip = RunHover(overSsh, runner) };
+            item.Click += (_, _) =>
+            {
+                runner.Run(overSsh);
+                note.Note(container, RunStartedNote);
+            };
+            menu.Items.Add(item);
+            menu.PlacementTarget = OwnMenus.WindowUnderPointer();
+            menu.IsOpen = true;
+        };
         face.MouseLeftButtonUp += (_, e) =>
         {
             e.Handled = true;
