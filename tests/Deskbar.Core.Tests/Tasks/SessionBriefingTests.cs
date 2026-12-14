@@ -74,7 +74,7 @@ public sealed class SessionBriefingTests
     [Fact]
     public void Every_briefing_says_work_for_a_colleague_is_assigned_and_labelled_claude()
     {
-        var rule = "Work for a colleague goes on GitHub assigned to them and labelled claude";
+        var rule = "GitHub carries work between Deskbars, read by Claude: assign a colleague's work to them, label it claude.";
 
         Assert.Contains(rule, SessionBriefing.Start(Start(), Task("Stock export"), []));
         Assert.Contains(rule, SessionBriefing.Start(Start(), Maybe<TaskItem>.None, []));
@@ -501,6 +501,22 @@ public sealed class SessionBriefingTests
         Assert.Contains($"end your comments with the line `{TaskIssues.AskerMarker}`", clickedPull);
         Assert.DoesNotContain("colleague's request", clickedPull);
         Assert.Contains("briefs#4 is a colleague's request, not your user's", clickedIssue);
+    }
+
+    // Deskbar task 6fa3e0a8: GitHub is the transport between people's Deskbars, read by Claude on each side. A prompt line
+    // with a watched thread says so, and so does the hint right after a session first writes on an issue; a task with no
+    // thread hears nothing of it.
+    [Fact]
+    public void A_watched_thread_is_told_as_written_for_the_other_sides_Claude()
+    {
+        var issue = new IssueLink("octo-org", "briefs", 4);
+        var task = Task("Shop task");
+
+        Assert.Contains(SessionBriefing.ForClaude, SessionBriefing.Prompt(Sid, task with { Issues = [new TaskIssue(issue, IssueSide.Picked, 5, false)] }, Maybe<TaskItem>.None));
+        Assert.DoesNotContain(SessionBriefing.ForClaude, SessionBriefing.Prompt(Sid, task, Maybe<TaskItem>.None));
+        Assert.Contains(SessionBriefing.ForClaude, SessionBriefing.Opened([], [issue]));
+        Assert.Contains(SessionBriefing.ForClaude, SessionBriefing.Opened([], [], [issue]));
+        Assert.DoesNotContain(SessionBriefing.ForClaude, SessionBriefing.Opened([new PullRequestLink("o", "r", 7)], []));
     }
 
     // THE BRIEFING OF A COLLEAGUE'S TASK (spec docs/superpowers/specs/2026-12-10-task-issue-design.md, "Asking on another

@@ -468,21 +468,33 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// <summary>
     /// A click on the "Start a Deskbar task" button made this task (TaskFromThread, spec
     /// docs/superpowers/specs/2026-12-10-task-issue-design.md, "The button" step 3). The same take as <see cref="TakeThread"/>
-    /// (one code path, <see cref="Take"/>), with three differences that all come from nobody having assigned the thread to
-    /// Claude: the task is always the person's (<see cref="Assignee.Me"/>, even when the placement found a clone, because a
+    /// (one code path, <see cref="Take"/>), with three differences that come from nobody having started Claude on the
+    /// thread yet: the task is always the person's (<see cref="Assignee.Me"/>, even when the placement found a clone, because a
     /// Claude assignee is something the session start or the stall rules could pick up, and a click starts nothing: only
     /// Start, pressed in Deskbar, may claim the thread and start a session); the description is the heading and the body, with
     /// no "assigned to your Claude by" sentence; and the first line says the task came from a click.
     /// <paramref name="unclaimed"/> sets <see cref="TaskItem.Unclaimed"/>: the thread was free for Claude to take (it carries
     /// the label and nobody else is assigned), which is what lets Start claim it later.
-    /// </summary>
     /// The description opens with the same heading as the inbox's (InboxRules.ClickedDescription: the tracker key, the
     /// thread's number and its author by name through <paramref name="nameOf"/>), then the body.
+    /// <paramref name="reviews"/> is <see cref="InboxRules.Reviews"/> for this login, and counts only on a thread that was
+    /// <paramref name="unclaimed"/> (see the comment below).
+    /// </summary>
+    // A CLICK ON A THREAD ALREADY HANDED TO THIS LOGIN IS THE INBOX'S TAKE BY HAND (Deskbar task 6fa3e0a8). On 2026-12-14
+    // another PC with the same gh login won the race for stock#773 (WEB-728, assigned to the user with the `claude` label
+    // by its author, for review), so the user's own task for it was made by a click and then started. The click marked
+    // the pull request Clicked, and every prompt line told the session "a pull request your user clicked to ask its owner
+    // about: put your questions on the thread". It did exactly that: it questioned the author on the thread and never
+    // gave the user a verdict, where the inbox's own take would have had it review the diff and ask the user approve or
+    // request changes (SessionBriefing.ColleagueHint). So when the thread is free for Claude (ThreadFacts.FreeForClaude:
+    // labelled and assigned to this login alone, or a team intake issue), which is exactly the case the inbox would have
+    // taken, the take marks it as the inbox does: not Clicked, and Reviews when it is another login's pull request. A
+    // click on anything else (someone else's pull request, nobody's request) is still the user asking its owner.
     public Result<TaskItem> TakeClicked(InboxThread thread, InboxPlace place, Maybe<Guid> relatedTo, bool unclaimed,
-        Func<string, Maybe<string>>? nameOf = null) =>
+        Func<string, Maybe<string>>? nameOf = null, bool reviews = false) =>
         Take(thread, InboxRules.ClickedDescription(thread, nameOf), place.Workspace, Assignee.Me,
-            relatedTo, Maybe<DateTimeOffset>.None, unclaimed, clicked: true,
-            $"Made from a click on [{thread.Link.Repo} #{thread.Link.Number}]({thread.Link.Url}); press Start to start Claude on it.", reviews: false);
+            relatedTo, Maybe<DateTimeOffset>.None, unclaimed, clicked: !unclaimed,
+            $"Made from a click on [{thread.Link.Repo} #{thread.Link.Number}]({thread.Link.Url}); press Start to start Claude on it.", reviews: unclaimed && reviews);
 
     /// <summary>The service's clock, for callers that stamp what they hand in (TaskFromThread's thread) as the board is stamped.</summary>
     public DateTimeOffset CurrentTime() => now();

@@ -108,6 +108,20 @@ public sealed class PullRequestButtons(
             ? TaskLink.Markdown(task.Value) + " · "
             : "";
 
+    /// <summary>
+    /// <paramref name="body"/> without the head <see cref="Put"/> wrote (the marker line and the button's line), or as given
+    /// when it does not open with the marker.
+    /// </summary>
+    // Deskbar task 6fa3e0a8: a task made from a pull request quotes its description (InboxRules.Described), and the prompt
+    // line shows that description's opening words as "the request". With the head in it, the WEB-728 session's request read
+    // "https://github.com/gepha-geo/stock/pull/773 <!-- deskbar:start --> [![Start a Deskbar task](https://deskbar.app/...",
+    // all of its excerpt spent on GitHub's button and none on what was asked. The head is only ever the marker and the one
+    // line after it (Put above), so exactly those two lines go, with the blank lines after them.
+    public static string WithoutHead(string body) =>
+        HasMarker(body)
+            ? string.Join('\n', body.TrimStart('\uFEFF').Split('\n').Skip(2)).TrimStart('\r', '\n')
+            : body;
+
     static bool HasMarker(string body) =>
         body.TrimStart('\uFEFF').Split('\n', 2)[0].TrimEnd('\r').Trim() == Marker;
 

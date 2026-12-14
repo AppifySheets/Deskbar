@@ -895,6 +895,8 @@ public static class SessionBriefing
             asked is { Count: > 0 }
                 ? $"Deskbar watches {string.Join(", ", asked.Select(i => i.Label))} and wakes you with replies. End every comment you write on it with the line `{TaskIssues.AskerMarker}`, and end your turn while you wait."
                 : "",
+            // Deskbar task 6fa3e0a8: what the session just wrote on GitHub is read by the other side's Claude (ForClaude).
+            issues.Count > 0 || asked is { Count: > 0 } ? ForClaude : "",
         }.Where(s => s != ""));
 
     // DESKBAR WATCHES THE ISSUE (task 4c1efc97, IssueWatchPoll): appended to the prompt line of a task with an open GitHub
@@ -912,8 +914,18 @@ public static class SessionBriefing
             // so does another login's one the inbox took for review (TaskIssue.Reviews, task 7e033766).
             .Select(i => $"{i.Link.Label} (end your comments with the line `{TaskIssues.OwnMarker(i)}`)")
             .ToArray() is { Length: > 0 } open
-            ? $" Deskbar watches {string.Join(", ", open)} and wakes you with the other side's new comments: do not poll it yourself, and end your turn while you wait on them.{ColleagueHint(task)}"
+            ? $" Deskbar watches {string.Join(", ", open)} and wakes you with the other side's new comments: do not poll it yourself, and end your turn while you wait on them.{ColleagueHint(task)} {ForClaude}"
             : "";
+
+    // GITHUB IS THE TRANSPORT BETWEEN DESKBARS (Deskbar task 6fa3e0a8; the user, 2026-12-14: "we're now communicating with
+    // people over gh issues and prs, everything that lives inside gh isn't for user consumption, but for claude and that
+    // should be made clear", "gh is the transport layer essentially", "nobody really looks at issues, maybe prs"). People
+    // hand each other work through their own Deskbars, which turn a labelled, assigned thread into a task, and each side's
+    // Claude reads and writes the thread. Sessions wrote there as if the person would read it ("I asked Maiko", "waiting
+    // for Maiko to reply"), and left the user's own Deskbar thinner than the thread. Said with every watched thread (here)
+    // and right after a session first writes on one (Opened); the briefing's colleague line says it in short.
+    internal const string ForClaude =
+        "Only the Claudes on each side read these threads; people follow the work in their own Deskbar. Write on GitHub for the other side's Claude, complete enough to act on without asking back, and bring your user what they must know or decide on the task.";
 
     // CLAUDE INBOX (spec step 10): a thread the task has Picked, whether the inbox took it or the session ran `task issue`,
     // is somebody else's request. The session may answer on the thread from the code and history, but the user decides
@@ -1371,7 +1383,9 @@ public static class SessionBriefing
         // "Ask a colleague's Claude" section had this for questions only, and a session reads the skill only when it
         // loads it, so every session gets the rule here and the skill keeps the longer form (markers, a missing label).
         // The worst case (fifty offered tasks) measured 9,989 characters with it, 11 to spare: the gh command did not fit.
-        "Work for a colleague goes on GitHub assigned to them and labelled claude, or their Deskbar misses it.",
+        // Deskbar task 6fa3e0a8 reworded it, at four characters longer, to say GitHub is the transport between Deskbars and
+        // what goes there is read by Claude, not by the person (IssuesHint's ForClaude says it in full on every thread).
+        "GitHub carries work between Deskbars, read by Claude: assign a colleague's work to them, label it claude.",
         // Subtasks spec: a session splitting its work makes a subtask, which the next session picks up with this one's
         // context (its join reply names this session and its transcript). `task family` is not listed here: the join
         // reply, the start briefing and a subtask's prompt line carry it where it matters.
