@@ -216,7 +216,8 @@ public class SessionHostingTests
 
     // Git for Published: a linked worktree on `branch`, with origin's default branch main and `lacking` commits origin lacks;
     // `remoteBranch` says origin/<branch> exists. Once pushed, the upstream reads origin/<branch>. Every call is recorded.
-    sealed class PublishGit(string branch, int lacking = 0, bool remoteBranch = false, bool pushFails = false) : IGit
+    sealed class PublishGit(string branch, int lacking = 0, bool remoteBranch = false, bool pushFails = false, bool hadUpstream = false,
+        string originHead = "main", bool detached = false) : IGit
     {
         public List<string> Calls { get; } = [];
         bool pushed;
@@ -226,8 +227,9 @@ public class SessionHostingTests
             Calls.Add(string.Join(' ', arguments));
             return Task.FromResult(arguments switch
             {
-                ["symbolic-ref", "--quiet", "--short", "HEAD"] => Result.Success(branch + "\n"),
-                ["symbolic-ref", "refs/remotes/origin/HEAD"] => Result.Success("refs/remotes/origin/main\n"),
+                ["symbolic-ref", "--quiet", "HEAD"] => detached ? Result.Failure<string>("not a symbolic ref") : Result.Success($"refs/heads/{branch}\n"),
+                ["symbolic-ref", "refs/remotes/origin/HEAD"] => Result.Success($"refs/remotes/origin/{originHead}\n"),
+                ["config", "--get", _] => hadUpstream ? Result.Success("refs/heads/x\n") : Result.Failure<string>("not set"),
                 ["rev-parse", "--verify", "--quiet", var name] => name == $"refs/remotes/origin/{branch}" && remoteBranch ? Result.Success("abc\n") : Result.Failure<string>("not a ref"),
                 ["rev-list", "--count", "HEAD", "--not", "--remotes=origin"] => Result.Success($"{lacking}\n"),
                 ["push", ..] when pushFails => Result.Failure<string>("fatal: could not read from remote"),
@@ -235,8 +237,9 @@ public class SessionHostingTests
                 ["remote", "get-url", "origin"] => Result.Success(Origin + "\n"),
                 ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"] => pushed ? Result.Success($"origin/{branch}\n") : Result.Failure<string>("no upstream"),
                 ["rev-list", "--count", "@{u}..HEAD"] => Result.Success("0\n"),
+                ["status", "--porcelain", "--untracked-files=no"] => Result.Success(""),
                 ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"] => Result.Success("E:/repos/Deskbar/.git/worktrees/topic\nE:/repos/Deskbar/.git\n"),
-                _ => Result.Success(""),
+                _ => Result.Failure<string>($"unexpected git {string.Join(' ', arguments)}"),
             });
         }
 
@@ -259,18 +262,22 @@ public class SessionHostingTests
         var facts = await SessionHosting.Published(git, Worktree, NoUpstream());
 
         Assert.Contains("push --set-upstream origin refs/heads/topic:refs/heads/topic", git.Calls);
+        Assert.DoesNotContain(git.Calls, c => c.StartsWith("ls-remote", StringComparison.Ordinal));
         Assert.Equal("origin/topic", facts.Value.Upstream.Value);
         Assert.Equal("topic", SessionHosting.Folder(Worktree, Repos, facts.Value).Value.Branch);
     }
 
     [Theory]
-    [InlineData("topic", 2, false)]   // commits origin lacks: the person's to push
-    [InlineData("topic", 0, true)]    // origin has a branch of that name already
-    [InlineData("main", 0, false)]    // the default branch is never pushed to
-    [InlineData("master", 0, false)]
-    public async Task Anything_else_is_left_to_Folder_as_it_was(string branch, int lacking, bool remoteBranch)
+    [InlineData("topic", 2, false, false, "main", false)]   // commits origin lacks: the person's to push
+    [InlineData("topic", 0, true, false, "main", false)]    // origin has a branch of that name already
+    [InlineData("main", 0, false, false, "main", false)]    // main and master are never pushed to
+    [InlineData("master", 0, false, false, "main", false)]
+    [InlineData("trunk", 0, false, false, "trunk", false)]  // nor origin's default branch by another name
+    [InlineData("topic", 0, false, true, "main", false)]    // a branch whose upstream was merged and deleted
+    [InlineData("topic", 0, false, false, "main", true)]    // detached: no branch to push
+    public async Task Anything_else_is_left_to_Folder_as_it_was(string branch, int lacking, bool remoteBranch, bool hadUpstream, string originHead, bool detached)
     {
-        var git = new PublishGit(branch, lacking, remoteBranch);
+        var git = new PublishGit(branch, lacking, remoteBranch, hadUpstream: hadUpstream, originHead: originHead, detached: detached);
 
         var facts = await SessionHosting.Published(git, Worktree, NoUpstream());
 
@@ -279,15 +286,27 @@ public class SessionHostingTests
     }
 
     [Fact]
-    public async Task A_dirty_worktree_a_main_checkout_and_a_branch_with_an_upstream_ask_git_nothing()
+    public async Task A_dirty_worktree_a_main_checkout_a_branch_with_an_upstream_and_a_non_GitHub_origin_ask_git_nothing()
     {
-        foreach (var facts in new[] { NoUpstream(dirty: true), NoUpstream() with { MainCheckout = true }, Facts() })
+        foreach (var facts in new[] { NoUpstream(dirty: true), NoUpstream() with { MainCheckout = true }, Facts(), Facts(origin: "https://gitlab.com/a/b.git", upstream: null) })
         {
             var git = new PublishGit("topic");
 
             Assert.Equal(facts, (await SessionHosting.Published(git, Worktree, facts)).Value);
             Assert.Empty(git.Calls);
         }
+    }
+
+    // A person's own `git worktree add` folder, outside .claude\worktrees, never gets a branch on origin (review of the fix).
+    [Fact]
+    public async Task A_worktree_that_is_not_Claudes_is_never_pushed()
+    {
+        var git = new PublishGit("topic");
+
+        var facts = await SessionHosting.Published(git, @"E:\repos\Deskbar-experiment", NoUpstream());
+
+        Assert.True(facts.Value.Upstream.HasNoValue);
+        Assert.Empty(git.Calls);
     }
 
     [Fact]

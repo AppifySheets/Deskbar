@@ -26,9 +26,10 @@ public sealed record ControlReply(int ExitCode, string Output)
 
     /// <summary>
     /// A reply that is not ready when the command returns (Deskbar-reports #88: `task restart --on` waits for its move's
-    /// checks): the one entry into the commands (the app's RunControl) awaits it after it has let go of the UI thread and
-    /// the command gate, and answers with what it completes with. This reply's own code and text are then never sent.
-    /// The task is started on the UI thread, so its continuations run there and may read the board.
+    /// checks). The pipe never waits for it (one instance: every other client would be shut out meanwhile): it answers
+    /// Pending with a ticket the caller polls (LaterReplies). This reply's own code and text are the immediate answer, for
+    /// a caller that cannot poll (a hosted session's call, HostedCallRunner). The task is started on the UI thread, so its
+    /// continuations run there and may read the board.
     /// </summary>
     public Task<ControlReply>? Later { get; init; }
 }

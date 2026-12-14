@@ -230,30 +230,42 @@ public static class SessionHosting
 
     // A TASK'S BRANCH THAT WAS NEVER PUSHED (Deskbar-reports #88). Every fresh task worktree sits on a new local branch with
     // no upstream, and Folder refuses that ("is on a branch with no upstream; push it first"), so a session could not move to
-    // a server until someone pushed its branch by hand, even with nothing of its own on it. When the folder is a LINKED
-    // worktree, clean, on a named branch that has no upstream, is not origin's default branch (nor main or master, in case
-    // git cannot say), has no origin/<branch> of the same name, and holds no commit that no branch on origin has, the branch
-    // is pushed to origin under its own name with its upstream set, and the facts are read again. Such a push adds only a
-    // branch NAME to origin: every commit is already there. Anything else is left for Folder to judge as before; a main
-    // checkout never comes here (StartFolder sends it fresh). A push that fails is the refusal, with git's message.
+    // a server until someone pushed its branch by hand, even with nothing of its own on it. Such a branch is pushed to origin
+    // under its own name with its upstream set, and the facts are read again, when ALL of these hold:
+    //   - the folder is a Claude Code worktree (<repo>\.claude\worktrees\<name>, WorktreeOwnership.IsWorktree), so a
+    //     person's own `git worktree add` folder never gets a branch on the shared origin without them (review of the fix);
+    //   - it is clean, has no upstream, has a GitHub origin, and HEAD is on a branch (detached: nothing to push);
+    //   - the branch never had an upstream (no `branch.<name>.merge`): one whose branch on origin was merged and deleted
+    //     must not be brought back (review of the fix);
+    //   - it is not main, master, nor origin's default branch as this clone knows it (origin/HEAD, read locally, never over
+    //     the network: the move's answer waits on this);
+    //   - origin has no branch of that name as this clone knows it (pushing would move it, or fail);
+    //   - it holds no commit that no branch on origin has: that is work the person has not pushed (SessionMove.NotPushed).
+    // So the push adds only a branch NAME to origin: every commit is already there. Anything else is left for Folder to judge
+    // as before; a main checkout never comes here (StartFolder sends it fresh). A push that fails is the refusal, with git's
+    // message.
     /// <summary>
     /// The folder's facts once a never-pushed task branch is pushed (see the comment above); the facts as they were when the
     /// folder is not such a branch. A failure carries git's reason for a push that did not go.
     /// </summary>
     public static async Task<Result<FolderFacts>> Published(IGit git, string folder, FolderFacts facts, Action<string>? trace = null)
     {
-        if (facts.MainCheckout || facts.Dirty || facts.Upstream.HasValue || OriginRefusal(folder, facts).HasValue) return facts;
-        var head = await git.Run(folder, "symbolic-ref", "--quiet", "--short", "HEAD").ConfigureAwait(false);
-        // Detached (a server-made worktree) or unreadable: nothing to push, Folder says why it cannot go.
-        if (head.IsFailure || head.Value.Trim() is not { Length: > 0 } branch) return facts;
+        if (!Tasks.WorktreeOwnership.IsWorktree(folder) || facts.MainCheckout || facts.Dirty || facts.Upstream.HasValue
+            || OriginRefusal(folder, facts).HasValue) return facts;
+        // The full ref, not --short, which prints "heads/x" when a tag shares the name (review of the fix).
+        const string heads = "refs/heads/";
+        var head = await git.Run(folder, "symbolic-ref", "--quiet", "HEAD").ConfigureAwait(false);
+        if (head.IsFailure || head.Value.Trim() is not { } full || !full.StartsWith(heads, StringComparison.Ordinal) || full.Length == heads.Length)
+            return facts;
+        var branch = full[heads.Length..];
         if (branch is "main" or "master") return facts;
-        if ((await DefaultBranchOf(git, folder).ConfigureAwait(false)).Map(d => d == branch).GetValueOrDefault(false)) return facts;
-        // origin has a branch of that name already (another clone's, or a stale one): pushing would move or fail on it.
+        if ((await git.Run(folder, "config", "--get", $"branch.{branch}.merge").ConfigureAwait(false)).IsSuccess) return facts;
+        var originHead = await git.Run(folder, "symbolic-ref", "refs/remotes/origin/HEAD").ConfigureAwait(false);
+        if (originHead.IsSuccess && DefaultBranchFromSymbolicRef(originHead.Value).Map(d => d == branch).GetValueOrDefault(false)) return facts;
         if ((await git.Run(folder, "rev-parse", "--verify", "--quiet", $"refs/remotes/origin/{branch}").ConfigureAwait(false)).IsSuccess) return facts;
-        // Commits origin lacks are work the person has not pushed: that stays theirs to push (SessionMove.NotPushed).
         var lacking = await git.Run(folder, "rev-list", "--count", "HEAD", "--not", "--remotes=origin").ConfigureAwait(false);
         if (lacking.IsFailure || !int.TryParse(lacking.Value.Trim(), out var count) || count > 0) return facts;
-        var pushed = await git.Run(folder, "push", "--set-upstream", "origin", $"refs/heads/{branch}:refs/heads/{branch}").ConfigureAwait(false);
+        var pushed = await git.Run(folder, "push", "--set-upstream", "origin", $"{full}:{full}").ConfigureAwait(false);
         trace?.Invoke($"session hosting: pushed {branch} from {folder} for a start on the server: {(pushed.IsSuccess ? "ok" : pushed.Error.Trim())}");
         if (pushed.IsFailure) return Result.Failure<FolderFacts>($"{folder} is on branch {branch}, which origin does not have, and pushing it failed: {pushed.Error.Trim()}");
         return await ReadFacts(git, folder).ConfigureAwait(false);
