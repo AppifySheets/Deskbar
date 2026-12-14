@@ -113,8 +113,9 @@ public sealed partial class Tiler(WorkspaceManager manager, IVirtualDesktopServi
     // although the same SetWindowPos, sent again later, took at once. So an unanswered Place blocks nothing: the
     // next re-tile asks again. That cannot become a loop, because a Place that moves nothing raises no
     // LOCATIONCHANGE and so no Settled (AwaitEcho), and re-tiles come only from other events. A frame already at the
-    // slot's top-left corner is an answer even when nothing moved: the window is in its place and only its size differs,
-    // which is what a window that will not grow (TileMaximum) or shrink does with a slot it cannot fill.
+    // slot's top-left corner that moved nothing for the same slot twice running is an answer: the window is in its place
+    // and only its size differs, which is what a window that will not grow (TileMaximum) or shrink does with a slot it
+    // cannot fill.
     sealed record Given(WindowRect Slot, WindowRect Accepted, bool Answered = true);
 
     // The board of every tiled workspace visited this session, by workspace id. Kept across desktop switches
@@ -1295,6 +1296,11 @@ public sealed partial class Tiler(WorkspaceManager manager, IVirtualDesktopServi
     void LearnFromPutBack(WindowHandle window, WindowRect slot)
     {
         if (!Acting().TryGetValue(out var workspace) || !Board.ScreenOf(window).TryGetValue(out var number)) return;
+        // A put-back that moved nothing at the slot's corner is not an answer yet (PlaceIfNeeded's second strike): asked
+        // once more, the same no-op is.
+        if (given.TryGetValue(window, out var first) && !first.Answered && first.Slot == slot
+            && first.Accepted.Left == slot.Left && first.Accepted.Top == slot.Top)
+            PlaceIfNeeded(window, slot, force: true);
         if (surface.Screens().FirstOrDefault(s => s.Number == number) is { } screen && Learn(screen, window, slot))
             Retile(workspace, [number]);
     }
@@ -1343,11 +1349,17 @@ public sealed partial class Tiler(WorkspaceManager manager, IVirtualDesktopServi
             {
                 var accepted = surface.VisibleFrameOf(window).GetValueOrDefault(slot);
                 // Moved nothing: not an answer (see Given). Its next Settled, or the next re-tile, places it again.
-                // Unless it is already at the slot's corner: then it is in its place, and its size is its answer (a
-                // window that will go no bigger than it is, task 7086a39e, takes a wider slot by moving nothing at all;
-                // taken for unanswered, it was asked again on every re-tile and never learned as a maximum).
-                var unanswered = accepted != slot && frame.HasValue && frame.Value == accepted
-                    && (accepted.Left != slot.Left || accepted.Top != slot.Top);
+                // Unless it is already at the slot's corner and did the same for this same slot the time before: then
+                // it is in its place and its size is its answer (a window that will go no bigger than it is, task
+                // 7086a39e, takes a wider slot by moving nothing at all; taken for unanswered every time, it was asked
+                // again on every re-tile and never learned as a maximum). Only on the SECOND such no-op, because the
+                // first may still be the race above, on a work area that moved on its right or bottom edge (the bar or
+                // the tasks panel docking on the right), where the corner stays put; taken at once for an answer, it
+                // would never be placed again and could teach a false limit.
+                var noOp = accepted != slot && frame.HasValue && frame.Value == accepted;
+                var atCorner = accepted.Left == slot.Left && accepted.Top == slot.Top;
+                var again = given.TryGetValue(window, out var before) && !before.Answered && before.Slot == slot && before.Accepted == accepted;
+                var unanswered = noOp && !(atCorner && again);
                 given[window] = new Given(slot, accepted, Answered: !unanswered);
                 AwaitEcho(window, frame, accepted);
                 if (unanswered)

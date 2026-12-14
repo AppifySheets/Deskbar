@@ -29,8 +29,8 @@ namespace Deskbar.Core.Tiling;
 // same split (GridLayout.Trim). Learned under the same rules as a minimum, but only from a shortfall of more than
 // MaximumSlack, much more than Slack: a console window rounds its width down to whole character cells, a step of about
 // ten to twenty pixels, and taking that for a maximum would narrow its tile for good. A maximum only ever shrinks and is
-// forgotten with the minimum (Forget), so one learned while a task window showed the Inbox look stays until the window
-// closes, leaves the board or Deskbar restarts, even if the Inbox is left meanwhile and the window could grow again.
+// forgotten with the minimum (Forget). A window whose maximum is lifted grows by nothing on its own, so nothing would
+// tell the Tiler: a task window leaving the Inbox look says so itself, through ForgetLimits.
 public sealed partial class Tiler
 {
     // More than this past its slot, in physical pixels, and the frame is a minimum rather than a rounding difference.
@@ -101,6 +101,20 @@ public sealed partial class Tiler
         trace?.Invoke($"tile: {window.Value:X} will not go above {learned.Width?.ToString() ?? "any"}x{learned.Height?.ToString() ?? "any"} on screen {screen.Number}, giving the rest to its neighbours");
         return true;
     }
+
+    /// <summary>
+    /// Forgets what the Tiler learned of the window's size limits and lays its screen out again. For a window of this
+    /// process whose limits just changed: a task window leaving the Inbox look drops its width cap (task 7086a39e), and
+    /// its tile would otherwise stay cut to the old one, a split dragged wider included.
+    /// </summary>
+    public void ForgetLimits(WindowHandle window) => Run($"forget limits {window.Value:X}", () =>
+    {
+        if (!minimums.ContainsKey(window) && !maximums.ContainsKey(window)) return;
+        ForgetMinimum(window);
+        trace?.Invoke($"tile: {window.Value:X} limits forgotten, learned again from its next place");
+        if (Acting().TryGetValue(out var workspace) && Board.ScreenOf(window).TryGetValue(out var number))
+            Retile(workspace, [number]);
+    });
 
     // Both limits go together: a window that closes or leaves the board is learned again from scratch.
     void ForgetMinimum(WindowHandle window)
