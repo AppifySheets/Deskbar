@@ -188,6 +188,45 @@ public sealed class RepoWatchTests
         Assert.Contains("conflicts with main", moved.Nudges[0].Text);
     }
 
+    // Deskbar-reports #91: the session asked the user about the conflict instead of rebasing, and every move of main
+    // repeated the same nudge. While the task's question is open and the head has not moved, the repeat is held.
+    [Fact]
+    public void ConflictRepeatWaitsWhileTheTaskAsks()
+    {
+        var (board, ids) = Board(Pr1);
+        var first = Poll(RepoWatchState.Empty, board, Open(Pr1, "h1", Mergeable.Conflicting) with { HeadCommit = "c1" });
+        Assert.Single(first.Nudges);
+
+        var asking = board.Ask(ids[0], "Resolve the conflict by dropping main's new code?", Now).Value;
+        var moved = Poll(first.State, asking, Open(Pr1, "h2", Mergeable.Conflicting) with { HeadCommit = "c1" });
+        Assert.Empty(moved.Nudges);
+
+        // A push the session made (a new head) that still conflicts is told again, question or not.
+        var pushed = Poll(moved.State, asking, Open(Pr1, "h3", Mergeable.Conflicting) with { HeadCommit = "c2" });
+        Assert.Single(pushed.Nudges);
+
+        // Once the question is answered, the next move of the base nudges as before.
+        var answered = Poll(pushed.State, board, Open(Pr1, "h4", Mergeable.Conflicting) with { HeadCommit = "c2" });
+        Assert.Single(answered.Nudges);
+    }
+
+    // A question asked before the conflict (say, "merge it") never holds the first nudge of a blocked spell, and a clear
+    // starts a new spell.
+    [Fact]
+    public void FirstConflictNudgeReachesATaskThatAsks()
+    {
+        var (board, ids) = Board(Pr1);
+        var asking = board.Ask(ids[0], "Merge it?", Now).Value;
+
+        var first = Poll(RepoWatchState.Empty, asking, Open(Pr1, "h1", Mergeable.Conflicting) with { HeadCommit = "c1" });
+        Assert.Single(first.Nudges);
+
+        var clear = Poll(first.State, asking, Open(Pr1, "h2") with { HeadCommit = "c1" });
+        Assert.Empty(clear.Nudges);
+        Assert.Empty(clear.State.RebaseAsked);
+        Assert.Single(Poll(clear.State, asking, Open(Pr1, "h3", Mergeable.Conflicting) with { HeadCommit = "c1" }).Nudges);
+    }
+
     // Review focus 5: GitHub still computing the flag is neither a conflict nor a clear.
     [Fact]
     public void UnknownMergeableNudgesNothing()
