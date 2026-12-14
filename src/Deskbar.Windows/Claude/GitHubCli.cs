@@ -16,7 +16,7 @@ namespace Deskbar.Windows.Claude;
 // the time" runner whose only Claude-specific parts are the default program and the variables it strips, and those
 // variables (CLAUDECODE and friends) mean nothing to gh. Found fresh on every look, for the reason ClaudeLocator gives:
 // a gh installed while Deskbar runs should be used from the next look on, so a miss is never cached.
-public static class GitHubCli
+public static partial class GitHubCli
 {
     // `gh pr view` answers in about a second (measured 2026-11-25); twenty covers a slow network without holding the
     // next look back for long (a look still out makes the next tick skip).

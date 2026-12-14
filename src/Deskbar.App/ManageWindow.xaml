@@ -738,11 +738,21 @@
                 <DockPanel Margin="16,0,8,8">
                     <ScrollViewer x:Name="GitHubScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel Margin="0,4,8,12">
+                        <!-- THE MAIN PC (Deskbar task 8875a256; MainPc in Core, ManageWindow.MainPc.cs): which PC of this gh
+                             login takes threads labelled claude. The line says what this PC last read from the login's
+                             gist; the button makes this PC the main one (refused on a PC that runs sessions for another).
+                             `main-pc status|this` is its twin. -->
+                        <TextBlock Text="Main PC" FontWeight="SemiBold"/>
+                        <TextBlock x:Name="MainPcText" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                        <Button x:Name="MainPcButton" Content="Make this PC the main one" HorizontalAlignment="Left"
+                                Padding="12,0" Margin="0,6,0,0" Click="OnMakeMainPc"/>
+                        <TextBlock TextWrapping="Wrap" Margin="0,2,0,0" Opacity="0.75"
+                                   Text="Only the main PC takes GitHub issues and pull requests labelled claude, and the team intake below. Make the PC you read your tasks on the main one: every other PC signed in to the same GitHub account leaves them alone, and a PC that runs Claude sessions for another PC can never be the main one."/>
                         <!-- THE TEAM INTAKE (PR comment watch part 2, AppState.TeamIntakeRepos, ManageWindow.Intake.cs): the
                              repositories whose open issues with the label claude and no assignee this PC's Claude inbox takes.
                              One owner/repo per line, saved when the box loses focus (TeamIntake.Normalised tidies it; a
                              malformed line is refused by name and nothing is saved). `intake list|add|remove` is its twin. -->
-                        <TextBlock Text="Team intake (owner/repo, one per line)"/>
+                        <TextBlock Text="Team intake (owner/repo, one per line)" Margin="0,14,0,0"/>
                         <TextBox x:Name="TeamIntakeBox" Margin="0,4,0,0" Width="320" HorizontalAlignment="Left"
                                  AcceptsReturn="True" TextWrapping="NoWrap" MinLines="2" MaxLines="6"
                                  VerticalScrollBarVisibility="Auto" LostFocus="OnTeamIntakeLostFocus"/>

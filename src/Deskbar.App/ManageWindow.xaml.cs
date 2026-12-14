@@ -39,8 +39,11 @@ public partial class ManageWindow : Window
     public ManageWindow(WorkspaceManager manager, bool compatibilityMode, TimeTracker? timeTracker = null, Func<bool>? taskbarAutoHides = null,
         ProActions? pro = null, IObservable<Maybe<string>>? claudeListProblem = null, ToolActions? tools = null,
         IRemoteLink? remote = null, Deskbar.Core.Tasks.TaskIssueWriter? taskIssues = null,
-        Deskbar.Windows.Performance.ISystemStats? stats = null, Func<Deskbar.Core.Remote.ThisPcLoad>? placementLoad = null)
+        Deskbar.Windows.Performance.ISystemStats? stats = null, Func<Deskbar.Core.Remote.ThisPcLoad>? placementLoad = null,
+        Func<Task<CSharpFunctionalExtensions.Result<string>>>? makeMainPc = null)
     {
+        // The GitHub tab's "Make this PC the main one" (ManageWindow.MainPc.cs); left null, the button says it cannot.
+        this.makeMainPc = makeMainPc;
         this.taskIssues = taskIssues;
         // The Servers tab's "This PC now" (ManageWindow.Overflow.cs): the bar's readings and the load against the overflow line.
         this.stats = stats;
@@ -138,6 +141,7 @@ public partial class ManageWindow : Window
         // The Servers tab (ManageWindow.Remote.cs, .Overflow.cs, .RunOn.cs): boxes filled once, rows kept fresh until the window closes.
         StartRemote();
         // The team intake box (ManageWindow.Intake.cs): filled now, kept in step with the setting until the window closes.
+        StartMainPc();
         StartTeamIntake();
         // The task issue switches (ManageWindow.TaskIssues.cs): rows built now, rebuilt on a state change and on activation.
         StartTaskIssues();

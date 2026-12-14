@@ -448,21 +448,30 @@ public sealed record AppState(
     // always dials the server, never the other way). A machine may be server and client at once.
     public bool RemoteServer { get; init; }
 
-    // Whether the Claude inbox (ClaudeInbox, App.Inbox.cs) takes threads labelled `claude` on this PC. Never on a PC that
-    // runs sessions for another one AND has a client paired (`clientPaired`, read from the link's stored client keys by
-    // the caller, since they are a secret and not state). Both PCs ask GitHub as the same login, and the first to post a
-    // claim wins the thread (InboxRules.EarliestClaim). A server is always on and often answers first, so it won, made the
-    // task on its OWN board and started the session there, where nobody looks: the board the person reads is the
-    // client's, which saw the server's claim and left the thread alone (stock PR 754, 2026-12-13: the review ran and its
-    // question sat unseen on the server). With the server out of the race the client takes the thread onto the board the
-    // person reads, and the client's own placement (`remote run-on`) decides whether the session runs there or on the
-    // server.
-    // The role switch alone is not enough: it can be on with nobody paired yet (or unpaired since), and then this PC is
-    // the only one that could take a thread, so it keeps its inbox.
-    // KNOWN TRADE-OFFS: while the client PC is off, nothing takes a labelled thread (the client's inbox takes it when it
-    // is back); two PCs that each serve the other both stay out, and a person who reads the SERVER's board loses its
-    // inbox. Both need the person to say which board is theirs, which no setting does yet.
-    public bool ClaudeInboxInEffect(bool clientPaired) => ClaudeTasksInEffect && !(RemoteServer && clientPaired);
+    // Whether the Claude inbox (ClaudeInbox, App.Inbox.cs) takes threads labelled `claude` on this PC (`me`, its
+    // WorkspaceManager.MachineId): only on THE MAIN PC, the one the person picked (MainPc in Core says why and where it is
+    // kept), and never on a PC that runs sessions for another one, paired or not.
+    // History: every PC with the same gh login used to take, and the first claim won the thread (InboxRules.EarliestClaim).
+    // A server is always on and answers first, so it won and made the task on a board nobody reads: stock PR 754 on
+    // 2026-12-13 on a paired server, which Deskbar #1250 stood down only while a client was paired, then stock-deploy#595
+    // on 2026-12-14 on an unpaired one, which that rule did not cover. Hence a main PC named by the person: one PC takes,
+    // every other one never does, and before anybody picks, none does.
+    public bool ClaudeInboxInEffect(Guid me) => ClaudeTasksInEffect && !RemoteServer && MainPcId == me;
+
+    // THE MAIN PC AS THIS PC LAST READ IT (MainPc in Core; App.MainPc.cs reads the login's gist once a minute and stores the
+    // answer here through WorkspaceManager.RememberMainPc). Kept in state so that a PC that cannot reach GitHub, or has just
+    // started, carries on with the last answer instead of guessing.
+    //   MainPcId      the main PC's machine id (WorkspaceManager.MachineId on that PC); null while nobody is main.
+    //   MainPcName    its machine name, for Manage's line; null with the id.
+    //   MainPcReadAt  when the gist was last read successfully; null before the first read, so Manage can tell "not read
+    //                 yet" from "nobody picked".
+    //   MainPcGistId  the gist's id once found or made, so a read is one call rather than a search of every gist; null
+    //                 until then, and dropped when the gist is gone.
+    // All null in every state.json that predates the main PC, which reads as "nobody picked": no inbox until the person picks.
+    public Guid? MainPcId { get; init; }
+    public string? MainPcName { get; init; }
+    public DateTimeOffset? MainPcReadAt { get; init; }
+    public string? MainPcGistId { get; init; }
 
     // "Root folder for remote work": where the server puts the work the other PC sends. Null until set.
     public string? RemoteWorkRoot { get; init; }

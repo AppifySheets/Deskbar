@@ -630,6 +630,11 @@ public static class ControlUsage
                 "Manage's \"Team intake\" box: the repositories whose open issues with the label claude and no assignee\n"
                 + "      this PC's Claude inbox takes, assigning each to your gh login, claiming it and starting a task on it.\n"
                 + "      list, or no word, shows them; add and remove change one (any case; a repository is kept once)"),
+            new("main-pc", "[status | this]",
+                "Manage's \"Main PC\": the one PC of your gh login that takes GitHub issues and pull requests labelled claude\n"
+                + "      (and the team intake); every other PC leaves them alone, and until you pick one, no PC takes them. this\n"
+                + "      makes this PC the main one (never a PC that runs Claude sessions for another). status, or no word, says\n"
+                + "      which PC this one last read as main"),
             new("task-issues", "[list | on <owner|owner/repo> | off <owner|owner/repo> | clear <owner|owner/repo>]",
                 "which owners and repositories get a GitHub issue of their own for each task. A repository's switch beats its\n"
                 + "      owner's, and an owner's covers only its private repositories: a public one is on only by its own switch.\n"
