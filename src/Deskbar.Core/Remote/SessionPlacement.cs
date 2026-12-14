@@ -108,6 +108,9 @@ public sealed record ThisPc(string Machine, IReadOnlyList<string> Labels)
     /// <summary>A placement that knows nothing of this PC: no word names it but "here".</summary>
     public static ThisPc Unknown { get; } = new("", []);
 
+    /// <summary>This PC as the running app knows it: its machine name and the labels in AppState.RemoteLabels.</summary>
+    public static ThisPc Running(IReadOnlyList<string>? labels) => new(Environment.MachineName, labels ?? []);
+
     /// <summary>Whether the word is this PC's machine name.</summary>
     public bool IsNamed(string word) => Machine.Length > 0 && string.Equals(Machine, word.Trim(), StringComparison.OrdinalIgnoreCase);
 

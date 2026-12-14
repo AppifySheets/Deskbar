@@ -1781,7 +1781,7 @@ public sealed partial class RemoteControl
             [] => so.Title is null ? Result.Failure<SubtaskWords>($"A subtask needs a title.\n{Usage}") : Result.Success(so),
             ["--no-start", .. var rest] => Parse(rest, so with { Start = false }),
             ["--model", var model, .. var rest] => Parse(rest, so with { Model = model }),
-            ["--on", var where, .. var rest] => SessionHosting.Parse(where)
+            [var flag, var where, .. var rest] when flag.Equals("--on", StringComparison.OrdinalIgnoreCase) => SessionHosting.Parse(where)
                 .Bind(word => Parse(rest, so with { On = word == SessionHosting.Auto ? Maybe<string>.None : Maybe.From(word) })),
             [var title, .. var rest] when so.Title is null =>
                 Parse(rest, so with { Title = title }),

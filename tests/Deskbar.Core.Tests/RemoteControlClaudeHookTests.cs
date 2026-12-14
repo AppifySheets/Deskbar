@@ -1366,7 +1366,7 @@ public class RemoteControlClaudeHookTests
         var added = Said(manager, "s1", @"C:\scratch\probe", "add", "Rotate the key", "--on", "auto");
 
         Assert.Equal(ControlReply.Ok, later.ExitCode);
-        Assert.Contains("\"startOn\":\"DESKTOP-EUMPUNP\"", later.Output);
+        Assert.Contains("\"startOn\": \"DESKTOP-EUMPUNP\"", later.Output);
         Assert.Equal("DESKTOP-EUMPUNP", Titled("Answer thread 209").StartOn.GetValueOrDefault());
         Assert.Equal("infisical", Titled("Answer thread 212").StartOn.GetValueOrDefault());
         Assert.Equal(ControlReply.Ok, subtask.ExitCode);

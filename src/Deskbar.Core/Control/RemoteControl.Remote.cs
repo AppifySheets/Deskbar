@@ -116,7 +116,7 @@ public sealed partial class RemoteControl
             () => new ControlReply(ControlReply.Ok, (manager.State.RemoteLabels is { Count: > 0 } set ? $"Labels: {string.Join(", ", set)}." : "No labels.")
                 + (manager.State.RemoteServer
                     ? " The listener restarts to send them, so the paired client sees them once it reconnects, in a few seconds."
-                    : " The client sees them once this PC runs sessions for it (remote server on) and the link connects.")),
+                    : " This PC's own starts honour them now (a task pinned to one may run here); a client sees them once this PC runs sessions for it (remote server on) and the link connects.")),
             ControlReply.Fail);
 
     // The overflow line and this PC's load against it (SessionPlacement.WhyNotHere): the settings, the readings now, and whether a
