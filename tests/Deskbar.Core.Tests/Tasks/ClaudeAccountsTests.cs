@@ -45,6 +45,32 @@ public class ClaudeAccountsTests
         Assert.True(ClaudeAccounts.SignedIn(null, null).IsFailure);
     }
 
+    // The usage meter's account key (Deskbar task c8971750): the credentials alone when they name the account, so the
+    // large .claude.json is never read; a token rotation keeps the key, another account or organization changes it.
+    [Fact]
+    public void The_account_key_comes_from_the_credentials_alone_when_they_name_it()
+    {
+        var configRead = false;
+        string? Config_() { configRead = true; return null; }
+
+        Assert.Equal("u1/o1", ClaudeAccounts.KeyOf(Credentials("u1", "o1"), Config_).Value);
+        Assert.Equal("u1/o1", ClaudeAccounts.KeyOf(Credentials("u1", "o1", "rt-rotated"), Config_).Value);
+        Assert.Equal("u1/o2", ClaudeAccounts.KeyOf(Credentials("u1", "o2"), Config_).Value);
+        Assert.False(configRead);
+    }
+
+    [Fact]
+    public void An_older_credentials_file_takes_the_key_from_the_profile()
+    {
+        const string old = """{"claudeAiOauth":{"accessToken":"at","refreshToken":"rt"}}""";
+
+        Assert.Equal("u1/o1", ClaudeAccounts.KeyOf(old, () => Config("u1", "o1", "me@example.com")).Value);
+    }
+
+    [Fact]
+    public void Logged_out_has_no_account_key() =>
+        Assert.True(ClaudeAccounts.KeyOf("""{"mcpOAuth":{}}""", () => null).HasNoValue);
+
     [Fact]
     public void Switching_replaces_the_sign_in_and_keeps_the_MCP_sign_ins()
     {
