@@ -130,7 +130,12 @@ public class HostedStartsTests
             Step();
         }
 
-        public static HostedRow Refused(Guid taskId, DateTimeOffset since) => new(taskId, HostedState.Refused, null, null, false, "at its cap", since);
+        // A refusal that is not "not now" (StartRefusals.NotNow): the start cannot go there.
+        public static HostedRow Refused(Guid taskId, DateTimeOffset since) => new(taskId, HostedState.Refused, null, null, false, "no access to the repo", since);
+
+        // A "not now" refusal, as a server at its cap words it (HostedRefusal).
+        public static HostedRow Full(Guid taskId, DateTimeOffset since) =>
+            new(taskId, HostedState.Refused, null, null, false, "This PC already has 10 Claude sessions in a turn, its cap of 10; the start is tried again later.", since);
 
         // The scheduler's own hop: ObserveOn and Schedule run their work one tick later.
         public void Step() => Clock.AdvanceBy(TimeSpan.FromMilliseconds(10).Ticks);
@@ -147,9 +152,11 @@ public class HostedStartsTests
     };
 
     // Finding 1: refused rows from two servers renewed each other's two-minute skip for ever, because a refusal was
-    // compared with whichever server refused last. Now a refusal counts only from the server the start is sent to.
+    // compared with whichever server refused last. Now a refusal counts only from the server the start is sent to, and
+    // (Deskbar task b98773f1) a start every server refused no longer waits for them at all: it starts on this PC, even
+    // with overflow off, and stays there however long the servers keep listing their refusals.
     [Fact]
-    public void Two_refusing_servers_do_not_renew_each_other_skips()
+    public void A_start_both_servers_refuse_starts_here_and_is_not_sent_again()
     {
         using var rig = new Rig();
         var a = rig.Server("A", usedGb: 4);
@@ -157,29 +164,110 @@ public class HostedStartsTests
         rig.Link.Servers = [a, b];
         rig.Hear(a, b);
         var task = rig.Task("Two servers");
+        var here = new List<int>();
 
-        Assert.True(rig.Starts.Take(task, Folder, Maybe<string>.None, clicked: false, Counting([])).HasValue);
+        Assert.True(rig.Starts.Take(task, Folder, Maybe<string>.None, clicked: false, Counting(here)).HasValue);
         Assert.Equal([(a.Id, task.Id)], rig.Link.Sends);
 
         var aRefused = rig.Clock.Now;
         rig.Rows(a, Rig.Refused(task.Id, aRefused));
+        // Another server with room still takes it first.
         Assert.Equal((b.Id, task.Id), rig.Link.Sends[^1]);
+        Assert.Empty(here);
         var bRefused = rig.Clock.Now;
         rig.Rows(b, Rig.Refused(task.Id, bRefused));
+        Assert.Single(here);
+        Assert.False(rig.Starts.Waits(task.Id));
+        Assert.StartsWith("Started on this PC: B did not start it", rig.Tasks.Board.Tasks.First(t => t.Id == task.Id).StatusLine);
         var afterRefusals = rig.Link.Sends.Count;
 
-        // Both keep listing their refusals every 15 s, as servers do; neither may count again.
+        // Both keep listing their refusals every 15 s, as servers do; neither counts again, and nothing is sent again.
         Enumerable.Range(0, 10).ToList().ForEach(_ =>
         {
             rig.Run(TimeSpan.FromSeconds(15));
-            // Their load reports keep coming too, so neither is stale.
             rig.Link.Servers = rig.Link.Servers.Select(s => s with { LoadAt = rig.Clock.Now - TimeSpan.FromSeconds(1) }).ToList();
             rig.Rows(a, Rig.Refused(task.Id, aRefused));
             rig.Rows(b, Rig.Refused(task.Id, bRefused));
         });
+        Assert.Equal(afterRefusals, rig.Link.Sends.Count);
+        Assert.Single(here);
+    }
 
-        // The skips lapsed two minutes after the refusals, so the start was sent again.
-        Assert.True(rig.Link.Sends.Count > afterRefusals);
+    // Deskbar task b98773f1: each refusal is filed as a task on Claude, related to the refused task, and a second start
+    // refused for the same cause is a comment on that task, not a second one.
+    [Fact]
+    public void A_refusal_is_filed_once_per_cause_and_related_to_the_refused_task()
+    {
+        using var rig = new Rig();
+        var a = rig.Server("A");
+        rig.Link.Servers = [a];
+        rig.Hear(a);
+        var first = rig.Task("First");
+        var second = rig.Task("Second");
+
+        Assert.True(rig.Starts.Take(first, Folder, Maybe<string>.None, clicked: false, Counting([])).HasValue);
+        Assert.True(rig.Starts.Take(second, Folder, Maybe<string>.None, clicked: false, Counting([])).HasValue);
+        rig.Rows(a, Rig.Refused(first.Id, rig.Clock.Now), Rig.Refused(second.Id, rig.Clock.Now));
+
+        var filed = Assert.Single(rig.Tasks.Board.Tasks, t => t.Title == StartRefusals.Title("A"));
+        Assert.Equal(Assignee.Claude, filed.Assignee);
+        Assert.Contains("no access to the repo", filed.Description);
+        Assert.Contains(filed.Comments, c => c.Markdown.Contains("Second"));
+        // Each refused task carries a note naming the filed one, and is not related to it (review finding 3: pickup reads
+        // Related as the tasks a task was filed from).
+        new[] { first.Id, second.Id }.ToList().ForEach(id =>
+        {
+            var refused = rig.Tasks.Board.Tasks.First(t => t.Id == id);
+            Assert.Contains(refused.Comments, c => c.Markdown.Contains(filed.Id.ToString()[..8]));
+            Assert.DoesNotContain(filed.Id, refused.Related);
+        });
+    }
+
+    // Review finding 2: a server at its cap means "not now". The start keeps its old way (skipped, placed again, sent again
+    // once the skip lapses), it does not start here with overflow off, and nothing is filed.
+    [Fact]
+    public void A_not_now_refusal_waits_and_is_sent_again_and_files_nothing()
+    {
+        using var rig = new Rig();
+        var a = rig.Server("A");
+        rig.Link.Servers = [a];
+        rig.Hear(a);
+        var task = rig.Task("Full server");
+        var here = new List<int>();
+
+        Assert.True(rig.Starts.Take(task, Folder, Maybe<string>.None, clicked: false, Counting(here)).HasValue);
+        rig.Rows(a, Rig.Full(task.Id, rig.Clock.Now));
+        Assert.Empty(here);
+        Assert.True(rig.Starts.Waits(task.Id));
+        var sends = rig.Link.Sends.Count;
+
+        rig.Run(SessionPlacement.SkipAfterRefusal + TimeSpan.FromSeconds(20));
+        rig.Link.Servers = rig.Link.Servers.Select(s => s with { LoadAt = rig.Clock.Now - TimeSpan.FromSeconds(1) }).ToList();
+        rig.Run(TimeSpan.FromSeconds(20));
+        Assert.True(rig.Link.Sends.Count > sends);
+        Assert.Empty(here);
+        Assert.DoesNotContain(rig.Tasks.Board.Tasks, t => t.Title == StartRefusals.Title("A"));
+    }
+
+    // A task pinned to the server that refused it still starts here (Deskbar task b98773f1): "start on the local pc".
+    [Fact]
+    public void A_refused_start_pinned_to_that_server_starts_here()
+    {
+        using var rig = new Rig();
+        var a = rig.Server("A");
+        rig.Link.Servers = [a];
+        rig.Hear(a);
+        var made = rig.Task("Pinned");
+        Assert.True(rig.Tasks.SetStartOn(made.Id, "A").IsSuccess);
+        var task = rig.Tasks.Board.Tasks.First(t => t.Id == made.Id);
+        var here = new List<int>();
+
+        Assert.True(rig.Starts.Take(task, Folder, Maybe<string>.None, clicked: false, Counting(here)).HasValue);
+        Assert.Equal([(a.Id, task.Id)], rig.Link.Sends);
+        rig.Rows(a, Rig.Refused(task.Id, rig.Clock.Now));
+
+        Assert.Single(here);
+        Assert.False(rig.Starts.Waits(task.Id));
     }
 
     // ---- restart on another machine (server-first placement PR 3b, second review) ----
@@ -203,10 +291,11 @@ public class HostedStartsTests
 
     static TaskSession SessionOf(Rig rig, Guid taskId) => rig.Tasks.Board.Tasks.First(t => t.Id == taskId).Sessions.Single(s => s.Id == Moved);
 
-    // Finding 1: a target that keeps refusing would hold the restart, and every message of its task, for good. After three
-    // refusals it is given up: the session is back on the machine it left, nothing waits, and the thread says how to retry.
+    // Finding 1: a target that keeps refusing would hold the restart, and every message of its task, for good. Since
+    // Deskbar task b98773f1 the first refusal gives it up (it was three, four minutes of waiting): the session is back on
+    // the machine it left, nothing waits, the thread says how to retry, and the refusal is filed as a task.
     [Fact]
-    public void A_restart_its_target_refuses_three_times_goes_back_where_it_ran()
+    public void A_restart_its_target_refuses_goes_back_where_it_ran()
     {
         using var rig = new Rig();
         var from = rig.Server("A");
@@ -217,25 +306,15 @@ public class HostedStartsTests
         Assert.Equal((target.Id, task.Id), rig.Link.Sends[^1]);
         Assert.True(rig.Starts.Resuming(task.Id));
 
-        Enumerable.Range(0, 3).ToList().ForEach(round =>
-        {
-            Assert.True(rig.Starts.Resuming(task.Id), $"still waiting before refusal {round + 1}");
-            var sends = rig.Link.Sends.Count;
-            rig.Rows(target, Rig.Refused(task.Id, rig.Clock.Now));
-            if (round == 2) return;
-            // The skip lapses and the restart goes to its target again, never to A or here.
-            rig.Run(SessionPlacement.SkipAfterRefusal + TimeSpan.FromSeconds(20));
-            rig.Link.Servers = rig.Link.Servers.Select(s => s with { LoadAt = rig.Clock.Now - TimeSpan.FromSeconds(1) }).ToList();
-            rig.Run(TimeSpan.FromSeconds(20));
-            Assert.True(rig.Link.Sends.Count > sends);
-            Assert.All(rig.Link.Sends, send => Assert.Equal(target.Id, send.Server));
-        });
+        rig.Rows(target, Rig.Refused(task.Id, rig.Clock.Now));
+        Assert.All(rig.Link.Sends, send => Assert.Equal(target.Id, send.Server));
 
         Assert.False(rig.Starts.Resuming(task.Id));
         Assert.False(rig.Starts.Waits(task.Id));
         Assert.Equal(from.Id, SessionOf(rig, task.Id).Host.Value);
         Assert.Empty(rig.StartedHere);
         Assert.Contains(rig.Tasks.Board.Tasks.First(t => t.Id == task.Id).Comments, c => c.Markdown.Contains("was given up") && c.Markdown.Contains("Restart on again"));
+        Assert.Contains(rig.Tasks.Board.Tasks, t => t.Title == StartRefusals.Title("B") && t.Description.Contains("resume its session"));
     }
 
     // Finding 2: a Running row of another session of the task on the target is not the restart's answer, and must not join

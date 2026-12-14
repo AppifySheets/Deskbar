@@ -48,7 +48,10 @@ namespace Deskbar.App.Remote;
 // A start not sent yet is placed again on every pass (every 15 s, and on every change of a link or a load report), so it
 // goes to whichever machine has room first, this PC included once it is under its overflow line. A refusal from a server
 // (busy since its last report, a clone that failed) skips that server for this start for two minutes and places it again
-// at once, instead of asking the same server again. A start already SENT stays with its server until it is refused.
+// at once, instead of asking the same server again. A start already SENT stays with its server until it is refused. A
+// refusal that is not "not now" (StartRefusals.NotNow: a clone that failed, no access, the server role off) is filed as a
+// Deskbar task, and the start goes to another server with room or else to this PC, past any pin or overflow line, rather
+// than waiting (Deskbar task b98773f1).
 //
 // Threads: every method runs on the UI thread (the tasks belong to it; ClaudeSessions.Start is only called there). Rows and
 // link changes arrive on pool threads and are moved to `ui` at once; git's awaits come back through the UI's context.
@@ -145,11 +148,18 @@ public sealed class HostedStarts : IDisposable
         // target never takes up puts the session's entries back there (Revert), so it is reachable again.
         public Guid? From { get; init; }
         // How many times the target refused it; at RefusalsToGiveUp the restart is given up (a refusal such as "no access
-        // to the repo" does not pass on its own).
+        // to the repo" does not pass on its own; since Deskbar task b98773f1 such a one gives it up at once).
         public int Refusals { get; init; }
+        // A server refused it for a reason other than "not now" (StartRefusals.NotNow): it cannot go there, so with no
+        // other server to take it, it starts on this PC instead of waiting (Deskbar task b98773f1, PlaceWaiting).
+        public bool Cannot { get; init; }
     }
 
-    // A restart on another machine its target refused this many times is given up and put back (second review of PR 3b).
+    // A restart on another machine its target refused this many times "not now" (busy, at its cap) is given up and put back
+    // (second review of PR 3b). Any other refusal gives it up at once (Deskbar task b98773f1, Petre 2026-12-14: "if a task
+    // can't be started on a remote computer, file a deskbar task and start on the local pc"): such a refusal held task
+    // 1ad6d8b4, and the comment that woke it, for four minutes of retries before it carried on where it ran. The session is
+    // put back and the refusal filed (FileRefusal) for its cause to be fixed.
     const int RefusalsToGiveUp = 3;
 
     public HostedStarts(WorkspaceManager manager, TaskService tasks, IRemoteLink link, IGit git, Func<ThisPcLoad> thisPc,
@@ -551,6 +561,20 @@ public sealed class HostedStarts : IDisposable
         // be started anew here without its conversation; placed on another server, its staged transcript is not there.
         if (entry.Target is { } target && (placed is Placed.Here || placed is Placed.Server(var elsewhere, _) && elsewhere != target))
             placed = new Placed.Wait($"Waits for {MachineOf(target, "the other PC")} to resume it.");
+        // A START A SERVER REFUSED DOES NOT WAIT (Deskbar task b98773f1). Petre, 2026-12-14: "if a task can't be started on a
+        // remote computer, file a deskbar task and start on the local pc". Another server with room still takes it (that
+        // is placement's Server answer above, the refusing one skipped); with none, it starts on this PC whatever would
+        // have held it for a server: the task's or the repo's pin to that server, overflow off, this PC over its overflow
+        // line. This PC's own gates still apply on its road (StartHere), as for any start here. Before, it waited, sent to
+        // the refusing server again every two minutes, and could be refused for good. The refusal was filed already
+        // (FileRefusal), and the line names it (the Here case's LastRefusal).
+        // Only a start with this PC's road and no session to resume (review finding 4: a restart saved before Target existed
+        // has neither, and "started here" would start nothing and put nothing back).
+        else if (entry is { Target: null, Cannot: true, Here: not null, Start.Resume: null } && placed is Placed.Wait)
+        {
+            trace($"hosted starts: {taskId} was refused and no other server can take it; it starts on this PC instead of waiting");
+            placed = new Placed.Here();
+        }
         switch (placed)
         {
             // Not before the server's first rows of this run (second review, finding 5): only they tell which refused
@@ -922,7 +946,11 @@ public sealed class HostedStarts : IDisposable
                 // reads the send a moment later, and rows sent meanwhile still show it. Nor on one already counted.
                 case HostedState.Refused when entry.Server == server && entry.SentAt is not null && entry.RefusedBefore != row.Since
                                               && !(entry.RefusedSince.TryGetValue(server, out var counted) && counted == row.Since):
-                    trace($"hosted starts: {row.TaskId} refused by {machine}: {row.Problem}; placed again, {machine} skipped for two minutes");
+                    // "Not now" (busy, at its cap, its Deskbar restarted mid-start) is retried as before; any other refusal
+                    // is a start that cannot go there (Deskbar task b98773f1), and starts here instead (PlaceWaiting).
+                    var notNow = StartRefusals.NotNow(row.Problem);
+                    trace($"hosted starts: {row.TaskId} refused by {machine}: {row.Problem}; placed again, {machine} skipped for two minutes"
+                          + (notNow ? "" : ", and it starts here if no other server takes it"));
                     entries = entries.SetItem(row.TaskId, entry with
                     {
                         Server = null,
@@ -931,18 +959,22 @@ public sealed class HostedStarts : IDisposable
                         RefusedSince = entry.RefusedSince.SetItem(server, row.Since),
                         Skipped = entry.Skipped.SetItem(server, ui.Now + SessionPlacement.SkipAfterRefusal),
                         LastRefusal = $"{machine} did not start it: {row.Problem}",
+                        Cannot = !notNow,
                     });
                     // Its refusal answers the send: nothing of this start runs there, so the note that holds the task for
                     // that server goes, and a later send (to it or another) notes itself afresh.
                     if (InFlightTo(row.TaskId, server)) sent = sent.Remove(row.TaskId);
+                    // Filed as a Deskbar task for its cause to be fixed (Deskbar task b98773f1), before the start falls back
+                    // (PlaceWaiting, via SendDue below) or the restart is given up (just below). "Not now" files nothing.
+                    if (!notNow) FileRefusal(row.TaskId, machine, row.Problem ?? "", restart: entry.Target is not null);
                     // A restart on another machine waits only for its target, so a refusal that does not pass (no access to
                     // the repo) would hold it, and the task's messages, for good: given up after a few (second review).
                     if (entry.Target is not null)
                     {
                         var refusals = entry.Refusals + 1;
                         entries = entries.SetItem(row.TaskId, Current(row.TaskId) with { Refusals = refusals });
-                        if (refusals >= RefusalsToGiveUp)
-                            Drop(row.TaskId, $"{machine} refused it {refusals} times, last: {row.Problem}");
+                        if (!notNow || refusals >= RefusalsToGiveUp)
+                            Drop(row.TaskId, refusals == 1 ? $"{machine} refused it: {row.Problem}" : $"{machine} refused it {refusals} times, last: {row.Problem}");
                     }
                     refused = true;
                     break;
@@ -1254,6 +1286,33 @@ public sealed class HostedStarts : IDisposable
     // look at the trace has the whole of what the server said.
     static string TracedReason(HostedOutcome? outcome) =>
         outcome is { } o ? $" (job {o.State}; detail: {o.Detail ?? "none"}; result: {(o.Result is { } r ? r.Length > 120 ? r[..120] + "…" : r : "none")})" : "";
+
+    // A REFUSAL FILED AS A DESKBAR TASK (Deskbar task b98773f1, StartRefusals): a new task in the Deskbar workspace, on
+    // Claude, for the cause to be found and fixed, or a comment on the open one already filed for the same cause; either way
+    // a note on the refused task names it. Not related (review finding 3): pickup reads a task's Related as the tasks it
+    // was filed from, and would hold the refused task back while the filed one runs, and start it in the Deskbar repo.
+    // A failure only goes to the trace: the fallback goes on anyway.
+    void FileRefusal(Guid taskId, string machine, string problem, bool restart)
+    {
+        var refusedTitle = tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId)?.Title ?? "";
+        var key = StartRefusals.KeyOf(machine, problem);
+        var filed = StartRefusals.OpenFor(tasks.Board, key).Match(
+            open => tasks.Note(open.Id, StartRefusals.Again(machine, problem, taskId, refusedTitle, restart)).Map(() => (Task: open, New: false)),
+            () => tasks.AddNote(StartRefusals.Title(machine), DeskbarWorkspace(), description: StartRefusals.Description(machine, problem, taskId, refusedTitle, restart, key))
+                .Check(made => tasks.Assign(made.Id, Assignee.Claude))
+                .Map(made => (Task: made, New: true)));
+        filed
+            // A refused task that is itself the filed one (its own start was refused for the same cause) has its comment.
+            .Check(f => f.Task.Id == taskId ? Result.Success() : tasks.Note(taskId, StartRefusals.Filed(machine, f.Task.Id)))
+            .Tap(f => trace($"hosted starts: {taskId}'s refusal by {machine} {(f.New ? "filed as" : "added to")} task {f.Task.Id}"))
+            .TapError(e => trace($"hosted starts: {taskId}'s refusal by {machine} not filed: {e}"));
+    }
+
+    // The Deskbar workspace the investigators file into (UsageInvestigationActions.WorkspaceName), none when there is none.
+    Maybe<Guid> DeskbarWorkspace() =>
+        manager.State.Workspaces
+            .TryFirst(w => string.Equals(w.Name, UsageInvestigationActions.WorkspaceName, StringComparison.OrdinalIgnoreCase))
+            .Map(w => w.Id);
 
     // A waiting start that no longer applies. `say` puts why in the status line, for the ends the person should know about;
     // the others are replaced by what made them go (a start here, a closed task).
