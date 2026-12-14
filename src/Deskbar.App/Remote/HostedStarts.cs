@@ -391,7 +391,7 @@ public sealed class HostedStarts : IDisposable
 
     // What names this PC in a pin (Deskbar-reports #101 and #102): its machine name, the one a server and a filing session
     // know it by, and its own labels (`remote labels`), so `--on <this PC>` or `--on <a label it carries>` can run here.
-    ThisPc Me() => new(Environment.MachineName, manager.State.RemoteLabels ?? []);
+    ThisPc Me() => ThisPc.Running(manager.State.RemoteLabels);
 
     // One placement against these servers (the link's, or a pass's view of them, see PlaceWaiting), with the rest read now:
     // this PC's load and the overflow settings.

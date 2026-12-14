@@ -16,7 +16,7 @@ public sealed partial class TasksBoard
 
     // The list for a menu, ticking `current`; empty while no server is paired.
     IReadOnlyList<PlacementChoice> StartOnChoices(Maybe<string> current) =>
-        pairedServers?.Invoke() is { Count: > 0 } servers ? PlacementChoices.For(servers, anyServer: false, current) : [];
+        pairedServers?.Invoke() is { Count: > 0 } servers ? PlacementChoices.For(servers, anyServer: false, current, ThisPc.Running(manager.State.RemoteLabels)) : [];
 
     // The task's pin, none for auto.
     Maybe<string> StartOnOf(Guid id) => tasks.Board.Tasks.TryFirst(t => t.Id == id).Bind(t => t.StartOn);

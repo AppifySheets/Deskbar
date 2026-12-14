@@ -19,6 +19,11 @@ namespace Deskbar.Core.Remote;
 //   Labels                  every label the paired servers report (HostInfo.Labels, set there with `remote labels`),
 //                           each once, sorted. The OS is matched as a label too (SessionPlacement.LabelsOf) but is not
 //                           listed: the mockup lists only the labels people gave.
+// THIS PC'S OWN NAME AND LABELS (Deskbar-reports #101 and #102): placement reads a pin with this PC's machine name as
+// "here" and a label this PC carries as any machine with it (SessionPlacement.ThisPc), so the list does too: This PC ticks
+// for its machine name, and a label only this PC carries is listed and available. Without them (a caller that passes no
+// ThisPc) such a pin read as an unpaired machine, greyed, while the task in fact started here.
+//
 // A word stored that the list does not have (a machine unpaired since, a label no server reports now) is added under
 // Machines with the note "not paired", so the dropdown can still show what is set and nothing changes behind his back. A
 // machine's id (the pin "Restart on" writes) and an OS word are known, not unpaired.
@@ -52,12 +57,13 @@ public static class PlacementChoices
     /// list); <paramref name="current"/> is the stored word (none is auto), kept in the list even when no server answers to
     /// it any more.
     /// </summary>
-    public static IReadOnlyList<PlacementChoice> For(IReadOnlyList<ServerLink> servers, bool anyServer, Maybe<string> current)
+    public static IReadOnlyList<PlacementChoice> For(IReadOnlyList<ServerLink> servers, bool anyServer, Maybe<string> current, ThisPc? thisPc = null)
     {
+        var me = thisPc ?? ThisPc.Unknown;
         var places = new List<PlacementChoice>
         {
             new(SessionHosting.Auto, AutoLabel, PlacementChoiceGroup.Place) { Also = [SessionHosting.Busy] },
-            new(SessionHosting.Here, HereLabel, PlacementChoiceGroup.Place),
+            new(SessionHosting.Here, HereLabel, PlacementChoiceGroup.Place) { Also = (me.Machine.Length > 0 ? [me.Machine] : Array.Empty<string>()).ToValueList() },
         };
         // A task pinned to "server" by `task start --on server` shows it too, though the task menu does not offer it.
         if (anyServer || current.Map(word => Same(word, SessionHosting.ServerWord)).GetValueOrDefault(false))
@@ -78,12 +84,13 @@ public static class PlacementChoices
             })
             .ToList();
 
+        // A label this PC carries is always available: this PC can take the start itself (see the header).
         var labels = servers
-            .SelectMany(s => s.Host.Map(h => h.Labels.AsEnumerable()).GetValueOrDefault([]).Select(label => (Label: label, Server: s)))
+            .SelectMany(s => s.Host.Map(h => h.Labels.AsEnumerable()).GetValueOrDefault([]).Select(label => (Label: label, Connected: s.Status.State == LinkState.Connected)))
+            .Concat(me.Labels.Select(label => (Label: label, Connected: true)))
             .GroupBy(x => x.Label, StringComparer.OrdinalIgnoreCase)
             .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
-            .Select(g => new PlacementChoice(g.Key, LabelText(g.Key), PlacementChoiceGroup.Label,
-                Available: g.Any(x => x.Server.Status.State == LinkState.Connected)))
+            .Select(g => new PlacementChoice(g.Key, LabelText(g.Key), PlacementChoiceGroup.Label, Available: g.Any(x => x.Connected)))
             .ToList();
 
         // A stored OS word (windows, linux) is a label every server of that OS answers to (SessionPlacement.LabelsOf): listed

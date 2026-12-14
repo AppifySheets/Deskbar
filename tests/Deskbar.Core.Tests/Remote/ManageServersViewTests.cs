@@ -61,6 +61,24 @@ public sealed class ManageServersViewTests
         Assert.Single(choices, c => c.Group == PlacementChoiceGroup.Label);
     }
 
+    // Deskbar-reports #101 and #102: a pin with this PC's machine name ticks This PC, and a label only this PC carries is
+    // listed and available, as placement reads them (SessionPlacement.ThisPc), not as an unpaired machine.
+    [Fact]
+    public void This_pcs_name_ticks_this_pc_and_its_own_labels_are_listed()
+    {
+        var me = new ThisPc("DESKTOP-EUMPUNP", ["infisical"]);
+        var servers = new[] { Server("A-1", state: LinkState.Connecting, labels: ["gpu"]) };
+
+        var named = PlacementChoices.For(servers, anyServer: false, Maybe.From("desktop-eumpunp"), me);
+        var labelled = PlacementChoices.For(servers, anyServer: false, Maybe.From("infisical"), me);
+
+        Assert.Equal(PlacementChoices.HereLabel, PlacementChoices.TextOf(named, Maybe.From("desktop-eumpunp")));
+        Assert.DoesNotContain(named, c => c.Note == "not paired");
+        var infisical = Assert.Single(labelled, c => c.Word == "infisical");
+        Assert.True(infisical.Available);
+        Assert.False(labelled.Single(c => c.Word == "gpu").Available);
+    }
+
     [Fact]
     public void A_stored_word_no_server_answers_to_stays_in_the_list()
     {

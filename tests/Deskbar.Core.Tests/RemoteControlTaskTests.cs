@@ -1642,7 +1642,7 @@ public class RemoteControlTaskTests
              // Task 57d6d241: what each session spent in the limit window, or since a time.
              "costs --window | --since <time>",
              "overview", "show <id>",
-             "add <title>|- [--workspace <name>|none] [--important] [--urgent] [--parent <id>] [--sort-out] [--session <session>]", "close <id> [--stop-claude|--anyway]",
+             "add <title>|- [--workspace <name>|none] [--important] [--urgent] [--parent <id>] [--sort-out] [--on <where>] [--session <session>]", "close <id> [--stop-claude|--anyway]",
              // Task e58a63c4: the Stop button's twin.
              "stop-claude <id>",
              // Task 423db406: the mode menu's twin.
@@ -1677,9 +1677,9 @@ public class RemoteControlTaskTests
              // The sort-out session design: a sort-out session files its task and starts the repo session.
              "hand-off <workspace> --folder <path> --session <session>",
              "comment <markdown>|- --session <session>",
-             "later <title>|- --session <session>",
+             "later <title>|- [--on <where>] --session <session>",
              // Subtasks: a session splits its work and reads its family.
-             "subtask <title>|- [--no-start] [--model <model>] --session <session>", "batch [--off] --session <session>",
+             "subtask <title>|- [--no-start] [--model <model>] [--on <where>] --session <session>", "batch [--off] --session <session>",
              // Task e7aa49b1: a pull request the session opened another way than gh pr create.
              "pr <url> --session <session>",
              // Task 1565789d: a deploy pull request the session did not open.
