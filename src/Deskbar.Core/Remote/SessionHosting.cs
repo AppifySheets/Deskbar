@@ -234,9 +234,13 @@ public static class SessionHosting
     // under its own name with its upstream set, and the facts are read again, when ALL of these hold:
     //   - the folder is a Claude Code worktree (<repo>\.claude\worktrees\<name>, WorktreeOwnership.IsWorktree), so a
     //     person's own `git worktree add` folder never gets a branch on the shared origin without them (review of the fix);
-    //   - it is clean, has no upstream, has a GitHub origin, and HEAD is on a branch (detached: nothing to push);
-    //   - the branch never had an upstream (no `branch.<name>.merge`): one whose branch on origin was merged and deleted
-    //     must not be brought back (review of the fix);
+    //   - it is clean, has a GitHub origin, and HEAD is on a branch (detached: nothing to push);
+    //   - it has no upstream OF ITS OWN: none at all, or one under another name. The second is the usual shape here: a
+    //     worktree made with `git worktree add -b <topic> ... origin/main` tracks origin/main (measured: three of four such
+    //     worktrees in this repo, second review of the fix), and Folder would send it as branch "main", into the server's
+    //     one shared remote-main worktree, behind any other session of the repo (the queueing task fbaadca1 fixed for main
+    //     checkouts). An upstream of the same name (origin/<branch>) is its own, and so is a configured one whose branch
+    //     on origin was merged and deleted (`branch.<name>.merge` naming itself): that one must not be brought back;
     //   - it is not main, master, nor origin's default branch as this clone knows it (origin/HEAD, read locally, never over
     //     the network: the move's answer waits on this);
     //   - origin has no branch of that name as this clone knows it (pushing would move it, or fail);
@@ -250,8 +254,7 @@ public static class SessionHosting
     /// </summary>
     public static async Task<Result<FolderFacts>> Published(IGit git, string folder, FolderFacts facts, Action<string>? trace = null)
     {
-        if (!Tasks.WorktreeOwnership.IsWorktree(folder) || facts.MainCheckout || facts.Dirty || facts.Upstream.HasValue
-            || OriginRefusal(folder, facts).HasValue) return facts;
+        if (!Tasks.WorktreeOwnership.IsWorktree(folder) || facts.MainCheckout || facts.Dirty || OriginRefusal(folder, facts).HasValue) return facts;
         // The full ref, not --short, which prints "heads/x" when a tag shares the name (review of the fix).
         const string heads = "refs/heads/";
         var head = await git.Run(folder, "symbolic-ref", "--quiet", "HEAD").ConfigureAwait(false);
@@ -259,7 +262,9 @@ public static class SessionHosting
             return facts;
         var branch = full[heads.Length..];
         if (branch is "main" or "master") return facts;
-        if ((await git.Run(folder, "config", "--get", $"branch.{branch}.merge").ConfigureAwait(false)).IsSuccess) return facts;
+        if (facts.Upstream.Map(u => u == $"origin/{branch}").GetValueOrDefault(false)) return facts;
+        var merge = await git.Run(folder, "config", "--get", $"branch.{branch}.merge").ConfigureAwait(false);
+        if (merge.IsSuccess && merge.Value.Trim() == full) return facts;
         var originHead = await git.Run(folder, "symbolic-ref", "refs/remotes/origin/HEAD").ConfigureAwait(false);
         if (originHead.IsSuccess && DefaultBranchFromSymbolicRef(originHead.Value).Map(d => d == branch).GetValueOrDefault(false)) return facts;
         if ((await git.Run(folder, "rev-parse", "--verify", "--quiet", $"refs/remotes/origin/{branch}").ConfigureAwait(false)).IsSuccess) return facts;
