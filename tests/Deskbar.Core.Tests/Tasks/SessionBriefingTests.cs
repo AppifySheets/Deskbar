@@ -414,15 +414,15 @@ public sealed class SessionBriefingTests
 
         Assert.True(text.Length < 10_000, $"{text.Length} characters");
         Assert.True(continued.Length <= text.Length, $"{continued.Length} characters continued, {text.Length} fresh");
-        Assert.Contains("and 32 more: deskbar.cmd task list", continued);
-        Assert.Contains("and 32 more: deskbar.cmd task list", text);
+        Assert.Contains("and 33 more: deskbar.cmd task list", continued);
+        Assert.Contains("and 33 more: deskbar.cmd task list", text);
         Assert.DoesNotContain(new string('x', 81), text);
         Assert.DoesNotContain(new string('s', 81), text);
         Assert.DoesNotContain(new string('q', 81), text);
         Assert.Contains(new string('s', 70), text);
         Assert.Contains(new string('q', 70), text);
-        Assert.Contains("Task 18 ", text);
-        Assert.DoesNotContain("Task 19 ", text);
+        Assert.Contains("Task 17 ", text);
+        Assert.DoesNotContain("Task 18 ", text);
     }
 
     [Fact]
