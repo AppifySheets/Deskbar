@@ -39,10 +39,13 @@ public sealed class SessionMoveTests : IDisposable
         {
             Asked.Add(repoOrWorktree);
             var (dirty, count) = folders[repoOrWorktree];
-            return Task.FromResult(arguments is ["rev-parse", ..]
+            // Only the id count answers; the patch check after it (SessionMove.NotLanded) finds no default branch here, so
+            // the count stands as given.
+            return Task.FromResult(arguments is ["rev-parse", "--is-inside-work-tree"]
                 ? Result.Success("true\n")
                 : arguments[0] == "status"
                 ? Result.Success(dirty ? " M a.cs\n" : "")
+                : arguments is not ["rev-list", "--count", ..] ? Result.Failure<string>("fatal: not in this fake")
                 : count.Length > 0 ? Result.Success(count + "\n") : Result.Failure<string>("fatal: bad revision 'HEAD'"));
         }
 

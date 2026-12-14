@@ -107,7 +107,8 @@ public static class SessionMove
     /// <summary>
     /// What git says about the work in one folder, for a move (review of PR 3b): whether tracked files have uncommitted
     /// changes (untracked files do not count, as for a start on a server), and how many commits HEAD has that no branch on
-    /// origin has (`git rev-list --count HEAD --not --remotes=origin`), none when git could not tell. Not the branch's
+    /// origin has (`git rev-list --count HEAD --not --remotes=origin`, less those whose patch origin's default branch
+    /// already carries: NotLanded), none when git could not tell. Not the branch's
     /// upstream: a detached worktree (the one a server makes for a task) has none and loses nothing, and a branch pushed
     /// under another name is on origin all the same. <see cref="NotARepo"/>: the folder is in no git repo, so it holds no
     /// commits to lose (a session's cwd may be any folder). <see cref="Problem"/>: what git said when it could not tell.
@@ -131,12 +132,59 @@ public static class SessionMove
         if (status.IsFailure) return new WorkFacts(false, Maybe<int>.None) { Problem = status.Error.Trim() };
         var count = await git.Run(folder, "rev-list", "--count", "HEAD", "--not", "--remotes=origin").ConfigureAwait(false);
         var changed = ChangedFiles(status.Value);
+        var lacking = count.IsSuccess && int.TryParse(count.Value.Trim(), out var n) ? n : Maybe<int>.None;
         return new WorkFacts(changed.Count > 0,
-            count.IsSuccess && int.TryParse(count.Value.Trim(), out var n) ? n : Maybe<int>.None)
+            lacking.HasValue && lacking.Value > 0 ? await NotLanded(git, folder, lacking.Value).ConfigureAwait(false) : lacking)
         {
             Problem = count.IsFailure ? count.Error.Trim() : null,
             Changed = changed,
         };
+    }
+
+    // COMMITS WHOSE CHANGE IS ALREADY ON ORIGIN UNDER ANOTHER ID (Deskbar task 36b6e5e1, 2026-12-14). A session in
+    // personalized-health's worktree remote-main-64e553b9 on IT-PC094 was refused a move with "has 1 commit that no branch
+    // on origin has", and nothing was lost: its pull request had been merged with "Rebase and merge", which puts a COPY of
+    // each commit on main, with a new id, and then deletes the branch. `rev-list HEAD --not --remotes=origin` knows commits
+    // only by id, so the original stayed "not on origin" for good (measured: `git cherry -v origin/main HEAD` marked it
+    // "-", its patch already upstream). Every repo here merges that way, so every worktree a merged pull request leaves
+    // behind said this.
+    //
+    // So the commits the id count finds are checked once more against origin's default branch by PATCH
+    // (`rev-list --right-only --cherry-pick <default>...HEAD`, the test `git cherry` makes): one whose diff main already
+    // carries is not work that would stay behind. Only the default branch, read locally (origin/HEAD, else origin/main,
+    // else origin/master), never over the network: a move waits on this. A rebase that had to resolve a conflict changes
+    // the diff, so such a commit still counts, and so does a merge commit (patch-id has none for a merge: a branch that
+    // took "Update branch" before its rebase-merge still keeps its merge); the refusal's words say removing the worktree
+    // clears it. Patch-id is looser than equal content in one way (review of the fix, measured): it ignores whitespace and
+    // takes any two empty commits as one, so a commit that ONLY re-indents what main also re-indented, or an empty one,
+    // can pass as landed. What would be lost then is whitespace or a message, and only when every such commit is of that
+    // kind; accepted. Any git failure here keeps the id count: a refusal too many is safe, a lost commit is not.
+    static async Task<Maybe<int>> NotLanded(IGit git, string folder, int byId)
+    {
+        var target = await DefaultBranchRef(git, folder).ConfigureAwait(false);
+        if (target.HasNoValue) return byId;
+        var notOnOrigin = await git.Run(folder, "rev-list", "HEAD", "--not", "--remotes=origin").ConfigureAwait(false);
+        var notOnDefault = await git.Run(folder, "rev-list", "--right-only", "--cherry-pick", $"{target.Value}...HEAD").ConfigureAwait(false);
+        if (notOnOrigin.IsFailure || notOnDefault.IsFailure) return byId;
+        // A commit counts when no origin branch has its id AND the default branch has no commit with its patch.
+        var unlanded = Ids(notOnDefault.Value);
+        return Ids(notOnOrigin.Value).Count(unlanded.Contains);
+    }
+
+    // The commit ids `git rev-list` prints, one per line.
+    static IReadOnlySet<string> Ids(string revList) =>
+        revList.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.Ordinal);
+
+    // Origin's default branch as this clone knows it, as a ref to compare with, or none; never asks origin.
+    static async Task<Maybe<string>> DefaultBranchRef(IGit git, string folder)
+    {
+        var head = await git.Run(folder, "symbolic-ref", "refs/remotes/origin/HEAD").ConfigureAwait(false);
+        var named = head.IsSuccess ? SessionHosting.DefaultBranchFromSymbolicRef(head.Value).Map(b => $"refs/remotes/origin/{b}") : Maybe<string>.None;
+        // origin/HEAD can name a branch that was pruned (a default renamed from master to main), so each candidate must exist.
+        foreach (var candidate in named.ToList().Concat(["refs/remotes/origin/main", "refs/remotes/origin/master"]))
+            if ((await git.Run(folder, "rev-parse", "--verify", "--quiet", candidate).ConfigureAwait(false)).IsSuccess)
+                return candidate;
+        return Maybe<string>.None;
     }
 
     // THE CHANGED FILES THAT COUNT AS WORK (Deskbar task deeb36dd, 2026-12-14). A restart of a session waiting on its start
@@ -180,7 +228,7 @@ public static class SessionMove
             ? $"git could not tell whether {folder} holds work origin lacks ({(string.IsNullOrEmpty(facts.Problem) ? "no reason given" : facts.Problem)}), so the session stays where it is."
         : facts.NotOnOrigin.Value > 0
             ? $"{folder} has {facts.NotOnOrigin.Value} commit{(facts.NotOnOrigin.Value == 1 ? "" : "s")} that no branch on origin has. Push first, or " +
-              "they would stay behind. A worktree whose branch was merged and deleted on origin says this too: removing that worktree clears it."
+              "they would stay behind. A worktree whose branch was merged, and had a commit changed on the way in, says this too: removing that worktree clears it."
         : Maybe<string>.None;
 
     /// <summary>
