@@ -860,6 +860,27 @@ public sealed class HostedStarts : IDisposable
     // (Restore reads them back), so a restart loses neither.
     internal bool StartsUnderWay => !checking.IsEmpty;
 
+    /// <summary>
+    /// Whether a start of this task is under way to a server right now, for the Inbox's "Starting" section and the task
+    /// window's Start button (ClaudeSessions.Starting, Deskbar task 0ea9c4b1): in its placement or git checks, placed on a
+    /// server (sent, or about to be), seen starting there, or sent and its session not joined yet (InFlight).
+    /// </summary>
+    // WHY (Deskbar task 0ea9c4b1, Petre with a screenshot of the Inbox's "Working now": "the top item appeared after 10
+    // seconds or after i added it; it should immediately be added at the top of the stack"). A start on this PC is
+    // "starting" from the click (ClaudeSessions.launching), so the Inbox draws the task on top at once (task 03b603f9). A start
+    // that goes to a server left this PC's path before `launching` (ClaudeSessions.Start, toServer), so nothing called it
+    // starting: the task sat in its quadrant's place until the server's rows joined its session, seconds later, and only
+    // then jumped to Working now. Unlike Waits, a start that only waits for any server to have room (no Server yet, a
+    // restored start not asked for again) is left out: that is a wait with its own status line, not a start, and "Starting"
+    // outranks every other section.
+    // The entry has the last word while there is one: a refusal puts it back to no Server and waiting, but leaves the sent
+    // note (InFlight) for up to SentHolds, so reading the note first would keep a refused start "Starting" for minutes.
+    public bool Starts(Guid taskId) =>
+        checking.ContainsKey(taskId)
+        || (entries.TryGetValue(taskId, out var entry)
+            ? entry.Server is not null || entry.Phase == Phase.Starting
+            : InFlight(taskId));
+
     bool InFlight(Guid taskId) => sent.TryGetValue(taskId, out var note) && ui.Now - note.At < SentHolds;
 
     // In flight to this server in particular: only its rows and its session's calls answer it.
