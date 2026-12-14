@@ -132,22 +132,31 @@ public class LinkLoopbackTests
     [Fact]
     public async Task Heartbeats_keep_last_seen_moving()
     {
-        var clientSecrets = new MemorySecretStore();
-        await using var server = StartServer(new MemorySecretStore());
-        await using var client = await PairedClient(server, clientSecrets);
+        // Steady, not Fast: the heartbeat still goes every 100 ms, but a late one on a loaded CI
+        // runner no longer drops the link as silent. A drop and redial would also move LastSeen, so
+        // with Fast the test could pass without a single heartbeat arriving, and it could fail when
+        // the redial took longer than the wait (Deskbar-reports #99). The silence limit has its own
+        // tests below.
+        await using var server = StartServer(new MemorySecretStore(), timings: Steady);
+        await using var client = await PairedClient(server, new MemorySecretStore(), Steady);
 
-        // Three different LastSeen values means it advanced at least twice.
+        // Three different LastSeen values means it advanced at least twice. That takes about 200 ms
+        // on an idle machine; the wait is the class's 5 s ceiling, not the 1 s it once was, which a
+        // loaded runner overran (Deskbar-reports #99). Both sides are watched at once, so the two
+        // waits overlap instead of adding up.
         Task<IList<DateTimeOffset?>> ThreeLastSeens(IObservable<LinkStatus> status) =>
             status.Where(s => s.State == LinkState.Connected)
                 .Select(s => s.LastSeen)
                 .DistinctUntilChanged()
                 .Take(3)
                 .ToList()
-                .Timeout(TimeSpan.FromSeconds(1))
+                .Timeout(Ceiling)
                 .ToTask();
 
-        var seenByClient = await ThreeLastSeens(client.Status);
-        var seenByServer = await ThreeLastSeens(server.Status);
+        var clientWatch = ThreeLastSeens(client.Status);
+        var serverWatch = ThreeLastSeens(server.Status);
+        var seenByClient = await clientWatch;
+        var seenByServer = await serverWatch;
         Assert.Equal(3, seenByClient.Count);
         Assert.Equal(3, seenByServer.Count);
         Assert.All(seenByClient.Concat(seenByServer), s => Assert.NotNull(s));
