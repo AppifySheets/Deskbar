@@ -1681,6 +1681,17 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     static bool Due(TaskItem task, DateTimeOffset now) => task.SnoozedUntil.HasValue && task.SnoozedUntil.Value <= now;
 
     // --- pinned to the top of the Inbox (task be98c892; TaskItem.PinnedOnTop) ------------------------------------------
+    //
+    // A PINNED TASK NEVER CLOSES BY ITSELF (Deskbar task 5fb35a17, Petre: "pinned tasks should never hide out of the top,
+    // or close by themselves"). A pin is his way of saying "keep this in front of me", so nothing but his own hand closes
+    // one: the manager's close (ManagerSession.MayClose), a session's `task duplicate-of` on its own task
+    // (RemoteControl.ClaudeHook), the close a deployed fix makes (TaskService.StaysOpenBecause) and the helper sweep
+    // (TaskService.HelpersEnded), the triage's duplicate and subtask (TaskService's triage) and a parent's close carrying
+    // its Done subtasks (CarriedByClose) all leave it open. Close itself is not refused, since it cannot tell his click from those
+    // callers; each of them checks the pin. "Close when finished" still closes a pinned task: he pressed it on that task.
+
+    /// <summary>What an automatic close of a pinned task answers (see the section's note).</summary>
+    public const string PinnedCloseRefusal = "The task is pinned to the top of the Inbox, so only the user closes it. Ask the user.";
 
     /// <summary>
     /// Petre pins a task to the top of the Inbox, or unpins it. Only the mark changes, so an unpinned task is back exactly
@@ -2356,8 +2367,10 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     public int CloseHeldByCount(Guid id) => CloseHeldBy(id).Count;
 
     // A Done, non-recurring subtask with nothing holding its own close: a close of its parent closes it too.
+    // Not a pinned one (Deskbar task 5fb35a17, PinnedCloseRefusal): a pin is closed only by the user's own close of that
+    // task, so it holds its parent's close like any open subtask, and the refusal names it.
     bool CarriedByClose(TaskItem sub) =>
-        sub.Status == TaskStatus.Done && !sub.Repeat.HasValue && CloseHeldBy(sub.Id).Count == 0;
+        sub.Status == TaskStatus.Done && !sub.Repeat.HasValue && !sub.PinnedOnTop && CloseHeldBy(sub.Id).Count == 0;
 
     /// <summary>
     /// Every open subtask a close of the task would take with it, each before its own subtasks, as they are now; none

@@ -2689,7 +2689,26 @@ public sealed partial class TasksBoard : IDisposable
         // The lookup also holds the word matches the filters show (task 0870c5d3: "85" is pull request 85 as well as a
         // word in many titles), so those are the tasks of the ordinary grouping, `filtered`, and only the id and pull
         // request hits come from past the filters.
-        var filtered = TaskViews.Grouped(board, filter, shown, assigneeFilter, split, Hollow);
+        // PINNED TASKS NEVER HIDE FROM THE TOP (Deskbar task 5fb35a17, Petre: "pinned tasks should never hide out of the
+        // top"). While the Inbox shows its tabs, the one place a pin is drawn, every open pinned task that is not snoozed is
+        // listed whatever the goal filter, the Claude switch, the merge chip, the workspace switch, the
+        // assignee or a status chip says: a pin is his "keep this in front of me", and a filter he set for the rest of the
+        // list took it away from under him. So the grouping starts from `board` with the pinned tasks put back from
+        // `whole` (in the board's own order), and Grouped's keep lets them past the workspace, assignee and status
+        // filters. The chips' counts still come from `board`, so a number says what its filter admits. A search, a search
+        // by id, Closed and Snoozed list their matches as before (TabsApply): there the tabs, and so the pin, do not apply.
+        // A snooze still hides a pinned task: mostly his own hand putting it away for a while (a recurring task's sleep
+        // between runs is the board's, and hiding it then is accepted: it comes back at its run).
+        var pinsNeverHide = InboxShown && InboxTabs.TabsApply(filter, search.IsBlank, foundById: false);
+        // Except under a machine chip (Deskbar-reports #86, tasks be7c23d5 and d077ef48): "Only tasks running on IT-PC094"
+        // is a question about where work runs, and a pinned task running here read as running there. Out of view
+        // (IsOutOfView) also covers a recurring task asleep until its next run and one awaiting its finished-turn close.
+        bool KeptPinned(TaskItem t) => pinsNeverHide && t is { PinnedOnTop: true, IsOpen: true, IsOutOfView: false } && HostFilter.Admits(hostFilter, t);
+        var admittedIds = board.Tasks.Select(t => t.Id).ToHashSet();
+        var listedBoard = pinsNeverHide && whole.Tasks.Any(t => KeptPinned(t) && !admittedIds.Contains(t.Id))
+            ? new TaskBoard(whole.Tasks.Where(t => admittedIds.Contains(t.Id) || KeptPinned(t)).ToArray())
+            : board;
+        var filtered = TaskViews.Grouped(listedBoard, filter, shown, assigneeFilter, split, Hollow, pinsNeverHide ? KeptPinned : null);
         var filteredIds = filtered.SelectMany(g => g.Tasks).Select(t => t.Id).ToHashSet();
         var foundById = search.Found(whole, t => filteredIds.Contains(t.Id));
         var grouped = foundById.Match(found => TaskViews.Everywhere(found, Hollow), () => filtered);
@@ -2836,7 +2855,9 @@ public sealed partial class TasksBoard : IDisposable
         (IReadOnlyList<TaskGroup> Listed, IReadOnlySet<Guid> Nested, IReadOnlyDictionary<Guid, TaskGroupKind> OwnKinds) Unfiltered()
         {
             var everyShown = where.Any || where.Follows ? shown : TaskWorkspaceFilter.All;
-            var all = TaskViews.Grouped(whole, TaskFilter.Open, everyShown, TaskAssigneeFilter.All, split, Hollow);
+            // The pinned tasks kept here as in `filtered` (Deskbar task 5fb35a17), so a pin in another workspace counts in
+            // the "of N" too and a tab never reads more lines than its N.
+            var all = TaskViews.Grouped(whole, TaskFilter.Open, everyShown, TaskAssigneeFilter.All, split, Hollow, pinsNeverHide ? KeptPinned : null);
             var kinds = all.SelectMany(g => g.Tasks.Select(t => (t.Id, g.Kind))).GroupBy(x => x.Id).ToDictionary(g => g.Key, g => g.First().Kind);
             var (under, moved) = TaskViews.UnderParents(all, pins);
             var family = TaskViews.UnderSnoozedParent(whole, everyShown, TaskAssigneeFilter.All);

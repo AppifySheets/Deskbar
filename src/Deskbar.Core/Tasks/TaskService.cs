@@ -1259,6 +1259,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
             TriageKind.Duplicate or TriageKind.Subtask when !TaskTriage.CanTake(other) => TriageKind.Related,
             TriageKind.Subtask when other.ParentId.HasValue => TriageKind.Related,
             TriageKind.Duplicate or TriageKind.Subtask when other.IsClaudes && !Building(other) => TriageKind.Related,
+            // A task the user pinned while its triage ran only takes a link (Deskbar task 5fb35a17): a duplicate would
+            // close it and a subtask would fold it under a parent, both taking it away from the top of his Inbox.
+            TriageKind.Duplicate or TriageKind.Subtask when Board.Tasks.Any(t => t.Id == fresh.Id && t.PinnedOnTop) => TriageKind.Related,
             var k => k,
         };
         // Already related, either way: nothing to do, no lines, nothing for the manager.
@@ -1404,8 +1407,11 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
 
     // Why a fixed task does not close with its fixer's deploy, or null when nothing of its own holds it. A pull request of
     // its own closed without a merge holds nothing (review finding: one superseded by the fixer's would hold it for good).
+    // A pinned task stays open (Deskbar task 5fb35a17, TaskBoard.PinnedCloseRefusal): he pinned it to keep it in front of
+    // him, so the deploy only says so on its thread and he closes it himself.
     string? StaysOpenBecause(TaskItem task) =>
-        task.Question.HasValue ? "it still asks you something"
+        task.PinnedOnTop ? "it is pinned to the top, so it closes when you close it (or once you unpin it)"
+        : task.Question.HasValue ? "it still asks you something"
         : task.PullRequests.Any(p => !ClosedUnmerged(p) && task.Deployed.All(d => d.Key != p.Key)) ? "a pull request of its own is not reported deployed yet"
         : TaskBoard.ClaudeStillWorking(task) ? "Claude is still working on it"
         : null;
@@ -1802,7 +1808,8 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     {
         var running = live.Where(agent => agent.HasProcess).Select(agent => agent.SessionId).ToHashSet();
         var missing = after.Tasks
-            .Where(t => t is { IsHelper: true, IsOpen: true } && t.Sessions.Count > 0
+            // A pinned helper stays (Deskbar task 5fb35a17, TaskBoard.PinnedCloseRefusal): only the user closes a pin.
+            .Where(t => t is { IsHelper: true, IsOpen: true, PinnedOnTop: false } && t.Sessions.Count > 0
                 && t.Sessions.All(s => !running.Contains(s.Id))
                 && t.Sessions.Max(s => s.Joined) < now() - StartedSettle)
             .Select(t => t.Id)

@@ -124,6 +124,23 @@ public class RemoteControlTaskLinksTests
         Assert.Equal(Maybe.From(original.Id), Get(own.Id).DuplicateOf);
     }
 
+    // A pinned task is the user's to close (Deskbar task 5fb35a17): its session may not close it as a duplicate.
+    [Fact]
+    public void A_session_does_not_close_its_own_pinned_task_as_a_duplicate()
+    {
+        var manager = Started();
+        var original = tasks.AddNote("Open Claude button", Deskbar(manager)).Value;
+        var own = tasks.Create("Open claude without the task", Deskbar(manager), tasks.NewSession("s1", Repo)).Value;
+        Assert.True(tasks.PinOnTop(own.Id, on: true).IsSuccess);
+
+        var reply = Said(manager, "s1", "duplicate-of", Short(original));
+
+        Assert.NotEqual(ControlReply.Ok, reply.ExitCode);
+        Assert.Contains(TaskBoard.PinnedCloseRefusal, reply.Output);
+        Assert.True(Get(own.Id).IsOpen);
+        Assert.True(Get(own.Id).DuplicateOf.HasNoValue);
+    }
+
     [Fact]
     public void A_session_relates_its_own_task()
     {

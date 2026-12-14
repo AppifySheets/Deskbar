@@ -413,6 +413,19 @@ public class TaskSubtaskTests
         Assert.Equal(TaskStatus.Closed, Get(closed, sibling).Status);
     }
 
+    // A pinned Done subtask is not carried (Deskbar task 5fb35a17): only the user closes a pin, so it holds the close.
+    [Fact]
+    public void A_pinned_done_subtask_holds_its_parents_close()
+    {
+        var board = Family().SetStatus(child, TaskStatus.Done, clock).Value.SetStatus(sibling, TaskStatus.Done, clock).Value
+            .PinOnTop(child, true, clock).Value;
+
+        var refused = board.Close(parent, clock);
+
+        Assert.True(refused.IsFailure);
+        Assert.Equal([child], board.CloseHeldBy(parent).Select(t => t.Id));
+    }
+
     // One Done and one not: only the unfinished one holds the close, and only it is named.
     [Fact]
     public void Only_an_unfinished_subtask_holds_the_close_back()
