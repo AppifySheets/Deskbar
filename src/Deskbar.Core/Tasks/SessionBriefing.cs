@@ -1337,7 +1337,7 @@ public static class SessionBriefing
         "While your pull request is open, unless your prompt line says Deskbar watches it, watch it; rebase it only when GitHub cannot rebase and merge it (CONFLICTING, canBeRebased false or BEHIND): merely behind is GitHub's to rebase. Check it is still open and blocked just before the rebase and the push; push at once with --force-with-lease. Tests run on CI, not this machine: build before a push; test here only what CI failed. The repository's CLAUDE.md wins where it says otherwise (no CI, rebasing only before the merge).",
         $"  {Shim} task answered --session {sessionId}   (when the user replies or you settle your question; run it at once; it also settles, that is folds away, your comments written since you asked)",
         $"  {Shim} task comment-settle <comment-id> --session {sessionId}   (one of your comments that no longer matters)",
-        "A user's message never resolves your question by itself: you do, with task answered. Never leave a question open once resolved.",
+        "A user's message never settles your question: task answered does. Never leave a question open.",
         $"  {Shim} task comment - --session {sessionId}   (rare: only what the user must know; what they must do is task ask)",
         // Task 59d0aac1: done is the last step of the order above, never a rule of its own beside it.
         $"  {Shim} task done --session {sessionId}   (when the work is finished and nothing waits on the user, so not while a pull request of yours waits to be merged; for a merged change, after the order above)",
@@ -1345,7 +1345,7 @@ public static class SessionBriefing
         // session starts on it once the filing task is no longer worked on. The line says so in as few words as the old one
         // took (the worst case was 3 characters under Claude Code's 10,000); what to do with one the filer then does itself
         // is in `task later`'s reply (RemoteControl.LaterReply), where it is read at the moment it matters.
-        $"  {Shim} task later - --session {sessionId}   (work left for later, linked as related; Deskbar starts it)",
+        $"  {Shim} task later - --session {sessionId}   (work for later, linked as related; Deskbar starts it)",
         // SESSIONS REPORT DESKBAR'S OWN BUGS (Deskbar task 97354d8c, Petre: "whenever a bug or inconsistency in deskbar is
         // identified by a task, file a bug report in deskbar. tell sessions to look for inconsistencies and file bugs
         // automatically, without user's involvement, let them know if they want to know"). Every task session drives
@@ -1369,7 +1369,7 @@ public static class SessionBriefing
         // "Ask a colleague's Claude" section had this for questions only, and a session reads the skill only when it
         // loads it, so every session gets the rule here and the skill keeps the longer form (markers, a missing label).
         // The worst case (fifty offered tasks) measured 9,989 characters with it, 11 to spare: the gh command did not fit.
-        "Work for a colleague goes on GitHub assigned to them and labelled claude, or their Deskbar never sees it.",
+        "Work for a colleague goes on GitHub assigned to them and labelled claude, or their Deskbar misses it.",
         // Subtasks spec: a session splitting its work makes a subtask, which the next session picks up with this one's
         // context (its join reply names this session and its transcript). `task family` is not listed here: the join
         // reply, the start briefing and a subtask's prompt line carry it where it matters.
@@ -1383,7 +1383,11 @@ public static class SessionBriefing
         // wait on); the next move the current work waits on stays a `task ask`. The skill's Subtasks section has the
         // longer form. Paid for from the 117 characters to spare in the worst case (fifty offered tasks measured 9,883
         // before, 9,977 after; "at once" went for the room, "unless --no-start" still says it starts by itself).
-        $"  {Shim} task subtask - --session {sessionId}   (each piece the task still needs, not a list in an ask or reply; a session starts on it unless --no-start; a step only the user can do: --no-start, then task assign <id> me)",
+        // RED MAIN, 2026-12-14 (Deskbar task 64568c3b): this line and the colleague rule above were each measured against
+        // the main of their own branch, and merged within ten minutes, so together the worst case came to 10,083 and
+        // The_briefing_stays_under_10000_characters failed the release. Paid back here and on the colleague, answered,
+        // relate and later lines, every rule kept: 9,994 after. Six to spare: the next line has to pay for itself.
+        $"  {Shim} task subtask - --session {sessionId}   (each remaining piece, not a list in an ask; starts a session unless --no-start; a user-only step: --no-start, task assign <id> me)",
         // Task e52e33cb (design docs/superpowers/specs/2026-11-25-session-model-pick-design.md). A week of Petre's
         // transcripts, measured: the usage is in the long sessions, and about two thirds of it is the conversation
         // read again on every turn. So what a session keeps OUT of its own conversation is what saves his limits:
@@ -1431,7 +1435,7 @@ public static class SessionBriefing
         // Task 09d9e800: the brief forms, one line per task. The full list carries every thread, MBs on a long-used board:
         // too big for a session on another PC to receive at all (HostedCallFallback.Fitted), and a waste of tokens here.
         $"Before you start, check {Shim} task list --brief and task list --closed --brief for the same or related work and read what their sessions did. Link it:",
-        $"  {Shim} task relate <id> --session {sessionId}   (both tasks' sessions see it; task unrelate <id> undoes it)",
+        $"  {Shim} task relate <id> --session {sessionId}   (both tasks' sessions see it; unrelate <id> undoes it)",
         $"  {Shim} task duplicate-of <id> --session {sessionId}   (the same work as <id>, or a small change to what <id> still builds: yours closes as its duplicate, <id>'s session is told)",
         // A SHORT TITLE, THE BRIEF BELOW IT (Deskbar task b329f56a, TaskText): sessions put whole briefs on the title line,
         // 400 to 1650 characters of it. `task new`, `later`, `subtask` and `add` now take the first line as the title and
