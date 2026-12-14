@@ -1361,6 +1361,15 @@ public static class SessionBriefing
         // Task 5016d533: the link for a pull request or issue, for a session that joined after its start briefing.
         // Task ba216ac9: and never in what shows in the task's own chat (LinkLine's comment).
         $"  {Shim} task link <id>   (your task's link as markdown, atop each pull request, issue, mockup or document; never in the task's own chat)",
+        // WORK FOR A COLLEAGUE REACHES THEIR DESKBAR (Deskbar task a90c68b6). A session filed gepha-geo/stock#777 for a
+        // colleague without the label, so it never became a task on their board; Petre: "always add claude tasks for all
+        // things you create for maikos and others", "i want their deskbars to pick it up". Their Deskbar takes an issue
+        // or pull request only when it is assigned to their gh login AND labelled `claude` (the inbox in App.xaml.cs);
+        // a comment on a thread they watch, an @mention or an unlabelled issue reaches no one's task list. The skill's
+        // "Ask a colleague's Claude" section had this for questions only, and a session reads the skill only when it
+        // loads it, so every session gets the rule here and the skill keeps the longer form (markers, a missing label).
+        // The worst case (fifty offered tasks) measured 9,989 characters with it, 11 to spare: the gh command did not fit.
+        "Work for a colleague goes on GitHub assigned to them and labelled claude, or their Deskbar never sees it.",
         // Subtasks spec: a session splitting its work makes a subtask, which the next session picks up with this one's
         // context (its join reply names this session and its transcript). `task family` is not listed here: the join
         // reply, the start briefing and a subtask's prompt line carry it where it matters.
