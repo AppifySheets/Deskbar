@@ -1733,8 +1733,8 @@ public sealed partial class RemoteControl
                 .Bind(model => service.AddSubtask(session, text.Title, text.Description)
                     // --on (FiledPin, Deskbar-reports #101) is stored before the start below, so it already goes there.
                     .Bind(made => FiledPinned(service, made, w.On))
-                    // --no-start is for a piece the user asked to wait (the briefing's rule), so pickup leaves it for a
-                    // start by hand too (TaskItem.StartsByHand, Deskbar task 54139aa1).
+                    // --no-start is for a piece the user asked to wait, or a step only the user can do (the briefing's
+                    // rule, Deskbar task a7880ed4), so pickup leaves it for a start by hand too (TaskItem.StartsByHand, Deskbar task 54139aa1).
                     .Check(made => w.Start ? Result.Success() : service.LeaveForStartByHand(made.Id))
                     // Under a batch (TaskItem.Batch, Deskbar task efab8102) nothing starts: the session that made it builds it.
                     .Map(made => (Task: made, Started: !w.Start ? Maybe<Result>.None

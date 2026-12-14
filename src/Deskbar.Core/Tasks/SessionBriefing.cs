@@ -1365,7 +1365,16 @@ public static class SessionBriefing
         // context (its join reply names this session and its transcript). `task family` is not listed here: the join
         // reply, the start briefing and a subtask's prompt line carry it where it matters.
         // Task fa056b2f: the subtask starts its own Claude session at once, so the briefing says so and names the opt-out.
-        $"  {Shim} task subtask - --session {sessionId}   (split off part of your work; a session starts on it at once unless --no-start)",
+        // FOLLOW-UPS ARE SUBTASKS (Deskbar task a7880ed4, the user: "you do that in subtasks", then "always do that;
+        // remember in deskbar for all projects"). A session listed two separate follow-ups (pairing a server, a setting
+        // to design) in its question and waited; the user wants each made a subtask, so the parent waits on its
+        // subtasks (ParentLines) instead of on the user reading a list. A step only the user can do (on another PC, a
+        // sign-in) is still a subtask: --no-start so no session takes it, and `task assign <id> me` so it shows on the
+        // user's bar. "Piece the task still needs" keeps it apart from `task later` (work beyond the task, which it does not
+        // wait on); the next move the current work waits on stays a `task ask`. The skill's Subtasks section has the
+        // longer form. Paid for from the 117 characters to spare in the worst case (fifty offered tasks measured 9,883
+        // before, 9,977 after; "at once" went for the room, "unless --no-start" still says it starts by itself).
+        $"  {Shim} task subtask - --session {sessionId}   (each piece the task still needs, not a list in an ask or reply; a session starts on it unless --no-start; a step only the user can do: --no-start, then task assign <id> me)",
         // Task e52e33cb (design docs/superpowers/specs/2026-11-25-session-model-pick-design.md). A week of Petre's
         // transcripts, measured: the usage is in the long sessions, and about two thirds of it is the conversation
         // read again on every turn. So what a session keeps OUT of its own conversation is what saves his limits:

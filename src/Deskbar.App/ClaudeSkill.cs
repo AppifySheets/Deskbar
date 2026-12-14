@@ -824,7 +824,15 @@ static class ClaudeSkill
           `deskbar.cmd task subtask - --session <id>` with its title on stdin and the brief for that session below a
           blank line: a Claude session starts on it at once,
           in your repo, briefed on your work (`--model <name>` picks its model). Add `--no-start` only when the user
-          asked for the piece to wait; it then sits in the backlog until a session takes it up.
+          asked for the piece to wait, or for a step only the user can do (below); it then sits in the backlog until
+          a session or the user takes it up.
+          When the work your task still needs splits into separate pieces (a design to work out, a fix in another
+          place, a step on another PC), make each one a subtask instead of listing them in a question or your
+          closing reply and waiting: your task then waits for its subtasks. A separate step only the user can do (on
+          another PC, a sign-in there) is a subtask too: create it with `--no-start`, then `deskbar.cmd task assign
+          <subtask id> me` (the id is in the subtask's reply) so it is theirs. The next move your current work waits
+          on (merging your pull request, a decision, a command to run here) stays a `task ask`. Work beyond your
+          task, which it does not need to finish, stays `task later`.
         - Related and duplicate tasks. Before you start, look through `deskbar.cmd task list --brief` and `task list
           --closed --brief` (one line per task; `task show <id>` gives one in full) for the same or related work, and
           read what their sessions did. Link a related task with `deskbar.cmd task
