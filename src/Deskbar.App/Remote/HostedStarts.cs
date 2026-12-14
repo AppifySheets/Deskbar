@@ -1169,7 +1169,7 @@ public sealed class HostedStarts : IDisposable
         var waits = HostedBook.Waits(row.Problem);
         // Deskbar task e0324eb0: the question itself goes on the task, with buttons that answer it from here
         // (McpQuestions), and goes once the row no longer waits (answered at the server's terminal, or from the buttons).
-        if (waits) StartWaits?.Invoke(row.TaskId, id, server, machine, row.McpPending is { } names ? [.. names] : []);
+        if (waits) StartWaits?.Invoke(row.TaskId, id, server, machine, [.. row.McpPending]);
         else StartGoes?.Invoke(row.TaskId, id);
         var next = waits ? Waits(machine) : Running(machine);
         var ours = waits

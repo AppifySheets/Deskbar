@@ -174,9 +174,11 @@ public sealed record HostedRow(Guid TaskId, string State, string? ShortId, strin
 
     // Deskbar task 8495fd3e: for a running session that waits at its start (HostedBook.WaitingProblem), the servers of its
     // folder's .mcp.json that no settings file there decides yet (McpApprovalFile.Pending), so the client's task page can
-    // draw a checkbox per server (TasksWindow.McpCard). None from an older server, for any other row, or when the folder's
-    // files could not be read: the client then offers only the question's two buttons, as before.
-    public ValueList<string>? McpPending { get; init; }
+    // draw a checkbox per server (TasksWindow.McpCard). Empty from an older server, for any other row, or when the folder's
+    // files could not be read: the client then offers only the question's two buttons, as before. Never null: a null
+    // ValueList is written as [] and read back empty (ValueListConverter), so a row without names would not come back
+    // equal to itself off the wire (the Release run of Deskbar #1311 failed on exactly that).
+    public ValueList<string> McpPending { get; init; } = [];
 }
 
 // Server to client after every poll of `claude agents`: every hosted session the server has a record
