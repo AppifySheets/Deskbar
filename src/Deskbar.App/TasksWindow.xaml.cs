@@ -3438,7 +3438,10 @@ public partial class TasksWindow : Window
         // Stop's column holds "Close when finished" too (Deskbar task 4283d685), left of Stop, so the two Claude buttons
         // stand together and send stays last.
         // Stop and send (Deskbar task 7db38826, StopAndSendInBox) stands last of them, right before send, as the send it is.
-        var claudeButtons = new[] { finish, stop, tick && !toManager ? StopAndSendInBox(id) : null }.Where(b => b is not null).Select(b => b!).ToArray();
+        var pushButton = tick && !toManager ? StopAndSendInBox(id) : null;
+        if (pushButton is not null) stopAndSendBoxes.Add(id);
+        else stopAndSendBoxes.Remove(id);
+        var claudeButtons = new[] { finish, stop, pushButton }.Where(b => b is not null).Select(b => b!).ToArray();
         if (claudeButtons.Length > 0)
         {
             var pair = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Bottom };
@@ -3500,6 +3503,10 @@ public partial class TasksWindow : Window
     // `stopAndSend` is the press's word to Post, for that one post only: Post reads it and it is gone after.
     readonly HashSet<Guid> stopAndSend = [];
 
+    // The boxes that carry the button (CommentBox), so Ctrl+Enter is Stop and send only where the button shows and a plain
+    // post everywhere else (review of the branch, finding 2). Rewritten with each box.
+    readonly HashSet<Guid> stopAndSendBoxes = [];
+
     internal const string StopAndSendText = "Stop Claude's turn and send now";
 
     internal const string StopAndSendTip =
@@ -3553,9 +3560,8 @@ public partial class TasksWindow : Window
         if (Actions?.CommentStoppingTurn is null) return false;
         if (!HasSomethingToPost(id)) return Actions.StopAndSendWaiting?.Invoke(id) ?? false;
         stopAndSend.Add(id);
-        var posted = Post(id);
-        stopAndSend.Remove(id);
-        return posted;
+        try { return Post(id); }
+        finally { stopAndSend.Remove(id); }
     }
 
     // Whether Post has anything to post from the box: words, pictures, files or a recording.
@@ -3681,8 +3687,7 @@ public partial class TasksWindow : Window
     {
         if (key != Key.Enter && key != Key.Return) return KeyOutcome.Ignored;
         // Ctrl+Enter is the box's Stop and send (Deskbar task 7db38826, StopAndSendFromBox), where the box carries it.
-        if (modifiers.HasFlag(ModifierKeys.Control) && !modifiers.HasFlag(ModifierKeys.Shift) && Actions?.CommentStoppingTurn is not null
-            && id != Deskbar.Core.Tasks.ManagerSession.PageId)
+        if (modifiers.HasFlag(ModifierKeys.Control) && !modifiers.HasFlag(ModifierKeys.Shift) && stopAndSendBoxes.Contains(id))
             return StopAndSendFromBox(id) ? KeyOutcome.Posted : KeyOutcome.NewLine;
         if (!modifiers.HasFlag(ModifierKeys.Shift)) return Post(id) ? KeyOutcome.Posted : KeyOutcome.NewLine;
         if (commentBoxes.TryGetValue(id, out var box))
