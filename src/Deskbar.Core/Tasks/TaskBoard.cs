@@ -1519,14 +1519,29 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     // A move to another workspace settles every open move line on the task (Deskbar task 19b09bce, MisfiledTasks): the
     // user has put it where he wants it, so neither an older build's "Move to …" nor Deskbar's own "Move back to …" may
     // act on it afterwards, and their buttons go. A "move" to where it already is settles nothing.
+    //
+    // ITS SUBTASKS GO WITH IT (Deskbar task 1afff19c): the ones still filed where it was, open and closed, so a misfiled
+    // task moved by hand leaves no subtask behind whose session folder the old workspace would go on guessing for its new
+    // tasks (MisfiledTasks.ForeignFolders has the story). A subtask the user filed elsewhere himself stays there. Only the
+    // workspace changes on a subtask: it was not worked on, so its last change and its chat stay as they were.
     public Result<TaskBoard> MoveTo(Guid id, Maybe<Guid> workspace, DateTimeOffset now) =>
-        Change(id, t => t with
-        {
-            WorkspaceId = workspace, UpdatedAt = now, Adopted = false,
-            Comments = t.WorkspaceId.Equals(workspace)
-                ? t.Comments
-                : t.Comments.Select(c => c is { OffersMove.HasValue: true, Settled.HasValue: false } ? c with { Settled = now } : c).ToArray(),
-        });
+        Lookup(id).Bind(before => Change(id, t => t with
+            {
+                WorkspaceId = workspace, UpdatedAt = now, Adopted = false,
+                Comments = t.WorkspaceId.Equals(workspace)
+                    ? t.Comments
+                    : t.Comments.Select(c => c is { OffersMove.HasValue: true, Settled.HasValue: false } ? c with { Settled = now } : c).ToArray(),
+            })
+            .Bind(board => board.MoveSubtasks(id, before.WorkspaceId, workspace)));
+
+    // The subtasks of <paramref name="parent"/> filed on <paramref name="from"/> move to <paramref name="to"/>, their
+    // workspace alone (see MoveTo); the rest of each is untouched.
+    Result<TaskBoard> MoveSubtasks(Guid parent, Maybe<Guid> from, Maybe<Guid> to) =>
+        from.Equals(to)
+            ? this
+            : Tasks.Where(t => t.ParentId.HasValue && t.ParentId.Value == parent && t.WorkspaceId.Equals(from))
+                .Select(t => t.Id).ToArray()
+                .Aggregate(Result.Success(this), (moved, sub) => moved.Bind(b => b.Change(sub, t => t with { WorkspaceId = to })));
 
     /// <summary>
     /// Deskbar moves a task filed in the wrong workspace (Deskbar task 19b09bce, MisfiledTasks): the task and its open
@@ -1553,11 +1568,11 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
                     Comments = t.Comments.Select(c => c.Id == newId ? c with { OffersMove = move.From, MovedHere = true } : c).ToArray(),
                     UpdatedAt = before.UpdatedAt,
                 }))
-                // Its open subtasks go with it: they took its workspace only because they were made under it, and they are
-                // never moved on their own (MisfiledTasks leaves subtasks alone). Their own last change stays as it was.
-                .Bind(board => board.Tasks.Where(t => t.IsOpen && t.ParentId.HasValue && t.ParentId.Value == move.TaskId)
-                    .Select(t => t.Id).ToArray()
-                    .Aggregate(Result.Success(board), (moved, id) => moved.Bind(b => b.Change(id, t => t with { WorkspaceId = move.To })))));
+                // Its subtasks go with it: they took its workspace only because they were made under it, and they are
+                // never moved on their own (MisfiledTasks leaves subtasks alone). Closed ones too since Deskbar task
+                // 1afff19c: one left behind kept its session folder in the old workspace's guesses (MoveTo). Their own
+                // last change stays as it was.
+                .Bind(board => board.MoveSubtasks(move.TaskId, move.From, move.To)));
 
     /// <summary>
     /// The offer in comment <paramref name="commentId"/>, while it is unsettled: the task it is on and the workspace it

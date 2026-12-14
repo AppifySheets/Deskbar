@@ -361,14 +361,14 @@ public static class ClaudeStart
     /// </summary>
     public static IReadOnlyList<string> Folders(TaskItem task, TaskBoard board, IEnumerable<string> editorFolders,
         Maybe<string> workspaceFolder = default, IReadOnlyCollection<string>? hidden = null, bool guessAnyway = false,
-        IReadOnlyCollection<string>? neverStartIn = null) =>
+        IReadOnlyCollection<string>? neverStartIn = null, IReadOnlyCollection<string>? foreign = null) =>
         // A session in a neverStartIn folder (the sort-out folder) is not where the task lives: the newest session
         // elsewhere answers instead, and with none the task is guessed like a new one. This is NOT `hidden`: that is the
         // user's "Don't offer this" guess list, which never meant an existing task does not live there.
         task.Sessions.Where(s => s.Folder != "" && !IsHidden(s.Folder, neverStartIn) && !IsHidden(RepoOf(s.Folder), neverStartIn)).OrderByDescending(s => s.Joined).FirstOrDefault() is { } latest
             ? [RepoOf(latest.Folder)]
             : NewTaskFolders(task.WorkspaceId, task.ParentId, board, editorFolders, workspaceFolder,
-                [.. hidden ?? [], .. neverStartIn ?? []], guessAnyway);
+                [.. hidden ?? [], .. neverStartIn ?? []], guessAnyway, foreign);
 
     static bool IsHidden(string folder, IReadOnlyCollection<string>? hidden) =>
         (hidden ?? []).Any(h => FolderKey(h).Equals(FolderKey(folder), StringComparison.OrdinalIgnoreCase));
@@ -392,10 +392,15 @@ public static class ClaudeStart
     // <paramref name="hidden"/> is Workspace.HiddenFolders, the guesses "Don't offer this" took off the list. They leave
     // every guess, the parent's repo included (a stray parent session in an odd folder is the same stray); the
     // workspace's own folder is never hidden, since the user set it.
+    //
+    // <paramref name="foreign"/> is MisfiledTasks.ForeignFolders (Deskbar task 1afff19c): folders whose home is another
+    // group's workspace. Unlike `hidden` they leave the GUESSES only, never the parent's repo: a subtask continues its
+    // parent's work wherever that is filed, and losing the repo there would start it in another folder unasked (review).
     public static IReadOnlyList<string> NewTaskFolders(Maybe<Guid> workspaceId, Maybe<Guid> parentId, TaskBoard board,
         IEnumerable<string> editorFolders, Maybe<string> workspaceFolder = default, IReadOnlyCollection<string>? hidden = null,
-        bool guessAnyway = false)
+        bool guessAnyway = false, IReadOnlyCollection<string>? foreign = null)
     {
+        var foreignKeys = (foreign ?? []).Select(FolderKey).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var own = workspaceFolder.Where(f => !string.IsNullOrWhiteSpace(f));
         var hiddenKeys = (hidden ?? []).Select(FolderKey).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var guesses = own.HasValue && !guessAnyway
@@ -409,7 +414,7 @@ public static class ClaudeStart
                 .Concat(editorFolders.Where(f => f != ""));
         return ParentRepo(parentId, board).Where(f => !hiddenKeys.Contains(FolderKey(f)))
             .Concat(own.Map(f => new[] { f }).GetValueOrDefault([]))
-            .Concat(guesses.Where(f => !hiddenKeys.Contains(FolderKey(f))))
+            .Concat(guesses.Where(f => !hiddenKeys.Contains(FolderKey(f)) && !foreignKeys.Contains(FolderKey(f))))
             // The first spelling of a folder wins, so the one used most recently is the one shown.
             .DistinctBy(FolderKey, StringComparer.OrdinalIgnoreCase)
             .ToList();
