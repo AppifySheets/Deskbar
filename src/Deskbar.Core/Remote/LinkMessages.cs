@@ -209,6 +209,16 @@ public sealed record HostedRows(ValueList<HostedRow> Rows) : LinkMessage
     // Step 5, part B: the server's own load, as its machine-busy hold reads it, so the client pauses hosted sessions while
     // THE SERVER is busy (Petre: "busy pause decided on the server"). An older server's rows have none: no pause.
     public HostedLoad? Load { get; init; }
+
+    // THE SERVER'S CLAUDE ACCOUNTS (Deskbar task ca4f20b4, the other half of StartHosted.Logins): every login the server
+    // knows, as "login:<accountUuid>:<organizationUuid>", uuids only and never a token. A session started on a server
+    // belongs to the server's account; moved back to the client, or on to another server, the target may never have seen
+    // that account and the session stopped on "This session belongs to another account". The client keeps these
+    // (ClaudeAccountSwitch.ApproveCarried), approves the moves between them and its own, again right before a move resumes
+    // a session here (SessionMover.ToHere), and carries them on its starts to other servers (ClaudeAccountSwitch.Logins).
+    // An init property: an older server sends none and an older client ignores them, both as before. Never null, for the
+    // same reason as HostedRow.McpPending.
+    public ValueList<string> Logins { get; init; } = [];
 }
 
 // The server's machine-busy state (ClaudeSessions.MachineBusy on the server, judged by its own settings). BusyForMs: how long

@@ -168,14 +168,20 @@ public sealed class ClaudeAccountSwitch(string store, Action<string>? trace = nu
     // A HOSTED START FROM THE PAIRED CLIENT (Deskbar task db1f200c). The client's half: every login it knows (its
     // knownAccounts and its stored accounts, uuids only), sent with each start (HostedStarts.Send, StartHosted.Logins). Read
     // on the pool by the caller. A failure gives none and is traced: the start still goes, as it did before this.
+    // The kept carried logins go too, after this PC's own (Deskbar task ca4f20b4): on the client they are the servers'
+    // (HostedRows.Logins), so a session started on one server and moved on to another is approved there for the first
+    // one's account. On a server the same list goes back to its client with every set of rows (RemoteHosting).
     public IReadOnlyList<string> Logins() =>
-        Result.Try(() => ClaudeAccounts.Logins(ReadOrNull(ConfigPath), Stored().ToList()), e => e.Message)
+        Result.Try(() => ClaudeAccounts.Logins(ReadOrNull(ConfigPath), Stored().ToList(), Carried()), e => e.Message)
             .TapError(error => trace?.Invoke($"claude accounts: logins not read for a hosted start, {error}"))
             .GetValueOrDefault([]);
 
     // The server's half: before a hosted session runs (RemoteHosting.Run), the moves between the client's logins, this PC's
     // knownAccounts and its stored accounts are approved, so a session started as the client's account carries on as the
     // one signed in here. Called on the pool; never throws, a failure is only traced (the picker is the worst it costs).
+    // ON THE CLIENT the same call keeps and approves the logins a server reports with its rows (HostedRows.Logins, Deskbar
+    // task ca4f20b4, HostedStarts.Rows), and runs with none right before a moved session resumes here (SessionMover.ToHere):
+    // a session started on a server belongs to the server's account, and this PC may never have signed in to it.
     public void ApproveCarried(IReadOnlyCollection<string> logins) =>
         Result.Try(() => ClaudeAccounts.Ordered(Stored()), e => e.Message)
             .Tap(stored => ApproveMoves(stored, KeepCarried(logins)))

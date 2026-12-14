@@ -236,6 +236,21 @@ public class ClaudeAccountsTests
         Assert.Equal(["login:u2:o2"], ClaudeAccounts.Logins("{\"oauthAccount\": {", [Account("u2", "o2")]));
     }
 
+    // Deskbar task ca4f20b4: the logins a server reported here go on with this PC's starts to other servers, after this
+    // PC's own (so the receiver's cap never drops those), malformed ones dropped and each once.
+    [Fact]
+    public void The_client_carries_a_servers_logins_after_its_own()
+    {
+        var config = $$"""
+            { "knownAccounts": { "{{ClientUser}}": { "organizations": { "{{ClientOrg}}": "Mine" } } } }
+            """;
+
+        var logins = ClaudeAccounts.Logins(config, [],
+            [$"login:{ServerUser}:{ServerOrg}", $"login:{ClientUser}:{ClientOrg}", "login:u9:o9"]);
+
+        Assert.Equal([$"login:{ClientUser}:{ClientOrg}", $"login:{ServerUser}:{ServerOrg}"], logins);
+    }
+
     [Fact]
     public void The_server_approves_the_move_from_an_account_it_never_saw_to_its_own()
     {

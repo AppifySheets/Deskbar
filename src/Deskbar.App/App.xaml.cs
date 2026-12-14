@@ -3256,7 +3256,10 @@ public partial class App : Application
             unread: commentInbox.Waiting,
             // And approves the moves from the client's Claude accounts, carried on each start, to this PC's (Deskbar task
             // db1f200c), so a session started as an account this PC never signed in to does not stop on the account picker.
-            approveMoves: claudeAccounts.ApproveCarried);
+            approveMoves: claudeAccounts.ApproveCarried,
+            // And reports this PC's logins to the client with its rows (Deskbar task ca4f20b4), so a session started here
+            // carries on when it moves back to the client or on to another server.
+            logins: claudeAccounts.Logins);
         // And relays a hosted session's permission questions to the client's task page, applying the clicks that come back.
         hostedQuestionRelay = new Deskbar.Hosting.HostedQuestionRelay(PermissionDesk, remoteLink!, remoteHosting.TaskOfSession,
             manager.StateChanged.StartWith(System.Reactive.Unit.Default).Select(_ => manager.State.ClaudePermissionsInEffect),
@@ -3298,7 +3301,10 @@ public partial class App : Application
                 ?? System.Threading.Tasks.Task.FromResult(CSharpFunctionalExtensions.Maybe<Core.Remote.PlacementNeed>.None),
             // Every start and move carries this PC's Claude logins (uuids only), so the server approves the session's account
             // before it runs there (Deskbar task db1f200c, StartHosted.Logins).
-            logins: claudeAccounts.Logins);
+            logins: claudeAccounts.Logins,
+            // And keeps and approves the logins each server reports with its rows (Deskbar task ca4f20b4, HostedRows.Logins),
+            // so a session started on a server carries on when it moves here or on to another server.
+            serverLogins: claudeAccounts.ApproveCarried);
         // And runs what those sessions report (their hooks and task commands, carried here by the server) against their
         // tasks, through the same gate and handlers as the pipe (remote sessions step 4).
         hostedCalls = new Remote.HostedCallRunner(tasks!, picturesLink, hostedStarts, RunControl, Path.Combine(AppPaths.NewStateDir, "remote"),
@@ -3332,7 +3338,10 @@ public partial class App : Application
             () => manager.State.ReposFolder, () => manager.State.ClaudeTaskModelInEffect, claudeHome, Path.Combine(AppPaths.NewStateDir, "remote"),
             ClickTrace.Write,
             // For a session that moves itself once its turn ends (`task restart --after-turn`, Deskbar task baf4e710).
-            new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)));
+            new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
+            // Right before a session moved here resumes, the moves from the servers' accounts to this PC's are approved
+            // again (Deskbar task ca4f20b4): a running session here may have saved an older .claude.json over them.
+            approveAccounts: () => claudeAccounts.ApproveCarried([]));
         // The busy hold leaves a task alone while its session moves (Deskbar task 06a12c6c).
         claudeSessions.MovingTask = sessionMover.Moving;
         // A comment for a session whose PC has been out of reach a few minutes continues it here (Deskbar task b7135fd2).
