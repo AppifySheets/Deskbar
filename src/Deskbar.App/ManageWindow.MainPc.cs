@@ -25,7 +25,10 @@ public partial class ManageWindow
 
     void ShowMainPc()
     {
-        var me = manager.MachineId();
+        // The stored id only, never manager.MachineId(): that mints and persists an id when there is none, so opening
+        // Manage wrote state.json (the "opening Manage writes nothing" tests turned main red). A PC with no id yet cannot be
+        // the main one either, since a gist mark never carries Guid.Empty (MainPc reads such a mark as none).
+        var me = manager.State.MachineId ?? Guid.Empty;
         MainPcText.Text = MainPc.Describe(manager.State, me);
         MainPcButton.IsEnabled = makeMainPc is not null && !makingMainPc
             && MainPc.CanBeMain(manager.State).IsSuccess
