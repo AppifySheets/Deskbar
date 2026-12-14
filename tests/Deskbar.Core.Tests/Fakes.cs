@@ -346,6 +346,9 @@ public sealed class FakeTileSurface : ITileSurface
     // The smallest size each window agrees to, by width and height.
     public Dictionary<WindowHandle, (int Width, int Height)> MinimumSize { get; } = [];
 
+    // The largest width each window agrees to (a task window in the Inbox look, task 7086a39e); it keeps its left edge.
+    public Dictionary<WindowHandle, int> MaximumWidth { get; } = [];
+
     public List<(WindowHandle Window, WindowRect Frame)> Placed { get; } = [];
     public List<WindowHandle> Rounded { get; } = [];
     public List<IReadOnlySet<WindowHandle>> Watched { get; } = [];
@@ -389,13 +392,16 @@ public sealed class FakeTileSurface : ITileSurface
         if (RefusePlace.Contains(window)) return Result.Failure("place refused (test)");
         Placed.Add((window, visibleFrame));
         if (IgnorePlaceOnce.Remove(window)) return Result.Success();
-        Frames[window] = MinimumSize.TryGetValue(window, out var min)
+        var placed = MinimumSize.TryGetValue(window, out var min)
             ? visibleFrame with
             {
                 Right = visibleFrame.Left + Math.Max(visibleFrame.Width, min.Width),
                 Bottom = visibleFrame.Top + Math.Max(visibleFrame.Height, min.Height),
             }
             : visibleFrame;
+        Frames[window] = MaximumWidth.TryGetValue(window, out var max) && placed.Width > max
+            ? placed with { Right = placed.Left + max }
+            : placed;
         return Result.Success();
     }
 
