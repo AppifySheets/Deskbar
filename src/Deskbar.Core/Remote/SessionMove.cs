@@ -131,7 +131,14 @@ public static class SessionMove
         var status = await git.Run(folder, "status", "--porcelain", "--untracked-files=no").ConfigureAwait(false);
         if (status.IsFailure) return new WorkFacts(false, Maybe<int>.None) { Problem = status.Error.Trim() };
         var count = await git.Run(folder, "rev-list", "--count", "HEAD", "--not", "--remotes=origin").ConfigureAwait(false);
-        var changed = ChangedFiles(status.Value);
+        // Deskbar task 203b7362: a file whose only change is its line endings is not work (on IT-PC094 on 2026-12-14 the
+        // one thing holding a move was src/docker/docker_setup.sh, identical but for CRLF). Status lists such a file, so
+        // when it lists anything the changes are read again ignoring CR at line ends (WorkCarry.Changed); status alone
+        // stays the answer when that read fails (a repo with no commit yet has no HEAD to diff against).
+        var changed = ChangedFiles(status.Value) is { Count: > 0 } listed
+            && await WorkCarry.Changed(git, folder).ConfigureAwait(false) is { IsSuccess: true } real
+            ? real.Value
+            : ChangedFiles(status.Value);
         var lacking = count.IsSuccess && int.TryParse(count.Value.Trim(), out var n) ? n : Maybe<int>.None;
         return new WorkFacts(changed.Count > 0,
             lacking.HasValue && lacking.Value > 0 ? await NotLanded(git, folder, lacking.Value).ConfigureAwait(false) : lacking)
@@ -196,6 +203,9 @@ public static class SessionMove
     // good. It is never carried by origin on purpose, so leaving it behind loses nothing.
     static readonly string[] PerMachine = [".claude/settings.local.json"];
 
+    /// <summary>Whether a repo-relative path is a per-machine file that is never work (see above).</summary>
+    public static bool IsPerMachine(string path) => PerMachine.Contains(path.Replace('\\', '/'), StringComparer.OrdinalIgnoreCase);
+
     /// <summary>
     /// The paths `git status --porcelain` lists (its "XY path" lines; a rename's new path), without the per-machine files
     /// above. Quoted paths are kept as git quotes them: they are only shown.
@@ -207,14 +217,11 @@ public static class SessionMove
             .Select(line => line[3..])
             .Select(path => path.Contains(" -> ", StringComparison.Ordinal) ? path[(path.IndexOf(" -> ", StringComparison.Ordinal) + 4)..] : path)
             .Select(path => path.Trim('"'))
-            .Where(path => !PerMachine.Contains(path.Replace('\\', '/'), StringComparer.OrdinalIgnoreCase))
+            .Where(path => !IsPerMachine(path))
             .ToList();
 
     // The changed files for the refusal: the first few, and how many more.
-    static string Named(IReadOnlyList<string> changed) =>
-        changed.Count == 0 ? ""
-        : changed.Count <= 5 ? $" ({string.Join(", ", changed)})"
-        : $" ({string.Join(", ", changed.Take(5))} and {changed.Count - 5} more)";
+    static string Named(IReadOnlyList<string> changed) => WorkCarry.Named(changed);
 
     /// <summary>
     /// Why the work in <paramref name="folder"/> would stay behind if the session moved (Petre's call 2: no silent loss):
@@ -282,12 +289,40 @@ public static class SessionMove
     /// The first folder of <paramref name="folders"/> that holds work origin does not have, with why; none when all of them
     /// are pushed. A folder that is not there (<paramref name="exists"/>) holds nothing to lose and is passed over.
     /// </summary>
-    public static async Task<Maybe<string>> Unpushed(IGit git, IEnumerable<string> folders, Func<string, bool> exists)
+    public static async Task<Maybe<string>> Unpushed(IGit git, IEnumerable<string> folders, Func<string, bool> exists) =>
+        (await Held(git, folders, exists).ConfigureAwait(false)).Select(held => held.Why).TryFirst();
+
+    /// <summary>
+    /// Every folder of <paramref name="folders"/> that holds work origin does not have, with why (NotPushed), in order;
+    /// empty when all of them are pushed. A folder that is not there is passed over. Deskbar task 203b7362: a move carries
+    /// the work of ONE folder (CarryFolder), so it needs them all, not the first.
+    /// </summary>
+    public static async Task<IReadOnlyList<(string Folder, string Why, WorkFacts Facts)>> Held(IGit git, IEnumerable<string> folders, Func<string, bool> exists)
     {
+        var held = new List<(string, string, WorkFacts)>();
         foreach (var folder in folders.Where(exists))
-            if (NotPushed(folder, await ReadWork(git, folder).ConfigureAwait(false)) is { HasValue: true } why) return why;
-        return Maybe<string>.None;
+        {
+            var facts = await ReadWork(git, folder).ConfigureAwait(false);
+            if (NotPushed(folder, facts) is { HasValue: true } why) held.Add((folder, why.Value, facts));
+        }
+        return held;
     }
+
+    /// <summary>
+    /// The folder whose work a move carries (Deskbar task 203b7362), or why it cannot carry it and refuses as before: the
+    /// work must all be in <paramref name="sent"/>, the folder the session resumes from on the target, and git must have
+    /// read it (a folder git could not read says nothing about what it holds). None when nothing is held: nothing to carry.
+    /// </summary>
+    public static Result<Maybe<string>> CarryFolder(IReadOnlyList<(string Folder, string Why, WorkFacts Facts)> held, string sent) =>
+        held switch
+        {
+            [] => Maybe<string>.None,
+            [var one] when one.Facts.NotOnOrigin.HasNoValue => Result.Failure<Maybe<string>>(one.Why),
+            [var one] when string.Equals(one.Folder.TrimEnd('\\', '/'), sent.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase) => Maybe.From(one.Folder),
+            [var one] => Result.Failure<Maybe<string>>($"{one.Why} It is not the folder the session resumes from ({sent}), so a move cannot carry it."),
+            var several => Result.Failure<Maybe<string>>(
+                $"{string.Join(" ", several.Select(h => h.Why))} A move carries the work of one folder, and {several.Count} hold some."),
+        };
 
     /// <summary>
     /// A transcript's lines, read while Claude Code may still be writing it (shared for writing and deleting), none when it
@@ -337,7 +372,8 @@ public static class SessionMove
     /// Task 12bb31f2: origin's default branch when the folder there is a repo's main checkout or a fresh worktree at that
     /// branch (the session began from a main checkout), so the message says to start from it in a worktree of its own.
     /// </param>
-    public static string ResumeMessage(Guid taskId, string from, string to, Maybe<string> defaultBranch = default) =>
+    public static string ResumeMessage(Guid taskId, string from, string to, Maybe<string> defaultBranch = default, CarriedWork? carried = null) =>
+        carried is not null ? CarriedMessage(taskId, from, to, carried) :
         $"Deskbar moved this session from {from} to {to} (Restart on). Its folder here is a different checkout: your work " +
         $"reached it only through origin. Run git fetch and bring your branch up to date (git status, git pull --ff-only, or " +
         $"check out the branch you pushed) before you go on, then carry on with the task." +
@@ -345,6 +381,19 @@ public static class SessionMove
             branch => $" This folder starts from origin/{branch}, not from the worktree you worked in on {from}: make a worktree of " +
                       $"your own from origin/{branch}, or from the branch you pushed, before you change anything.",
             () => "") +
+        $"\n{SessionKeeper.TaskLine(taskId)}";
+
+    /// <summary>
+    /// The message a session whose work came with it wakes to (Deskbar task 203b7362): its commits and changes are in this
+    /// folder already, so it carries on; a branch it was on that this folder could not take, and untracked files that stayed,
+    /// are said.
+    /// </summary>
+    public static string CarriedMessage(Guid taskId, string from, string to, CarriedWork carried) =>
+        $"Deskbar moved this session from {from} to {to} (Restart on), and its work came with it: {carried.Summary}. This folder " +
+        $"is a different checkout, now at the commit you left (HEAD {carried.Head[..Math.Min(8, carried.Head.Length)]}" +
+        (carried.Branch is { } branch ? $", branch {branch} on {from}; if git status shows HEAD detached, make that branch again with git switch -c" : "") +
+        $") with your uncommitted changes in place. Check with git status and git log, then carry on with the task." +
+        (carried.LeftBehind.Count > 0 ? $" {carried.Stayed} They are still in the folder on {from}." : "") +
         $"\n{SessionKeeper.TaskLine(taskId)}";
 
     /// <summary>
