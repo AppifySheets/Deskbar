@@ -72,13 +72,15 @@ public static class WorkCarry
     // 32,767 characters. A whole diff also carries line-ending-only changes, which only costs bytes: they apply cleanly.
     const int PathspecBudget = 20_000;
 
+    // --no-renames everywhere (review): with rename detection a `git mv old new` lists only "new", and the deletion of
+    // "old" never travelled, so the target kept both files.
     /// <summary>
     /// The tracked files with real changes against HEAD (`git diff HEAD --ignore-cr-at-eol --name-only -z`): staged or
     /// not, added, removed or renamed, but never a file whose only change is its line endings, nor a per-machine file
     /// (SessionMove.PerMachine). A failure carries git's reason (no HEAD yet, not a repo).
     /// </summary>
     public static async Task<Result<IReadOnlyList<string>>> Changed(IGit git, string folder) =>
-        (await git.Run(folder, "diff", "HEAD", "--ignore-cr-at-eol", "--name-only", "-z").ConfigureAwait(false))
+        (await git.Run(folder, "diff", "HEAD", "--no-renames", "--ignore-cr-at-eol", "--name-only", "-z").ConfigureAwait(false))
         .Map(output => (IReadOnlyList<string>)Paths(output).Where(path => !SessionMove.IsPerMachine(path)).ToList());
 
     // A -z list's paths: NUL between them, maybe a newline at the end (ClaudeCli reads stdout as text).
@@ -125,8 +127,9 @@ public static class WorkCarry
             var diff = Path.Combine(parts, "changes.diff");
             if (changed.Value.Count > 0)
             {
-                string[] whole = ["diff", "HEAD", "--binary", "--full-index", $"--output={diff}"];
-                var arguments = changed.Value.Sum(p => p.Length + 3) > PathspecBudget ? whole : [.. whole, "--", .. changed.Value.Select(p => ":(literal)" + p)];
+                string[] whole = ["diff", "HEAD", "--no-renames", "--binary", "--full-index", $"--output={diff}"];
+                // Each path goes as ":(literal)<path>", quoted and spaced: thirteen characters more than the path (review).
+                var arguments = changed.Value.Sum(p => p.Length + 13) > PathspecBudget ? whole : [.. whole, "--", .. changed.Value.Select(p => ":(literal)" + p)];
                 if (await git.Run(folder, arguments).ConfigureAwait(false) is { IsFailure: true } diffed)
                     return Result.Failure<Maybe<CarriedWork>>($"git could not write the changes in {folder}: {diffed.Error.Trim()}");
             }
@@ -265,14 +268,25 @@ public static class WorkCarry
             return Result.Failure<CarriedWork>($"{folder} does not have the commit {Short(work.Head)} the work stands on, even after a fetch from origin");
 
         // 4. Moving HEAD must not lose a commit of the folder's own: everything it has must be on origin or in the work.
+        //    A detached HEAD loses nothing a local branch still holds, so those count as kept too (review: a worktree made at a
+        //    main checkout's HEAD would otherwise refuse over the person's own unpushed commits on main).
         if (was != work.Head)
         {
-            var lost = await git.Run(folder, "rev-list", "--count", was, "--not", work.Head, "--remotes=origin").ConfigureAwait(false);
+            string[] kept = branchHere is null ? [work.Head, "--remotes=origin", "--branches"] : [work.Head, "--remotes=origin"];
+            var lost = await git.Run(folder, ["rev-list", "--count", was, "--not", .. kept]).ConfigureAwait(false);
             if (lost.IsFailure || !int.TryParse(lost.Value.Trim(), out var n))
                 return Result.Failure<CarriedWork>($"git could not tell whether {folder} holds commits of its own: {(lost.IsFailure ? lost.Error.Trim() : lost.Value.Trim())}");
             if (n > 0)
                 return Result.Failure<CarriedWork>($"{folder} has {n} commit{(n == 1 ? "" : "s")} that neither origin nor the carried work has, so HEAD was not moved");
         }
+
+        // 4b. Files the folder does not track but the work adds (its commits, or its changes): reset --hard and checkout
+        //     would overwrite them without a word (review). One with the very content the work's commit holds is no loss.
+        var addedByCommits = was == work.Head ? Result.Success("")
+            : await git.Run(folder, "diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", was, work.Head).ConfigureAwait(false);
+        if (addedByCommits.IsFailure) return Result.Failure<CarriedWork>($"git could not list what the carried commits add: {addedByCommits.Error.Trim()}");
+        var inTheWay = await InTheWay(git, folder, work, Paths(addedByCommits.Value).Concat(work.Changed).Distinct().ToList()).ConfigureAwait(false);
+        if (inTheWay.HasValue) return Result.Failure<CarriedWork>($"{folder} has a file of its own the carried work would overwrite: {inTheWay.Value}");
 
         // 5. HEAD to the work. On the work's own branch, or detached, or with the work on no branch: the branch (or HEAD)
         //    moves. On another branch (the folder here is on the branch the session started on, and it made its own on the
@@ -305,21 +319,52 @@ public static class WorkCarry
             return Result.Failure<CarriedWork>($"the carried changes did not apply in {folder}, which was put back as it was: {applied.Error.Trim()}");
         }
 
-        // 7. The untracked files.
-        work.Untracked.ToList().ForEach(path =>
+        // 7. The untracked files; a copy that fails puts the folder back too.
+        try
         {
-            var target = Path.Combine(folder, path);
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            File.Copy(Path.Combine(parts, "untracked", path), target, overwrite: true);
-        });
+            work.Untracked.ToList().ForEach(path =>
+            {
+                var target = Path.Combine(folder, path);
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                File.Copy(Path.Combine(parts, "untracked", path), target, overwrite: true);
+            });
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            await Back(git, folder, was, branchHere, leftover).ConfigureAwait(false);
+            if (created) await git.Run(folder, "branch", "-D", work.Branch!).ConfigureAwait(false);
+            return Result.Failure<CarriedWork>($"the carried untracked files could not be written in {folder}, which was put back as it was: {e.Message}");
+        }
+
+        // 8. A backup ref of what came in (review): if the session never runs here (its start fails after this), the folder
+        //    holds carried-in changes, and this ref lets a later move into it recognise them as a copy of work kept
+        //    elsewhere (CarriedOutBefore) instead of refusing them as the folder's own for good.
+        var came = await git.Run(folder, "stash", "create", "deskbar: carried in").ConfigureAwait(false);
+        if (came.IsSuccess && came.Value.Trim() is { Length: > 0 } sha)
+            await git.Run(folder, "update-ref", BackupRefs + "in-" + Guid.NewGuid().ToString("N")[..12], sha).ConfigureAwait(false);
         return work;
+    }
+
+    // The first of `paths` that is in the folder but not tracked at HEAD and whose content is not what the work's commit
+    // holds for it (`git hash-object` against `<head>:<path>`): reset --hard or the diff would overwrite it. None when
+    // nothing is in the way.
+    static async Task<Maybe<string>> InTheWay(IGit git, string folder, CarriedWork work, IReadOnlyList<string> paths)
+    {
+        foreach (var path in paths.Where(p => File.Exists(Path.Combine(folder, p))))
+        {
+            if ((await git.Run(folder, "ls-files", "--error-unmatch", "--", ":(literal)" + path).ConfigureAwait(false)).IsSuccess) continue;
+            var mine = await git.Run(folder, "hash-object", "--", path).ConfigureAwait(false);
+            var theirs = await git.Run(folder, "rev-parse", "--verify", "--quiet", $"{work.Head}:{path}").ConfigureAwait(false);
+            if (mine.IsFailure || theirs.IsFailure || mine.Value.Trim() != theirs.Value.Trim()) return path;
+        }
+        return Maybe<string>.None;
     }
 
     static async Task<Result> Changes(IGit git, string folder, string diff)
     {
         var applied = await git.Run(folder, "apply", "--cached", "--binary", "--whitespace=nowarn", diff).ConfigureAwait(false);
         if (applied.IsFailure) return Result.Failure(applied.Error.Trim());
-        var deleted = await git.Run(folder, "diff", "--cached", "--name-only", "--diff-filter=D", "-z", "HEAD").ConfigureAwait(false);
+        var deleted = await git.Run(folder, "diff", "--cached", "--no-renames", "--name-only", "--diff-filter=D", "-z", "HEAD").ConfigureAwait(false);
         if (deleted.IsSuccess)
             Paths(deleted.Value).Select(path => Path.Combine(folder, path)).Where(File.Exists).ToList().ForEach(File.Delete);
         var written = await git.Run(folder, "checkout", "--", ".").ConfigureAwait(false);

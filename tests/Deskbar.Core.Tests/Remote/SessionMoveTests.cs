@@ -40,8 +40,11 @@ public sealed class SessionMoveTests : IDisposable
             Asked.Add(repoOrWorktree);
             var (dirty, count) = folders[repoOrWorktree];
             // Only the id count answers; the patch check after it (SessionMove.NotLanded) finds no default branch here, so
-            // the count stands as given.
-            return Task.FromResult(arguments is ["rev-parse", "--is-inside-work-tree"]
+            // the count stands as given. A checkout's top folder is the folder itself (SessionMove.Held).
+            return Task.FromResult(arguments is ["rev-parse", "--show-toplevel"]
+                ? Result.Success(repoOrWorktree + "
+")
+                : arguments is ["rev-parse", "--is-inside-work-tree"]
                 ? Result.Success("true\n")
                 : arguments[0] == "status"
                 ? Result.Success(dirty ? " M a.cs\n" : "")

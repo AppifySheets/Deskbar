@@ -635,6 +635,9 @@ public sealed class RemoteHosting : IDisposable
         var lines = transcriptOf?.Invoke(end.SessionId, end.Folder) is { HasValue: true } transcript
             ? await Task.Run(() => SessionMove.LinesOf(transcript.Value)).ConfigureAwait(false)
             : [];
+        // A package an earlier leave of this session left must never be served for this one (review).
+        var package = SessionMove.PackedWorkPath(movesFolder, end.SessionId);
+        TryDelete(package);
         var held = await SessionMove.Held(git, SessionMove.WorkFolders(end.Folder, lines), Directory.Exists).ConfigureAwait(false);
         if (held.Count == 0) return await Carry(end).ConfigureAwait(false);
         if (!carry) return Result.Failure<HostedActOutcome>(held[0].Why);
@@ -643,9 +646,10 @@ public sealed class RemoteHosting : IDisposable
         var folder = SessionMove.CarryFolder(held, held[0].Folder);
         if (folder.IsFailure) return Result.Failure<HostedActOutcome>(folder.Error);
         SweepPackages();
-        var package = SessionMove.PackedWorkPath(movesFolder, end.SessionId);
         var packed = await WorkCarry.Pack(git, folder.Value.Value, package, end.SessionId).ConfigureAwait(false);
-        if (packed.IsFailure) return Result.Failure<HostedActOutcome>(packed.Error);
+        // The folder's own refusal first (review): a client moving the session to its own PC brings it anyway over a work
+        // refusal (SessionMove.IsWorkRefusal, Deskbar-reports #104), and a package too big to carry must not take that away.
+        if (packed.IsFailure) return Result.Failure<HostedActOutcome>($"{held[0].Why} It could not be carried either: {packed.Error}");
         trace($"remote hosting: {end.SessionId} leaves with its work from {folder.Value.Value}: " +
               packed.Value.Match(work => work.Summary, () => "nothing to carry after all"));
         var ended = await Carry(end).ConfigureAwait(false);
@@ -1063,6 +1067,14 @@ public sealed class RemoteHosting : IDisposable
         // clone itself, trusted the same way.
         TrustForStart(folder.Value, clone);
 
+        // A MOVE THAT CARRIES ITS WORK (Deskbar task 203b7362, StartHosted.CarriesWork): the work the client sent ahead goes
+        // into the folder first, before the MCP answers below are written (its reset would undo them in a repo that tracks
+        // .claude\settings.local.json, and a carried .mcp.json is then seen). A refusal (the folder holds work of its own,
+        // the diff does not apply) leaves the folder as it was and refuses the start: the work is still on the machine the
+        // session left, and the thread says why.
+        if (start.CarriesWork && await ApplyCarried(start, folder.Value).ConfigureAwait(false) is { IsFailure: true } notApplied)
+            return Result.Failure<Ran>(notApplied.Error);
+
         // The MCP servers' answer the repository already has (Deskbar task 534e52bb): a new task worktree takes the main
         // checkout's answers, so a repository answered once does not stop every later task at the question
         // (McpApproval's ONE ANSWER PER REPOSITORY). A failure only means the session asks as before, so it is only traced.
@@ -1073,12 +1085,6 @@ public sealed class RemoteHosting : IDisposable
         // A RESUME (PR 3b, StartHosted.Resume): the transcript the client sent ahead goes where Claude Code reads it for this
         // folder, or the start is refused with the reason (nothing to resume). Before the launch window opens: the resumed
         // session's first hook may come at once.
-        //
-        // A MOVE THAT CARRIES ITS WORK (Deskbar task 203b7362, StartHosted.CarriesWork): the work the client sent ahead goes
-        // into the folder first. A refusal (the folder holds work of its own, the diff does not apply) leaves the folder as
-        // it was and refuses the start: the work is still on the machine the session left, and the thread says why.
-        if (start.CarriesWork && await ApplyCarried(start, folder.Value).ConfigureAwait(false) is { IsFailure: true } notApplied)
-            return Result.Failure<Ran>(notApplied.Error);
         if (start.Resume is { } resumed && PlaceMoved(resumed, folder.Value) is { IsFailure: true } notPlaced)
             return Result.Failure<Ran>(notPlaced.Error);
 
@@ -1257,7 +1263,9 @@ public sealed class RemoteHosting : IDisposable
             trace($"remote hosting: {taskId} starts again in {folder} as it stands: {reuse.Why}");
             return folder;
         }
-        var moved = await git.Run(folder, "checkout", "--detach", remote).ConfigureAwait(false);
+        // --force: NotPushed found nothing of the folder's own, so whatever checkout would refuse to overwrite differs only
+        // in line endings (Deskbar task 203b7362), which is not work.
+        var moved = await git.Run(folder, "checkout", "--force", "--detach", remote).ConfigureAwait(false);
         return moved.IsSuccess ? folder : Result.Failure<string>($"{folder} cannot be brought up to {remote}: {moved.Error}");
     }
 
