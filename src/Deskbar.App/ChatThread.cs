@@ -245,7 +245,8 @@ static class ChatThread
     /// radius and padding), stretched across a bubble's whole share of the thread on the left (task e4379ee9), carrying that tag. The line under it
     /// and its actions are the same as under any bubble.
     /// </remarks>
-    // `sendNow`, when given, is Send now beside a held comment's mark (Deskbar task 3fa342e8, TasksBoard.SendHeldNow).
+    // `sendNow`, when given, is the link beside his comment's mark: Send now beside a held one (Deskbar task 3fa342e8,
+    // TasksBoard.SendHeldNow), Stop and send beside one sent and not read yet (Deskbar task 7db38826, TasksBoard.StopAndSend).
     public static FrameworkElement Message(TaskCommentView comment, UIElement content, IReadOnlyList<Button> actions, string? askTag = null,
         Action? sendNow = null)
     {
@@ -445,8 +446,8 @@ static class ChatThread
 
     /// <summary>
     /// The mark under his comment: "·" then the shape and its word ("held until the limits are back", "sent, not read
-    /// yet", "read 15:10"), and Send now after a held one when <paramref name="sendNow"/> is given. None when the comment
-    /// has no mark.
+    /// yet", "read 15:10"), and when <paramref name="sendNow"/> is given, Send now after a held one or Stop and send after
+    /// one sent and not read yet. None when the comment has no mark.
     /// </summary>
     internal static FrameworkElement? MarkOf(TaskCommentView comment, Action? sendNow = null)
     {
@@ -489,6 +490,16 @@ static class ChatThread
         if (mark.Mark == CommentMark.Held && sendNow is not null)
         {
             var link = new Hyperlink(new Run("Send now")) { Foreground = ReadInk, ToolTip = "Send it to the session now, without waiting for the limits" };
+            link.Click += (_, _) => sendNow();
+            panel.Children.Add(Dot(new Thickness(4, 0, 4, 0)));
+            panel.Children.Add(new TextBlock(link) { FontSize = 10, VerticalAlignment = VerticalAlignment.Center });
+        }
+        // STOP AND SEND beside a comment still waiting for the session (Deskbar task 7db38826): it stops Claude's turn and
+        // has the session read every message it has not read yet, as the tick under the comment box does for a new comment
+        // (task 060f6502). The caller passes it only where Stop is (TasksBoard.StopAndSend), so it never shows for nothing.
+        if (mark.Mark == CommentMark.Sent && sendNow is not null)
+        {
+            var link = new Hyperlink(new Run("Stop and send")) { Foreground = ReadInk, ToolTip = "Stop Claude's turn and have it read your waiting messages now, as Esc and typing do in a terminal" };
             link.Click += (_, _) => sendNow();
             panel.Children.Add(Dot(new Thickness(4, 0, 4, 0)));
             panel.Children.Add(new TextBlock(link) { FontSize = 10, VerticalAlignment = VerticalAlignment.Center });

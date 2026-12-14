@@ -799,8 +799,14 @@ public partial class TaskDetailWindow : Window
             });
         var placed = isEvent ? ChatThread.Event(comment, parts, timeInBody, actions)
             : ChatThread.Message(comment, parts, actions,
-                // Send now beside his held comment's mark (Deskbar task 3fa342e8).
-                sendNow: comment.Mark is { Mark: Deskbar.Core.Tasks.CommentMark.Held } && Actions?.SendHeldNow is { } send ? () => send(comment.Id) : null);
+                // Send now beside his held comment's mark (Deskbar task 3fa342e8), Stop and send beside one still waiting
+                // for the session (Deskbar task 7db38826).
+                sendNow: comment.Mark switch
+                {
+                    { Mark: Deskbar.Core.Tasks.CommentMark.Held } when Actions?.SendHeldNow is { } send => () => send(comment.Id),
+                    { Mark: Deskbar.Core.Tasks.CommentMark.Sent } when Actions?.StopAndSend is { } push => () => push(comment.Id),
+                    _ => null,
+                });
         placed.Tag = CommentTag;
         // A settled comment, when unfolded, is dim: it is history.
         placed.Opacity = comment.Settled ? 0.55 : 1;

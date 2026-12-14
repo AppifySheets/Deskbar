@@ -201,7 +201,8 @@ public partial class TasksWindow
             face.Children.Add(modeCaret);
             modeLine = InboxButton(face, "Permission mode", OpenModeMenu, new Thickness(9, 2, 9, 3), InboxLook.Raised, 11, ignoredWhen: ClickIgnored);
             modeLine.Tag = ModeLineTag;
-            // 2 DIP down, as the tick has (StopTickRow), so the two stand on one line in the row.
+            // 2 DIP down, as the "Stop Claude's turn and send now" tick had beside it before it became a button in the
+            // box (Deskbar task 7db38826).
             modeLine.Margin = new Thickness(0, 2, 0, 0);
         }
         if (modeLine.Parent is Panel old) old.Children.Remove(modeLine);

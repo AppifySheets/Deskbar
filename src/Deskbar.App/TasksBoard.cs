@@ -729,6 +729,11 @@ public sealed partial class TasksBoard : IDisposable
             // box posts it (Comment), with the stop asked for. Only where Stop is: it stops the same sessions. The box shows
             // the tick on every open Claude task, idle or working (task b237f02f, TasksWindow.TicksStopAndSend).
             CommentStoppingTurn = stopClaude is null ? null : (id, markdown) => Comment(id, markdown, stopsTurn: true).IsSuccess,
+            // STOP AND SEND FOR WAITING COMMENTS (Deskbar task 7db38826, TaskService.StopAndSendWaiting): beside a comment
+            // marked "sent, not read yet", and the box's Stop and send pressed with nothing typed. Only where Stop is, as
+            // above. A refusal (none waits any more, the task closed) shows on the task's line.
+            StopAndSend = stopClaude is null ? null : comment => Report(tasks.StopAndSend(comment), TaskOfComment(comment)),
+            StopAndSendWaiting = stopClaude is null ? null : id => Report(tasks.StopAndSendWaiting(id), id).IsSuccess,
             // "Close when finished" beside Stop (Deskbar task 4283d685): the mark, with whether a turn runs now by the same
             // count the Stop button shows by (workingOf), so a press after the turn already ended closes at once instead of
             // waiting for a turn end that will not come. A refusal shows on the task's line.
@@ -4415,6 +4420,18 @@ internal sealed partial record TasksWindowActions(
     /// None, no tick box under the comment box.
     /// </summary>
     public Func<Guid, string, bool>? CommentStoppingTurn { get; init; }
+
+    /// <summary>
+    /// "Stop and send" beside his comment marked "sent, not read yet" (Deskbar task 7db38826, TaskService.StopAndSend), by the
+    /// comment's id: the task's session stops its turn and reads its waiting messages now. None, no such link.
+    /// </summary>
+    public Action<Guid>? StopAndSend { get; init; }
+
+    /// <summary>
+    /// The comment box's Stop and send pressed with nothing typed (Deskbar task 7db38826, TaskService.StopAndSendWaiting), by
+    /// the task's id: the same stop for whatever of his still waits. Whether it was asked for. None, the press does nothing.
+    /// </summary>
+    public Func<Guid, bool>? StopAndSendWaiting { get; init; }
 
     /// <summary>
     /// "Start anyway" on a line's menu (task baf83d68): ClaudeTaskActions.StartAnyway, the twin of `task start <id>
