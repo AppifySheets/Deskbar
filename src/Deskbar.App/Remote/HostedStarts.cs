@@ -451,7 +451,11 @@ public sealed class HostedStarts : IDisposable
     // with that reason. A session on the server would begin from the default branch without that work.
     async Task<Result<HostedFolder>> StartFolder(TaskItem task, string folder)
     {
-        var facts = await SessionHosting.ReadFacts(git, folder);
+        // A task worktree on a branch never pushed, with nothing of its own, has its branch pushed first (Deskbar-reports #88,
+        // SessionHosting.Published) instead of starting here with "push it first".
+        var published = await SessionHosting.Published(git, folder, await SessionHosting.ReadFacts(git, folder), trace);
+        if (published.IsFailure) return Result.Failure<HostedFolder>(published.Error);
+        var facts = published.Value;
         var repos = manager.State.ReposFolder;
         // Every main checkout reads origin's default branch now (task fbaadca1: a clean one on that branch goes fresh too);
         // WithDefaultBranch leaves a linked worktree's facts alone, so a worktree start reads nothing more than before.

@@ -228,6 +228,37 @@ public static class SessionHosting
         };
     }
 
+    // A TASK'S BRANCH THAT WAS NEVER PUSHED (Deskbar-reports #88). Every fresh task worktree sits on a new local branch with
+    // no upstream, and Folder refuses that ("is on a branch with no upstream; push it first"), so a session could not move to
+    // a server until someone pushed its branch by hand, even with nothing of its own on it. When the folder is a LINKED
+    // worktree, clean, on a named branch that has no upstream, is not origin's default branch (nor main or master, in case
+    // git cannot say), has no origin/<branch> of the same name, and holds no commit that no branch on origin has, the branch
+    // is pushed to origin under its own name with its upstream set, and the facts are read again. Such a push adds only a
+    // branch NAME to origin: every commit is already there. Anything else is left for Folder to judge as before; a main
+    // checkout never comes here (StartFolder sends it fresh). A push that fails is the refusal, with git's message.
+    /// <summary>
+    /// The folder's facts once a never-pushed task branch is pushed (see the comment above); the facts as they were when the
+    /// folder is not such a branch. A failure carries git's reason for a push that did not go.
+    /// </summary>
+    public static async Task<Result<FolderFacts>> Published(IGit git, string folder, FolderFacts facts, Action<string>? trace = null)
+    {
+        if (facts.MainCheckout || facts.Dirty || facts.Upstream.HasValue || OriginRefusal(folder, facts).HasValue) return facts;
+        var head = await git.Run(folder, "symbolic-ref", "--quiet", "--short", "HEAD").ConfigureAwait(false);
+        // Detached (a server-made worktree) or unreadable: nothing to push, Folder says why it cannot go.
+        if (head.IsFailure || head.Value.Trim() is not { Length: > 0 } branch) return facts;
+        if (branch is "main" or "master") return facts;
+        if ((await DefaultBranchOf(git, folder).ConfigureAwait(false)).Map(d => d == branch).GetValueOrDefault(false)) return facts;
+        // origin has a branch of that name already (another clone's, or a stale one): pushing would move or fail on it.
+        if ((await git.Run(folder, "rev-parse", "--verify", "--quiet", $"refs/remotes/origin/{branch}").ConfigureAwait(false)).IsSuccess) return facts;
+        // Commits origin lacks are work the person has not pushed: that stays theirs to push (SessionMove.NotPushed).
+        var lacking = await git.Run(folder, "rev-list", "--count", "HEAD", "--not", "--remotes=origin").ConfigureAwait(false);
+        if (lacking.IsFailure || !int.TryParse(lacking.Value.Trim(), out var count) || count > 0) return facts;
+        var pushed = await git.Run(folder, "push", "--set-upstream", "origin", $"refs/heads/{branch}:refs/heads/{branch}").ConfigureAwait(false);
+        trace?.Invoke($"session hosting: pushed {branch} from {folder} for a start on the server: {(pushed.IsSuccess ? "ok" : pushed.Error.Trim())}");
+        if (pushed.IsFailure) return Result.Failure<FolderFacts>($"{folder} is on branch {branch}, which origin does not have, and pushing it failed: {pushed.Error.Trim()}");
+        return await ReadFacts(git, folder).ConfigureAwait(false);
+    }
+
     // The two refusals every hosted folder shares: no origin, or an origin that is not on GitHub.
     static Maybe<string> OriginRefusal(string folder, FolderFacts facts) =>
         facts.Origin.HasNoValue ? $"{folder} is not a git repo with an origin, so it cannot run on the other PC."

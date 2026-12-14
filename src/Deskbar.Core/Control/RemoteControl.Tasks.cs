@@ -1437,15 +1437,31 @@ public sealed partial class RemoteControl
 
     // `task restart <id> --on <where>` (server-first placement PR 3b): the task as every task verb answers, plus `outcome`,
     // the sentence saying the move began. Its end (resumed on the target, or why not) lands in the task's thread.
+    //
+    // With RestartOnChecked set (the app), the answer waits for the move's own checks (Deskbar-reports #88), so a refusal
+    // found there (no transcript, work not on origin, a folder the server cannot take) is a failure with exit 1, not a
+    // "Restarting" with exit 0 and the refusal only in the thread. The wait is a ControlReply.Later, awaited by the app off
+    // the UI thread and the command gate.
     ControlReply TaskRestart(TaskService service, TaskSessionCommands commands, string id, string where) =>
-        service.Board.Find(id)
-            .Bind(task => commands.RestartOn(task, where).Map(outcome => (task.Id, Outcome: outcome)))
-            .Match(went =>
-            {
-                var reply = System.Text.Json.JsonSerializer.SerializeToNode(Describe(service.Board.Tasks.First(t => t.Id == went.Id)), Json)!.AsObject();
-                reply["outcome"] = went.Outcome;
-                return Success(reply);
-            }, ControlReply.Fail);
+        service.Board.Find(id).Match(
+            task => commands.RestartOnChecked is { } checkedRestart
+                ? new ControlReply(ControlReply.Ok, "") { Later = RestartAnswered(service, task.Id, checkedRestart(task, where)) }
+                : RestartReply(service, task.Id, commands.RestartOn(task, where)),
+            ControlReply.Fail);
+
+    // Awaited without ConfigureAwait(false) on purpose: it starts on the UI thread (Execute runs there), so RestartReply
+    // reads the board there too.
+    async Task<ControlReply> RestartAnswered(TaskService service, Guid id, Task<Result<string>> outcome) =>
+        RestartReply(service, id, await outcome);
+
+    // The task as every task verb answers, plus `outcome`; or the refusal.
+    ControlReply RestartReply(TaskService service, Guid id, Result<string> outcome) =>
+        outcome.Match(went =>
+        {
+            var reply = System.Text.Json.JsonSerializer.SerializeToNode(Describe(service.Board.Tasks.First(t => t.Id == id)), Json)!.AsObject();
+            reply["outcome"] = went;
+            return Success(reply);
+        }, ControlReply.Fail);
 
     ControlReply TaskSessionStep(TaskService service, string id, string session, Func<TaskItem, string, Result> step) =>
         TaskChange(service, id, task => task.Sessions
@@ -1637,6 +1653,12 @@ public sealed record TaskSessionCommands(
     /// </summary>
     public Func<TaskItem, string, Result<string>> RestartOn { get; init; } =
         (_, _) => Result.Failure<string>("Sessions cannot be moved to another machine in this copy of Deskbar");
+
+    /// <summary>
+    /// `task restart` as the command line runs it (Deskbar-reports #88): RestartOn, but answered once the move's own checks
+    /// have passed or refused (the app's SessionMover.RestartChecked). Null: the command answers with RestartOn at once.
+    /// </summary>
+    public Func<TaskItem, string, Task<Result<string>>>? RestartOnChecked { get; init; }
 
     /// <summary>
     /// `task start &lt;id&gt; --anyway` (task baf83d68, ClaudeTaskActions.StartAnyway): the task starts or resumes now, past

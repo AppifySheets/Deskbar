@@ -2704,6 +2704,9 @@ public partial class App : Application
                 // `task restart <id> --on <machine|here>` (server-first placement PR 3b), the twin of the menus' "Restart on".
                 RestartOn = (task, where) => sessionMover?.Restart(task, where)
                     ?? Result.Failure<string>("Sessions can move to another machine only while the remote link runs."),
+                // The command line's form waits for the move's checks, so a refusal is its answer (Deskbar-reports #88).
+                RestartOnChecked = (task, where) => sessionMover?.RestartChecked(task, where)
+                    ?? Task.FromResult(Result.Failure<string>("Sessions can move to another machine only while the remote link runs.")),
                 // `task start <id> --anyway` and `task hold <id>` (task baf83d68), the line menu's Start anyway and Hold.
                 // Its reply says what went (a new session, a waiting start, already working, or queued N behind).
                 StartAnyway = (task, folder) => claudeActions is { } starting ? starting.SaidOnTask(task.Id, starting.StartAnyway(task, folder)) : Result.Failure<string>(ClaudeActionsNotReady),
@@ -2911,14 +2914,15 @@ public partial class App : Application
         var controlGate = new SemaphoreSlim(1, 1);
         async Task<ControlReply> RunControl(IReadOnlyList<string> args)
         {
+            ControlReply first;
             await controlGate.WaitAsync().ConfigureAwait(false);
             try
             {
-                return await Dispatcher.InvokeAsync(() =>
+                first = await Dispatcher.InvokeAsync(() =>
                 {
                     var reply = control.Execute(args);
                     // A hook's JSON (the user's prompt, Claude's last reply) never reaches the trace (ForTrace).
-                    ClickTrace.Write($"ctl {ControlArguments.ForTrace(args)} -> {reply.ExitCode}");
+                    ClickTrace.Write($"ctl {ControlArguments.ForTrace(args)} -> {(reply.Later is null ? reply.ExitCode.ToString() : "later")}");
                     return reply;
                 }).Task.ConfigureAwait(false);
             }
@@ -2926,6 +2930,12 @@ public partial class App : Application
             {
                 controlGate.Release();
             }
+            // A reply that completes later (ControlReply.Later, `task restart` waiting for its checks, Deskbar-reports #88)
+            // is awaited here, after the gate and the UI thread are free, so other commands run meanwhile.
+            if (first.Later is not { } later) return first;
+            var answer = await later.ConfigureAwait(false);
+            ClickTrace.Write($"ctl {ControlArguments.ForTrace(args)} -> {answer.ExitCode} (later)");
+            return answer;
         }
         controlServer = new ControlPipeServer(ControlCommandLine.PipeName,
             args => args is [ControlArguments.ProxyWaitVerb, var ticket]
