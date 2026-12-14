@@ -165,10 +165,17 @@ public static partial class RepoWatch
             // ONLY THE VIEWER'S OWN PULL REQUEST (Deskbar-reports #59): a session recorded a colleague's pull request on its
             // task as a reference, and the watch asked it to rebase and force-push someone else's branch. A pull request
             // the gh account did not author (viewerDidAuthor false) is never the session's to rebase, so it gets no nudge.
+            // WHILE THE TASK ASKS THE USER (Deskbar-reports #91): a session told to rebase may find the rebase is not its
+            // to make alone (there it would delete code main just added) and ask the user first. Every later move of the
+            // base used to repeat the same nudge, seven times in a row, each waking the session for nothing. HeldForAnswer
+            // holds the repeat while the task has an open question and the pull request's head is the one the last rebase
+            // nudge was about. A push (a new head), a clear, or the question answered lifts the hold. The first nudge of a
+            // blocked spell is never held, so a task that asked "merge it" before the conflict still hears of it.
             if (f.ViewerDidAuthor
                 && CannotLand(f) is { HasValue: true } why
                 && !(task.IsSnoozed && OnlyBehind(f))
-                && state.ConflictNudged.GetValueOrDefault(f.Link.Key) != f.BaseHead)
+                && state.ConflictNudged.GetValueOrDefault(f.Link.Key) != f.BaseHead
+                && !HeldForAnswer(f, task))
                 yield return (RebaseText(f, why.Value), true);
             // ITS CHECKS FINISHED (Deskbar task e741a4e0): told once per head commit, when this poll finds the checks
             // finished on a head the watch saw pushed or running (ChecksFinished). A pass waits for a snoozed task's
@@ -184,6 +191,11 @@ public static partial class RepoWatch
             if (IsNewMerge(f))
                 yield return ($"{label} merged. Deskbar follows the runs on its merge commit and nudges you with the result; you need not wait on them in a loop.", false);
         }
+
+        // The repeat of a rebase nudge the task already had at this head, while it waits on the user's answer (#91 above).
+        bool HeldForAnswer(PullFacts f, TaskItem task) =>
+            task.Question.HasValue
+            && state.RebaseAsked.TryGetValue(f.Link.Key, out var askedAt) && askedAt == f.HeadCommit;
 
         bool IsNewMerge(PullFacts f) =>
             f.State == PullRequestState.Merged && f.MergeCommit.HasValue
@@ -241,6 +253,13 @@ public static partial class RepoWatch
             Seen = Updated(state.Seen, facts.Select(f => KeyValuePair.Create(f.Link.Key, f.State))),
             ConflictNudged = Updated(state.ConflictNudged.Where(kv => !cleared.Contains(kv.Key)).ToDictionary(),
                 open.Where(f => CannotLand(f).HasValue).Select(f => KeyValuePair.Create(f.Link.Key, f.BaseHead))),
+            // Deskbar-reports #91: the head each rebase nudge of this poll was about, for HeldForAnswer. A clear forgets it
+            // with ConflictNudged, and so does the pull request's end (it is no longer open, so it is never asked about).
+            RebaseAsked = Updated(state.RebaseAsked.Where(kv => !cleared.Contains(kv.Key) && !endingNow.Contains(kv.Key)).ToDictionary(),
+                nudges.Where(n => n.Rebase).SelectMany(n => n.PullRequests)
+                    .Select(key => open.FirstOrDefault(f => f.Link.Key == key))
+                    .Where(f => f is not null)
+                    .Select(f => KeyValuePair.Create(f!.Link.Key, f.HeadCommit))),
             Following = [.. state.Following, .. newMerges],
             LastSuccess = Updated(state.LastSuccess, [KeyValuePair.Create(repository.ToLowerInvariant(), now)]),
             // Task e741a4e0: each open pull request's head and checks as seen now; a merged or closed one is forgotten, and
@@ -943,6 +962,13 @@ public sealed record RepoWatchState(
     /// starts, cleared when main is seen passing.
     /// </summary>
     public IReadOnlyDictionary<string, Breaker> Breakers { get; init; } = new Dictionary<string, Breaker>();
+
+    /// <summary>
+    /// Per open pull request (link key), its head commit when the watch last sent a rebase nudge about it (Deskbar-reports
+    /// #91). While the task has an open question and the head has not moved, a base that moves again does not repeat the
+    /// nudge (RepoWatch.HeldForAnswer). An entry leaves when GitHub can land the pull request, or when it ends.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> RebaseAsked { get; init; } = new Dictionary<string, string>();
 
     public static readonly RepoWatchState Empty = new(
         new Dictionary<string, PullRequestState>(), new Dictionary<string, string>(), [], new Dictionary<string, DateTimeOffset>());
