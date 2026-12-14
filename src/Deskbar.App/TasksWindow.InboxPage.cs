@@ -739,21 +739,26 @@ public partial class TasksWindow
     // The page header's server chip (Deskbar task f5789254), told apart from the session lines' chips for the tests.
     internal const string PageServerChipTag = "page-server-chip";
     internal const string WorkingBadgeTag = "page-working-badge";
+    // The Working chip at the end of a working session's line (Deskbar task a9a9cdf7), told apart from the header's for the tests.
+    internal const string SessionWorkingChipTag = "session-working-chip";
 
     // THE WORKING CHIP (task 01ef5f52): a blue-rimmed pill with the turning working arc and "Working", drawn as the deploy
     // track's steps are (DeployTrack), so it reads as a state beside the state words rather than as a link. Named for a screen
     // reader and explained on hover: the mark stays his step, and the session is busy meanwhile.
-    static FrameworkElement WorkingChip()
+    // `sessionLine` draws the same chip at the end of a working session's line in the thread (Deskbar task a9a9cdf7, see
+    // SessionLine): its own tag, no bottom margin and centred on the line, so it sits level with the session's words.
+    static FrameworkElement WorkingChip(bool sessionLine = false)
     {
         var chip = new Border
         {
-            Tag = WorkingChipTag,
+            Tag = sessionLine ? SessionWorkingChipTag : WorkingChipTag,
             BorderBrush = InboxLook.Blue,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(9),
             Padding = new Thickness(6, 1, 7, 1),
-            Margin = new Thickness(0, 0, 10, 4),
-            VerticalAlignment = VerticalAlignment.Top,
+            Margin = sessionLine ? new Thickness(6, 0, 0, 0) : new Thickness(0, 0, 10, 4),
+            VerticalAlignment = sessionLine ? VerticalAlignment.Center : VerticalAlignment.Top,
+            HorizontalAlignment = HorizontalAlignment.Left,
             ToolTip = "Claude is working on it now",
             Child = Row(
                 WithMargin(InboxMarks.Icon("working", 11, InboxLook.Blue, turning: true), new Thickness(0, 0, 5, 0)),

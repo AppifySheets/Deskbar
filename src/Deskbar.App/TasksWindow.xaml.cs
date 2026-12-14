@@ -3014,14 +3014,33 @@ public partial class TasksWindow : Window
             DockPanel.SetDock(hostChip, Dock.Left);
             line.Children.Add(hostChip);
         }
-        line.Children.Add(new TextBlock
+        // A WORKING SESSION SAYS SO WITH THE WORKING CHIP (Deskbar task a9a9cdf7; Petre, on a server session's line that
+        // ended in a plain grey "· working": "show me that it's working if it's working, with a working chip"). The line's
+        // words stop at when it joined, and the blue Working chip with its turning arc (WorkingChip, the page header's)
+        // follows them, so a session that is busy right now is told at a glance from an idle or ended one. Only while its
+        // state is Working, which for a server's session is the server's latest rows or its hooks (TaskViews.SessionList's
+        // hostedBusy), the same rule the header's "Claude is working" uses; every other state keeps its word.
+        var working = session.State == SessionState.Working;
+        var words = new TextBlock
         {
-            Text = $"Session {shortId} · joined {When(session.Joined)} · {StateWords(session.State)}",
+            Text = working
+                ? $"Session {shortId} · joined {When(session.Joined)}"
+                : $"Session {shortId} · joined {When(session.Joined)} · {StateWords(session.State)}",
             FontSize = 11,
             Foreground = session.State is SessionState.Working or SessionState.Idle ? Ink : HeaderInk,
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center,
-        });
+        };
+        if (!working)
+        {
+            line.Children.Add(words);
+            return line;
+        }
+        // The words docked left and the chip as the filling last child (left-aligned in it), so the chip sits right after
+        // the words; the words still trim with "…" on a narrow page.
+        DockPanel.SetDock(words, Dock.Left);
+        line.Children.Add(words);
+        line.Children.Add(WorkingChip(sessionLine: true));
         return line;
     }
 
