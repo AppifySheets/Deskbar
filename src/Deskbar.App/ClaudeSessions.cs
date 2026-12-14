@@ -2417,6 +2417,9 @@ public sealed partial class ClaudeSessions : IDisposable
         // What the waiting sessions still have running (Deskbar task a4094a85, ClaudeSessions.Background.cs), read off the
         // thread for the next list's working marks.
         ReadBackground(listed, now);
+        // A resume with a prompt that has not started its turn in time is said on its task (Deskbar task 9a55bc0f,
+        // ClaudeSessions.Landing.cs).
+        CheckLanding(listed, askedAt);
         live.OnNext(listed);
         liveRead.OnNext(new AgentsRead(listed, askedAt));
         Drain();
@@ -3802,6 +3805,10 @@ public sealed partial class ClaudeSessions : IDisposable
         var wake = prompted ? Maybe.From((At: resumedAt, Reason: reason)) : Maybe<(DateTimeOffset At, WakeReason Reason)>.None;
         var copied = NoteCopy(taskId, session, resumed, wake);
         if (resumed.IsSuccess && !copied) wake.Tap(w => recordWake(new WakeEntry(w.At, session.Id, Maybe.From(taskId), w.Reason)));
+        // A prompted resume should start its turn within seconds; CheckLanding says so on the task when it does not
+        // (Deskbar task 9a55bc0f: seven resumes sat on Claude Code's account picker for an hour while the thread read
+        // "Resumed with the message sent to it.").
+        if (resumed.IsSuccess && prompted) ExpectLanding(taskId, session.Id, resumedAt);
     }
 
     // A COPY STARTED BY A RESUME (B5 of the limit-resume fix). `claude --bg --resume <id>` often brings the conversation up
