@@ -329,9 +329,11 @@ public static class ControlArguments
     // `memory alert` and `memory investigate <note>` (RemoteControl.Memory.cs) are the same two: the investigator's finding
     // and the user's note, free text that goes on stdin.
     static readonly string[] UsageTextVerbs = ["alert", "investigate"];
+    // `remote hints -` (Deskbar task baf4e710): the person's notes on what each machine is for, free text.
+    static readonly string[] RemoteTextVerbs = ["hints"];
 
     static bool IsTextForm(IReadOnlyList<string> args) =>
-        args.Count > 2 && (IsForm(args, "task", TextVerbs) || IsForm(args, "goal", GoalTextVerbs) || IsForm(args, "usage", UsageTextVerbs) || IsForm(args, "memory", UsageTextVerbs));
+        args.Count > 2 && (IsForm(args, "remote", RemoteTextVerbs) || IsForm(args, "task", TextVerbs) || IsForm(args, "goal", GoalTextVerbs) || IsForm(args, "usage", UsageTextVerbs) || IsForm(args, "memory", UsageTextVerbs));
 
     // `report <text>|-` (task c28ed674): a verb with no noun in front, so its text is the first word after it rather than
     // the second. The report is the user's words, or an agent's summary of them, and is exactly the kind of text that

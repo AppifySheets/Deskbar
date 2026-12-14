@@ -687,6 +687,10 @@ public static class ControlUsage
                 + "      a task itself when no server with the label has room. Lower case, comma-separated; clear removes them;\n"
                 + "      no word shows them. The client sees a server's change once the link reconnects, which the server\n"
                 + "      makes happen at once"),
+            new("remote", "hints [<text>|-|clear]",
+                "what each machine is for, in your words, read by the check that decides where a new task starts\n"
+                + "      (e.g. \"migrations in the stock repo run on IT-PC094, it reaches the stock database\"); - reads the text\n"
+                + "      from stdin; clear removes them; no word shows them"),
             new("usage", "",
                 "the Claude account's usage as last read: how much of the five-hour window and of the week is used, when\n"
                 + "      each resets and when it was read. Read with a tiny Haiku request when Deskbar starts and while Claude\n"
