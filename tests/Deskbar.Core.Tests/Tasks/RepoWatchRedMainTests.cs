@@ -216,6 +216,42 @@ public sealed class RepoWatchRedMainTests
         Assert.Contains("no task owned its fix yet, so you do", Assert.Single(step.Nudges, n => n.TaskId == ids[0]).Text);
     }
 
+    // A stale red main whose main has moved on to a newer red head is a new red, even on the same check (review finding):
+    // last week's red on "build" must not swallow this week's, leaving its silent owner in charge of a red it never heard of.
+    [Fact]
+    public void AStaleRedMainAtAnOlderHeadStartsAfresh()
+    {
+        var (board, ids) = Board(Pr1, Pr2);
+        var old = new RedMain("main", "old0000001", ["build"], "https://run/0", Now.AddDays(-7)) { Head = "old0000001", Owner = ids[1] };
+        var failing = Poll(RepoWatchState.Empty, board, Open(Pr1, HeadChecks.Failure, GreenMain)).State;
+        var stale = failing with
+        {
+            LastSuccess = new Dictionary<string, DateTimeOffset> { [Repository] = Now.AddDays(-7) },
+            RedMains = new Dictionary<string, RedMain> { [Repository] = old },
+        };
+
+        var step = Poll(stale, board, Open(Pr1, HeadChecks.Failure, RedMain));
+
+        var red = step.State.RedMains[Repository];
+        Assert.Equal("bad0000001", red.Since);
+        Assert.Equal(Now, red.At);
+        Assert.Equal(ids[0], red.Owner.Value);
+        Assert.Contains("Main is red", Assert.Single(step.Nudges).Text);
+    }
+
+    // A red main on a default branch that has since changed name is dropped, so reds on the new branch are seen.
+    [Fact]
+    public void ARedMainOnARenamedDefaultBranchIsDropped()
+    {
+        var (board, _) = Board(Pr1);
+        var old = new RedMain("master", "old0000001", ["build"], "https://run/0", Now.AddHours(-1)) { Head = "old0000001" };
+
+        var step = Poll(RepoWatchState.Empty with { RedMains = new Dictionary<string, RedMain> { [Repository] = old } }, board,
+            Open(Pr1, HeadChecks.Pending, GreenMain));
+
+        Assert.Empty(step.State.RedMains);
+    }
+
     // A task whose merge's run failed on the red main waited with a merged pull request: at green it is told to carry on
     // after its merge, not to rerun the checks of a pull request that is closed, and to fix its status line.
     [Fact]
