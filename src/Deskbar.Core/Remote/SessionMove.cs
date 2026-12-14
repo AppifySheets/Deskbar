@@ -309,9 +309,15 @@ public static class SessionMove
     /// </summary>
     public static async Task<IReadOnlyList<(string Folder, string Why, WorkFacts Facts)>> Held(IGit git, IEnumerable<string> folders, Func<string, bool> exists)
     {
+        // Each checkout once, by its top folder (review): a session whose last cwd was W\src read W twice, and a move then
+        // refused "2 folders hold work" for one worktree. A folder git cannot place stays as it is.
         var held = new List<(string, string, WorkFacts)>();
-        foreach (var folder in folders.Where(exists))
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var named in folders.Where(exists))
         {
+            var top = await git.Run(named, "rev-parse", "--show-toplevel").ConfigureAwait(false);
+            var folder = top.IsSuccess && top.Value.Trim() is { Length: > 0 } root ? Path.GetFullPath(root).TrimEnd('\\', '/') : named;
+            if (!seen.Add(folder)) continue;
             var facts = await ReadWork(git, folder).ConfigureAwait(false);
             if (NotPushed(folder, facts) is { HasValue: true } why) held.Add((folder, why.Value, facts));
         }
@@ -328,7 +334,8 @@ public static class SessionMove
         {
             [] => Maybe<string>.None,
             [var one] when one.Facts.NotOnOrigin.HasNoValue => Result.Failure<Maybe<string>>(one.Why),
-            [var one] when string.Equals(one.Folder.TrimEnd('\\', '/'), sent.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase) => Maybe.From(one.Folder),
+            [var one] when string.Equals(Path.GetFullPath(one.Folder).TrimEnd('\\', '/'), Path.GetFullPath(sent).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase)
+                => Maybe.From(one.Folder),
             [var one] => Result.Failure<Maybe<string>>($"{one.Why} It is not the folder the session resumes from ({sent}), so a move cannot carry it."),
             var several => Result.Failure<Maybe<string>>(
                 $"{string.Join(" ", several.Select(h => h.Why))} A move carries the work of one folder, and {several.Count} hold some."),

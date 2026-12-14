@@ -321,13 +321,17 @@ public sealed class SessionMover : IDisposable
         // With work to carry, nothing is pushed and the folder is judged as though it were clean and pushed: its changes and
         // commits travel beside it. A branch origin does not have then goes fresh, at origin's default branch in a worktree
         // of the task's own, and the carried commits bring the branch there (WorkCarry.Apply names HEAD after it).
+        //
+        // Carried work always goes FRESH (review): a worktree of the task's own on the server at origin's default branch,
+        // which the carried commits then bring to the session's commit and branch (WorkCarry.Apply). Sent on its branch, a
+        // worktree tracking origin/main would land in the server's one shared remote-main worktree and leave it on the
+        // session's branch, refusing every later start of main there.
         var read = await SessionHosting.ReadFacts(git, folder);
-        var published = carrying ? Result.Success(read with { Dirty = false, Ahead = 0 }) : await SessionHosting.Published(git, folder, read, trace);
+        var published = carrying ? Result.Success(read) : await SessionHosting.Published(git, folder, read, trace);
         if (published.IsFailure) return Result.Failure<string>(published.Error);
-        var hosted = SessionHosting.StartFolder(folder, reposFolder(), await SessionHosting.WithDefaultBranch(git, folder, published.Value));
-        if (hosted.IsFailure && carrying)
-            hosted = SessionHosting.FreshFolder(folder, reposFolder(),
-                await SessionHosting.WithDefaultBranch(git, folder, published.Value with { MainCheckout = true }));
+        var hosted = carrying
+            ? SessionHosting.FreshFolder(folder, reposFolder(), await SessionHosting.WithDefaultBranch(git, folder, read with { MainCheckout = true }))
+            : SessionHosting.StartFolder(folder, reposFolder(), await SessionHosting.WithDefaultBranch(git, folder, published.Value));
         if (hosted.IsFailure) return Result.Failure<string>(hosted.Error);
         // The work packed while the session still stands where it is (it is in no turn: Begin checked), so a failure here
         // refuses with nothing changed. The package waits in this PC's moves folder until it is on the server.
@@ -348,6 +352,9 @@ public sealed class SessionMover : IDisposable
         }
         return await ToServer(taskId, session, target, transcript.Value, hosted.Value, folder, "this PC", carried);
     }
+
+    // The server's answer when it packed nothing for the session (RemoteHosting.ServeWork).
+    const string NoWorkPacked = "this server packed no work for that session";
 
     // Whether a paired server can take or give a move's work (Deskbar task 203b7362).
     bool Carries(Guid server) => link.Servers.Find(server).Map(s => s.Offers(LinkFeatures.WorkCarry)).GetValueOrDefault(false);
@@ -376,14 +383,15 @@ public sealed class SessionMover : IDisposable
             // task 12bb31f2), never on the main checkout's branch: it resumes on the target the same way, on origin's
             // default branch in a worktree of the task's own, and the main checkout's branch, upstream and changes do not
             // count (review of PR 1209, finding 3). A linked worktree here sends its branch as before.
-            var folder = facts.MainCheckout
-                ? SessionHosting.FreshFolder(session.Folder, reposFolder(), await SessionHosting.WithDefaultBranch(git, session.Folder, facts))
+            // When the work may come along (Deskbar task 203b7362) and this folder's branch is not one origin has under its
+            // own name, it goes fresh, as a carrying move from here does (FromHere says why): sent as its upstream's branch
+            // (a worktree tracking origin/main), it would take the server's shared remote-main worktree, and with no upstream
+            // it would be refused. The carried commits, if any, bring the session's commit and branch to the target.
+            var branch = await git.Run(session.Folder, "symbolic-ref", "--quiet", "--short", "HEAD");
+            var ownUpstream = branch.IsSuccess && facts.Upstream.Map(u => u == "origin/" + branch.Value.Trim()).GetValueOrDefault(false);
+            var folder = facts.MainCheckout || Carries(server) && Carries(target.Server.Value) && !ownUpstream
+                ? SessionHosting.FreshFolder(session.Folder, reposFolder(), await SessionHosting.WithDefaultBranch(git, session.Folder, facts with { MainCheckout = true }))
                 : SessionHosting.Folder(session.Folder, reposFolder(), facts with { Dirty = false, Ahead = 0 });
-            // A branch origin lacks (the session made it on the server and never pushed it) goes fresh when its work comes
-            // along (Deskbar task 203b7362): the carried commits bring the branch to the target, as for a move from here.
-            if (folder.IsFailure && Carries(server) && Carries(target.Server.Value))
-                folder = SessionHosting.FreshFolder(session.Folder, reposFolder(),
-                    await SessionHosting.WithDefaultBranch(git, session.Folder, facts with { MainCheckout = true }));
             if (folder.IsFailure) return Result.Failure<string>(folder.Error);
             hosted = folder.Value;
         }
@@ -414,7 +422,8 @@ public sealed class SessionMover : IDisposable
             var package = Path.Combine(packages, session.Id + ".work.zip");
             var fetched = await FetchWork(server, taskId, session.Id, package);
             if (fetched.IsSuccess) carried = (package, left.IsSuccess ? left.Value.Carried! : fetched.Value);
-            else if (left.IsSuccess)
+            // After an unanswered leave only "none packed" means there was no work; any other failure means it stayed there.
+            else if (left.IsSuccess || fetched.Error != NoWorkPacked)
                 return target.Here
                     ? await ToHere(taskId, session, transcript.Value, from,
                         SessionMove.ResumeWithoutWork(taskId, from, $"its work did not come from {from} ({fetched.Error})"))

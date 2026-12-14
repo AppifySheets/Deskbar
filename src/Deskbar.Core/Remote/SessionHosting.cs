@@ -103,6 +103,10 @@ public static class SessionHosting
         // Tracked files only (server-first placement PR 3): untracked scratch files in a main checkout kept every task of its
         // repo on this PC, and the server's clone has no use for them anyway.
         var status = await git.Run(folder, "status", "--porcelain", "--untracked-files=no").ConfigureAwait(false);
+        // Deskbar task 203b7362: a folder whose files differ only by line endings is clean (WorkCarry.Changed), here as in
+        // a move's own check (SessionMove.ReadWork), or a start from it was refused for changes nobody made.
+        if (status.IsSuccess && status.Value.Trim().Length > 0 && await WorkCarry.Changed(git, folder).ConfigureAwait(false) is { IsSuccess: true, Value.Count: 0 })
+            status = Result.Success("");
         var ahead = upstream.IsSuccess ? await git.Run(folder, "rev-list", "--count", "@{u}..HEAD").ConfigureAwait(false) : Result.Success("0");
         // Main checkout or linked worktree: both directories in one call, as absolute paths so the two compare as text.
         var dirs = await git.Run(folder, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir").ConfigureAwait(false);

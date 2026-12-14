@@ -207,4 +207,33 @@ public sealed class WorkCarryTests : IDisposable
         Assert.Equal(["big.bin"], work.LeftBehind);
         Assert.Contains("big.bin", work.Stayed);
     }
+
+    [Fact]
+    public async Task A_rename_arrives_as_a_rename_not_a_copy()
+    {
+        Git(A, "mv", "b.txt", "c.txt");
+        await WorkCarry.Pack(git, A, Package, "s1");
+
+        var applied = await WorkCarry.Apply(git, B, Package);
+
+        Assert.True(applied.IsSuccess, applied.IsFailure ? applied.Error : "");
+        Assert.False(File.Exists(Path.Combine(B, "b.txt")));
+        Assert.Equal("x\n", File.ReadAllText(Path.Combine(B, "c.txt")));
+    }
+
+    [Fact]
+    public async Task A_file_of_the_folders_own_in_the_way_of_a_carried_commit_is_not_overwritten()
+    {
+        File.WriteAllText(Path.Combine(A, "notes.md"), "theirs\n");
+        Git(A, "add", "notes.md");
+        Git(A, "commit", "-m", "notes");
+        File.WriteAllText(Path.Combine(B, "notes.md"), "MINE\n");
+        await WorkCarry.Pack(git, A, Package, "s1");
+
+        var applied = await WorkCarry.Apply(git, B, Package);
+
+        Assert.True(applied.IsFailure);
+        Assert.Contains("notes.md", applied.Error);
+        Assert.Equal("MINE\n", File.ReadAllText(Path.Combine(B, "notes.md")));
+    }
 }

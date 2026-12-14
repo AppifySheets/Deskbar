@@ -214,7 +214,7 @@ public sealed class HostedStarts : IDisposable
         sent = saved.Sent.Aggregate(sent, (notes, note) => notes.SetItem(note.TaskId, (note.Server, note.At)));
         entries = saved.Pinned.Aggregate(entries, (kept, pinned) => kept.SetItem(pinned.TaskId,
             new Entry(new StartHosted(pinned.TaskId, pinned.Title, new HostedFolder(pinned.Relative, pinned.Origin, pinned.Branch) { Fresh = pinned.Fresh },
-                    pinned.Arguments.ToValueList(), pinned.Briefing, pinned.TaskRecord) { Resume = pinned.Resume },
+                    pinned.Arguments.ToValueList(), pinned.Briefing, pinned.TaskRecord) { Resume = pinned.Resume, CarriesWork = pinned.CarriesWork },
                 pinned.Folder, ui.Now, pinned.Starting ? Phase.Starting : Phase.Waiting, "", pinned.Server)
             {
                 Target = pinned.Resume is null ? null : pinned.Server,
@@ -230,7 +230,7 @@ public sealed class HostedStarts : IDisposable
         // names their target, so they go to it once it has room.
         entries = saved.Moves.Where(move => !entries.ContainsKey(move.TaskId)).Aggregate(entries, (kept, move) => kept.SetItem(move.TaskId,
             new Entry(new StartHosted(move.TaskId, move.Title, new HostedFolder(move.Relative, move.Origin, move.Branch) { Fresh = move.Fresh },
-                    move.Arguments.ToValueList(), "", "") { Resume = move.Resume },
+                    move.Arguments.ToValueList(), "", "") { Resume = move.Resume, CarriesWork = move.CarriesWork },
                 move.Folder, ui.Now, Phase.Waiting, "") { Clicked = true, Target = move.Target, From = move.From }));
         restoring = saved.Waiting.Where(start => !entries.ContainsKey(start.TaskId))
             .Aggregate(restoring, (held, start) => held.SetItem(start.TaskId, start));
@@ -278,11 +278,11 @@ public sealed class HostedStarts : IDisposable
             Pinned = entries.Values.Where(e => e.Server is not null && e.SentAt is not null).OrderBy(e => e.Start.TaskId)
                 .Select(e => new SavedHostedPinned(e.Start.TaskId, e.Folder, e.Clicked, e.Server!.Value, e.SentAt!.Value, e.Delivered,
                     e.Phase == Phase.Starting, e.SawRows, e.RefusedBefore, e.Start.Title, e.Start.Folder.Relative, e.Start.Folder.Origin,
-                    e.Start.Folder.Branch, e.Start.Arguments.ToList(), e.Start.Briefing, e.Start.TaskRecord) { Resume = e.Start.Resume, From = e.From, Fresh = e.Start.Folder.Fresh })
+                    e.Start.Folder.Branch, e.Start.Arguments.ToList(), e.Start.Briefing, e.Start.TaskRecord) { Resume = e.Start.Resume, From = e.From, Fresh = e.Start.Folder.Fresh, CarriesWork = e.Start.CarriesWork })
                 .ToList(),
             Moves = entries.Values.Where(e => e.Server is null && e.Start.Resume is not null).OrderBy(e => e.Start.TaskId)
                 .Select(e => new SavedHostedMove(e.Start.TaskId, e.Folder, e.Start.Resume!, e.Start.Title, e.Start.Folder.Relative,
-                    e.Start.Folder.Origin, e.Start.Folder.Branch, e.Start.Arguments.ToList()) { Target = e.Target, From = e.From, Fresh = e.Start.Folder.Fresh })
+                    e.Start.Folder.Origin, e.Start.Folder.Branch, e.Start.Arguments.ToList()) { Target = e.Target, From = e.From, Fresh = e.Start.Folder.Fresh, CarriesWork = e.Start.CarriesWork })
                 .ToList(),
         };
         var json = saved.ToJson();
