@@ -473,17 +473,18 @@ public sealed class HostedStarts : IDisposable
         }
         var now = tasks.Board.Tasks.FirstOrDefault(t => t.Id == task.Id);
         if (now is null || !now.IsOpen) return Result.Failure<string>("the task closed while Deskbar checked where it should run");
-        if (need.TryGetValue(out var answer) && answer.ThisPc && now.StartOn.HasNoValue)
+        if (need.TryGetValue(out var answer) && answer.Pins && now.StartOn.HasNoValue)
         {
-            trace($"hosted starts: {task.Id} needs this PC: {answer.Reason}".ReplaceLineEndings(" "));
-            // Pinned and said in the thread, so he sees why it did not go to a server and can take the pin off ("Start on",
-            // Automatic) if the check was wrong.
-            tasks.SetStartOn(task.Id, SessionHosting.Here).TapError(e => trace($"hosted starts: no pin on {task.Id}: {e}"));
-            tasks.Note(task.Id, $"Started on this PC: {answer.Reason} (Deskbar's placement check pinned it here; Start on, Automatic takes the pin off.)")
+            var place = answer.ThisPc ? "this PC" : answer.Where;
+            trace($"hosted starts: {task.Id} needs {place}: {answer.Reason}".ReplaceLineEndings(" "));
+            // Pinned and said in the thread, so he sees why it went where it did and can take the pin off ("Start on",
+            // Automatic) if the check was wrong. A server's pin is the same word `--on` takes: the start waits for it.
+            tasks.SetStartOn(task.Id, answer.Where).TapError(e => trace($"hosted starts: no pin on {task.Id}: {e}"));
+            tasks.Note(task.Id, $"Starts on {place}: {answer.Reason} (Deskbar's placement check pinned it there; Start on, Automatic takes the pin off.)")
                 .TapError(e => trace($"hosted starts: no note on {task.Id}: {e}"));
-            return await here();
+            if (answer.ThisPc) return await here();
         }
-        need.Tap(a => trace($"hosted starts: {task.Id} can run anywhere: {a.Reason}".ReplaceLineEndings(" ")));
+        else need.Tap(a => trace($"hosted starts: {task.Id} can run anywhere: {a.Reason}".ReplaceLineEndings(" ")));
         // Placed again with the answer in: Take now skips the check and goes on as it always did; None means this PC.
         var taken = Take(tasks.Board.Tasks.First(t => t.Id == task.Id), folder, model, clicked, here);
         return await (taken.HasValue ? taken.Value : here());

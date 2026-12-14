@@ -28,51 +28,80 @@ public sealed class PlacementCheckTests
     [Fact]
     public void This_pc_reads_as_needing_this_pc_with_its_reason()
     {
-        var need = PlacementCheck.Parse(Output("{\"where\":\"this_pc\",\"reason\":\"It reads production logs.\"}"));
+        var need = PlacementCheck.Parse(Output("{\"where\":\"this_pc\",\"reason\":\"It reads production logs.\"}"), [Server]);
 
         Assert.True(need.IsSuccess);
         Assert.True(need.Value.ThisPc);
+        Assert.Equal("here", need.Value.Where);
         Assert.Equal("It reads production logs.", need.Value.Reason);
     }
 
     [Fact]
     public void Anywhere_reads_as_not_needing_this_pc_even_in_a_code_fence()
     {
-        var need = PlacementCheck.Parse(Output("```json\n{\"where\":\"anywhere\",\"reason\":\"A code change.\"}\n```"));
+        var need = PlacementCheck.Parse(Output("```json\n{\"where\":\"anywhere\",\"reason\":\"A code change.\"}\n```"), [Server]);
 
         Assert.True(need.IsSuccess);
+        Assert.False(need.Value.Pins);
+    }
+
+    // A server the person's notes send this kind of work to (Petre: "it may actually need the remote pc, when it's about
+    // migrations in stock repo"): its name, or one of its labels, comes back as the pin.
+    [Theory]
+    [InlineData("IT-PC094")]
+    [InlineData("it-pc094")]
+    [InlineData("infisical")]
+    public void A_paired_servers_name_or_label_is_the_pin(string word)
+    {
+        var need = PlacementCheck.Parse(Output($"{{\"where\":\"{word}\",\"reason\":\"Stock migrations run there.\"}}"), [Server]);
+
+        Assert.True(need.IsSuccess);
+        Assert.True(need.Value.Pins);
         Assert.False(need.Value.ThisPc);
+        Assert.Equal(word, need.Value.Where);
     }
 
     [Theory]
+    [InlineData("{\"where\":\"VPS-9\",\"reason\":\"a machine never shown\"}")]
     [InlineData("{\"where\":\"server\",\"reason\":\"x\"}")]
     [InlineData("no JSON at all")]
     [InlineData("{\"reason\":\"no where\"}")]
     public void An_answer_that_is_neither_decides_nothing(string text) =>
-        Assert.True(PlacementCheck.Parse(Output(text)).IsFailure);
+        Assert.True(PlacementCheck.Parse(Output(text), [Server]).IsFailure);
 
     [Fact]
     public void A_run_that_reported_an_error_decides_nothing() =>
-        Assert.True(PlacementCheck.Parse(Output("{\"where\":\"this_pc\",\"reason\":\"x\"}", error: true)).IsFailure);
+        Assert.True(PlacementCheck.Parse(Output("{\"where\":\"this_pc\",\"reason\":\"x\"}", error: true), [Server]).IsFailure);
 
     // --- what it is shown and how it is called ----------------------------------------------------------------------
+
+    static readonly ServerLink Server = new(Guid.NewGuid(), "IT-PC094", new LinkStatus(LinkState.Connected, "100.64.0.2:47821"))
+    {
+        Host = new HostInfo(HostOs.Windows, "IT-PC094", "2.6.236", new ValueList<string>(["infisical"])),
+    };
 
     [Fact]
     public void The_prompt_carries_the_task_the_workspace_and_every_server_with_its_labels()
     {
-        var server = new ServerLink(Guid.NewGuid(), "IT-PC094", new LinkStatus(LinkState.Connected, "100.64.0.2:47821"))
-        {
-            Host = new HostInfo(HostOs.Windows, "IT-PC094", "2.6.236", new ValueList<string>(["infisical"])),
-        };
-
-        var prompt = PlacementCheck.Prompt(TaskOf("Answer thread 212", "Read the today page in production."), "iam.ge", "DESKTOP-1", [server]);
+        var prompt = PlacementCheck.Prompt(TaskOf("Answer thread 212", "Read the today page in production."), "iam.ge", "DESKTOP-1", [Server]);
 
         Assert.Contains("Title: Answer thread 212", prompt);
         Assert.Contains("Description: Read the today page in production.", prompt);
         Assert.Contains("Workspace: iam.ge", prompt);
         Assert.Contains("THIS PC (DESKTOP-1)", prompt);
         Assert.Contains("- IT-PC094 (labels: infisical, windows)", prompt);
-        Assert.Contains("{\"where\":\"this_pc|anywhere\"", prompt);
+        Assert.Contains("{\"where\":\"this_pc|anywhere|<server name>\"", prompt);
+        Assert.DoesNotContain("What the person says", prompt);
+    }
+
+    [Fact]
+    public void The_prompt_carries_the_persons_hints_and_this_pcs_labels()
+    {
+        var prompt = PlacementCheck.Prompt(TaskOf("Add a column"), "Stock", "DESKTOP-1", [Server],
+            "Migrations in the stock repo run on IT-PC094.", ["office"]);
+
+        Assert.Contains("What the person says each machine is for (this outranks the defaults above): Migrations in the stock repo run on IT-PC094.", prompt);
+        Assert.Contains("Its labels: office.", prompt);
     }
 
     [Fact]

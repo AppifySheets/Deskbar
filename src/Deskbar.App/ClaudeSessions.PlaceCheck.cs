@@ -25,11 +25,12 @@ public sealed partial class ClaudeSessions
         var sessionId = Guid.NewGuid().ToString();
         probeIds = probeIds.Where(pair => now - pair.Value < ProbeKept).ToImmutableDictionary().SetItem(sessionId, now);
         var workspace = task.WorkspaceId.Bind(id => manager.State.Workspaces.TryFirst(w => w.Id == id)).Map(w => w.Name).GetValueOrDefault("");
-        var arguments = PlacementCheck.Arguments(PlacementCheck.Prompt(task, workspace, Environment.MachineName, servers), sessionId);
+        var arguments = PlacementCheck.Arguments(PlacementCheck.Prompt(task, workspace, Environment.MachineName, servers,
+            manager.State.PlacementHints ?? "", manager.State.RemoteLabels), sessionId);
         var id = task.Id.ToString()[..8];
         trace?.Invoke($"claude sessions: placement check of {id}");
         return OffThread(() => cli.Run(arguments, Path.GetTempPath(), PlacementCheck.Timeout))
-            .Select(output => output.Bind(PlacementCheck.Parse).Match(
+            .Select(output => output.Bind(text => PlacementCheck.Parse(text, servers)).Match(
                 need => Maybe.From(need),
                 error =>
                 {
