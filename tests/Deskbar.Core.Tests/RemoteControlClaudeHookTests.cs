@@ -1350,6 +1350,46 @@ public class RemoteControlClaudeHookTests
         Assert.Contains($"deskbar task status {Titled("Rename the guard").Id:D} done", reply.Output);
     }
 
+    // Deskbar-reports #101 and #102: a session filing work that must run on one PC pins it as it files it, so placement
+    // honours the pin from the task's first session on. `later`, `subtask` and `add` take --on as `task start` does; the
+    // pin shows in the reply as startOn; auto is no pin; a word no machine has is refused before anything is filed.
+    [Fact]
+    public void A_filed_task_takes_its_run_on_pin()
+    {
+        var manager = Started();
+        var source = tasks.AddNote("Fix the strip", IdOf(manager, "iam.ge")).Value;
+        Said(manager, "s1", @"C:\scratch\probe", "join", source.Id.ToString());
+
+        var later = Said(manager, "s1", @"C:\scratch\probe", "later", "Answer thread 209", "--on", "DESKTOP-EUMPUNP");
+        var first = Said(manager, "s1", @"C:\scratch\probe", "later", "--on", "infisical", "Answer thread 212");
+        var subtask = Said(manager, "s1", @"C:\scratch\probe", "subtask", "Write to production", "--no-start", "--on", "here");
+        var added = Said(manager, "s1", @"C:\scratch\probe", "add", "Rotate the key", "--on", "auto");
+
+        Assert.Equal(ControlReply.Ok, later.ExitCode);
+        Assert.Contains("\"startOn\":\"DESKTOP-EUMPUNP\"", later.Output);
+        Assert.Equal("DESKTOP-EUMPUNP", Titled("Answer thread 209").StartOn.GetValueOrDefault());
+        Assert.Equal("infisical", Titled("Answer thread 212").StartOn.GetValueOrDefault());
+        Assert.Equal(ControlReply.Ok, subtask.ExitCode);
+        Assert.Equal("here", Titled("Write to production").StartOn.GetValueOrDefault());
+        Assert.Equal(ControlReply.Ok, added.ExitCode);
+        Assert.False(Titled("Rotate the key").StartOn.HasValue);
+    }
+
+    [Fact]
+    public void A_bad_run_on_word_files_nothing()
+    {
+        var manager = Started();
+        var source = tasks.AddNote("Fix the strip", IdOf(manager, "iam.ge")).Value;
+        Said(manager, "s1", @"C:\scratch\probe", "join", source.Id.ToString());
+
+        Assert.NotEqual(ControlReply.Ok, Said(manager, "s1", @"C:\scratch\probe", "later", "Answer thread 209", "--on", "my pc").ExitCode);
+        Assert.NotEqual(ControlReply.Ok, Said(manager, "s1", @"C:\scratch\probe", "subtask", "Write it", "--on", "a/b").ExitCode);
+        Assert.NotEqual(ControlReply.Ok, Said(manager, "s1", @"C:\scratch\probe", "add", "Rotate it", "--on", "a/b").ExitCode);
+        Assert.NotEqual(ControlReply.Ok, Said(manager, "s1", @"C:\scratch\probe", "later", "Answer it", "--on").ExitCode);
+
+        Assert.DoesNotContain(tasks.Board.Tasks, t => t.Title is "Answer thread 209" or "Write it" or "Rotate it" or "Answer it");
+    }
+
     // Task fa1e6a74: a note a session adds while it works says where it came from. `later` links it as related to the
     // session's own task, stored on the note and read both ways, so the task lists the note too.
     [Fact]

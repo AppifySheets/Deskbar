@@ -58,6 +58,55 @@ public sealed class SessionPlacementTests
         Assert.Equal(WantedPlace.Auto, SessionPlacement.WantedFor(Maybe<string>.None, "auto", servers));
     }
 
+    // Deskbar-reports #101 and #102: this PC's own machine name is this PC, not a server that does not exist, and a label
+    // this PC carries lets it take the start too. A server's own name or label it lacks is unchanged.
+    [Fact]
+    public void This_pcs_name_and_labels_name_this_pc_too()
+    {
+        var servers = new[] { Server("IT-PC094", labels: ["gpu"]) };
+        var me = new ThisPc("DESKTOP-EUMPUNP", ["infisical", "gpu"]);
+
+        Assert.Equal(new WantedPlace(WantedKind.Here, FromTask: true), SessionPlacement.WantedFor(Maybe.From("desktop-eumpunp"), "auto", servers, me));
+        Assert.Equal(new WantedPlace(WantedKind.Named, "infisical", true, HereToo: true), SessionPlacement.WantedFor(Maybe.From("infisical"), "auto", servers, me));
+        Assert.Equal(new WantedPlace(WantedKind.Named, "GPU", true, HereToo: true), SessionPlacement.WantedFor(Maybe.From("GPU"), "auto", servers, me));
+        Assert.Equal(new WantedPlace(WantedKind.Named, "IT-PC094", true), SessionPlacement.WantedFor(Maybe.From("IT-PC094"), "auto", servers, me));
+        // A repo's word: this PC's name is here, its label is known even while no server has it.
+        Assert.Equal(new WantedPlace(WantedKind.Here), SessionPlacement.WantedFor(Maybe<string>.None, "DESKTOP-EUMPUNP", servers, me));
+        Assert.Equal(new WantedPlace(WantedKind.Named, "infisical", HereToo: true), SessionPlacement.WantedFor(Maybe<string>.None, "infisical", servers, me));
+        // Without this PC, as every caller before this change: a server named as this PC would be is waited for.
+        Assert.Equal(new WantedPlace(WantedKind.Named, "DESKTOP-EUMPUNP", true), SessionPlacement.WantedFor(Maybe.From("DESKTOP-EUMPUNP"), "auto", servers));
+    }
+
+    [Fact]
+    public void A_label_only_this_pc_carries_runs_here_and_never_on_a_server_without_it()
+    {
+        var wanted = new WantedPlace(WantedKind.Named, "infisical", true, HereToo: true);
+
+        Assert.IsType<Placed.Here>(Place([Server("IT-PC094")], wanted));
+        Assert.IsType<Placed.Here>(Place([], wanted));
+    }
+
+    [Fact]
+    public void A_label_both_carry_goes_to_the_server_first_and_overflows_here()
+    {
+        var wanted = new WantedPlace(WantedKind.Named, "gpu", true, HereToo: true);
+
+        var free = Assert.IsType<Placed.Server>(Place([Server("IT-PC094", labels: ["gpu"])], wanted));
+        Assert.Equal("IT-PC094", free.Machine);
+        Assert.IsType<Placed.Here>(Place([Server("IT-PC094", labels: ["gpu"], busy: "cpu")], wanted));
+    }
+
+    [Fact]
+    public void A_label_this_pc_carries_waits_while_this_pc_is_over_its_line_and_a_click_runs_it_here()
+    {
+        var wanted = new WantedPlace(WantedKind.Named, "infisical", true, HereToo: true);
+        var loaded = new ThisPcLoad(95.0, 40.0, 0);
+
+        Assert.Equal("Waits for a machine with label infisical: IT-PC094 does not have label infisical, this PC is over its overflow line (CPU 95%).",
+            WaitLine(Place([Server("IT-PC094")], wanted, loaded)));
+        Assert.IsType<Placed.Here>(Place([Server("IT-PC094")], wanted, loaded, clicked: true));
+    }
+
     [Fact]
     public void Busy_is_read_as_auto() =>
         Assert.Equal(WantedPlace.Auto, SessionPlacement.WantedFor(Maybe<string>.None, "busy", [Server("IT-PC094")]));

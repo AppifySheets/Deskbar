@@ -92,7 +92,7 @@ To hand a task to Claude, pick **Start Claude on this** on its menu (right after
 
 With a server paired (see [Manage](manage.md#claude-sessions-on-another-pc)), a task's new session starts on a server first, and this PC takes it only as the overflow. To choose the machine yourself, the tasks panel's line menu and a task window's ⋯ menu have **Start on**, under **Start Claude on this** on a task no session runs. It lists **Auto** (servers first), **This PC**, each paired machine with its sessions working out of its cap, and each label the servers report. A machine that is not connected is greyed out. The tick shows where the task is set to start. Picking one sets it for the task and starts the session there; the task's later sessions start there too. Pick **Auto** to go back to the repo's setting.
 
-`deskbar.cmd task start <id> --on <machine, label, here or auto>` does the same from a script. With no server paired, the menu item does not show.
+`deskbar.cmd task start <id> --on <machine, label, here or auto>` does the same from a script. With no server paired, the menu item does not show. A Claude session that files a task which must run on one PC, `task later`, `task subtask` or `task add`, pins it with the same `--on <where>` as it files it (see [Manage](manage.md#claude-sessions-on-another-pc)).
 
 ### A workspace's folder
 

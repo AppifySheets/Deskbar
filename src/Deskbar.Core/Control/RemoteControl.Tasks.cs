@@ -179,7 +179,7 @@ public sealed partial class RemoteControl
             ["deployed", _, "--unknown"] or ["deployed", "--unknown", _] => ControlReply.Fail(
                 "task deployed <reason> --unknown is a session's form and needs --session <id>; for a task by its id it is task deployed <id> <reason>|- --unknown"),
             // A session's form typed without its --session: it cannot know whose task is meant.
-            ["done"] or ["answered"] or ["join", _] or ["new", _] or ["status-line", _] or ["ask", _] or ["ask", _, "--deploy"] or ["ask", "--deploy", _] or ["later", _] or ["subtask", ..] or ["pr", _] or ["pr", _, "--deploy"] or ["pr", _, "--remove"]
+            ["done"] or ["answered"] or ["join", _] or ["new", _] or ["status-line", _] or ["ask", _] or ["ask", _, "--deploy"] or ["ask", "--deploy", _] or ["later", ..] or ["subtask", ..] or ["pr", _] or ["pr", _, "--deploy"] or ["pr", _, "--remove"]
                 or ["issue", _] or ["issue", _, "--filed"] or ["duplicate-of", _] or ["relate", _] or ["unrelate", _] or ["deployed", _]
                 or ["fixes", _] or ["fixed-by", _]
                 or ["batch"] or ["batch", "--off"]
@@ -823,6 +823,9 @@ public sealed partial class RemoteControl
         statusLine = task.StatusLine,
         // Why its start or resume is queued, or null while nothing queues it (task 0a64f87a, WaitsToStart).
         waitsToStart = WaitsToStart(task).GetValueOrDefault(),
+        // Where its sessions start (TaskItem.StartOn, `--on`), or null for the repo's setting (Deskbar-reports #101): the
+        // session that filed it with --on reads its pin back here.
+        startOn = task.StartOn.GetValueOrDefault(),
         question = task.Question.GetValueOrDefault(),
         // Task a87891ca: the question is a deploy hand-over (`task ask --deploy`), not something to answer.
         questionIsDeploy = task.QuestionIsDeploy,
@@ -1051,6 +1054,9 @@ public sealed partial class RemoteControl
 
         // --sort-out: a free task flagged to be sorted out by a session (the add boxes' "Sort it out" target).
         public bool SortOut { get; init; }
+
+        // --on <where>: where the new task's sessions start (FiledPin, Deskbar-reports #101), as typed; checked in TaskAdd.
+        public string? On { get; init; }
     }
 
     // One positional title, then --workspace, --important and --urgent at most once each, in any order (Ruling 37: the
@@ -1064,6 +1070,7 @@ public sealed partial class RemoteControl
         ["--urgent", .. var more] when !o.Urgent => ParseAddFrom(more, o with { Urgent = true }),
         ["--parent", var p, .. var more] when o.Parent is null => ParseAddFrom(more, o with { Parent = p }),
         ["--sort-out", .. var more] when !o.SortOut => ParseAddFrom(more, o with { SortOut = true }),
+        ["--on", var on, .. var more] when o.On is null => ParseAddFrom(more, o with { On = on }),
         [var option, ..] when option.StartsWith("--", StringComparison.Ordinal) => o with { Bad = $"Unexpected {option}" },
         [var title, .. var more] when o.Title is null => ParseAddFrom(more, o with { Title = title }),
         [var extra, ..] => o with { Bad = $"Unexpected '{extra}': a title with spaces needs quotes" },
@@ -1075,6 +1082,10 @@ public sealed partial class RemoteControl
     ControlReply TaskAdd(TaskService service, string[] args, string? from, string? session = null)
     {
         var o = ParseAddFrom(args, new TaskAddOptions(null, null, null));
+        // --on is checked with everything else, before the service is touched; "auto" is no pin (StartOnPin).
+        var pin = o.On is { } where
+            ? SessionHosting.Parse(where).Map(word => word == SessionHosting.Auto ? Maybe<string>.None : Maybe.From(word))
+            : Result.Success(Maybe<string>.None);
         // The title's first line is the title and the lines below it the description (TaskText, Deskbar task b329f56a).
         // With --session it is a session's task, so a long title is refused as `new`, `later` and `subtask` refuse one; the
         // script form (no session) is a person's and is not limited.
@@ -1086,6 +1097,9 @@ public sealed partial class RemoteControl
             o.Bad is { } bad ? bad
             : o.Title is null ? "A task needs a title"
             : text.IsFailure ? text.Error
+            : pin.IsFailure ? pin.Error
+            // The sort-out session hands the task off to a fresh session in the right repo; a pin is set there, or after.
+            : o.SortOut && o.On is not null ? "--sort-out takes no --on: pin it once it is filed, with task start <id> --on <where>"
             : o.SortOut && (o.Workspace is not null || o.Parent is not null) ? "--sort-out makes a free task: it takes no --workspace or --parent"
             // A session's `task add` links the note as related to the session's own task, which a sort-out task would lose
             // (TaskService.AddSortOut makes no link), and a session filing work for later wants `task later` anyway.
@@ -1113,6 +1127,7 @@ public sealed partial class RemoteControl
                 .Bind(workspace => session is null
                     ? service.AddNote(text.Value.Title, workspace, quadrant, up.Map(t => t.Id), text.Value.Description)
                     : service.AddNoteFrom(session, text.Value.Title, workspace, quadrant, up.Map(t => t.Id), text.Value.Description)))
+            .Bind(task => FiledPinned(service, task, pin.Value))
             .Match(task => Success(Describe(task)), ControlReply.Fail);
     }
 
@@ -1222,6 +1237,23 @@ public sealed partial class RemoteControl
         var rest = words.Take(at).Concat(words.Skip(at + 2)).ToArray();
         return SessionHosting.Parse(words[at + 1]).Map(word => (word == SessionHosting.Auto ? Maybe<string>.None : Maybe.From(word), rest));
     }
+
+    // `--on <where>` ON A VERB THAT FILES A TASK (Deskbar-reports #101 and #102, Deskbar task ebc77e7a): `task later`,
+    // `task subtask` and `task add`. A session that knows the work must run on one machine (it needs a tool only that PC
+    // has, production access) used to say so only in the description, which placement never reads, and the task went to a
+    // server that could not do it. The pin is read as `task start --on` reads it (StartOnPin) and stored on the new task
+    // before anything starts it (FiledPinned), so its first session already goes where it says. No --on: no pin, the
+    // words as they came.
+    static Result<(Maybe<string> On, string[] Others)> FiledPin(string[] words) =>
+        words.Contains(StartOnFlag, StringComparer.OrdinalIgnoreCase)
+            ? StartOnPin(words)
+            : Result.Success((Maybe<string>.None, words));
+
+    // The pin FiledPin read, put on the task just filed; the task as it came when there is none.
+    static Result<TaskItem> FiledPinned(TaskService service, TaskItem made, Maybe<string> on) =>
+        on.HasValue
+            ? service.SetStartOn(made.Id, on).Map(() => service.Board.Tasks.First(t => t.Id == made.Id))
+            : Result.Success(made);
 
     ControlReply TaskStart(TaskService service, TaskSessionCommands commands, string id, Maybe<string> given, Maybe<string> model) =>
         TaskStarted(service, commands, id, given, model).Match(task => Success(Describe(task)), ControlReply.Fail);

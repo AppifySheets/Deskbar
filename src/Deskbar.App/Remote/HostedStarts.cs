@@ -387,12 +387,16 @@ public sealed class HostedStarts : IDisposable
 
     // The wanted place for a start: the task's pin, the repo's word, auto (SessionPlacement.WantedFor).
     WantedPlace Wanted(TaskItem task, string folder) =>
-        SessionPlacement.WantedFor(task.StartOn, SessionHosting.Of(manager.State.SessionHosts, folder), link.Servers);
+        SessionPlacement.WantedFor(task.StartOn, SessionHosting.Of(manager.State.SessionHosts, folder), link.Servers, Me());
+
+    // What names this PC in a pin (Deskbar-reports #101 and #102): its machine name, the one a server and a filing session
+    // know it by, and its own labels (`remote labels`), so `--on <this PC>` or `--on <a label it carries>` can run here.
+    ThisPc Me() => new(Environment.MachineName, manager.State.RemoteLabels ?? []);
 
     // One placement against these servers (the link's, or a pass's view of them, see PlaceWaiting), with the rest read now:
     // this PC's load and the overflow settings.
     Placed Place(TaskItem task, string folder, bool clicked, IReadOnlyDictionary<Guid, DateTimeOffset> skipped, IReadOnlyList<ServerLink> servers) =>
-        SessionPlacement.Place(new PlacementAsk(SessionPlacement.WantedFor(task.StartOn, SessionHosting.Of(manager.State.SessionHosts, folder), servers),
+        SessionPlacement.Place(new PlacementAsk(SessionPlacement.WantedFor(task.StartOn, SessionHosting.Of(manager.State.SessionHosts, folder), servers, Me()),
             servers, thisPc(), manager.State.Overflow, clicked, skipped, SessionPlacement.OsNeededBy(folder), ui.Now));
 
     async Task<Result<string>> Queue(TaskItem task, string folder, Maybe<string> model, bool clicked, Func<Task<Result<string>>> here)
