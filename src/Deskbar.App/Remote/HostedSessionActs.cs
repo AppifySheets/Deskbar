@@ -21,7 +21,7 @@ namespace Deskbar.App.Remote;
 //     its old waiter retired first so an orphan cannot claim the next message (task daeaa26c).
 //   * StopThenResume: listed, but its waiter lapsed; stopped, then resumed with the message.
 // Stop is the Stop button's Esc (ClaudeSessions.StopTurn): `claude stop`, then a bare resume, so the session stays with its
-// conversation, idle. End is End's (ClaudeSessions.EndSession): `claude stop` and every Claude process of the session
+// conversation, idle; a comment that arrives while it runs waits for it to finish (`escapes`). End is End's (ClaudeSessions.EndSession): `claude stop` and every Claude process of the session
 // killed; the client marks its task's entry ended by the user, so nothing on either PC brings it back on its own (the
 // keeper here never adopts a hosted session anyway, RemoteHosting.IsHosted).
 //
@@ -95,6 +95,8 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
     {
         var id = request.SessionId;
         if (rounds.ContainsKey(id)) return Result.Failure<string>("a round is already under way on it");
+        // An Esc under way owns the session's stop and resume (see `escapes`): a round's own would run beside it.
+        if (escapes.ContainsKey(id)) return Result.Failure<string>("its turn is being stopped");
         var listed = await Listed();
         var road = KeepWarm.RoadOf(listed.TryFirst(agent => agent.SessionId == id), () => !inbox.Lapsed(id), () => !inbox.Waiting(id));
         if (road.IsFailure) return Result.Failure<string>(road.Error);
@@ -172,13 +174,23 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
     async Task<Result<HostedActOutcome>> Comment(HostedActRequest request)
     {
         var id = request.SessionId;
+        // An Esc under way finishes first (see `escapes`): its resume has no prompt, so planning now would put this comment
+        // into an inbox nothing reads. Its outcome does not matter here; the plan below reads the session as it is after it.
+        // Guarded (review of the branch, finding 3): an Esc that faulted is no reason for the comment to fail as well.
+        if (escapes.TryGetValue(id, out var escape))
+            try { await escape; }
+            catch (Exception e) { trace($"hosted acts: the Esc of {id} the comment waited for failed: {e.Message}"); }
         if (request.StopsTurn && !ResumedLately(id) && !stopping.Contains(id))
         {
             stopping = stopping.Add(id);
             try
             {
                 var listed = await Listed();
-                if (listed.TryFirst(agent => agent.SessionId == id) is { HasValue: true } row
+                // Asked again after the await (review of task c3b6dee9's branch, finding 2a): comments that waited for one
+                // Esc all go on at once, and an unticked one among them may have resumed the session meanwhile. Stopping it
+                // now would kill the turn that comment just started; this one settles into its inbox instead.
+                if (!ResumedLately(id)
+                    && listed.TryFirst(agent => agent.SessionId == id) is { HasValue: true } row
                     && row.Value is { Background: true, HasProcess: true }
                     && await StopAndSend(request, listed, row.Value) is { HasValue: true } sent)
                     return sent.Value;
@@ -197,7 +209,8 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         // Idle as the client judges its own sessions (review of the branch, finding 2): a turn that is over, even with a
         // background job of its own still running (listed Busy, state "done"), and not waiting on a dialog. Such a
         // session's waiter is alive, so it must be retired before the stop.
-        var idle = row is { TurnOver: true, WaitsOnPrompt: false };
+        // Or brought back by an Esc moments ago (EscapedLately): idle with no waiter, though listed busy for a while.
+        var idle = row is { TurnOver: true, WaitsOnPrompt: false } || EscapedLately(id);
         // An idle session's waiter is alive and polling: retired BEFORE the stop, or it could claim something put in the
         // inbox while `claude stop` runs and hand it to the process being killed (CommentWaker's STOP AND SEND, task b237f02f).
         if (idle) inbox.Retire(id);
@@ -248,7 +261,9 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         // turn is over makes no tool call: on 2026-12-13 a session that ended its turn with a 30-minute Monitor running and
         // no waiter took "dude" into that file at 09:53 and read it only at 10:07, after "hey" had restarted it. TurnOver
         // sends such a comment by the usual road below, where a live waiter takes it at once and a lapsed one means a resume.
-        var inTurn = listed.Any(agent => agent.SessionId == request.SessionId && agent is { HasProcess: true, TurnOver: false });
+        // A session an Esc brought back moments ago is in no turn, however busy the list calls it (EscapedLately).
+        var escaped = EscapedLately(request.SessionId);
+        var inTurn = !escaped && listed.Any(agent => agent.SessionId == request.SessionId && agent is { HasProcess: true, TurnOver: false });
         if (request.IntoTurnOnly && !inTurn) return Result.Failure<string>("its turn is over");
         if (request.TurnAgeMs is { } age && inTurn)
         {
@@ -281,8 +296,17 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         // do the same. Not every row without a transcript (review): an ended session stays listed with no process, and its
         // inbox would be read by nobody, so that one keeps the plain refusal.
         var unbegun = !settling && request.WaitsAtStart && row.HasValue && !sessions.TranscriptExists(session);
+        // AFTER AN ESC (Deskbar task c3b6dee9, review of the branch, finding 1): the bare resume leaves the session idle with
+        // its waiter retired, but `claude agents` reports a session just resumed as busy for up to 30 s (ClaudeAgents), and
+        // PlanFor never stops a busy one: the comment would go into an inbox nobody reads. So within Settle of the Esc the
+        // session is stopped and resumed with the comment, as one whose waiter lapsed. Not once a comment resumed it since
+        // (settling): that turn reads the inbox at its Stop.
+        var afterEscape = !settling && escaped
+            && row is { HasValue: true, Value: { Background: true, HasProcess: true, WaitsOnPrompt: false, ShortId.HasValue: true } };
         var plan = settling || unbegun
             ? new WakePlan.Inbox(request.SessionId)
+            : afterEscape
+                ? new WakePlan.StopThenResume(session, row.Value.ShortId.Value)
             : jobOnly
                 ? new WakePlan.StopThenResume(session, row.Value.ShortId.Value)
                 : CommentWake.PlanFor([session], listed.ToList(), sessions.TranscriptExists, inbox.Lapsed);
@@ -352,7 +376,7 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         if (!inbox.Unread(id)) return nothing;
         var listed = await Listed();
         // Checked after the list's await: a ticked comment's stop or a resume of this server's may have started meanwhile.
-        if (stopping.Contains(id) || ResumedLately(id)) return nothing;
+        if (stopping.Contains(id) || ResumedLately(id) || escapes.ContainsKey(id)) return nothing;
         var row = listed.TryFirst(agent => agent.SessionId == id);
         if (!InboxPickup.Missed(inbox.Unread(id), handedTo, inbox.Generation(id), row)) return nothing;
         trace($"hosted acts: the inbox of {id} went unclaimed for {InboxPickup.Within.TotalSeconds:0} s while it was idle, so its waiter is gone; restarting it with the inbox");
@@ -379,18 +403,63 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         finally { stopping = stopping.Remove(id); }
     }
 
+    // ESC UNDER WAY, BY SESSION (Deskbar task c3b6dee9). The Stop act's whole run, its stop and its prompt-less resume, so a
+    // comment arriving meanwhile can wait for it (Comment) and the pickup net and keep-warm rounds can leave it alone.
+    //
+    // Why a wait and not the Settle mark the Stop act used to set (MarkResumed, review of task 1f44bfaa's branch): Settle
+    // means "a turn this server started will read the inbox at its Stop". Esc resumes the session with NO prompt, so no turn
+    // runs, no Stop hook registers a waiter, and nothing ever reads that inbox. On 2026-12-14 at 08:23 UTC the user pressed
+    // Stop on a session hosted on IT-PC094 and sent a ticked "stop" a moment later: the Stop act stopped the turn, the ticked
+    // comment found the session "resumed lately", skipped its own stop, went into the inbox, and WatchPickup skipped it as
+    // settling too. The page said "sent, not read yet" until someone typed in the session's terminal three minutes later.
+    // Waiting for the Esc instead lets the comment plan against what is really there afterwards: an idle session whose waiter
+    // was retired, which a ticked comment restarts with its words (StopAndSend, idle) and an unticked one stops and resumes
+    // with them (CommentWake.PlanFor, waiter lapsed). Comments that waited go on together; the ones after the first
+    // settle behind it (`stopping`, and ResumedLately asked again after the list), so the session is not stopped twice
+    // beside the Esc's own resume, which is what the mark was for. A comment planned just BEFORE the Esc began is not
+    // covered: as before, it takes the road it planned. UI thread only.
+    ImmutableDictionary<string, Task<Result<string>>> escapes = ImmutableDictionary<string, Task<Result<string>>>.Empty;
+
     // Esc: the turn stopped, the session brought back idle with its conversation (no prompt, so no turn and no model call).
-    async Task<Result<string>> Stop(HostedActRequest request)
+    // Registered in `escapes` before its first await and removed once it is over, whatever the outcome.
+    Task<Result<string>> Stop(HostedActRequest request)
     {
+        var id = request.SessionId;
+        if (escapes.TryGetValue(id, out var already)) return already;
+        var escape = Escape(request);
+        // A stop that finished without awaiting anything is already complete: nothing to register.
+        if (escape.IsCompleted) return escape;
+        escapes = escapes.SetItem(id, escape);
+        return Forgotten(id, escape);
+    }
+
+    // The Esc's result, once `escapes` no longer holds it (still on the UI thread: the await resumes on its context).
+    async Task<Result<string>> Forgotten(string sessionId, Task<Result<string>> escape)
+    {
+        try { return await escape; }
+        finally { escapes = escapes.Remove(sessionId); }
+    }
+
+    // When each session's Esc brought it back idle, for EscapedLately. UI thread only.
+    ImmutableDictionary<string, DateTimeOffset> escaped = ImmutableDictionary<string, DateTimeOffset>.Empty;
+
+    bool EscapedLately(string sessionId) => escaped.TryGetValue(sessionId, out var at) && DateTimeOffset.UtcNow - at < Settle;
+
+    async Task<Result<string>> Escape(HostedActRequest request)
+    {
+        // A ticked comment's stop or the pickup net's restart is under way (review of the branch, finding 2b): a second stop
+        // beside it would fork the session or kill the turn it is starting. Refused as the local Stop button refuses one
+        // while a resume is in flight (ClaudeSessions.StopTurnNow).
+        if (stopping.Contains(request.SessionId))
+            return Result.Failure<string>("Deskbar is handing the session a comment right now. Try again in a moment.");
         var listed = await Listed();
         if (!Runs(listed, request.SessionId)) return Result.Failure<string>("Claude is not running on the other PC for this task.");
-        // Marked before the stop (review of task 1f44bfaa's branch): a ticked comment during this stop and resume would
-        // otherwise stop the session a second time and resume it beside this one. It settles into the inbox instead.
-        MarkResumed(request.SessionId);
         var stopped = await StopFirst(ShortIdOf(request, listed));
         if (stopped.IsFailure) return Result.Failure<string>($"Claude's turn could not be stopped: {stopped.Error}");
         inbox.Retire(request.SessionId);
         var back = await sessions.RunAndFind(["--bg", "--resume", request.SessionId], request.Folder, request.SessionId);
+        if (back.IsSuccess)
+            escaped = escaped.Where(pair => DateTimeOffset.UtcNow - pair.Value < Settle).ToImmutableDictionary().SetItem(request.SessionId, DateTimeOffset.UtcNow);
         return back.IsSuccess
             ? Result.Success(HostedActRoad.Stopped)
             : Result.Failure<string>($"Claude's turn was stopped, but the session could not be resumed: {back.Error}");
