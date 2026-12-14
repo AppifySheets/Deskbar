@@ -299,12 +299,18 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         // resumed, so the comment was not sent to Claude": wrong, since the session is there and only waits, and the
         // comment was dropped. On the report's task the person asked "what is going on" twice and got that line each time.
         // For a session the last poll judged waiting (RemoteHosting's lastWaiting, HostedBook.WaitsAtStart: listed with no
-        // process, no transcript, its job not final and begun within a day) the comment goes into its inbox instead: once
+        // process, no transcript written by its job, its job not final and begun within a day) the comment goes into its inbox instead: once
         // the question is answered the session begins, and its first turn's Stop hook hands the comment over. No resume and
         // no stop: either would start the session into the same question. Nor a pickup watch, whose stop and resume would
         // do the same. Not every row without a transcript (review): an ended session stays listed with no process, and its
         // inbox would be read by nobody, so that one keeps the plain refusal.
-        var unbegun = !settling && request.WaitsAtStart && row.HasValue && !sessions.TranscriptExists(session);
+        // The poll's verdict (request.WaitsAtStart) is the whole test, with no "and no transcript here" on top (Deskbar task
+        // 64568c3b): a session moved to this PC waits at its start WITH a transcript, the copy of its conversation, and
+        // the poll already checked that nothing in it is newer than the job. With the extra check, a comment to such a
+        // session went to PlanFor, whose resume starts it into the same question. The verdict is up to one poll old, so
+        // the row as listed now must still have no process: a session that began since the poll has one, and a comment to
+        // it must not go into an inbox it may never read (review of the branch).
+        var unbegun = !settling && request.WaitsAtStart && row is { HasValue: true, Value.HasProcess: false };
         // AFTER AN ESC (Deskbar task c3b6dee9, review of the branch, finding 1): the bare resume leaves the session idle with
         // its waiter retired, but `claude agents` reports a session just resumed as busy for up to 30 s (ClaudeAgents), and
         // PlanFor never stops a busy one: the comment would go into an inbox nobody reads. So within Settle of the Esc the

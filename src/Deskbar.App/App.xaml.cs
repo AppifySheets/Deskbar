@@ -3195,10 +3195,11 @@ public partial class App : Application
             outcomeOf: shortId => Core.Remote.HostedOutcome.Of(Path.Combine(ClaudeConfigHome, "jobs"), shortId),
             // And tells a session waiting on a question at its start from an ended one (Deskbar task d077ef48,
             // HostedBook.Seen): when its job began, the job folder's creation time. The short id is checked to be a plain
-            // name, since it came from a process's output and becomes part of a path.
+            // name, since it came from a process's output and becomes part of a path. In UTC, as the transcript's write time is
+            // read (RemoteHosting.TranscriptWritten), so a daylight-saving change cannot turn the two round.
             jobBegan: shortId => shortId.Length > 0 && shortId.All(char.IsAsciiLetterOrDigit)
                 && Path.Combine(ClaudeConfigHome, "jobs", shortId) is var folder && Directory.Exists(folder)
-                    ? Maybe.From(new DateTimeOffset(Directory.GetCreationTime(folder)))
+                    ? Maybe.From(new DateTimeOffset(Directory.GetCreationTimeUtc(folder)))
                     : Maybe<DateTimeOffset>.None,
             // And says on each running row whether words still wait in that session's inbox or mid-turn file here (Deskbar
             // task e27d08ab), so the client turns the comments its waiter took from "sent" to "read". File looks only, safe

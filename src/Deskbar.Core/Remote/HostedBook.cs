@@ -127,15 +127,26 @@ public sealed record HostedBook(ValueList<HostedSession> Sessions)
     public static bool Waits(string? problem) => problem is not null && WaitingAtStart.Says(problem);
 
     /// <summary>
-    /// The files' half of the waiting test (Seen's waitsAtStart), for a session listed with no process: it has NO transcript
-    /// (a session that ever took a turn has one, WaitingAtStart), its job record exists and is not final (a finished job's
-    /// record says done, stopped or failed; HostedOutcome.IsFinal), and the job began within KeepEnded, so a job that died
-    /// without writing its last state is not taken for a waiting one for ever.
+    /// The files' half of the waiting test (Seen's waitsAtStart), for a session listed with no process: this job has written
+    /// NO transcript (none at all, or one last written before the job began, see below), its job record exists and is not
+    /// final (a finished job's record says done, stopped or failed; HostedOutcome.IsFinal), and the job began within
+    /// KeepEnded, so a job that died without writing its last state is not taken for a waiting one for ever.
     /// </summary>
-    public static bool WaitsAtStart(Maybe<HostedOutcome> job, Maybe<DateTimeOffset> jobBegan, bool transcriptExists, DateTimeOffset now) =>
-        !transcriptExists
-        && job is { HasValue: true, Value.IsFinal: false }
-        && jobBegan.Map(began => now - began <= KeepEnded).GetValueOrDefault(false);
+    /// <remarks>
+    /// <paramref name="transcriptWritten"/> is when the session's transcript was last written, none when it has none.
+    /// A FRESH start that waits has no transcript. A MOVED session (SessionMover, "Restart on") always has one: its
+    /// conversation is copied here before `claude --bg --resume` runs. So "no transcript" alone read every moved session
+    /// that stopped at a start question as ended once ResumeGrace ran out (Deskbar task 64568c3b, IT-PC094 2026-12-14: the
+    /// job began 13:36:42 UTC, its record said "stuck on a startup dialog", the copied transcript was last written
+    /// 13:36:16, and the row ended at 13:38:56, so the client gave the move up while the session sat at the question).
+    /// What tells "has not begun" for both is the same: nothing in the transcript is newer than the job. A session that
+    /// took a turn in this job wrote to its transcript after the job began.
+    /// </remarks>
+    public static bool WaitsAtStart(Maybe<HostedOutcome> job, Maybe<DateTimeOffset> jobBegan, Maybe<DateTimeOffset> transcriptWritten, DateTimeOffset now) =>
+        job is { HasValue: true, Value.IsFinal: false }
+        && jobBegan.HasValue
+        && now - jobBegan.Value <= KeepEnded
+        && transcriptWritten.Map(written => written < jobBegan.Value).GetValueOrDefault(true);
 
     // A poll of `claude agents`. A record whose session is listed with a process is running (again, if it had ended) and
     // learns its session id and busy state; listed without one, its process is gone and it has ended, UNLESS
@@ -146,10 +157,10 @@ public sealed record HostedBook(ValueList<HostedSession> Sessions)
     // THE WAITING CASE (Deskbar task d077ef48, measured on IT-PC094 on 2026-12-13 with CLI 2.1.346). A hosted start in a
     // repo whose .mcp.json servers were never approved on the server stops at Claude Code's approval question: its process
     // runs, but `claude agents --json` lists it with no "pid" (as Deskbar-reports #32 found for local starts, WaitingAtStart),
-    // its job record says "stuck on a startup dialog" with a state that is not final, and it has no transcript. Read as
+    // its job record says "stuck on a startup dialog" with a state that is not final, and it has no transcript (or, moved here, only one older than its job: WaitsAtStart). Read as
     // ended, the client saw nothing running, the session was idle on the server for hours, and nobody was asked anything.
     // It stays running instead, with WaitingProblem, so both PCs count it and the server's own panel offers Open Claude on
-    // it, which is where the question is answered. The test itself (no transcript, a job record that is not final, a recent
+    // it, which is where the question is answered. The test itself (no transcript written by the job, a job record that is not final, a recent
     // start) needs files, so the caller makes it (RemoteHosting.WaitsAtStart); it is asked only of a row with no process.
     //
     // A LIST OLDER THAN THE RECORD (Deskbar task 38c80a1e, IT-PC094 on 2026-12-13). `readAt` is when the list was asked for
