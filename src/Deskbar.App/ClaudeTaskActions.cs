@@ -2075,7 +2075,7 @@ public sealed class ClaudeTaskActions : IDisposable
             }, e => $"Deskbar could not write the command's script into {runFolder}: {e.Message}")
             .Bind(() => Launch(task.WorkspaceId, CommandRun.Window(folder, runFolder, run.Command, tools), CommandRun.Console(folder, runFolder, run.Command, tools))
                 .MapError(e => $"Deskbar could not open a terminal to run the command:\n\n{e}"))
-            .Map(() => Ended(runFolder));
+            .Map(() => Ended(runFolder, run));
     }
 
     /// <summary>
@@ -2090,7 +2090,9 @@ public sealed class ClaudeTaskActions : IDisposable
     string DescribeLocalRun(Guid taskId, CommandToRun run) =>
         $"Run in {CommandRun.NameOf(CommandRun.ShellOn(run.Shell, seams.RunTools()))}, in a new terminal\n" +
         $"Folder: {Current(taskId).Map(RunFolderOf).GetValueOrDefault(Home)}\n" +
-        "The output goes back to the session when it ends";
+        (run.Private
+            ? "Private: only the exit code goes back to the session; the output stays in the terminal"
+            : "The output goes back to the session when it ends");
 
     // The folder a task's command runs in: the folder its session works in (the latest live one, else the latest one),
     // where the session wrote the command for; else where a new session on it would start; else the user's home.
@@ -2110,13 +2112,14 @@ public sealed class ClaudeTaskActions : IDisposable
 
     // The run's end: exit.txt appearing with a number in it (the wrapper writes it after the output is complete), read
     // once a second; then the output, read as the window showed it, made into the reply. The run folder goes when it ends
-    // or is given up.
-    static IObservable<string> Ended(string runFolder) =>
+    // or is given up. A private run (Deskbar-reports #82) wrote no output.txt and replies with its exit code alone.
+    static IObservable<string> Ended(string runFolder, CommandToRun run) =>
         Observable.Interval(RunPoll)
             .Select(_ => TextOf(System.IO.Path.Combine(runFolder, CommandRun.ExitFile)))
             .Where(exit => exit.HasValue && int.TryParse(exit.Value.Trim(), out _))
             .Take(1)
-            .Select(exit => CommandRun.Reply(TextOf(System.IO.Path.Combine(runFolder, CommandRun.OutputFile)).GetValueOrDefault(""),
+            .Select(exit => CommandRun.ReplyOf(run,
+                run.Private ? "" : TextOf(System.IO.Path.Combine(runFolder, CommandRun.OutputFile)).GetValueOrDefault(""),
                 CommandRun.ExitCodeOf(exit.Value)))
             .Timeout(RunGivenUp, Observable.Empty<string>())
             .Finally(() => Result.Try(() => System.IO.Directory.Delete(runFolder, recursive: true)));

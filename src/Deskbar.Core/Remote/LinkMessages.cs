@@ -455,7 +455,10 @@ public sealed record TranscriptPutDone(Guid Move, long Length, string? Error) : 
 
 // Client to server: run Command in Shell (a CommandShell's name) for task TaskId, in the folder the server's hosted session
 // SessionId works in, headless. Id names the run; every RunOutput carries it back.
-public sealed record RunCommand(Guid Id, Guid TaskId, string SessionId, string Shell, string Command) : LinkMessage;
+// Private (Deskbar-reports #82): the fence said `private`, so the server keeps no output file and sends no output, only the
+// exit code. Optional with a default, so an older client's message still reads; an older server ignores it and sends the
+// output anyway, which the client then drops (RemoteRunSender), so nothing of it reaches the task either way.
+public sealed record RunCommand(Guid Id, Guid TaskId, string SessionId, string Shell, string Command, bool Private = false) : LinkMessage;
 
 // Server to client: output of run Id as it came (Text, maybe empty), in order by Seq from 0. The last one carries ExitCode;
 // Error, on a last one, says why the command never ran (no record of the session, a script that could not be written).
