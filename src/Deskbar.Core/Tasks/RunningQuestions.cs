@@ -28,7 +28,9 @@ namespace Deskbar.Core.Tasks;
 //     must also ask nothing else (no "?" outside its links);
 //   * the task records at least one pull request of this build's repository, and its change runs as a whole
 //     (RunningChanges.Of says Running: every recorded pull request merged and in this build, or, for another repository,
-//     reported deployed). A task that also waits on another app's redeploy is not settled by Deskbar's own version;
+//     reported deployed). A task that also waits on another app's redeploy is not settled by Deskbar's own version,
+//     unless the question asks for this repository's release by name and names no other app (Deskbar-reports #98,
+//     RunsHere): then this repository's part running is the install it asked for;
 //   * every pull request the question links is one the task records (its own work, covered by the line above). A question
 //     linking anything else ("merge [#712] next") is about that link and is left to its own watch;
 //   * it asks nothing besides the update: no "?" outside its links (Deskbar-reports #28, see A QUESTION THAT ALSO ASKS
@@ -44,7 +46,9 @@ namespace Deskbar.Core.Tasks;
 // question was 24 seconds younger than the build, so the rule above left it alone, and the user, already on 2.6.158,
 // had to file a task saying "i'm already on that version". A hand-over marked --deploy that names a version is not
 // "about something else": it asks for exactly that install, and the session read the old version just before asking. So
-// such a question is settled whenever it was asked, as long as the version it names is the one this build runs. The
+// such a question is settled whenever it was asked, as long as the version it names is the one this build runs, it
+// also names the older build the session read, and it came within minutes of the start (Deskbar-reports #97: a
+// hand-over for an install on ANOTHER machine names this build's version too, NamesTheInstall). The
 // age rule still guards every unmarked question and every hand-over that names no version ("redeploy the site", asked by
 // a task that also records a Deskbar pull request, is not answered by Deskbar's own version).
 //
@@ -123,8 +127,8 @@ public static class RunningQuestions
         IReadOnlyDictionary<string, PullRequestArrival> facts, DateTimeOffset runningSince) =>
         board.Tasks
             .Where(task => Settles(task, build, facts, runningSince))
-            .Select(task => (Task: task, Ours: Ours(task, build, facts)))
-            .Select(x => new RunningSettlement(x.Task.Id, x.Task.Question.Value, Note(build, x.Ours), WakeText(build, x.Ours)))
+            .Select(task => (Task: task, Ours: Ours(task, build, facts), Pending: Pending(task, build, facts)))
+            .Select(x => new RunningSettlement(x.Task.Id, x.Task.Question.Value, Note(build, x.Ours), WakeText(build, x.Ours, x.Pending)))
             .ToArray();
 
     /// <summary>Whether the running build settles the task's question (see the rule in the header).</summary>
@@ -132,15 +136,54 @@ public static class RunningQuestions
         DateTimeOffset runningSince) =>
         task is { IsOpen: true, Status: TaskStatus.WaitingOnYou, Question.HasValue: true, QuestionOptions.Count: 0 }
         && AsksForThisUpdate(task, build)
-        && (task.WaitingSince.GetValueOrDefault(task.Raised) < runningSince || NamesTheInstall(task, build))
+        && (task.WaitingSince.GetValueOrDefault(task.Raised) < runningSince || NamesTheInstall(task, build, runningSince))
         && Ours(task, build, facts).Count > 0
         && AskedPullRequests.In(task.Question.Value).All(link => task.PullRequests.Any(p => p.Key == link.Key))
         // A question that asks something besides the install (a "?" outside its links) is a decision, and no version
         // makes it (Deskbar-reports #28, see A QUESTION THAT ALSO ASKS FOR DECISIONS above).
         && !AskedPullRequests.AsksSomethingElse(task.Question.Value)
-        // Arrived, not Of: whether the change runs, not whether the line shows the disc (Of takes it off a task the user
-        // wrote on after an earlier deploy report, task b6c34eb5, and that task's update question must still settle).
-        && RunningChanges.Arrived(task, build, facts).Stage == DeliveryStage.Running;
+        && RunsHere(task, build, facts);
+
+    // Whether the change the question asks to install runs in this build. Arrived, not Of: whether the change runs, not
+    // whether the line shows the disc (Of takes it off a task the user wrote on after an earlier deploy report, task
+    // b6c34eb5, and that task's update question must still settle).
+    //
+    // THE DESKBAR INSTALL ON A TASK THAT ALSO CHANGED ANOTHER APP (Deskbar-reports #98, 2026-12-13). Task df176d67 recorded
+    // Deskbar #1053 and a colleague's gepha-geo/stock #730 (only the source of the link it fixed), and asked "Install
+    // Deskbar [v2.6.191](.../AppifySheets/Deskbar/releases/tag/v2.6.191) ... the running copy is 2.6.190". Arrived wants
+    // EVERY recorded pull request running, and nobody ever reports stock #730 deployed, so with 2.6.231 running four days
+    // later the question still waited; its session had ended, and DeployWaits leaves such a task alone. A question that
+    // asks for THIS repository's release (AsksForThisRelease) is answered once this repository's part runs, whatever the
+    // other app's deploy: that deploy is not what the user was asked for. Only from Merged (or Unchecked, its session
+    // said it cannot see the other deploy): Arrived turns a task back at work after an earlier Done into None, and one
+    // with a pull request still open into None too, and both stay unsettled. The session hears that the other pull
+    // requests are not reported deployed (WakeText), so settling the install does not report them.
+    static bool RunsHere(TaskItem task, RunningBuild build, IReadOnlyDictionary<string, PullRequestArrival> facts) =>
+        RunningChanges.Arrived(task, build, facts).Stage switch
+        {
+            DeliveryStage.Running => true,
+            DeliveryStage.Merged or DeliveryStage.Unchecked => AsksForThisRelease(task, build)
+                && Shipped(task, facts).Where(build.Builds).All(l => facts.TryGetValue(l.Key, out var fact) && fact.Running),
+            _ => false,
+        };
+
+    // The task's recorded pull requests that shipped or may still ship: every one but those closed without a merge.
+    static IReadOnlyList<PullRequestLink> Shipped(TaskItem task, IReadOnlyDictionary<string, PullRequestArrival> facts) =>
+        RunningChanges.Watched(task).Where(l => !(facts.TryGetValue(l.Key, out var fact) && fact.State == PullRequestState.Closed)).ToArray();
+
+    // Whether the question asks for this repository's release by name (Deskbar-reports #98, see RunsHere): it links one
+    // of its releases (".../AppifySheets/Deskbar/releases/tag/v2.6.191") or writes the repository's name right before a
+    // version ("Deskbar v2.6.191", "Deskbar [v2.6.191](...)", "Deskbar 2.6.191"), and it does not name the repository of
+    // any other pull request the task records ("Update Deskbar to v2.6.77 and redeploy the portal" asks for the portal's
+    // deploy too, which this build cannot answer).
+    static bool AsksForThisRelease(TaskItem task, RunningBuild build) =>
+        task.Question.Value is var question
+        && (Regex.IsMatch(question, $@"github\.com/{Regex.Escape(build.Owner)}/{Regex.Escape(build.Repo)}/releases/tag/v?\d+\.\d+\.\d+",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)
+            || Regex.IsMatch(question, $@"\b{Regex.Escape(build.Repo)}\s+\[?v?\d+\.\d+\.\d+",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+        && RunningChanges.Watched(task).Where(l => !build.Builds(l))
+            .All(l => !Regex.IsMatch(question, $@"\b{Regex.Escape(l.Repo)}\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant));
 
     // A deploy hand-over that names THIS build's version (task 23b1f7de, THE HAND-OVER THAT RACED THE UPDATE): it asks for
     // that very install, so it is settled even when asked after this build started. Exactly this version, not merely one
@@ -148,11 +191,32 @@ public static class RunningQuestions
     // else ("update Claude Code to 2.1.40", "2.1.40" being below 2.6.158), and the age rule must still guard it. Nor may
     // it ask anything more ("install v2.6.158, then does the chip turn violet?"), which AsksForThisUpdate does not check
     // when a version is named.
-    static bool NamesTheInstall(TaskItem task, RunningBuild build) =>
+    //
+    // ONLY A RACE, NOT AN INSTALL ELSEWHERE (Deskbar-reports #97, 2026-12-13). Task 86c23055 made Deskbar start on Windows
+    // 10, and once 2.6.231 ran on this PC its session asked, with --deploy, "Install [Deskbar v2.6.231](...) on the Windows
+    // 10 PC over RDP, then turn the server on and pair it". The question named this build's version and was asked after
+    // the start, so this exception settled it at once, as "this Deskbar runs 2.6.231": evidence about this PC, for an
+    // install on another machine. What tells the race apart is what the session believed when it asked: in 23b1f7de it
+    // had just read the old build and said so ("The running app is still 2.6.157"); in 86c23055 it knew this PC already
+    // ran 2.6.231 and named no other version. So the exception now needs both marks of the race: the question names a
+    // version below the one it asks for (the build the session read), and it was asked soon after this build started
+    // (RaceWindow; 23b1f7de's ask came 24 seconds after). Anything else asked after the start falls back to the age rule
+    // and waits for its session, which can see the other machine and report the deploy itself.
+    static bool NamesTheInstall(TaskItem task, RunningBuild build, DateTimeOffset runningSince) =>
         task.QuestionIsDeploy
         && AskedVersion(task.Question.Value) is { HasValue: true } named
         && Version.TryParse(build.Version, out var running) && named.Value == running
+        && ReadAnOlderBuild(task.Question.Value, named.Value)
+        && task.WaitingSince.GetValueOrDefault(task.Raised) - runningSince <= RaceWindow
         && !AskedPullRequests.AsksSomethingElse(task.Question.Value);
+
+    // How long after this build started a hand-over can still have raced it (see NamesTheInstall): the session read the
+    // running version, wrote the question and asked it, a minute or two at most; ten leaves room for a slow turn.
+    static readonly TimeSpan RaceWindow = TimeSpan.FromMinutes(10);
+
+    // Whether the question names a version below the one it asks for: the running build the session read before asking.
+    static bool ReadAnOlderBuild(string question, Version asked) =>
+        VersionToken.Matches(question).Any(m => Version.TryParse(m.Groups["v"].Value, out var named) && named < asked);
 
     // The task's recorded pull requests of this build's repository that the running build carries: what the thread line
     // and the session are told. Only the ones GitHub's answer says run here (PullRequestArrival.Running), so one closed
@@ -175,10 +239,22 @@ public static class RunningQuestions
     /// What the session hears: its change runs in this Deskbar, which is the deploy's evidence, so it reports the deploy
     /// and finishes in the briefing's order. The version and commit are given so the report can quote them.
     /// </summary>
-    public static string WakeText(RunningBuild build, IReadOnlyList<PullRequestLink> links) =>
+    /// <remarks>
+    /// A task that also records another app's pull request not reported deployed (<paramref name="pending"/>, Deskbar-reports
+    /// #98, see RunsHere) hears that only Deskbar's part runs: `task deployed` stamps every recorded pull request
+    /// (TaskBoard.MarkDeployed), so it must check the others before it reports.
+    /// </remarks>
+    public static string WakeText(RunningBuild build, IReadOnlyList<PullRequestLink> links, IReadOnlyList<PullRequestLink>? pending = null) =>
         $"Your question is settled: the running Deskbar is now {build.Version}+{build.Commit}, which carries "
         + Joined(links.Select(l => $"{l.Label} ({l.Url})").ToArray())
-        + ". That is the deploy: report it with task deployed (the running version is the evidence), then finish as your briefing says. The question is answered already, so do not run task answered or ask again.";
+        + (pending is { Count: > 0 }
+            ? $". That is Deskbar's part only: {Joined(pending.Select(l => $"{l.Label} ({l.Url})").ToArray())} {(pending.Count == 1 ? "is" : "are")} not reported deployed. Check where it runs before you report the deploy with task deployed, or, if it is not your task's change or nobody will deploy it, say so in the status line; then finish as your briefing says."
+            : ". That is the deploy: report it with task deployed (the running version is the evidence), then finish as your briefing says.")
+        + " The question is answered already, so do not run task answered or ask again.";
+
+    // The task's pull requests in other repositories that shipped and are not reported deployed (see WakeText).
+    static IReadOnlyList<PullRequestLink> Pending(TaskItem task, RunningBuild build, IReadOnlyDictionary<string, PullRequestArrival> facts) =>
+        Shipped(task, facts).Where(l => !build.Builds(l) && task.Deployed.All(d => d.Key != l.Key)).ToArray();
 
     // "a", "a and b", "a, b and c".
     static string Joined(IReadOnlyList<string> parts) =>
