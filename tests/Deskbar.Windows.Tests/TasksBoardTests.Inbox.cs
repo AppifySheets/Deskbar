@@ -1509,6 +1509,41 @@ public partial class TasksBoardTests
         Assert.DoesNotContain(Inside(t.Window.InboxPage).OfType<FrameworkElement>(), e => Equals(e.Tag, TasksWindow.PageServerChipTag));
     });
 
+    // Deskbar-reports #86 (Deskbar task be7c23d5): the page open on a pinned task that runs on this PC was put back into
+    // the list under "Only tasks running on" a server (TaskViews.WithOpenPage), so the filter showed a task that never ran
+    // there. A machine chip clicked while that page is open lists only the server's tasks; the page is not kept.
+    [Fact]
+    public void A_server_filter_does_not_keep_an_open_page_of_a_task_running_here() => StaThread.Run(() =>
+    {
+        var server = Guid.NewGuid();
+        using var t = Build(workingOf: _ => 0, servers: () => [server], machineOf: id => id == server ? Maybe.From("IT-PC094") : Maybe<string>.None);
+        var k = InboxTasks(t);
+        var hosted = t.Tasks.Create("Runs on the server", t.Gepha, Session("s-hosted") with { Host = server }).Value.Id;
+        t.Tasks.PinOnTop(k.Idle, true);
+        t.Controller.Show();
+        ChooseInbox(t);
+        t.Controller.ShowTask(k.Idle);
+        Assert.Equal(k.Idle, t.Window.InboxPageShown);
+
+        t.Controller.FilterMachine(Machine.Of(server));
+
+        Assert.Equal([hosted], t.Window.InboxShown!.Lines.Select(l => l.Id));
+        Assert.Null(t.Window.InboxPageShown);
+
+        // The same through a line's or the bar's server chip (ShowOnServer), with the panel already open on the page. The
+        // page opened again clears the filter (opening a task lets it past every filter), so the chip turns it on afresh.
+        t.Controller.ShowTask(k.Idle);
+        Assert.Equal(k.Idle, t.Window.InboxPageShown);
+        t.Controller.ShowOnServer(server);
+        Assert.Equal([hosted], t.Window.InboxShown!.Lines.Select(l => l.Id));
+        Assert.Null(t.Window.InboxPageShown);
+
+        // A page on a task that runs there stays open under the filter.
+        t.Controller.ShowTask(hosted);
+        t.Controller.FilterMachine(Machine.Of(server));
+        Assert.Equal(hosted, t.Window.InboxPageShown);
+    });
+
     // Deskbar task 5602b339, option B: with a server paired, the workspace row has a chip per machine, this PC first, each
     // counting the tasks running there; a click lists only those, again lists every task. With none paired, no chips.
     [Fact]

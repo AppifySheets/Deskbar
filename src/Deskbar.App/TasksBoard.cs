@@ -1550,9 +1550,7 @@ public sealed partial class TasksBoard : IDisposable
         // page's task is kept in the view past every filter (TaskViews.WithOpenPage), which is right for a change he did
         // not make, but Ctrl+F on a page and typing is him asking for another list: folding the thread drops the keep, and
         // the page, with no row left, goes back to the list of matches (TasksWindow.DrawInboxPage), as it always did.
-        if (InboxShown && window.InboxPageToKeep is { } paged && expanded.Contains(paged)
-            && tasks.Board.Tasks.TryFirst(t => t.Id == paged).Map(t => !search.Admits(t) && search.Found(tasks.Board) != paged).GetValueOrDefault(false))
-            expanded.Remove(paged);
+        LeaveOpenPageIf(t => !search.Admits(t) && search.Found(tasks.Board) != t.Id);
         // A search by id that finds a task (task 6e4dc116) leaves the Stats view: the box stays on screen there, and Stats
         // counts the whole board, so the task asked for would otherwise never appear. A word search leaves it alone.
         if (statsShown && search.Found(tasks.Board).HasValue) statsShown = false;
@@ -1609,6 +1607,7 @@ public sealed partial class TasksBoard : IDisposable
             search = TaskSearch.None;
             if (searching) window.ClearSearch();
         }
+        LeavePageOutsideHostFilter();
         Refresh();
     }
 
@@ -1641,7 +1640,32 @@ public sealed partial class TasksBoard : IDisposable
     public void FilterMachine(Machine machine)
     {
         hostFilter = hostFilter.Map(m => m == machine).GetValueOrDefault(false) ? Maybe<Machine>.None : Maybe.From(machine);
+        LeavePageOutsideHostFilter();
         Refresh();
+    }
+
+    // A MACHINE FILTER LEAVES AN OPEN PAGE WHOSE TASK DOES NOT RUN THERE (Deskbar-reports #86, Deskbar task be7c23d5). The
+    // open page's task is kept in the view past every filter (TaskViews.WithOpenPage), so with a page open on a task
+    // running on this PC, "Only tasks running on IT-PC094" still listed it, in the Pinned section when it was pinned, and
+    // it read as running on the server: the half of the report that d077ef48's fix of the kept selection (hostAdmitted in
+    // Present) did not reach. A machine chip is him asking for another list, as words typed on a page are, so the page is
+    // left the way Search leaves it: its thread folds, and the page, with no row left, goes back to the list. A page on a
+    // task that does run there stays, and so does one whose session there ends later while he reads it (the filter is
+    // only checked here, when it is turned on).
+    void LeavePageOutsideHostFilter()
+    {
+        if (hostFilter.HasValue) LeaveOpenPageIf(t => !HostFilter.Admits(hostFilter, t));
+    }
+
+    // Leaves the Inbox page open now for the list when `leaves` says its task is not in the list he asked for: its thread
+    // folds, which drops TaskViews.WithOpenPage's keep, and the page, with no expanded row left, goes back to the list
+    // (TasksWindow.DrawInboxPage). Shared by the search (words that do not find the page's task) and the machine filter
+    // (a task that does not run there), so both leave a page the same way.
+    void LeaveOpenPageIf(Func<TaskItem, bool> leaves)
+    {
+        if (InboxShown && window.InboxPageToKeep is { } paged && expanded.Contains(paged)
+            && tasks.Board.Tasks.TryFirst(t => t.Id == paged).Map(leaves).GetValueOrDefault(false))
+            expanded.Remove(paged);
     }
 
     /// <summary>
