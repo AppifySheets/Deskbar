@@ -624,7 +624,7 @@ public partial class FloatingBarTaskListTests
     [Fact]
     public void The_add_box_and_row_take_the_inbox_look_only_with_the_inbox_and_come_back_as_they_were() => StaThread.Run(() =>
     {
-        using var t = Build(startClaude: _ => { });
+        using var t = Build(startClaude: _ => { }, startClaudeAndOpen: (_, _) => { });
         t.Tasks.AddNote("One", t.Gepha);
         var oldFill = t.Box.Background;
         var oldEdge = t.Box.BorderBrush;
@@ -632,7 +632,7 @@ public partial class FloatingBarTaskListTests
         var oldPlaceholder = Placeholder(t).Foreground;
         var chip = AddToggle(t, "Add to workspace");
         var oldChipFace = chip.Content;
-        var play = Inside(t.List).OfType<Button>().Single(b => AutomationProperties.GetName(b) == FloatingBar.AddAndStartClaudeText);
+        var play = Inside(t.List).OfType<Button>().Single(b => AutomationProperties.GetName(b) == FloatingBar.AddStartAndOpenText);
         Assert.Same(t.Chips, play.Parent);
         Assert.False(t.Bar.AddRowInInboxLook);
 
@@ -642,7 +642,8 @@ public partial class FloatingBarTaskListTests
         Assert.Equal(FloatingBar.InboxFieldEdge, t.Box.BorderBrush);
         Assert.Equal(Deskbar.App.InboxLook.Ink2, Placeholder(t).Foreground);
         Assert.NotSame(oldChipFace, chip.Content);
-        // The play toggle stays among the chips, in a pill face now (no longer moved to the row's right-hand column).
+        // The open-in-window toggle stays among the chips, in a pill face now (the play toggle it stood beside went in
+        // task 34d27173).
         Assert.Same(t.Chips, play.Parent);
         Assert.Contains(Inside(play).OfType<Border>(), b => Equals(b.Tag, FloatingBar.InboxAddToggleTag));
 
@@ -676,20 +677,23 @@ public partial class FloatingBarTaskListTests
     [Fact]
     public void The_add_mode_toggles_differ_by_fill() => StaThread.Run(() =>
     {
-        using var t = Build(startClaude: _ => { });
+        using var t = Build(startClaude: _ => { }, startClaudeAndOpen: (_, _) => { });
         InboxLook(t);
         var note = AddToggle(t, FloatingBar.AddAsNoteText);
-        var play = AddToggle(t, FloatingBar.AddAndStartClaudeText);
+        var open = AddToggle(t, FloatingBar.AddStartAndOpenText);
         Border Pill(Button b) => Inside(b).OfType<Border>().Single(x => Equals(x.Tag, FloatingBar.InboxAddToggleTag));
-        // Start is on by default; the note is off.
+        // Start, the default, has no toggle (task 34d27173): both toggles are off.
         Assert.Equal(Brushes.Transparent, Pill(note).Background);
-        Assert.Equal(FloatingBar.InboxToggleOnFill, Pill(play).Background);
+        Assert.Equal(Brushes.Transparent, Pill(open).Background);
 
         Click(note);
         Assert.Equal(FloatingBar.InboxToggleOnFill, Pill(note).Background);
-        Assert.Equal(Brushes.Transparent, Pill(play).Background);
-        Click(note);
+        Assert.Equal(Brushes.Transparent, Pill(open).Background);
+        Click(open);
+        Assert.Equal(FloatingBar.InboxToggleOnFill, Pill(open).Background);
         Assert.Equal(Brushes.Transparent, Pill(note).Background);
+        Click(open);
+        Assert.Equal(Brushes.Transparent, Pill(open).Background);
     });
 
     // The box still adds a note on Enter and clears on Esc in the Inbox look, and its edge follows the keyboard.

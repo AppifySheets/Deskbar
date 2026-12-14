@@ -1032,19 +1032,22 @@ public partial class FloatingBar
         // enter", "if i activate a note, the text + enter after it is a note. if i activate open in a new window it does
         // that on enter"). The important and urgent toggles (Ruling 37) and the camera (task 494d34ee: "i've never used
         // the screenshot icon either, get rid of it") are gone from the row. The note, open-in-window and play glyphs no
-        // longer add at their press: each is a mode toggle (TaskAddMode), one of them on, and Enter adds the way the one
-        // that is on says. The play glyph, Enter's own way since task 64c9eb8f, is on by default and again after every add
+        // longer add at their press: each is a mode toggle (TaskAddMode), at most one of them on, and Enter adds the way
+        // the one that is on says. Start, Enter's own way since task 64c9eb8f, is the mode by default and again after every add
         // or Esc (EndTyping). Then "On this PC" (TaskAddOnThisPc), while a server is paired. All in the wrap, so on a
         // narrow bar they wrap with the chip instead of widening the bar (the whole list sits in TakesNoWidth).
+        // NO PLAY GLYPH (Deskbar task 34d27173, a screenshot of the open-in-window and play glyphs side by side: "these
+        // seem to be redundant"). Both started Claude, and the play glyph's only press was back to the default it already
+        // was, so it said nothing the box does not do anyway. Start stays the default mode with no glyph of its own; the
+        // note and open-in-window toggles are two options off that default, each lit only while on.
         taskAddNote = AddModeToggle(TaskAddMode.Note);
         taskAddStartOpen = AddModeToggle(TaskAddMode.StartAndOpen);
-        taskAddStartClaude = AddModeToggle(TaskAddMode.Start);
         taskAddOnThisPc = OnThisPcToggle();
         taskAddChips = new WrapPanel
         {
             Tag = "task-add-chips",
             Margin = new Thickness(0, 3, 0, 0),
-            Children = { taskAddChip.Button, ParentChipButton(), taskAddNote, taskAddStartOpen, taskAddStartClaude, taskAddOnThisPc },
+            Children = { taskAddChip.Button, ParentChipButton(), taskAddNote, taskAddStartOpen, taskAddOnThisPc },
         };
         PaintAddModes();
         // RULING 50 (Petre: "move all tasks to the top to save vertical space, next to workspace selection"). "All tasks" /
@@ -2702,8 +2705,9 @@ public partial class FloatingBar
     // THE ADD ROW'S MODES (Deskbar task 9f8b98d0; see BuildTaskList). Before, each glyph added at its press: the play
     // glyph added and started Claude (task 3c40dec9), the note glyph added a note and the open-in-window glyph added,
     // started and opened the task's window (task 567c28f9). Now a press only picks what Enter will do, and Enter adds:
-    //   Start          the play glyph (Segoe's "Play", U+E768, the panel line's Start Claude): added and Claude started
-    //                  in the background, nothing opening (task bb7c200c). On by default.
+    //   Start          no glyph: added and Claude started in the background, nothing opening (task bb7c200c). The
+    //                  default, whenever neither toggle below is on. It had a play glyph (U+E768) until task 34d27173
+    //                  dropped it as redundant: its only press went back to this default.
     //   StartAndOpen   the open-in-window glyph ("OpenInNewWindow", U+E8A7): added, started, and the task's own window
     //                  opens once the start has gone off (StartClaudeInBackgroundAndOpen).
     //   Note           the note glyph ("QuickNote", U+E70B): added and left for Petre, no Claude.
@@ -2713,16 +2717,13 @@ public partial class FloatingBar
     internal enum TaskAddMode { Start, StartAndOpen, Note }
 
     TaskAddMode taskAddMode = TaskAddMode.Start;
-    Button? taskAddStartClaude;
     Button? taskAddNote;
     Button? taskAddStartOpen;
     // The glyph of each mode toggle, so the paint can light the one that is on.
     readonly Dictionary<TaskAddMode, TextBlock> taskAddModeGlyphs = [];
 
-    internal const string AddAndStartClaudeText = "Add and start Claude";
     internal const string AddAsNoteText = "Add as a note";
     internal const string AddStartAndOpenText = "Add, start Claude and open its window";
-    const string AddAndStartClaudeGlyph = "\uE768";
     const string AddAsNoteGlyph = "\uE70B";
     const string AddStartAndOpenGlyph = "\uE8A7";
 
@@ -2733,13 +2734,14 @@ public partial class FloatingBar
     {
         TaskAddMode.Note => (AddAsNoteText, AddAsNoteGlyph, "Enter adds it as a note, without starting Claude"),
         TaskAddMode.StartAndOpen => (AddStartAndOpenText, AddStartAndOpenGlyph, "Enter adds it, starts Claude and opens the task in a window of its own"),
-        _ => (AddAndStartClaudeText, AddAndStartClaudeGlyph, "Enter adds it and starts Claude in the background (the default)"),
+        // Start has no toggle since task 34d27173, so nothing asks for its look; a caller that does is a bug.
+        _ => throw new ArgumentOutOfRangeException(nameof(mode), mode, "only the note and open-in-window modes have a toggle"),
     };
 
     // A mode toggle: its glyph in the dim ink while off and the bright ink while on, with automation status "on" or
     // "off" (the Inbox look's pill face follows that status). Like a chip, a press on an idle box takes the keyboard first
-    // (BeginTyping), so the Enter that follows lands in the box. The play and open-in-window toggles start collapsed and
-    // show once the App wired their starts (PaintTaskChips).
+    // (BeginTyping), so the Enter that follows lands in the box. The open-in-window toggle starts collapsed and
+    // shows once the App wired its starts (PaintTaskChips).
     Button AddModeToggle(TaskAddMode mode)
     {
         var look = ModeLook(mode);
@@ -2818,7 +2820,7 @@ public partial class FloatingBar
     // glyph ticked or not, and shown only where it applies (OffersOnThisPc). Automation status "on" or "off" on each.
     void PaintAddModes()
     {
-        new[] { (TaskAddMode.Note, taskAddNote), (TaskAddMode.StartAndOpen, taskAddStartOpen), (TaskAddMode.Start, taskAddStartClaude) }
+        new[] { (TaskAddMode.Note, taskAddNote), (TaskAddMode.StartAndOpen, taskAddStartOpen) }
             .Where(x => x.Item2 is not null).ToList().ForEach(x =>
             {
                 var on = taskAddMode == x.Item1;
@@ -2890,9 +2892,6 @@ public partial class FloatingBar
         {
             if (!TaskListMustWait) PaintTaskList();
         }, DispatcherPriority.Background);
-
-    // For the tests: the add row's Start Claude button.
-    internal Button? TaskAddStartClaudeButton => taskAddStartClaude;
 
     // THE NOTE JUST ADDED IS HIGHLIGHTED (task ee75f046; TaskGlow has the mockup and Petre's pick). A note lands at the top
     // of its quadrant, often below the lines on show, and before this nothing said where it went. It becomes the
@@ -3028,10 +3027,7 @@ public partial class FloatingBar
         taskAddChip.Label.Foreground = TaskInk;
         taskAddChip.Face.Background = fill;
         taskAddChip.Face.BorderBrush = fill;
-        // The play toggle shows once the App has wired StartClaude (TaskAddMode.Start).
-        if (taskAddStartClaude is not null)
-            taskAddStartClaude.Visibility = StartClaude is null ? Visibility.Collapsed : Visibility.Visible;
-        // The open-in-window toggle (task 567c28f9) needs its own start as well as the play toggle's.
+        // The open-in-window toggle (task 567c28f9) shows once the App has wired both its starts.
         if (taskAddStartOpen is not null)
             taskAddStartOpen.Visibility = StartClaude is null || StartClaudeInBackgroundAndOpen is null ? Visibility.Collapsed : Visibility.Visible;
         // A mode whose toggle is hidden cannot stay on: Enter would do what no glyph shows.
