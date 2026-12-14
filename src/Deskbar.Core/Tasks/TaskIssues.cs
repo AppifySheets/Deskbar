@@ -383,6 +383,22 @@ public static class TaskIssues
                 ? visible.Where(c => c.Created > since).OrderBy(c => c.Id).ToArray()
                 : [];
         var fresh = window.Where(c => FromOtherSide(c, issue.Side, me, issue.Link.Kind, posted, issue.Clicked, issue.Reviews)).ToArray();
+        // Deskbar-reports #109: a pull request's REVIEWS, read beside its comments (facts.Reviews, null when they were not
+        // read: an issue, or a caller from before). They keep their own mark, LastReview, since GitHub numbers them apart
+        // from comments. The window: after LastReview once a look has read reviews; on a thread's first look ever (no
+        // LastComment) after Since, as comments are; otherwise (a thread looked at before reviews were read) none, so an
+        // upgrade only learns where its reviews stand. Reviews read with none on the thread still set the mark (to 0), so
+        // the first review written later is told and not taken for that upgrade.
+        var reviews = facts.Reviews ?? [];
+        var reviewWindow = issue.LastReview is { } lastReview
+            ? reviews.Where(r => r.Id > lastReview).ToArray()
+            : issue.LastComment is null && issue.Since is { } reviewSince
+                ? reviews.Where(r => r.Created > reviewSince).ToArray()
+                : [];
+        var freshReviews = tells ? reviewWindow.Where(r => ReviewFromOtherSide(r, OwnMarker(issue), me)).ToArray() : [];
+        var newestReview = facts.Reviews is null
+            ? issue.LastReview
+            : Math.Max(reviews.Count == 0 ? 0 : reviews.Max(r => r.Id), issue.LastReview ?? 0);
         var claims = issue.Side is IssueSide.Filed or IssueSide.Asked or IssueSide.Briefing
             ? window.Where(c => Trusted(c) && InboxRules.ClaimOf(c.Body).HasValue).ToArray()
             : issue.Side == IssueSide.Picked && unclaimed
@@ -397,13 +413,30 @@ public static class TaskIssues
         var tellsState = issue.Side is not (IssueSide.Author or IssueSide.Briefing) && !(issue.Side == IssueSide.Asked && issue.LastComment is null);
         var closed = tellsState && facts.Closed && !issue.Closed ? Maybe.From(facts.StateReason) : Maybe<string>.None;
         var reopened = tellsState && !facts.Closed && issue.Closed;
-        return new IssueStep(issue with { LastComment = newest, Closed = facts.Closed }, fresh, closed)
+        // Comments and reviews told together, in the order they were written.
+        var told = fresh.Concat(freshReviews).OrderBy(c => c.Created ?? DateTimeOffset.MinValue).ToArray();
+        return new IssueStep(issue with { LastComment = newest, Closed = facts.Closed, LastReview = newestReview }, told, closed)
         {
             Reopened = reopened,
             Merged = closed.HasValue && facts.Merged,
             Claims = claims,
         };
     }
+
+    // WHOSE A REVIEW IS (Deskbar-reports #109). The comments' rule, with one difference: an UNMARKED review under this
+    // machine's own login is always this side's, on every side. The PostToolUse hook learns the comments a session posts
+    // (`posted`), but not the reviews it submits (`gh pr review` prints no link to them), so without this a reviewing
+    // session would be woken by its own review a minute later. The reviewer's side tells its reviews apart by the marker
+    // line instead: a pull request of another login's that the inbox took for review, or one a click put on a task, writes
+    // the ASKER marker (OwnMarker), and its briefing asks it to end its review with that line (SessionBriefing.ColleagueHint).
+    // A review carrying the other side's marker wakes this side whatever login wrote it, which is the stock #749 case:
+    // the pull request's owner and its reviewer both ran as one person's login, on two PCs. A pull request whose author is
+    // this login has no such review to tell: GitHub lets nobody approve or request changes on their own pull request.
+    static bool ReviewFromOtherSide(IssueComment review, string ownMarker, string me) =>
+        Trusted(review)
+        && (HasMarker(review.Body)
+            ? !HasMarker(review.Body, ownMarker) || !string.Equals(review.Login, me, StringComparison.OrdinalIgnoreCase)
+            : !string.Equals(review.Login, me, StringComparison.OrdinalIgnoreCase));
 
     // A comment the other side's rule counts only because this task was not told it posted it: trusted, unmarked, under
     // this machine's own login, on a side other than Author, and not among `posted` (review finding 1, Step's hold).
@@ -414,12 +447,29 @@ public static class TaskIssues
         && string.Equals(comment.Login, me, StringComparison.OrdinalIgnoreCase)
         && !(posted?.Contains(comment.Id) ?? false);
 
-    /// <summary>A comment's text as Deskbar shows and sends it: the marker line, first or last, taken off.</summary>
-    public static string Text(IssueComment comment) => WithoutMarker(comment.Body);
+    /// <summary>
+    /// A comment's text as Deskbar shows and sends it: the marker line, first or last, taken off. A review with no text of
+    /// its own (only comments on lines of the code, or a bare approval) says so.
+    /// </summary>
+    public static string Text(IssueComment comment) =>
+        WithoutMarker(comment.Body) is { Length: > 0 } text || comment.Review.Length == 0
+            ? WithoutMarker(comment.Body)
+            : "(no summary; any comments are on lines of the code)";
+
+    // How a review is named in a line or a nudge (Deskbar-reports #109): by its GitHub state. Empty for a comment.
+    static string ReviewWords(IssueComment comment) =>
+        comment.Review.ToUpperInvariant() switch
+        {
+            "" => "",
+            "CHANGES_REQUESTED" => "a review requesting changes",
+            "APPROVED" => "a review approving it",
+            "DISMISSED" => "a review, since dismissed",
+            _ => "a review",
+        };
 
     /// <summary>The thread line a new comment becomes on the task, so the person reads it in Deskbar.</summary>
     public static string Note(IssueLink link, IssueComment comment) =>
-        $"On [{link.Label}]({comment.Url}), {comment.Login} wrote:\n\n{Text(comment)}";
+        $"On [{link.Label}]({comment.Url}), {comment.Login} {(comment.Review.Length == 0 ? "wrote" : $"left {ReviewWords(comment)}")}:\n\n{Text(comment)}";
 
     /// <summary>
     /// The thread line the issue or pull request closing becomes on the task: "was merged" for a pull request that
@@ -449,7 +499,7 @@ public static class TaskIssues
 
     static string Nudge(IssueLink link, IssueStep step, string kind) =>
         string.Join("\n\n", (step.Reopened ? [$"The {kind} [{link.Label}]({link.Url}) was reopened."] : Array.Empty<string>())
-            .Concat(step.NewComments.Select(c => $"New on the {kind} [{link.Label}]({c.Url}), from the other side ({c.Login}):\n\n{Text(c)}"))
+            .Concat(step.NewComments.Select(c => $"New on the {kind} [{link.Label}]({c.Url}), from the other side ({c.Login}{(c.Review.Length == 0 ? "" : $", {ReviewWords(c)}")}):\n\n{Text(c)}"))
             .Concat(step.ClosedReason.HasValue ? [$"The {kind} [{link.Label}]({link.Url}) {ClosedWords(step.ClosedReason.Value, step.Merged)}."] : []))
         + $"\n\nDeskbar watches this {kind} for you: carry on as your instructions for it say, and end your turn when you are waiting on the other side again."
         + AnswerHint(step.Issue);
@@ -482,7 +532,13 @@ public static class TaskIssues
     /// and its comments as JSON lines of {id, login, body, url} (the comments call's --jq). A failure when either does not
     /// read.
     /// </summary>
-    public static Result<IssueFacts> Parse(string issueJson, string commentLines)
+    public static Result<IssueFacts> Parse(string issueJson, string commentLines) => Parse(issueJson, commentLines, null);
+
+    /// <summary>
+    /// As <see cref="Parse(string, string)"/>, with a pull request's reviews (Deskbar-reports #109) as JSON lines through
+    /// <see cref="ReviewsJq"/>; null when they were not asked for (an issue), which leaves <see cref="IssueFacts.Reviews"/> null.
+    /// </summary>
+    public static Result<IssueFacts> Parse(string issueJson, string commentLines, string? reviewLines)
     {
         try
         {
@@ -494,23 +550,7 @@ public static class TaskIssues
             // (null while open or closed unmerged). An issue has no such object: never merged.
             var merged = root.TryGetProperty("pull_request", out var pr) && pr.ValueKind == JsonValueKind.Object
                 && pr.TryGetProperty("merged_at", out var at) && at.ValueKind == JsonValueKind.String;
-            var comments = commentLines.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Select(line =>
-                {
-                    using var c = JsonDocument.Parse(line);
-                    var e = c.RootElement;
-                    return new IssueComment(e.GetProperty("id").GetInt64(), e.GetProperty("login").GetString() ?? "",
-                        e.TryGetProperty("body", out var b) && b.ValueKind == JsonValueKind.String ? b.GetString()! : "",
-                        e.TryGetProperty("url", out var u) && u.ValueKind == JsonValueKind.String ? u.GetString()! : "",
-                        e.TryGetProperty("created", out var t) && t.ValueKind == JsonValueKind.String && DateTimeOffset.TryParse(t.GetString(),
-                            System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var at)
-                            ? at
-                            : null,
-                        e.TryGetProperty("association", out var a) && a.ValueKind == JsonValueKind.String ? a.GetString()! : "",
-                        e.TryGetProperty("bot", out var bt) && bt.ValueKind == JsonValueKind.True);
-                })
-                .ToArray();
-            return new IssueFacts(closed, reason, comments, merged);
+            return new IssueFacts(closed, reason, Lines(commentLines), merged, reviewLines is null ? null : Lines(reviewLines));
         }
         catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
         {
@@ -518,8 +558,55 @@ public static class TaskIssues
         }
     }
 
+    // JSON lines of {id, login, body, url, created, association, bot} (CommentsJq), and for a review also its state
+    // (ReviewsJq's "review"), read into IssueComments. Throws what Parse catches when a line does not read.
+    static IssueComment[] Lines(string lines) =>
+        lines.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(line =>
+            {
+                using var c = JsonDocument.Parse(line);
+                var e = c.RootElement;
+                return new IssueComment(e.GetProperty("id").GetInt64(), e.GetProperty("login").GetString() ?? "",
+                    e.TryGetProperty("body", out var b) && b.ValueKind == JsonValueKind.String ? b.GetString()! : "",
+                    e.TryGetProperty("url", out var u) && u.ValueKind == JsonValueKind.String ? u.GetString()! : "",
+                    e.TryGetProperty("created", out var t) && t.ValueKind == JsonValueKind.String && DateTimeOffset.TryParse(t.GetString(),
+                        System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var at)
+                        ? at
+                        : null,
+                    e.TryGetProperty("association", out var a) && a.ValueKind == JsonValueKind.String ? a.GetString()! : "",
+                    e.TryGetProperty("bot", out var bt) && bt.ValueKind == JsonValueKind.True,
+                    e.TryGetProperty("review", out var rv) && rv.ValueKind == JsonValueKind.String ? rv.GetString()! : "");
+            })
+            .ToArray();
+
+    /// <summary>
+    /// Whether gh's answer for <c>repos/o/r/issues/n</c> is a pull request (it carries a pull_request object), whose reviews
+    /// the watch then reads too (Deskbar-reports #109). Asked of the answer, not the stored link's kind, so a pull request
+    /// stored by an older build as an issue link is still read whole. False for anything that does not read.
+    /// </summary>
+    public static bool IsPullRequest(string issueJson)
+    {
+        try
+        {
+            using var issue = JsonDocument.Parse(issueJson);
+            return issue.RootElement.TryGetProperty("pull_request", out var pr) && pr.ValueKind == JsonValueKind.Object;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>The --jq that turns the comments list into one JSON line per comment, as <see cref="Parse"/> reads it.</summary>
     public const string CommentsJq = ".[] | {id, login: .user.login, body, url: .html_url, created: .created_at, association: .author_association, bot: (.user.type == \"Bot\")}";
+
+    /// <summary>
+    /// gh's --jq for a pull request's reviews (<c>repos/o/r/pulls/n/reviews</c>, Deskbar-reports #109): the comment shape of
+    /// <see cref="CommentsJq"/> plus the review's state. A PENDING review is a draft only its writer sees, left out. So is
+    /// a COMMENTED review with no text: GitHub makes one for every single comment on a line of the code and every reply in
+    /// such a thread, and since those line comments are not read, each would wake the session with nothing to say.
+    /// </summary>
+    public const string ReviewsJq = ".[] | select(.state != \"PENDING\" and (.state != \"COMMENTED\" or ((.body // \"\") | length) > 0)) | {id, login: .user.login, body: (.body // \"\"), url: .html_url, created: .submitted_at, association: .author_association, bot: (.user.type == \"Bot\"), review: .state}";
 
     /// <summary>
     /// The REST path that lists a repository's issues and pull requests updated since a time, open and closed (PR comment
@@ -638,20 +725,34 @@ public enum IssueSide { Filed, Picked, Author, Asked, Briefing }
 // Deskbar holds it as Author with the author marker, so this side asks. A separate bit, not Clicked: a click-made task is
 // the person's own and waits for Start (TaskItem.Unclaimed, the briefing's "clicked to ask its owner" words), and none of
 // that is true of a review the inbox took. Persisted the same way (written only when true).
+//
+// LastReview (Deskbar-reports #109): the newest pull request REVIEW a look has passed, as LastComment is for comments. A
+// separate mark because GitHub numbers reviews from a sequence of their own: on stock #749 the review was 6321814820 and a
+// comment written before it 7678425376, so one high-water mark over both would skip every review (or every comment). Null
+// until the first look that reads reviews; a thread looked at before this existed (LastComment set, LastReview null) only
+// learns where its reviews stand on that look, so an upgrade wakes nobody with old reviews (TaskIssues.Step).
 public sealed record TaskIssue(IssueLink Link, IssueSide Side, long? LastComment, bool Closed, DateTimeOffset? Since = null, bool Clicked = false,
-    bool Reviews = false);
+    bool Reviews = false, long? LastReview = null);
 
 /// <summary>A comment a task's own session posted on a thread, as its command's output named it (task a0b3ec76).</summary>
 public sealed record PostedComment(IssueLink Link, long Id);
 
-/// <summary>One comment on an issue: GitHub's id, who wrote it, its text, its link and when it was written.</summary>
-public sealed record IssueComment(long Id, string Login, string Body, string Url, DateTimeOffset? Created = null, string Association = "", bool Bot = false);
+/// <summary>
+/// One comment on an issue: GitHub's id, who wrote it, its text, its link and when it was written. A pull request review
+/// (Deskbar-reports #109) is read into the same shape with <paramref name="Review"/> set to GitHub's state for it
+/// (APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED); a comment leaves it empty.
+/// </summary>
+public sealed record IssueComment(long Id, string Login, string Body, string Url, DateTimeOffset? Created = null, string Association = "", bool Bot = false,
+    string Review = "");
 
 /// <summary>
 /// What GitHub says about one issue or pull request now: closed or not, why (completed, not_planned, or ""), every
 /// comment, and for a pull request whether it merged (false for an issue, and by default, so older callers read on).
+/// <paramref name="Reviews"/> are a pull request's submitted reviews (Deskbar-reports #109), each an IssueComment with its
+/// Review state; empty for an issue, and by default.
 /// </summary>
-public sealed record IssueFacts(bool Closed, string StateReason, IReadOnlyList<IssueComment> Comments, bool Merged = false);
+public sealed record IssueFacts(bool Closed, string StateReason, IReadOnlyList<IssueComment> Comments, bool Merged = false,
+    IReadOnlyList<IssueComment>? Reviews = null);
 
 /// <summary>One look's outcome: the issue to remember, the other side's new comments, and the close reason when it just closed.</summary>
 public sealed record IssueStep(TaskIssue Issue, IReadOnlyList<IssueComment> NewComments, Maybe<string> ClosedReason)

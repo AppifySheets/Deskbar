@@ -938,12 +938,17 @@ public static class SessionBriefing
     // Not called "a colleague's" pull request for the same reason.
     // The review runs AT HIGH EFFORT, by a subagent on the strongest model (Deskbar task d9a3a078), the same as the one
     // before a session's own pull request: a session cannot raise its own effort, only a subagent's.
+    // Deskbar-reports #109: on another login's pull request taken for review (TaskIssue.Reviews), the review itself ends
+    // with this side's marker line, the asker's, as its comments do. The watch reads reviews now, and the pull request's
+    // own session may run under the same GitHub login as the reviewer (one person's Claude on two PCs); only the marker
+    // tells it the review is the other side's (TaskIssues.ReviewFromOtherSide). This login's own pull request gets no such
+    // line: its marker would be the author's, the owner's own, and GitHub refuses a verdict on one's own pull request.
     static string ColleagueHint(TaskItem task) =>
         string.Concat(task.Issues.Where(i => !i.Closed && i.Side == IssueSide.Picked)
             .Select(i => (i.Link.Kind == IssueKind.PullRequest
                     ? i.Clicked
                         ? $" {i.Link.Label} is a pull request your user clicked to ask its owner about: put your questions on the thread, and ask your user with task ask before changing code, pushing, closing or merging."
-                        : $" {i.Link.Label} is a pull request assigned to your user: if the request asks a question, answer it on the thread from the code and history; otherwise have a subagent on the strongest model you can use review its diff at high effort, and tell your user with task ask what to do next (approve, ask for changes, or what to check first), with buttons; approving, requesting changes, changing code, pushing, closing or merging waits for their answer."
+                        : $" {i.Link.Label} is a pull request assigned to your user: if the request asks a question, answer it on the thread from the code and history; otherwise have a subagent on the strongest model you can use review its diff at high effort, and tell your user with task ask what to do next (approve, ask for changes, or what to check first), with buttons; approving, requesting changes, changing code, pushing, closing or merging waits for their answer.{(i.Reviews ? $" A review you then submit (gh pr review) ends with the line `{TaskIssues.OwnMarker(i)}`, as your comments do, so the pull request's own session is woken with it." : "")}"
                     : $" {i.Link.Label} is a colleague's request, not your user's: answer it on the thread from the code and history, and ask your user with task ask before changing code, pushing, closing or merging.")
                 + (TaskIssueBody.TaskIdOf(task.Description).HasValue
                     ? $" {i.Link.Label} is the briefing of a colleague's Deskbar task: put questions about it there as comments, and end them with the line `{TaskIssues.OwnMarker(i)}`, which wakes the owner's session."

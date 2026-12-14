@@ -224,6 +224,25 @@ public sealed class TaskIssueStoreTests : IDisposable
     }
 
 
+    // Deskbar-reports #109: a pull request's review mark (TaskIssue.LastReview) survives a save and a load, and a thread
+    // without one reads back without one.
+    [Fact]
+    public void The_review_mark_round_trips()
+    {
+        var (board, task) = Made();
+        var pull = new IssueLink("o", "r", 7, IssueKind.PullRequest);
+        var other = new IssueLink("o", "r", 8, IssueKind.PullRequest);
+        var added = board.AddIssue(task.Id, pull, IssueSide.Asked, clock).Value.AddIssue(task.Id, other, IssueSide.Asked, clock).Value;
+        var looked = added.Tasks.Single().Issues.Single(i => i.Link.Number == 7) with { LastComment = 5, LastReview = 6321814820 };
+        var saved = added.RememberIssue(task.Id, looked).Value;
+        var store = new JsonTaskStore(dir);
+
+        Assert.True(store.Save(saved).IsSuccess);
+        var issues = new JsonTaskStore(dir).Load().Value.Tasks.Single().Issues;
+        Assert.Equal(6321814820, issues.Single(i => i.Link.Number == 7).LastReview);
+        Assert.Null(issues.Single(i => i.Link.Number == 8).LastReview);
+    }
+
     // Final review of PR 2, I1: the click-origin bit (TaskIssue.Clicked) survives a save and a load, is written only when
     // true, and anything but true reads as false.
     [Fact]

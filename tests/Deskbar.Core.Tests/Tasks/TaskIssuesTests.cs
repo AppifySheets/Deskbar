@@ -681,4 +681,127 @@ public sealed class TaskIssuesTests
         Assert.False(TaskIssues.FromOtherSide(marked, IssueSide.Picked, "jane"));
         Assert.True(TaskIssues.FromOtherSide(Comment(10, "jane", "Answered."), IssueSide.Picked, "jane"));
     }
+
+    // ---- Pull request reviews (Deskbar-reports #109, stock #749): a CHANGES_REQUESTED review from the same login on
+    // another PC never reached the session that owned the pull request, because the watch read only issue comments. ----
+
+    static readonly IssueLink Pull749 = new("octo-org", "stock", 749, IssueKind.PullRequest);
+
+    static IssueComment Review(long id, string login, string body, string state, DateTimeOffset at) =>
+        new(id, login, body, $"https://github.com/octo-org/stock/pull/749#pullrequestreview-{id}", at, "MEMBER", false, state);
+
+    static readonly DateTimeOffset Noon = new(2026, 12, 13, 12, 0, 0, TimeSpan.Zero);
+
+    [Fact]
+    public void A_review_marked_by_the_reviewing_side_wakes_the_owner_under_the_same_login()
+    {
+        // The owner's task holds its own pull request as Author; a look has passed comment 100 and no review yet.
+        var owner = new TaskIssue(Pull749, IssueSide.Author, 100, false, LastReview: 0);
+        var review = Review(5, "jane", "Two bugs to fix.\n" + TaskIssues.AskerMarker, "CHANGES_REQUESTED", Noon);
+
+        var step = TaskIssues.Step(owner, new IssueFacts(false, "", [], Reviews: [review]), "jane");
+
+        Assert.True(step.Tells);
+        Assert.Equal(review, Assert.Single(step.NewComments));
+        Assert.Equal(5, step.Issue.LastReview);
+        Assert.Equal(100, step.Issue.LastComment);
+        Assert.Contains("a review requesting changes", TaskIssues.Nudge(Pull749, step));
+        Assert.Contains("Two bugs to fix.", TaskIssues.Nudge(Pull749, step));
+        Assert.DoesNotContain("deskbar:asker", TaskIssues.Nudge(Pull749, step));
+    }
+
+    [Fact]
+    public void Review_ids_and_comment_ids_keep_separate_marks()
+    {
+        // GitHub's review ids run below its comment ids (stock #749: review 6321814820, comment 7678425376), so a review
+        // must not be measured against LastComment, nor a comment against LastReview.
+        var owner = new TaskIssue(Pull749, IssueSide.Author, 7678425376, false, LastReview: 0);
+        var review = Review(6321814820, "bob", "Please rename it.", "CHANGES_REQUESTED", Noon);
+        var comment = Comment(7678425377, "bob", "And one more thing.");
+
+        var step = TaskIssues.Step(owner, new IssueFacts(false, "", [comment], Reviews: [review]), "jane");
+
+        Assert.Equal(2, step.NewComments.Count);
+        Assert.Equal(6321814820, step.Issue.LastReview);
+        Assert.Equal(7678425377, step.Issue.LastComment);
+        Assert.False(TaskIssues.Step(step.Issue, new IssueFacts(false, "", [comment], Reviews: [review]), "jane").Tells);
+    }
+
+    [Fact]
+    public void An_unmarked_own_login_review_never_wakes_the_reviewer()
+    {
+        // The reviewing task (Picked for review) submits its review with gh pr review, which the hook cannot learn.
+        var reviewer = new TaskIssue(Pull749, IssueSide.Picked, 100, false, Reviews: true, LastReview: 0);
+        var own = Review(5, "jane", "Looks good.", "APPROVED", Noon);
+        var marked = Review(6, "jane", "Looks good.\n" + TaskIssues.AskerMarker, "APPROVED", Noon);
+
+        Assert.False(TaskIssues.Step(reviewer, new IssueFacts(false, "", [], Reviews: [own, marked]), "jane").Tells);
+    }
+
+    [Fact]
+    public void Another_logins_review_wakes_even_unmarked()
+    {
+        var owner = new TaskIssue(Pull749, IssueSide.Author, 100, false, LastReview: 0);
+
+        var step = TaskIssues.Step(owner, new IssueFacts(false, "", [], Reviews: [Review(5, "bob", "", "APPROVED", Noon)]), "jane");
+
+        Assert.True(step.Tells);
+        Assert.Contains("a review approving it", TaskIssues.Note(Pull749, step.NewComments[0]));
+        Assert.Contains("no summary", TaskIssues.Note(Pull749, step.NewComments[0]));
+    }
+
+    [Fact]
+    public void A_thread_watched_before_reviews_were_read_only_learns_where_they_stand()
+    {
+        // LastComment set, LastReview never: an upgrade. Old reviews wake nobody; the next one does.
+        var old = new TaskIssue(Pull749, IssueSide.Author, 100, false);
+        var first = TaskIssues.Step(old, new IssueFacts(false, "", [], Reviews: [Review(5, "bob", "Old.", "COMMENTED", Noon)]), "jane");
+
+        Assert.False(first.Tells);
+        Assert.Equal(5, first.Issue.LastReview);
+
+        var next = TaskIssues.Step(first.Issue, new IssueFacts(false, "", [],
+            Reviews: [Review(5, "bob", "Old.", "COMMENTED", Noon), Review(8, "bob", "New.", "COMMENTED", Noon)]), "jane");
+        Assert.Equal(8, Assert.Single(next.NewComments).Id);
+    }
+
+    [Fact]
+    public void A_pull_request_with_no_reviews_yet_still_hears_its_first()
+    {
+        var old = new TaskIssue(Pull749, IssueSide.Author, 100, false);
+        var empty = TaskIssues.Step(old, new IssueFacts(false, "", [], Reviews: []), "jane");
+
+        Assert.Equal(0, empty.Issue.LastReview);
+        Assert.True(TaskIssues.Step(empty.Issue, new IssueFacts(false, "", [], Reviews: [Review(3, "bob", "Hm.", "COMMENTED", Noon)]), "jane").Tells);
+    }
+
+    [Fact]
+    public void A_first_look_tells_reviews_written_after_since()
+    {
+        var asked = new TaskIssue(Pull749, IssueSide.Asked, null, false, Noon);
+        var facts = new IssueFacts(false, "", [], Reviews:
+            [Review(4, "bob", "Before.", "COMMENTED", Noon.AddHours(-1)), Review(5, "bob", "After.", "COMMENTED", Noon.AddHours(1))]);
+
+        Assert.Equal(5, Assert.Single(TaskIssues.Step(asked, facts, "jane").NewComments).Id);
+    }
+
+    [Fact]
+    public void Reviews_not_read_leave_the_mark_alone()
+    {
+        var owner = new TaskIssue(Pull749, IssueSide.Author, 100, false, LastReview: 7);
+
+        Assert.Equal(7, TaskIssues.Step(owner, new IssueFacts(false, "", []), "jane").Issue.LastReview);
+    }
+
+    [Fact]
+    public void Reviews_parse_with_their_state_and_only_for_a_pull_request()
+    {
+        const string line = """{"id":6321814820,"login":"jane","body":"Fix it.","url":"u","created":"2026-12-13T19:42:02Z","association":"MEMBER","bot":false,"review":"CHANGES_REQUESTED"}""";
+        var facts = TaskIssues.Parse("""{"state":"open","pull_request":{"merged_at":null}}""", "", line).Value;
+
+        Assert.Equal("CHANGES_REQUESTED", Assert.Single(facts.Reviews!).Review);
+        Assert.Null(TaskIssues.Parse("""{"state":"open"}""", "").Value.Reviews);
+        Assert.True(TaskIssues.IsPullRequest("""{"pull_request":{}}"""));
+        Assert.False(TaskIssues.IsPullRequest("""{"state":"open"}"""));
+    }
 }
