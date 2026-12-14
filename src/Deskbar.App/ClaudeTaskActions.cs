@@ -2093,7 +2093,7 @@ public sealed class ClaudeTaskActions : IDisposable
         // ON THE SESSION'S MACHINE (server-first placement PR 3b, Petre's call 3): the session the command was written for runs
         // on a paired server, so the command runs there, headless, in that session's folder, and its output comes back over
         // the link (seams.RunHosted, the app's RemoteRunSender). The reply is the same one a run here makes.
-        if (RunSessionOf(task) is { HasValue: true, Value.Hosted: true } hosted) return seams.RunHosted(taskId, hosted.Value, run);
+        if (RunSessionOf(task) is { HasValue: true, Value.Hosted: true } hosted) return RunHostedMirrored(task, hosted.Value, run);
         var folder = RunFolderOf(task);
         var tools = seams.RunTools();
         var runFolder = seams.NewRunFolder();
@@ -2107,6 +2107,49 @@ public sealed class ClaudeTaskActions : IDisposable
                 .MapError(e => $"Deskbar could not open a terminal to run the command:\n\n{e}"))
             .Map(() => Ended(runFolder, run));
     }
+
+    // THE MIRROR OF A RUN ON THE SERVER (Deskbar task 3cd9ec44; CommandRun.MirrorScript has the story). The command runs on
+    // the server as before; its output, as each piece comes over the link, is appended to output.txt in a run folder here,
+    // and a read-only terminal on the task's workspace prints it as it grows. Its end, exit.txt or failed.txt, is written
+    // after the last piece. A window that cannot open leaves the run as it was, headless with the reply at the end; the
+    // folder goes a minute after the run ends, by when the window, polling four times a second, has read it all.
+    static readonly TimeSpan MirrorKept = TimeSpan.FromMinutes(1);
+
+    Result<IObservable<string>> RunHostedMirrored(TaskItem task, TaskSession session, CommandToRun run)
+    {
+        var mirrorFolder = seams.NewRunFolder();
+        var output = System.IO.Path.Combine(mirrorFolder, CommandRun.OutputFile);
+        // Never let a file the mirror could not write break the run itself: the mirror is only a view of it.
+        void Write(string what, Action write)
+        {
+            try { write(); }
+            catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException)
+            {
+                trace?.Invoke($"claude actions: the mirror of a run for {task.Id} could not write {what}: {e.Message}");
+            }
+        }
+        var mirror = new RunMirror(
+            text => Write(CommandRun.OutputFile, () => System.IO.File.AppendAllText(output, text, new System.Text.UTF8Encoding(false))),
+            code => Write(CommandRun.ExitFile, () => System.IO.File.WriteAllText(System.IO.Path.Combine(mirrorFolder, CommandRun.ExitFile), code.ToString())),
+            why => Write(CommandRun.FailedFile, () => System.IO.File.WriteAllText(System.IO.Path.Combine(mirrorFolder, CommandRun.FailedFile), why)));
+        var made = Result.Try(() => System.IO.Directory.CreateDirectory(mirrorFolder), e => e.Message);
+        return seams.RunHosted(task.Id, session, run, made.IsSuccess ? mirror : RunMirror.None)
+            .Tap(_ =>
+            {
+                var server = seams.HostedServerName(session);
+                var tools = seams.RunTools();
+                var title = CommandRun.MirrorTitle(run.Command, server);
+                made.Bind(_ => Result.Try(() => System.IO.File.WriteAllBytes(System.IO.Path.Combine(mirrorFolder, CommandRun.MirrorFile),
+                        CommandRun.BytesOf(CommandRun.MirrorScript(run, server, mirrorFolder))), e => e.Message))
+                    .Bind(() => Launch(task.WorkspaceId, CommandRun.MirrorWindow(Home, mirrorFolder, title, tools), CommandRun.MirrorConsole(Home, mirrorFolder, title, tools)))
+                    .TapError(e => trace?.Invoke($"claude actions: no mirror window for a run on {server} for {task.Id}: {e}"));
+            })
+            .TapError(_ => DeleteLater(mirrorFolder, TimeSpan.Zero))
+            .Map(ended => ended.Finally(() => DeleteLater(mirrorFolder, MirrorKept)));
+    }
+
+    static void DeleteLater(string folder, TimeSpan after) =>
+        _ = Task.Delay(after).ContinueWith(_ => Result.Try(() => System.IO.Directory.Delete(folder, recursive: true)), TaskScheduler.Default);
 
     /// <summary>
     /// The Run button's hover text for a command on the task: the shell it will run in on this machine, the folder, and
@@ -2633,8 +2676,11 @@ public sealed record ClaudeTaskSeams(
     /// run headless in the session's folder, answered with the same reply a run here makes (the app's RemoteRunSender). The
     /// default refuses, as a copy with no link cannot reach a server.
     /// </summary>
-    public Func<Guid, TaskSession, CommandToRun, Result<IObservable<string>>> RunHosted { get; init; } =
-        (_, _, _) => Result.Failure<IObservable<string>>("This session runs on another PC, and this copy of Deskbar cannot run commands there.");
+    public Func<Guid, TaskSession, CommandToRun, RunMirror, Result<IObservable<string>>> RunHosted { get; init; } =
+        (_, _, _, _) => Result.Failure<IObservable<string>>("This session runs on another PC, and this copy of Deskbar cannot run commands there.");
+
+    /// <summary>The name of the server a hosted session runs on, for the mirror window of a run there (RemoteRunSender.NameOf).</summary>
+    public Func<TaskSession, string> HostedServerName { get; init; } = _ => "the PC this session runs on";
 
     /// <summary>The Run button's hover text for a hosted session's command: where it runs and how (RemoteRunSender.Describe).</summary>
     public Func<TaskSession, CommandToRun, string> DescribeHostedRun { get; init; } =

@@ -65,6 +65,16 @@ public sealed record CommandToRun(string Command, CommandShell Shell, bool Priva
 /// </summary>
 public sealed record RunTools(string PowerShell, Maybe<string> GitBash);
 
+/// <summary>
+/// Where a run on a paired server shows as it goes (Deskbar task 3cd9ec44): each piece of output as it arrives, then the
+/// exit code or why it did not finish, exactly one of the two. RemoteRunSender calls it; ClaudeTaskActions' mirror writes
+/// the files the mirror window reads (CommandRun.MirrorScript). <see cref="None"/> shows nothing.
+/// </summary>
+public sealed record RunMirror(Action<string> Output, Action<int> Ended, Action<string> Failed)
+{
+    public static readonly RunMirror None = new(_ => { }, _ => { }, _ => { });
+}
+
 /// <summary>The files one run writes into its own folder before the window opens: name and text.</summary>
 public sealed record RunFile(string Name, string Text, bool ByteOrderMark);
 
@@ -299,6 +309,106 @@ public static class CommandRun
 
     static IReadOnlyList<string> WrapperArguments(string runFolder) =>
         ["-NoLogo", "-NoProfile", "-NoExit", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(runFolder, WrapperFile)];
+
+    // --- the mirror of a run on a paired server ----------------------------------------------------------------------
+
+    // A RUN ON THE SERVER, SHOWN LIVE HERE (Deskbar task 3cd9ec44). Petre, on a question whose Run went to the server a
+    // hosted session runs on: "can i see this in a terminal window when running on a remote pc?", then picked "Both:
+    // mirror, SSH on right-click". This is the mirror half. The command still runs headless on the server
+    // (Remote.RemoteRuns' HostedCommandRuns), and its output already comes over the link in pieces as it is written. The
+    // client (RemoteRunSender) hands each piece to a RunMirror as it arrives; ClaudeTaskActions' mirror appends it to
+    // output.txt in a folder of its own here and opens a terminal on the task's workspace running MirrorScript, which
+    // prints output.txt as it grows. The end is exit.txt (the exit code) or failed.txt (why the run did not finish), each
+    // written only after the last piece, so the script reads the file once more after seeing either and has it all.
+    //   Read-only on purpose: the window cannot type into the command, which reads end of input on the server (a prompt
+    //   for a key gets none, as before). Typing into it is the SSH half's job (Run over SSH, on the button's right-click).
+    //   A private run's output never leaves the server, so its window shows the command and the exit code alone.
+
+    /// <summary>The file a mirror's end goes in when the run did not finish: why, as the task's note says it.</summary>
+    public const string FailedFile = "failed.txt";
+
+    /// <summary>The PowerShell script a mirror window runs (MirrorScript).</summary>
+    public const string MirrorFile = "mirror.ps1";
+
+    /// <summary>The mirror window's title: "Run on SERVER: " and the command's first line, as <see cref="Title"/> cuts it.</summary>
+    public static string MirrorTitle(string command, string server) =>
+        $"Run on {server.Replace(';', ',')}: " + Title(command)["Run: ".Length..];
+
+    /// <summary>
+    /// The script a mirror window runs: says where the command runs, shows it as the wrapper would, then prints
+    /// <see cref="OutputFile"/> in <paramref name="mirrorFolder"/> as it grows until <see cref="ExitFile"/> or
+    /// <see cref="FailedFile"/> appears, and ends on the exit code or the reason, waiting for Enter to close.
+    /// </summary>
+    public static RunFile MirrorScript(CommandToRun run, string server, string mirrorFolder)
+    {
+        var echo = run.Command.Replace("\r\n", "\n").Split('\n').Select(line => $"Write-Host {Literal("$ " + line)} -ForegroundColor Green");
+        var where = $"On {server}, in the session's folder there ({NameOf(run.Shell)}). This window shows its output as it comes; it cannot type into it.";
+        return new RunFile(MirrorFile, string.Join("\r\n", new[]
+        {
+            "# Written by Deskbar: shows a command that runs on a paired server, live, as its output comes over the link (Deskbar task 3cd9ec44).",
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
+            $"$Host.UI.RawUI.WindowTitle = {Literal(MirrorTitle(run.Command, server))}",
+            $"Write-Host {Literal(where)} -ForegroundColor DarkGray",
+        }.Concat(run.Private
+            ? [$"Write-Host {Literal($"Private: its output stays on {server} and is shown nowhere; only the exit code comes here.")} -ForegroundColor DarkGray"]
+            : Array.Empty<string>()).Concat(echo).Concat(new[]
+        {
+            $"$out = {Literal(Path.Combine(mirrorFolder, OutputFile))}",
+            $"$exit = {Literal(Path.Combine(mirrorFolder, ExitFile))}",
+            $"$failed = {Literal(Path.Combine(mirrorFolder, FailedFile))}",
+            // Bytes read so far and a decoder that keeps a character split between two reads; the file is opened afresh
+            // each time, shared, since Deskbar keeps appending to it.
+            "$read = 0L",
+            "$decoder = [System.Text.UTF8Encoding]::new($false).GetDecoder()",
+            "$bytes = [byte[]]::new(65536)",
+            "$chars = [char[]]::new(65537)",
+            "function Show-New {",
+            "    if (-not (Test-Path -LiteralPath $out)) { return }",
+            "    $stream = [System.IO.FileStream]::new($out, 'Open', 'Read', 'ReadWrite, Delete')",
+            "    try {",
+            "        [void]$stream.Seek($script:read, 'Begin')",
+            "        while (($count = $stream.Read($bytes, 0, $bytes.Length)) -gt 0) {",
+            "            $script:read += $count",
+            "            $made = $decoder.GetChars($bytes, 0, $count, $chars, 0)",
+            "            [Console]::Write([string]::new($chars, 0, $made))",
+            "        }",
+            "    } finally { $stream.Dispose() }",
+            "}",
+            // The end is looked for BEFORE the read: Deskbar writes it after the last piece, so the read that follows
+            // seeing it gets everything.
+            "while ($true) {",
+            "    $done = (Test-Path -LiteralPath $exit) -or (Test-Path -LiteralPath $failed)",
+            "    Show-New",
+            "    if ($done) { break }",
+            "    Start-Sleep -Milliseconds 250",
+            "}",
+            "Write-Host ''",
+            "if (Test-Path -LiteralPath $exit) {",
+            "    $code = (Get-Content -LiteralPath $exit -Raw).Trim()",
+            run.Private
+                ? $"    Write-Host \"[exit $code on {Escaped(server)}; private: Deskbar sends the session only the exit code]\" -ForegroundColor DarkGray"
+                : $"    Write-Host \"[exit $code on {Escaped(server)}; Deskbar sends this output to the session]\" -ForegroundColor DarkGray",
+            "} else {",
+            $"    Write-Host ({Literal($"[did not finish on {server}: ")} + (Get-Content -LiteralPath $failed -Raw).Trim() + ']') -ForegroundColor Red",
+            "}",
+            "[void](Read-Host 'Press Enter to close')",
+        })) + "\r\n", ByteOrderMark: true);
+    }
+
+    /// <summary>The mirror's terminal when Windows Terminal is installed: a new window in <paramref name="folder"/> on the mirror script.</summary>
+    public static ProgramLaunch MirrorWindow(string folder, string mirrorFolder, string title, RunTools tools) =>
+        new("wt.exe", ["-w", "new", "--title", title, "-d", folder, tools.PowerShell, .. MirrorArguments(mirrorFolder)], folder);
+
+    /// <summary>The same in a console window of its own, for a machine without Windows Terminal.</summary>
+    public static ConsoleLaunch MirrorConsole(string folder, string mirrorFolder, string title, RunTools tools) =>
+        new(tools.PowerShell, MirrorArguments(mirrorFolder), folder, title);
+
+    // No -NoExit: the script waits for Enter itself, and a prompt left here would look like one on the server.
+    static IReadOnlyList<string> MirrorArguments(string mirrorFolder) =>
+        ["-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(mirrorFolder, MirrorFile)];
+
+    // Text inside a PowerShell double-quoted string: ` " $ escaped with a backtick, so a server name expands nothing.
+    static string Escaped(string text) => Regex.Replace(text, "[`\"$\u201C\u201D\u201E]", c => "`" + c.Value);
 
     /// <summary>
     /// The reply a run's output becomes, standing on its own (Petre: no words around it): the output in a code block, so

@@ -3647,8 +3647,10 @@ public partial class App : Application
                 // at each run and each hover, so a Git installed while Deskbar runs counts at once.
                 RunTools = () => new Deskbar.Core.Tasks.RunTools(Deskbar.Windows.Claude.ToolLocator.PowerShell(), Deskbar.Windows.Claude.ToolLocator.GitBash()),
                 // And for a session on a paired server, the command runs there (server-first placement PR 3b, RemoteRunSender).
-                RunHosted = (taskId, session, run) => remoteRuns?.Run(taskId, session, run)
+                // Its output shows live in a mirror window here as it comes (Deskbar task 3cd9ec44).
+                RunHosted = (taskId, session, run, mirror) => remoteRuns?.Run(taskId, session, run, mirror)
                     ?? CSharpFunctionalExtensions.Result.Failure<IObservable<string>>("The link to the other PC is not running, so the command cannot run there."),
+                HostedServerName = session => remoteRuns?.NameOf(session) ?? "the PC this session runs on",
                 DescribeHostedRun = (session, run) => remoteRuns?.Describe(session, run) ?? $"Run on the PC this session runs on, in {Core.Tasks.CommandRun.NameOf(run.Shell)}",
             },
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
