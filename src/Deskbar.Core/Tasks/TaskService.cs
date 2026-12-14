@@ -2091,16 +2091,50 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// `slotted`). A change pulses Changed, so the panel moves the task in or out of "Waiting for a slot"; the same set
     /// again does nothing.
     /// </summary>
-    public void WaitingForSlot(IEnumerable<Guid> taskIds)
+    public void WaitingForSlot(IEnumerable<Guid> taskIds) => WaitingForSlot(taskIds, ImmutableDictionary<Guid, string>.Empty);
+
+    /// <summary>
+    /// The same report, with the held tasks whose wake the USAGE holds rather than a slot (Deskbar task a70d8864, see
+    /// `usageHeld`): each with the words for what holds it ("week reserve until Fri 10:00"). A change of either pulses
+    /// Changed, so the panel moves the task between "Waiting for a slot" and "Usage limit".
+    /// </summary>
+    public void WaitingForSlot(IEnumerable<Guid> taskIds, IReadOnlyDictionary<Guid, string> heldByUsage)
     {
         var next = taskIds.ToImmutableHashSet();
-        if (next.SetEquals(slotted)) return;
+        // Only the tasks that wait at all can wait for the usage: a stray id would file a task under Usage limit that no
+        // held message stands behind.
+        var nextUsage = heldByUsage.Where(pair => next.Contains(pair.Key)).ToImmutableDictionary();
+        if (next.SetEquals(slotted) && nextUsage.Count == usageHeld.Count
+            && nextUsage.All(pair => usageHeld.TryGetValue(pair.Key, out var words) && words == pair.Value)) return;
         slotted = next;
+        usageHeld = nextUsage;
         changed.OnNext(Unit.Default);
     }
 
-    /// <summary>Whether a message of Deskbar's for the task waits for a slot under the pace (WaitingForSlot).</summary>
+    /// <summary>
+    /// Whether a message of Deskbar's for the task waits in CommentWaker (WaitingForSlot), for a slot or for the usage. The
+    /// stall rule and the keep-warm rounds read this: either way the task waits its turn, it has not gone quiet.
+    /// </summary>
     public bool WaitsForSlot(Guid id) => slotted.Contains(id);
+
+    // WAITING FOR THE USAGE, NOT A SLOT (Deskbar task a70d8864). Measured on 2026-12-15: the week at 99% held eight iam.ge
+    // tasks' wakes (a merge's news, a stall ask) in CommentWaker, and the panel filed every one under "Waiting for a slot"
+    // with "its wake waits for a free slot", which reads as Deskbar idling while nothing ran. What held them was the week
+    // reserve, and no slot would free before its reset. CommentWaker now says which of the tasks it reports wait because
+    // the usage holds Deskbar's messages (ClaudeSessions.MessagesHeldBecause with a usage reason, UsagePace.IsUsageReason)
+    // or because their session went cold past the reserve's line (its ColdReason), with those words. The panel puts such a
+    // task under Usage limit (InboxMarks.WaitsForLimit) and `task list` gives the words in waitsToStart. In memory only, as
+    // `slotted` is.
+    ImmutableDictionary<Guid, string> usageHeld = ImmutableDictionary<Guid, string>.Empty;
+
+    /// <summary>
+    /// Why the usage holds the task's waiting wake (see `usageHeld`): the pace's or the reserve's words; none when nothing of
+    /// Deskbar's waits for the task, or it waits only for a slot.
+    /// </summary>
+    public Maybe<string> WakeHeldByUsage(Guid id) => usageHeld.TryGetValue(id, out var words) ? words : Maybe<string>.None;
+
+    /// <summary>Whether a message of Deskbar's waits for the task because of the usage, not a slot (WakeHeldByUsage).</summary>
+    public bool WakeWaitsForUsage(Guid id) => usageHeld.ContainsKey(id);
 
     // A COMMENT NOT PICKED UP (task 9174d637): per task, what the page's header says in place of "Claude is idle" while a
     // comment of the user's that its session took started no turn (the app's CommentWaker, NotPickedUp). In memory only,

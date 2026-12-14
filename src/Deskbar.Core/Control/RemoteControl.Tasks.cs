@@ -776,6 +776,9 @@ public sealed partial class RemoteControl
         !task.IsOpen ? Maybe<string>.None
         : UsagePace.WaitReason(task.StatusLine) is { HasValue: true } reason ? reason
         : CarryOnWait.HeldBy(task.StatusLine, CarryOnHold.Turn) ? "told to carry on, waits for its turn"
+        // A wake the usage holds, not a slot (Deskbar task a70d8864, TaskService.WakeHeldByUsage): the pace's or the
+        // reserve's own words, "week reserve until Fri 10:00", so the list says what it waits for and until when.
+        : task.Assignee.IsClaude && tasks?.WakeHeldByUsage(task.Id) is { HasValue: true } usage ? $"its wake waits for the usage: {usage.Value}"
         : task.Assignee.IsClaude && tasks?.WaitsForSlot(task.Id) == true ? "its wake waits for a free slot"
         : Maybe<string>.None;
 

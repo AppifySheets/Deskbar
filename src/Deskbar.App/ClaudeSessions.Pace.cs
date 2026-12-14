@@ -125,7 +125,7 @@ public sealed partial class ClaudeSessions
     // line is still a carry-on is touched: a session that wrote its own line, or a hold placed meanwhile, is left alone.
     void NoteCarryOnWaits()
     {
-        var reason = CarryOnReason();
+        var reason = MessagesHeldBecause();
         tasks.Board.Tasks
             .Where(task => task.IsOpen)
             .Select(task => (Task: task, Line: CarryOnWait.LineFor(task.StatusLine, reason)))
@@ -135,8 +135,12 @@ public sealed partial class ClaudeSessions
                 .TapError(e => trace?.Invoke($"claude sessions: no carry-on reason on {item.Task.Id}: {e}")));
     }
 
-    // What holds Deskbar's own messages now, for NoteCarryOnWaits, or None while one may go.
-    Maybe<string> CarryOnReason() =>
+    /// <summary>
+    /// What holds Deskbar's own messages now, or None while one may go: the words a carry-on's line gets (NoteCarryOnWaits),
+    /// and what CommentWaker reads to tell a wake the usage holds from one that waits for a slot (Deskbar task a70d8864,
+    /// TaskService.WakeHeldByUsage): a usage reason (UsagePace.IsUsageReason) means the former.
+    /// </summary>
+    public Maybe<string> MessagesHeldBecause() =>
         FreeSlotsForMessages() > 0 ? Maybe<string>.None
         : FreeSlots() == 0 ? Maybe.From(HeldBecause("runs"))
         : Maybe.From(QueuedAhead(QueuedForSlot() + pendingStarts.Count()));

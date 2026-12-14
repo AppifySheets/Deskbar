@@ -121,11 +121,11 @@ public partial class FloatingBar
     // merge", as on the panel.
     InboxMark BarMarkOf(TaskLine line) =>
         taskService is { } service && service.Board.Tasks.FirstOrDefault(t => t.Id == line.Id) is { } task
-            ? InboxTabs.MarkOf(task, InboxMarks.WaitsForLimit(KnowsClaudeActivity()), busy: ClaudeBusyTest, hollow: _ => line.Delivery.Shipping, asksPermission: AsksPermission,
+            ? InboxTabs.MarkOf(task, InboxMarks.WaitsForLimit(KnowsClaudeActivity(), service.WakeWaitsForUsage, ClaudeBusyTest), busy: ClaudeBusyTest, hollow: _ => line.Delivery.Shipping, asksPermission: AsksPermission,
                 @unchecked: _ => line.Delivery.Unchecked, waitsForMerge: t => InboxTabs.HasOpenPullRequest(t, service.StateOf),
                 waitsForMachine: InboxMarks.WaitsForMachine(KnowsClaudeActivity()),
                 // Queued for a slot (task 0a64f87a): the panel's own test, so the bar's line wears the panel's queue mark.
-                waitsForSlot: InboxMarks.SlotWait(KnowsClaudeActivity(), service.WaitsForSlot, ClaudeBusyTest))
+                waitsForSlot: InboxMarks.SlotWait(KnowsClaudeActivity(), service.WaitsForSlot, ClaudeBusyTest, service.WakeWaitsForUsage))
             : line.Claudes ? InboxMark.Idle : InboxMark.Note;
 
     // The caption's count on the Waiting on you block's first line, or null on every other line. The block is the bar's
