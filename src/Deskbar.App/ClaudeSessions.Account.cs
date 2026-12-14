@@ -14,9 +14,15 @@ namespace Deskbar.App;
 //   * the tray's or the bar's "Claude account" submenu and `deskbar.cmd claude-account use` (ClaudeAccountSwitch), which
 //     nudge AccountMayHaveChanged at once through ClaudeAccountSwitch.Switched, so the reading starts within a moment;
 //   * /login in a session or `claude auth login` (the submenu's "Sign in to another account…" among them), which nothing
-//     tells Deskbar about: every poll (Poll, 15 seconds) looks at .credentials.json's write time, and reads the file only
-//     when that moved. Claude Code also rewrites the file when it rotates its tokens; the account it names is then the
-//     same, so nothing happens.
+//     tells Deskbar about: every poll (Poll, 15 seconds) looks at the write times of .credentials.json and .claude.json,
+//     and reads the credentials only when one moved. .claude.json is in the stamp for a Claude Code whose credentials
+//     do not name their account, where the key comes from the profile, which /login can write after the credentials.
+//     Claude Code also rewrites the files when it rotates its tokens or saves its settings; the account they name is
+//     then the same, so nothing happens;
+//   * a /login made while Deskbar was closed: the account the kept usage belongs to is in state.json
+//     (AppState.UsageAccount), and the first look after a start compares with it.
+// The poll runs only while Claude tasks are on (ClaudeTasksInEffect), as the meter itself does; with them off a switch
+// is not looked at, and the forced look from Deskbar's own switch sends no probe either.
 // The account is told apart by ClaudeAccounts.KeyOf (accountUuid/organizationUuid), never by email: one email can be
 // signed in to a personal plan and to a Team organization, each with its own limits.
 //
@@ -32,7 +38,8 @@ namespace Deskbar.App;
 // The probe's answer still counts as proof that the usage limit is gone when a session waits for one (limitWait in
 // ReadUsageIfDue): switching to an account with room is exactly what lifts a limit stop.
 //
-// The first look after Deskbar starts only learns the account; it is no switch, and "Deskbar started" reads anyway.
+// The first look after Deskbar starts is a switch only when state.json names another account; otherwise it records the
+// account, and "Deskbar started" reads anyway.
 public sealed partial class ClaudeSessions
 {
     // The account signed in at the last look, none before the first look or while signed in to none.
@@ -41,8 +48,8 @@ public sealed partial class ClaudeSessions
     // Whether the first look happened: a change is only a switch once something was seen before it.
     bool accountLooked;
 
-    // .credentials.json's write time and length at the last look, so a poll reads the file only after it changed.
-    (DateTime WrittenAt, long Length) credentialsStamp;
+    // .credentials.json's and .claude.json's write times and lengths at the last look, so a poll reads only after a change.
+    ((DateTime, long) Credentials, (DateTime, long) Config) credentialsStamp;
 
     // Bumped on each switch. A probe remembers the generation it was sent in, and an answer from an earlier one is dropped.
     int accountGeneration;
@@ -52,6 +59,8 @@ public sealed partial class ClaudeSessions
 
     string CredentialsPath => Path.Combine(claudeHome, ".credentials.json");
 
+    static string ConfigPath => Deskbar.Hosting.ClaudeTrustFile.DefaultPath;
+
     /// <summary>
     /// Looks whether the Claude account changed and, when it did, drops the old account's usage and reads the meter at
     /// once. Called by every poll and, right after a switch from Deskbar's own menu or pipe, by the app
@@ -60,7 +69,9 @@ public sealed partial class ClaudeSessions
     /// </summary>
     public void AccountMayHaveChanged(bool force = false)
     {
-        var stamp = StampOf(CredentialsPath);
+        // With Claude tasks off the meter is off too (the poll never runs), so the menu's nudge reads nothing either.
+        if (!manager.State.ClaudeTasksInEffect) return;
+        var stamp = (StampOf(CredentialsPath), StampOf(ConfigPath));
         if (accountLooked && !force && stamp == credentialsStamp) return;
         credentialsStamp = stamp;
         var key = ReadAccountKey();
@@ -68,6 +79,14 @@ public sealed partial class ClaudeSessions
         {
             accountLooked = true;
             accountKey = key;
+            if (key.HasNoValue) return;
+            // A switch while Deskbar was closed: the usage kept is another account's (AppState.UsageAccount).
+            if (manager.State.UsageAccount is { } kept && kept != key.Value && manager.State.Usage is not null)
+            {
+                AccountSwitched(key.Value);
+                return;
+            }
+            manager.NoteUsageAccount(key.Value);
             return;
         }
         // Signed out, or halfway through a /login (the two files name different accounts): wait for the sign-in to
@@ -77,18 +96,26 @@ public sealed partial class ClaudeSessions
         accountKey = key;
         // The first account seen after starting signed out is no switch away from anything: the meter's own schedule reads
         // it, as it did before this task.
-        if (!hadOne) return;
-        AccountSwitched();
+        if (!hadOne)
+        {
+            manager.NoteUsageAccount(key.Value);
+            return;
+        }
+        AccountSwitched(key.Value);
     }
 
-    void AccountSwitched()
+    // The reckoning held here goes whole, the rate the window before taught included: a Max plan's points cost a
+    // different share of dollars than a Pro plan's, so the new account learns its own rate rather than borrow the old one.
+    void AccountSwitched(string account)
     {
         accountGeneration++;
-        manager.ForgetUsage();
+        manager.ForgetUsage(account);
         windowReadings = windowReadings.Clear();
         previousReadings = previousReadings.Clear();
         untraced = untraced.Clear();
         rateOfWindow = Maybe<ReckoningRate>.None;
+        rateBefore = Maybe<ReckoningRate>.None;
+        lastReckoned = Maybe<DateTimeOffset>.None;
         Estimate = null;
         owedReading = "the Claude account changed";
         trace?.Invoke("claude sessions: the Claude account changed; the old account's usage reading is dropped and the meter reads now");
@@ -101,7 +128,7 @@ public sealed partial class ClaudeSessions
     {
         try
         {
-            return ClaudeAccounts.KeyOf(ReadOrNull(CredentialsPath), () => ReadOrNull(Deskbar.Hosting.ClaudeTrustFile.DefaultPath));
+            return ClaudeAccounts.KeyOf(ReadOrNull(CredentialsPath), () => ReadOrNull(ConfigPath));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
