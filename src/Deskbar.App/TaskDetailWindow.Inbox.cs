@@ -24,8 +24,8 @@ namespace Deskbar.App;
 // with the window across (a picture waiting under the box, or an editor open, does not: the editor keeps nothing, as Esc).
 public partial class TaskDetailWindow
 {
-    // How wide the page's column is, at most, in a wide window: a page is a chat, and a chat read at 1400 DIP is a line
-    // too long to follow. The window's own width stays the user's.
+    // How wide the page's column is, at most: a page is a chat, and a chat read at 1400 DIP is a line too long to follow.
+    // The window goes no wider than this column either (CapToColumn).
     internal const double InboxColumnWidth = 880;
 
     // The page's drawing window, and what holds its page in this window: the column (the problem line over the page) and
@@ -110,6 +110,34 @@ public partial class TaskDetailWindow
         // The text of a refusal on no task that was already showing.
         inboxProblem.Text = ProblemText.Text;
         inboxProblem.Visibility = ProblemText.Visibility;
+        // Measured once laid out: before that the window has no width to tell its frame from.
+        if (IsLoaded) CapToColumn();
+        else Loaded += CapOnLoad;
+    }
+
+    // THE WINDOW GOES NO WIDER THAN ITS CHAT (Deskbar task 7086a39e, Petre: "these windows shouldn't be allowed to grow
+    // wider than the max width of the chat so they can give space to other windows"). Past InboxColumnWidth the page
+    // only adds empty margins either side of the column, so the window's MaxWidth is the column plus the window's own
+    // frame (the borders, which WPF counts in MaxWidth): resizing, maximizing and a saved place stop there. A tiled
+    // window keeps that width in a wider tile, and the Tiler learns it as the window's maximum and gives the rest of the
+    // tile to its neighbours (Tiler.Minimums.cs). The old look has a side column from 1100 DIP and keeps no cap
+    // (UncapFromColumn).
+    void CapToColumn()
+    {
+        if (renderer is null || Content is not FrameworkElement root || root.ActualWidth <= 0) return;
+        MaxWidth = InboxColumnWidth + Math.Max(0, ActualWidth - root.ActualWidth);
+    }
+
+    void CapOnLoad(object? sender, RoutedEventArgs e)
+    {
+        Loaded -= CapOnLoad;
+        CapToColumn();
+    }
+
+    void UncapFromColumn()
+    {
+        Loaded -= CapOnLoad;
+        MaxWidth = double.PositiveInfinity;
     }
 
     // The Inbox was left: the old window comes back and draws once more from the view it is handed.
@@ -121,6 +149,7 @@ public partial class TaskDetailWindow
         ((DockPanel)Content).Children.Remove(inboxFrame);
         Header.Visibility = Visibility.Visible;
         Body.Visibility = Visibility.Visible;
+        UncapFromColumn();
         if (oldBackground is not null) Background = oldBackground;
         renderer = null;
         inboxFrame = null;

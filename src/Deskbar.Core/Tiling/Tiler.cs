@@ -112,7 +112,9 @@ public sealed partial class Tiler(WorkspaceManager manager, IVirtualDesktopServi
     // Taken as their answer, they were never placed again and sat 18 px off their slots for the rest of the day,
     // although the same SetWindowPos, sent again later, took at once. So an unanswered Place blocks nothing: the
     // next re-tile asks again. That cannot become a loop, because a Place that moves nothing raises no
-    // LOCATIONCHANGE and so no Settled (AwaitEcho), and re-tiles come only from other events.
+    // LOCATIONCHANGE and so no Settled (AwaitEcho), and re-tiles come only from other events. A frame already at the
+    // slot's top-left corner is an answer even when nothing moved: the window is in its place and only its size differs,
+    // which is what a window that will not grow (TileMaximum) or shrink does with a slot it cannot fill.
     sealed record Given(WindowRect Slot, WindowRect Accepted, bool Answered = true);
 
     // The board of every tiled workspace visited this session, by workspace id. Kept across desktop switches
@@ -1223,6 +1225,7 @@ public sealed partial class Tiler(WorkspaceManager manager, IVirtualDesktopServi
         // #398 (Tiler.Minimums.cs): a window that kept a frame bigger than its slot has a minimum now, and the screen is
         // laid out again to make room for it. Bounded by the window count, one pass per window at most, though it settles
         // sooner: minimums only grow, and one that cannot fit leaves the layout as it was, so the next pass learns nothing.
+        // A maximum (task 7086a39e) settles the same way: it only shrinks, and a cell cut to it is one the window fills.
         if (passes < windows.Count && LearnMinimums(screen, slots, maximizedNow))
             RetileScreen(workspace, screen, windows, passes + 1);
     }
@@ -1238,7 +1241,8 @@ public sealed partial class Tiler(WorkspaceManager manager, IVirtualDesktopServi
     // re-tile and a drop agree on where a window that will not shrink belongs.
     IReadOnlyDictionary<WindowHandle, WindowRect> SlotsOf(TileScreen screen, IReadOnlyList<WindowHandle> windows, TileLayout layout)
     {
-        var tiles = GridLayout.Arrange(screen.WorkArea, windows.Count, GapOn(screen), layout, MinimumsOn(screen, windows));
+        var tiles = GridLayout.Arrange(screen.WorkArea, windows.Count, GapOn(screen), layout, MinimumsOn(screen, windows),
+            MaximumsOn(screen, windows));
         return tiles.Any(t => t.Width <= 0 || t.Height <= 0)
             ? new Dictionary<WindowHandle, WindowRect>()
             : windows.Zip(tiles).ToDictionary(p => p.First, p => p.Second);
@@ -1280,6 +1284,19 @@ public sealed partial class Tiler(WorkspaceManager manager, IVirtualDesktopServi
         putBacks[window] = recent.Append(at).ToList();
         // Forced: its last accepted frame may be its slot too, and it is not there now.
         PlaceIfNeeded(window, slot, force: true);
+        LearnFromPutBack(window, slot);
+    }
+
+    // A put-back the window answered with a frame bigger, or far smaller, than its slot (Tiler.Minimums.cs). The case it
+    // is for: a task window switching to the Inbox look caps its own width (task 7086a39e), shrinks, is put back and
+    // keeps its capped width. Limits are otherwise learned only in RetileScreen, and a put-back is made outside it, so
+    // it is learned here and the window's screen laid out again at once, to hand the room it cannot use to its
+    // neighbours rather than leave it empty until something else re-tiles the screen.
+    void LearnFromPutBack(WindowHandle window, WindowRect slot)
+    {
+        if (!Acting().TryGetValue(out var workspace) || !Board.ScreenOf(window).TryGetValue(out var number)) return;
+        if (surface.Screens().FirstOrDefault(s => s.Number == number) is { } screen && Learn(screen, window, slot))
+            Retile(workspace, [number]);
     }
 
     // Puts a window on its slot unless it is there already, or unless it is exactly where it ended up the last
@@ -1326,7 +1343,11 @@ public sealed partial class Tiler(WorkspaceManager manager, IVirtualDesktopServi
             {
                 var accepted = surface.VisibleFrameOf(window).GetValueOrDefault(slot);
                 // Moved nothing: not an answer (see Given). Its next Settled, or the next re-tile, places it again.
-                var unanswered = accepted != slot && frame.HasValue && frame.Value == accepted;
+                // Unless it is already at the slot's corner: then it is in its place, and its size is its answer (a
+                // window that will go no bigger than it is, task 7086a39e, takes a wider slot by moving nothing at all;
+                // taken for unanswered, it was asked again on every re-tile and never learned as a maximum).
+                var unanswered = accepted != slot && frame.HasValue && frame.Value == accepted
+                    && (accepted.Left != slot.Left || accepted.Top != slot.Top);
                 given[window] = new Given(slot, accepted, Answered: !unanswered);
                 AwaitEcho(window, frame, accepted);
                 if (unanswered)

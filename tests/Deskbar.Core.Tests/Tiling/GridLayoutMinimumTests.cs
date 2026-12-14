@@ -77,4 +77,61 @@ public class GridLayoutMinimumTests
         Assert.Equal(2, fitted.Count);
         Assert.True(fitted[1].Width >= 627, $"the window after the opening did not get its minimum: {fitted[1]}");
     }
+
+    // Task 7086a39e: a window that will go no wider than its cell's share (TileMaximum) gets a cell its width, and what
+    // it gives up goes to the cells beside it, in proportion to their size.
+    [Fact]
+    public void A_column_wider_than_its_window_will_go_gives_the_rest_to_its_neighbours()
+    {
+        var fitted = GridLayout.Arrange(Area, 3, Gap, ThreeColumns, [], [null, new TileMaximum(300, null), null]);
+
+        Assert.Equal(300, fitted[1].Width);
+        Assert.InRange(fitted[0].Width - fitted[2].Width, -1, 1);
+        Assert.Equal(Gap, fitted[1].Left - fitted[0].Right);
+        Assert.Equal(Gap, fitted[2].Left - fitted[1].Right);
+        Assert.Equal(Gap, fitted[0].Left);
+        Assert.Equal(Area.Right - Gap, fitted[2].Right);
+    }
+
+    // A neighbour with a maximum of its own takes no more than that; the one without takes the rest.
+    [Fact]
+    public void A_neighbour_never_grows_past_its_own_maximum()
+    {
+        var fitted = GridLayout.Arrange(Area, 3, Gap, ThreeColumns, [], [new TileMaximum(520, null), new TileMaximum(300, null), null]);
+
+        // Up to half a gap over: the left cell is on the screen's edge (see Room_no_window_can_use_stays_in_the_last_cell).
+        Assert.True(fitted[0].Width <= 520 + Gap / 2, $"the left tile grew past its maximum: {fitted[0]}");
+        Assert.Equal(300, fitted[1].Width);
+        Assert.Equal(Area.Right - Gap, fitted[2].Right);
+    }
+
+    // Every window capped: each gets its maximum, and the room nobody can use stays in the last cell.
+    [Fact]
+    public void Room_no_window_can_use_stays_in_the_last_cell()
+    {
+        var halves = Tree(Across(C(L, 0.5), C(L, 0.5)));
+
+        var fitted = GridLayout.Arrange(Area, 2, Gap, halves, [], [new TileMaximum(400, null), new TileMaximum(400, null)]);
+
+        // Up to half a gap more: a cell reserves a whole gap for its insets (GridLayout.Cap, as Need), and a cell on the
+        // screen's edge only loses half of one.
+        Assert.InRange(fitted[0].Width, 400, 400 + Gap / 2);
+        Assert.Equal(Area.Right - Gap, fitted[1].Right);
+    }
+
+    // A maximum beneath the minimum: the minimum wins.
+    [Fact]
+    public void A_minimum_wins_over_a_smaller_maximum()
+    {
+        var fitted = GridLayout.Arrange(Area, 3, Gap, ThreeColumns, [null, new TileMinimum(600, 0), null], [null, new TileMaximum(300, null), null]);
+
+        Assert.True(fitted[1].Width >= 600, $"the middle tile went below its minimum: {fitted[1]}");
+    }
+
+    // A maximum on the other axis only: a column's height is left as it was.
+    [Fact]
+    public void A_height_maximum_in_a_row_of_columns_changes_no_width() =>
+        Assert.Equal(
+            GridLayout.Arrange(Area, 3, Gap, ThreeColumns),
+            GridLayout.Arrange(Area, 3, Gap, ThreeColumns, [], [null, new TileMaximum(null, 300), null]));
 }

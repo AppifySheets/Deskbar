@@ -19,6 +19,12 @@ namespace Deskbar.Core.Tiling;
 // WM_GETMINMAXINFO carries a pointer into the receiving process.
 public sealed record TileMinimum(int Width, int Height);
 
+// The largest visible frame a window will take, in physical pixels, on either axis (null: no limit on that one). Learned
+// the same way (Tiler.Minimums.cs): a window that kept a frame well short of its slot, such as a task window in the Inbox
+// look, which goes no wider than its chat column (TaskDetailWindow.Inbox.cs). Its cell is then made no bigger than that,
+// and the room it cannot use goes to the cells beside it rather than sitting empty next to it.
+public sealed record TileMaximum(int? Width, int? Height);
+
 public static class GridLayout
 {
     // The automatic layout for `count` windows (TileLayout.Automatic: equal columns and rows in GridLayout.Shape), what
@@ -39,17 +45,31 @@ public static class GridLayout
     // overlapped its neighbour. A null entry, or a list shorter than `count`, is a window with no known minimum. When
     // the minimums cannot all fit, a split keeps its shares, which is what the layout did before.
     public static IReadOnlyList<WindowRect> Arrange(WindowRect area, int count, int gap, TileLayout layout,
-        IReadOnlyList<TileMinimum?> minimums)
+        IReadOnlyList<TileMinimum?> minimums) =>
+        Arrange(area, count, gap, layout, minimums, []);
+
+    // The same, with the largest size each window will take as well (TileMaximum), in the same order. A cell bigger than
+    // its window will go is cut down to the window's size and the rest goes to the cells beside it in the same split
+    // (Fit). A null entry, or a list shorter than `count`, is a window with no known maximum.
+    public static IReadOnlyList<WindowRect> Arrange(WindowRect area, int count, int gap, TileLayout layout,
+        IReadOnlyList<TileMinimum?> minimums, IReadOnlyList<TileMaximum?> maximums)
     {
         var opening = layout.HasOpeningFor(count) ? layout.Opening : null;
         // From one entry per window to one per leaf: the opening's leaf takes nothing, and every other leaf takes the
-        // next window's minimum in turn.
-        var windows = new Queue<TileMinimum?>(minimums);
-        var perLeaf = Enumerable.Range(0, layout.Count)
-            .Select(leaf => leaf != opening && windows.TryDequeue(out var minimum) ? minimum : null)
-            .ToList();
-        var cells = CellsOf(area, gap, layout, perLeaf);
+        // next window's limits in turn.
+        var perLeaf = PerLeaf(layout, opening, minimums);
+        var capPerLeaf = PerLeaf(layout, opening, maximums);
+        var cells = CellsOf(area, gap, layout, perLeaf, capPerLeaf);
         return opening is { } open ? cells.Where((_, slot) => slot != open).ToList() : cells;
+    }
+
+    // One entry per window spread over the layout's leaves, the opening's leaf skipped (it holds no window).
+    static IReadOnlyList<T?> PerLeaf<T>(TileLayout layout, int? opening, IReadOnlyList<T?> perWindow) where T : class
+    {
+        var windows = new Queue<T?>(perWindow);
+        return Enumerable.Range(0, layout.Count)
+            .Select(leaf => leaf != opening && windows.TryDequeue(out var limit) ? limit : null)
+            .ToList();
     }
 
     // Where the opening is, when the layout has one for `count` windows.
@@ -62,13 +82,15 @@ public static class GridLayout
     // order, so a migrated grid is pixel-identical: shrink by the outer gap, divide each split's span with Edges, then
     // inset each leaf on every edge that is not on the inner area's border.
     public static IReadOnlyList<WindowRect> CellsOf(WindowRect area, int gap, TileLayout layout) =>
-        CellsOf(area, gap, layout, []);
+        CellsOf(area, gap, layout, [], []);
 
-    // The same with each LEAF's minimum window size (null for none), which only ever widens or heightens a cell.
-    static IReadOnlyList<WindowRect> CellsOf(WindowRect area, int gap, TileLayout layout, IReadOnlyList<TileMinimum?> perLeaf)
+    // The same with each LEAF's minimum window size (null for none), which only ever widens or heightens a cell, and its
+    // maximum (null for none), which only ever narrows or shortens one when a neighbour can take what it gives up.
+    static IReadOnlyList<WindowRect> CellsOf(WindowRect area, int gap, TileLayout layout, IReadOnlyList<TileMinimum?> perLeaf,
+        IReadOnlyList<TileMaximum?> capPerLeaf)
     {
         var inner = InnerArea(area, gap);
-        return Place(layout.Root, inner, 0, perLeaf, gap)
+        return Place(layout.Root, inner, 0, perLeaf, capPerLeaf, gap)
             .Select(cell => Inset(cell, gap,
                 hasLeft: cell.Left > inner.Left, hasRight: cell.Right < inner.Right,
                 hasTop: cell.Top > inner.Top, hasBottom: cell.Bottom < inner.Bottom))
@@ -77,7 +99,8 @@ public static class GridLayout
 
     // The un-inset rects of a node's leaves inside `rect`, depth-first. `first` is the index of the node's first leaf,
     // so each leaf finds its own minimum in `perLeaf`.
-    static IEnumerable<WindowRect> Place(TileNode node, WindowRect rect, int first, IReadOnlyList<TileMinimum?> perLeaf, int gap)
+    static IEnumerable<WindowRect> Place(TileNode node, WindowRect rect, int first, IReadOnlyList<TileMinimum?> perLeaf,
+        IReadOnlyList<TileMaximum?> capPerLeaf, int gap)
     {
         if (node is not TileBranch branch) return [rect];
         var firsts = FirstLeaves(branch, first);
@@ -86,8 +109,12 @@ public static class GridLayout
             .Select((child, i) => Need(child.Node, firsts[i], perLeaf, gap))
             .Select(need => across ? need.Width : need.Height)
             .ToList();
-        return branch.Children.Zip(ChildRects(branch, rect, needs))
-            .SelectMany((pair, i) => Place(pair.First.Node, pair.Second, firsts[i], perLeaf, gap));
+        var caps = branch.Children
+            .Select((child, i) => Cap(child.Node, firsts[i], capPerLeaf, gap))
+            .Select(cap => across ? cap.Width : cap.Height)
+            .ToList();
+        return branch.Children.Zip(ChildRects(branch, rect, needs, caps))
+            .SelectMany((pair, i) => Place(pair.First.Node, pair.Second, firsts[i], perLeaf, capPerLeaf, gap));
     }
 
     // The index of each child's first leaf, for a branch whose own first leaf is `first`.
@@ -117,20 +144,41 @@ public static class GridLayout
             : (children.Max(c => c.Width), children.Sum(c => c.Height));
     }
 
+    // The un-inset size a node can use at most: null on an axis where some window in it has no limit, so the node can
+    // use any size there. A leaf can use its window's maximum plus the gap (as Need). Side by side, the widths add up
+    // and the height is the tallest any of them can use; stacked, the other way round. Only a node whose every window
+    // has a limit on an axis has one there, since one unlimited window can take whatever room the others leave.
+    static (int? Width, int? Height) Cap(TileNode node, int first, IReadOnlyList<TileMaximum?> capPerLeaf, int gap)
+    {
+        if (node is not TileBranch branch)
+            return first < capPerLeaf.Count && capPerLeaf[first] is { } maximum
+                ? (maximum.Width + gap, maximum.Height + gap)
+                : (null, null);
+        var firsts = FirstLeaves(branch, first);
+        var children = branch.Children.Select((child, i) => Cap(child.Node, firsts[i], capPerLeaf, gap)).ToList();
+        int? Sum(IEnumerable<int?> caps) => caps.All(c => c.HasValue) ? caps.Sum() : null;
+        int? Max(IEnumerable<int?> caps) => caps.All(c => c.HasValue) ? caps.Max() : null;
+        return branch.Axis == Axis.Across
+            ? (Sum(children.Select(c => c.Width)), Max(children.Select(c => c.Height)))
+            : (Max(children.Select(c => c.Width)), Sum(children.Select(c => c.Height)));
+    }
+
     // The un-inset rects of a split's children inside the split's own `rect`: its span divided by the shares with
     // Edges. SplitMove reads a split's rect through this too, so a dragged boundary is placed in the same pixels the
     // layout draws it at.
     internal static IReadOnlyList<WindowRect> ChildRects(TileBranch branch, WindowRect rect) =>
-        ChildRects(branch, rect, []);
+        ChildRects(branch, rect, [], []);
 
     // The same, with the span each child needs (#398, Need): a child below its need is given it and the others pay
-    // for it (Fit). Empty needs is the shares exactly.
-    static IReadOnlyList<WindowRect> ChildRects(TileBranch branch, WindowRect rect, IReadOnlyList<int> needs)
+    // for it (Fit). Then the span each child can use at most (Cap): a child above it gives the rest to the others
+    // (Trim). Empty needs and caps is the shares exactly.
+    static IReadOnlyList<WindowRect> ChildRects(TileBranch branch, WindowRect rect, IReadOnlyList<int> needs,
+        IReadOnlyList<int?> caps)
     {
         var across = branch.Axis == Axis.Across;
         var span = across ? rect.Width : rect.Height;
         var shared = Edges(span, branch.Children.Select(c => c.Share).ToList());
-        var sizes = Fit(shared.Zip(shared.Skip(1), (from, to) => to - from).ToList(), needs, span);
+        var sizes = Trim(Fit(shared.Zip(shared.Skip(1), (from, to) => to - from).ToList(), needs, span), needs, caps);
         var edges = sizes.Aggregate(new List<int> { 0 }, (list, size) =>
         {
             list.Add(list[^1] + size);
@@ -168,6 +216,39 @@ public static class GridLayout
             return more;
         }).ToList();
         return indexes.Select(i => Math.Max(sizes[i], NeedOf(i)) - taken[i] - extra[i]).ToList();
+    }
+
+    // Sizes along one split, each cut down to its cap when it is over it (a window that will go no bigger, TileMaximum).
+    // What the cut ones give up goes to the ones that can still grow, in proportion to their size, so their ratio stays
+    // as the shares drew it; none is given more than its own cap. A cap is never below the child's need (a window's
+    // minimum wins over its maximum). Whatever nobody can take (every child capped) goes to the last child, so the
+    // sizes still add up to the span: its window then leaves an empty strip at the far end of its cell, as it did
+    // before this. No caps, or none exceeded, is the sizes as they were.
+    static IReadOnlyList<int> Trim(IReadOnlyList<int> sizes, IReadOnlyList<int> needs, IReadOnlyList<int?> caps)
+    {
+        int? CapOf(int i) => i < caps.Count && caps[i] is { } cap ? Math.Max(cap, i < needs.Count ? needs[i] : 0) : null;
+        var indexes = Enumerable.Range(0, sizes.Count).ToList();
+        var excess = indexes.Sum(i => CapOf(i) is { } cap ? Math.Max(0, sizes[i] - cap) : 0);
+        if (excess == 0) return sizes;
+
+        var cut = indexes.Select(i => CapOf(i) is { } cap ? Math.Min(sizes[i], cap) : sizes[i]).ToList();
+        // Room each child can still take: unlimited for one with no cap, up to its cap for one below it.
+        var room = indexes.Select(i => CapOf(i) is { } cap ? Math.Max(0, cap - cut[i]) : int.MaxValue).ToList();
+        var takers = indexes.Where(i => room[i] > 0).ToList();
+        var weight = takers.Sum(i => (long)Math.Max(1, cut[i]));
+        // Rounded down and bounded by each child's room; what that leaves goes one child at a time to the first with
+        // room left, and what nobody has room for to the last child.
+        var given = indexes.Select(i => takers.Contains(i)
+            ? (int)Math.Min(room[i], (long)excess * Math.Max(1, cut[i]) / weight)
+            : 0).ToList();
+        var left = excess - given.Sum();
+        var extra = indexes.Select(i =>
+        {
+            var more = (int)Math.Min(left, (long)room[i] - given[i]);
+            left -= more;
+            return more;
+        }).ToList();
+        return indexes.Select(i => cut[i] + given[i] + extra[i] + (i == sizes.Count - 1 ? left : 0)).ToList();
     }
 
     // How many tiles each column holds for n windows: columns = ceil(sqrt(n)), filled left to

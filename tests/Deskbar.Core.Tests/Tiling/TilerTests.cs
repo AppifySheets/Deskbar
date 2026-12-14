@@ -1486,6 +1486,64 @@ public sealed partial class TilerTests : IDisposable
         Assert.Equal(2, PlacedWindows.Count(w => w == W(1)));
     }
 
+    // Task 7086a39e: "these windows shouldn't be allowed to grow wider than the max width of the chat so they can give
+    // space to other windows". A window that keeps a frame far narrower than its half (a task window in the Inbox look)
+    // gets a column its width, and its neighbour takes the rest of the screen instead of an empty strip beside it.
+    [Fact]
+    public void A_window_that_will_not_grow_gives_the_rest_of_its_column_to_its_neighbour()
+    {
+        new[] { 1, 2 }.ToList().ForEach(n => Exists(W(n), alpha));
+        surface.MaximumWidth[W(1)] = 700;
+        Start();
+
+        Assert.Equal(700, surface.Frames[W(1)].Width);
+        // The column on the screen's edge is up to half a gap wider than the window (GridLayout.Cap reserves a whole gap).
+        Assert.InRange(surface.Frames[W(2)].Left - surface.Frames[W(1)].Right, Gap, Gap + Gap / 2 + 1);
+        Assert.Equal(1920 - Gap, surface.Frames[W(2)].Right);
+        Assert.Contains(traced, line => line.Contains("will not go above 700"));
+
+        // Settled: left alone from then on.
+        var placed = PlacedWindows.Count(w => w == W(1));
+        Settles(W(1), surface.Frames[W(1)]);
+        tiler.Refresh();
+        Assert.Equal(placed, PlacedWindows.Count(w => w == W(1)));
+    }
+
+    // The same window capping itself while it is tiled (the Inbox look switched on in a wide tile): it shrinks on its
+    // own, is put back, keeps its width, and its neighbour widens at once rather than at the next re-tile.
+    [Fact]
+    public void A_tiled_window_that_caps_its_own_width_hands_the_room_to_its_neighbour()
+    {
+        new[] { 1, 2 }.ToList().ForEach(n => Exists(W(n), alpha));
+        Start();
+        var half = surface.Frames[W(1)];
+
+        surface.MaximumWidth[W(1)] = 700;
+        Settles(W(1), half with { Right = half.Left + 700 });
+        // The put-back moved nothing (it is at its corner already and will go no wider), so no echo follows.
+
+        Assert.Equal(700, surface.Frames[W(1)].Width);
+        // The column on the screen's edge is up to half a gap wider than the window (GridLayout.Cap reserves a whole gap).
+        Assert.InRange(surface.Frames[W(2)].Left - surface.Frames[W(1)].Right, Gap, Gap + Gap / 2 + 1);
+        Assert.Equal(1920 - Gap, surface.Frames[W(2)].Right);
+    }
+
+    // A window a few pixels short of its slot (a console rounding to whole character cells) has no maximum.
+    [Fact]
+    public void A_window_a_little_short_of_its_slot_keeps_its_column()
+    {
+        new[] { 1, 2 }.ToList().ForEach(n => Exists(W(n), alpha));
+        Start();
+        var half = surface.Frames[W(1)];
+        surface.Placed.Clear();
+        surface.MaximumWidth[W(1)] = half.Width - 12;
+        Settles(W(1), half with { Right = half.Right - 12 });
+        Settles(W(1), surface.Frames[W(1)]);
+
+        Assert.DoesNotContain(traced, line => line.Contains("will not go above"));
+        Assert.DoesNotContain(W(2), PlacedWindows);
+    }
+
     // When the minimum cannot fit beside its neighbour at all, the layout keeps its shares, as before: the window keeps
     // the size it insists on, is placed once, and the Tiler does not fight it.
     [Fact]
