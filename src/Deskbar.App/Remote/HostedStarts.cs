@@ -382,9 +382,11 @@ public sealed class HostedStarts : IDisposable
     /// server has no room. Replaces any start of the task still waiting here. UI thread.
     /// </summary>
     /// <param name="from">The server the session ran on before, none for this PC: where a restart that never runs puts it back.</param>
-    public void Resume(TaskItem task, string folder, HostedFolder hosted, string sessionId, IReadOnlyList<string> arguments, Guid target, Maybe<Guid> from)
+    /// <param name="carriesWork">The session's work was sent ahead (Deskbar task 203b7362, StartHosted.CarriesWork).</param>
+    public void Resume(TaskItem task, string folder, HostedFolder hosted, string sessionId, IReadOnlyList<string> arguments, Guid target, Maybe<Guid> from,
+        bool carriesWork = false)
     {
-        var start = new StartHosted(task.Id, task.Title, hosted, arguments.ToValueList(), "", "") { Resume = sessionId };
+        var start = new StartHosted(task.Id, task.Title, hosted, arguments.ToValueList(), "", "") { Resume = sessionId, CarriesWork = carriesWork };
         entries = entries.SetItem(task.Id, new Entry(start, folder, ui.Now, Phase.Waiting, "")
         {
             Clicked = true,

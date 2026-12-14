@@ -44,6 +44,8 @@ public static class LinkProtocol
 [JsonDerivedType(typeof(TranscriptParts), "transcript-parts")]
 [JsonDerivedType(typeof(TranscriptPut), "transcript-put")]
 [JsonDerivedType(typeof(TranscriptPutDone), "transcript-put-done")]
+[JsonDerivedType(typeof(WorkWant), "work-want")]
+[JsonDerivedType(typeof(WorkPart), "work-part")]
 [JsonDerivedType(typeof(RunCommand), "run-command")]
 [JsonDerivedType(typeof(RunOutput), "run-output")]
 [JsonDerivedType(typeof(TaskPicturePut), "task-picture-put")]
@@ -143,6 +145,11 @@ public sealed record StartHosted(Guid TaskId, string Title, HostedFolder Folder,
     // for an ordinary start. An init property so a start from an older client still reads (as null); the client sends a
     // resume only to a server that listed session-move, so an older server never gets one.
     public string? Resume { get; init; }
+
+    // A MOVE THAT CARRIES ITS WORK (Deskbar task 203b7362, LinkFeatures.WorkCarry): the client sent the session's packed work
+    // ahead (TranscriptPut with Work), and the server applies it in the folder it prepared (WorkCarry.Apply) before the
+    // resume runs, or refuses the start with the reason. Sent true only to a server that listed work-carry.
+    public bool CarriesWork { get; init; }
 }
 
 // One hosted session as the server knows it. State is one of HostedState. ShortId once `claude --bg`
@@ -326,6 +333,10 @@ public sealed record HostedActDone(Guid Id, string Road, string? Error) : LinkMe
     // A keep-warm round's end (HostedActKind.KeepWarmEnd, part B): the call the round's reply made, read from the session's
     // transcript on the server, so the client measures the round as it measures its own. None when no reply was found.
     public UsageCall? Reply { get; init; }
+
+    // A leave act sent with HostedActKind.CarryWork (Deskbar task 203b7362): the work the server packed from the session's
+    // folder instead of refusing, which the client then fetches (WorkWant). None when the folder held nothing to carry.
+    public CarriedWork? Carried { get; init; }
 }
 
 public static class HostedActKind
@@ -349,6 +360,10 @@ public static class HostedActKind
     // tracked changes, an upstream, nothing unpushed) and refuses with the reason, or ends the session as End does. Only
     // sent to a server that listed LinkFeatures.SessionMove; an older one would answer that it does not know the act.
     public const string Leave = "leave";
+    // Deskbar task 203b7362: a leave act's Text when the session's work may come along. Instead of refusing a folder with
+    // work origin lacks, the server packs that work (WorkWant serves it) and ends the session; it still refuses what a move
+    // cannot carry (work in two folders, a folder git cannot read). Sent only to a server that listed LinkFeatures.WorkCarry.
+    public const string CarryWork = "carry-work";
     // Deskbar task e0324eb0: the person's answer to the question about the project's MCP servers that the session waits on
     // at its start (McpQuestion). Text is AnswerUse or AnswerWithout. The server answers in its own folder
     // (McpApprovalFile.Answer) and respawns the session (`claude respawn`). A server older than this answers that it does
@@ -445,7 +460,25 @@ public sealed record TranscriptParts(Guid Ask, Guid TaskId, string SessionId, Va
 // Encode), at most TranscriptMirror.Budget bytes before encoding so a frame stays well under the link's limit. Move names
 // the whole transfer, so an answer to an older move's chunk is not taken for this one's. Offset 0 starts the staged file
 // again; any other offset must be where the staged file ends. Last marks the final chunk.
-public sealed record TranscriptPut(Guid Move, Guid TaskId, string SessionId, long Offset, string Data, bool Last) : LinkMessage;
+public sealed record TranscriptPut(Guid Move, Guid TaskId, string SessionId, long Offset, string Data, bool Last) : LinkMessage
+{
+    // Deskbar task 203b7362: these are the bytes of the session's packed work (WorkCarry), not its transcript, staged beside
+    // it until the start (StartHosted.CarriesWork). Sent only to a server that listed LinkFeatures.WorkCarry.
+    public bool Work { get; init; }
+}
+
+// ---- a move carries its work (Deskbar task 203b7362, LinkFeatures.WorkCarry) ----
+//
+// The work a session leaves on a server comes to the client by asking (as the transcript mirror does): the leave act packs
+// it on the server, and the client asks for it a part at a time from Offset, each part answered before the next ask. To
+// another server it then goes as TranscriptPut with Work set; to this PC it is applied in the session's folder here.
+
+// Client to server: the bytes of the work packed when session SessionId of task TaskId left, from Offset.
+public sealed record WorkWant(Guid Ask, Guid TaskId, string SessionId, long Offset) : LinkMessage;
+
+// Server to client: the answer to one WorkWant, at most TranscriptMirror.Budget bytes as base64url, Last when the package
+// ends there (the server then lets its copy go), Error when it has none (nothing packed, or the leave was another one).
+public sealed record WorkPart(Guid Ask, long Offset, string Data, bool Last, string? Error) : LinkMessage;
 
 // Server to client: the answer to one TranscriptPut, the staged file's length after it, or Error when it was not written
 // (a name it refused, an offset that would leave a gap, a disk error). The client sends the next chunk only after this.
@@ -564,6 +597,11 @@ public static class LinkFeatures
     // no RunOutput text). Listed by the server; the client sends a private run only to a server that listed it, since an
     // older one would write the secret to its disk and send it over the link.
     public const string PrivateRun = "private-run";
+
+    // Deskbar task 203b7362: a move carries the work it would leave behind. The server packs it on a leave act sent with
+    // HostedActKind.CarryWork and serves it (WorkWant), stages it from TranscriptPut.Work, and applies it for a start with
+    // StartHosted.CarriesWork. Listed by the server; to or from an older one a move refuses such work as before.
+    public const string WorkCarry = "work-carry";
 }
 
 // JSON in and out. Read never throws: a bad frame from the other PC is an expected situation.

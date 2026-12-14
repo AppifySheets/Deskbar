@@ -265,6 +265,16 @@ public static class SessionMove
         $"tell the person what stayed on {from} if it matters.\n{SessionKeeper.TaskLine(taskId)}";
 
     /// <summary>
+    /// The message a session brought to this PC without the work it carried is resumed with (Deskbar task 203b7362): the
+    /// work could not be fetched or did not apply here, so it is told where that work is.
+    /// </summary>
+    public static string ResumeWithoutWork(Guid taskId, string from, string why) =>
+        $"Deskbar moved this session from {from} to this PC (Restart on), but {why}. That work did NOT come with it: it is still " +
+        $"in the session's folder on {from} (and in a backup ref under {WorkCarry.BackupRefs} there), and this folder has only " +
+        $"what reached origin. Run git fetch and look at what you have here (git status, git log) before you go on; redo or " +
+        $"recover what is missing, or tell the person what stayed on {from} if it matters.\n{SessionKeeper.TaskLine(taskId)}";
+
+    /// <summary>
     /// Every folder whose work a move checks (review of PR 3b): the folder the session joined from, the folder its
     /// transcript last worked in, and every worktree it worked in (WorktreeOwnership.WorkedIn). A session that entered a
     /// worktree after joining commits there, not in the folder it joined from. Distinct, case ignored, empty ones left out.
@@ -436,6 +446,14 @@ public static class SessionMove
     public static string StagedPath(string movesFolder, string sessionId) => Path.Combine(movesFolder, sessionId + ".jsonl");
 
     /// <summary>
+    /// Where the server stages a moved session's packed work until its start (Deskbar task 203b7362, TranscriptPut.Work),
+    /// and where it keeps the work it packed when a session left (WorkWant serves it): one file each per session id.
+    /// </summary>
+    public static string StagedWorkPath(string movesFolder, string sessionId) => Path.Combine(movesFolder, sessionId + ".work-in.zip");
+
+    public static string PackedWorkPath(string movesFolder, string sessionId) => Path.Combine(movesFolder, sessionId + ".work-out.zip");
+
+    /// <summary>
     /// Writes one chunk into the staged file: from the start again at offset 0, appended at the file's end, and refused
     /// anywhere else (a gap or an overlap: the client starts the move over). A session id that is not a plain name is
     /// refused, so a client cannot write outside the folder. The staged length afterwards.
@@ -452,7 +470,7 @@ public static class SessionMove
         {
             return Result.Failure<long>("unreadable bytes");
         }
-        var path = StagedPath(movesFolder, put.SessionId);
+        var path = put.Work ? StagedWorkPath(movesFolder, put.SessionId) : StagedPath(movesFolder, put.SessionId);
         return Result.Try(() =>
         {
             var held = File.Exists(path) ? new FileInfo(path).Length : 0;

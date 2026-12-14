@@ -409,4 +409,67 @@ public sealed class SessionMoveTests : IDisposable
         Assert.False(SessionMove.IsWorkRefusal("the other PC is not connected"));
         Assert.Equal(@"D:\users\x\remote-work\stock\.claude\worktrees\remote-main-67e606e2 has uncommitted changes", SessionMove.WhatStayed(refusal));
     }
+
+    // ---- a move carries its work (Deskbar task 203b7362) ----
+
+    static SessionMove.WorkFacts Held(int commits) => new(true, commits);
+
+    [Fact]
+    public void Work_in_the_folder_the_session_resumes_from_is_carried_and_work_elsewhere_refuses()
+    {
+        var worktree = @"D:\repos\x\.claude\worktrees\topic";
+        var mine = (worktree, "has uncommitted changes", Held(0));
+        var main = (@"D:\repos\x", @"D:\repos\x has uncommitted changes.", Held(0));
+
+        Assert.True(SessionMove.CarryFolder([], worktree).Value.HasNoValue);
+        Assert.Equal(worktree, SessionMove.CarryFolder([mine], worktree + "\\").Value.Value);
+        Assert.Contains("not the folder the session resumes from", SessionMove.CarryFolder([main], worktree).Error);
+        Assert.Contains("one folder, and 2 hold some", SessionMove.CarryFolder([mine, main], worktree).Error);
+        // A folder git could not read says nothing of what it holds: still refused.
+        var unread = (worktree, "git could not tell whether ...", new SessionMove.WorkFacts(false, Maybe<int>.None));
+        Assert.True(SessionMove.CarryFolder([unread], worktree).IsFailure);
+    }
+
+    [Fact]
+    public void Work_is_staged_beside_the_transcript_not_over_it()
+    {
+        var transcript = SessionMove.Stage(temp, new TranscriptPut(Guid.NewGuid(), task, Session, 0, TranscriptMirror.Encode("{}\n"u8), true));
+        var work = SessionMove.Stage(temp, new TranscriptPut(Guid.NewGuid(), task, Session, 0, TranscriptMirror.Encode([1, 2, 3, 4, 5]), true) { Work = true });
+
+        Assert.Equal(3, transcript.Value);
+        Assert.Equal(5, work.Value);
+        Assert.Equal([1, 2, 3, 4, 5], File.ReadAllBytes(SessionMove.StagedWorkPath(temp, Session)));
+        Assert.Equal("{}\n", File.ReadAllText(SessionMove.StagedPath(temp, Session)));
+    }
+
+    [Fact]
+    public void The_carrying_messages_survive_a_round_trip()
+    {
+        LinkMessage[] all =
+        [
+            new WorkWant(Guid.NewGuid(), task, Session, 393216),
+            new WorkPart(Guid.NewGuid(), 0, "AQID", true, null),
+            new WorkPart(Guid.NewGuid(), 0, "", false, "this server packed no work for that session"),
+            new TranscriptPut(Guid.NewGuid(), task, Session, 0, "AQID", true) { Work = true },
+        ];
+        all.ToList().ForEach(m => Assert.Equal(m, LinkJson.Read(LinkJson.Write(m)).Value));
+        var start = new StartHosted(task, "t", new HostedFolder(null, "https://github.com/owner/repo.git", "main"), [], "", "") { Resume = Session, CarriesWork = true };
+        Assert.True(((StartHosted)LinkJson.Read(LinkJson.Write(start)).Value).CarriesWork);
+        var carried = new CarriedWork("abc", "topic", 2, ["a.cs"], ["notes.md"], []);
+        var done = (HostedActDone)LinkJson.Read(LinkJson.Write(new HostedActDone(Guid.NewGuid(), "ended", null) { Carried = carried })).Value;
+        Assert.Equal("2 commits origin lacks, 1 changed file (a.cs), 1 untracked file (notes.md)", done.Carried!.Summary);
+        Assert.Equal("topic", done.Carried.Branch);
+    }
+
+    [Fact]
+    public void A_session_whose_work_came_is_told_so_and_where_its_branch_is()
+    {
+        var message = SessionMove.ResumeMessage(task, "IT-PC094", "this PC", default,
+            new CarriedWork("0123456789ab", "topic", 1, ["a.cs"], [], ["big.bin"]));
+
+        Assert.Contains("its work came with it: 1 commit origin lacks, 1 changed file (a.cs)", message);
+        Assert.Contains("HEAD 01234567, branch topic on IT-PC094", message);
+        Assert.Contains("big.bin", message);
+        Assert.DoesNotContain("reached it only through origin", message);
+    }
 }

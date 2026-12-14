@@ -46,7 +46,8 @@ public sealed record HostedActRequest(string Kind, string SessionId, Maybe<strin
 
 // What carrying an act out came to: the road (HostedActRoad), and for a keep-warm round's end the reply's call (part B).
 // WithUnread: a stop and send that carried messages the session had not read yet (HostedActDone.WithUnread).
-public sealed record HostedActOutcome(string Road, UsageCall? Reply = null, bool WithUnread = false);
+// A leave act that carried its work (Deskbar task 203b7362): what was packed, for the client to fetch (WorkWant).
+public sealed record HostedActOutcome(string Road, UsageCall? Reply = null, bool WithUnread = false, CarriedWork? Carried = null);
 
 // A question's Run button for a hosted session (server-first placement PR 3b), as RemoteHosting hands it to the app that
 // runs it: the shell's name (a CommandShell), the command as written, and the session's folder on this PC.
@@ -213,6 +214,9 @@ public sealed class RemoteHosting : IDisposable
         // Run button's commands for hosted sessions, run headless with their output streamed back.
         subscriptions.Add(link.FromClient.OfType<TranscriptPut>()
             .Subscribe(put => _ = Task.Run(() => Staged(put))));
+        // Deskbar task 203b7362: the client's asks for the work a session packed when it left (on the pool: a file read).
+        subscriptions.Add(link.FromClient.OfType<WorkWant>()
+            .Subscribe(want => _ = Task.Run(() => ServeWork(want))));
         subscriptions.Add(link.FromClient.OfType<RunCommand>()
             .Subscribe(command => _ = Task.Run(() => RunFor(command))));
 
@@ -569,7 +573,7 @@ public sealed class RemoteHosting : IDisposable
             // this PC's folder); then it is ended as End ends it, so two copies never run.
             : request.Kind == HostedActKind.Leave
                 ? await Leave(new HostedActRequest(HostedActKind.End, known.Value.SessionId ?? request.SessionId,
-                    known.Value.ShortId.AsMaybe(), known.Value.Folder, "")).ConfigureAwait(false)
+                    known.Value.ShortId.AsMaybe(), known.Value.Folder, ""), carry: request.Text == HostedActKind.CarryWork).ConfigureAwait(false)
             : request.Kind is HostedActKind.Comment or HostedActKind.Stop or HostedActKind.End or HostedActKind.KeepWarm or HostedActKind.KeepWarmEnd
                     or HostedActKind.AnswerStart
                 ? await Carry(new HostedActRequest(request.Kind, known.Value.SessionId ?? request.SessionId,
@@ -592,7 +596,7 @@ public sealed class RemoteHosting : IDisposable
                 await RemoveFresh(request.TaskId, known.Value.Folder, "its session left for another machine").ConfigureAwait(false);
             });
         var reply = done.IsSuccess
-            ? new HostedActDone(request.Id, done.Value.Road, null) { Reply = done.Value.Reply, WithUnread = done.Value.WithUnread }
+            ? new HostedActDone(request.Id, done.Value.Road, null) { Reply = done.Value.Reply, WithUnread = done.Value.WithUnread, Carried = done.Value.Carried }
             : new HostedActDone(request.Id, HostedActRoad.None, done.Error);
         acts.Finish(reply);
         await Answer(reply).ConfigureAwait(false);
@@ -619,15 +623,93 @@ public sealed class RemoteHosting : IDisposable
     // THE LEAVE ACT (PR 3b): refused with the reason while the folder holds work origin does not have, else the session ends.
     // A session in a turn is the client's to refuse (it sees the turn by the session's hooks); ending it here would cut the
     // turn off, which End does too and which the client asked for only once it found no turn under way.
-    async Task<Result<HostedActOutcome>> Leave(HostedActRequest end)
+    //
+    // CARRYING THE WORK INSTEAD (Deskbar task 203b7362, `carry`: the client sent HostedActKind.CarryWork). A folder holding
+    // work origin lacks is packed (WorkCarry.Pack, with a backup ref in its repo) where WorkWant serves it, and the session
+    // ends; the folder itself is left as it is, so the work is still here if its apply on the target goes wrong. What a move
+    // cannot carry still refuses: work in more than one folder, or a folder git could not read (SessionMove.CarryFolder).
+    async Task<Result<HostedActOutcome>> Leave(HostedActRequest end, bool carry)
     {
         // Every folder the session worked in (review of PR 3b): the one it was started in, and the ones its transcript
         // names, since a session that entered a worktree commits there. A folder that is gone holds no work to lose.
         var lines = transcriptOf?.Invoke(end.SessionId, end.Folder) is { HasValue: true } transcript
             ? await Task.Run(() => SessionMove.LinesOf(transcript.Value)).ConfigureAwait(false)
             : [];
-        var why = await SessionMove.Unpushed(git, SessionMove.WorkFolders(end.Folder, lines), Directory.Exists).ConfigureAwait(false);
-        return why.HasValue ? Result.Failure<HostedActOutcome>(why.Value) : await Carry(end).ConfigureAwait(false);
+        var held = await SessionMove.Held(git, SessionMove.WorkFolders(end.Folder, lines), Directory.Exists).ConfigureAwait(false);
+        if (held.Count == 0) return await Carry(end).ConfigureAwait(false);
+        if (!carry) return Result.Failure<HostedActOutcome>(held[0].Why);
+        // Any one folder of the session's may be carried from here: every folder on this PC is one the server or the session
+        // made for this task, so none holds someone else's work. The apply on the target refuses work of another repo.
+        var folder = SessionMove.CarryFolder(held, held[0].Folder);
+        if (folder.IsFailure) return Result.Failure<HostedActOutcome>(folder.Error);
+        SweepPackages();
+        var package = SessionMove.PackedWorkPath(movesFolder, end.SessionId);
+        var packed = await WorkCarry.Pack(git, folder.Value.Value, package, end.SessionId).ConfigureAwait(false);
+        if (packed.IsFailure) return Result.Failure<HostedActOutcome>(packed.Error);
+        trace($"remote hosting: {end.SessionId} leaves with its work from {folder.Value.Value}: " +
+              packed.Value.Match(work => work.Summary, () => "nothing to carry after all"));
+        var ended = await Carry(end).ConfigureAwait(false);
+        if (ended.IsFailure) TryDelete(package);
+        return ended.Map(outcome => outcome with { Carried = packed.Value.GetValueOrDefault() });
+    }
+
+    // The work packages a day old or more go (a client fetches one within minutes of its leave act, or never).
+    void SweepPackages()
+    {
+        try
+        {
+            if (!Directory.Exists(movesFolder)) return;
+            Directory.EnumerateFiles(movesFolder, "*.work-*.zip")
+                .Where(file => File.GetLastWriteTimeUtc(file) < DateTime.UtcNow.AddDays(-1))
+                .ToList()
+                .ForEach(TryDelete);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            trace($"remote hosting: old work packages not swept: {e.Message}");
+        }
+    }
+
+    void TryDelete(string file)
+    {
+        try
+        {
+            File.Delete(file);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            trace($"remote hosting: {file} not deleted: {e.Message}");
+        }
+    }
+
+    // One part of the work a session packed when it left (Deskbar task 203b7362), from where the client's copy ends, or why
+    // there is none. Read on the pool: a part is up to TranscriptMirror.Budget bytes from disk.
+    async Task ServeWork(WorkWant want)
+    {
+        WorkPart answer;
+        try
+        {
+            var package = SessionMove.PackedWorkPath(movesFolder, want.SessionId);
+            answer = !TranscriptMirror.IsSessionId(want.SessionId) ? new WorkPart(want.Ask, want.Offset, "", false, $"refused the session id {want.SessionId}")
+                : !File.Exists(package) ? new WorkPart(want.Ask, want.Offset, "", false, "this server packed no work for that session")
+                : Part(want, package);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            answer = new WorkPart(want.Ask, want.Offset, "", false, $"the packed work could not be read: {e.Message}");
+        }
+        var sent = await link.ToClient(answer).ConfigureAwait(false);
+        if (sent.IsFailure) trace($"remote hosting: a part of {want.SessionId}'s work not sent: {sent.Error}");
+    }
+
+    static WorkPart Part(WorkWant want, string package)
+    {
+        using var stream = new FileStream(package, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        if (want.Offset < 0 || want.Offset > stream.Length) return new WorkPart(want.Ask, want.Offset, "", false, $"no part at {want.Offset}");
+        var bytes = new byte[(int)Math.Min(TranscriptMirror.Budget, stream.Length - want.Offset)];
+        stream.Seek(want.Offset, SeekOrigin.Begin);
+        stream.ReadExactly(bytes);
+        return new WorkPart(want.Ask, want.Offset, TranscriptMirror.Encode(bytes), want.Offset + bytes.Length >= stream.Length, null);
     }
 
     // ---- a moved session's transcript, staged (PR 3b) ----
@@ -639,11 +721,27 @@ public sealed class RemoteHosting : IDisposable
     async Task Staged(TranscriptPut put)
     {
         var staged = SessionMove.Stage(movesFolder, put);
-        if (staged.IsFailure) trace($"remote hosting: a moved transcript of {put.SessionId} not staged: {staged.Error}");
-        else if (put.Last) trace($"remote hosting: the moved transcript of {put.SessionId} is staged, {staged.Value} bytes");
+        var what = put.Work ? "work" : "transcript";
+        if (staged.IsFailure) trace($"remote hosting: a moved {what} of {put.SessionId} not staged: {staged.Error}");
+        else if (put.Last) trace($"remote hosting: the moved {what} of {put.SessionId} is staged, {staged.Value} bytes");
         var sent = await link.ToClient(new TranscriptPutDone(put.Move, staged.GetValueOrDefault(0), staged.IsFailure ? staged.Error : null))
             .ConfigureAwait(false);
         if (sent.IsFailure) trace($"remote hosting: answer to a moved transcript chunk not sent: {sent.Error}");
+    }
+
+    // The staged work of a resume start applied in the folder the start prepared, and let go either way.
+    async Task<Result> ApplyCarried(StartHosted start, string folder)
+    {
+        if (start.Resume is not { } sessionId || !TranscriptMirror.IsSessionId(sessionId))
+            return Result.Failure($"refused the session id {start.Resume}");
+        var staged = SessionMove.StagedWorkPath(movesFolder, sessionId);
+        if (!File.Exists(staged)) return Result.Failure("the session's work did not arrive from the other PC, so it was not resumed without it");
+        var applied = await WorkCarry.Apply(git, folder, staged).ConfigureAwait(false);
+        TryDelete(staged);
+        trace($"remote hosting: {start.TaskId} carried work into {folder}: {(applied.IsSuccess ? applied.Value.Summary : applied.Error)}");
+        return applied.IsSuccess
+            ? Result.Success()
+            : Result.Failure($"the session's work was not applied here, so it was not resumed: {applied.Error}. The work is still on the machine it left.");
     }
 
     // The staged transcript of a resume start put where Claude Code reads it for the folder the start prepared.
@@ -975,6 +1073,12 @@ public sealed class RemoteHosting : IDisposable
         // A RESUME (PR 3b, StartHosted.Resume): the transcript the client sent ahead goes where Claude Code reads it for this
         // folder, or the start is refused with the reason (nothing to resume). Before the launch window opens: the resumed
         // session's first hook may come at once.
+        //
+        // A MOVE THAT CARRIES ITS WORK (Deskbar task 203b7362, StartHosted.CarriesWork): the work the client sent ahead goes
+        // into the folder first. A refusal (the folder holds work of its own, the diff does not apply) leaves the folder as
+        // it was and refuses the start: the work is still on the machine the session left, and the thread says why.
+        if (start.CarriesWork && await ApplyCarried(start, folder.Value).ConfigureAwait(false) is { IsFailure: true } notApplied)
+            return Result.Failure<Ran>(notApplied.Error);
         if (start.Resume is { } resumed && PlaceMoved(resumed, folder.Value) is { IsFailure: true } notPlaced)
             return Result.Failure<Ran>(notPlaced.Error);
 

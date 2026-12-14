@@ -32,6 +32,13 @@ namespace Deskbar.App.Remote;
 // MovedTo), so the machine it left can neither take it back nor end it; and a move Deskbar stops in the middle of (its own
 // exit) is said in the thread at the next start (UnderWay).
 //
+// A MOVE CARRIES ITS WORK (Deskbar task 203b7362; Core's WorkCarry has the rules). Step 2 no longer refuses work origin
+// lacks when both ends can carry it (LinkFeatures.WorkCarry): from here, the folder is packed before the session ends and
+// the package goes to the server beside the transcript, applied there before the resume (StartHosted.CarriesWork); from a
+// server, the leave act packs it there (HostedActKind.CarryWork) and this PC fetches it (WorkWant), then applies it in the
+// session's folder here, or sends it on to the next server. Every source keeps its folder as it was and a backup ref, so an
+// apply that refuses loses nothing: the move then goes on without the work and says where it stayed.
+//
 // Threads: called on the UI thread (a menu click, the pipe); every await comes back to it, where the tasks live. The
 // transcript is read off it, one chunk at a time.
 public sealed class SessionMover : IDisposable
@@ -61,6 +68,9 @@ public sealed class SessionMover : IDisposable
     // The tasks whose move is under way (UI thread), and the chunk each transfer waits on, by its move id (any thread).
     ImmutableHashSet<Guid> moving = [];
     ImmutableDictionary<Guid, TaskCompletionSource<TranscriptPutDone>> chunks = ImmutableDictionary<Guid, TaskCompletionSource<TranscriptPutDone>>.Empty;
+    // The part of a server's packed work each fetch waits on, by its ask id (any thread), and where packages wait here.
+    ImmutableDictionary<Guid, TaskCompletionSource<WorkPart>> parts = ImmutableDictionary<Guid, TaskCompletionSource<WorkPart>>.Empty;
+    readonly string packages;
 
     /// <param name="askServer">An act for a hosted session, answered by its server (HostedActSender.Ask): the leave act.</param>
     /// <param name="working">Whether Claude is in a turn on the session (ClaudeTaskActions.SessionsOf's Working).</param>
@@ -71,6 +81,7 @@ public sealed class SessionMover : IDisposable
         System.Reactive.Concurrency.IScheduler? ui = null)
     {
         underWayFile = Path.Combine(stateFolder, "moves-under-way.json");
+        packages = Path.Combine(stateFolder, "moves");
         this.tasks = tasks;
         this.link = link;
         this.git = git;
@@ -88,6 +99,10 @@ public sealed class SessionMover : IDisposable
         subscriptions.Add(link.FromServer.Of<TranscriptPutDone>().Subscribe(m =>
         {
             if (chunks.TryGetValue(m.Message.Move, out var waiting)) waiting.TrySetResult(m.Message);
+        }));
+        subscriptions.Add(link.FromServer.Of<WorkPart>().Subscribe(m =>
+        {
+            if (parts.TryGetValue(m.Message.Ask, out var waiting)) waiting.TrySetResult(m.Message);
         }));
         CutShort();
         // The moves a session asked for at the end of its turn are tried every few seconds (RestartAfterTurn). Only with a
@@ -281,11 +296,16 @@ public sealed class SessionMover : IDisposable
         // Every folder it worked in must be on origin (review of PR 3b, finding 1): a session that entered a worktree after
         // joining commits there, so the folder it joined from alone says nothing about its work.
         var lines = await Task.Run(() => SessionMove.LinesOf(transcript.Value));
-        var notPushed = await SessionMove.Unpushed(git, SessionMove.WorkFolders(session.Folder, lines), Directory.Exists);
-        if (notPushed.HasValue) return Result.Failure<string>(notPushed.Value);
         // The server prepares the folder the session last worked in when that is a worktree here, so it resumes on that
         // worktree's branch; otherwise the folder it joined from.
         var folder = WorkTree(lines).GetValueOrDefault(session.Folder);
+        // Work origin lacks is carried when the server can take it (Deskbar task 203b7362), as long as it is all in the
+        // folder the server prepares (SessionMove.CarryFolder); otherwise the move refuses it as before.
+        var held = await SessionMove.Held(git, SessionMove.WorkFolders(session.Folder, lines), Directory.Exists);
+        if (held.Count > 0 && !Carries(target.Server.Value)) return Result.Failure<string>(held[0].Why);
+        var carryFrom = SessionMove.CarryFolder(held, folder);
+        if (carryFrom.IsFailure) return Result.Failure<string>(carryFrom.Error);
+        var carrying = carryFrom.Value.HasValue;
         // A session that stayed in a repo's main checkout (one started there, task 12bb31f2): the checks above found its
         // work on origin, so a checkout on a branch with no upstream, or with stray changes, goes on origin's default
         // branch to a worktree of the task's own on the target (SessionHosting.FreshFolder), as a fresh start does. So does
@@ -297,11 +317,28 @@ public sealed class SessionMover : IDisposable
         // A task's worktree whose branch was never pushed (Deskbar-reports #88: "is on a branch with no upstream; push it
         // first" for a fresh worktree with nothing of its own) gets its branch pushed here first (SessionHosting.Published),
         // since the work checks above already found every commit on origin: the push only gives the server the branch's name.
+        //
+        // With work to carry, nothing is pushed and the folder is judged as though it were clean and pushed: its changes and
+        // commits travel beside it. A branch origin does not have then goes fresh, at origin's default branch in a worktree
+        // of the task's own, and the carried commits bring the branch there (WorkCarry.Apply names HEAD after it).
         var read = await SessionHosting.ReadFacts(git, folder);
-        var published = await SessionHosting.Published(git, folder, read, trace);
+        var published = carrying ? Result.Success(read with { Dirty = false, Ahead = 0 }) : await SessionHosting.Published(git, folder, read, trace);
         if (published.IsFailure) return Result.Failure<string>(published.Error);
         var hosted = SessionHosting.StartFolder(folder, reposFolder(), await SessionHosting.WithDefaultBranch(git, folder, published.Value));
+        if (hosted.IsFailure && carrying)
+            hosted = SessionHosting.FreshFolder(folder, reposFolder(),
+                await SessionHosting.WithDefaultBranch(git, folder, published.Value with { MainCheckout = true }));
         if (hosted.IsFailure) return Result.Failure<string>(hosted.Error);
+        // The work packed while the session still stands where it is (it is in no turn: Begin checked), so a failure here
+        // refuses with nothing changed. The package waits in this PC's moves folder until it is on the server.
+        var carried = Maybe<(string Package, CarriedWork Work)>.None;
+        if (carrying)
+        {
+            var package = Path.Combine(packages, session.Id + ".work.zip");
+            var packed = await WorkCarry.Pack(git, carryFrom.Value.Value, package, session.Id);
+            if (packed.IsFailure) return Result.Failure<string>(packed.Error);
+            carried = packed.Value.Map(work => (package, work));
+        }
         // Past every refusal that leaves the session as it was: from here on it is ended here, so `task restart` answers now.
         checks.TrySetResult(Result.Success());
         if (session.IsLive)
@@ -309,8 +346,11 @@ public sealed class SessionMover : IDisposable
             var ended = await sessions.EndSession(taskId, session);
             if (ended.IsFailure) return Result.Failure<string>($"it could not be ended here first: {ended.Error}");
         }
-        return await ToServer(taskId, session, target, transcript.Value, hosted.Value, folder, "this PC");
+        return await ToServer(taskId, session, target, transcript.Value, hosted.Value, folder, "this PC", carried);
     }
+
+    // Whether a paired server can take or give a move's work (Deskbar task 203b7362).
+    bool Carries(Guid server) => link.Servers.Find(server).Map(s => s.Offers(LinkFeatures.WorkCarry)).GetValueOrDefault(false);
 
     // The worktree the transcript last worked in, when it is one and is on this PC.
     static Maybe<string> WorkTree(IReadOnlyList<string> lines) =>
@@ -339,6 +379,11 @@ public sealed class SessionMover : IDisposable
             var folder = facts.MainCheckout
                 ? SessionHosting.FreshFolder(session.Folder, reposFolder(), await SessionHosting.WithDefaultBranch(git, session.Folder, facts))
                 : SessionHosting.Folder(session.Folder, reposFolder(), facts with { Dirty = false, Ahead = 0 });
+            // A branch origin lacks (the session made it on the server and never pushed it) goes fresh when its work comes
+            // along (Deskbar task 203b7362): the carried commits bring the branch to the target, as for a move from here.
+            if (folder.IsFailure && Carries(server) && Carries(target.Server.Value))
+                folder = SessionHosting.FreshFolder(session.Folder, reposFolder(),
+                    await SessionHosting.WithDefaultBranch(git, session.Folder, facts with { MainCheckout = true }));
             if (folder.IsFailure) return Result.Failure<string>(folder.Error);
             hosted = folder.Value;
         }
@@ -347,7 +392,10 @@ public sealed class SessionMover : IDisposable
         checks.TrySetResult(Result.Success());
         // The server checks every folder the session worked in and ends it (the leave act), or says why not. Sent for an
         // ended session too: its folder may still hold work nobody pushed.
-        var left = await askServer(taskId, session, HostedActKind.Leave, "", LeaveWithin);
+        // The work comes along when the server can pack it and the target can take it (Deskbar task 203b7362): this PC
+        // always can, another server when it lists work-carry too.
+        var carry = Carries(server) && (target.Here || Carries(target.Server.Value));
+        var left = await askServer(taskId, session, HostedActKind.Leave, carry ? HostedActKind.CarryWork : "", LeaveWithin);
         if (left.IsFailure && !await LeftAnyway(session, server, left.Error))
             // To this PC the session comes anyway over the server's refusal to leave work behind (Deskbar-reports #104,
             // HereAnyway). Any other failure (no answer, the link down) may leave it running there, so it still refuses.
@@ -358,9 +406,68 @@ public sealed class SessionMover : IDisposable
         tasks.SessionEnded(session.Id);
         var transcript = await mirror.CatchUp(taskId, session, CatchUpWithin);
         if (transcript.IsFailure) return Result.Failure<string>($"it was ended on {from}, but {transcript.Error}. Open it there to go on.");
+        // The work it packed, fetched here. A leave that went unanswered (LeftAnyway) says nothing of what it packed, so a
+        // carrying one is asked anyway, and "packed no work" means there was none.
+        var carried = Maybe<(string Package, CarriedWork Work)>.None;
+        if (left.IsSuccess ? left.Value.Carried is not null : carry)
+        {
+            var package = Path.Combine(packages, session.Id + ".work.zip");
+            var fetched = await FetchWork(server, taskId, session.Id, package);
+            if (fetched.IsSuccess) carried = (package, left.IsSuccess ? left.Value.Carried! : fetched.Value);
+            else if (left.IsSuccess)
+                return target.Here
+                    ? await ToHere(taskId, session, transcript.Value, from,
+                        SessionMove.ResumeWithoutWork(taskId, from, $"its work did not come from {from} ({fetched.Error})"))
+                    : Result.Failure<string>($"it was ended on {from}, but its work did not come from there ({fetched.Error}). " +
+                                             $"The work is still in the session's folder on {from}: restart it there to go on.");
+        }
         return target.Here
-            ? await ToHere(taskId, session, transcript.Value, from)
-            : await ToServer(taskId, session, target, transcript.Value, hosted.Value, session.Folder, from);
+            ? await ToHere(taskId, session, transcript.Value, from, carried: carried)
+            : await ToServer(taskId, session, target, transcript.Value, hosted.Value, session.Folder, from, carried);
+    }
+
+    // The work a server packed when the session left, a part at a time into `package` (one ask in flight, each answered).
+    // The work's own description comes back from inside the package, for a leave whose answer did not say it.
+    async Task<Result<CarriedWork>> FetchWork(Guid server, Guid taskId, string sessionId, string package)
+    {
+        Directory.CreateDirectory(packages);
+        await Task.Run(() => File.Delete(package));
+        for (var offset = 0L; ;)
+        {
+            var ask = Guid.NewGuid();
+            var waiting = new TaskCompletionSource<WorkPart>(TaskCreationOptions.RunContinuationsAsynchronously);
+            ImmutableInterlocked.Update(ref parts, all => all.SetItem(ask, waiting));
+            try
+            {
+                var sent = await link.ToServer(server, new WorkWant(ask, taskId, sessionId, offset));
+                if (sent.IsFailure) return Result.Failure<CarriedWork>($"an ask was not sent ({sent.Error})");
+                if (await Task.WhenAny(waiting.Task, Task.Delay(ChunkWithin)) != waiting.Task)
+                    return Result.Failure<CarriedWork>($"no answer within {ChunkWithin.TotalSeconds:0} seconds");
+                var part = waiting.Task.Result;
+                if (part.Error is { } error) return Result.Failure<CarriedWork>(error);
+                if (part.Offset != offset) return Result.Failure<CarriedWork>($"a part at {part.Offset} came where {offset} was asked");
+                var bytes = TranscriptMirror.Decode(part.Data);
+                await Task.Run(() =>
+                {
+                    using var stream = new FileStream(package, FileMode.Append, FileAccess.Write);
+                    stream.Write(bytes);
+                });
+                offset += bytes.Length;
+                if (part.Last) break;
+                if (bytes.Length == 0) return Result.Failure<CarriedWork>("an empty part that was not the last");
+            }
+            finally
+            {
+                ImmutableInterlocked.Update(ref parts, all => all.Remove(ask));
+            }
+        }
+        trace($"session mover: {sessionId}'s work came from its server, {new FileInfo(package).Length} bytes");
+        return await Task.Run(() => Result.Try(() =>
+        {
+            using var zip = System.IO.Compression.ZipFile.OpenRead(package);
+            using var stream = zip.GetEntry("work.json")!.Open();
+            return System.Text.Json.JsonSerializer.Deserialize<CarriedWork>(stream)!;
+        }, e => $"the work that came is unreadable: {e.Message}"));
     }
 
     // "RESTART ON THIS PC" THAT THE SERVER REFUSED (Deskbar-reports #104, Deskbar task b98773f1). Petre, 2026-12-14: "it
@@ -429,11 +536,22 @@ public sealed class SessionMover : IDisposable
     // ---- to a server ----
 
     // `folder`: this PC's folder the start stands for (the worktree the session last worked in, or the one it joined from).
-    async Task<Result<string>> ToServer(Guid taskId, TaskSession session, MoveTarget target, string transcript, HostedFolder hosted, string folder, string from)
+    // `carried`: the work packed where the session was (Deskbar task 203b7362), sent beside the transcript and applied there
+    // before the resume; the local package goes once it is sent.
+    async Task<Result<string>> ToServer(Guid taskId, TaskSession session, MoveTarget target, string transcript, HostedFolder hosted, string folder, string from,
+        Maybe<(string Package, CarriedWork Work)> carried = default)
     {
         var server = target.Server.Value;
         var sent = await Upload(server, taskId, session.Id, transcript);
         if (sent.IsFailure) return Result.Failure<string>($"it was ended on {from}, but its transcript did not reach {target.Label}: {sent.Error}. Open it on {from} to go on.");
+        if (carried.TryGetValue(out var work))
+        {
+            var went = await Upload(server, taskId, session.Id, work.Package, carriesWork: true);
+            await Task.Run(() => Result.Try(() => File.Delete(work.Package)));
+            if (went.IsFailure)
+                return Result.Failure<string>($"it was ended on {from}, but its work did not reach {target.Label}: {went.Error}. It is still in the session's " +
+                                              $"folder on {from}: restart it there to go on.");
+        }
         var task = tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId);
         if (task is null || !task.IsOpen) return Result.Failure<string>("the task was closed during the move.");
         // The session's entries name the target before its resume goes (review of PR 3b, findings 2 and 5): the machine it
@@ -444,15 +562,18 @@ public sealed class SessionMover : IDisposable
             .Map(() => tasks.Board.Tasks.First(t => t.Id == taskId))
             .Tap(pinned => starts.Resume(pinned, folder, hosted,
                 session.Id, SessionMove.ResumeArguments(session.Id, SessionMove.ResumeMessage(taskId, from, target.Label,
-                    hosted.Fresh && hosted.Branch is { } branch ? branch : Maybe<string>.None), model()), server,
-                session.Host))
-            .Map(_ => $"Session {Short(session.Id)} left {from} and is restarting on {target.Label} with its conversation. " +
+                    hosted.Fresh && hosted.Branch is { } branch ? branch : Maybe<string>.None, carried.Map(c => c.Work).GetValueOrDefault()), model()), server,
+                session.Host, carriesWork: carried.HasValue))
+            .Map(_ => $"Session {Short(session.Id)} left {from} and is restarting on {target.Label} with its conversation" +
+                      carried.Match(c => $" and its work ({c.Work.Summary})", () => "") + ". " +
+                      carried.Match(c => c.Work.Stayed.Length > 0 ? c.Work.Stayed + " " : "", () => "") +
                       $"The task's sessions start on {target.Label} from now on (task start {taskId} --on auto undoes that).");
     }
 
     // The transcript to the server in chunks, one in flight, each answered before the next goes. The file is read a chunk at
     // a time, off the UI thread; a session ended a moment ago no longer writes to it.
-    async Task<Result> Upload(Guid server, Guid taskId, string sessionId, string transcript)
+    // `carriesWork`: the file is the session's packed work (TranscriptPut.Work), staged beside its transcript there.
+    async Task<Result> Upload(Guid server, Guid taskId, string sessionId, string transcript, bool carriesWork = false)
     {
         var move = Guid.NewGuid();
         var length = await Task.Run(() => new FileInfo(transcript).Length);
@@ -464,7 +585,7 @@ public sealed class SessionMover : IDisposable
             ImmutableInterlocked.Update(ref chunks, all => all.SetItem(move, waiting));
             try
             {
-                var put = new TranscriptPut(move, taskId, sessionId, offset, TranscriptMirror.Encode(data), offset + count >= length);
+                var put = new TranscriptPut(move, taskId, sessionId, offset, TranscriptMirror.Encode(data), offset + count >= length) { Work = carriesWork };
                 var sent = await link.ToServer(server, put);
                 if (sent.IsFailure) return Result.Failure($"a chunk was not sent ({sent.Error})");
                 var answered = await Task.WhenAny(waiting.Task, Task.Delay(ChunkWithin));
@@ -478,7 +599,7 @@ public sealed class SessionMover : IDisposable
                 ImmutableInterlocked.Update(ref chunks, all => all.Remove(move));
             }
         }
-        trace($"session mover: {sessionId}'s transcript, {length} bytes in {pieces.Count} chunks, is on the target");
+        trace($"session mover: {sessionId}'s {(carriesWork ? "work" : "transcript")}, {length} bytes in {pieces.Count} chunks, is on the target");
         return Result.Success();
     }
 
@@ -494,7 +615,9 @@ public sealed class SessionMover : IDisposable
     // ---- to this PC ----
 
     // `message`: what it is resumed with; none for a plain move (SessionMove.ResumeMessage), HereAnyway's otherwise.
-    async Task<Result<string>> ToHere(Guid taskId, TaskSession session, string mirrored, string from, string? message = null)
+    // `carried`: the work it brought (Deskbar task 203b7362), applied in the folder here before the resume (CarryHere).
+    async Task<Result<string>> ToHere(Guid taskId, TaskSession session, string mirrored, string from, string? message = null,
+        Maybe<(string Package, CarriedWork Work)> carried = default)
     {
         var folder = session.Folder;
         // The work came by origin: fetched here, so the session can bring its branch up to date (its message says how). A
@@ -510,6 +633,20 @@ public sealed class SessionMover : IDisposable
         var startsFrom = facts.MainCheckout
             ? (await SessionHosting.WithDefaultBranch(git, folder, facts)).DefaultBranch
             : Maybe<string>.None;
+        var applied = Maybe<CarriedWork>.None;
+        if (carried.TryGetValue(out var work))
+        {
+            var landed = await CarryHere(taskId, folder, facts.MainCheckout, work.Package);
+            await Task.Run(() => Result.Try(() => File.Delete(work.Package)));
+            if (landed.IsSuccess)
+                (folder, applied) = (landed.Value.Folder, landed.Value.Work);
+            else
+            {
+                Say(taskId, $"The work session {Short(session.Id)} brought from {from} did not apply here: {landed.Error}. It stays in the session's folder on " +
+                            $"{from}, with a backup in {WorkCarry.BackupRefs}{session.Id} there; the session comes here without it.");
+                message ??= SessionMove.ResumeWithoutWork(taskId, from, $"its work did not apply here ({landed.Error})");
+            }
+        }
         var target = ClaudeTranscript.PathOf(claudeHome, folder, session.Id);
         var copied = await Task.Run(() => Result.Try(() =>
         {
@@ -524,11 +661,30 @@ public sealed class SessionMover : IDisposable
             .Bind(() => tasks.SetStartOn(taskId, SessionHosting.Here))
             .Bind(() => tasks.Join(taskId, here));
         if (joined.IsFailure) return Result.Failure<string>(joined.Error);
-        var resumed = await sessions.ResumeWith(taskId, here, message ?? SessionMove.ResumeMessage(taskId, from, "this PC", startsFrom), reason: WakeReason.UserStart);
+        var resumed = await sessions.ResumeWith(taskId, here, message ?? SessionMove.ResumeMessage(taskId, from, "this PC", startsFrom, applied.GetValueOrDefault()),
+            reason: WakeReason.UserStart);
         return resumed.IsFailure
             ? Result.Failure<string>($"its transcript is here, but the resume failed: {resumed.Error}. Open it to try again.")
-            : $"Session {Short(session.Id)} left {from} and runs on this PC again, with its conversation. " +
+            : $"Session {Short(session.Id)} left {from} and runs on this PC again, with its conversation" +
+              applied.Match(w => $" and its work ({w.Summary}) in {folder}", () => "") + ". " +
+              applied.Match(w => w.Stayed.Length > 0 ? w.Stayed + " " : "", () => "") +
               $"The task's sessions start here from now on (task start {taskId} --on auto undoes that).";
+    }
+
+    // The work applied in the session's folder here, or, when that is a repo's main checkout (a session that began fresh,
+    // task 12bb31f2), in a worktree of the task's own beside it: the person's main checkout is never moved. The folder the
+    // session resumes in, and what came.
+    async Task<Result<(string Folder, CarriedWork Work)>> CarryHere(Guid taskId, string folder, bool mainCheckout, string package)
+    {
+        var into = folder;
+        if (mainCheckout)
+        {
+            into = Path.Combine(ClaudeStart.RepoOf(folder).TrimEnd('\\', '/'), ".claude", "worktrees", "moved-" + taskId.ToString("N")[..8]);
+            if (!Directory.Exists(into)
+                && await git.Run(folder, "worktree", "add", "--detach", into, "HEAD") is { IsFailure: true } added)
+                return Result.Failure<(string, CarriedWork)>($"no worktree could be made for it at {into}: {added.Error.Trim()}");
+        }
+        return (await WorkCarry.Apply(git, into, package)).Map(work => (into, work));
     }
 
     // ---- words ----
