@@ -1975,14 +1975,19 @@ public sealed partial class RemoteControl
     async Task<ControlReply> MainPcAnswered(Task<Result<string>> made) =>
         (await made).Match(_ => Success(DescribeMainPc()), ControlReply.Fail);
 
-    object DescribeMainPc() => new
+    // Reads the STORED id rather than WorkspaceManager.MachineId(), which makes and saves one on a profile without: `status`
+    // is a read verb and writes nothing. A PC with no id yet is not the main one.
+    object DescribeMainPc() => (manager.State.MachineId ?? Guid.Empty) switch
     {
-        mainPc = manager.State.MainPcName,
-        mainPcId = manager.State.MainPcId,
-        thisPc = manager.State.MainPcId == manager.MachineId(),
-        takesThreads = manager.State.ClaudeInboxInEffect(manager.MachineId()),
-        lastRead = manager.State.MainPcReadAt,
-        line = Tasks.MainPc.Describe(manager.State, manager.MachineId()),
+        var me => new
+        {
+            mainPc = manager.State.MainPcName,
+            mainPcId = manager.State.MainPcId,
+            thisPc = manager.State.MainPcId == me,
+            takesThreads = manager.State.ClaudeInboxInEffect(me),
+            lastRead = manager.State.MainPcReadAt,
+            line = Tasks.MainPc.Describe(manager.State, me),
+        },
     };
 
     // `task-issues [list] | on|off|clear <owner|owner/repo>` (task-issue design, AppState.TaskIssueSwitches): which owners and

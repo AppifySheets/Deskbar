@@ -25,7 +25,10 @@ public partial class ManageWindow
 
     void ShowMainPc()
     {
-        var me = manager.MachineId();
+        // The stored id, never WorkspaceManager.MachineId(): that one makes and SAVES an id on a profile that has none, and
+        // opening Manage must write nothing (ManageQuietTaskbarTests). A PC with no id yet is not the main one: making it
+        // main (App.MakeThisPcMain) is what gives it one.
+        var me = manager.State.MachineId ?? Guid.Empty;
         MainPcText.Text = MainPc.Describe(manager.State, me);
         MainPcButton.IsEnabled = makeMainPc is not null && !makingMainPc
             && MainPc.CanBeMain(manager.State).IsSuccess
