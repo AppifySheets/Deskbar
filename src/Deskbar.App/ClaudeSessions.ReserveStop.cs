@@ -327,11 +327,16 @@ public sealed partial class ClaudeSessions
     // button can be pressed on an idle task right after the last message, and that message's turn has not begun yet. That
     // covers a comment taken by the session's waiter after its last turn end too (taken, no turn yet). Nor while Deskbar
     // is taking a message to one of its sessions (a resume in flight), for the same reason.
+    //
+    // Nor while a session of it has subagents out (Deskbar task a4094a85, BackgroundOf): its turn ended by launching them,
+    // so its work is not done, and settling here would let the keeper stop the session a minute later and end them. When
+    // the last one reports, the session takes a turn, and that turn's Stop hook settles the task the normal way.
     void FinishedCloseTick() =>
         tasks.Board.Tasks
             .Where(task => task.AwaitsFinishedClose && task.HasLiveSession)
             .Where(task => !task.CommentAwaitsTurn(scheduler.Now, LastTurnEnd(task)) && !task.Sessions.Any(s => TakingMessage(s.Id)))
-            .Where(task => task.Sessions.Where(s => s.IsLive).All(s => TurnOverByHooks(s.Id) && !PausedByDeskbar(s.Id)))
+            .Where(task => task.Sessions.Where(s => s.IsLive)
+                .All(s => TurnOverByHooks(s.Id) && !PausedByDeskbar(s.Id) && !BackgroundOf(s.Id).AgentsOut))
             .Select(task => task.Id)
             .ToList()
             .ForEach(tasks.SettleFinishedClose);

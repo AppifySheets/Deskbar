@@ -74,6 +74,8 @@ public sealed partial class ClaudeSessions
             error =>
             {
                 backgroundReading = false;
+                // No answer this poll: nothing running, rather than the last poll's answer kept for good (see above).
+                backgroundOf = ImmutableDictionary<string, SessionBackground>.Empty;
                 trace?.Invoke($"claude sessions: background jobs not read: {error.Message}");
             });
     }
@@ -102,19 +104,23 @@ public sealed partial class ClaudeSessions
                     background = background with { AgentsOut = true };
                 if (background.AgentsOut || background.WaitWords is not null) found[session.Id] = background;
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            catch (Exception)
             {
-                // Nothing running, as far as this poll can tell (see above).
+                // Nothing running, as far as this poll can tell (see above). Any failure, not only a file error: a reader
+                // that threw mid-read may hold a half-read state, so it is dropped and the next poll starts it afresh, and
+                // the other sessions' answers still come back.
+                backgroundReaders.Remove(session.Id);
             }
         }
         return found.ToImmutable();
     }
 
     // The last write time of each subagent file of the session, as SubagentsWroteWithin lists them (ReserveStop.cs). A missing
-    // folder has none. Read errors reach ReadWaiting's catch: nothing running, as far as this poll can tell.
+    // folder has none. Read errors reach ReadWaiting's catch: nothing running, as far as this poll can tell. The listing
+    // carries each file's time, so there is no second look per file.
     static IEnumerable<DateTimeOffset> SubagentWrites(string folder) =>
         Directory.Exists(folder)
-            ? Directory.EnumerateFiles(folder, "*.jsonl").Select(file => new DateTimeOffset(File.GetLastWriteTimeUtc(file), TimeSpan.Zero))
+            ? new DirectoryInfo(folder).EnumerateFiles("*.jsonl").Select(file => new DateTimeOffset(file.LastWriteTimeUtc, TimeSpan.Zero))
             : [];
 
     static Maybe<DateTimeOffset> WrittenAt(string file) =>
