@@ -5070,6 +5070,17 @@ public sealed partial class WorkspaceManager(
                 : Result.Success().Tap(() => Persist(State with { RemoteLabels = clean.Count > 0 ? clean : null }));
     }
 
+    /// <summary>`remote hints <text>|-|clear` (AppState.PlacementHints): what each machine is for, for the placement check.</summary>
+    public Result SetPlacementHints(string text) =>
+        text.Trim() is var clean && (clean.Length == 0 ? null : clean) is var hints && hints == State.PlacementHints
+            ? Result.Success()
+            : clean.Length > PlacementHintsLength
+                ? Result.Failure($"Keep the hints under {PlacementHintsLength} characters; they go into every placement check.")
+                : Result.Success().Tap(() => Persist(State with { PlacementHints = hints }));
+
+    // The hints ride in every check's prompt, so they stay short.
+    const int PlacementHintsLength = 2000;
+
     public Result SetReposFolder(string? path) =>
         FullPathOrNull(path).Bind(full =>
             State.ReposFolder == full ? Result.Success() : Result.Success().Tap(() => Persist(State with { ReposFolder = full })));

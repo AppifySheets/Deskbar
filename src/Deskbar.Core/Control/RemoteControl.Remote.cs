@@ -58,8 +58,19 @@ public sealed partial class RemoteControl
         ["labels"] => Success(new { labels = manager.State.RemoteLabels ?? [] }),
         ["labels", var only] when only.Equals("clear", StringComparison.OrdinalIgnoreCase) => Labels([]),
         ["labels", .. var words] => Labels(words.SelectMany(w => w.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))),
+        // What each machine is for, in his words, for the placement check (Deskbar task baf4e710): shown, set, cleared.
+        ["hints"] => Success(new { hints = manager.State.PlacementHints ?? "" }),
+        ["hints", var only] when only.Equals("clear", StringComparison.OrdinalIgnoreCase) => Hints(""),
+        ["hints", .. var words] => Hints(string.Join(' ', words)),
         _ => ControlReply.Fail(ControlUsage.LineFor("remote")),
     };
+
+    ControlReply Hints(string text) =>
+        manager.SetPlacementHints(text).Match(
+            () => new ControlReply(ControlReply.Ok, manager.State.PlacementHints is { } set
+                ? $"Placement hints set; the check before each new task's first start reads them: {set}"
+                : "No placement hints."),
+            ControlReply.Fail);
 
     // The link is the app's object; a process without one (a test, a headless run) says so rather than pretending.
     ControlReply WithLink(Func<IRemoteLink, ControlReply> run) =>

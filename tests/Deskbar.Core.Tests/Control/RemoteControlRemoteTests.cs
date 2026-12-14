@@ -276,6 +276,23 @@ public sealed class RemoteControlRemoteTests
 
     // Server-first placement PR 3: the overflow switch and its three lines, each refused outside its range, and the status
     // with this PC's load against them.
+    // `remote hints` (Deskbar task baf4e710): what each machine is for, in his words, for the placement check; shown, set
+    // from the words or stdin's text, and cleared.
+    [Fact]
+    public void Remote_hints_are_set_shown_and_cleared()
+    {
+        Assert.Contains(ControlUsage.All, c => c.Verb == "remote" && c.Arguments == "hints [<text>|-|clear]");
+        var manager = Manager();
+        var control = new RemoteControl(manager);
+
+        Assert.Equal(ControlReply.Ok, control.Execute(["remote", "hints", "Stock migrations run on IT-PC094."]).ExitCode);
+        Assert.Equal("Stock migrations run on IT-PC094.", manager.State.PlacementHints);
+        Assert.Equal("Stock migrations run on IT-PC094.", Json(control.Execute(["remote", "hints"])).GetProperty("hints").GetString());
+        Assert.Equal(ControlReply.Ok, control.Execute(["remote", "hints", "clear"]).ExitCode);
+        Assert.Null(manager.State.PlacementHints);
+        Assert.Equal(["remote", "hints", "from stdin"], ControlArguments.WithTextInput(["remote", "hints", "-"], () => "from stdin\n"));
+    }
+
     [Fact]
     public void Remote_overflow_sets_and_reports_the_line()
     {

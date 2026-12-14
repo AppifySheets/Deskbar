@@ -20,6 +20,12 @@ namespace Deskbar.Core.Remote;
 // as every task ran before servers came; a wrong "anywhere" is caught by the session itself, which is told to move here
 // when it hits the wall (ClaudeStart.OnServerLine, `task restart --on here --after-turn`).
 //
+// A SERVER CAN BE THE ANSWER TOO (Petre on the same task: "it may actually need the remote pc, when it's about migrations
+// in stock repo, for example"). A server may reach what this PC cannot (a database on its network). The check cannot tell
+// that from a task's words, so the person writes it once (`remote hints`, AppState.PlacementHints) and the prompt carries
+// it with every server's name and labels; the answer may then name a server, which pins the task to it as `--on` does.
+// Only a name or label of a paired server is taken: a guess at a machine the check was never shown decides nothing.
+//
 // "this_pc" pins the task to this PC (TaskItem.StartOn = here), so later starts skip the call and the pin is visible and
 // undoable in the task's "Start on" menu. "anywhere" changes nothing on the task; HostedStarts remembers it for the run.
 // A failed call (no claude, a timeout, an answer that does not parse) decides nothing and the start is placed as before.
@@ -37,7 +43,8 @@ public static class PlacementCheck
     /// <paramref name="workspace"/> is the task's workspace name ("" for none): a workspace is in practice one repository,
     /// and its name says what the work is about (an app with production data, or a desktop tool).
     /// </summary>
-    public static string Prompt(TaskItem task, string workspace, string thisPc, IReadOnlyList<ServerLink> servers)
+    public static string Prompt(TaskItem task, string workspace, string thisPc, IReadOnlyList<ServerLink> servers, string hints = "",
+        IReadOnlyList<string>? thisPcLabels = null)
     {
         var description = Cut(TaskImages.Split(TaskAudio.Strip(task.Description)).Text, DescriptionLength);
         // The user's own words after the title: a comment written before the start often says what the task needs.
@@ -49,11 +56,14 @@ public static class PlacementCheck
             + $"THIS PC ({thisPc}) is the person's own work PC. Only it has: their secrets CLI (infisical) and credentials, "
             + "network access to production servers and production databases (VPN, internal addresses), their browser with its "
             + "sign-ins (Partner Center, admin portals, Google, banks), their screen and desktop apps they look at, local "
-            + "databases, and files and scripts that live only there (outside git repositories).\n"
+            + "databases, and files and scripts that live only there (outside git repositories)."
+            + (thisPcLabels is { Count: > 0 } mine ? $" Its labels: {string.Join(", ", mine)}." : "") + "\n"
             + "THE SERVERS are other PCs. Each clones the task's repository from GitHub and has git, gh, dotnet, node and "
             + "Claude Code. They can build, test, write code, push branches and open pull requests. They have none of the "
             + "above, unless a label says so (a label names something the server has).\n"
-            + serverLines + "\n\n"
+            + serverLines + "\n"
+            + (hints.Trim().Length > 0 ? $"What the person says each machine is for (this outranks the defaults above): {Cut(hints, 2000)}\n" : "")
+            + "\n"
             + "The task:\n"
             + (workspace.Length > 0 ? $"Workspace: {workspace}\n" : "")
             + $"Title: {Cut(task.Title, 400)}\n"
@@ -63,10 +73,11 @@ public static class PlacementCheck
             + "- \"this_pc\": the work clearly needs something only this PC has: reading production logs or data, running "
             + "something against production, using secrets, driving the person's browser or desktop, a file or script "
             + "outside the repository.\n"
+            + "- a server's name: the person's notes, or a label, say this kind of work runs on that server.\n"
             + "- \"anywhere\": code, docs, pull requests, reviews, research, questions; anything a fresh clone can do. "
             + "Choose this when unsure: a session that finds it needs this PC moves itself.\n\n"
             + "Answer exactly in this shape, with one short sentence the person will read:\n"
-            + "{\"where\":\"this_pc|anywhere\",\"reason\":\"...\"}";
+            + "{\"where\":\"this_pc|anywhere|<server name>\",\"reason\":\"...\"}";
     }
 
     /// <summary>
@@ -75,12 +86,16 @@ public static class PlacementCheck
     public static IReadOnlyList<string> Arguments(string prompt, string sessionId) =>
         TaskTriage.Arguments(prompt, sessionId).Select(a => a == "sonnet" ? "haiku" : a).ToList();
 
-    /// <summary>Reads the call's output: Claude Code's result document, and in its text the JSON object asked for.</summary>
-    public static Result<PlacementNeed> Parse(string output) =>
-        TaskTriage.ResultText(output).Bind(Answer);
+    /// <summary>
+    /// Reads the call's output: Claude Code's result document, and in its text the JSON object asked for. A server's name
+    /// or label must be one of <paramref name="servers"/>' (SessionPlacement.Matches); it comes back as the pin, written as
+    /// the answer gave it.
+    /// </summary>
+    public static Result<PlacementNeed> Parse(string output, IReadOnlyList<ServerLink> servers) =>
+        TaskTriage.ResultText(output).Bind(text => Answer(text, servers));
 
     // The JSON object inside the model's text (it may wrap it in a code fence or a sentence despite being told not to).
-    static Result<PlacementNeed> Answer(string text)
+    static Result<PlacementNeed> Answer(string text, IReadOnlyList<ServerLink> servers)
     {
         var start = text.IndexOf('{');
         var end = text.LastIndexOf('}');
@@ -91,11 +106,14 @@ public static class PlacementCheck
             var root = document.RootElement;
             var where = root.TryGetProperty("where", out var w) && w.ValueKind == JsonValueKind.String ? w.GetString() ?? "" : "";
             var reason = root.TryGetProperty("reason", out var r) && r.ValueKind == JsonValueKind.String ? Cut(r.GetString() ?? "", 300) : "";
-            return where.Trim().ToLowerInvariant() switch
+            var word = where.Trim();
+            return word.ToLowerInvariant() switch
             {
-                "this_pc" => Result.Success(new PlacementNeed(true, reason)),
-                "anywhere" => Result.Success(new PlacementNeed(false, reason)),
-                _ => Result.Failure<PlacementNeed>($"an answer that is neither this_pc nor anywhere: {Cut(text, 200)}"),
+                "this_pc" => Result.Success(new PlacementNeed(SessionHosting.Here, reason)),
+                "anywhere" => Result.Success(new PlacementNeed("", reason)),
+                _ when word.Length > 0 && SessionHosting.IsName(word) && servers.Any(s => SessionPlacement.Matches(s, word)) =>
+                    Result.Success(new PlacementNeed(word, reason)),
+                _ => Result.Failure<PlacementNeed>($"an answer that is not this_pc, anywhere or a paired server: {Cut(text, 200)}"),
             };
         }
         catch (JsonException e)
@@ -109,7 +127,14 @@ public static class PlacementCheck
 }
 
 /// <summary>
-/// The check's answer: whether the task needs this PC (<paramref name="ThisPc"/>), and the one sentence why, for the
-/// task's thread and the trace.
+/// The check's answer: where the task must run (<paramref name="Where"/>: "here" for this PC, a server's name or label, or
+/// "" for anywhere), and the one sentence why, for the task's thread and the trace.
 /// </summary>
-public sealed record PlacementNeed(bool ThisPc, string Reason);
+public sealed record PlacementNeed(string Where, string Reason)
+{
+    /// <summary>Whether the answer pins the task somewhere (this PC or a server); "anywhere" does not.</summary>
+    public bool Pins => Where.Length > 0;
+
+    /// <summary>Whether the answer is this PC.</summary>
+    public bool ThisPc => Where == SessionHosting.Here;
+}

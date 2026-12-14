@@ -502,6 +502,12 @@ public sealed record AppState(
     // label of its own. Lower case, each once. Set by `remote labels`; null when none.
     public IReadOnlyList<string>? RemoteLabels { get; init; }
 
+    // WHAT EACH MACHINE IS FOR, in the person's words (Deskbar task baf4e710): read by the placement check
+    // (Remote.PlacementCheck) on the PC that keeps the task list, beside what it assumes of this PC and the servers. Petre:
+    // "it may actually need the remote pc, when it's about migrations in stock repo, for example": the check cannot know
+    // that from a task's words, so he says it once here. Set by `remote hints`; null when none.
+    public string? PlacementHints { get; init; }
+
     // This machine's id on the link, made on first use (WorkspaceManager.MachineId) and kept. It exists instead of using
     // the machine name because the id survives a rename of the PC, so a peer still recognises the same PC.
     public Guid? MachineId { get; init; }
