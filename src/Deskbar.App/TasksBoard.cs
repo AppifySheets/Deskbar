@@ -1978,6 +1978,14 @@ public sealed partial class TasksBoard : IDisposable
     // desktop, which the placement cache may remember from before a drag in Task View (review of this change). A
     // window pinned to every desktop is in front everywhere, so it says nothing about where the link belongs: it goes
     // to the task's workspace, as the panel (pinned the same way) does. `host` is None for the panel.
+    //
+    // A LINK CLICKED WHILE STANDING IN A THROWAWAY (Deskbar task 54daae76, Petre: "if i've broken out to a new temporary
+    // workspace, links in the inbox strip chat should open in that breakout workspace"). A break-out, a task's own
+    // workspace or a link's workspace (Workspace.BrokenOut, until renamed) is where he went to focus on one thing, and the
+    // panel's rule took every link back to the task's workspace, away from the windows he had just broken out. So while
+    // the workspace in front is a throwaway (WorkspaceManager.InThrowaway), a link opens there with no switch, from the
+    // panel and from a pinned task window alike, whichever task the link is on: the request names no task, only the
+    // breakout. OpenUri then starts a browser window on this desktop when it has none (OpenLinkHere), as for a task window.
     void OpenLink(Guid id, Uri uri) => OpenLink(id, uri, Maybe<WindowHandle>.None);
 
     void OpenLink(Guid id, Uri uri, Maybe<WindowHandle> host)
@@ -1996,7 +2004,9 @@ public sealed partial class TasksBoard : IDisposable
         var task = tasks.Board.Tasks.TryFirst(t => t.Id == id);
         // A click in an unpinned task window stays where Petre is (A LINK IN A TASK WINDOW above); otherwise the task's.
         var inWindow = host.HasValue && !manager.IsPinned(host.Value);
-        var target = inWindow ? Maybe<Guid>.None : task.Bind(t => t.WorkspaceId);
+        // Standing in a throwaway, the link stays there too (A LINK CLICKED WHILE STANDING IN A THROWAWAY above).
+        var inThrowaway = manager.InThrowaway;
+        var target = inWindow || inThrowaway ? Maybe<Guid>.None : task.Bind(t => t.WorkspaceId);
         var standing = manager.CurrentWorkspaceId;
         var elsewhere = target.HasValue && standing.Map(current => current != target.Value).GetValueOrDefault(true);
         var switched = elsewhere ? Report(manager.Switch(target.Value), id) : Result.Success();
@@ -2008,7 +2018,7 @@ public sealed partial class TasksBoard : IDisposable
         ClickTrace.Write($"task link {uri.Host}{uri.AbsolutePath}: task {id.ToString()[..8]} " +
                          $"\"{task.Map(t => t.Title).GetValueOrDefault("(not on the board)")}\" on {NameOf(task.Bind(t => t.WorkspaceId))}" +
                          (inWindow ? ", clicked in its window" : host.HasValue ? ", clicked in its pinned window" : "") + ", " +
-                         $"standing in {NameOf(standing)}, " +
+                         $"standing in {NameOf(standing)}{(inThrowaway ? " (a throwaway, the link stays)" : "")}, " +
                          (elsewhere ? $"switch {(switched.IsSuccess ? "ok" : "refused: " + switched.Error)}" : "no switch"));
         OpenUri(uri);
     }

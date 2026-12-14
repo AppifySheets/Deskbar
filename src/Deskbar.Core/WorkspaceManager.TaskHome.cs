@@ -13,6 +13,8 @@ namespace Deskbar.Core;
 //   - Wherever the task list means "the workspace I am in" (the add box's default, the new-task window's, the "This
 //     workspace" filter and its button's name), it asks TaskWorkspaceId, which is CurrentWorkspaceId with a throwaway
 //     taken back to where it came from (TaskHomeOf).
+//   - A link clicked in the tasks panel while standing in a throwaway opens there, with no switch to the task's
+//     workspace (InThrowaway, task 54daae76).
 // A rename makes a throwaway a proper workspace (RenameWorkspace clears BrokenOut), and from then on it is a home like
 // any other.
 public sealed partial class WorkspaceManager
@@ -22,6 +24,21 @@ public sealed partial class WorkspaceManager
     /// taken back to the workspace it came from (<see cref="TaskHomeOf"/>).
     /// </summary>
     public Maybe<Guid> TaskWorkspaceId => CurrentWorkspaceId.Bind(TaskHomeOf);
+
+    /// <summary>
+    /// Whether the workspace in front is a throwaway (<see cref="Workspace.BrokenOut"/>): a break-out, a task's own
+    /// workspace or a link's, not yet renamed. False on an unnamed desktop and on a proper workspace.
+    /// </summary>
+    /// <remarks>
+    /// Asked by the tasks panel before a link click switches to the task's workspace (Deskbar task 54daae76, Petre: "if
+    /// i've broken out to a new temporary workspace, links in the inbox strip chat should open in that breakout
+    /// workspace"). A throwaway is where he went to focus on one thing; a link clicked there opens there.
+    /// </remarks>
+    public bool InThrowaway =>
+        CurrentWorkspaceId
+            .Bind(id => State.Workspaces.TryFirst(w => w.Id == id))
+            .Map(w => w.BrokenOut)
+            .GetValueOrDefault(false);
 
     /// <summary>
     /// Where a task belongs when <paramref name="workspaceId"/> is the place in question: the workspace itself, unless
