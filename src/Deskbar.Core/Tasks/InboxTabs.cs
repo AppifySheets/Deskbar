@@ -60,8 +60,9 @@ namespace Deskbar.Core.Tasks;
 // want to open the task i just added and i want to see them easily"), is another way of looking, like All: the lines of
 // the tasks he added in the last week, newest first, whichever tab each one's state puts it in (InboxRecent has the
 // rules). Its lines are copies kept apart in InboxView.Recent, so a line's own Tab is still one of the first three, and
-// All and the other counts are untouched. The Pinned section does not come with it: the point of the tab is that the
-// line at its top is the task just added, and a pin above it would take that place. Declared last, so it is the row's
+// All and the other counts are untouched. Since task 2a38121c it means recently ACTIVE (running lines first, then
+// questions, then the rest by latest activity: added, state change, his comment). The Pinned section does not come with
+// it: the tab's top is what is happening now, and a pin above it would take that place. Declared last, so it is the row's
 // last card and no other tab's place on the row (or in the Left / Right keys' walk) changes.
 public enum InboxTab { NeedsYou, Claude, Notes, All, Recent }
 
@@ -128,7 +129,8 @@ public enum InboxFilter { Status, Claude, Workspace, Assignee, Goal, WaitingForM
 // so (Start anyway, or a comment). Placed by the mark (ForHeld), as Machine busy is, so the section never disagrees with
 // the line's hand.
 // AddedToday, AddedYesterday, AddedEarlier (Deskbar task 21476d41): the Recent tab's three parts, by the local day the
-// task was added (InboxRecent). They hold only the Recent tab's copies, never a line of the other tabs, so where they sit
+// task was added (InboxRecent); since task 2a38121c by the day of its latest activity, under Working now and Questions,
+// which the tab borrows (the names stay, so no stored or traced number changes). They hold only the Recent tab's copies, never a line of the other tabs, so where they sit
 // in the order matters only among themselves: after Someday, before Matches, which stays last.
 public enum InboxSection { Pinned, Permissions, Questions, WentQuiet, Merges, Deploys, Finished, Replied, WorkingNow, WaitingForMerge, Idle, WaitingForSlot, MachineBusy, UsageLimit, HeldByYou, NotStarted, DoFirst, Plan, QuickOnes, Someday, AddedToday, AddedYesterday, AddedEarlier, Matches }
 
@@ -281,8 +283,10 @@ public static class InboxTabs
         InboxSection.Plan => ("Plan", "important, not urgent"),
         InboxSection.QuickOnes => ("Quick ones", "urgent, not important"),
         InboxSection.Someday => ("Someday", "neither"),
-        // The Recent tab's days (task 21476d41): by when the task was added, on the local clock.
-        InboxSection.AddedToday => ("Added today", ""),
+        // The Recent tab's days (task 21476d41): by the line's latest activity since task 2a38121c (it was when the task
+        // was added, hence the names), on the local clock. "Today", not "Added today": a task added last month that asked
+        // something this morning sits here too.
+        InboxSection.AddedToday => ("Today", ""),
         InboxSection.AddedYesterday => ("Yesterday", ""),
         InboxSection.AddedEarlier => ("Earlier", $"the last {InboxRecent.Days} days"),
         _ => ("Matches", ""),

@@ -235,9 +235,10 @@ public partial class TasksWindow
           // The folded workspaces (task 3bec9b6d): a caption's click moves no line in the view, only what is drawn.
           + $"{string.Join(',', FoldedFor(view).Folded.Order())}|"
           + string.Join(',', inbox.Lines.Select(l => $"{l.Id}{l.Tab}{l.Section}{l.Mark}{l.Since:O}{l.Nested}{l.Linked}{l.Group}"))
-          // The Recent tab's lines (task 21476d41): midnight moves a line from "Added today" to "Yesterday" with no other
-          // line changing, so their sections are part of the signature too.
-          + "|" + string.Join(',', inbox.Recent.Select(l => $"{l.Id}{l.Section}"))
+          // The Recent tab's lines (task 21476d41): midnight moves a line from "Today" to "Yesterday" with no other
+          // line changing, so their sections are part of the signature too. Since task 2a38121c a copy's time is its
+          // latest activity, and his comment moves it with no line of the other tabs changing: the time counts too.
+          + "|" + string.Join(',', inbox.Recent.Select(l => $"{l.Id}{l.Section}{l.Since:O}"))
           + "|" + string.Join(',', view.Groups.SelectMany(g => g.Rows).Select(r => $"{r.PullRequests.Count}{r.Description.Length}{r.Cost?.Dollars}"))
           + InboxPageSignature(view) + ManagerPageSignature() + HostedSignature(view);
 

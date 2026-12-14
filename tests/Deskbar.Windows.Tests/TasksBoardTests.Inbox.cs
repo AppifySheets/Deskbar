@@ -506,7 +506,9 @@ public partial class TasksBoardTests
     [Fact]
     public void The_recent_tab_lists_the_tasks_added_lately_newest_first() => StaThread.Run(() =>
     {
-        using var t = Build();
+        // Only "Review the diff" runs: with no activity source every live session counts as working (InboxTabs.MarkOf),
+        // and the idle task would join the Working now tier.
+        using var t = Build(workingOf: task => task.Title == "Review the diff" ? 1 : 0);
         var k = InboxTasks(t);
         t.Controller.Show();
         ChooseInbox(t);
@@ -517,10 +519,11 @@ public partial class TasksBoardTests
 
         Click(recent);
         Assert.Equal(InboxTab.Recent, t.Window.InboxTabShown);
-        // InboxTasks made them in this order, a minute apart: the note, working, idle, asking, done.
-        Assert.Equal([k.Done, k.Asking, k.Idle, k.Working, k.Note], DrawnInboxLines(t));
-        Assert.Equal(["Added today"], t.Window.Headers);
-        Assert.Equal([k.Done, k.Asking, k.Idle, k.Working, k.Note], t.Window.Keys);
+        // InboxTasks made them in this order, a minute apart: the note, working, idle, asking, done. Since task 2a38121c the
+        // running task leads, the question comes next, and the rest follow by their latest activity (done's finish last).
+        Assert.Equal([k.Working, k.Asking, k.Done, k.Idle, k.Note], DrawnInboxLines(t));
+        Assert.Equal(["Working now", "Questions", "Today"], t.Window.Headers);
+        Assert.Equal([k.Working, k.Asking, k.Done, k.Idle, k.Note], t.Window.Keys);
     });
 
     // DESKBAR TASK 7f5f1401 (Petre: "i added the task and it's missing in recent"). He added a task from the bar while at
@@ -530,7 +533,8 @@ public partial class TasksBoardTests
     [Fact]
     public void A_task_added_elsewhere_shows_in_recent_at_once_with_no_page_open() => StaThread.Run(() =>
     {
-        using var t = Build();
+        // Nothing runs, so the only tier above the day captions is the question (task 2a38121c).
+        using var t = Build(workingOf: _ => 0);
         var k = InboxTasks(t);
         t.Controller.Show();
         // A thread opened in the List, then the Inbox: the id stays open on the board, with no page on show.
@@ -543,7 +547,8 @@ public partial class TasksBoardTests
         // The bar's add box goes to the service, not through the panel, so nothing in the panel picks the new task.
         var added = t.Tasks.AddNote("why the limit?", Maybe<Guid>.None).Value.Id;
 
-        Assert.Equal(added, DrawnInboxLines(t)[0]);
+        // The question leads (task 2a38121c), and the task just added heads Today right under it.
+        Assert.Equal([k.Asking, added], DrawnInboxLines(t).Take(2));
     });
 
     // On All every line is on show, so a task shown from outside opens its page without leaving All, and a note added

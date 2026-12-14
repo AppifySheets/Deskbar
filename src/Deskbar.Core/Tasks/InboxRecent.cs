@@ -16,14 +16,31 @@ namespace Deskbar.Core.Tasks;
 //     into its terminal, counts as his;
 //   * was added in the last Days days, by the local calendar: today and the six days before it.
 //
-// HOW IT IS DRAWN: newest first, by TaskItem.Created, whatever the Sort menu says (the order IS the tab), under three
-// captions by the local day it was added: Added today, Yesterday, Earlier. No workspace captions (each line wears its
-// workspace's chip already, and runs by workspace would part the newest-first order), and no nesting: a subtask is its
-// own line, its parent named in front of its title, because its parent may not be in the tab at all. The Pinned section
-// is not repeated here (see InboxTab's comment).
+// HOW IT IS DRAWN, until task 2a38121c: newest first by TaskItem.Created, under Added today, Yesterday, Earlier. Petre,
+// with a screenshot of the tab: "recent sort order seems wrong; tasks that have a question should go to the top and change
+// their time mark to now", then "tasks that are in progress should be at the top, or what i added a comment to", "if it
+// asked me a question 10 minutes ago and there's something else that's currently running, currently running goes to the
+// top, doesn't matter if it was added a month ago" and "if it's currently active, it's recent". The order sorted by a time
+// no line showed (when the task was added) while each line's time is how long it has been in its state, so a question
+// asked a minute ago sat under lines marked 15m. Recent now means RECENTLY ACTIVE, drawn in three tiers:
+//   * Working now: every line whose session is at work (InboxMark.Working), however old the task and whoever filed it,
+//     newest state change first. Running is the most current thing there is, and the session cap keeps it short;
+//   * Questions: the lines waiting on Petre's answer (Asks, AsksPermission, ReadyToMerge), newest question first;
+//   * then the rest by the local day of their latest activity: Today, Yesterday, Earlier.
+// A line's ACTIVITY is the latest of when the task was added, when its state began (the line's own time, InboxLine.Since:
+// when it asked, finished, last updated) and Petre's own last comment on it. The copy's time is set to that activity, so
+// the time the line shows is the time it is ordered by, and a comment he just wrote reads "now". The two top tiers keep
+// their own state time, which is already their activity unless he commented on them since.
+// No workspace captions (each line wears its workspace's chip already, and runs by workspace would part the order), and no
+// nesting: a subtask is its own line, its parent named in front of its title, because its parent may not be in the tab at
+// all. The Pinned section is not repeated here (see InboxTab's comment).
 //
-// WHY 7 DAYS AND NOT "THE LAST N": the tab answers "what did I add lately", and a fixed count would show a month-old note
-// on a quiet week and cut off this morning's on a busy one. A week covers coming back on a Monday to what was added on
+// WHICH LINES: a running line always. Any other line only for a task he added (AddedByYou), and only while its activity
+// falls in the last Days local days. A task he added a month ago that asked him something yesterday is back in Recent; one
+// that has done nothing for a week is not.
+//
+// WHY 7 DAYS AND NOT "THE LAST N": the tab answers "what went on lately", and a fixed count would show a month-old note
+// on a quiet week and cut off this morning's on a busy one. A week covers coming back on a Monday to what happened on
 // the Friday before.
 public static class InboxRecent
 {
@@ -31,9 +48,10 @@ public static class InboxRecent
     public const int Days = 7;
 
     /// <summary>
-    /// The view with its Recent lines (InboxView.Recent) worked out from its own lines: the tasks added by Petre in the
-    /// last <see cref="Days"/> local days, newest first, each under its day's section. No Recent lines while the tabs do
-    /// not apply (a search, Closed or Snoozed list the matches in one list).
+    /// The view with its Recent lines (InboxView.Recent) worked out from its own lines (see the header): running lines,
+    /// then questions, then the rest of Petre's tasks active in the last <see cref="Days"/> local days, each tier newest
+    /// first, each line's time its latest activity. No Recent lines while the tabs do not apply (a search, Closed or
+    /// Snoozed list the matches in one list).
     /// </summary>
     /// <param name="taskOf">The task a line is for; none drops the line.</param>
     /// <param name="now">The clock's time.</param>
@@ -46,16 +64,39 @@ public static class InboxRecent
         {
             Recent = view.Lines
                 .Select(line => (Line: line, Task: taskOf(line.Id)))
-                .Where(x => x.Task.HasValue && AddedByYou(x.Task.Value))
-                // Days before today; a task stamped later than the clock (another machine's clock, a hand edit) is today's.
-                .Select(x => (x.Line, Created: x.Task.Value.Created, Ago: Math.Max(0, today.DayNumber - DayOf(x.Task.Value.Created, zone).DayNumber)))
-                .Where(x => x.Ago < Days)
-                // Stable, so two tasks made in the same instant keep the order the other tabs give them.
-                .OrderByDescending(x => x.Created)
-                .Select(x => x.Line with { Tab = InboxTab.Recent, Section = SectionOf(x.Ago), Nested = false, Group = null })
+                .Where(x => x.Task.HasValue)
+                .Select(x => (x.Line, Task: x.Task.Value, Active: ActivityOf(x.Line, x.Task.Value)))
+                // Days before today; an activity stamped later than the clock (another machine's clock, a hand edit) is today's.
+                .Select(x => (x.Line, x.Task, x.Active, Ago: Math.Max(0, today.DayNumber - DayOf(x.Active, zone).DayNumber)))
+                .Where(x => x.Line.Mark == InboxMark.Working || AddedByYou(x.Task) && x.Ago < Days)
+                .Select(x => (x.Line, x.Active, Section: SectionOf(x.Line.Mark, x.Ago)))
+                // Tier by section (the enum's order puts Questions above WorkingNow, so the tier is spelled out), then the
+                // newest activity first. Stable, so two lines active in the same instant keep the order the other tabs give them.
+                .OrderBy(x => TierOf(x.Section))
+                .ThenByDescending(x => x.Active)
+                .Select(x => x.Line with { Tab = InboxTab.Recent, Section = x.Section, Since = x.Active, Nested = false, Group = null })
                 .ToArray(),
         };
     }
+
+    /// <summary>
+    /// A line's latest activity (see the header): the latest of when its task was added, when the state its line shows
+    /// began (InboxLine.Since) and Petre's own last comment on the task.
+    /// </summary>
+    public static DateTimeOffset ActivityOf(InboxLine line, TaskItem task) =>
+        task.Comments
+            .Where(IsHis)
+            .Select(c => c.At)
+            .Append(task.Created)
+            .Append(line.Since)
+            .Max();
+
+    // His own comment: no session wrote it and no session's `task comment` by id (FromClaude), the same test
+    // TaskItem.IsHisToDeliver makes for the comments handed to Claude.
+    static bool IsHis(TaskComment comment) => comment.SessionId.HasNoValue && !comment.FromClaude;
+
+    // The marks of a line waiting on his answer: a question, a permission prompt, a merge asked for.
+    static bool Asks(InboxMark mark) => mark is InboxMark.Asks or InboxMark.AsksPermission or InboxMark.ReadyToMerge;
 
     /// <summary>
     /// Whether the task counts as one Petre added (see the header): every task but one a Claude session filed from its own
@@ -63,12 +104,23 @@ public static class InboxRecent
     /// </summary>
     public static bool AddedByYou(TaskItem task) => !task.FiledBySession;
 
-    // The day's caption: added today, yesterday, or earlier in the week.
-    static InboxSection SectionOf(int daysAgo) => daysAgo switch
+    // The line's caption in the tab: Working now, Questions, else the day of its latest activity.
+    static InboxSection SectionOf(InboxMark mark, int daysAgo) =>
+        mark == InboxMark.Working ? InboxSection.WorkingNow
+        : Asks(mark) ? InboxSection.Questions
+        : daysAgo switch
+        {
+            0 => InboxSection.AddedToday,
+            1 => InboxSection.AddedYesterday,
+            _ => InboxSection.AddedEarlier,
+        };
+
+    // The caption's place in the tab: running first, questions next, then the days in their own order.
+    static int TierOf(InboxSection section) => section switch
     {
-        0 => InboxSection.AddedToday,
-        1 => InboxSection.AddedYesterday,
-        _ => InboxSection.AddedEarlier,
+        InboxSection.WorkingNow => 0,
+        InboxSection.Questions => 1,
+        _ => 2,
     };
 
     // The calendar day a time falls on in the zone.
