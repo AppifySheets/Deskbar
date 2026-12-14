@@ -2128,10 +2128,17 @@ public sealed class ClaudeTaskActions : IDisposable
                 trace?.Invoke($"claude actions: the mirror of a run for {task.Id} could not write {what}: {e.Message}");
             }
         }
+        // An end file is written beside its name and moved into place, so the window never finds it empty (review).
+        void End(string name, string text) => Write(name, () =>
+        {
+            var path = System.IO.Path.Combine(mirrorFolder, name);
+            System.IO.File.WriteAllText(path + ".tmp", text, new System.Text.UTF8Encoding(false));
+            System.IO.File.Move(path + ".tmp", path);
+        });
         var mirror = new RunMirror(
             text => Write(CommandRun.OutputFile, () => System.IO.File.AppendAllText(output, text, new System.Text.UTF8Encoding(false))),
-            code => Write(CommandRun.ExitFile, () => System.IO.File.WriteAllText(System.IO.Path.Combine(mirrorFolder, CommandRun.ExitFile), code.ToString())),
-            why => Write(CommandRun.FailedFile, () => System.IO.File.WriteAllText(System.IO.Path.Combine(mirrorFolder, CommandRun.FailedFile), why)));
+            code => End(CommandRun.ExitFile, code.ToString()),
+            why => End(CommandRun.FailedFile, why));
         var made = Result.Try(() => System.IO.Directory.CreateDirectory(mirrorFolder), e => e.Message);
         return seams.RunHosted(task.Id, session, run, made.IsSuccess ? mirror : RunMirror.None)
             .Tap(_ =>
@@ -2140,7 +2147,7 @@ public sealed class ClaudeTaskActions : IDisposable
                 var tools = seams.RunTools();
                 var title = CommandRun.MirrorTitle(run.Command, server);
                 made.Bind(_ => Result.Try(() => System.IO.File.WriteAllBytes(System.IO.Path.Combine(mirrorFolder, CommandRun.MirrorFile),
-                        CommandRun.BytesOf(CommandRun.MirrorScript(run, server, mirrorFolder))), e => e.Message))
+                        CommandRun.BytesOf(CommandRun.MirrorScript(run, server, mirrorFolder, Environment.ProcessId))), e => e.Message))
                     .Bind(() => Launch(task.WorkspaceId, CommandRun.MirrorWindow(Home, mirrorFolder, title, tools), CommandRun.MirrorConsole(Home, mirrorFolder, title, tools)))
                     .TapError(e => trace?.Invoke($"claude actions: no mirror window for a run on {server} for {task.Id}: {e}"));
             })

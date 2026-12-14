@@ -176,7 +176,7 @@ public class CommandRunTests
     [Fact]
     public void A_private_run_s_mirror_says_its_output_stays_on_the_server()
     {
-        var text = CommandRun.MirrorScript(new CommandToRun("make-key", CommandShell.PowerShell, Private: true), "IT-PC094", @"C:\t\m").Text;
+        var text = CommandRun.MirrorScript(new CommandToRun("make-key", CommandShell.PowerShell, Private: true), "IT-PC094", @"C:\t\m", 1).Text;
         Assert.Contains("Private: its output stays on IT-PC094", text);
         Assert.Contains("only the exit code", text);
     }
@@ -191,7 +191,7 @@ public class CommandRunTests
         try
         {
             // A server name with a quote and a $ in it must come out as written, expanding nothing.
-            var script = CommandRun.MirrorScript(new CommandToRun("gh run list", CommandShell.GitBash), "PC \"$x\" o'k", folder);
+            var script = CommandRun.MirrorScript(new CommandToRun("gh run list", CommandShell.GitBash), "PC \"$x\" o'k", folder, Environment.ProcessId);
             File.WriteAllBytes(Path.Combine(folder, script.Name), CommandRun.BytesOf(script));
             File.WriteAllText(Path.Combine(folder, CommandRun.OutputFile), "first line\nსერვერი\n");
             File.WriteAllText(Path.Combine(folder, failed ? CommandRun.FailedFile : CommandRun.ExitFile), failed ? "the link dropped" : "3");
@@ -210,6 +210,36 @@ public class CommandRunTests
             Assert.Contains("first line", output);
             Assert.Contains("სერვერი", output);
             Assert.Contains(failed ? "[did not finish on PC \"$x\" o'k: the link dropped]" : "[exit 3 on PC \"$x\" o'k;", output);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void The_mirror_stops_watching_once_its_Deskbar_is_gone()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "deskbar-mirror-test-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(folder);
+        try
+        {
+            // A process id that has exited: a short-lived process of our own, waited for.
+            using var gone = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c exit") { UseShellExecute = false, CreateNoWindow = true })!;
+            gone.WaitForExit();
+            var script = CommandRun.MirrorScript(new CommandToRun("gh run list", CommandShell.GitBash), "IT-PC094", folder, gone.Id);
+            File.WriteAllBytes(Path.Combine(folder, script.Name), CommandRun.BytesOf(script));
+            var info = new System.Diagnostics.ProcessStartInfo("powershell.exe",
+                $"-NoLogo -NoProfile -ExecutionPolicy Bypass -File \"{Path.Combine(folder, script.Name)}\"")
+            {
+                RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false,
+            };
+            using var process = System.Diagnostics.Process.Start(info)!;
+            process.StandardInput.WriteLine();
+            process.StandardInput.Close();
+            var output = process.StandardOutput.ReadToEnd();
+            Assert.True(process.WaitForExit(30_000));
+            Assert.Contains("[Deskbar stopped watching this run on IT-PC094", output);
         }
         finally
         {
