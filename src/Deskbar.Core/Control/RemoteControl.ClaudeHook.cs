@@ -1529,7 +1529,11 @@ public sealed partial class RemoteControl
             // is wrong). It is the one way a session closes a task, and narrow: only its own, only as a duplicate of a
             // task that exists. Past Claude-still-working (stoppingClaude), since the session asking is the one working.
             // The reply is the task read back, now closed; the target is looked up first, so a bad id changes nothing.
-            ["duplicate-of", var of] => Changed(Own().Bind(t => service.Board.Find(of)
+            // Not when the user pinned the task (Deskbar task 5fb35a17, TaskBoard.PinnedCloseRefusal): a pin is theirs to
+            // close, so the session asks instead (a `task relate` still links the two).
+            ["duplicate-of", var of] => Changed(Own()
+                .Ensure(t => !(t.IsOpen && t.PinnedOnTop), TaskBoard.PinnedCloseRefusal)
+                .Bind(t => service.Board.Find(of)
                 .Bind(o => service.MarkDuplicate(t.Id, o.Id, stoppingClaude: true)).Map(() => t))),
             ["relate", var other] => Changed(Own().Bind(t => service.Board.Find(other)
                 .Bind(o => service.Relate(t.Id, o.Id)).Map(() => t))),

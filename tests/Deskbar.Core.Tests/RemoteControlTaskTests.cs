@@ -708,6 +708,22 @@ public class RemoteControlTaskTests
         Assert.Equal(ManagerSession.CloseRecurringRefusal, reply.Output.Trim());
     }
 
+    // A pinned task is the user's to close (Deskbar task 5fb35a17): Done or not, the manager leaves it on the board.
+    [Fact]
+    public void Manager_may_not_close_a_pinned_task_even_when_Done()
+    {
+        var manager = Started();
+        var id = Prefix(Added(manager));
+        Assert.True(tasks.PinOnTop(Only.Id, on: true).IsSuccess);
+        Assert.True(tasks.SetStatus(Only.Id, TaskStatus.Done).IsSuccess);
+        var before = tasks.Board;
+
+        var reply = RunAsManager(manager, "task", "close", id);
+
+        AssertRefusedAndUnchanged(reply, before);
+        Assert.Equal(TaskBoard.PinnedCloseRefusal, reply.Output.Trim());
+    }
+
     // Past the guards stays refused even for a Done task: --anyway is for unfinished work, so it is never the manager's.
     [Fact]
     public void Manager_may_not_close_anyway_even_a_Done_task()

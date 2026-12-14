@@ -210,10 +210,13 @@ public static class ManagerSession
     /// Whether the manager may close the task (see CloseNotDoneRefusal): it is Done and does not repeat. A task already
     /// closed passes too, so the board answers that it is closed, as it does for everyone.
     /// </summary>
+    // A task the user pinned to the top of the Inbox is refused too (Deskbar task 5fb35a17, TaskBoard.PinnedCloseRefusal):
+    // a pin says "keep this in front of me", so only the user's own close takes it away.
     public static Result MayClose(TaskItem task) =>
         task.Status == TaskStatus.Closed ? Result.Success()
         : task.Status != TaskStatus.Done ? Result.Failure(CloseNotDoneRefusal)
         : task.Repeat.HasValue ? Result.Failure(CloseRecurringRefusal)
+        : task.PinnedOnTop ? Result.Failure(TaskBoard.PinnedCloseRefusal)
         : Result.Success();
 
     // What `task comment-edit` and `task comment-settle` answer when the caller is the manager (final review, item 1).

@@ -949,4 +949,21 @@ public class InboxTabsTests
 
         Assert.Equal((InboxSection.Pinned, InboxTab.Claude, InboxMark.WaitsForMerge), (line.Section, line.Tab, line.Mark));
     }
+
+    // PINNED TASKS NEVER HIDE (Deskbar task 5fb35a17): Grouped's keep, the panel's pinned tasks, lets a task past the
+    // workspace, assignee and status filters, and nothing else past them; without it the filters decide as before.
+    [Fact]
+    public void A_kept_pinned_task_shows_past_the_workspace_assignee_and_status_filters()
+    {
+        var pinned = Note("Pinned, in no workspace");
+        var other = Note("Not pinned, in no workspace");
+        Change(b => b.PinOnTop(pinned, true, clock));
+        var elsewhere = TaskWorkspaceFilter.On(Maybe.From(Guid.NewGuid()));
+        IReadOnlyList<Guid> Listed(Func<TaskItem, bool>? keep) =>
+            TaskViews.Grouped(board, TaskFilter.Done, elsewhere, TaskAssigneeFilter.Claude, keep: keep).SelectMany(g => g.Tasks).Select(t => t.Id).ToArray();
+
+        Assert.Empty(Listed(null));
+        Assert.Equal([pinned], Listed(t => t.PinnedOnTop));
+        Assert.DoesNotContain(other, Listed(t => t.PinnedOnTop));
+    }
 }

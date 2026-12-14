@@ -52,9 +52,11 @@ namespace Deskbar.Core.Tasks;
 // subtask the List lists, in whatever block its state would put it (task c3cceeb0, TaskViews.NestsUnder): one Claude is
 // working on comes up from the Claude tab to sit under it, and still counts in the Claude tab (Split's ownKinds), as every
 // line in the Pinned section counts in the tab its own state gives it. The pin needs the tabs: a search, a
-// search by id, Closed or Snoozed list the matches as before. And the filters still decide what is listed: a pinned task
-// in another workspace shows under "Everywhere", not under "This workspace", since the Inbox only places what the List
-// lists (see THE INPUT above).
+// search by id, Closed or Snoozed list the matches as before. The filters no longer hide a pin (Deskbar task 5fb35a17,
+// Petre: "pinned tasks should never hide out of the top"): while the tabs apply, the panel lists every open pinned task
+// that is not snoozed past the workspace, assignee, status, goal, Claude and merge filters (not a machine chip, which
+// asks where work runs) (TasksBoard.View's
+// KeptPinned, TaskViews.Grouped's keep), so the Inbox still only places what the List lists, and the List now lists them.
 //
 // A FIFTH TAB, RECENT (Deskbar task 21476d41, Petre: "let's have a recent tab where i see things i added recently, i often
 // want to open the task i just added and i want to see them easily"), is another way of looking, like All: the lines of

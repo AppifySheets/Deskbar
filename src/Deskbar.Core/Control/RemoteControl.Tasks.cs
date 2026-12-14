@@ -376,6 +376,9 @@ public sealed partial class RemoteControl
             ["family", var id] => service.Board.Find(id).Match(t => Said(AroundOf(service, t).GetValueOrDefault(NoFamily)), ControlReply.Fail),
             // Task links (docs/superpowers/specs/2026-11-25-task-links-design.md): both ids are looked up before anything
             // changes. `duplicate` closes under close's rules, so Claude still working refuses here too.
+            // Not from the manager on a pinned open task (Deskbar task 5fb35a17, TaskBoard.PinnedCloseRefusal): it closes it.
+            ["duplicate", var id, _] when byManager && service.Board.Find(id) is { IsSuccess: true } duplicated && duplicated.Value is { IsOpen: true, PinnedOnTop: true } =>
+                ControlReply.Fail(TaskBoard.PinnedCloseRefusal),
             ["duplicate", var id, var of] => service.Board.Find(of)
                 .Match(o => TaskChange(service, id, t => service.MarkDuplicate(t.Id, o.Id)), ControlReply.Fail),
             ["relate", var id, var other] => service.Board.Find(other)

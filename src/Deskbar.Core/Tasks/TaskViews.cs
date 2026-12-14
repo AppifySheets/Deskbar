@@ -145,10 +145,13 @@ public sealed record TaskGroup(TaskGroupKind Kind, IReadOnlyList<TaskItem> Tasks
 /// <summary>One cell of the window's Matrix: its quadrant, and its tasks in the order they are drawn.</summary>
 public sealed record TaskCell(Quadrant Quadrant, IReadOnlyList<TaskItem> Tasks);
 
-// Both of the window's filters at once, so the helpers below take one thing to ask.
-sealed record Admit(TaskWorkspaceFilter Workspace, TaskAssigneeFilter Assignee)
+// Both of the window's filters at once, so the helpers below take one thing to ask. `Keep` (Deskbar task 5fb35a17) names
+// the tasks shown past both, and past the status filter too (Grouped): the Inbox's pinned tasks, which never hide.
+sealed record Admit(TaskWorkspaceFilter Workspace, TaskAssigneeFilter Assignee, Func<TaskItem, bool>? Keep = null)
 {
-    public bool Admits(TaskItem task) => Workspace.Admits(task) && Assignee.Admits(task);
+    public bool Keeps(TaskItem task) => Keep?.Invoke(task) == true;
+
+    public bool Admits(TaskItem task) => Keeps(task) || Workspace.Admits(task) && Assignee.Admits(task);
 }
 
 /// <summary>
@@ -186,9 +189,14 @@ public static class TaskViews
     /// Whether a Done task's tick is the hollow ring (task a1debf34, TaskBoard.Pinned): the Done tasks show the full discs
     /// first, then the rings. None: the Done tasks in their pin order alone.
     /// </param>
+    /// <param name="keep">
+    /// The tasks shown whatever the workspace, assignee and status filters say (Deskbar task 5fb35a17): the Inbox passes its
+    /// pinned tasks, which never hide from the top. Not under Closed or Snoozed, which list other tasks than the open ones.
+    /// None: the filters alone decide.
+    /// </param>
     public static IReadOnlyList<TaskGroup> Grouped(TaskBoard board, TaskFilter filter, TaskWorkspaceFilter workspaceFilter, TaskAssigneeFilter? who = null,
-        Func<TaskItem, bool>? busy = null, Func<TaskItem, bool>? hollow = null) =>
-        Grouped(board, filter, new Admit(workspaceFilter, who ?? TaskAssigneeFilter.All), busy, hollow);
+        Func<TaskItem, bool>? busy = null, Func<TaskItem, bool>? hollow = null, Func<TaskItem, bool>? keep = null) =>
+        Grouped(board, filter, new Admit(workspaceFilter, who ?? TaskAssigneeFilter.All, keep), busy, hollow);
 
     static IReadOnlyList<TaskGroup> Grouped(TaskBoard board, TaskFilter filter, Admit where, Func<TaskItem, bool>? busy = null,
         Func<TaskItem, bool>? hollow = null) =>
@@ -202,7 +210,8 @@ public static class TaskViews
             // then the quadrants without the tasks Claude is at work on. A status filter narrows them all alike; Claude
             // working never holds a question or a Done task, so under those two filters it is empty and left out.
             TaskFilter.Open => Pinned(board, where, _ => true, busy, hollow),
-            _ => Pinned(board, where, t => StatusesOf(filter).Contains(t.Status), busy, hollow),
+            // A kept task (Admit.Keep, the Inbox's pinned ones) shows under any status chip as well.
+            _ => Pinned(board, where, t => StatusesOf(filter).Contains(t.Status) || where.Keeps(t), busy, hollow),
         })
         .Where(g => g.Tasks.Count > 0)
         .ToArray();
