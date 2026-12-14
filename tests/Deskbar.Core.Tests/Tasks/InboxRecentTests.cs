@@ -101,8 +101,11 @@ public sealed class InboxRecentTests : IDisposable
         var queued = Line(Now.AddDays(-20), InboxSection.WaitingForSlot, filed: true, mark: InboxMark.WaitsForSlot, since: Now.AddMinutes(-30));
         var running = Line(Now.AddDays(-30), InboxSection.WorkingNow, mark: InboxMark.Working, since: Now.AddHours(-2));
         var added = Line(Now.AddSeconds(-5), InboxSection.Starting, mark: InboxMark.NotStarted);
+        // A month-old subtask drawn under a starting parent wears its section, yet is not starting itself: not in the tab.
+        var underIt = Line(Now.AddDays(-30), InboxSection.Starting, filed: true, nested: true, mark: InboxMark.NotStarted);
 
-        var view = Recent(question, queued, running, added);
+        var view = InboxRecent.With(new InboxView(true, [question, queued, running, added, underIt]),
+            id => tasks.TryGetValue(id, out var task) ? task : Maybe<TaskItem>.None, Now, Zone, starting: t => t.Id == added.Id);
 
         Assert.Equal([added.Id, running.Id, queued.Id, question.Id], view.Recent.Select(l => l.Id));
         Assert.Equal([InboxSection.Starting, InboxSection.WorkingNow, InboxSection.WaitingForSlot, InboxSection.Questions],

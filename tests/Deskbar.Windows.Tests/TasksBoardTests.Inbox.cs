@@ -491,11 +491,12 @@ public partial class TasksBoardTests
 
         Click(all);
         Assert.Equal(InboxTab.All, t.Window.InboxTabShown);
-        // Workspace first, then the sections inside each (task f99d70e7): GEPHA's question, working and idle tasks, then
-        // Sparrow's finished one, then the note on no workspace, each workspace's sections under captions of their own.
-        Assert.Equal([k.Asking, k.Working, k.Idle, k.Done, k.Note], DrawnInboxLines(t));
-        Assert.Equal(["Questions", "Working now", "Idle", "Finished", "Someday"], t.Window.Headers);
-        Assert.Equal([k.Asking, k.Working, k.Idle, k.Done, k.Note], t.Window.Keys);
+        // Workspace first, then the sections inside each (task f99d70e7): GEPHA's working, question and idle tasks (working
+        // leads since task 03b603f9), then Sparrow's finished one, then the note on no workspace, each workspace's sections
+        // under captions of their own.
+        Assert.Equal([k.Working, k.Asking, k.Idle, k.Done, k.Note], DrawnInboxLines(t));
+        Assert.Equal(["Working now", "Questions", "Idle", "Finished", "Someday"], t.Window.Headers);
+        Assert.Equal([k.Working, k.Asking, k.Idle, k.Done, k.Note], t.Window.Keys);
 
         selection.Select(k.Note);
         Assert.True(t.Window.Press(Key.F2, ModifierKeys.None));

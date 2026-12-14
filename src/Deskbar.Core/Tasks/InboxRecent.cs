@@ -31,7 +31,7 @@ namespace Deskbar.Core.Tasks;
 // inbox, so when i add a task, it's at the top of the list immediately, and in recents too"). A task he has just added
 // with Claude started has no session yet, so it wore no working mark and sat under Today, below every running line and
 // every question. Now the tab opens with the same three sections the other tabs put on top (InboxSection's comment):
-// Starting (a start in flight, the line Split placed there), Working now, then Waiting for a slot (a start or resume the
+// Starting (a start in flight, the same test Split is handed), Working now, then Waiting for a slot (a start or resume the
 // session cap holds, which runs as soon as one frees), then Questions, then the days. Like a running line, a pending one is
 // in the tab however old the task and whoever filed it.
 // A line's ACTIVITY is the latest of when the task was added, when its state began (the line's own time, InboxLine.Since:
@@ -63,7 +63,10 @@ public static class InboxRecent
     /// <param name="taskOf">The task a line is for; none drops the line.</param>
     /// <param name="now">The clock's time.</param>
     /// <param name="zone">The zone whose calendar decides "today" and "yesterday" (the local one in the app).</param>
-    public static InboxView With(InboxView view, Func<Guid, Maybe<TaskItem>> taskOf, DateTimeOffset now, TimeZoneInfo zone)
+    /// <param name="starting">Whether a start of the task is in flight (task 03b603f9, the same test InboxTabs.Split is
+    /// handed). None: never.</param>
+    public static InboxView With(InboxView view, Func<Guid, Maybe<TaskItem>> taskOf, DateTimeOffset now, TimeZoneInfo zone,
+        Func<TaskItem, bool>? starting = null)
     {
         if (!view.Tabbed) return view with { Recent = [] };
         var today = DayOf(now, zone);
@@ -74,9 +77,10 @@ public static class InboxRecent
                 .Where(x => x.Task.HasValue)
                 .Select(x => (x.Line, Task: x.Task.Value, Active: ActivityOf(x.Line, x.Task.Value)))
                 // Days before today; an activity stamped later than the clock (another machine's clock, a hand edit) is today's.
-                .Select(x => (x.Line, x.Task, x.Active, Ago: Math.Max(0, today.DayNumber - DayOf(x.Active, zone).DayNumber)))
-                .Where(x => OnTop(x.Line) || AddedByYou(x.Task) && x.Ago < Days)
-                .Select(x => (x.Line, x.Active, Section: SectionOf(x.Line, x.Ago)))
+                .Select(x => (x.Line, x.Task, x.Active, Ago: Math.Max(0, today.DayNumber - DayOf(x.Active, zone).DayNumber),
+                    Starting: starting?.Invoke(x.Task) == true))
+                .Where(x => OnTop(x.Line, x.Starting) || AddedByYou(x.Task) && x.Ago < Days)
+                .Select(x => (x.Line, x.Active, Section: SectionOf(x.Line, x.Starting, x.Ago)))
                 // Tier by section (spelled out, so the days' place in the enum does not matter), then the
                 // newest activity first. Stable, so two lines active in the same instant keep the order the other tabs give them.
                 .OrderBy(x => TierOf(x.Section))
@@ -112,15 +116,16 @@ public static class InboxRecent
     public static bool AddedByYou(TaskItem task) => !task.FiledBySession;
 
     // The lines that are in the tab whatever their age and whoever filed them (task 03b603f9): starting, working, or
-    // waiting for a slot. Starting is read from the section Split gave the line (no mark says it), the other two from the
-    // mark, as the run chip reads them.
-    static bool OnTop(InboxLine line) =>
-        line.Section == InboxSection.Starting || line.Mark is InboxMark.Working or InboxMark.WaitsForSlot;
+    // waiting for a slot. Starting is asked of the task itself, never read from the line's drawn section: a subtask drawn
+    // under its parent wears the parent's section, and a pinned one wears Pinned, while Recent flattens both (review of
+    // task 03b603f9). The other two come from the line's own mark, as the run chip reads them.
+    static bool OnTop(InboxLine line, bool starting) =>
+        starting || line.Mark is InboxMark.Working or InboxMark.WaitsForSlot;
 
     // The line's caption in the tab: Starting, Working now, Waiting for a slot, Questions, else the day of its latest
     // activity.
-    static InboxSection SectionOf(InboxLine line, int daysAgo) =>
-        line.Section == InboxSection.Starting ? InboxSection.Starting
+    static InboxSection SectionOf(InboxLine line, bool starting, int daysAgo) =>
+        starting ? InboxSection.Starting
         : line.Mark == InboxMark.Working ? InboxSection.WorkingNow
         : line.Mark == InboxMark.WaitsForSlot ? InboxSection.WaitingForSlot
         : Asks(line.Mark) ? InboxSection.Questions
