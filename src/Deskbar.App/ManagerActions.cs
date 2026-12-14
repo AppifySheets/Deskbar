@@ -30,7 +30,8 @@ namespace Deskbar.App;
 //        * StartNew: nothing stored, yesterday's, or its transcript gone: `claude stop` on the old one first when it is
 //          still listed (idle), then the start (ManagerSession.StartArguments), its id stored with today, then attach;
 //        * Claim: the stored manager is not listed (or nothing is stored) but a background session runs in the manager
-//          folder, as one does when a start was not listed within the search and so stored nothing. The folder is the
+//          folder, as one does when a start was not listed even within the late wait and so stored nothing
+//          (ClaudeSessions.ManagerStartFound). The folder is the
 //          manager's identity, so that session is stored as today's and attached; a second manager is never started
 //          beside it, since nothing would ever stop it (the keeper leaves the manager folder alone).
 //   3. Before every start AND every resume, the folder is created and the briefing (ManagerSession.Briefing) written to
@@ -42,7 +43,9 @@ namespace Deskbar.App;
 //      task f171bca6), and the bar draws it with a violet icon and ring (ManagerSession.IsWindow says which window).
 //
 // A PENDING CLICK. From the click until the window is attached (or the open failed) a second click does nothing: the
-// first start is still finding its session, and a second would start another manager.
+// first start is still finding its session, and a second would start another manager. On a busy machine that search can
+// last up to LateListing.HoldsFor (ClaudeSessions.ManagerStartFound): a start Claude Code lists late is no failure, so
+// nothing is told meanwhile, and the window opens once the session shows.
 //
 // FAILURES. Open answers at once; what `claude` says later is told to the user in a message (ClaudeTaskActions.Tell,
 // the seam every Claude click uses), since the manager has no task thread to say it in. An untrusted manager folder

@@ -994,9 +994,37 @@ public class ManagerActionsTests
         Assert.Equal(ManagerSession.Briefing(rig.ShimForward), File.ReadAllText(rig.BriefingPath));
     }
 
-    // Task review, Important: a start Claude Code does not list within the search stores nothing, but the session runs on
-    // in the manager folder. The click says why no window came; the next click finds that session by its folder, stores
-    // it as today's and attaches, and starts no second manager beside it.
+    // A start Claude Code lists late (task "would this be reported automatically?", ClaudeSessions.ManagerStartFound): past
+    // the usual twelve seconds the click tells nothing and keeps looking, and once the session shows it is stored as today's
+    // and attached, as a prompt find is. No box saying a start that worked had failed.
+    [Fact]
+    public void A_start_listed_late_is_found_by_the_same_click_with_nothing_told()
+    {
+        using var rig = new Rig();
+        rig.Cli.NotListedYet.Add(rig.Cli.NextId);
+
+        rig.Manager.Open();
+        rig.Clock.AdvanceBy(TimeSpan.FromSeconds(15).Ticks);
+        Assert.Empty(rig.Told);
+        Assert.Null(rig.Harness.Manager.State.Manager);
+
+        // Still looking: a second click meanwhile starts no second manager.
+        Assert.True(rig.Manager.Open().IsSuccess);
+        rig.Settle();
+        Assert.Single(rig.Cli.Acts);
+
+        rig.Cli.NotListedYet.Clear();
+        rig.Clock.AdvanceBy(ClaudeSessions.ManagerLatePause.Ticks * 2);
+
+        Assert.Empty(rig.Told);
+        Assert.Single(rig.Cli.Acts);
+        AssertStoredToday(rig, rig.Cli.NextId);
+        AssertAttachedOnTheWorkspaceInFront(rig, rig.Cli.NextId);
+    }
+
+    // Task review, Important: a start Claude Code does not list even within the late wait stores nothing, but the session
+    // runs on in the manager folder. The click says why no window came; the next click finds that session by its folder,
+    // stores it as today's and attaches, and starts no second manager beside it.
     [Fact]
     public void A_start_not_listed_in_time_is_claimed_by_the_next_click_not_started_again()
     {
@@ -1004,8 +1032,8 @@ public class ManagerActionsTests
         rig.Cli.NotListedYet.Add(rig.Cli.NextId);
 
         rig.Manager.Open();
-        rig.Clock.AdvanceBy(TimeSpan.FromSeconds(15).Ticks);
-        Assert.Contains(rig.Told, told => told.Contains("did not list it"));
+        rig.Clock.AdvanceBy((LateListing.HoldsFor + TimeSpan.FromSeconds(30)).Ticks);
+        Assert.Contains(rig.Told, told => told.Contains("had not listed it after"));
         Assert.Null(rig.Harness.Manager.State.Manager);
         Assert.Empty(rig.Launches);
 
