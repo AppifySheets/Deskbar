@@ -771,6 +771,31 @@ public sealed class TaskServiceTests
         Assert.Equal(written, NewService().CompactImages(written));
     }
 
+    // STOP AND SEND ON WAITING COMMENTS (Deskbar task 7db38826): asked for only while one of his comments is marked "sent,
+    // not read yet", by the comment or by the task, and announced by the task's id. Nothing waits once it is read, and a
+    // session's comment never counts as his.
+    [Fact]
+    public void Stop_and_send_goes_only_while_one_of_his_comments_waits()
+    {
+        var s = NewService();
+        var note = s.AddNote("Long turn", ws).Value;
+        var heard = new List<Guid>();
+        using var _ = s.StopsAndSends.Subscribe(heard.Add);
+        s.Comment(note.Id, Maybe<string>.None, "what are you doing?");
+        s.Comment(note.Id, "s1", "a session's");
+        var (his, sessions) = (s.Board.Tasks.Single().Comments[0], s.Board.Tasks.Single().Comments[1]);
+
+        Assert.True(s.StopAndSendWaiting(note.Id).IsFailure);
+        s.MarkComments([his.Id, sessions.Id], CommentMark.Sent);
+        Assert.True(s.StopAndSend(sessions.Id).IsFailure);
+        Assert.True(s.StopAndSend(his.Id).IsSuccess);
+        Assert.True(s.StopAndSendWaiting(note.Id).IsSuccess);
+        s.MarkComments([his.Id], CommentMark.Read);
+        Assert.True(s.StopAndSend(his.Id).IsFailure);
+
+        Assert.Equal([note.Id, note.Id], heard);
+    }
+
     // A comment wakes its session (plan 2026-11-24-comment-wakes-session, Task 2): only Petre's own new comments are
     // announced. A session's comment, Deskbar's own line, an edit and a comment marked not to wake are not.
     [Fact]

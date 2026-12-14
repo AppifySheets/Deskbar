@@ -1122,6 +1122,30 @@ public sealed partial class CommentWakerTests : IDisposable
         Assert.Equal(CommentWaker.StoppedWithUnreadLine, Assert.Single(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar).Markdown);
     }
 
+    // STOP AND SEND ON A WAITING COMMENT (Deskbar task 7db38826): a comment posted plainly to a session mid-turn waits,
+    // "sent, not read yet"; the press beside it (TaskService.StopAndSend) stops the turn and resumes the session with that
+    // comment first and the press's own words after it, and the comment is read.
+    [Fact]
+    public void Stop_and_send_on_a_waiting_comment_stops_the_turn_and_resumes_with_it()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        MidTurn("aaaaaaaa-1");
+        using var waker = Waker();
+        tasks.Comment(id, Maybe<string>.None, "what are you doing?");
+        var waiting = Assert.Single(tasks.Board.Tasks.Single().Comments, TaskService.WaitsForClaude);
+        Assert.Empty(stopped);
+
+        Assert.True(tasks.StopAndSend(waiting.Id).IsSuccess);
+
+        Assert.Equal("aaaaaaaa", Assert.Single(stopped));
+        var message = Assert.Single(resumed).Message;
+        Assert.True(message.IndexOf("what are you doing?", StringComparison.Ordinal) < message.IndexOf(CommentWaker.StopAndSendWords, StringComparison.Ordinal));
+        Assert.EndsWith(SessionBriefing.StoppedForComment, message);
+        Assert.True(SessionBriefing.DeliveredByDeskbar(message));
+        Assert.False(File.Exists(NowPath("aaaaaaaa-1")));
+        Assert.DoesNotContain(tasks.Board.Tasks.Single().Comments, TaskService.WaitsForClaude);
+    }
+
     // With nothing unread, the thread says only that the turn was stopped.
     [Fact]
     public void A_stop_and_send_comment_with_nothing_unread_says_the_turn_was_stopped()

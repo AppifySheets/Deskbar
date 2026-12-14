@@ -3217,8 +3217,14 @@ public partial class TasksWindow : Window
         if (comment is { MoveOffer: { } toName, Settled: false }) parts.Children.Add(MoveOfferButtons(comment.Id, toName, comment.MoveBack));
         var placed = isEvent ? ChatThread.Event(comment, parts, timeInBody, actions)
             : ChatThread.Message(comment, parts, actions, askCaption is null ? null : cardTag,
-                // Send now beside his held comment's mark (Deskbar task 3fa342e8).
-                sendNow: comment.Mark is { Mark: Deskbar.Core.Tasks.CommentMark.Held } && Actions?.SendHeldNow is { } send ? () => send(comment.Id) : null);
+                // Send now beside his held comment's mark (Deskbar task 3fa342e8), Stop and send beside one still waiting
+                // for the session (Deskbar task 7db38826).
+                sendNow: comment.Mark switch
+                {
+                    { Mark: Deskbar.Core.Tasks.CommentMark.Held } when Actions?.SendHeldNow is { } send => () => send(comment.Id),
+                    { Mark: Deskbar.Core.Tasks.CommentMark.Sent } when Actions?.StopAndSend is { } push => () => push(comment.Id),
+                    _ => null,
+                });
         // A settled comment, when unfolded or on its task's page (task 5ee182cf), is dim: it is history.
         placed.Opacity = comment.Settled ? 0.55 : 1;
         return placed;
@@ -3317,8 +3323,9 @@ public partial class TasksWindow : Window
     internal const string CommentPlaceholder = "Add a comment…";
 
     // `stop`: the task's Stop (StopInBox), put in the box just left of send while Claude works on the task in the background;
-    // none otherwise, and never in the manager's box. `tick`: whether "Stop Claude's turn and send now" sits under the box
-    // (TicksStopAndSend); never in the manager's box either.
+    // none otherwise, and never in the manager's box. `tick`: whether the box carries Stop and send (TicksStopAndSend,
+    // StopAndSendInBox), right before send; never in the manager's box either. It was a tick box under the box until
+    // Deskbar task 7db38826, and the parameter kept its name.
     // `finish`: "Close when finished" (FinishInBox), put just left of Stop; none otherwise.
     UIElement CommentBox(Guid id, Button? stop = null, bool tick = false, Button? finish = null)
     {
@@ -3430,7 +3437,8 @@ public partial class TasksWindow : Window
         inside.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         // Stop's column holds "Close when finished" too (Deskbar task 4283d685), left of Stop, so the two Claude buttons
         // stand together and send stays last.
-        var claudeButtons = new[] { finish, stop }.Where(b => b is not null).Select(b => b!).ToArray();
+        // Stop and send (Deskbar task 7db38826, StopAndSendInBox) stands last of them, right before send, as the send it is.
+        var claudeButtons = new[] { finish, stop, tick && !toManager ? StopAndSendInBox(id) : null }.Where(b => b is not null).Select(b => b!).ToArray();
         if (claudeButtons.Length > 0)
         {
             var pair = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Bottom };
@@ -3444,9 +3452,10 @@ public partial class TasksWindow : Window
             inside.Children.Add(pair);
         }
         edge.Child = inside;
-        // The tick's row, always built (task afeee4ef): a task page's mode pill joins the tick there (DockBottom, ModeLineFor).
-        // With nothing joining it, it lays out as the tick alone did.
-        var foot = new CommentFootRow { Children = { StopTickRow(id, tick && !toManager, stop is not null) } };
+        // The foot row, always built (task afeee4ef): a task page's mode pill joins it there (DockBottom, ModeLineFor). Its
+        // first place held the "Stop Claude's turn and send now" tick until Deskbar task 7db38826 made that a button in the
+        // box (StopAndSendInBox); a collapsed Border keeps the place, so the pill stays second and at the right end.
+        var foot = new CommentFootRow { Children = { new Border { Visibility = Visibility.Collapsed } } };
         commentFeet[id] = foot;
         return new StackPanel
         {
@@ -3462,8 +3471,7 @@ public partial class TasksWindow : Window
                 PendingRow(id),
                 // The recordings waiting to go with it, each a play chip with its x.
                 voice.Chips(PanelVoiceLook),
-                // "Stop Claude's turn and send now" (task 060f6502), on every task Claude works on (StopTickRow), with the page's
-                // permission mode at the row's right end (task afeee4ef).
+                // The page's permission mode at the row's right end (task afeee4ef).
                 foot,
             },
         };
@@ -3471,74 +3479,88 @@ public partial class TasksWindow : Window
 
     // STOP CLAUDE'S TURN AND SEND NOW (task 060f6502; the user: "my messages should have a way to override what claude is
     // doing. a checkbox next to it that will do what escape would in the terminal, stop current work and have my last
-    // messages considered"). A tick box under the comment box. Ticked, the next post ends the turn of the task's background
-    // session as Esc does and the session reads the comment at once, with anything it had not read yet
-    // (TasksWindowActions.CommentStoppingTurn, CommentWaker's STOP AND SEND); unticked, the comment reaches it at its next
-    // tool call, as before. It unticks after each post, so one stop is one decision. Drawn as the toolbar's boxes are
-    // (CheckContent), not a WPF CheckBox, which a light Windows theme would draw light on this dark page. Not bound to Esc
-    // in the box: Esc already leaves a task's page and closes the box's lists there (Escape).
+    // messages considered"). Posted this way, a comment ends the turn of the task's background session as Esc does and the
+    // session reads it at once, with anything it had not read yet (TasksWindowActions.CommentStoppingTurn, CommentWaker's
+    // STOP AND SEND); posted with plain send, it reaches the session at its next tool call, as before. Where there is
+    // nothing to stop or restart (no session running, one in a terminal or VS Code window), it simply goes its usual road.
     //
-    // ALWAYS THERE, NOT ONLY WHILE A TURN RUNS (task b237f02f). It used to show only beside Stop, while a background
-    // session of the task was in a turn. On 2026-12-04 the user posted "so?" on a page with no tick: the session had ended
-    // its turn and sat idle, its waiter took the comment and started no turn, and nothing happened for the minute before
-    // Deskbar gave up and restarted it (CommentWaker.NotPickedUp). Shown and hidden with the turn, the tick also read as
-    // missing on some pages. He picked "tick on idle sessions too", then "let's just keep it there". So it shows on every
-    // open task Claude works on or has a session on (TicksStopAndSend), and on an idle background session a ticked comment
-    // restarts the session with the comment at once instead of trusting its waiter (CommentWaker's STOP AND SEND says
-    // how). Where there is nothing to stop or restart (no session running, one in a terminal or VS Code window), the
-    // comment simply goes its usual road.
+    // A BUTTON, NOT A TICK BOX (Deskbar task 7db38826; the user: "i want a button that will force my messages to claude,
+    // stop it", and "make that stop claude a button that will send the message and prioritize too"). It was a tick under
+    // the box, which had to be set BEFORE posting: a comment already posted without it sat "sent, not read yet" behind a
+    // long turn (his screenshot: two of them, 12 minutes into a turn) with no way to push it through short of Stop, which
+    // ends the turn and leaves the messages unread until the next comment. Now it is a send of its own, right before
+    // send (StopAndSendInBox): pressed with words in the box it posts them with the stop, as the ticked post did; pressed
+    // with the box empty it stops the turn for his comments already waiting (TaskService.StopAndSendWaiting), which
+    // "Stop and send" beside such a comment's mark does too (ChatThread.MarkOf). Ctrl+Enter in the box is the same press.
+    //
+    // ON EVERY OPEN TASK CLAUDE WORKS ON (task b237f02f, TicksStopAndSend): on an idle background session the press
+    // restarts the session with the comment at once instead of trusting its waiter, which once took a comment and started
+    // no turn (CommentWaker's STOP AND SEND says how).
+    //
+    // `stopAndSend` is the press's word to Post, for that one post only: Post reads it and it is gone after.
     readonly HashSet<Guid> stopAndSend = [];
 
     internal const string StopAndSendText = "Stop Claude's turn and send now";
 
-    // Whether a task's comment box carries the tick (task b237f02f): an open task, not on its way out, that Claude works on
-    // or that has a session to reach. A plain note of the user's with no session has no Claude to stop.
+    internal const string StopAndSendTip =
+        "Stop and send (Ctrl+Enter): stops what Claude is doing, as Esc does in a terminal, and has it read your comment at once, "
+        + "with your earlier messages it had not read yet. With nothing typed, it does that for your messages still waiting. "
+        + "If Claude is idle, its session is restarted, which also ends anything it left running in the background";
+
+    // Whether a task's comment box carries Stop and send (task b237f02f): an open task, not on its way out, that Claude works
+    // on or that has a session to reach. A plain note of the user's with no session has no Claude to stop.
     bool TicksStopAndSend(TaskRowView row) =>
         row.Status != TaskStatus.Closed && !row.Closing && (row.Claudes || row.SessionCount > 0);
 
-    // A TICK SET DURING A TURN ENDS WITH THAT TURN (task b237f02f; review of the branch, finding 3). While the tick was
-    // drawn only beside Stop, the turn's end took it away, so it never outlived the turn it was meant for. Now the tick
-    // stays drawn, and left on it would turn a later reply to the idle session into a restart, ending whatever that session
-    // had running in the background (a CI watch, a monitor). So a tick set while the box carried Stop is remembered here,
-    // and the first draw without Stop unticks it. A tick set while the session was idle was meant for the idle session
-    // and stays until the post.
-    readonly HashSet<Guid> tickedInTurn = [];
+    // The button (above): send's size and shape, the send arrow under a bar ("to the front"), on the asking orange so it is
+    // never taken for send's blue or Stop's grey. None where the box cannot post with a stop (no CommentStoppingTurn).
+    Button? StopAndSendInBox(Guid id) =>
+        Actions?.CommentStoppingTurn is null ? null : WithLook(Flat(new Border
+        {
+            Width = 22,
+            Height = 22,
+            CornerRadius = new CornerRadius(11),
+            Background = Orange,
+            Child = new System.Windows.Shapes.Path
+            {
+                Data = StopAndSendFace,
+                Stroke = Brushes.White,
+                StrokeThickness = 1.6,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                StrokeLineJoin = PenLineJoin.Round,
+                Width = 11,
+                Height = 11.5,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            },
+        }, StopAndSendText, () => StopAndSendFromBox(id), new Thickness(0), ignoredWhen: ClickIgnored));
 
-    // `working`: the box carries Stop, a background session of the task in a turn.
-    UIElement StopTickRow(Guid id, bool shown, bool working)
+    static Button WithLook(Button button)
     {
-        if (!shown || Actions?.CommentStoppingTurn is null || (!working && tickedInTurn.Contains(id)))
-        {
-            stopAndSend.Remove(id);
-            tickedInTurn.Remove(id);
-            if (!shown || Actions?.CommentStoppingTurn is null) return new Border { Visibility = Visibility.Collapsed };
-        }
-        // The toggle is Flat's own press: Flat marks the click handled, so a Click handler added afterwards never runs.
-        Button? tick = null;
-        tick = Flat(CheckContent(stopAndSend.Contains(id), StopAndSendText), StopAndSendText, () =>
-        {
-            if (!stopAndSend.Remove(id)) stopAndSend.Add(id);
-            // Remembered when ticked during a turn (above); forgotten when unticked.
-            if (stopAndSend.Contains(id) && working) tickedInTurn.Add(id);
-            else tickedInTurn.Remove(id);
-            Show();
-        }, new Thickness(6, 2, 8, 2));
-        void Show()
-        {
-            var on = stopAndSend.Contains(id);
-            if (tick is null) return;
-            tick.Content = CheckContent(on, StopAndSendText);
-            tick.Background = Brushes.Transparent;
-            tick.ToolTip = on
-                ? "Your next comment stops what Claude is doing, as Esc does in a terminal, and Claude reads it at once, with any earlier messages it had not read yet. If Claude is idle, its session is restarted with your comment, which also ends anything it left running in the background. Untick to let it arrive at Claude's next step"
-                : "Tick to stop what Claude is doing when you post, as Esc does in a terminal, so it reads your comment at once. If Claude is idle, its session is restarted with your comment, which also ends anything it left running in the background. Unticked, the comment reaches Claude at its next step";
-            AutomationProperties.SetItemStatus(tick, on ? "checked" : "unchecked");
-        }
-        Show();
-        tick.HorizontalAlignment = HorizontalAlignment.Left;
-        tick.Margin = new Thickness(6, 2, 0, 0);
-        return tick;
+        button.Background = Brushes.Transparent;
+        button.ToolTip = StopAndSendTip;
+        return button;
     }
+
+    // Send's arrow, shortened, under a bar across the top: "send, to the front".
+    static readonly Geometry StopAndSendFace = FrozenShape("M 1.5,1 L 9.5,1 M 5.5,10.5 L 5.5,4 M 2.5,7 L 5.5,4 L 8.5,7");
+
+    // The press (StopAndSendInBox, Ctrl+Enter): what is in the box goes with the stop; an empty box stops the turn for his
+    // comments already waiting. Whether anything went.
+    bool StopAndSendFromBox(Guid id)
+    {
+        if (Actions?.CommentStoppingTurn is null) return false;
+        if (!HasSomethingToPost(id)) return Actions.StopAndSendWaiting?.Invoke(id) ?? false;
+        stopAndSend.Add(id);
+        var posted = Post(id);
+        stopAndSend.Remove(id);
+        return posted;
+    }
+
+    // Whether Post has anything to post from the box: words, pictures, files or a recording.
+    bool HasSomethingToPost(Guid id) =>
+        !string.IsNullOrWhiteSpace(CommentDraft(id)) || PendingImages(id).Count > 0 || PendingFiles(id).Count > 0 || PendingRecordings(id).Count > 0;
 
     // The Stop beside send (task e58a63c4): a white square on a round grey disc, send's size, the stop face chat apps use. Grey
     // and not send's blue, so the two never read as one button; filled, so it is not taken for a tick box (the owner's
@@ -3658,6 +3680,10 @@ public partial class TasksWindow : Window
     KeyOutcome PressInComment(Guid id, Key key, ModifierKeys modifiers)
     {
         if (key != Key.Enter && key != Key.Return) return KeyOutcome.Ignored;
+        // Ctrl+Enter is the box's Stop and send (Deskbar task 7db38826, StopAndSendFromBox), where the box carries it.
+        if (modifiers.HasFlag(ModifierKeys.Control) && !modifiers.HasFlag(ModifierKeys.Shift) && Actions?.CommentStoppingTurn is not null
+            && id != Deskbar.Core.Tasks.ManagerSession.PageId)
+            return StopAndSendFromBox(id) ? KeyOutcome.Posted : KeyOutcome.NewLine;
         if (!modifiers.HasFlag(ModifierKeys.Shift)) return Post(id) ? KeyOutcome.Posted : KeyOutcome.NewLine;
         if (commentBoxes.TryGetValue(id, out var box))
         {
@@ -3692,8 +3718,6 @@ public partial class TasksWindow : Window
         if (PendingImages(id).Count == 0 && PendingFiles(id).Count == 0 && PendingRecordings(id).Count == 0 && text.Trim().Length > 0 && AnsweredDialogWith(id, text))
         {
             drafts.Remove(id);
-            // A post all the same: the tick goes with it (task 060f6502), or the next comment would stop the turn unasked.
-            stopAndSend.Remove(id);
             if (commentBoxes.TryGetValue(id, out var answered)) answered.Text = "";
             return true;
         }
@@ -3702,13 +3726,12 @@ public partial class TasksWindow : Window
         drafts.Remove(id);
         if (commentBoxes.TryGetValue(id, out var box)) box.Text = "";
         // The manager's box (task 6c4c067f) sends to the manager rather than posting a comment on a task.
-        // Ticked "Stop Claude's turn and send now" (task 060f6502, StopTickRow): posted with the stop asked for, and unticked.
+        // Pressed as Stop and send (task 060f6502, Deskbar task 7db38826, StopAndSendFromBox): posted with the stop asked for.
         var stopsTurn = stopAndSend.Contains(id) && Actions.CommentStoppingTurn is not null;
         if (id == Deskbar.Core.Tasks.ManagerSession.PageId ? SendToManager(comment.Markdown)
             : stopsTurn ? Actions.CommentStoppingTurn!(id, comment.Markdown)
             : Actions.Comment(id, comment.Markdown))
         {
-            stopAndSend.Remove(id);
             Posted(id);
             PostedFiles(id);
             return true;

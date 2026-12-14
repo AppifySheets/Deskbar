@@ -1582,6 +1582,43 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// <summary>Held comments he sent now (<see cref="SendNow"/>), by id, after the mark is gone.</summary>
     public IObservable<Guid> SentNow => sentNow;
 
+    // STOP AND SEND ON WAITING COMMENTS (Deskbar task 7db38826; Petre: "i want a button that will force my messages to
+    // claude, stop it", and "make that stop claude a button that will send the message and prioritize too"). The old tick
+    // under the comment box (task 060f6502) stopped Claude's turn only for the comment it was posted with; a comment posted
+    // without it sat "sent, not read yet" until the turn's next tool call or its end, and a turn can run for a quarter of
+    // an hour (his screenshot: two such comments behind a 12-minute turn). This asks for the same stop afterwards: the
+    // app's CommentWaker stops the session's turn (or restarts it when idle) and resumes it with everything it had not
+    // read yet, the waiting comments included (CommentWaker.StopAndSendNow). Two doors: "Stop and send" beside such a
+    // comment's mark (StopAndSend, by the comment) and the Stop and send button in the comment box pressed with the box
+    // empty (StopAndSendWaiting, by the task). Refused for a closed task, and when none of his comments waits.
+    /// <summary>
+    /// Stops the task's Claude turn and has the session read his comments still marked "sent, not read yet" now
+    /// (<see cref="StopsAndSends"/>). Fails on a closed task, or when none of his comments on it waits.
+    /// </summary>
+    public Result StopAndSendWaiting(Guid taskId) =>
+        Board.Tasks.TryFirst(t => t.Id == taskId).ToResult("no such task")
+            .Ensure(t => t.Status != TaskStatus.Closed, "the task is closed; reopen it first")
+            .Ensure(t => t.Comments.Any(WaitsForClaude), "none of your messages on this task is waiting for Claude")
+            .Bind(t => Result.Success().Tap(() => stopsAndSends.OnNext(t.Id)));
+
+    /// <summary>
+    /// "Stop and send" beside his comment marked "sent, not read yet": <see cref="StopAndSendWaiting"/> for its task. Fails
+    /// for a comment that is not his or no longer waits.
+    /// </summary>
+    public Result StopAndSend(Guid commentId) =>
+        Board.Tasks.TryFirst(t => t.Comments.Any(c => c.Id == commentId)).ToResult("no such comment")
+            .Ensure(t => t.Comments.Any(c => c.Id == commentId && WaitsForClaude(c)), "that comment is not waiting for Claude any more")
+            .Bind(t => StopAndSendWaiting(t.Id));
+
+    /// <summary>Whether a comment is his and still waits for a session to read it (marked Sent).</summary>
+    public static bool WaitsForClaude(TaskComment comment) =>
+        comment.SessionId.HasNoValue && comment.Delivery.HasValue && comment.Delivery.Value.Mark == CommentMark.Sent;
+
+    readonly Subject<Guid> stopsAndSends = new();
+
+    /// <summary>Tasks whose waiting comments he asked to be read now (<see cref="StopAndSend"/>), by task id.</summary>
+    public IObservable<Guid> StopsAndSends => stopsAndSends;
+
     /// <summary>
     /// A task's page asks whether its Sent comments have been taken yet (Deskbar task a34f181d): the page shows them waiting
     /// under the working line until they are Read, and the app's CommentWaker otherwise looks only on its 15-second list,

@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Automation;
 using CSharpFunctionalExtensions;
 using Deskbar.App;
 using Deskbar.Core.Tasks;
@@ -139,9 +140,10 @@ public partial class TasksBoardTests
         return (t, id);
     }
 
-    // Task afeee4ef: the pill stands on the tick's row, at its right end, its right edge on the comment field's.
+    // Task afeee4ef: the pill stands in the foot row, at its right end, its right edge on the comment field's. The tick that
+    // shared the row became Stop and send in the box (Deskbar task 7db38826), so the pill stands there alone.
     [Fact]
-    public void The_pill_stands_on_the_ticks_row_at_its_right_end() => StaThread.Run(() =>
+    public void The_pill_stands_in_the_foot_row_at_its_right_end() => StaThread.Run(() =>
     {
         var fake = new FakeTranscript();
         fake.Add(ClaudeSaid("Hello", 1));
@@ -149,30 +151,27 @@ public partial class TasksBoardTests
         using var board = t;
         var page = (UIElement)t.Window.InboxPageContent!;
         var frame = DockedBoxFrame(t);
-        var tick = ButtonNamed(frame, TasksWindow.StopAndSendText);
         var pill = t.Window.ModeLineShown!;
         var field = Inside(frame).OfType<Border>().First(b => b.CornerRadius.TopLeft == 15);
 
-        var (tickAt, pillAt, fieldAt) = (PlaceIn(tick, page), PlaceIn(pill, page), PlaceIn(field, page));
-        // On one row: the two overlap vertically (their centres are within a DIP of each other, the 2 DIP margin both carry).
-        Assert.True(pillAt.Y < tickAt.Y + tick.ActualHeight && tickAt.Y < pillAt.Y + pill.ActualHeight);
-        Assert.Equal(tickAt.Y + tick.ActualHeight / 2, pillAt.Y + pill.ActualHeight / 2, 1);
-        // Right of the tick, and its right edge on the comment field's.
-        Assert.True(pillAt.X >= tickAt.X + tick.ActualWidth);
+        var (pillAt, fieldAt) = (PlaceIn(pill, page), PlaceIn(field, page));
         Assert.Equal(fieldAt.X + field.ActualWidth, pillAt.X + pill.ActualWidth, 1);
-        // The mode costs no row of its own: the foot row is as tall as the tick's or the pill's, whichever is taller.
+        // Under the field, and the foot row no taller than the pill.
+        Assert.True(pillAt.Y >= fieldAt.Y + field.ActualHeight - 1);
         var foot = (CommentFootRow)pill.Parent;
         Assert.True(foot.OnOneRow);
-        Assert.True(foot.ActualHeight <= Math.Max(tick.ActualHeight, pill.ActualHeight) + tick.Margin.Top + 1);
+        Assert.True(foot.ActualHeight <= pill.ActualHeight + pill.Margin.Top + 1);
         // Drawn in the app's own face, at the size Claude Code's VS Code panel writes its mode in, not in the terminal's.
         Assert.Equal(13, t.Window.ModeTextShown!.FontSize);
         Assert.NotEqual("Cascadia Mono", t.Window.ModeTextShown.FontFamily.Source.Split(',')[0]);
+        // Stop and send is a button in the box now (Deskbar task 7db38826), not a tick in this row.
+        Assert.DoesNotContain(foot.Children.OfType<Button>(), b => AutomationProperties.GetName(b) == TasksWindow.StopAndSendText);
+        Assert.True(HasButtonNamed(frame, TasksWindow.StopAndSendText));
     });
 
-    // At the panel's narrowest the tick and "Bypass permissions" do not fit side by side: the pill takes the row under the tick,
-    // still at the right end, its words whole.
+    // At the panel's narrowest the widest pill, "Bypass permissions", keeps its words whole at the row's right end.
     [Fact]
-    public void At_the_narrowest_width_the_widest_pill_takes_the_row_under_the_tick_with_its_words_whole() => StaThread.Run(() =>
+    public void At_the_narrowest_width_the_widest_pill_keeps_its_words_whole() => StaThread.Run(() =>
     {
         var fake = new FakeTranscript();
         fake.Add(ClaudeSaid("Hello", 1));
@@ -180,14 +179,11 @@ public partial class TasksBoardTests
         using var board = t;
         var page = (UIElement)t.Window.InboxPageContent!;
         var frame = DockedBoxFrame(t);
-        var tick = ButtonNamed(frame, TasksWindow.StopAndSendText);
         var pill = t.Window.ModeLineShown!;
         var field = Inside(frame).OfType<Border>().First(b => b.CornerRadius.TopLeft == 15);
 
         Assert.Equal("Bypass permissions", ModeWords(t.Window));
-        var (tickAt, pillAt, fieldAt) = (PlaceIn(tick, page), PlaceIn(pill, page), PlaceIn(field, page));
-        Assert.False(((CommentFootRow)pill.Parent).OnOneRow);
-        Assert.True(pillAt.Y >= tickAt.Y + tick.ActualHeight - 1);
+        var (pillAt, fieldAt) = (PlaceIn(pill, page), PlaceIn(field, page));
         Assert.Equal(fieldAt.X + field.ActualWidth, pillAt.X + pill.ActualWidth, 1);
         // Not trimmed: the words have the width they ask for.
         var words = t.Window.ModeTextShown!;
@@ -198,18 +194,20 @@ public partial class TasksBoardTests
         Assert.True(shown >= wanted - 0.5, $"words shown {shown} DIP, wanted {wanted}");
     });
 
-    // No pill on a page that follows no session: the foot row holds the tick alone, as the tick stood alone before.
+    // No pill on a page that follows no session: the foot row takes no room, and Stop and send stands in the box
+    // (Deskbar task 7db38826).
     [Fact]
-    public void A_page_with_no_pill_keeps_the_tick_alone_in_its_foot_row() => StaThread.Run(() =>
+    public void A_page_with_no_pill_has_an_empty_foot_row_and_stop_and_send_in_the_box() => StaThread.Run(() =>
     {
         using var t = Build(width: 460,
             sessionsOf: task => task.Sessions.Select(s => new SessionView(s.Id, s.Joined, SessionState.Idle)).ToArray(),
             stopClaude: _ => Result.Success());
         PageTaskWithLongChat(t);
-        var tick = ButtonNamed(DockedBoxFrame(t), TasksWindow.StopAndSendText);
+        var frame = DockedBoxFrame(t);
+        var button = ButtonNamed(frame, TasksWindow.StopAndSendText);
 
-        var foot = Assert.IsType<CommentFootRow>(tick.Parent);
-        Assert.Single(foot.Children);
-        Assert.Equal(tick.ActualHeight + tick.Margin.Top, foot.ActualHeight, 1);
+        Assert.IsNotType<CommentFootRow>(button.Parent);
+        var foot = Inside(frame).OfType<CommentFootRow>().Single();
+        Assert.Equal(0, foot.ActualHeight, 1);
     });
 }

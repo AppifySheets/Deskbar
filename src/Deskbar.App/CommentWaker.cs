@@ -252,9 +252,41 @@ sealed class CommentWaker : IDisposable
         });
     }
 
-    // The comment a delivery carries, as a list for MarkComments; none for Deskbar's own messages.
+    // The comment a delivery carries, as a list for MarkComments; none for Deskbar's own messages. A "Stop and send" press
+    // carries the comments it was pressed for (Delivery.Carries), so a resume marks them Read and the server's answer for
+    // a hosted session marks them, and writes its stop line, as it does for a ticked comment (HostedActSender).
     static IReadOnlyCollection<Guid> CommentOf(Delivery delivery) =>
-        delivery.CommentId.TryGetValue(out var commentId) ? [commentId] : [];
+        delivery.CommentId.TryGetValue(out var commentId) ? [commentId] : delivery.Carries;
+
+    // STOP AND SEND ON A WAITING COMMENT (Deskbar task 7db38826, TaskService.StopAndSend). His comments sit "sent, not
+    // read yet" in the session's inbox or mid-turn file while a long turn runs; the press asks for what the tick under the
+    // comment box does (STOP AND SEND, task 060f6502), after the fact. So it is a delivery with StopsTurn set, the user's
+    // act, and it takes exactly the ticked comment's roads: a background session here is stopped (or restarted when idle)
+    // and resumed with everything it had not read (UnreadAfterStop), and a hosted one has the stop carried out by its server
+    // (HostedSessionActs.StopAndSend). A session Deskbar cannot stop (a VS Code or terminal window) gets the line saying
+    // so (NotStoppable), and its words wait where they are.
+    // The press's own words go after the unread ones (WithUnread) and are worded as his comment (SessionBriefing.Commented),
+    // so the prompt opens as a comment's does whichever way it goes. They ask for the waiting messages, and stand alone when
+    // nothing was left unread (the turn took them at a tool call while the stop ran), so a lone press still reads well.
+    // No CommentId: nothing new is kept in the queue's file (PendingComments), the comments it is about were already
+    // delivered there, and a restart forgets a press, which is his to repeat.
+    Delivery StopAndSendNow(Guid taskId) =>
+        new(taskId, "a stop and send", task => SessionBriefing.Commented(task, StopAndSendWords))
+        {
+            ByUser = true,
+            StopsTurn = true,
+            MidTurn = true,
+            Reason = WakeReason.UserComment,
+            Carries = tasks.Board.Tasks.Where(t => t.Id == taskId).SelectMany(t => t.Comments)
+                .Where(TaskService.WaitsForClaude)
+                .Select(c => c.Id).ToList(),
+            Unsent = "No session of this task can be resumed, so nothing was stopped for your messages.",
+        };
+
+    // The press's words to the session (StopAndSendNow), as his comment.
+    internal const string StopAndSendWords =
+        "(Stop and send) Read my messages on this task that you have not read yet, before anything else. "
+        + "They are above; if none are, they are the latest of mine in the task's thread.";
 
     // Read: the comment went by a resume or a start that reads it at once; with it, whatever else of the task's was
     // waiting and has now been taken (Unread).
@@ -551,6 +583,8 @@ sealed class CommentWaker : IDisposable
             .Merge(leftovers)
             // His held comment sent now (Deskbar task 3fa342e8, SendHeld).
             .Merge(sentNow)
+            // "Stop and send" beside his waiting comment (Deskbar task 7db38826, StopAndSendNow).
+            .Merge(tasks.StopsAndSends.Select(StopAndSendNow))
             .Where(_ => enabled())
             // A helper's session (Deskbar task 2cac9192, TaskItem.IsHelper) gets nothing Deskbar wrote on its own: no watch
             // nudge, stalled ask, deploy check or carry-on. Petre's own comment on it still goes, since that is him asking.
@@ -998,6 +1032,9 @@ sealed class CommentWaker : IDisposable
         // to the queue's file until its turn is over, so a restart before then does not lose it (Deskbar task 42d9a932,
         // PendingComments). None on everything else, which its sender sends again or which is not worth it.
         public Maybe<Guid> CommentId { get; init; }
+        // Carries: the comments a delivery without a CommentId of its own is about, for their marks (CommentOf): a "Stop
+        // and send" press carries his comments still marked Sent (Deskbar task 7db38826, StopAndSendNow). Empty otherwise.
+        public IReadOnlyCollection<Guid> Carries { get; init; } = [];
         // At: when such a comment, or a kept watch nudge, first joined the queue, set only on one queued again after a restart.
         public Maybe<DateTimeOffset> At { get; init; }
         // NudgeId: set on a watch nudge worth keeping across a restart (Deskbar task 2d78c194, KeepsAcrossRestart): its entry
