@@ -171,19 +171,34 @@ public static class RunningQuestions
     static IReadOnlyList<PullRequestLink> Shipped(TaskItem task, IReadOnlyDictionary<string, PullRequestArrival> facts) =>
         RunningChanges.Watched(task).Where(l => !(facts.TryGetValue(l.Key, out var fact) && fact.State == PullRequestState.Closed)).ToArray();
 
-    // Whether the question asks for this repository's release by name (Deskbar-reports #98, see RunsHere): it links one
-    // of its releases (".../AppifySheets/Deskbar/releases/tag/v2.6.191") or writes the repository's name right before a
-    // version ("Deskbar v2.6.191", "Deskbar [v2.6.191](...)", "Deskbar 2.6.191"), and it does not name the repository of
-    // any other pull request the task records ("Update Deskbar to v2.6.77 and redeploy the portal" asks for the portal's
-    // deploy too, which this build cannot answer).
+    // Whether the question asks for this repository's release by name (Deskbar-reports #98, see RunsHere). All of:
+    //   * it links one of its releases (".../AppifySheets/Deskbar/releases/tag/v2.6.191") or writes the repository's name
+    //     right before a version ("Deskbar v2.6.191", "Deskbar [v2.6.191](...)", "Deskbar 2.6.191"), and that version is
+    //     the one it asks for (AskedVersion). A Deskbar version named as context ("you're on Deskbar 2.6.76 already,
+    //     redeploy the portal") is not a request to install it (review finding);
+    //   * it says nothing of a deploy outside its links: the Deskbar install is asked as "install" or "update", and a
+    //     "redeploy the portal" or "deploy the API" beside it is the other app's deploy, which this build cannot answer.
+    //     Sessions name the app ("the portal"), not its repository, so the repository check below alone misses it;
+    //   * it does not name the repository of any other pull request the task records.
     static bool AsksForThisRelease(TaskItem task, RunningBuild build) =>
         task.Question.Value is var question
-        && (Regex.IsMatch(question, $@"github\.com/{Regex.Escape(build.Owner)}/{Regex.Escape(build.Repo)}/releases/tag/v?\d+\.\d+\.\d+",
-                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)
-            || Regex.IsMatch(question, $@"\b{Regex.Escape(build.Repo)}\s+\[?v?\d+\.\d+\.\d+",
-                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+        && AskedVersion(question) is { HasValue: true } asked
+        && ReleasesNamed(question, build).Contains(asked.Value)
+        && !LinkUrl.Replace(question, "").Contains("deploy", StringComparison.OrdinalIgnoreCase)
         && RunningChanges.Watched(task).Where(l => !build.Builds(l))
             .All(l => !Regex.IsMatch(question, $@"\b{Regex.Escape(l.Repo)}\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant));
+
+    // A link in a question, taken out before looking for "deploy" (a release or pull request URL is not the word).
+    static readonly Regex LinkUrl = new(@"https?://[^\s)\]>]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    // The versions of this repository the question names: its release links, and versions written right after its name.
+    static IReadOnlyList<Version> ReleasesNamed(string question, RunningBuild build) =>
+        Regex.Matches(question,
+                $@"github\.com/{Regex.Escape(build.Owner)}/{Regex.Escape(build.Repo)}/releases/tag/v?(?<v>\d+\.\d+\.\d+)|\b{Regex.Escape(build.Repo)}\s+\[?v?(?<v>\d+\.\d+\.\d+)",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)
+            .Select(m => Version.TryParse(m.Groups["v"].Value, out var v) ? v : null)
+            .OfType<Version>()
+            .ToArray();
 
     // A deploy hand-over that names THIS build's version (task 23b1f7de, THE HAND-OVER THAT RACED THE UPDATE): it asks for
     // that very install, so it is settled even when asked after this build started. Exactly this version, not merely one
@@ -214,9 +229,20 @@ public static class RunningQuestions
     // running version, wrote the question and asked it, a minute or two at most; ten leaves room for a slow turn.
     static readonly TimeSpan RaceWindow = TimeSpan.FromMinutes(10);
 
-    // Whether the question names a version below the one it asks for: the running build the session read before asking.
+    // Whether the question names a version below the one it asks for AS WHAT RUNS HERE: the running build the session read
+    // before asking ("The running app is still 2.6.157", "the running copy is 2.6.190", "You are still on 2.6.76"). Any
+    // lower number is not enough (review finding): a hand-over for another machine names that machine's old version just
+    // as naturally ("install v2.6.231 on the Windows 10 PC; it still runs 2.6.170 there"), and a lower number can belong
+    // to another program altogether ("needs Claude Code 2.1.40"). So the lower version must follow, within a few words, a
+    // phrase that says it is the running one here.
     static bool ReadAnOlderBuild(string question, Version asked) =>
-        VersionToken.Matches(question).Any(m => Version.TryParse(m.Groups["v"].Value, out var named) && named < asked);
+        RunningHere.Matches(question).Any(m => Version.TryParse(m.Groups["v"].Value, out var named) && named < asked);
+
+    // "running app is still 2.6.157", "running copy is 2.6.190", "running Deskbar is 2.6.76", "you're still on 2.6.76",
+    // "You are on 2.6.76", "this PC runs 2.6.76": the phrase, up to 25 characters with no sentence break, then the version.
+    static readonly Regex RunningHere = new(
+        @"(?:\brunning\s+(?:app|copy|deskbar|build|version)\b|\byou(?:'re|\s+are)\s+(?:still\s+)?on\b|\bthis\s+(?:pc|machine|computer)\s+(?:still\s+)?runs?\b)[^.;!?\n]{0,25}?(?<![\w.])v?(?<v>\d+\.\d+\.\d+)(?!\.?\d)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     // The task's recorded pull requests of this build's repository that the running build carries: what the thread line
     // and the session are told. Only the ones GitHub's answer says run here (PullRequestArrival.Running), so one closed
