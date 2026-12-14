@@ -213,6 +213,21 @@ public sealed class RunningQuestionsTests
         Assert.Empty(nudges);
     }
 
+    // Review finding: the hand-over names the other machine's old version. That is not the build the session read here,
+    // so it is no race either, and a lower number of another program (Claude Code 2.1.40) is not one.
+    [Theory]
+    [InlineData("Install [Deskbar v2.6.77](https://github.com/AppifySheets/Deskbar/releases/tag/v2.6.77) on the Windows 10 PC over RDP; it still runs 2.6.70 there.")]
+    [InlineData("Install [Deskbar v2.6.77](https://github.com/AppifySheets/Deskbar/releases/tag/v2.6.77) on the server, it needs Claude Code 2.1.40 too.")]
+    public void A_hand_over_naming_another_machines_old_version_is_left_alone(string question)
+    {
+        var (s, id, nudges) = RunningAlready();
+
+        Assert.True(s.Ask(id, question, deploy: true).IsSuccess);
+
+        Assert.Equal(TaskStatus.WaitingOnYou, Task(s, id).Status);
+        Assert.Empty(nudges);
+    }
+
     // The race lasts as long as a session takes to read the version and ask: a hand-over asked long after the start is
     // not one, even if it names an older build (it may be another machine's).
     [Fact]
@@ -405,6 +420,9 @@ public sealed class RunningQuestionsTests
     [InlineData("Update Deskbar to [v2.6.77](https://github.com/AppifySheets/Deskbar/releases/tag/v2.6.77), then redeploy the portal.")]
     [InlineData("Redeploy the portal from its pipeline.")]
     [InlineData("Install 2.6.77 from the tray.")]
+    // Review finding: a Deskbar version named only as context, beside the other app's deploy.
+    [InlineData("Redeploy the site from its pipeline, I can't reach it. You're on Deskbar 2.6.76 already, nothing to do there.")]
+    [InlineData("Deploy the API, then install Deskbar 2.6.77 from the tray.")]
     public void A_question_about_the_other_apps_deploy_is_left_alone(string question)
     {
         var (s, id, nudges) = Waiting(question, deploy: true, options: null, Pr697, Portal);
@@ -413,6 +431,17 @@ public sealed class RunningQuestionsTests
 
         Assert.Equal(TaskStatus.WaitingOnYou, Task(s, id).Status);
         Assert.Empty(nudges);
+    }
+
+    // The other app's pull request still open: the change does not run as a whole and nothing says it merged.
+    [Fact]
+    public void A_deskbar_install_waits_while_the_other_apps_pull_request_is_open()
+    {
+        var (s, id, _) = Waiting(Update, deploy: true, options: null, Pr697, Portal);
+
+        Updated(s, Facts((Pr697, Running), (Portal, new PullRequestArrival(PullRequestState.Open, false))));
+
+        Assert.Equal(TaskStatus.WaitingOnYou, Task(s, id).Status);
     }
 
     // A Deskbar install is not settled while Deskbar's own part does not run, whatever the other app does.
