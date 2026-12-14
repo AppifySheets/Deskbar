@@ -135,38 +135,49 @@ public static class ClaudeTranscript
         try
         {
             using var document = JsonDocument.Parse(line);
-            var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("type", out var type)) return null;
-            if (IsTrue(root, "isSidechain")) return null;
-            var id = root.TryGetProperty("uuid", out var uuid) && uuid.ValueKind == JsonValueKind.String ? uuid.GetString() : null;
-            var turn = type.GetString() switch
-            {
-                "user" when IsTrue(root, "isMeta") || IsTrue(root, "isCompactSummary") => null,
-                "user" => TextOf(root) switch
-                {
-                    { } text when text.StartsWith("[Request interrupted by user", StringComparison.Ordinal) => new Turn(true),
-                    { } text when LocalCommandPrefixes.Any(p => text.StartsWith(p, StringComparison.Ordinal)) => null,
-                    _ => new Turn(false),
-                },
-                // A dead login (task f106a9d2) is one such error, told apart by its "error" (ClaudeLogin's header).
-                "assistant" when IsTrue(root, "isApiErrorMessage") => new Turn(false, new TurnError(ResetsAtOf(root))
-                {
-                    At = TimestampOf(root),
-                    Login = root.TryGetProperty("error", out var code) && code.ValueKind == JsonValueKind.String && code.GetString() == ClaudeLogin.ErrorCode,
-                }),
-                "assistant" => new Turn(root.TryGetProperty("message", out var message)
-                    && message.ValueKind == JsonValueKind.Object
-                    && message.TryGetProperty("stop_reason", out var reason)
-                    && reason.ValueKind == JsonValueKind.String
-                    && reason.GetString() == "end_turn"),
-                _ => null,
-            };
-            return turn is null ? null : turn with { Id = id };
+            return EntryOf(document.RootElement);
         }
         catch (JsonException)
         {
             return null;
         }
+    }
+
+    // The id ("uuid") of a line that LastTurnId could answer with: a user or assistant entry of the main conversation that
+    // the cut-off rule reads (no sidechain, isMeta, compact summary or local slash command line). The chat reads it line by
+    // line (ClaudeChat.ChatBuilder, ChatProgress.LastTurn) so the page can tell the turn the Stop button ended (task
+    // 1d876eae) by the same id TaskSession.StoppedTurn holds. Null for every other line.
+    internal static string? TurnIdOf(JsonElement root) => EntryOf(root)?.Id;
+
+    // Entry, for a line already parsed.
+    static Turn? EntryOf(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("type", out var type)) return null;
+        if (IsTrue(root, "isSidechain")) return null;
+        var id = root.TryGetProperty("uuid", out var uuid) && uuid.ValueKind == JsonValueKind.String ? uuid.GetString() : null;
+        var turn = type.GetString() switch
+        {
+            "user" when IsTrue(root, "isMeta") || IsTrue(root, "isCompactSummary") => null,
+            "user" => TextOf(root) switch
+            {
+                { } text when text.StartsWith("[Request interrupted by user", StringComparison.Ordinal) => new Turn(true),
+                { } text when LocalCommandPrefixes.Any(p => text.StartsWith(p, StringComparison.Ordinal)) => null,
+                _ => new Turn(false),
+            },
+            // A dead login (task f106a9d2) is one such error, told apart by its "error" (ClaudeLogin's header).
+            "assistant" when IsTrue(root, "isApiErrorMessage") => new Turn(false, new TurnError(ResetsAtOf(root))
+            {
+                At = TimestampOf(root),
+                Login = root.TryGetProperty("error", out var code) && code.ValueKind == JsonValueKind.String && code.GetString() == ClaudeLogin.ErrorCode,
+            }),
+            "assistant" => new Turn(root.TryGetProperty("message", out var message)
+                && message.ValueKind == JsonValueKind.Object
+                && message.TryGetProperty("stop_reason", out var reason)
+                && reason.ValueKind == JsonValueKind.String
+                && reason.GetString() == "end_turn"),
+            _ => null,
+        };
+        return turn is null ? null : turn with { Id = id };
     }
 
     // The openings a local slash command's own entries start with (see WasCutOff). The caveat is normally isMeta, and

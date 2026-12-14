@@ -337,6 +337,12 @@ public sealed record HostedActDone(Guid Id, string Road, string? Error) : LinkMe
     // A leave act sent with HostedActKind.CarryWork (Deskbar task 203b7362): the work the server packed from the session's
     // folder instead of refusing, which the client then fetches (WorkWant). None when the folder held nothing to carry.
     public CarriedWork? Carried { get; init; }
+
+    // A Stop (HostedActKind.Stop) that went through: the transcript id of the turn it ended, read on the server once
+    // `claude stop` had returned (task 1d876eae). The client saves it as the session's TaskSession.StoppedTurn, as its own
+    // Stop button does, so the task's page ends that turn: the transcript never does, and the page went on saying
+    // "Working · running ..." under an idle session. Null from an older server, or when the transcript had no such entry.
+    public string? StoppedTurn { get; init; }
 }
 
 public static class HostedActKind

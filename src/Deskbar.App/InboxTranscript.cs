@@ -82,6 +82,15 @@ internal sealed class InboxTranscript
     /// <summary>The chat as the last read left it; none before the first read.</summary>
     public ChatUpdate? Latest { get; private set; }
 
+    // The last read as the reader gave it, before Shaped: kept so a source that changes only in what Shaped reads (a stop
+    // recorded after the read, ChatSource.StoppedTurn, task 1d876eae) is applied without reading the file again, which a
+    // live session's reader would not do until the file grows.
+    ChatUpdate? lastRead;
+
+    // What the page shows of a read: up to a move (ClaudeChatSource.Cut, task 7aeaa377), with a turn the Stop button ended
+    // ended (ClaudeChatSource.Stopped, task 1d876eae).
+    ChatUpdate Shaped(ChatUpdate update) => ClaudeChatSource.Stopped(ClaudeChatSource.Cut(update, Source.Until), Source.StoppedTurn);
+
     /// <summary>For the tests: how many readers were made, and how many reads were started.</summary>
     internal int ReadersMade { get; private set; }
 
@@ -111,6 +120,7 @@ internal sealed class InboxTranscript
         Task = null;
         Source = ChatSource.Nothing;
         Latest = null;
+        lastRead = null;
         // The reader is let go: a read still out on it ends into nothing (its result is dropped, Tick), and the next page
         // gets a reader of its own.
         reader = null;
@@ -153,12 +163,15 @@ internal sealed class InboxTranscript
             {
                 reader = null;
                 Latest = null;
+                lastRead = null;
                 readOnce = false;
                 readerBusy = false;
                 // The new file's first read gets its own trace line even when its outcome matches the old file's last.
                 tracedOutcome = null;
             }
             Source = source;
+            // Same file, same session, a stop recorded since the last read (task 1d876eae): shown at once.
+            if (lastRead is not null) Latest = Shaped(lastRead);
             trace?.Invoke($"page transcript of {task}: follows {source.Kind} session {source.SessionId ?? "none"} at {source.Path ?? "no file"}");
             changed();
         }
@@ -188,8 +201,10 @@ internal sealed class InboxTranscript
             if (update is not null)
             {
                 var first = Latest is null;
-                // Only up to the move for a session that went on to another task (Deskbar task 7aeaa377).
-                Latest = ClaudeChatSource.Cut(update, Source.Until);
+                // Only up to the move for a session that went on to another task (Deskbar task 7aeaa377), and a turn the
+                // Stop button ended is over (task 1d876eae).
+                lastRead = update;
+                Latest = Shaped(update);
                 if (update.Changed || first) changed();
             }
             Schedule();

@@ -162,7 +162,7 @@ internal sealed class ChatProgressPanel : StackPanel
         working.Visibility = live && p.Working || wake is not null ? Visibility.Visible : Visibility.Collapsed;
         // The step under way: the newest run's last step with no result, Deskbar's own housekeeping left out as the chat
         // leaves it out (ClaudeChatStream).
-        var running = items.LastOrDefault() is ChatSteps run && run.Steps.LastOrDefault(s => !s.Housekeeping) is { Done: false } step ? step : null;
+        var running = items.LastOrDefault() is ChatSteps run && run.Steps.LastOrDefault(s => !s.Housekeeping) is { Done: false, Stopped: false } step ? step : null;
         shown = (p, running, wake, live);
         // The plan is the turn's: once the turn is over, the card left is the background one. A wake step has no plan.
         Plan(Turn ? p.Plan : []);

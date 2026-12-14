@@ -305,6 +305,9 @@ public sealed class HostedActSender : IDisposable
                 tasks.Note(taskId, $"{machine} saved your answer for {done.Road} and started the session again.");
                 break;
             case HostedActKind.Stop:
+                // The turn it ended, as this PC's own Stop button saves it (TaskService.TurnStopped, task 1d876eae): the task's
+                // page then ends that turn, which the transcript never does. An older server sends none.
+                if (done.StoppedTurn is { Length: > 0 } turn) tasks.TurnStopped(pending.Act.SessionId, turn);
                 tasks.Note(taskId, $"Claude's turn on {machine} was stopped. The session waits there for the next comment.");
                 break;
             case HostedActKind.End:
