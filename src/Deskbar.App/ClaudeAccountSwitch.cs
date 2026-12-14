@@ -1,4 +1,7 @@
 using System.IO;
+using System.Reactive;
+using System.Reactive.Linq;
+using System.Reactive.Subjects;
 using System.Security.Cryptography;
 using System.Text;
 using CSharpFunctionalExtensions;
@@ -46,6 +49,14 @@ public sealed class ClaudeAccountSwitch(string store, Action<string>? trace = nu
     static string CredentialsPath => Path.Combine(ConfigFolder, ".credentials.json");
 
     static string ConfigPath => Deskbar.Hosting.ClaudeTrustFile.DefaultPath;
+
+    // Pulses after each switch this class made (Deskbar task c8971750), from whichever thread the menu or the pipe called
+    // Use on. The app hands it to ClaudeSessions.AccountMayHaveChanged, so the bar's usage figures follow the switch at
+    // once instead of at the next poll. Switches made elsewhere (/login) are caught by that poll alone.
+    readonly Subject<Unit> switched = new();
+
+    /// <summary>A pulse after each switch made here (see the field).</summary>
+    public IObservable<Unit> Switched => switched.AsObservable();
 
     public Result<ClaudeAccountList> List() =>
         Result.Try(() =>
@@ -102,6 +113,7 @@ public sealed class ClaudeAccountSwitch(string store, Action<string>? trace = nu
             .Tap(text => Replace(CredentialsPath, text))
             .Bind(_ => WriteProfile(account))
             .Tap(() => trace?.Invoke($"claude accounts: switched to {account.Key}"))
+            .Tap(() => switched.OnNext(Unit.Default))
             .Map(() => account);
 
     // .claude.json is rewritten by every running session, so a read that does not parse (one caught halfway) is tried

@@ -1,0 +1,128 @@
+using System.IO;
+using CSharpFunctionalExtensions;
+using Deskbar.Core.Tasks;
+
+namespace Deskbar.App;
+
+// THE USAGE METER FOLLOWS THE CLAUDE ACCOUNT (Deskbar task c8971750). Petre: "when i change the active claude account,
+// usage should immediately update". The meter (ReadUsageIfDue, UsageMeter.Due) reads on its own schedule: every minute
+// while a session runs, every 3 minutes while work waits, and not at all while nothing runs. So after a switch the bar kept
+// the OLD account's figures for up to a minute, or until something ran, and Merge even kept a window the new account's
+// first reading did not name.
+//
+// WHAT COUNTS AS A SWITCH. Any change of the account Claude Code is signed in to, whoever made it:
+//   * the tray's or the bar's "Claude account" submenu and `deskbar.cmd claude-account use` (ClaudeAccountSwitch), which
+//     nudge AccountMayHaveChanged at once through ClaudeAccountSwitch.Switched, so the reading starts within a moment;
+//   * /login in a session or `claude auth login` (the submenu's "Sign in to another account…" among them), which nothing
+//     tells Deskbar about: every poll (Poll, 15 seconds) looks at .credentials.json's write time, and reads the file only
+//     when that moved. Claude Code also rewrites the file when it rotates its tokens; the account it names is then the
+//     same, so nothing happens.
+// The account is told apart by ClaudeAccounts.KeyOf (accountUuid/organizationUuid), never by email: one email can be
+// signed in to a personal plan and to a Team organization, each with its own limits.
+//
+// WHAT A SWITCH DOES:
+//   * the reading kept and the reckoning's memory go (WorkspaceManager.ForgetUsage), and so does the reckoning held here
+//     (its readings, this window's rate and the estimate): they were the old account's. The usage line is empty for the
+//     few seconds the probe takes, which is better than the old account's numbers under the new one's name;
+//   * a reading is owed (owedReading) and ReadUsageIfDue sends it ahead of the schedule, whether or not anything runs.
+//     The probe opens a five-hour window on the new account if none is open, the cost UsageMeter's header weighs for
+//     quiet moments; here Petre has just asked for the figure by switching, so it is paid;
+//   * a probe already running was sent under the old sign-in, or straddles the switch: its answer is dropped (the
+//     generation it was sent in no longer matches, see accountGeneration) and the owed reading goes right after it.
+// The probe's answer still counts as proof that the usage limit is gone when a session waits for one (limitWait in
+// ReadUsageIfDue): switching to an account with room is exactly what lifts a limit stop.
+//
+// The first look after Deskbar starts only learns the account; it is no switch, and "Deskbar started" reads anyway.
+public sealed partial class ClaudeSessions
+{
+    // The account signed in at the last look, none before the first look or while signed in to none.
+    Maybe<string> accountKey = Maybe<string>.None;
+
+    // Whether the first look happened: a change is only a switch once something was seen before it.
+    bool accountLooked;
+
+    // .credentials.json's write time and length at the last look, so a poll reads the file only after it changed.
+    (DateTime WrittenAt, long Length) credentialsStamp;
+
+    // Bumped on each switch. A probe remembers the generation it was sent in, and an answer from an earlier one is dropped.
+    int accountGeneration;
+
+    // A reading ReadUsageIfDue owes ahead of the schedule, with its reason for the trace and `deskbar usage`.
+    Maybe<string> owedReading = Maybe<string>.None;
+
+    string CredentialsPath => Path.Combine(claudeHome, ".credentials.json");
+
+    /// <summary>
+    /// Looks whether the Claude account changed and, when it did, drops the old account's usage and reads the meter at
+    /// once. Called by every poll and, right after a switch from Deskbar's own menu or pipe, by the app
+    /// (ClaudeAccountSwitch.Switched). <paramref name="force"/> reads the credentials even when their write time did not
+    /// move (a switch whose two writes land within the file system's time resolution). On the scheduler (UI thread).
+    /// </summary>
+    public void AccountMayHaveChanged(bool force = false)
+    {
+        var stamp = StampOf(CredentialsPath);
+        if (accountLooked && !force && stamp == credentialsStamp) return;
+        credentialsStamp = stamp;
+        var key = ReadAccountKey();
+        if (!accountLooked)
+        {
+            accountLooked = true;
+            accountKey = key;
+            return;
+        }
+        // Signed out, or halfway through a /login (the two files name different accounts): wait for the sign-in to
+        // settle rather than count a switch to "nobody" and another back.
+        if (key.HasNoValue || key == accountKey) return;
+        var hadOne = accountKey.HasValue;
+        accountKey = key;
+        // The first account seen after starting signed out is no switch away from anything: the meter's own schedule reads
+        // it, as it did before this task.
+        if (!hadOne) return;
+        AccountSwitched();
+    }
+
+    void AccountSwitched()
+    {
+        accountGeneration++;
+        manager.ForgetUsage();
+        windowReadings = windowReadings.Clear();
+        previousReadings = previousReadings.Clear();
+        untraced = untraced.Clear();
+        rateOfWindow = Maybe<ReckoningRate>.None;
+        Estimate = null;
+        owedReading = "the Claude account changed";
+        trace?.Invoke("claude sessions: the Claude account changed; the old account's usage reading is dropped and the meter reads now");
+        ReadUsageIfDue(scheduler.Now, manager.State.ClaudeResumeInEffect);
+    }
+
+    // Both files are read off nothing but the disk, and any failure (a file mid-write, no access) is "not known now",
+    // which AccountMayHaveChanged waits out: the next stamp change, or the next poll after a forced look, tries again.
+    Maybe<string> ReadAccountKey()
+    {
+        try
+        {
+            return ClaudeAccounts.KeyOf(ReadOrNull(CredentialsPath), () => ReadOrNull(Deskbar.Hosting.ClaudeTrustFile.DefaultPath));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // The stamp is forgotten so the next poll reads again instead of waiting for another write.
+            credentialsStamp = default;
+            return accountKey;
+        }
+    }
+
+    static string? ReadOrNull(string path) => File.Exists(path) ? File.ReadAllText(path) : null;
+
+    static (DateTime, long) StampOf(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            return info.Exists ? (info.LastWriteTimeUtc, info.Length) : default;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return default;
+        }
+    }
+}

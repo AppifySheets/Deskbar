@@ -5219,6 +5219,16 @@ public sealed partial class WorkspaceManager(
             Persist(State with { Usage = reading, ReckoningMemory = reckoning ?? State.ReckoningMemory });
     }
 
+    // The Claude account changed (Deskbar task c8971750, ClaudeSessions.Account.cs): the reading kept and the reckoning's
+    // memory were the old account's, so both go. The bar's usage line shows nothing until the new account's first reading,
+    // a few seconds later, rather than the old account's figures; Merge would otherwise keep a window the new reading did
+    // not name. Nothing kept writes nothing.
+    public void ForgetUsage()
+    {
+        if (State.Usage is not null || State.ReckoningMemory is not null)
+            Persist(State with { Usage = null, ReckoningMemory = null });
+    }
+
     // The usage investigator's model (AppState.UsageInvestigatorModel; step 2 of the usage watch): `usage-investigator-model
     // <name>`. Checked as a task session's model is (ClaudeStart.Model); an unchanged one writes nothing. Read at each start.
     public Result SetUsageInvestigatorModel(string model) =>

@@ -2378,7 +2378,10 @@ public sealed partial class ClaudeSessions : IDisposable
         NoteUsageLogTick(now);
         ScanLimitSignsIfDue(now, resuming);
         // The usage meter (step 1 of the usage pacing design): the probe, when the meter's schedule says a reading is due.
-        // After the limit scan, which drops an old proof once no session is stopped on the limit.
+        // After the limit scan, which drops an old proof once no session is stopped on the limit. First a look at which
+        // Claude account is signed in (Deskbar task c8971750, ClaudeSessions.Account.cs): a switch made outside Deskbar
+        // (/login, `claude auth login`) drops the old account's reading and owes a new one, which the call below sends.
+        AccountMayHaveChanged();
         ReadUsageIfDue(now, resuming);
         // Usage pacing step 2 (ClaudeSessions.Reckoning.cs): one busy sample a poll, the manager included, and the
         // transcripts summed for the dead reckoning when due. Nothing decides on it yet.
@@ -2987,10 +2990,14 @@ public sealed partial class ClaudeSessions : IDisposable
         // So does a dead login with no stop on the board (review of the branch: the manager hit it, or the stopped tasks
         // closed), or nothing would notice the login working again and the bar's red line would stay.
         var waits = !queue.IsEmpty || !pendingStarts.IsEmpty || HeldDeliveries() > 0 || StoppedForLimitsWait() || LoginStops().Count > 0 || LoginDead;
-        var reason = UsageMeter.Due(new UsageSchedule(now, lastProbe, manager.State.Usage, runs, waits, limitWait));
+        // A reading owed for an account switch (ClaudeSessions.Account.cs) goes ahead of the schedule, running or not.
+        var reason = owedReading.Or(() => UsageMeter.Due(new UsageSchedule(now, lastProbe, manager.State.Usage, runs, waits, limitWait)));
         if (reason.HasNoValue) return;
         probeRunning = true;
         lastProbe = now;
+        owedReading = Maybe<string>.None;
+        // The account this probe reads (task c8971750): an answer after a switch is the old account's, or straddles it.
+        var generation = accountGeneration;
         // The probe runs under an id chosen here (UsageLimitProbe, "ITS OWN SESSION ID"), remembered for ProbeKept so the
         // list leaves it out while it runs and for a while after, in case the daemon goes on listing it.
         var sessionId = Guid.NewGuid().ToString();
@@ -3000,6 +3007,15 @@ public sealed partial class ClaudeSessions : IDisposable
                 output =>
                 {
                     probeRunning = false;
+                    // Sent before the Claude account changed (task c8971750): nothing of its answer is the new account's,
+                    // neither the reading nor a lift nor the login's state, so it is dropped and the reading the switch
+                    // owes goes now instead of at the next poll.
+                    if (generation != accountGeneration)
+                    {
+                        trace?.Invoke("claude sessions: a usage probe sent before the Claude account changed was dropped");
+                        ReadUsageIfDue(scheduler.Now, manager.State.ClaudeResumeInEffect);
+                        return;
+                    }
                     var text = output.Match(value => value, error => error);
                     // The lift first, as the probe always did, so nothing the meter does below can lose it. Kept as a proof
                     // only when the probe was sent for a waiting stop (review of the meter): an answer to a reading sent for
@@ -3039,6 +3055,8 @@ public sealed partial class ClaudeSessions : IDisposable
                     probeRunning = false;
                     trace?.Invoke($"claude sessions: the usage limit probe failed: {error.Message}");
                     LastUsageAttempt = UsageAttempt.Failure(scheduler.Now, reason.Value, error.Message);
+                    // A switch while it ran still owes its reading (task c8971750): sent now rather than at the next poll.
+                    if (generation != accountGeneration) ReadUsageIfDue(scheduler.Now, manager.State.ClaudeResumeInEffect);
                 });
     }
 

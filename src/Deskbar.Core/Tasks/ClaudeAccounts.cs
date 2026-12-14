@@ -59,6 +59,19 @@ public static class ClaudeAccounts
         Put(credentialsJson, "claudeAiOauth", account.Credentials, ".credentials.json", Compact);
 
     /// <summary>
+    /// Which account Claude Code is signed in to, as the usage meter tells one account from the next (Deskbar task
+    /// c8971750, ClaudeSessions.Account.cs): accountUuid/organizationUuid from .credentials.json alone when it names them,
+    /// so the large .claude.json is not read at all; from <see cref="SignedIn"/>'s key otherwise (a Claude Code older
+    /// than the uuids in its credentials), which reads the profile through <paramref name="configJson"/>. None while not
+    /// signed in to a subscription, or halfway through a sign-in. Only compared with itself, never shown or stored.
+    /// </summary>
+    public static Maybe<string> KeyOf(string? credentialsJson, Func<string?> configJson) =>
+        ClaudeTrust.Parse(credentialsJson).Map(root => root["claudeAiOauth"] as JsonObject).GetValueOrDefault() is { } oauth
+        && Text(oauth, "refreshToken") is not null && Text(oauth, "accountUuid") is { } user
+            ? $"{user}/{Text(oauth, "organizationUuid") ?? ""}"
+            : SignedIn(credentialsJson, configJson()).Map(account => account.Key).AsMaybe();
+
+    /// <summary>
     /// The text of .claude.json with <paramref name="account"/>'s profile as "oauthAccount", everything else as it was.
     /// Text that is not a JSON object (a session halfway through its own write) is a failure, never overwritten.
     /// </summary>

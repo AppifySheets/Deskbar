@@ -3150,6 +3150,14 @@ public partial class App : Application
             EndProcesses = SessionProcesses.End,
         };
 
+        // A switch from the "Claude account" submenu or `deskbar.cmd claude-account use` (Deskbar task c8971750): the usage
+        // meter drops the old account's figures and reads the new one's at once, not at the next poll. Forced, because the
+        // switch's write can land within the file system's time stamp of the last look. On the UI thread, where
+        // ClaudeSessions lives; it lasts as long as the app, as claudeAccounts does.
+        claudeAccounts.Switched
+            .ObserveOn(new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)))
+            .Subscribe(_ => claudeSessions?.AccountMayHaveChanged(force: true));
+
         // DESKBAR REMOVES THE WORKTREES CLOSED TASKS LEFT BEHIND (Deskbar task f3a15645, WorktreeCleanup.cs): a sweep 10
         // minutes after start, every 6 hours, and whenever ClaudeSessions announces a Closed task's repos (repoClosed above),
         // unless `deskbar.cmd worktree-cleanup off`. Built here because it reads the sessions' transcripts and the latest agent
