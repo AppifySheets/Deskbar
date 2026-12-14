@@ -2120,8 +2120,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // WAITING FOR THE USAGE, NOT A SLOT (Deskbar task a70d8864). Measured on 2026-12-15: the week at 99% held eight iam.ge
     // tasks' wakes (a merge's news, a stall ask) in CommentWaker, and the panel filed every one under "Waiting for a slot"
     // with "its wake waits for a free slot", which reads as Deskbar idling while nothing ran. What held them was the week
-    // reserve, and no slot would free before its reset. CommentWaker now says which of the tasks it reports wait because
-    // the usage holds Deskbar's messages (ClaudeSessions.MessagesHeldBecause with a usage reason, UsagePace.IsUsageReason)
+    // reserve, and no slot would free before its reset. (The pace's own sum counts as the usage too, as it does for a
+    // queued start's line in InboxMarks.WaitsForLimit, though a slot frees there once a running session ends.) CommentWaker now says which of the tasks it reports wait because
+    // the usage holds Deskbar's messages (ClaudeSessions.MessagesHeldByUsage, a usage reason by UsagePace.IsUsageReason)
     // or because their session went cold past the reserve's line (its ColdReason), with those words. The panel puts such a
     // task under Usage limit (InboxMarks.WaitsForLimit) and `task list` gives the words in waitsToStart. In memory only, as
     // `slotted` is.

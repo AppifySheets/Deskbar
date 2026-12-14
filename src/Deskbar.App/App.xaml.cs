@@ -3483,7 +3483,7 @@ public partial class App : Application
             coldWakeHeld: claudeSessions.ColdWakeHeld,
             // Deskbar task a70d8864: what holds Deskbar's messages now, so a wake the usage holds is filed under Usage
             // limit, not under "Waiting for a slot" (CommentWaker.ReportHeld, TaskService.WakeHeldByUsage).
-            messagesHeldBecause: claudeSessions.MessagesHeldBecause)
+            messagesHeldByUsage: claudeSessions.MessagesHeldByUsage)
         {
             // Deskbar-reports #32: while a session of the task waits on a question at its start (the project's MCP servers to
             // approve, say), a comment starts and resumes nothing there and the thread says so once (WakePlan.WaitsAtStart).

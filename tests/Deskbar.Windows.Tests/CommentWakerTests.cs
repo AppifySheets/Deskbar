@@ -114,8 +114,8 @@ public sealed partial class CommentWakerTests : IDisposable
         cardHeld: cardsHeld.Contains,
         // Deskbar task 3fa342e8: whether usage is inside the reserve, for his held comments (CommentWakerTests.Marks.cs).
         inReserve: () => inReserve,
-        // Deskbar task a70d8864: what holds Deskbar's messages now (ClaudeSessions.MessagesHeldBecause), set by a test.
-        messagesHeldBecause: () => heldBecause);
+        // Deskbar task a70d8864: why the usage holds Deskbar's messages now (ClaudeSessions.MessagesHeldByUsage), set by a test.
+        messagesHeldByUsage: () => heldBecause);
 
     // What holds Deskbar's messages, in the pace's words (CommentWaker.ReportHeld); none by default.
     Maybe<string> heldBecause;
@@ -743,7 +743,7 @@ public sealed partial class CommentWakerTests : IDisposable
         Assert.Equal("week reserve until Fri 10:00", tasks.WakeHeldByUsage(id).GetValueOrDefault());
 
         // The reserve over, the cap is what holds it: a slot's wait, read again on the next list.
-        heldBecause = Maybe.From("10 task sessions are running, the most Deskbar runs at once");
+        heldBecause = Maybe<string>.None;
         live.OnNext([]);
         Assert.True(tasks.WaitsForSlot(id));
         Assert.False(tasks.WakeWaitsForUsage(id));
