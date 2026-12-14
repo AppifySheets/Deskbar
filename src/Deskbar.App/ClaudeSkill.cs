@@ -740,6 +740,9 @@ static class ClaudeSkill
           in a terminal on the task's workspace, where they answer its prompts (a Y/N, a sign-in), and when it ends
           its output, with the exit code when it failed, comes back to you as their answer. Nothing runs without that
           click. Do not open the folder in Explorer and ask for a screenshot instead.
+          A command whose output holds a secret (it makes a key or a password, or prints a token) gets the word
+          `private` after its shell word, ```pwsh private: the user still sees the output in the terminal, but only
+          the exit code comes back to you, so the secret stays out of the task's comments and its GitHub issue.
           A pull request ready to merge is an ask, never a comment and `task done`: done sits below the waiting
           tasks, so the merge would wait where the user does not look. A reply finishing is not an ask; do not ask for
           routine progress.

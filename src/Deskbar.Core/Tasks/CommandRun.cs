@@ -34,6 +34,13 @@ namespace Deskbar.Core.Tasks;
 //   The wrapper now reads the pipe with Process.StandardOutput.Read, which returns as soon as any characters arrive, and
 //   writes them out at once. The command's stdin stays the console, so the key reaches it. stdout and stderr share one
 //   pipe, joined by the `2>&1` of the cmd.exe that starts the script, so an error keeps its place among the results.
+//
+// A PRIVATE RUN (Deskbar-reports #82). A command that makes a secret (an encryption key, a password) printed it, and the
+// reply put it into the task's comments and from there into the task's GitHub issue: an ID papers key had to be rotated
+// after a Run on 2026-12-13. So a fence may carry the word `private` after its shell word (```pwsh private). Such a run
+// shows its output in the window as any run does, but writes no output.txt (the secret never touches the disk), and its
+// reply is the exit code alone (PrivateReply). A session that needs a value from it has to ask for it some other way, or
+// have the command put the value where it belongs (a secret store, a file the session never reads back).
 public enum CommandShell
 {
     /// <summary>Git for Windows' bash: what Claude Code runs its own "!" commands in.</summary>
@@ -46,8 +53,11 @@ public enum CommandShell
     Cmd,
 }
 
-/// <summary>A command to run and the shell to run it in, as the text it was written in says.</summary>
-public sealed record CommandToRun(string Command, CommandShell Shell);
+/// <summary>
+/// A command to run and the shell to run it in, as the text it was written in says. <paramref name="Private"/>: the fence
+/// said `private` (Deskbar-reports #82), so only the exit code goes back to the session, never the output.
+/// </summary>
+public sealed record CommandToRun(string Command, CommandShell Shell, bool Private = false);
 
 /// <summary>
 /// The programs a run needs on this machine: the PowerShell that drives every run (pwsh.exe or powershell.exe), and Git
@@ -98,16 +108,24 @@ public static class CommandRun
         ["batch"] = CommandShell.Cmd,
     };
 
+    /// <summary>The word after a fence's shell word that makes its run private: ```pwsh private (Deskbar-reports #82).</summary>
+    public const string PrivateWord = "private";
+
     /// <summary>
-    /// The command a fenced block holds, from its opening line (```bash) and its lines: None when the language word is
-    /// not a shell's (```json) or missing (```), or when the block holds nothing but blank lines.
+    /// The command a fenced block holds, from its opening line (```bash, or ```bash private for a run whose output must not
+    /// go back) and its lines: None when the language word is not a shell's (```json) or missing (```), or when the block
+    /// holds nothing but blank lines.
     /// </summary>
     public static Maybe<CommandToRun> OfFence(string openingLine, IReadOnlyList<string> lines)
     {
-        var word = openingLine.Trim().TrimStart('`').Trim().Split(' ', 2)[0];
+        var words = openingLine.Trim().TrimStart('`').Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var word = words.FirstOrDefault() ?? "";
+        // Any later word may say private (```pwsh title=x private would still be private): a missed `private` leaks a
+        // secret, a stray one only holds output back, so the reading leans towards private.
+        var isPrivate = words.Skip(1).Any(w => w.Equals(PrivateWord, StringComparison.OrdinalIgnoreCase));
         var command = string.Join("\n", lines).Trim('\n');
         return FenceShells.TryGetValue(word, out var shell) && command.Trim().Length > 0
-            ? new CommandToRun(command, shell)
+            ? new CommandToRun(command, shell, isPrivate)
             : Maybe<CommandToRun>.None;
     }
 
@@ -191,7 +209,7 @@ public static class CommandRun
                 ("cmd.exe", Started(CmdQuoted(Path.Combine(runFolder, "command.cmd"))))),
         };
         var (program, arguments) = start;
-        return [script, new RunFile(WrapperFile, Wrapper(run.Command, shell, folder, runFolder, program, arguments), ByteOrderMark: true)];
+        return [script, new RunFile(WrapperFile, Wrapper(run.Command, shell, folder, runFolder, program, arguments, run.Private), ByteOrderMark: true)];
     }
 
     // The arguments of the cmd.exe the wrapper starts for a command line `start`: /d leaves out cmd's AutoRun, /s takes
@@ -220,7 +238,8 @@ public static class CommandRun
     //   Ctrl+C is given back in the finally, so the window's prompt after the run (-NoExit) can stop what is typed there.
     //   The exit code is written in the finally too: the command's own when it has exited, else 1, as ExitCodeOf reads
     //   a run that could not say.
-    static string Wrapper(string command, CommandShell shell, string folder, string runFolder, string program, string arguments)
+    //   A private run (Deskbar-reports #82) opens no output.txt: $file stays $null and each piece goes to the window only.
+    static string Wrapper(string command, CommandShell shell, string folder, string runFolder, string program, string arguments, bool isPrivate)
     {
         var echo = command.Replace("\r\n", "\n").Split('\n').Select(line => $"Write-Host {Literal("$ " + line)} -ForegroundColor Green");
         return string.Join("\r\n", new[]
@@ -240,7 +259,9 @@ public static class CommandRun
             "$info.RedirectStandardOutput = $true",
             "$info.StandardOutputEncoding = [System.Text.UTF8Encoding]::new($false)",
             $"$info.WorkingDirectory = {Literal(folder)}",
-            $"$file = [System.IO.StreamWriter]::new({Literal(Path.Combine(runFolder, OutputFile))}, $false, [System.Text.UTF8Encoding]::new($false))",
+            isPrivate
+                ? "$file = $null"
+                : $"$file = [System.IO.StreamWriter]::new({Literal(Path.Combine(runFolder, OutputFile))}, $false, [System.Text.UTF8Encoding]::new($false))",
             "Add-Type -Namespace DeskbarRun -Name Console -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern bool SetConsoleCtrlHandler(System.IntPtr handler, bool add);'",
             "try {",
             "    $process = [System.Diagnostics.Process]::Start($info)",
@@ -249,18 +270,19 @@ public static class CommandRun
             "    while (($count = $process.StandardOutput.Read($buffer, 0, $buffer.Length)) -gt 0) {",
             "        $piece = [string]::new($buffer, 0, $count)",
             "        [Console]::Write($piece)",
-            "        $file.Write($piece)",
-            "        $file.Flush()",
+            "        if ($null -ne $file) { $file.Write($piece); $file.Flush() }",
             "    }",
             "    $process.WaitForExit()",
             "} finally {",
             "    [void][DeskbarRun.Console]::SetConsoleCtrlHandler([IntPtr]::Zero, $false)",
-            "    $file.Dispose()",
+            "    if ($null -ne $file) { $file.Dispose() }",
             "    if ($null -ne $process -and $process.HasExited) { $code = $process.ExitCode }",
             $"    Set-Content -LiteralPath {Literal(Path.Combine(runFolder, ExitFile))} -Value $code",
             "}",
             "Write-Host ''",
-            "Write-Host \"[exit $code; Deskbar sends this output to the session]\" -ForegroundColor DarkGray",
+            isPrivate
+                ? "Write-Host \"[exit $code; private: Deskbar sends the session only the exit code, not this output]\" -ForegroundColor DarkGray"
+                : "Write-Host \"[exit $code; Deskbar sends this output to the session]\" -ForegroundColor DarkGray",
         })) + "\r\n";
     }
 
@@ -294,6 +316,17 @@ public static class CommandRun
         // reply, shown on the task, got a Run button of its own that ran the output as bash (code review).
         return $"{fence}text\n{body}\n{fence}";
     }
+
+    /// <summary>
+    /// The reply a private run becomes (Deskbar-reports #82): its exit code and that the output stayed in the window, with
+    /// nothing of the output at all. Plain text, never a fenced block, so it cannot be taken for a command either.
+    /// </summary>
+    public static string PrivateReply(int exitCode) =>
+        $"Ran privately, exit {exitCode}{(exitCode == 0 ? "" : " (failed)")}. The output stayed on the user's screen and was not sent.";
+
+    /// <summary>The reply a run makes: <see cref="PrivateReply"/> for a private one, else <see cref="Reply"/> of its output.</summary>
+    public static string ReplyOf(CommandToRun run, string output, int exitCode) =>
+        run.Private ? PrivateReply(exitCode) : Reply(output, exitCode);
 
     // The escape sequences a program writes for colour, cursor moves and titles even into a pipe (gh, dotnet, npm do):
     // CSI (ESC [ ... letter) and OSC (ESC ] ... BEL or ESC \).

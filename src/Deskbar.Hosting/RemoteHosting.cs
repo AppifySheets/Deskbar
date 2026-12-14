@@ -48,7 +48,8 @@ public sealed record HostedActOutcome(string Road, UsageCall? Reply = null, bool
 
 // A question's Run button for a hosted session (server-first placement PR 3b), as RemoteHosting hands it to the app that
 // runs it: the shell's name (a CommandShell), the command as written, and the session's folder on this PC.
-public sealed record HostedRunRequest(string Shell, string Command, string Folder);
+// Private: RunCommand.Private, a run whose output must not leave the server (Deskbar-reports #82).
+public sealed record HostedRunRequest(string Shell, string Command, string Folder, bool Private = false);
 
 // One piece of a run's output as it came; the last one carries the exit code (and may carry no text).
 public sealed record HostedRunPiece(string Text, int? ExitCode);
@@ -724,7 +725,7 @@ public sealed class RemoteHosting : IDisposable
         try
         {
             // One piece at a time, in order: Concat over the pieces' sends keeps Seq and the arrival order the same.
-            await run(new HostedRunRequest(command.Shell, command.Command, known.Value.Folder))
+            await run(new HostedRunRequest(command.Shell, command.Command, known.Value.Folder, command.Private))
                 .Select(piece => Observable.FromAsync(() => Send(piece.Text, piece.ExitCode, null)))
                 .Concat()
                 .DefaultIfEmpty()

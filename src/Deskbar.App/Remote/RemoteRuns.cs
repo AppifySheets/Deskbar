@@ -49,7 +49,9 @@ public sealed class HostedCommandRuns(Func<RunTools> tools, Action<string> trace
             try
             {
                 Directory.CreateDirectory(runFolder);
-                CommandRun.Files(new CommandToRun(request.Command, shell), request.Folder, runFolder, runTools).ToList()
+                // A private run's wrapper writes no output.txt (CommandRun, Deskbar-reports #82), so Drain finds nothing to
+                // send and only the exit code goes back.
+                CommandRun.Files(new CommandToRun(request.Command, shell, request.Private), request.Folder, runFolder, runTools).ToList()
                     .ForEach(file => File.WriteAllBytes(Path.Combine(runFolder, file.Name), CommandRun.BytesOf(file)));
                 // A hidden console of its own (CreateNoWindow), so the command's console calls work and nothing shows on
                 // this PC's desktop; stdin redirected and closed at once, so a prompt reads end of input.
@@ -179,7 +181,7 @@ public sealed class RemoteRunSender(TaskService tasks, IRemoteLink link, ISchedu
         if (!server.Offers(LinkFeatures.RemoteRun))
             return Result.Failure<IObservable<string>>($"{name} runs a Deskbar that cannot run commands yet; update it there first.");
         var id = Guid.NewGuid();
-        var command = new RunCommand(id, taskId, session.Id, run.Shell.ToString(), run.Command);
+        var command = new RunCommand(id, taskId, session.Id, run.Shell.ToString(), run.Command, run.Private);
         trace($"remote runs: {id:N} for task {taskId} goes to {name} ({run.Shell}, {run.Command.Length} characters)");
         tasks.Note(taskId, $"Running the command on {name}, where this session runs, without a window. Its output comes back here when it ends.")
             .TapError(e => trace($"remote runs: no note on {taskId}: {e}"));
@@ -211,7 +213,8 @@ public sealed class RemoteRunSender(TaskService tasks, IRemoteLink link, ISchedu
                     // In the order the server wrote them (one socket keeps it, Seq says it anyway).
                     var output = string.Concat(all.OrderBy(p => p.Seq).Select(p => p.Text));
                     trace($"remote runs: {id:N} on {name} ended with {last.ExitCode}");
-                    observer.OnNext(CommandRun.Reply(output, last.ExitCode!.Value));
+                    // A private run's reply is its exit code alone, whatever an older server sent (Deskbar-reports #82).
+                    observer.OnNext(CommandRun.ReplyOf(run, output, last.ExitCode!.Value));
                     observer.OnCompleted();
                 }, e => Fail(e is TimeoutException ? $"no end came within {GivenUp.TotalHours:0} hours" : e.Message));
             // Sent only once the answer is listened for, so a quick run's pieces cannot come first.
@@ -228,5 +231,7 @@ public sealed class RemoteRunSender(TaskService tasks, IRemoteLink link, ISchedu
         $"Run on {session.Host.Bind(link.Servers.Find).Map(SessionPlacement.NameOf).GetValueOrDefault("the PC this session runs on")}, " +
         $"where this session runs, in {CommandRun.NameOf(run.Shell)}, without a window\n" +
         "Folder: the session's folder there; a prompt for a key gets none\n" +
-        "The output goes back to the session when it ends";
+        (run.Private
+            ? "Private: only the exit code goes back to the session; the output is shown nowhere"
+            : "The output goes back to the session when it ends");
 }

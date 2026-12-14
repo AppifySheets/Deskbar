@@ -212,4 +212,60 @@ public class CommandRunTests
         Assert.Contains("Write-Host '$ git commit -m \"Don\u2019\u2019t\"'", wrapper);
         Assert.Contains("Set-Location -LiteralPath 'E:\\Petre\u2019\u2019s'", wrapper);
     }
+
+    // Deskbar-reports #82: a fence that says `private` after its shell word runs as any other, but sends back only the
+    // exit code, so a command that makes a secret does not put it into the task's comments and GitHub issue.
+    [Theory]
+    [InlineData("```pwsh private", CommandShell.PowerShell)]
+    [InlineData("```bash PRIVATE", CommandShell.GitBash)]
+    [InlineData("  ```cmd   private  ", CommandShell.Cmd)]
+    [InlineData("```pwsh title=x private", CommandShell.PowerShell)]
+    public void A_fence_that_says_private_is_a_private_run(string opening, CommandShell shell) =>
+        Assert.Equal(new CommandToRun("New-Key", shell, Private: true), CommandRun.OfFence(opening, ["New-Key"]).Value);
+
+    [Theory]
+    [InlineData("```pwsh")]
+    [InlineData("```pwsh privately")]
+    public void A_fence_without_the_word_is_not_private(string opening) =>
+        Assert.False(CommandRun.OfFence(opening, ["Get-Date"]).Value.Private);
+
+    [Fact]
+    public void The_word_private_alone_is_no_shell() =>
+        Assert.True(CommandRun.OfFence("```private", ["New-Key"]).HasNoValue);
+
+    [Fact]
+    public void A_private_run_writes_no_output_file_but_still_shows_the_output_and_keeps_the_exit_code()
+    {
+        var wrapper = CommandRun.Files(new CommandToRun("New-Key", CommandShell.PowerShell, Private: true), @"E:\repo", @"C:\t\r", WithBash)
+            .Single(f => f.Name == CommandRun.WrapperFile).Text;
+        Assert.DoesNotContain("output.txt", wrapper);
+        Assert.Contains("$file = $null", wrapper);
+        Assert.Contains("[Console]::Write($piece)", wrapper);
+        Assert.Contains("Set-Content -LiteralPath 'C:\\t\\r\\exit.txt' -Value $code", wrapper);
+        Assert.Contains("only the exit code", wrapper);
+    }
+
+    [Fact]
+    public void A_private_run_replies_with_its_exit_code_and_nothing_of_its_output()
+    {
+        var run = new CommandToRun("New-Key", CommandShell.PowerShell, Private: true);
+        Assert.DoesNotContain("s3cret", CommandRun.ReplyOf(run, "key: s3cret", 0));
+        Assert.Contains("exit 0", CommandRun.ReplyOf(run, "key: s3cret", 0));
+        Assert.Contains("exit 3", CommandRun.ReplyOf(run, "key: s3cret", 3));
+        // No fence: the reply can never get a Run button of its own.
+        Assert.DoesNotContain("```", CommandRun.ReplyOf(run, "", 0));
+        Assert.Equal(CommandRun.Reply("Admin 4", 0), CommandRun.ReplyOf(run with { Private = false }, "Admin 4", 0));
+    }
+
+    // The flag crosses the link to a hosted session's server, and a RunCommand from an older client, which has no
+    // "private" in it, still reads (as not private) instead of dropping the link as an unreadable message.
+    [Fact]
+    public void A_run_command_carries_private_and_an_older_one_without_it_still_reads()
+    {
+        var sent = new Deskbar.Core.Remote.RunCommand(Guid.NewGuid(), Guid.NewGuid(), "s", "PowerShell", "New-Key", Private: true);
+        Assert.Equal(sent, Deskbar.Core.Remote.LinkJson.Read(Deskbar.Core.Remote.LinkJson.Write(sent)).Value);
+        var older = Deskbar.Core.Remote.LinkJson.Write(sent with { Private = false }).Replace(",\"private\":false", "");
+        Assert.DoesNotContain("private", older);
+        Assert.False(((Deskbar.Core.Remote.RunCommand)Deskbar.Core.Remote.LinkJson.Read(older).Value).Private);
+    }
 }
