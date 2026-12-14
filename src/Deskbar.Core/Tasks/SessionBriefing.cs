@@ -25,7 +25,10 @@ public static class SessionBriefing
     const int TitleLength = 80;
     // 18, not 20, since Deskbar task 0debea79: the briefing with no task and 18 long entries left no room under Claude
     // Code's 10,000 characters for the ask line's Run-button clause (The_briefing_stays_under_10000_characters).
-    const int ListLength = 18;
+    // 17 since Deskbar task 527bea21: two pull requests merged the same hour (the subtask line's follow-up rule and the
+    // colleague line) each fit on its own, 9,977 and 9,989 characters, and together made 10,083, which failed the
+    // release of every merge after them. One entry fewer gives back about 200 characters without cutting any rule.
+    const int ListLength = 17;
     const int DescriptionLength = 200;
     internal const string Shim = "deskbar.cmd";
 
