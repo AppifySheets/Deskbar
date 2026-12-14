@@ -350,7 +350,7 @@ public sealed class SessionBriefingTests
         Assert.Contains("Check it is still open and blocked just before the rebase and the push", text);
         Assert.DoesNotContain("keep it on top of its base", text);
         // Task 59d0aac1: a repository whose CLAUDE.md runs no CI or rebases only before the merge wins over this rule.
-        Assert.Contains("The repository's CLAUDE.md wins where it says otherwise (no CI, rebasing only before the merge).", text);
+        Assert.Contains("The repository's CLAUDE.md wins where it differs.", text);
         Assert.Contains("push at once with --force-with-lease", text);
         // Task c121bab5: the tests are CI's job after the push. Its "a base move mid-run means rebasing again" went with
         // task cf33474c: a base move alone is no longer a reason to rebase.
@@ -679,7 +679,7 @@ public sealed class SessionBriefingTests
     {
         var text = SessionBriefing.Start(Start(), Maybe<TaskItem>.None, []);
 
-        Assert.Contains("also settles, that is folds away, your comments written since you asked", text);
+        Assert.Contains("also folds away your comments written since you asked", text);
         Assert.Contains($"task comment-settle <comment-id> --session {Sid}", text);
         Assert.True(text.Length < 10_000, $"{text.Length} characters");
     }

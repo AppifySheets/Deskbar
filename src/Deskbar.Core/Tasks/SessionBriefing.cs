@@ -1334,8 +1334,8 @@ public static class SessionBriefing
         // whole suites before opening its pull request: that morning three sessions held about 15 GB of testhost on his PC
         // between them and the rest waited for the machine to calm down. It now covers every push and is 18 characters
         // shorter. A repository whose CLAUDE.md says it has no CI still wins, as the last sentence says.
-        "While your pull request is open, unless your prompt line says Deskbar watches it, watch it; rebase it only when GitHub cannot rebase and merge it (CONFLICTING, canBeRebased false or BEHIND): merely behind is GitHub's to rebase. Check it is still open and blocked just before the rebase and the push; push at once with --force-with-lease. Tests run on CI, not this machine: build before a push; test here only what CI failed. The repository's CLAUDE.md wins where it says otherwise (no CI, rebasing only before the merge).",
-        $"  {Shim} task answered --session {sessionId}   (when the user replies or you settle your question; run it at once; it also settles, that is folds away, your comments written since you asked)",
+        "While your pull request is open, unless your prompt line says Deskbar watches it, watch it; rebase it only when GitHub cannot rebase and merge it (CONFLICTING, canBeRebased false or BEHIND): merely behind is GitHub's to rebase. Check it is still open and blocked just before the rebase and the push; push at once with --force-with-lease. Tests run on CI, not this machine: build before a push; test here only what CI failed. The repository's CLAUDE.md wins where it differs.",
+        $"  {Shim} task answered --session {sessionId}   (when the user replies or you settle your question; run it at once; it also folds away your comments written since you asked)",
         $"  {Shim} task comment-settle <comment-id> --session {sessionId}   (one of your comments that no longer matters)",
         "A user's message never resolves your question by itself: you do, with task answered. Never leave a question open once resolved.",
         $"  {Shim} task comment - --session {sessionId}   (rare: only what the user must know; what they must do is task ask)",
@@ -1369,7 +1369,7 @@ public static class SessionBriefing
         // "Ask a colleague's Claude" section had this for questions only, and a session reads the skill only when it
         // loads it, so every session gets the rule here and the skill keeps the longer form (markers, a missing label).
         // The worst case (fifty offered tasks) measured 9,989 characters with it, 11 to spare: the gh command did not fit.
-        "Work for a colleague goes on GitHub assigned to them and labelled claude, or their Deskbar never sees it.",
+        "Work for a colleague goes on GitHub assigned to them and labelled claude, or their Deskbar misses it.",
         // Subtasks spec: a session splitting its work makes a subtask, which the next session picks up with this one's
         // context (its join reply names this session and its transcript). `task family` is not listed here: the join
         // reply, the start briefing and a subtask's prompt line carry it where it matters.
@@ -1383,7 +1383,7 @@ public static class SessionBriefing
         // wait on); the next move the current work waits on stays a `task ask`. The skill's Subtasks section has the
         // longer form. Paid for from the 117 characters to spare in the worst case (fifty offered tasks measured 9,883
         // before, 9,977 after; "at once" went for the room, "unless --no-start" still says it starts by itself).
-        $"  {Shim} task subtask - --session {sessionId}   (each piece the task still needs, not a list in an ask or reply; a session starts on it unless --no-start; a step only the user can do: --no-start, then task assign <id> me)",
+        $"  {Shim} task subtask - --session {sessionId}   (each piece the task needs, never a list in an ask; a session starts on it unless --no-start; a step only the user can do: --no-start, task assign <id> me)",
         // Task e52e33cb (design docs/superpowers/specs/2026-11-25-session-model-pick-design.md). A week of Petre's
         // transcripts, measured: the usage is in the long sessions, and about two thirds of it is the conversation
         // read again on every turn. So what a session keeps OUT of its own conversation is what saves his limits:
