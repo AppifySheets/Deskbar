@@ -1219,9 +1219,6 @@ public sealed class RemoteHosting : IDisposable
         return added.IsSuccess ? folder : Result.Failure<string>($"git worktree add for {branch} failed: {added.Error}");
     }
 
-    // A worktree from an earlier start is used again only while it really is a worktree on that branch, nothing else is in
-    // it and it holds no uncommitted work (plan, R10). Without the first two checks git would find the enclosing clone from
-    // a leftover plain folder and fast-forward the person's main checkout (review finding 2).
     // ORIGIN'S DEFAULT BRANCH AS ORIGIN SAYS IT NOW, for a fresh start sent on a branch origin lacks (Prepare, task 527bea21).
     // `git remote set-head origin --auto` asks origin over the network and stores the answer as origin/HEAD, so it also
     // mends a clone of this PC's own whose origin/HEAD went stale the same way; the answer counts only when that branch is
@@ -1239,6 +1236,9 @@ public sealed class RemoteHosting : IDisposable
                 : Maybe<string>.None;
     }
 
+    // A worktree from an earlier start is used again only while it really is a worktree on that branch, nothing else is in
+    // it and it holds no uncommitted work (plan, R10). Without the first two checks git would find the enclosing clone from
+    // a leftover plain folder and fast-forward the person's main checkout (review finding 2).
     async Task<Result<string>> Reuse(string folder, string branch, string remote, Guid taskId)
     {
         bool inUse;
