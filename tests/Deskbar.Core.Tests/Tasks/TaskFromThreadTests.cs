@@ -47,9 +47,9 @@ public sealed class TaskFromThreadTests
                     return Answer;
                 },
                 () => Me,
-                repo =>
+                repos =>
                 {
-                    Placed.Add(repo);
+                    Placed.Add(repos[0]);
                     return Place;
                 });
         }

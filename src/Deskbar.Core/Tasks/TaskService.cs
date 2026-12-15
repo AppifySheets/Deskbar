@@ -463,7 +463,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         bool reviews = false, Func<string, Maybe<string>>? nameOf = null) =>
         Take(thread, InboxRules.TakenDescription(thread, assigner, nameOf), place.Workspace, place.Folder.HasValue ? Assignee.Claude : Assignee.Me,
             relatedTo, since, unclaimed: false, clicked: false,
-            InboxRules.TakenLine(thread.Link, InboxRules.Person(assigner, nameOf?.Invoke(assigner) ?? Maybe<string>.None)), reviews);
+            InboxRules.TakenLine(thread.Link, InboxRules.Person(assigner, nameOf?.Invoke(assigner) ?? Maybe<string>.None))
+                + (place.NoClone is { } repo && place.Folder.HasValue ? " " + InboxRules.NoCloneLine(repo, place.Folder.Value) : ""),
+            reviews);
 
     /// <summary>
     /// A click on the "Start a Deskbar task" button made this task (TaskFromThread, spec

@@ -107,7 +107,7 @@ public sealed class ClaudeInbox : IDisposable
     readonly Guid machineId;
     readonly string machine;
     readonly Func<IReadOnlyList<string>> intakeRepos;
-    readonly Func<string, InboxPlace> place;
+    readonly Func<IReadOnlyList<string>, InboxPlace> place;
     readonly Func<IReadOnlySet<string>> leftAlone;
     readonly Action<string> leaveAlone;
     readonly Action<TaskItem, string> start;
@@ -168,7 +168,7 @@ public sealed class ClaudeInbox : IDisposable
     /// <param name="machineId">This PC's id, named in its claims (WorkspaceManager.MachineId).</param>
     /// <param name="machine">This PC's name, shown in its claims (Environment.MachineName).</param>
     /// <param name="intakeRepos">The team intake setting, "owner/repo" each.</param>
-    /// <param name="place">The workspace and local clone for a lower-case "owner/repo".</param>
+    /// <param name="place">The workspace and local clone for a thread's lower-case "owner/repo"s, in the order to try them (TaskIssueBody.PlacementRepos).</param>
     /// <param name="leftAlone">The thread keys this PC leaves for good (lost claims), as kept across restarts.</param>
     /// <param name="leaveAlone">Adds a thread key to that set.</param>
     /// <param name="start">Starts the capped session of a task the inbox made, in the folder the placement found.</param>
@@ -182,7 +182,7 @@ public sealed class ClaudeInbox : IDisposable
         Func<IssueLink, Task<Result<IssueFacts>>> look, Func<IssueLink, string, Task<Result<long>>> post,
         Func<string, string, long, Task<Result>> delete, Func<IssueLink, string, Task<Result>> assignSelf,
         Func<IssueLink, string, Task<Result>> unassignSelf, Func<Task<Result<string>>> login, Guid machineId, string machine,
-        Func<IReadOnlyList<string>> intakeRepos, Func<string, InboxPlace> place, Func<IReadOnlySet<string>> leftAlone,
+        Func<IReadOnlyList<string>> intakeRepos, Func<IReadOnlyList<string>, InboxPlace> place, Func<IReadOnlySet<string>> leftAlone,
         Action<string> leaveAlone, Action<TaskItem, string> start, IScheduler scheduler, IScheduler? background = null,
         Action<string>? trace = null, Func<bool>? enabled = null, Func<IssueLink, Task<Result<ThreadFacts>>>? read = null,
         PersonNames? names = null)
@@ -637,7 +637,7 @@ public sealed class ClaudeInbox : IDisposable
             trace?.Invoke($"claude inbox: claimed {key}, but a task on this board took it meanwhile; no second task is made");
             return;
         }
-        var where = place(TaskIssueBody.PlacementRepo(thread.Link, thread.Body));
+        var where = place(TaskIssueBody.PlacementRepos(thread.Link, thread.Body));
         // `who` is this login: a pull request someone else wrote is taken for review (InboxRules.Reviews, task 7e033766).
         tasks.TakeThread(thread with { Body = question }, assigner, where, again.Map(a => a.ClosedTaskId), again.Map(a => a.ClosedAt),
                 InboxRules.Reviews(thread, who), names is null ? null : names.Of)
@@ -757,10 +757,13 @@ public sealed class ClaudeInbox : IDisposable
 }
 
 /// <summary>
-/// Where the inbox puts a thread of one repository (lower-case "owner/repo"): the workspace for its task, and the local
-/// clone its session starts in. No folder means no session: the task is the person's (spec "The flow" step 9).
+/// Where the inbox puts a thread (InboxPlacement.Place): the workspace for its task, and the folder its session starts in,
+/// a local clone as a rule. No folder means no session: the task is the person's (spec "The flow" step 9), which since
+/// Deskbar task 2ee391df happens only on a board where no session ever ran. <paramref name="NoClone"/> is the "owner/repo"
+/// no clone of which was found, when the folder is only the folder that holds the user's clones: the task's first line
+/// tells the session to clone it there (TaskService.TakeThread).
 /// </summary>
-public sealed record InboxPlace(Maybe<Guid> Workspace, Maybe<string> Folder);
+public sealed record InboxPlace(Maybe<Guid> Workspace, Maybe<string> Folder, string? NoClone = null);
 
 /// <summary>
 /// What Start's claim on a click-made task's thread came to (<see cref="ClaudeInbox.ClaimForStart"/>; task issue spec

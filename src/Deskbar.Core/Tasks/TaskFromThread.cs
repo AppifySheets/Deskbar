@@ -70,11 +70,11 @@ public sealed record ThreadFacts(string Title, string Body, string Author, strin
 /// <param name="tasks">The board's service.</param>
 /// <param name="read">gh's reading of one thread (GitHubCli.Thread).</param>
 /// <param name="login">This PC's gh login if it is known by now (the read has learnt it); none counts as nobody's.</param>
-/// <param name="place">Where a thread of a repository goes (InboxPlacement.Place over the app's workspaces).</param>
+/// <param name="place">Where a thread goes, by its repositories in the order to try them (InboxPlacement.Place over the app's workspaces).</param>
 /// <param name="names">People's GitHub profile names (Deskbar task a9ade916): the author's is learnt before the take, so the
 /// description names them by name; without it they show by login.</param>
 public sealed class TaskFromThread(TaskService tasks, Func<IssueLink, Task<Result<ThreadFacts>>> read, Func<Maybe<string>> login,
-    Func<string, InboxPlace> place, PersonNames? names = null)
+    Func<IReadOnlyList<string>, InboxPlace> place, PersonNames? names = null)
 {
     // Clicks whose read is still out, by thread key. A second click on the same thread (a double-click in the browser, the
     // link followed twice) awaits the first one's answer instead of starting its own, so one thread never yields two tasks.
@@ -143,7 +143,7 @@ public sealed class TaskFromThread(TaskService tasks, Func<IssueLink, Task<Resul
         // review. With no login known, no pull request is free (FreeForClaude: only an intake issue is), and Reviews is false.
         var asThread = new InboxThread(thread, f.Title, f.Body, f.Author, f.Association, tasks.CurrentTime(), Intake: false);
         var reviews = login().Match(me => InboxRules.Reviews(asThread, me), () => false);
-        return tasks.TakeClicked(asThread, place(TaskIssueBody.PlacementRepo(thread, f.Body)), related, Unclaimed(thread, f),
+        return tasks.TakeClicked(asThread, place(TaskIssueBody.PlacementRepos(thread, f.Body)), related, Unclaimed(thread, f),
                 names is null ? null : names.Of, reviews)
             .Map(t => t.Id);
     }

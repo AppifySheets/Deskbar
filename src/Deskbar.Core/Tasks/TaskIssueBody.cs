@@ -294,6 +294,52 @@ public static class TaskIssueBody
     public static string PlacementRepo(IssueLink link, string body) =>
         CodeRepoOf(body).GetValueOrDefault($"{link.Owner}/{link.Repo}".ToLowerInvariant());
 
+    /// <summary>
+    /// Every repository the inbox may place a thread by, in the order it tries them (lower case, each once):
+    /// <see cref="PlacementRepo"/> first, then the thread's own repository when that was a companion issue's code
+    /// repository, then the repositories the body links (<see cref="LinkedRepos"/>), at most <see cref="MostLinked"/> of them.
+    /// </summary>
+    // WHY LINKED REPOSITORIES COUNT (Deskbar task 2ee391df): a tracker repository with no code, BackendAPITasks#4, had no
+    // workspace and no session's checkout, so its task waited for its person with no Claude on it, while its body linked
+    // EuroCredit.CRM2Alta.API, the code it was about, whose sessions ran in the Services workspace. The thread's own
+    // repository still comes first: a link in a body is a weaker sign than where the thread lives.
+    public static IReadOnlyList<string> PlacementRepos(IssueLink link, string body)
+    {
+        var own = new[] { PlacementRepo(link, body), $"{link.Owner}/{link.Repo}".ToLowerInvariant() }.Distinct(StringComparer.Ordinal).ToArray();
+        return [.. own, .. LinkedRepos(body).Where(repo => !own.Contains(repo, StringComparer.Ordinal)).Take(MostLinked)];
+    }
+
+    /// <summary>How many linked repositories a placement tries, so a body pasting a long list costs a bounded number of reads.</summary>
+    public const int MostLinked = 5;
+
+    // A github.com link's first two path segments. The owner segment is checked against GitHub's own top-level pages
+    // below, so github.com/orgs/x or an uploaded image (github.com/user-attachments/assets/...) is never taken as a repo.
+    static readonly Regex RepoLink = new(@"https?://(?:www\.)?github\.com/([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)/([A-Za-z0-9._-]+)",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+
+    // GitHub's top-level paths that are not owners (a user or organisation cannot take these names).
+    static readonly IReadOnlySet<string> NotOwners = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "orgs", "organizations", "users", "settings", "user-attachments", "apps", "marketplace", "sponsors", "features",
+        "topics", "collections", "notifications", "login", "about", "enterprise", "pulls", "issues", "search", "explore",
+        "codespaces", "security", "site", "contact", "pricing", "readme", "trending", "advisories", "github-copilot",
+    };
+
+    /// <summary>
+    /// The repositories <paramref name="body"/> links on github.com, lower case, in the order they first appear, each once.
+    /// A trailing ".git" is dropped, so a clone URL counts as its repository.
+    /// </summary>
+    public static IReadOnlyList<string> LinkedRepos(string body) =>
+        RepoLink.Matches(body)
+            .Where(m => !NotOwners.Contains(m.Groups[1].Value))
+            .Select(m => $"{m.Groups[1].Value}/{TrimGit(m.Groups[2].Value.TrimEnd('.'))}".ToLowerInvariant())
+            .Where(repo => RepoName.IsMatch(repo))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+
+    static string TrimGit(string repo) =>
+        repo.EndsWith(".git", StringComparison.OrdinalIgnoreCase) ? repo[..^4] : repo;
+
     // The words the task window uses for a status (TaskStatus's own comment).
     static string StatusWord(TaskStatus status) => status switch
     {
