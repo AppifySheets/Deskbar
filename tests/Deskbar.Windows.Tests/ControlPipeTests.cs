@@ -145,6 +145,29 @@ public class ControlPipeTests
         Assert.Contains("is running, but its control pipe stayed busy", reply.Output);
     }
 
+    // Deskbar-reports #110 and #111: the busy client says which command holds the pipe, from the server's note (PipeHolder),
+    // rather than only "another command held it, or Deskbar is stuck".
+    [Fact]
+    public async Task A_busy_pipe_names_the_command_that_holds_it()
+    {
+        var pipe = UniquePipe();
+        using var release = new ManualResetEventSlim();
+        using var server = TestPipes.Serving(pipe, async args =>
+        {
+            if (args is ["task", "join", _]) await Task.Run(() => release.Wait(TimeSpan.FromSeconds(10)));
+            return new ControlReply(ControlReply.Ok, "fine");
+        });
+        var stuck = ControlClient.SendAsync(pipe, ["task", "join", "9ce4f43b"], Patience);
+        await Task.Delay(200);
+
+        var reply = await ControlClient.SendAsync(pipe, ["workspaces"], TimeSpan.FromMilliseconds(500));
+        release.Set();
+        await stuck;
+
+        Assert.Equal(ControlReply.NotRunning, reply.ExitCode);
+        Assert.Contains("`task join 9ce4f43b` has held it since", reply.Output);
+    }
+
     // Review of PR B, M-2: a hook waits at most about half a second to connect, not 2 s, so a Deskbar whose UI thread is
     // stuck on one request costs each later prompt that much at most. The stuck request here holds the one pipe
     // instance; the hook gives up connecting and the client says "not running", which the hook turns into silence.

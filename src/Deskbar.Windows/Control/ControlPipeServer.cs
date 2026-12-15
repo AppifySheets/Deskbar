@@ -1,5 +1,6 @@
 using CSharpFunctionalExtensions;
 using System.IO;
+using System.IO.MemoryMappedFiles;
 using System.IO.Pipes;
 using System.Security.AccessControl;
 using System.Security.Principal;
@@ -41,8 +42,46 @@ public sealed class ControlPipeServer : IDisposable
 
     readonly CancellationTokenSource stop = new();
 
-    public ControlPipeServer(string pipeName, Func<IReadOnlyList<string>, Task<ControlReply>> handle, Action<string>? trace = null) =>
-        _ = Task.Run(() => Serve(pipeName, handle, trace, stop.Token));
+    // What holds the pipe, for a client that finds it busy (PipeHolder, Deskbar-reports #110 and #111). Null when the block
+    // could not be made, which costs the diagnostic and nothing else.
+    readonly MemoryMappedFile? holderMap;
+    readonly MemoryMappedViewAccessor? holderView;
+
+    public ControlPipeServer(string pipeName, Func<IReadOnlyList<string>, Task<ControlReply>> handle, Action<string>? trace = null)
+    {
+        try
+        {
+            holderMap = MemoryMappedFile.CreateOrOpen(PipeHolder.MapName(pipeName), PipeHolder.Size, MemoryMappedFileAccess.ReadWrite);
+            holderView = holderMap.CreateViewAccessor(0, PipeHolder.Size, MemoryMappedFileAccess.ReadWrite);
+        }
+        catch (Exception e)
+        {
+            trace?.Invoke($"control pipe: no holder note: {e.GetType().Name}: {e.Message}");
+            holderView?.Dispose();
+            holderMap?.Dispose();
+            (holderMap, holderView) = (null, null);
+        }
+        _ = Task.Run(() => Serve(pipeName, handle, trace, Note, stop.Token));
+    }
+
+    // Writes the note: UTF-8, zero-terminated, in place. Called from the pipe's loop only, so writes never overlap; a reader
+    // in another process can catch one half-written, which a diagnostic can live with (PipeHolder.Decode then fails and the
+    // client says what it said before). Never throws: a note that cannot be written must not cost a request.
+    void Note(PipeHolder.Stage stage, string command)
+    {
+        if (holderView is null) return;
+        try
+        {
+            var text = PipeHolder.Encode(new PipeHolder.Note(stage, DateTimeOffset.UtcNow, Environment.ProcessId, command));
+            var bytes = Encoding.UTF8.GetBytes(text);
+            var length = Math.Min(bytes.Length, PipeHolder.Size - 1);
+            holderView.WriteArray(0, bytes, 0, length);
+            holderView.Write(length, (byte)0);
+        }
+        catch (Exception e) when (e is ObjectDisposedException or IOException or UnauthorizedAccessException)
+        {
+        }
+    }
 
     // ONE INSTANCE FOR THE SERVER'S LIFE, disconnected between clients rather than disposed and made again.
     //
@@ -79,7 +118,8 @@ public sealed class ControlPipeServer : IDisposable
         return security;
     }
 
-    static async Task Serve(string pipeName, Func<IReadOnlyList<string>, Task<ControlReply>> handle, Action<string>? trace, CancellationToken token)
+    static async Task Serve(string pipeName, Func<IReadOnlyList<string>, Task<ControlReply>> handle, Action<string>? trace,
+        Action<PipeHolder.Stage, string> note, CancellationToken token)
     {
         while (!token.IsCancellationRequested)
         {
@@ -99,7 +139,7 @@ public sealed class ControlPipeServer : IDisposable
 
             await using (pipe)
             {
-                if (!await ServeOn(pipe, handle, trace, token).ConfigureAwait(false)) return;
+                if (!await ServeOn(pipe, handle, trace, note, token).ConfigureAwait(false)) return;
             }
         }
     }
@@ -111,10 +151,12 @@ public sealed class ControlPipeServer : IDisposable
 
     // Serves client after client on one instance. False when the server is stopping; true when the instance cannot be
     // reused and another must be made.
-    static async Task<bool> ServeOn(NamedPipeServerStream pipe, Func<IReadOnlyList<string>, Task<ControlReply>> handle, Action<string>? trace, CancellationToken token)
+    static async Task<bool> ServeOn(NamedPipeServerStream pipe, Func<IReadOnlyList<string>, Task<ControlReply>> handle, Action<string>? trace,
+        Action<PipeHolder.Stage, string> note, CancellationToken token)
     {
         while (!token.IsCancellationRequested)
         {
+            note(PipeHolder.Stage.Idle, "");
             try
             {
                 await pipe.WaitForConnectionAsync(token).ConfigureAwait(false);
@@ -131,9 +173,10 @@ public sealed class ControlPipeServer : IDisposable
                 return true;
             }
 
+            note(PipeHolder.Stage.Reading, "");
             try
             {
-                await Answer(pipe, handle, token).ConfigureAwait(false);
+                await Answer(pipe, handle, note, token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
@@ -170,7 +213,8 @@ public sealed class ControlPipeServer : IDisposable
     // message", and the session was told its change failed when it had gone through. The client gives the command its own
     // reply timeout (ControlClient.ReplyTimeout, 30 s), which is the one that should decide; the server now waits for the
     // handler however long it takes and then has ReplyWriteTimeout to hand the answer over.
-    static async Task Answer(NamedPipeServerStream pipe, Func<IReadOnlyList<string>, Task<ControlReply>> handle, CancellationToken token)
+    static async Task Answer(NamedPipeServerStream pipe, Func<IReadOnlyList<string>, Task<ControlReply>> handle, Action<PipeHolder.Stage, string> note,
+        CancellationToken token)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(RequestTimeout);
@@ -181,9 +225,14 @@ public sealed class ControlPipeServer : IDisposable
         await using var writer = new StreamWriter(pipe, utf8, leaveOpen: true) { AutoFlush = true };
 
         var line = await reader.ReadLineAsync(timeout.Token).ConfigureAwait(false);
-        var reply = await ControlWire.DecodeRequest(line).Match(
+        var request = ControlWire.DecodeRequest(line);
+        // The command as the trace writes it (no hook JSON, no free text), for the holder note.
+        var command = request.Match(ControlArguments.ForTrace, _ => "(a request that did not read)");
+        note(PipeHolder.Stage.Running, command);
+        var reply = await request.Match(
             args => Invoke(handle, args),
             error => Task.FromResult(ControlReply.Fail($"Deskbar could not read the request: {error}"))).ConfigureAwait(false);
+        note(PipeHolder.Stage.Replying, command);
 
         // A fresh timeout from here: however long the command took, the reply gets its own time to be written.
         using var writing = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -212,5 +261,7 @@ public sealed class ControlPipeServer : IDisposable
     {
         stop.Cancel();
         stop.Dispose();
+        holderView?.Dispose();
+        holderMap?.Dispose();
     }
 }

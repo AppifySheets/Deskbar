@@ -2961,9 +2961,21 @@ public partial class App : Application
         // #88). The pipe has one instance, so it never waits for one: it answers Pending with a ticket (LaterReplies, the
         // hosted calls' contract) and the caller's own process polls `proxy-wait` for the answer. A hosted session's call
         // (HostedCallRunner, one call at a time, hooks behind it on a 3 s budget) takes the reply's own immediate answer.
+        //
+        // A COMMAND HOLDS THE PIPE FOR A SECOND OR TWO AT MOST (Core.Control.PipeHold, Deskbar-reports #110 and #111). A paired
+        // server's UI thread stalled for minutes after a hosted start, and the command waiting for it held the pipe's one
+        // instance the whole time, so every other caller met "stayed busy". Past its hold the command is answered Pending
+        // the same way, and the pipe takes the next client at once; the command runs when the UI thread comes back.
         async Task<ControlReply> RunPiped(IReadOnlyList<string> args)
         {
-            var reply = await RunControl(args).ConfigureAwait(false);
+            // Within answers with the command's own reply when it came in time (a Later one included, opened below), and
+            // follows a Later reply to its final answer when it did not.
+            var (hold, budget) = Core.Control.PipeHold.For(args);
+            var reply = await Core.Control.PipeHold.Within(RunControl(args), hold, rest =>
+            {
+                ClickTrace.Write($"ctl {ControlArguments.ForTrace(args)}: not run within {hold.TotalSeconds:0} s, answered Pending so the pipe is free");
+                return laterReplies.Open(rest, budget);
+            }).ConfigureAwait(false);
             if (reply.Later is not { } later) return reply;
             // The late answer's own trace line, so a refusal that comes after "(an answer follows)" shows in the log too.
             _ = later.ContinueWith(done => ClickTrace.Write($"ctl {ControlArguments.ForTrace(args)} -> " +
