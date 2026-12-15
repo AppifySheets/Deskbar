@@ -1315,6 +1315,23 @@ public static class SessionBriefing
         // fenced block, whose Run button (task 5b367f87, CommandRun) runs it on the user's click and sends the output back
         // as the answer. Sessions did not know, so they sent Petre to Explorer for it. The room came from ListLength.
         $"  {Shim} task ask - --session {sessionId}   (when the next move is the user's (a pull request they merge, something to try live before it merges, a decision): what they must do in the first words, with what to open as a markdown link [text](https://...) (a file too: [text](file:///C:/a.html)); they answer on the task, not in your terminal; a choice gets buttons: a line --options, then an answer per line (up to 4); a command only they may run (a migration) goes in a ```cmd, ```pwsh or ```bash block with a cd first: its Run button sends you the output and exit code (```pwsh private: the exit code only, for output with a secret). Then end your turn: build nothing it decides. Once they have done it, run task answered)",
+        // WORK FOR A COLLEAGUE REACHES THEIR DESKBAR (Deskbar task a90c68b6). A session filed gepha-geo/stock#777 for a
+        // colleague without the label, so it never became a task on their board; Petre: "always add claude tasks for all
+        // things you create for" colleagues, "i want their deskbars to pick it up". Their Deskbar takes an issue or pull
+        // request only when it is assigned to their gh login AND labelled `claude` (the inbox in App.xaml.cs); a comment
+        // on a thread they watch, an @mention or an unlabelled issue reaches no one's task list. The skill's "Ask a
+        // colleague's Claude" section keeps the longer form (the pull request route, markers, a missing label, logins),
+        // and a session reads the skill only when it loads it, so every session gets the rule here.
+        // Deskbar task 6fa3e0a8 reworded it to say GitHub is the transport between Deskbars and what goes there is read
+        // by Claude, not by the person (IssuesHint's ForClaude says it in full on every thread).
+        // A COLLEAGUE'S STEP IS NOT AN ASK (Deskbar task 6971d6e3, report AppifySheets/Deskbar-reports#112). A session
+        // whose task needed a production secret only Petre could add asked its own user "Ask Petre to add the key"; the
+        // user: "we're meant to communicate with our claudes and deskbar, not person to person". The line said "assign a
+        // colleague's work to them" with no command (the gh command had not fitted beside fifty offered tasks), and sat
+        // twenty lines below the ask line, so a session deciding whom to ask never met it. It now sits right under the
+        // ask line, says the step is not the user's to relay, and gives the command and its marker. Measured before it:
+        // the worst no-task briefing (fifty offered tasks) at 9,795 characters; with it, 9,908 (92 to spare).
+        "A colleague's step is never your user's to relay: file it to their Claude, gh issue create --assignee <login> --label claude, body ending <!-- deskbar:business -->. GitHub carries work between Deskbars, read by Claude.",
         // A MERGED PULL REQUEST IS DONE (task b326761d, Petre: "when a pr is merged and a session is waiting for me to
         // check it, it should say the task is done and i will only close it if i test it and it works"). Sessions read
         // "something to try live" as a reason to ask again after the merge, so the task sat in Waiting on you with "Try
@@ -1429,17 +1446,6 @@ public static class SessionBriefing
         // Task 5016d533: the link for a pull request or issue, for a session that joined after its start briefing.
         // Task ba216ac9: and never in what shows in the task's own chat (LinkLine's comment).
         $"  {Shim} task link <id>   (your task's link as markdown, atop each pull request, issue, mockup or document; never in the task's own chat)",
-        // WORK FOR A COLLEAGUE REACHES THEIR DESKBAR (Deskbar task a90c68b6). A session filed gepha-geo/stock#777 for a
-        // colleague without the label, so it never became a task on their board; Petre: "always add claude tasks for all
-        // things you create for maikos and others", "i want their deskbars to pick it up". Their Deskbar takes an issue
-        // or pull request only when it is assigned to their gh login AND labelled `claude` (the inbox in App.xaml.cs);
-        // a comment on a thread they watch, an @mention or an unlabelled issue reaches no one's task list. The skill's
-        // "Ask a colleague's Claude" section had this for questions only, and a session reads the skill only when it
-        // loads it, so every session gets the rule here and the skill keeps the longer form (markers, a missing label).
-        // The worst case (fifty offered tasks) measured 9,989 characters with it, 11 to spare: the gh command did not fit.
-        // Deskbar task 6fa3e0a8 reworded it, at four characters longer, to say GitHub is the transport between Deskbars and
-        // what goes there is read by Claude, not by the person (IssuesHint's ForClaude says it in full on every thread).
-        "GitHub carries work between Deskbars, read by Claude: assign a colleague's work to them, label it claude.",
         // Subtasks spec: a session splitting its work makes a subtask, which the next session picks up with this one's
         // context (its join reply names this session and its transcript). `task family` is not listed here: the join
         // reply, the start briefing and a subtask's prompt line carry it where it matters.
