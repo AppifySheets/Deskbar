@@ -864,6 +864,8 @@ public sealed class ManagerActions : IDisposable
         bool Due(IReadOnlyCollection<ClaudeAgent> list) =>
             manager.State.Manager is { } now && now.SessionId == record.SessionId
             && queuedSends.Count == 0 && !openAfterWake
+            // Wakes still unread in its inbox would go with the cleared conversation's waiter (Retire): they go first.
+            && !inbox!.Unread(record.SessionId)
             && ManagerSweep.Due(now, list, today(), scheduler.Now,
                 manager.KnownWindows.Any(w => ManagerSession.IsWindow(w.ProcessPath, w.Title)), idleFor(), sessions.StopsAutomaticWork());
         if (!Due(listed)) return false;
