@@ -2090,6 +2090,8 @@ public sealed class ClaudeTaskActions : IDisposable
     {
         if (Current(taskId) is not { HasValue: true } found) return Result.Failure<IObservable<string>>($"No task with id {taskId}");
         var task = found.Value;
+        // RUN HERE (Deskbar task 385a564c, PageRuns has the story): no terminal, the output on the task's page as it comes.
+        if (run.InPage) return RunInPage(task, run);
         // ON THE SESSION'S MACHINE (server-first placement PR 3b, Petre's call 3): the session the command was written for runs
         // on a paired server, so the command runs there, headless, in that session's folder, and its output comes back over
         // the link (seams.RunHosted, the app's RemoteRunSender). The reply is the same one a run here makes.
@@ -2185,6 +2187,64 @@ public sealed class ClaudeTaskActions : IDisposable
             .TapError(e => SayAndTell(task.Id, $"Deskbar could not open the SSH terminal for the command:\n\n{e}"));
     }
 
+    // RUN HERE (Deskbar task 385a564c; PageRuns has the story). The run is shown on the task's page (PageRuns.Shared) and
+    // answers, as every run does, with the reply its output makes, once, when it ends.
+    //   A hosted session's command goes to its server as Run sends it (seams.RunHosted), with the pieces that come over
+    //   the link handed to the page instead of to a mirror window. The server cannot be asked to stop a run, so the page
+    //   offers no Stop for it.
+    //   A command for a session on this PC runs headless here through the runner a server uses for a hosted session's
+    //   command (seams.RunHeadless, Remote.HostedCommandRuns by default): the same wrapper scripts, no window, stdin closed.
+    //   Stop disposes that run, which kills its process tree and deletes its folder (HostedCommandRuns' finally); a
+    //   stopped run sends no reply.
+    // Every change of the page's run is scheduled on the UI scheduler, as PageRuns wants.
+    Result<IObservable<string>> RunInPage(TaskItem task, CommandToRun run)
+    {
+        var page = PageRuns.Shared.Start(task.Id, run);
+        ClickTrace.Write($"run here: task {task.Id.ToString()[..8]}, {CommandRun.NameOf(run.Shell)}, {run.Command.Length} characters");
+        if (RunSessionOf(task) is { HasValue: true, Value.Hosted: true } hosted)
+            return seams.RunHosted(task.Id, hosted.Value, run, new RunMirror(
+                    text => scheduler.Schedule(() => page.Append(text)),
+                    code => scheduler.Schedule(() => page.End(code)),
+                    why => scheduler.Schedule(() => page.Fail(why))))
+                .TapError(page.Fail);
+        var headless = seams.RunHeadless ?? new Remote.HostedCommandRuns(seams.RunTools, message => trace?.Invoke(message)).Run;
+        var request = new Deskbar.Hosting.HostedRunRequest(run.Shell.ToString(), run.Command, RunFolderOf(task), run.Private);
+        return Result.Success(Observable.Create<string>(observer =>
+        {
+            var output = new System.Text.StringBuilder();
+            var subscription = new SerialDisposable();
+            subscription.Disposable = headless(request).ObserveOn(scheduler).Subscribe(piece =>
+                {
+                    if (piece.Text.Length > 0)
+                    {
+                        output.Append(piece.Text);
+                        page.Append(piece.Text);
+                    }
+                    if (piece.ExitCode is not { } code) return;
+                    page.End(code);
+                    observer.OnNext(CommandRun.ReplyOf(run, output.ToString(), code));
+                    observer.OnCompleted();
+                },
+                e =>
+                {
+                    page.Fail($"It did not run: {e.Message}");
+                    observer.OnError(e);
+                },
+                () =>
+                {
+                    // Ended with no exit code: nothing to reply with.
+                    page.Fail("It ended without saying how.");
+                    observer.OnCompleted();
+                });
+            page.StopWith(() =>
+            {
+                subscription.Dispose();
+                observer.OnCompleted();
+            });
+            return subscription;
+        }));
+    }
+
     static void DeleteLater(string folder, TimeSpan after) =>
         _ = Task.Delay(after).ContinueWith(_ => Result.Try(() => System.IO.Directory.Delete(folder, recursive: true)), TaskScheduler.Default);
 
@@ -2202,7 +2262,10 @@ public sealed class ClaudeTaskActions : IDisposable
             () => run.OverSsh ? "" : DescribeLocalRun(taskId, run));
 
     string DescribeLocalRun(Guid taskId, CommandToRun run) =>
-        $"Run in {CommandRun.NameOf(CommandRun.ShellOn(run.Shell, seams.RunTools()))}, in a new terminal\n" +
+        $"Run in {CommandRun.NameOf(CommandRun.ShellOn(run.Shell, seams.RunTools()))}, " +
+        (run.InPage
+            ? "with no window: the output shows on this page, above the comment box, as it comes. A prompt for a key gets none: use Run for a command that asks\n"
+            : "in a new terminal\n") +
         $"Folder: {Current(taskId).Map(RunFolderOf).GetValueOrDefault(Home)}\n" +
         (run.Private
             ? "Private: only the exit code goes back to the session; the output stays in the terminal"
@@ -2729,6 +2792,13 @@ public sealed record ClaudeTaskSeams(
 
     /// <summary>The name of the server a hosted session runs on, for the mirror window of a run there (RemoteRunSender.NameOf).</summary>
     public Func<TaskSession, string> HostedServerName { get; init; } = _ => "the PC this session runs on";
+
+    /// <summary>
+    /// Runs a command headless on this PC for "Run here" (Deskbar task 385a564c, ClaudeTaskActions.RunInPage): its output
+    /// in pieces as it comes, the last with the exit code; a subscription is a run, and disposing it stops the run. Null,
+    /// the default, is Remote.HostedCommandRuns with RunTools, the runner a server uses for a hosted session's command.
+    /// </summary>
+    public Func<Deskbar.Hosting.HostedRunRequest, IObservable<Deskbar.Hosting.HostedRunPiece>>? RunHeadless { get; init; }
 
     /// <summary>The Run button's hover text for a hosted session's command: where it runs and how (RemoteRunSender.Describe).</summary>
     public Func<TaskSession, CommandToRun, string> DescribeHostedRun { get; init; } =

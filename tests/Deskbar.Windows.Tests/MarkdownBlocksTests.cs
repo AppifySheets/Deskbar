@@ -751,10 +751,12 @@ public class MarkdownBlocksTests
     // THE RUN BUTTON (Deskbar task 5b367f87): after a shell fence and a "! " line or span, never on other code, and only
     // where the caller gave a runner.
 
-    static IReadOnlyList<System.Windows.Controls.Border> RunButtons(FlowDocument document) =>
+    static IReadOnlyList<System.Windows.Controls.Border> RunButtons(FlowDocument document) => Buttons(document, MarkdownBlocks.RunButtonTag);
+
+    static IReadOnlyList<System.Windows.Controls.Border> Buttons(FlowDocument document, string tag) =>
         InlinesOf(document).SelectMany(Deep).OfType<InlineUIContainer>().Distinct()
             .Select(c => c.Child).OfType<System.Windows.Controls.Border>()
-            .Where(b => Equals(b.Tag, MarkdownBlocks.RunButtonTag)).ToList();
+            .Where(b => Equals(b.Tag, tag)).ToList();
 
     static (CommandRunner Runner, List<Deskbar.Core.Tasks.CommandToRun> Ran) Runner()
     {
@@ -802,6 +804,27 @@ public class MarkdownBlocksTests
             .ForEach(routed => Raise(buttons[1], routed));
 
         Assert.Equal(["git status", "git log"], ran.Select(r => r.Command));
+    });
+
+    // Deskbar task 385a564c, "Two separate buttons": on the task's own page (a runner that can show a run there) a command
+    // gets Run here beside Run, which runs it with InPage; a private command does not, nor does text anywhere else.
+    [Fact]
+    public void On_the_page_a_command_gets_run_here_beside_run() => StaThread.Run(() =>
+    {
+        var ran = new List<Deskbar.Core.Tasks.CommandToRun>();
+        var onPage = new CommandRunner(ran.Add, _ => "", InPage: true);
+        var document = MarkdownBlocks.Render("```pwsh\ngh run list\n```\n\n```pwsh private\nNew-Key\n```", note: _ => { }, run: onPage);
+
+        var here = Buttons(document, MarkdownBlocks.RunHereButtonTag);
+        Assert.Single(here);
+        Assert.Equal(2, RunButtons(document).Count);
+        new[] { UIElement.MouseLeftButtonDownEvent, UIElement.MouseLeftButtonUpEvent }.ToList().ForEach(routed =>
+            here[0].RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0,
+                System.Windows.Input.MouseButton.Left) { RoutedEvent = routed }));
+        Assert.Equal([new Deskbar.Core.Tasks.CommandToRun("gh run list", Deskbar.Core.Tasks.CommandShell.PowerShell, InPage: true)], ran);
+
+        var (elsewhere, _) = Runner();
+        Assert.Empty(Buttons(MarkdownBlocks.Render("```pwsh\ngh run list\n```", run: elsewhere), MarkdownBlocks.RunHereButtonTag));
     });
 
     [Fact]

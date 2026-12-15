@@ -310,6 +310,12 @@ public sealed class RemoteRunSender(TaskService tasks, IRemoteLink link, ISchedu
               (run.Private
                   ? "Private: only the exit code goes back to the session; the output stays in the terminal"
                   : "The output goes back to the session when it ends")
+            : run.InPage
+            ? $"Run on {NameOf(session)}, where this session runs, in {CommandRun.NameOf(run.Shell)}, with no window\n" +
+              "Folder: the session's folder there; a prompt for a key gets none\n" +
+              (run.Private
+                  ? "Private: only the exit code shows here and goes back to the session"
+                  : "The output shows on this page, above the comment box, as it comes, and goes back to the session when it ends")
             : $"Run on {NameOf(session)}, where this session runs, in {CommandRun.NameOf(run.Shell)}\n" +
         "Folder: the session's folder there; a prompt for a key gets none\n" +
         (run.Private

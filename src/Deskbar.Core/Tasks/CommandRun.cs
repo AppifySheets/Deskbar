@@ -58,8 +58,11 @@ public enum CommandShell
 /// said `private` (Deskbar-reports #82), so only the exit code goes back to the session, never the output.
 /// <paramref name="OverSsh"/>: asked from the Run button's right-click on a hosted session's command (Deskbar task
 /// 3cd9ec44): the command runs on the server in a terminal here that logs in over SSH, so it can be typed into.
+/// <paramref name="InPage"/>: asked from the "Run here" button beside Run (Deskbar task 385a564c): the command runs with no
+/// window, headless as a hosted session's run does, and its output shows as it comes on the task's own page
+/// (PageRuns in the App), above the comment box, instead of in a terminal.
 /// </summary>
-public sealed record CommandToRun(string Command, CommandShell Shell, bool Private = false, bool OverSsh = false);
+public sealed record CommandToRun(string Command, CommandShell Shell, bool Private = false, bool OverSsh = false, bool InPage = false);
 
 /// <summary>
 /// The programs a run needs on this machine: the PowerShell that drives every run (pwsh.exe or powershell.exe), and Git
