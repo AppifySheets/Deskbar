@@ -89,6 +89,32 @@ public class InboxPlacementTests
         Assert.Equal(CoreApisCheckout, place.Folder);
     }
 
+    // Deskbar task 5ae73526: stock#716 came in minutes after a one-off task filed in no workspace had a session in the
+    // stock clone, and copied its "no workspace". The folder is still the newest session's; the workspace is the newest
+    // filed task's in a clone of the repository.
+    [Fact]
+    public void A_newest_session_whose_task_is_in_no_workspace_leaves_the_workspace_to_the_newest_filed_one()
+    {
+        Worked(Gph, CoreApisCheckout);
+        Worked(Maybe<Guid>.None, CoreApisCheckout + @"\.claude\worktrees\one-off");
+
+        var place = InboxPlacement.Place(["gepha-geo/core-apis"], Homes(Maybe<string>.None), tasks.Board, OriginOf, _ => true, _ => true);
+
+        Assert.Equal(Gph, place.Workspace);
+        Assert.Equal(CoreApisCheckout, place.Folder);
+    }
+
+    [Fact]
+    public void A_repository_only_unfiled_tasks_ran_in_still_places_in_no_workspace()
+    {
+        Worked(Maybe<Guid>.None, CoreApisCheckout);
+
+        var place = InboxPlacement.Place(["gepha-geo/core-apis"], Homes(Maybe<string>.None), tasks.Board, OriginOf, _ => true, _ => true);
+
+        Assert.False(place.Workspace.HasValue);
+        Assert.Equal(CoreApisCheckout, place.Folder);
+    }
+
     [Fact]
     public void A_session_folder_that_is_gone_is_passed_over_for_an_older_one_that_is_there()
     {
