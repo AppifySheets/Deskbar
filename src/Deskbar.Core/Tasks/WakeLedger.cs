@@ -122,6 +122,11 @@ public enum WakeReason
     /// over the whole board (ManagerSweep).
     /// </summary>
     ManagerSweep,
+    /// <summary>
+    /// Added for Deskbar task 9a61011a: the user asked the task inspector to look over the board now (`task manager
+    /// inspect`, the manager page's Inspect button), and the manager was woken with its findings (TaskInspection).
+    /// </summary>
+    ManagerInspect,
 }
 
 /// <summary>One wake: when it was issued, the session, its task (none for the manager) and why.</summary>
@@ -178,6 +183,7 @@ public static class WakeLedger
         [WakeReason.ClosingQuestion] = "closing-question",
         [WakeReason.LeftInInbox] = "left-in-inbox",
         [WakeReason.ManagerSweep] = "manager-sweep",
+        [WakeReason.ManagerInspect] = "manager-inspect",
     }.ToImmutableDictionary();
 
     static readonly ImmutableDictionary<string, WakeReason> ByName =

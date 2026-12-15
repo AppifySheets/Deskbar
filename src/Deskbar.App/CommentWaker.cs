@@ -2340,6 +2340,15 @@ sealed class CommentWaker : IDisposable
     // every queued start behind a wait of hours (ClaudeSessions.Waiting).
     public int HeldCount => held.Count(h => !heldByYou(h.TaskId) && !h.WaitsForLimits && h.ColdReason is null);
 
+    /// <summary>
+    /// The messages HeldCount counts, each with its task, what it is and how long it has waited, for the task inspector
+    /// (Deskbar task 9a61011a, TaskInspection's HeldWake). UI thread only, as `held` and `heldSince` are.
+    /// </summary>
+    public IReadOnlyList<HeldWake> HeldWakes() =>
+        held.Where(h => !heldByYou(h.TaskId) && !h.WaitsForLimits && h.ColdReason is null)
+            .Select(h => new HeldWake(h.TaskId, h.What, Waited(h)))
+            .ToList();
+
     // `cold`: why it waits when the setting's line holds it (HeldCold) rather than a slot, for the usage log and the trace.
     void Hold(Delivery delivery, Maybe<string> cold = default)
     {

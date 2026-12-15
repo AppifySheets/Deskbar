@@ -1,0 +1,201 @@
+using CSharpFunctionalExtensions;
+using System.Text;
+
+namespace Deskbar.Core.Tasks;
+
+// THE TASK INSPECTOR: WHAT IS WRONG ACROSS THE BOARD, FOUND WITHOUT A MODEL (Deskbar task 9a61011a). Asked for on the
+// "every slot is free" task (d9e8af73), where six release-run nudges sat under "Waiting for a slot" for an hour after a
+// Deskbar restart until the user started them by hand. The user: a periodic inspector that "goes through every open task,
+// finds what is wrong (a wake held while slots are free, a stuck session, a merged PR nobody finishes, a red main nobody
+// takes), files a task or an issue for each problem, starts it, and nudges the affected tasks or the user. It does what
+// the user does by hand today. Also a button or menu item in Deskbar to run it on demand".
+//
+// NOT A SECOND MECHANISM. The task asked to build on the timed sweep (task 636e2394, ManagerSweep), not beside it. So the
+// split is the one the sweep already has for shared pull requests: Deskbar finds the problems here, deterministically,
+// from what it already knows (the board, the repo watch, the held messages, the sessions list); the manager, which can
+// read a transcript, judge, comment, file and start, acts on them. The findings ride two roads:
+//   * the timed sweep's message (ManagerSweep.Message), every three hours when the manager is idle;
+//   * on demand, `deskbar task manager inspect` or the manager page's Inspect button (ManagerActions.Inspect), which wakes
+//     the manager with Wake(findings) by the usage alert's road, so the manager's conversation is kept.
+//
+// THE FOUR CHECKS (Find). Each has a grace period, so a problem a running rule is about to settle is not reported:
+//   * HeldWake: a message to a session held for HeldAfter. Deskbar only holds a message for a slot, so one held that
+//     long means either the slots are full of sessions that only wait (the d9e8af73 case: idle sessions counted as
+//     running after a restart) or a slot is free and the release did not fire (a Deskbar bug). Both are shown with the
+//     slot count, so the manager can tell them apart.
+//   * Stuck: a task's live session listed busy in one turn for StuckAfter with nothing said on the task in that time.
+//     The stall rule (StalledTasks) already handles a session whose turn ENDED quietly; a turn that never ends is what
+//     it cannot see.
+//   * MergedUnfinished: an open, not Done task of a session whose every pull request GitHub says merged, quiet for
+//     MergedAfter. The release, deploy and done steps are the session's; nobody else notices they never came.
+//   * RedMainUntaken: a repository's main red for RedAfter with no task owning the fix (RedMain.Owner and Awaits empty,
+//     or the owner no longer in flight). The repo watch hands the fix to the task whose merge broke it; a red main from
+//     elsewhere (a push, a scheduled run) has nobody.
+//
+// A PURE CLASS: the facts come in (InspectionFacts), the findings go out. ManagerActions gathers the facts.
+
+/// <summary>What the inspector found wrong, one problem each.</summary>
+public enum FindingKind { HeldWake, Stuck, MergedUnfinished, RedMainUntaken }
+
+/// <summary>
+/// One problem: its kind, the task it is about (none for a red main nobody owns), and the line the manager reads, which
+/// already names the task by its short id and title.
+/// </summary>
+public sealed record Finding(FindingKind Kind, Maybe<Guid> TaskId, string Line);
+
+/// <summary>A message to a session Deskbar holds for a slot (CommentWaker's held list): its task, what it is and how long it waited.</summary>
+public sealed record HeldWake(Guid TaskId, string What, TimeSpan Waited);
+
+/// <summary>
+/// Everything the inspector reads, gathered by the app at one moment.
+/// <paramref name="Held"/> leaves out messages the user held and ones waiting for the usage limit (CommentWaker.HeldCount's
+/// own filter): those wait on purpose. <paramref name="Running"/> and <paramref name="Cap"/> are the sessions counted as
+/// running and the most that may run (ClaudeSessions). <paramref name="TurnsStarted"/> is when each session's current
+/// turn began, by session id (TaskService.TurnsStarted).
+/// </summary>
+public sealed record InspectionFacts(
+    TaskBoard Board,
+    RepoWatchState Watch,
+    IReadOnlyCollection<ClaudeAgent> Listed,
+    IReadOnlyList<HeldWake> Held,
+    int Running,
+    int Cap,
+    IReadOnlyDictionary<string, DateTimeOffset> TurnsStarted,
+    Func<PullRequestLink, Maybe<PullRequestState>> StateOf,
+    DateTimeOffset Now);
+
+public static class TaskInspection
+{
+    /// <summary>A held message is a problem once it waited this long: a slot turns over in minutes on a normal day.</summary>
+    public static readonly TimeSpan HeldAfter = TimeSpan.FromMinutes(30);
+
+    /// <summary>A session busy in one turn this long with nothing said on its task is a problem.</summary>
+    public static readonly TimeSpan StuckAfter = TimeSpan.FromHours(3);
+
+    /// <summary>A task whose work merged and that has been quiet this long is a problem: release, deploy and done take less.</summary>
+    public static readonly TimeSpan MergedAfter = TimeSpan.FromHours(2);
+
+    /// <summary>A red main nobody owns this long is a problem; the repo watch hands a fix out at its next poll when it can.</summary>
+    public static readonly TimeSpan RedAfter = TimeSpan.FromMinutes(30);
+
+    /// <summary>At most this many findings of one kind go into a message, so a bad hour stays readable.</summary>
+    public const int PerKind = 10;
+
+    /// <summary>Every problem found, in the order of FindingKind, oldest first within a kind.</summary>
+    public static IReadOnlyList<Finding> Find(InspectionFacts facts)
+    {
+        var open = facts.Board.Tasks.Where(t => t.IsOpen).ToDictionary(t => t.Id);
+        return HeldWakes(facts, open)
+            .Concat(Stuck(facts, open))
+            .Concat(MergedUnfinished(facts, open))
+            .Concat(RedMainsUntaken(facts, open))
+            .ToList();
+    }
+
+    // HeldWake: one line per task (a task can have several messages held), its longest wait, a closed task's left out
+    // (the waker drops those on its next pass).
+    static IEnumerable<Finding> HeldWakes(InspectionFacts facts, IReadOnlyDictionary<Guid, TaskItem> open) =>
+        facts.Held
+            .Where(h => h.Waited >= HeldAfter && open.ContainsKey(h.TaskId))
+            .GroupBy(h => h.TaskId)
+            .Select(g => g.MaxBy(h => h.Waited)!)
+            .OrderByDescending(h => h.Waited)
+            .Select(h => new Finding(FindingKind.HeldWake, h.TaskId,
+                $"{Name(open[h.TaskId])}: its {h.What} has waited {Took(h.Waited)} for a slot"));
+
+    // Stuck: the task's live session, found in the list by its id, busy with a process, its turn older than StuckAfter
+    // and the task unchanged for as long. A turn with no start mark (a restart lost it) counts from the task's own last
+    // change only. A task waiting on the user is the user's, not stuck.
+    static IEnumerable<Finding> Stuck(InspectionFacts facts, IReadOnlyDictionary<Guid, TaskItem> open) =>
+        open.Values
+            .Where(t => t.Status == TaskStatus.InProgress && t.Question.HasNoValue && facts.Now - t.UpdatedAt >= StuckAfter)
+            .SelectMany(t => t.Sessions.Where(s => s.IsLive)
+                .Where(s => facts.Listed.Any(a => a.SessionId == s.Id && a.HasProcess && a.Busy && !a.WaitsOnPrompt))
+                .Where(s => !facts.TurnsStarted.TryGetValue(s.Id, out var began) || facts.Now - began >= StuckAfter)
+                .Take(1)
+                .Select(s => (Task: t, Quiet: facts.Now - Later(t.UpdatedAt, facts.TurnsStarted.GetValueOrDefault(s.Id)), Session: s.Id)))
+            .OrderByDescending(x => x.Quiet)
+            .Select(x => new Finding(FindingKind.Stuck, x.Task.Id,
+                $"{Name(x.Task)}: its session {x.Session[..8]} has been busy in one turn with nothing said on the task for {Took(x.Quiet)}"));
+
+    // MergedUnfinished: a Claude task in flight (RepoWatch.Flying: open, not Done, not between runs) with at least one
+    // pull request, each either merged or closed unmerged, at least one merged, by the repo watch's word (Seen) or the
+    // running-change watch's (StateOf), and the task quiet for MergedAfter. One still open, or unknown, is not finished
+    // work. A question to the user puts the next move with the user.
+    static IEnumerable<Finding> MergedUnfinished(InspectionFacts facts, IReadOnlyDictionary<Guid, TaskItem> open) =>
+        open.Values
+            .Where(t => RepoWatch.Flying(t) && t.Question.HasNoValue && t.PullRequests.Count > 0 && facts.Now - t.UpdatedAt >= MergedAfter)
+            .Select(t => (Task: t, States: t.PullRequests.Select(l => StateOf(facts, l)).ToList()))
+            .Where(x => x.States.All(s => s is { HasValue: true, Value: PullRequestState.Merged or PullRequestState.Closed })
+                && x.States.Any(s => s is { HasValue: true, Value: PullRequestState.Merged }))
+            .OrderBy(x => x.Task.UpdatedAt)
+            .Select(x => new Finding(FindingKind.MergedUnfinished, x.Task.Id,
+                $"{Name(x.Task)}: {string.Join(", ", x.Task.PullRequests.Select(l => l.Label))} merged, and the task has been quiet for {Took(facts.Now - x.Task.UpdatedAt)} without being marked done"));
+
+    // RedMainUntaken: a red main with no owner and nobody awaiting it, or one whose owner is no longer in flight (Done,
+    // closed or gone: a record can outlive its owner, RedMainNotices reads it the same way).
+    static IEnumerable<Finding> RedMainsUntaken(InspectionFacts facts, IReadOnlyDictionary<Guid, TaskItem> open) =>
+        facts.Watch.RedMains
+            .Where(pair => facts.Now - pair.Value.At >= RedAfter)
+            .Where(pair => !Taken(pair.Value.Owner, open) && !Taken(pair.Value.Awaits, open))
+            .OrderBy(pair => pair.Value.At)
+            .Select(pair => new Finding(FindingKind.RedMainUntaken, Maybe<Guid>.None,
+                $"{pair.Key} {pair.Value.Branch} has been red for {Took(facts.Now - pair.Value.At)} with no task fixing it"
+                + (pair.Value.Checks.Count > 0 ? $" (failed: {string.Join(", ", pair.Value.Checks)})" : "")
+                + (pair.Value.Url.Length > 0 ? $": {pair.Value.Url}" : "")));
+
+    static bool Taken(Maybe<Guid> id, IReadOnlyDictionary<Guid, TaskItem> open) =>
+        id.HasValue && open.GetValueOrDefault(id.Value) is { } task && RepoWatch.Flying(task);
+
+    // What GitHub last said about a pull request: the repo watch's Seen first (it follows tasks in flight), else the
+    // running-change watch's answer.
+    static Maybe<PullRequestState> StateOf(InspectionFacts facts, PullRequestLink link) =>
+        facts.Watch.Seen.TryGetValue(link.Key, out var seen) ? Maybe.From(seen) : facts.StateOf(link);
+
+    static DateTimeOffset Later(DateTimeOffset a, DateTimeOffset b) => a > b ? a : b;
+
+    static string Name(TaskItem task) => $"{task.Id.ToString()[..8]} \"{task.Title}\"";
+
+    /// <summary>A duration as the manager reads it: "45 minutes", "3 hours", "2 days".</summary>
+    public static string Took(TimeSpan span) =>
+        span.TotalHours >= 48 ? $"{(int)span.TotalDays} days"
+        : span.TotalMinutes >= 120 ? $"{(int)span.TotalHours} hours"
+        : $"{Math.Max(1, (int)span.TotalMinutes)} minutes";
+
+    /// <summary>
+    /// The findings as a section of a manager message: a heading line, each kind with what to do about it, and at most
+    /// PerKind lines of a kind. Empty when nothing was found.
+    /// </summary>
+    public static string Section(IReadOnlyList<Finding> findings, int running, int cap)
+    {
+        if (findings.Count == 0) return "";
+        var text = new StringBuilder().AppendLine("Deskbar's inspector found these problems. Look at each before you act; a finding can be stale by the time you read it.");
+        var byKind = findings.GroupBy(f => f.Kind).ToDictionary(g => g.Key, g => g.ToList());
+        Kind(FindingKind.HeldWake,
+            $"Messages held for a slot for {Took(HeldAfter)} or more ({running} of {cap} sessions count as running). If a slot is free, Deskbar failed to release them: send each with task start <id> --anyway and report it with deskbar report -. If none is free, check whether the running sessions are really working; ones that only wait on a Monitor or CI hold slots for nothing, and then start the held tasks with task start <id> --anyway.");
+        Kind(FindingKind.Stuck,
+            "Sessions busy in one turn for hours with nothing said on their task. Read the end of each transcript. If it is working, leave it; if it is stuck, comment on its task (task comment <id> -) with what you saw; if it is hung, ask the user with task ask whether to restart it.");
+        Kind(FindingKind.MergedUnfinished,
+            "Tasks whose pull requests merged but that were never finished. Nudge each with one comment (task comment <id> -) to finish in order: the release run, task deployed, task done.");
+        Kind(FindingKind.RedMainUntaken,
+            "Red mains that no task is fixing. For each, file one task that fixes it (task add - --workspace <the repository's workspace>, naming the failed run), then start it with task start <id>. Check task overview first that no task already works on it.");
+        return text.ToString();
+
+        void Kind(FindingKind kind, string what)
+        {
+            if (!byKind.TryGetValue(kind, out var lines)) return;
+            text.AppendLine(what);
+            lines.Take(PerKind).ToList().ForEach(f => text.AppendLine($"- {f.Line}"));
+            if (lines.Count > PerKind) text.AppendLine($"- and {lines.Count - PerKind} more like these.");
+        }
+    }
+
+    /// <summary>
+    /// The on-demand inspection's whole message to the manager (ManagerActions.Inspect): a wake, so the turn counts as one,
+    /// then the findings, or a line saying there were none (the user pressed the button: they hear that it ran).
+    /// </summary>
+    public static string Message(IReadOnlyList<Finding> findings, int running, int cap) =>
+        findings.Count == 0
+            ? $"{ManagerWakes.Prefix} Inspect. The user asked Deskbar's inspector to look over the board; it found nothing wrong (no message held for a slot, no session stuck in a turn, no merged work left unfinished, no red main without an owner). Tell the user so in one line, and look over the board yourself only if they asked for more."
+            : $"{ManagerWakes.Prefix} Inspect. The user asked Deskbar's inspector to look over the board now.\n{Section(findings, running, cap)}Never close a task or mark one a duplicate. End with one line: what you did about each.";
+}

@@ -102,8 +102,12 @@ public static class ManagerSweep
             .ToList();
     }
 
-    /// <summary>The sweep's message: the manager's first turn in its fresh conversation (see the header's "WHAT").</summary>
-    public static string Message(TaskBoard board)
+    /// <summary>
+    /// The sweep's message: the manager's first turn in its fresh conversation (see the header's "WHAT").
+    /// <paramref name="inspection"/> is the task inspector's section (TaskInspection.Section, task 9a61011a), empty when
+    /// it found nothing; it goes after the shared pull requests, before the closing rules.
+    /// </summary>
+    public static string Message(TaskBoard board, string inspection = "")
     {
         var pairs = SharedPullRequests(board);
         var text = new StringBuilder()
@@ -120,6 +124,8 @@ public static class ManagerSweep
                 $"- {Short(pair.Waiting)} \"{pair.Waiting.Title}\" names {pair.Link.Label}, the pull request of {Short(pair.Owner)} \"{pair.Owner.Title}\""));
             if (pairs.Count > PairsListed) text.AppendLine($"- and {pairs.Count - PairsListed} more like these; the overview shows them.");
         }
+        // The inspector's findings (task 9a61011a): problems Deskbar found without a model, each with what to do.
+        text.Append(inspection);
         return text
             .AppendLine("Never close a task or mark one a duplicate. Two tasks that look like one job go to the user: one task ask naming every such pair, once.")
             .Append("End with one line: what you did, or \"Sweep: nothing found.\"")
