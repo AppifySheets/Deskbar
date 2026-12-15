@@ -342,6 +342,18 @@ public sealed class InboxRulesTests
     public void Tracker_key_opens_the_title_or_sits_in_brackets(string title, string? key) =>
         Assert.Equal(key, InboxRules.TrackerKeyOf(title).GetValueOrDefault());
 
+    // Deskbar task a642523f: a task made from a GitHub thread says so at the front of its title, "GH-" and the number.
+    [Theory]
+    [InlineData("Prepared downloads", "GH-773 Prepared downloads")]
+    [InlineData("WEB-728 Prepared downloads", "GH-773 WEB-728 Prepared downloads")]
+    [InlineData("  Padded title ", "GH-773 Padded title")]
+    [InlineData("GH-773 Already marked", "GH-773 Already marked")]
+    [InlineData("gh-773 marked in lower case", "gh-773 marked in lower case")]
+    [InlineData("GH-7730 Another thread's number", "GH-773 GH-7730 Another thread's number")]
+    [InlineData("", "GH-773 stock#773")]
+    public void Task_title_opens_with_the_GitHub_mark_and_the_number(string title, string expected) =>
+        Assert.Equal(expected, InboxRules.TaskTitle(Pull(title)));
+
     [Fact]
     public void Person_leaves_out_a_name_that_only_repeats_the_login() =>
         Assert.Equal("plain", InboxRules.Person("plain", Names("plain")));
