@@ -182,6 +182,11 @@ public sealed class HostedCallRunner : IDisposable
         var first = starts.WaitsFor(call.TaskId, server) && sessions.All(p => p.Session.Hosted);
         if (!(known || listed || first))
             return Refuse($"session {call.SessionId} is not one this PC sent to {MachineOf(server, "this server")}");
+        // A session that continued on this PC while this server was away (Deskbar task b7135fd2, SessionMover.ContinueHere):
+        // its entry names this PC, and the copy the server still lists is ended once it is back. Its calls meanwhile would
+        // write that copy's lines and notes on the task and name the server as the session's host again (review finding 1).
+        if (!known && sessions.Any(p => !p.Session.Hosted))
+            return Refuse($"session {call.SessionId} continues on this PC now; its copy on {MachineOf(server, "this server")} is ended");
 
         tasks.RunsOn(call.SessionId, server);
         if (!known) starts.JoinEarly(call.TaskId, call.SessionId, server);

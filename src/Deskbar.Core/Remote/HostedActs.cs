@@ -78,15 +78,15 @@ public sealed record HostedActQueue(ValueList<PendingAct> Pending)
 
     /// <summary>
     /// The comments to continue on this PC (see above), oldest first. Only:
-    ///   * comments that carry the user's own comments (Deskbar's own messages, stops and ends keep waiting for the server);
-    ///   * acts never sent (NextSend still at Queued): one sent once may have reached the server before the link dropped,
-    ///     and handing it over too would deliver it twice;
+    ///   * comments that carry the user's own comments (Deskbar's own messages, stops and ends do not start a hand-over);
+    ///   * sent or not: one sent once whose answer never came may have reached the server's copy, but that copy is ended
+    ///     once the server is back (review finding 2), so whatever it got there is lost unless it comes here too;
     ///   * for a server not connected now (<paramref name="connected"/> no) and away AwayBeforeHere: counted from when it was
     ///     last heard (<paramref name="lastSeen"/>, kept across a dropped link), or from when the act was queued when this
     ///     PC has not heard it since it started.
     /// </summary>
     public IReadOnlyList<PendingAct> AwayTooLong(DateTimeOffset now, Func<Guid, bool> connected, Func<Guid, DateTimeOffset?> lastSeen) =>
-        Pending.Where(p => p.Act.Kind == HostedActKind.Comment && p.Comments.Count > 0 && p.NextSend <= p.Queued
+        Pending.Where(p => p.Act.Kind == HostedActKind.Comment && p.Comments.Count > 0
                            && !connected(p.Server) && now - (lastSeen(p.Server) ?? p.Queued) >= AwayBeforeHere)
             .OrderBy(p => p.Queued)
             .ToList();

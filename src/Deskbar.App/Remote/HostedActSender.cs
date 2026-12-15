@@ -194,9 +194,11 @@ public sealed class HostedActSender : IDisposable
         // Said on the task while the server is away, so a comment is not taken for lost. With the hand-over wired (Deskbar
         // task b7135fd2) the line says what happens if it stays away; one away long enough already continues here in the
         // Pump below, whose own line says so, so this one is left out then.
+        // A session whose hand-over was refused (handOverRefused) waits for its server, and the line says only that.
+        var handsOver = ContinueHere is not null && !handOverRefused.ContainsKey(session.Id) && !UserEndWaits(session.Id);
         if (!Connected(session.Host.Value) && kind == HostedActKind.Comment && comments.Count > 0
-            && !(ContinueHere is not null && queue.AwayTooLong(ui.Now, Connected, LastSeenOf).Any(p => p.Act.Id == act.Id)))
-            tasks.Note(taskId, ContinueHere is null
+            && !(handsOver && queue.AwayTooLong(ui.Now, Connected, LastSeenOf).Any(p => p.Act.Id == act.Id)))
+            tasks.Note(taskId, !handsOver
                 ? $"{MachineOf(session.Host.Value)} is not connected; the comment goes as soon as it is."
                 : $"{MachineOf(session.Host.Value)} is not connected; the comment goes as soon as it is, or Claude continues on this PC if it is still away in a few minutes.");
         Pump();
@@ -243,10 +245,22 @@ public sealed class HostedActSender : IDisposable
     /// </summary>
     public Func<Guid, string, Guid, string, Result<Task<Result<string>>>>? ContinueHere { get; set; }
 
-    // The sessions whose hand-over was refused, by session id, with when: tried again only after RetryHandOver, so a pump
-    // every Tick does not write the same refusal into the thread. UI thread only.
+    // The sessions whose hand-over was refused, by session id, with when: tried again only after RetryHandOver, quietly,
+    // so neither a pump every Tick nor the retries write the same refusal into the thread again (review finding 3). Kept
+    // until a hand-over goes. UI thread only.
     ImmutableDictionary<string, DateTimeOffset> handOverRefused = ImmutableDictionary<string, DateTimeOffset>.Empty;
     static readonly TimeSpan RetryHandOver = TimeSpan.FromMinutes(30);
+
+    // The End queued for a copy left on an away server (PendingAct.Reason): its answer only says the copy went.
+    const string CopyLeftBehind = "CopyLeftBehind";
+
+    // When this sender started: a server not heard since counts as away from then, not from a comment queued before a
+    // restart of this PC (review finding 5), so a server gets AwayBeforeHere to connect after this PC starts.
+    readonly DateTimeOffset started = DateTimeOffset.UtcNow;
+
+    // His own End waiting for the server (review finding 7): he asked for the session to end, so it does not continue here.
+    bool UserEndWaits(string sessionId) =>
+        queue.Pending.Any(p => p.Act.SessionId == sessionId && p.Act.Kind == HostedActKind.End && p.Reason != CopyLeftBehind);
 
     // The comments whose server has been away AwayBeforeHere go to this PC instead, one hand-over per session carrying all
     // of its waiting comments. They leave the queue before the move begins, so a server that connects meanwhile cannot get
@@ -258,6 +272,7 @@ public sealed class HostedActSender : IDisposable
         queue.AwayTooLong(ui.Now, Connected, LastSeenOf)
             .GroupBy(p => (p.Act.TaskId, p.Act.SessionId, p.Server))
             .Where(g => !(handOverRefused.TryGetValue(g.Key.SessionId, out var at) && ui.Now - at < RetryHandOver))
+            .Where(g => !UserEndWaits(g.Key.SessionId))
             .ToList()
             .ForEach(group =>
             {
@@ -266,13 +281,17 @@ public sealed class HostedActSender : IDisposable
                 var began = ContinueHere(group.Key.TaskId, group.Key.SessionId, group.Key.Server, string.Join("\n\n", acts.Select(p => p.Act.Text)));
                 if (began.IsFailure)
                 {
+                    var told = handOverRefused.ContainsKey(group.Key.SessionId);
                     handOverRefused = handOverRefused.SetItem(group.Key.SessionId, ui.Now);
                     trace($"hosted acts: {group.Key.SessionId} not continued here: {began.Error}");
-                    tasks.Note(group.Key.TaskId, $"{machine} is still away, and Claude could not continue on this PC ({began.Error}). The comment goes once {machine} is back.");
+                    if (!told)
+                        tasks.Note(group.Key.TaskId, $"{machine} is still away, and Claude could not continue on this PC ({began.Error}). The comment goes once {machine} is back.");
                     return;
                 }
                 handOverRefused = handOverRefused.Remove(group.Key.SessionId);
-                queue = queue.Without(acts.Select(p => p.Act.Id).ToList());
+                // Every other act for the session goes too (review finding 2): Deskbar's own messages and a stop were for the
+                // copy there, which is ended once it is back, and a message would only resume it first.
+                queue = queue.Without(queue.Pending.Where(p => p.Act.SessionId == group.Key.SessionId).Select(p => p.Act.Id).ToList());
                 Save();
                 trace($"hosted acts: {acts.Count} comment(s) for {group.Key.SessionId} handed to this PC, {machine} is away");
                 began.Value.ToObservable().ObserveOn(ui).Subscribe(went => went.Match(
@@ -281,14 +300,31 @@ public sealed class HostedActSender : IDisposable
                         tasks.MarkComments(acts.SelectMany(p => p.Comments).ToList(), CommentMark.Read);
                         tasks.Note(group.Key.TaskId, line);
                         // The session's copy there, if that PC only slept: ended once it connects, as Stop's and End's acts wait.
-                        Queue(group.Key.TaskId, new TaskSession(group.Key.SessionId, "", ui.Now, Maybe<DateTimeOffset>.None) { Host = group.Key.Server }, HostedActKind.End, "", []);
+                        EndCopy(group.Key.TaskId, group.Key.SessionId, group.Key.Server);
                     },
-                    error => tasks.Note(group.Key.TaskId, $"{machine} is away, and Claude did not continue on this PC: {error}. Comment again to try once more.")));
+                    error =>
+                    {
+                        tasks.Note(group.Key.TaskId, $"{machine} is away, and Claude did not continue on this PC: {error}. Comment again to try once more.");
+                        // A move that failed after the entry left the server (its resume, say) still leaves a copy there
+                        // nothing else would end (review finding 6).
+                        if (tasks.Board.Tasks.FirstOrDefault(t => t.Id == group.Key.TaskId)?.Sessions.LastOrDefault(s => s.Id == group.Key.SessionId) is { Hosted: false })
+                            EndCopy(group.Key.TaskId, group.Key.SessionId, group.Key.Server);
+                    }));
             });
     }
 
-    // When the server was last heard while connected (kept across a dropped link); null before it ever connected here.
-    DateTimeOffset? LastSeenOf(Guid server) => link.Servers.FirstOrDefault(s => s.Id == server)?.LastSeen;
+    // The copy of a session left on an away server: an End that waits for it, answered as a copy's (CopyLeftBehind).
+    void EndCopy(Guid taskId, string sessionId, Guid server)
+    {
+        var act = new HostedAct(Guid.NewGuid(), taskId, sessionId, HostedActKind.End, "");
+        queue = queue.With(new PendingAct(act, server, [], ui.Now, ui.Now) { Reason = CopyLeftBehind });
+        Save();
+        trace($"hosted acts: end {act.Id:N} queued for the copy of {sessionId} on {MachineOf(server)}");
+    }
+
+    // When the server was last heard while connected (kept across a dropped link), or when this sender started when it has
+    // not been heard since (review finding 5).
+    DateTimeOffset? LastSeenOf(Guid server) => link.Servers.FirstOrDefault(s => s.Id == server)?.LastSeen ?? started;
 
     // Connected and able to take acts.
     bool Connected(Guid server) =>
@@ -386,7 +422,9 @@ public sealed class HostedActSender : IDisposable
                 break;
             // The copy of a session that continued on this PC while its server was away (Deskbar task b7135fd2, HandOver):
             // its entry names this PC now, so the answer only says the copy there went, and the session here runs on.
-            case HostedActKind.End when tasks.HostOf(pending.Act.SessionId) != Maybe.From(server):
+            // Told by the act itself, not by HostOf (review finding 1): a late call of the copy, or another task's entry of
+            // the same session, can make HostOf name the server again.
+            case HostedActKind.End when pending.Reason == CopyLeftBehind:
                 tasks.Note(taskId, $"The copy of session {Short(pending.Act.SessionId)} left on {machine} was ended there, now that {machine} is back. " +
                                    $"Any work it had not pushed is still in its folder there.");
                 break;
