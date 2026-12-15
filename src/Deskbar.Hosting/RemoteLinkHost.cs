@@ -213,6 +213,8 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
                 LinkFeatures.AttendedRun,
                 // Task 203b7362: a session's unpushed work moves with it (WorkWant, TranscriptPut.Work, StartHosted.CarriesWork).
                 LinkFeatures.WorkCarry,
+                // Task 02a17107: a hosted session's screen is read here on the client's asking (HostedActKind.Screen).
+                LinkFeatures.ReadScreen,
             ],
             Host = new HostInfo(HostOs.Current, Environment.MachineName, appVersion, []),
         };

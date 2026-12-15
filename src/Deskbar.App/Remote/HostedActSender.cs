@@ -131,6 +131,41 @@ public sealed class HostedActSender : IDisposable
 
     static readonly TimeSpan IntoTurnWithin = TimeSpan.FromSeconds(30);
 
+    /// <summary>
+    /// A message the server delivered for the session's next turn (Deskbar task 02a17107): the task, the session, when its
+    /// act was queued, and how it went (into the inbox, or by a resume), for ClaudeSessions' landing check
+    /// (ClaudeSessions.ExpectTurn). Set by the App; none, nothing watches it.
+    /// </summary>
+    public Action<Guid, string, DateTimeOffset, LandingRoad>? Landing { get; set; }
+
+    // The landing road for a Comment act's answer: the inbox is a hand-over, every road that resumed the session is a
+    // resume; anything else (refused, or a road this build does not know) is not watched.
+    static Maybe<LandingRoad> LandingRoadOf(string road) => road switch
+    {
+        HostedActRoad.Inbox => LandingRoad.Handover,
+        HostedActRoad.Resumed or HostedActRoad.StoppedAndResumed or HostedActRoad.Restarted
+            or HostedActRoad.StoppedForComment or HostedActRoad.RestartedForComment => LandingRoad.Resume,
+        _ => Maybe<LandingRoad>.None,
+    };
+
+    /// <summary>
+    /// What the hosted session's screen waits on, read by its server (HostedActKind.Screen, Deskbar task 02a17107). Unknown
+    /// when the server is not connected, does not list LinkFeatures.ReadScreen (an older one), or does not answer in time.
+    /// Completes on the UI thread.
+    /// </summary>
+    public async Task<ScreenWait> ReadScreen(Guid taskId, TaskSession session)
+    {
+        if (!session.Host.HasValue || link.Servers.FirstOrDefault(s => s.Id == session.Host.Value) is not { } server
+            || !server.Offers(LinkFeatures.ReadScreen))
+            return ScreenWait.Unknown;
+        var answer = await Ask(taskId, session, HostedActKind.Screen, "", ScreenWithin);
+        if (answer.IsFailure) trace($"hosted acts: the screen of {session.Id} was not read: {answer.Error}");
+        return answer.IsSuccess && answer.Value.Error is null ? ResumeLanding.FromRoad(answer.Value.Road) : ScreenWait.Unknown;
+    }
+
+    // `claude logs` on the server takes a few seconds at most; the link adds little.
+    static readonly TimeSpan ScreenWithin = TimeSpan.FromSeconds(30);
+
     /// <summary>The Stop button for a hosted session: its turn stopped on the server, the session kept idle.</summary>
     public Result Stop(Guid taskId, TaskSession session) => Once(taskId, session, HostedActKind.Stop);
 
@@ -309,6 +344,14 @@ public sealed class HostedActSender : IDisposable
                 StoppedForComment(taskId, pending, done, machine);
                 if (Enum.TryParse<WakeReason>(pending.Reason, out var reason))
                     recordWake(new WakeEntry(ui.Now, pending.Act.SessionId, Maybe.From(taskId), reason, IntoTurn: pending.Act.TurnAgeMs.HasValue));
+                // A MESSAGE FOR THE NEXT TURN IS WATCHED UNTIL THAT TURN STARTS (Deskbar task 02a17107): on 2026-12-14 four
+                // red-main nudges went into the inboxes of four sessions on IT-PC094 whose screens sat on Claude Code's
+                // account picker, and nothing said so for 26 minutes. A hand-over to the inbox or a resume with the message
+                // is handed to ClaudeSessions' landing check (the session's hooks reach this PC), which asks the server for
+                // the screen when no turn follows. Since the act was QUEUED: the turn can begin on the server before its
+                // answer gets here. A message into a running turn (TurnAgeMs) starts nothing of its own and is not watched.
+                if (pending.Act.TurnAgeMs is null && LandingRoadOf(done.Road).TryGetValue(out var road))
+                    Landing?.Invoke(taskId, pending.Act.SessionId, pending.Queued, road);
                 break;
             // The server saved the answer for these servers and respawned the session (HostedSessionActs.AnswerStart).
             case HostedActKind.AnswerStart:
