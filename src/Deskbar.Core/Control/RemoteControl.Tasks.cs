@@ -1195,7 +1195,7 @@ public sealed partial class RemoteControl
     ControlReply ManagerClosed(TaskService service, string id) =>
         service.Board.Find(id)
             .Bind(task => ManagerSession.MayClose(task).Bind(() => service.Close(task.Id)).Map(() => task))
-            .Match(task => Success($"Closed {task.Id.ToString()[..8]}: {task.Title}"), ControlReply.Fail);
+            .Match(task => Said($"Closed {task.Id.ToString()[..8]}: {task.Title}"), ControlReply.Fail);
 
     // `task comment-edit <comment-id> <markdown>`: finds the comment first, then Board.EditComment refuses one a session
     // wrote. The reply is the task the comment is on.
