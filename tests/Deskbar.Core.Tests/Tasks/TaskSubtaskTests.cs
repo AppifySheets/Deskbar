@@ -439,15 +439,124 @@ public class TaskSubtaskTests
         Assert.Equal(TaskStatus.Done, Get(board, child).Status);
     }
 
-    // A recurring subtask is never carried: closing it would end its schedule, which is his call on that task.
-    [Fact]
-    public void A_done_recurring_subtask_holds_the_close_back()
+    // --- a recurring subtask is let go by its parent's close (Deskbar task 58da81fe) -------------------------------------
+
+    static readonly TaskRepeat Hourly = new(TaskRepeats.Parse("every 1h 09:00-19:00").Value, "sonnet", @"E:\repos\TaskSpaces");
+
+    // The family with Sibling recurring, sitting in the backlog between runs (never Done), and Child Done.
+    TaskBoard RecurringFamily()
     {
-        var repeat = new TaskRepeat(TaskRepeats.Parse("every 1h 09:00-19:00").Value, "sonnet", @"E:\repos\TaskSpaces");
-        var board = Family().SetStatus(child, TaskStatus.Done, clock).Value.SetStatus(sibling, TaskStatus.Done, clock).Value;
-        board = new TaskBoard(board.Tasks.Select(t => t.Id == sibling ? t with { Repeat = repeat } : t).ToArray());
+        var board = Family().SetStatus(child, TaskStatus.Done, clock).Value;
+        return new TaskBoard(board.Tasks.Select(t => t.Id == sibling ? t with { Repeat = Hourly } : t).ToArray());
+    }
+
+    // It neither holds the close nor is closed by it: the close detaches it, and its schedule runs on.
+    [Fact]
+    public void A_recurring_subtask_does_not_hold_the_close_and_is_detached_by_it()
+    {
+        var board = RecurringFamily();
+        Later();
+
+        var closed = board.Close(parent, clock).Value;
+
+        Assert.Equal(0, board.CloseHeldByCount(parent));
+        Assert.Equal(TaskStatus.Closed, Get(closed, parent).Status);
+        Assert.Equal(TaskStatus.Closed, Get(closed, child).Status);
+        var recurring = Get(closed, sibling);
+        Assert.True(recurring.IsOpen);
+        Assert.Equal(Get(board, sibling).Status, recurring.Status);
+        Assert.True(recurring.ParentId.HasNoValue);
+        Assert.Equal(Hourly, recurring.Repeat.Value);
+    }
+
+    // Detached, a status set on it no longer reopens the closed parent (WithParentReopened), as it would under it.
+    [Fact]
+    public void A_status_set_on_the_detached_recurring_task_leaves_the_parent_closed()
+    {
+        var closed = RecurringFamily().Close(parent, clock).Value;
+
+        var set = closed.SetStatus(sibling, TaskStatus.InProgress, clock).Value;
+
+        Assert.Equal(TaskStatus.Closed, Get(set, parent).Status);
+    }
+
+    // Undo puts it back under the parent, and brings the Done one back as Done.
+    [Fact]
+    public void Undo_puts_the_recurring_subtask_back_under_the_parent()
+    {
+        var board = RecurringFamily();
+        var carried = board.CarriedSubtasks(parent);
+        var closed = board.Close(parent, clock).Value;
+        Later();
+
+        var undone = closed.UndoClose(parent, TaskStatus.Backlog, Maybe<string>.None, clock, carried: carried).Value;
+
+        Assert.Equal(new[] { child, sibling }.OrderBy(g => g), carried.Select(t => t.Id).OrderBy(g => g));
+        Assert.Equal(parent, Get(undone, sibling).ParentId.Value);
+        Assert.True(Get(undone, sibling).IsOpen);
+        Assert.Equal(TaskStatus.Done, Get(undone, child).Status);
+    }
+
+    // Moved under another task before the Undo: that was his later decision, and Undo leaves it there.
+    [Fact]
+    public void Undo_leaves_a_recurring_subtask_moved_since_where_it_is()
+    {
+        var board = RecurringFamily();
+        var carried = board.CarriedSubtasks(parent);
+        var closed = board.Close(parent, clock).Value.SetParent(sibling, loner, clock).Value;
+
+        var undone = closed.UndoClose(parent, TaskStatus.Backlog, Maybe<string>.None, clock, carried: carried).Value;
+
+        Assert.Equal(loner, Get(undone, sibling).ParentId.Value);
+    }
+
+    // A pinned recurring subtask is let go too: nothing closes it, so the pin has nothing to guard.
+    [Fact]
+    public void A_pinned_recurring_subtask_is_let_go_too()
+    {
+        var board = RecurringFamily().PinOnTop(sibling, true, clock).Value;
+
+        var closed = board.Close(parent, clock).Value;
+
+        Assert.True(Get(closed, sibling).IsOpen);
+        Assert.True(Get(closed, sibling).PinnedOnTop);
+        Assert.True(Get(closed, sibling).ParentId.HasNoValue);
+    }
+
+    // A run in flight, or one asking something, is that subtask's work going on now: it holds the close, and is not let go.
+    [Theory]
+    [InlineData(TaskStatus.InProgress)]
+    [InlineData(TaskStatus.WaitingOnYou)]
+    public void A_recurring_subtask_mid_run_still_holds_the_close(TaskStatus status)
+    {
+        var board = new TaskBoard(RecurringFamily().Tasks.Select(t => t.Id == sibling ? t with { Status = status } : t).ToArray());
 
         Assert.Equal("Close its open subtask first: \"Sibling\"", board.Close(parent, clock).Error);
+        Assert.Empty(board.CarriedSubtasks(parent));
+    }
+
+    // Closed in the Undo window (its schedule ended): that was his later decision, and Undo leaves it closed and on its own.
+    [Fact]
+    public void Undo_leaves_a_recurring_subtask_closed_since_as_it_is()
+    {
+        var board = RecurringFamily();
+        var carried = board.CarriedSubtasks(parent);
+        var closed = board.Close(parent, clock).Value.Close(sibling, clock).Value;
+
+        var undone = closed.UndoClose(parent, TaskStatus.Backlog, Maybe<string>.None, clock, carried: carried).Value;
+
+        Assert.False(Get(undone, sibling).IsOpen);
+        Assert.True(Get(undone, sibling).ParentId.HasNoValue);
+    }
+
+    // An ordinary unfinished subtask beside it still holds the close, and the refusal names only that one.
+    [Fact]
+    public void An_unfinished_subtask_beside_a_recurring_one_still_holds_the_close()
+    {
+        var board = RecurringFamily().AddNote("Piece", ws, clock, fresh).Value.Item1.SetParent(fresh, parent, clock).Value;
+
+        Assert.Equal("Close its open subtask first: \"Piece\"", board.Close(parent, clock).Error);
+        Assert.Empty(board.CarriedSubtasks(parent));
     }
 
     // Undo brings back exactly what the close took: the parent as it was, and its carried subtasks as Done.

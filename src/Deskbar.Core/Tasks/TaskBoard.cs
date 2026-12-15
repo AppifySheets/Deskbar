@@ -1269,7 +1269,8 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     /// children are also closed"): the parent stands for the whole piece of work, so it cannot be ticked off while part
     /// of that work is still open. The refusal names what is left (<see cref="TaskViews.CloseSubtasksFirst(IReadOnlyList{string})"/>), and
     /// every way to close (the bar's tick and menu, the window's, `task close`) comes through here, so none can skip it.
-    /// A Done subtask does not hold the close: it closes with the parent (task a718f630, <see cref="CloseHeldBy"/>).
+    /// A Done subtask does not hold the close: it closes with the parent (task a718f630, <see cref="CloseHeldBy"/>). Nor
+    /// does a recurring one: the close detaches it and it runs on as a task of its own (Deskbar task 58da81fe).
     /// </summary>
     //
     // CLAUDE STILL AT IT (task 37cd7081, 2026-11-25, Petre: "let's prohibit closing tasks that aren't yet done", then,
@@ -1312,7 +1313,8 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
                 : !stoppingClaude && !anyway && Tasks.FirstOrDefault(t => t.Id == id) is { } unfinished
                   && Unfinished(unfinished, merged?.Invoke(unfinished) ?? false)
                     ? Result.Failure<TaskBoard>(TaskViews.UnfinishedRefusal)
-                    // Its Done subtasks close with it, in the same change (task a718f630, CarriedSubtasks).
+                    // Its Done subtasks close with it, in the same change (task a718f630, CarriedSubtasks); its recurring ones
+                    // are detached in that change instead (Deskbar task 58da81fe).
                     // Closing drops the priority mark (Deskbar task 861bbb5a, TaskItem.Priority); an Undo does not put it back.
                     : ChangeOpen(id, t => t with
                     {
@@ -1430,9 +1432,19 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     // Each comes back as it was before the close: its status (Done), and its snooze, which the close's change of status
     // dropped (Woken) and which the second change puts back now that the status no longer moves. One no longer closed, or
     // gone, is left alone.
+    // A recurring subtask the close detached (LetGoByClose, Deskbar task 58da81fe) was never closed, so it is not reopened:
+    // it goes back under the parent, but only while it is still open and still on its own. One he has closed, ended the
+    // schedule of or put under another task since is his later decision, and Undo leaves it be. Back under a batch, its
+    // sessions stand down for the batch's again, as SetParent does (a run may have started in the Undo window, while it was
+    // a task of its own).
     Result<TaskBoard> WithCarriedReopened(IReadOnlyList<TaskItem> carried, DateTimeOffset now) =>
         carried.Aggregate(Result.Success(this), (board, was) => board.Bind(b =>
-            b.Tasks.Any(t => t.Id == was.Id && !t.IsOpen)
+            LetGoByClose(was)
+                ? b.Tasks.Any(t => t.Id == was.Id && t.IsOpen && t.ParentId.HasNoValue && t.Repeat.HasValue)
+                    ? b.Change(was.Id, t => t with { ParentId = was.ParentId, UpdatedAt = now })
+                        .Map(back => back.WithBatchSessionsStoodDown(was.ParentId.Value, now))
+                    : Result.Success(b)
+            : b.Tasks.Any(t => t.Id == was.Id && !t.IsOpen)
                 ? b.Change(was.Id, t => t with { Status = was.Status, UpdatedAt = now })
                     .Bind(back => back.Change(was.Id, t => t with { SnoozedUntil = was.SnoozedUntil }))
                 : Result.Success(b)));
@@ -2463,6 +2475,21 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     // carried ones close in the same change as the parent, and Undo brings exactly them back (UndoClose).
     // A carried subtask's own live session is treated as any closed task's: SessionKeeper stops it once idle. A Done
     // task's work is in, and closing a Done task by hand did the same before this.
+    //
+    // A RECURRING SUBTASK NEITHER HOLDS NOR IS CARRIED: IT IS LET GO (Deskbar task 58da81fe). Since Deskbar task 10ba2fd2
+    // (SubtaskWait) a recurring subtask does not hold its parent's Done, because it never finishes: between runs it goes
+    // back to the backlog. Counted here, it held the close just as long, so a parent whose only open subtask was recurring
+    // said "Close its open subtask first" until the schedule was ended or the subtask moved out by hand. Closing it with
+    // the parent stays wrong (closing a recurring task ends its schedule, his call on that task). Leaving it under the
+    // closed parent was weighed and not taken: the board keeps "an open subtask never sits under a closed parent"
+    // (WithParentReopened), and SetStatus, Reopen and SetParent all reopen a closed parent the moment they touch an open
+    // subtask, so the next status set on the recurring task would have brought the closed parent back. So the parent's
+    // close DETACHES it (LetGoByClose): in the same change its ParentId is cleared and it goes on running on its own clock
+    // as a task of its own, open as it was. It is in CarriedSubtasks with the closed ones, so Undo, handed that list,
+    // puts it back under the parent (WithCarriedReopened). Pinned or not makes no difference: nothing closes it.
+    // Only BETWEEN RUNS (Backlog, or Done before the runner sends it back): a run in flight (In progress) or one asking
+    // him something (Waiting on you) is that subtask's work going on now, so it still holds the close like any open
+    // subtask, and its question stays under the parent he is looking at.
 
     /// <summary>
     /// The open subtasks that hold the task's close back (task a718f630): every open subtask a close would not take
@@ -2470,7 +2497,7 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     /// page counts these rather than every open subtask, so none of them can disagree with the refusal.
     /// </summary>
     public IReadOnlyList<TaskItem> CloseHeldBy(Guid id) =>
-        OpenSubtasks(id).Where(sub => !CarriedByClose(sub)).ToArray();
+        OpenSubtasks(id).Where(sub => !CarriedByClose(sub) && !LetGoByClose(sub)).ToArray();
 
     /// <summary>How many open subtasks hold the task's close back (<see cref="CloseHeldBy"/>); 0 lets it close.</summary>
     public int CloseHeldByCount(Guid id) => CloseHeldBy(id).Count;
@@ -2481,18 +2508,26 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     bool CarriedByClose(TaskItem sub) =>
         sub.Status == TaskStatus.Done && !sub.Repeat.HasValue && !sub.PinnedOnTop && CloseHeldBy(sub.Id).Count == 0;
 
+    // A recurring open subtask between runs: a close of its parent detaches it rather than closing it (see the section's
+    // note, Deskbar task 58da81fe). Families are one level deep, so it has no subtasks of its own to weigh.
+    static bool LetGoByClose(TaskItem sub) => sub.Repeat.HasValue && sub.Status is TaskStatus.Backlog or TaskStatus.Done;
+
     /// <summary>
     /// Every open subtask a close of the task would take with it, each before its own subtasks, as they are now; none
     /// while anything holds the close back (<see cref="CloseHeldBy"/>), since then the close is refused. The bar and the
-    /// panel keep this answer, asked just before the close, for <see cref="UndoClose"/>.
+    /// panel keep this answer, asked just before the close, for <see cref="UndoClose"/>. A recurring one is among them
+    /// although the close only detaches it (Deskbar task 58da81fe, LetGoByClose), so Undo puts it back under the parent.
     /// </summary>
     public IReadOnlyList<TaskItem> CarriedSubtasks(Guid id) =>
         CloseHeldByCount(id) > 0 ? [] : OpenSubtasks(id).SelectMany(sub => CarriedSubtasks(sub.Id).Prepend(sub)).ToArray();
 
-    // The close of each carried subtask, stamped with the parent's close (`now`).
+    // The close of each carried subtask, stamped with the parent's close (`now`). A recurring one is detached instead, open
+    // and otherwise untouched, its schedule running on (LetGoByClose, Deskbar task 58da81fe).
     Result<TaskBoard> WithCarriedClosed(IReadOnlyList<TaskItem> carried, DateTimeOffset now) =>
         carried.Aggregate(Result.Success(this), (board, sub) => board.Bind(b =>
-            b.ChangeOpen(sub.Id, t => t with { Status = TaskStatus.Closed, Question = Maybe<string>.None, UpdatedAt = now, Priority = false })));
+            LetGoByClose(sub)
+                ? b.ChangeOpen(sub.Id, t => t with { ParentId = Maybe<Guid>.None, UpdatedAt = now })
+                : b.ChangeOpen(sub.Id, t => t with { Status = TaskStatus.Closed, Question = Maybe<string>.None, UpdatedAt = now, Priority = false })));
 
     // A task's subtasks: open ones in the pile's order, then closed ones latest closed first (closing stamps UpdatedAt),
     // the same orders `task list` and `task list --closed` print them in.
