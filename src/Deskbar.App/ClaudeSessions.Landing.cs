@@ -48,6 +48,22 @@ public sealed partial class ClaudeSessions
     /// </summary>
     public HostedLanding? HostedLandingCheck { get; set; }
 
+    /// <summary>
+    /// Puts a dialog read off a session's screen on its task as a question with its answers as buttons (Deskbar task
+    /// bf518019, ScreenQuestions.Ask): task, session id, short id, folder, the dialog. False when it was not asked, and the
+    /// caller then says what it said before. None, no dialog is ever asked.
+    /// </summary>
+    public Func<Guid, string, string, string, ScreenDialog, bool>? ScreenAsk { get; set; }
+
+    /// <summary>Whether the task's screen question for that session is up now (ScreenQuestions.Asking). None, never.</summary>
+    public Func<Guid, string, bool>? ScreenAsking { get; set; }
+
+    /// <summary>
+    /// Whether a session's waiting is explained by a card Deskbar already shows (a permission, dialog or plan question its
+    /// hook handed over, PermissionDesk.Asks), so the waiting watch leaves it alone. None, nothing is.
+    /// </summary>
+    public Func<string, bool>? PromptCarded { get; set; }
+
     // Remembers a resume that carried a prompt, so CheckLanding can tell whether its turn started.
     void ExpectLanding(Guid taskId, string sessionId, DateTimeOffset issuedAt) =>
         landing = landing.SetItem(sessionId, new Landing(taskId, issuedAt, issuedAt, LandingRoad.Resume));
@@ -116,6 +132,9 @@ public sealed partial class ClaudeSessions
                 {
                     var wait = screen.IsSuccess ? ResumeLanding.ScreenQuestion(screen.Value) : ScreenWait.Unknown;
                     trace?.Invoke($"claude sessions: {watch.Road} to {sessionId} (task {watch.TaskId}) started no turn in {ResumeLanding.Wait.TotalMinutes:0} min; {row.SessionId} listed {(row.Waiting ? "waiting" : "idle")}, screen: {wait}{(screen.IsFailure ? $" (not read: {screen.Error})" : "")}");
+                    // A dialog on the screen goes on the task with its answers (task bf518019); the line is said only when
+                    // there is none, or it could not be asked.
+                    if (screen.IsSuccess && AskedOnTask(watch.TaskId, row, screen.Value)) return;
                     Say(watch.TaskId, ResumeLanding.Note(wait, watch.Road, Maybe<string>.None));
                 },
                 error =>
@@ -148,6 +167,61 @@ public sealed partial class ClaudeSessions
                     trace?.Invoke($"claude sessions: {watch.Road} to hosted {sessionId} (task {watch.TaskId}) started no turn; screen not read on {machine}: {error.Message}");
                     Say(watch.TaskId, ResumeLanding.Note(ScreenWait.Unknown, watch.Road, machine));
                 });
+    }
+
+    // The dialog on a stuck row's screen, asked on its task (ScreenAsk). False when the screen shows none, or it was not asked.
+    bool AskedOnTask(Guid taskId, ClaudeAgent row, string screen) =>
+        ScreenAsk is { } ask && row.ShortId.TryGetValue(out var shortId)
+        && ScreenDialog.Of(screen).TryGetValue(out var dialog)
+        && ask(taskId, row.SessionId, shortId, row.Folder, dialog);
+
+    /// <summary>`claude logs` of a session of this PC, read off the UI thread (ScreenQuestions reads it around every press).</summary>
+    public Task<Result<string>> ReadScreenText(string shortId) => Task.Run(() => cli.Run(["logs", shortId], null, ReadTimeout));
+
+    // THE WAITING WATCH (task bf518019). A message's landing check only looks when Deskbar sent something; a session that
+    // stops on a dialog mid-turn, or on one nobody sent a message past, would sit there unseen. So every list also looks at
+    // the background rows of this PC that wait (status "waiting": a dialog or a permission prompt) and belong to an open
+    // task: once one has waited WaitingWatch without a break, with no card of Deskbar's explaining it (PromptCarded) and no
+    // screen question up for it, its screen is read once, and a dialog there is asked on the task. Once per waiting
+    // stretch: a row that stops waiting is forgotten, and its next wait is a new stretch.
+
+    /// <summary>How long a background session may wait on a dialog before its screen is read (task bf518019).</summary>
+    public static readonly TimeSpan WaitingWatch = TimeSpan.FromMinutes(2);
+
+    // Since when each waiting row has waited, by session id; and the ones whose screen was read this stretch.
+    ImmutableDictionary<string, DateTimeOffset> waitingSince = ImmutableDictionary<string, DateTimeOffset>.Empty;
+    ImmutableHashSet<string> waitingLooked = ImmutableHashSet<string>.Empty;
+
+    // From Heard, on the UI thread, with the list just read and when it was read.
+    void CheckWaiting(IReadOnlyCollection<ClaudeAgent> listed, DateTimeOffset readAt)
+    {
+        if (ScreenAsk is null) return;
+        var waiting = listed.Where(agent => agent is { Waiting: true, Background: true, HasProcess: true } && agent.ShortId.HasValue).ToList();
+        var ids = waiting.Select(agent => agent.SessionId).ToHashSet(StringComparer.Ordinal);
+        waitingSince = waitingSince.RemoveRange(waitingSince.Keys.Where(id => !ids.Contains(id)).ToList())
+            .AddRange(waiting.Where(agent => !waitingSince.ContainsKey(agent.SessionId)).Select(agent => KeyValuePair.Create(agent.SessionId, readAt)));
+        waitingLooked = waitingLooked.Intersect(ids);
+        waiting
+            .Where(agent => !waitingLooked.Contains(agent.SessionId) && readAt - waitingSince[agent.SessionId] >= WaitingWatch)
+            .Where(agent => PromptCarded?.Invoke(agent.SessionId) != true)
+            .Select(agent => (Agent: agent, Task: tasks.Board.Tasks.TryFirst(task => task.IsOpen && task.Sessions.Any(session => session.Id == agent.SessionId && !session.Hosted))))
+            .Where(item => item.Task.HasValue && ScreenAsking?.Invoke(item.Task.Value.Id, item.Agent.SessionId) != true)
+            .ToList()
+            .ForEach(item => LookAtWaiting(item.Task.Value.Id, item.Agent));
+    }
+
+    void LookAtWaiting(Guid taskId, ClaudeAgent row)
+    {
+        waitingLooked = waitingLooked.Add(row.SessionId);
+        OffThread(() => cli.Run(["logs", row.ShortId.Value], null, ReadTimeout))
+            .TakeUntil(stopping)
+            .Subscribe(
+                screen =>
+                {
+                    var asked = screen.IsSuccess && AskedOnTask(taskId, row, screen.Value);
+                    trace?.Invoke($"claude sessions: {row.SessionId} (task {taskId}) has waited {WaitingWatch.TotalMinutes:0} min; {(asked ? "its dialog is asked on the task" : screen.IsSuccess ? "no dialog asked from its screen" : $"screen not read: {screen.Error}")}");
+                },
+                error => trace?.Invoke($"claude sessions: {row.SessionId} (task {taskId}) has waited; screen not read: {error.Message}"));
     }
 
     /// <summary>
