@@ -693,6 +693,8 @@ public partial class TasksWindow : Window
         // The sticky workspace caption is the Inbox's (TasksWindow.StickyCaption.cs): DrawInbox records its captions anew,
         // and every other view draws none.
         ResetStickyCaption(view.Inbox is not null);
+        // The rails down the Inbox's left edge (task 0392de7b, TasksWindow.InboxGroups.cs) likewise: DrawInbox records them.
+        ResetInboxRails();
         // The Inbox draws the same rows its own way (TasksWindow.Inbox.cs, task 740a2231). LeaveList first: it empties Rows
         // and lets go of the List's kept blocks, which the Inbox does not use.
         if (view.Inbox is not null)

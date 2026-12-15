@@ -199,7 +199,12 @@
             <Grid>
                 <local:FastScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                               Focusable="False">
-                    <StackPanel x:Name="Rows" Margin="0,0,0,8"/>
+                    <!-- The Inbox's rails (task 0392de7b, TasksWindow.InboxGroups.cs): a canvas over the rows, drawn in the
+                         room Rows' left margin keeps while the Inbox is grouped into workspaces. It takes no clicks. -->
+                    <Grid>
+                        <StackPanel x:Name="Rows" Margin="0,0,0,8"/>
+                        <Canvas x:Name="InboxRails" IsHitTestVisible="False" HorizontalAlignment="Left" VerticalAlignment="Top"/>
+                    </Grid>
                 </local:FastScrollViewer>
                 <!-- The Inbox's sticky workspace caption (task be3a861f, TasksWindow.StickyCaption.cs): a copy of the caption
                      of the workspace the list is scrolled into, held at the top of the list while its own caption is

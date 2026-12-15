@@ -79,12 +79,15 @@ public partial class TasksWindow
     }
 
     // DrawInbox's record of its captions: each caption with the elements it drew after it, up to the next caption or the
-    // end of the grouped lines (`groupedEnd`, the Rows count before the hosted sessions are added under them).
-    void RecordStickyRuns(IReadOnlyList<(int Index, InboxWorkspaceRun Run, bool Folded)> captions, int groupedEnd, TasksView view)
+    // end of the grouped lines (`groupedEnd`, the Rows count before the hosted sessions are added under them). A group's
+    // caption (`groupCaptions`, task 0392de7b) ends the block above it too: it heads the next group, not this workspace.
+    void RecordStickyRuns(IReadOnlyList<(int Index, InboxWorkspaceRun Run, bool Folded)> captions, IReadOnlyList<int> groupCaptions,
+        int groupedEnd, TasksView view)
     {
         stickyRuns = captions.Select((c, i) =>
         {
-            var end = i + 1 < captions.Count ? captions[i + 1].Index : groupedEnd;
+            var next = i + 1 < captions.Count ? captions[i + 1].Index : groupedEnd;
+            var end = groupCaptions.Where(g => g > c.Index && g < next).DefaultIfEmpty(next).Min();
             return new StickyRun((FrameworkElement)Rows.Children[c.Index], Rows.Children[end - 1], view, c.Run, c.Folded);
         }).ToArray();
         // After the layout pass, when the new rows have their places: the copy for where the list now stands, and the

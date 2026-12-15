@@ -81,7 +81,14 @@ internal static class WorkspaceChipMenu
     /// <see cref="InGroup"/> marks a workspace that belongs to the caption before it. <see cref="Recent"/> marks the
     /// "Recent" caption and its chips (task 46eddcb0), which the menu draws above everything else.
     /// </summary>
-    internal sealed record Entry(bool IsGroup, Maybe<Guid> Workspace, string Name, Brush? Colour, bool InGroup = false, bool Recent = false);
+    internal sealed record Entry(bool IsGroup, Maybe<Guid> Workspace, string Name, Brush? Colour, bool InGroup = false, bool Recent = false)
+    {
+        /// <summary>
+        /// The group's id on a group's caption and on each of its members (not on the Recent row's chips): the Inbox folds
+        /// a group's workspaces under it (task 0392de7b, TasksWindow.InboxGroups.cs). Null everywhere else.
+        /// </summary>
+        public Guid? Group { get; init; }
+    }
 
     /// <summary>The caption over the menu's Recent row.</summary>
     internal const string RecentCaption = "Recent";
@@ -127,11 +134,11 @@ internal static class WorkspaceChipMenu
         {
             var members = block.Where(shown).ToArray();
             var group = block[0].GroupId is { } id ? state.Groups.FirstOrDefault(g => g.Id == id) : null;
-            var choices = members.Select(w => new Entry(false, w.Id, w.Name, BrushOf(LaneColour.Of(state, w)), InGroup: group is not null));
+            var choices = members.Select(w => new Entry(false, w.Id, w.Name, BrushOf(LaneColour.Of(state, w)), InGroup: group is not null) { Group = group?.Id });
             return group is null || members.Length == 0
                 ? choices
                 : choices.Prepend(new Entry(true, Maybe<Guid>.None, group.Name,
-                    BrushOf(WorkspacePalette.For(group.Color, Math.Max(0, state.ColourSlotOf(group))))));
+                    BrushOf(WorkspacePalette.For(group.Color, Math.Max(0, state.ColourSlotOf(group))))) { Group = group.Id });
         });
         var all = withNone ? lines.Prepend(new Entry(false, Maybe<Guid>.None, "none", null)) : lines;
         return RecentRow(state, w => !w.BrokenOut && shown(w), tasks).Concat(all).ToArray();

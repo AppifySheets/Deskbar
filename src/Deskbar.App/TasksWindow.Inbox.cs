@@ -277,21 +277,54 @@ public partial class TasksWindow
         // THE SUBTASKS DRAWN RIGHT UNDER THEIR PARENT (task 1e2cae2b, "one subtask is enough"): a nested line always comes
         // right after its parent, in its block (InboxTabs, InboxWorkspaceGroups), so the parent's list of subtasks leaves
         // these out (SubtaskShelfOnLine). Worked out before the loop, since the parent's line is drawn before them.
-        var drawnBelow = lines.Where(l => !InboxWorkspaceGroups.Folded(l, folded) && Drawn(l).Nested).Select(l => l.Id).ToHashSet();
+        // THE BAR'S GROUPS OVER THE WORKSPACES (task 0392de7b, TasksWindow.InboxGroups.cs): a folded group hides every
+        // member's caption and lines, so "hidden" reads the workspace's fold and its group's.
+        var groupOf = GroupOfFor(view);
+        bool Hidden(InboxLine l) => InboxWorkspaceGroups.Folded(l, folded, groupOf);
+        Maybe<Guid> GroupOfLine(InboxLine l) => l.Group is { HasValue: true, Value: var ws } ? groupOf(ws) : Maybe<Guid>.None;
+        var drawnBelow = lines.Where(l => !Hidden(l) && Drawn(l).Nested).Select(l => l.Id).ToHashSet();
         var underWorkspace = false;
-        // Every workspace caption drawn, by its place in Rows, for the sticky copy (TasksWindow.StickyCaption.cs).
+        // Every workspace caption drawn, by its place in Rows, for the sticky copy (TasksWindow.StickyCaption.cs), and
+        // every group caption's place, where the block above it ends.
         var drawnCaptions = new List<(int Index, InboxWorkspaceRun Run, bool Folded)>();
+        var groupCaptions = new List<int>();
+        // The rails down the left edge (TasksWindow.InboxGroups.cs): opened at each caption, closed at the next.
+        var rails = new RailRecorder(Rows.Children);
+        // A workspace caption right under its group's caption draws no hairline: the group's caption already parts it.
+        var afterGroupCaption = false;
         foreach (var (line, index) in lines.Select((l, i) => (l, i)))
         {
+            if (inbox.Tabbed && InboxWorkspaceGroups.GroupCaptionAt(lines, index, groupOf, folded) is { HasValue: true, Value: var groupRun })
+            {
+                var foldedGroup = folded.Contains(groupRun.Group);
+                rails.EndAll(Rows.Children.Count);
+                groupCaptions.Add(Rows.Children.Count);
+                Rows.Children.Add(GroupCaption(view, groupRun, foldedGroup, Rows.Children.Count > 0));
+                // The group's line runs beside its members' blocks, under its caption; a folded group has none to run by.
+                if (!foldedGroup) rails.StartGroup(Rows.Children.Count, groupRun.Group, GroupPlace(view, groupRun.Group).Map(p => p.Colour).GetValueOrDefault(null));
+                afterGroupCaption = true;
+                underWorkspace = false;
+            }
+            // Behind a folded group: not its members' captions, their sections or their lines; its caption stands for them.
+            if (GroupOfLine(line) is { HasValue: true, Value: var lineGroup } && folded.Contains(lineGroup)) continue;
             if (inbox.Tabbed && InboxWorkspaceGroups.CaptionAt(lines, index, folded) is { HasValue: true, Value: var run })
             {
                 var foldedRun = folded.Contains(InboxWorkspaceGroups.FoldKey(run.Workspace));
+                rails.EndWorkspace(Rows.Children.Count);
+                // A workspace on its own after a group's members ends the group's line.
+                if (rails.OpenGroup is { } open && GroupOfLine(line) != open) rails.EndGroup(Rows.Children.Count);
                 drawnCaptions.Add((Rows.Children.Count, run, foldedRun));
-                Rows.Children.Add(WorkspaceCaption(view, run, foldedRun, Rows.Children.Count > 0));
+                rails.StartWorkspace(Rows.Children.Count, WorkspaceRailColour(view, run.Workspace));
+                Rows.Children.Add(WorkspaceCaption(view, run, foldedRun, Rows.Children.Count > 0 && !afterGroupCaption));
+                afterGroupCaption = false;
                 underWorkspace = true;
             }
             // A line outside every workspace block (pinned, or the lines not grouped) is drawn at the top level again.
-            else if (line.Group is null) underWorkspace = false;
+            else if (line.Group is null)
+            {
+                underWorkspace = false;
+                rails.EndAll(Rows.Children.Count);
+            }
             // A folded workspace's lines and their section captions are not drawn at all (task 3bec9b6d): only the
             // workspace's caption above stands for them, with its summary. The Recent tab's copies have no workspace
             // (InboxView.Recent), so a fold never hides a task just added there.
@@ -305,8 +338,10 @@ public partial class TasksWindow
             closing[row.Id] = row.Closing;
             Rows.Children.Add(InboxLineOf(row, line, drawnBelow));
         }
-        // The grouped lines end here: the hosted sessions below belong to no workspace caption.
-        RecordStickyRuns(drawnCaptions, Rows.Children.Count, view);
+        // The grouped lines end here: the hosted sessions below belong to no workspace caption, and have no rail.
+        rails.EndAll(Rows.Children.Count);
+        RecordInboxRails(rails.Spans);
+        RecordStickyRuns(drawnCaptions, groupCaptions, Rows.Children.Count, view);
         // The sessions this PC runs for another PC, after the owner's own lines (TasksWindow.Hosted.cs, task ee0bf0c4).
         DrawHosted(view, inbox);
         Headers = captions;
@@ -314,7 +349,7 @@ public partial class TasksWindow
         // it is on show (EditSelected reads Keys), so a selection in another tab is no longer renamed with no editor
         // drawn, which held every redraw (MustWait) until Esc. A folded workspace's lines are not drawn, so they are not
         // keys either, and the arrow keys step over them (task 3bec9b6d).
-        Keys = lines.Where(l => !InboxWorkspaceGroups.Folded(l, folded)).Select(l => l.Id).ToArray();
+        Keys = lines.Where(l => !Hidden(l)).Select(l => l.Id).ToArray();
         EmptyText.Text = !inbox.Tabbed || view.Groups.All(g => g.Rows.Count == 0) ? view.EmptyText : EmptyTabText(inboxTab);
         EmptyText.Foreground = InboxLook.Ink3;
         // Not over the hosted section either: an empty tab of his own with sessions drawn below is not an empty list.
@@ -965,8 +1000,10 @@ public partial class TasksWindow
     {
         if (view.FoldedWorkspaces.Count == 0 || view.Inbox is not { } inbox) return (view.FoldedWorkspaces, []);
         var wanted = new[] { inboxGlowPending, inboxPage }.OfType<Guid>().ToHashSet();
-        var unfold = inbox.Lines.Where(l => wanted.Contains(l.Id) && InboxWorkspaceGroups.Folded(l, view.FoldedWorkspaces))
-            .Select(l => InboxWorkspaceGroups.FoldKey(l.Group!.Value)).Distinct().ToArray();
+        // A folded group hides the line as its workspace's fold does (task 0392de7b): both keys are let go.
+        var groupOf = GroupOfFor(view);
+        var unfold = inbox.Lines.Where(l => wanted.Contains(l.Id))
+            .SelectMany(l => InboxWorkspaceGroups.FoldsHiding(l, view.FoldedWorkspaces, groupOf)).Distinct().ToArray();
         return unfold.Length == 0 ? (view.FoldedWorkspaces, []) : (view.FoldedWorkspaces.Except(unfold).ToHashSet(), unfold);
     }
 
