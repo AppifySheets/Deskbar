@@ -772,8 +772,24 @@ sealed class CommentWaker : IDisposable
             kept = parked.Contains(id);
             parked = parked.Remove(id);
         }
-        if (!kept) Forget(delivery, id);
+        if (kept) return;
+        Forget(delivery, id);
+        // A HELD COMMENT WHOSE TURN ENDED WITHOUT GOING ON (Deskbar task 59ccae86, review of the branch). Every road that hands
+        // it to a session moves the mark on (Sent or Read), and Hold parks it, so a comment still marked Held here took a
+        // dead end: no session left to take it (WakePlan.Nothing), a batch with no session, a refused start, a failed inbox
+        // write. Nothing holds it any more, so the mark comes off, as DeliverOnce already does for a task with no session.
+        // Left on, the page would go on saying "held until the limits are back", and ReplayHeldOrphans would queue it again
+        // at every start, writing the same dead end's line in the thread each time.
+        if (delivery.CommentId.TryGetValue(out var commentId) && StillHeld(delivery)) OnHome(() => tasks.Unhold(commentId));
     });
+
+    // Runs on the waker's home thread, the UI thread, which the board's changes need (they redraw WPF): at once when already
+    // there or when there is no home (tests), else posted to it. Finished can run where the delivery's last await ended.
+    void OnHome(Action act)
+    {
+        if (home is null || Environment.CurrentManagedThreadId == homeThread) act();
+        else home.Post(_ => act(), null);
+    }
 
     // A parked comment or nudge that gave up for good leaves its file.
     void GaveUp(Delivery delivery) => KeptAs(delivery).Tap(id => Forget(delivery, id));
@@ -854,7 +870,11 @@ sealed class CommentWaker : IDisposable
 
     void ReplayComments()
     {
-        if (pending is null) return;
+        if (pending is null)
+        {
+            ReplayHeldOrphans(new HashSet<Guid>());
+            return;
+        }
         var now = DateTimeOffset.UtcNow;
         var found = pending.Read()
             .Select(entry => (Entry: entry, Comment: tasks.Board.Tasks.FirstOrDefault(t => t.Id == entry.TaskId && t.IsOpen)?.Comments
@@ -879,7 +899,33 @@ sealed class CommentWaker : IDisposable
                 trace?.Invoke($"comment waker: a comment on {delivery.TaskId} queued before the restart goes again");
                 replayed.OnNext(delivery);
             });
+        // Only the ones replayed above: a dropped entry whose comment is held on another open task still counts as lost.
+        ReplayHeldOrphans(found.Except(dropped).Select(f => f.Entry.CommentId).ToHashSet());
     }
+
+    // A HELD COMMENT THE QUEUE'S FILE NEVER GOT (Deskbar task 59ccae86). The file is written when a delivery joins the queue
+    // (Queue), but the Held mark is written earlier, with the comment itself (TaskService.Comment's `held`). On 2026-12-15 at
+    // 22:41:56 the user answered No to the reserve question 19 ms after Deskbar had begun to shut down for an update: the
+    // comment was saved with its Held mark, the delivery never joined the queue, and the next run's Replay, which read only
+    // the file, did not know about it. The page went on saying "held until the limits are back" for two hours after the
+    // limits were back, until Send now found nothing held ("the waker no longer had") and sent it.
+    // So at the start every comment of his still marked Held on an open task, and not already replayed from the file
+    // (`replayedIds`), is queued again from the board as well. The mark is the promise the page shows, so it is what
+    // counts. Its delivery carries WaitsForLimits (CommentDelivery reads the mark), so it waits in `held` while usage is
+    // inside the reserve and goes once it is out, as if it had never been lost. Never too old, for the same reason as a
+    // held one from the file. Queue writes its entry to the file, so a later restart finds it the ordinary way.
+    void ReplayHeldOrphans(IReadOnlySet<Guid> replayedIds) =>
+        tasks.Board.Tasks
+            .Where(t => t.IsOpen)
+            .SelectMany(t => t.Comments.Where(c => c.Held && !replayedIds.Contains(c.Id)).Select(c => (Task: t, Comment: c)))
+            .OrderBy(f => f.Comment.At)
+            .Select(f => CommentDelivery(f.Task.Id, f.Comment) with { At = f.Comment.At, SaysHeld = false, TypedSince = f.Comment.At })
+            .ToList()
+            .ForEach(delivery =>
+            {
+                trace?.Invoke($"comment waker: a held comment on {delivery.TaskId} that was never queued goes into the queue, still held until the limits are back");
+                replayed.OnNext(delivery);
+            });
 
     // THE WATCH NUDGES A RESTART CUT OFF (Deskbar task 2d78c194, PendingNudges) go again after the comments, oldest first,
     // as the watch sent them (WatchDelivery, under the id they were kept as, so their turn takes the same entry out). Dropped,

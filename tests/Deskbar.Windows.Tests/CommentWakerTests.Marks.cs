@@ -100,6 +100,30 @@ public sealed partial class CommentWakerTests
         Assert.Contains("after the restart", Assert.Single(resumed).Message);
     }
 
+    // A held comment saved while no waker ran (Deskbar task 59ccae86: answered No to the reserve question as Deskbar shut
+    // down for an update) never reached the queue's file. The next start queues it from its Held mark, so it still waits
+    // inside the reserve and goes once usage is out of it, once.
+    [Fact]
+    public void A_held_comment_never_queued_goes_once_the_limits_are_back_after_a_restart()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        inbox.Register("aaaaaaaa-1");
+        live.OnNext([]);
+        inReserve = true;
+        Assert.True(tasks.Comment(id, Maybe<string>.None, "said no as it shut down", held: true).IsSuccess);
+
+        using var waker = Waker();
+        live.OnNext([]);
+        Assert.Empty(resumed);
+        Assert.True(Comment(id, "said no as it shut down").Held);
+
+        inReserve = false;
+        live.OnNext([]);
+        Assert.Contains("said no as it shut down", Assert.Single(resumed).Message);
+        live.OnNext([]);
+        Assert.Single(resumed);
+    }
+
     // Into the inbox of an idle session whose waiter is alive: sent. The waiter claims the inbox by renaming it away; once
     // nothing waits there, the next list marks it read.
     [Fact]
