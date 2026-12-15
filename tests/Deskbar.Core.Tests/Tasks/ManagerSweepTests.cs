@@ -60,6 +60,24 @@ public sealed class ManagerSweepTests
     public void NotWhileTheManagerIsBusy() =>
         Assert.False(Due(Record(), At(5), listed: [Agent(busy: true)]));
 
+    // Waiting on a permission question or dialog is a turn in progress: a stop would kill it.
+    [Fact]
+    public void NotWhileTheManagerWaitsOnAPrompt() =>
+        Assert.False(Due(Record(), At(5), listed: [Agent(busy: false) with { Waiting = true }]));
+
+    // A manager that is down is the keeper's to bring back; one not listed at all is gone, and a sweep never starts a job.
+    [Fact]
+    public void NotWhileTheManagerIsDownOrGone()
+    {
+        Assert.False(Due(Record(), At(5), listed: [Agent(busy: false) with { HasProcess = false }]));
+        Assert.False(Due(Record(), At(5), listed: []));
+    }
+
+    // A /clear typed in its terminal gives the job's row a conversation the record does not know: found by the job.
+    [Fact]
+    public void ABusyJobUnderAnotherConversationCounts() =>
+        Assert.False(Due(Record(), At(5), listed: [new ClaudeAgent("bbbbbbbb-0000", Manager[..8], @"C:\state\manager", true, true, ManagerSession.Name)]));
+
     [Fact]
     public void NotWhileTheManagersQuestionIsOpen() =>
         Assert.False(Due(Record() with { Question = "Which first?" }, At(5)));
@@ -155,6 +173,26 @@ public sealed class ManagerSweepTests
         var both = Task(id1, "WEB-726", "Waits on stock-deploy #606") with { PullRequests = [Stock606] };
         Assert.Empty(ManagerSweep.SharedPullRequests(new TaskBoard([both, Owner()])));
     }
+
+    [Fact]
+    public void ADoneTasksPullRequestHasLanded()
+    {
+        var waiting = Task(id1, "WEB-726", "Waits on stock-deploy #606");
+        Assert.Empty(ManagerSweep.SharedPullRequests(new TaskBoard([waiting, Owner() with { Status = TaskStatus.Done }])));
+    }
+
+    [Fact]
+    public void TwoTasksNamingEachOthersPullRequestsAreOnePair()
+    {
+        var other = new PullRequestLink("Gepha", "web", 726);
+        var a = Task(id1, "WEB-726", "Waits on stock-deploy #606") with { PullRequests = [other] };
+        var b = Owner() with { StatusLine = "Pairs with web #726" };
+        Assert.Single(ManagerSweep.SharedPullRequests(new TaskBoard([a, b])));
+    }
+
+    [Fact]
+    public void AnotherOwnersRepositoryIsNotAMatch() =>
+        Assert.Empty(ManagerSweep.SharedPullRequests(new TaskBoard([Task(id1, "WEB-726", "Waits on otherorg/stock-deploy #606"), Owner()])));
 
     [Fact]
     public void ClosedTasksAreLeftAlone()

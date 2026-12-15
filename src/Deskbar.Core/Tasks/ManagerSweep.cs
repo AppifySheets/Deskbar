@@ -64,7 +64,13 @@ public static class ManagerSweep
         bool windowOpen, TimeSpan sinceLastInput, bool held) =>
         record.Day == today
         && (record.Began ?? record.Since) is { } began && now - began >= Every
-        && !listed.Any(agent => agent.SessionId == record.SessionId && agent.Busy)
+        // Listed with a process and idle: not in a turn, not waiting on a permission question or dialog mid-turn (a stop
+        // would kill that turn), and not down. A manager the daemon retired is the keeper's to bring back, under its own
+        // rules (the setting, the memory ceiling); a sweep would otherwise resume it, or start a new job when it is gone.
+        // The row is found by the conversation or by the job's short id, since a /clear typed in its terminal gives the
+        // job's row a conversation the record does not know.
+        && listed.Where(agent => agent.SessionId == record.SessionId || agent.ShortId.GetValueOrDefault("") == record.JobShortId).ToList()
+            is { Count: > 0 } rows && rows.Any(row => row.HasProcess) && !rows.Any(row => row.Busy || row.WaitsOnPrompt)
         && record is { Question: null, Replying: false, Answer: null, Unread: false }
         && (record.Messages is not { Count: > 0 } messages || now - messages[^1].At >= UserQuiet)
         && !windowOpen
@@ -79,9 +85,11 @@ public static class ManagerSweep
     public static IReadOnlyList<SharedPullRequest> SharedPullRequests(TaskBoard board)
     {
         var open = board.Tasks.Where(t => t.IsOpen).ToList();
+        // A Done task's pull request has landed: nothing waits on it any more, so it is not an owner.
+        var owners = open.Where(t => t.Status != TaskStatus.Done);
         // Each task's words read once: a board of 165 open tasks compares every one with every pull request.
         var words = open.ToDictionary(t => t.Id, Words);
-        return open
+        return owners
             .SelectMany(owner => owner.PullRequests.Select(link => (Owner: owner, Link: link)))
             .SelectMany(pr => open
                 .Where(waiting => waiting.Id != pr.Owner.Id
@@ -89,7 +97,8 @@ public static class ManagerSweep
                     && !Linked(waiting, pr.Owner)
                     && Mentions(words[waiting.Id], pr.Link))
                 .Select(waiting => new SharedPullRequest(waiting, pr.Owner, pr.Link)))
-            .DistinctBy(pair => (pair.Waiting.Id, pair.Owner.Id))
+            // Each pair once, also when each task names the other's pull request.
+            .DistinctBy(pair => pair.Waiting.Id.CompareTo(pair.Owner.Id) < 0 ? (pair.Waiting.Id, pair.Owner.Id) : (pair.Owner.Id, pair.Waiting.Id))
             .ToList();
     }
 
@@ -131,9 +140,11 @@ public static class ManagerSweep
             .Concat(task.Comments.Select(comment => comment.Markdown)));
 
     // The pull request's link, or its bar label ("stock-deploy #606", also "stock-deploy#606"), as a whole word: "#60"
-    // never matches "#606". A bare "#606" is not enough, since every repository has one.
+    // never matches "#606". A bare "#606" is not enough, since every repository has one. The label carries no owner, so a
+    // same-named repository of another owner matches too; "otherorg/stock-deploy #606" does not, by the '/' before it.
+    // The manager judges each pair before it links anything.
     static bool Mentions(string words, PullRequestLink link) =>
         AskedPullRequests.In(words).Any(found => found.Key == link.Key)
-        || Regex.IsMatch(words, $@"(?<![\w.-]){Regex.Escape(link.Repo)}\s?#{link.Number}(?!\d)",
+        || Regex.IsMatch(words, $@"(?<![\w./-]){Regex.Escape(link.Repo)}\s?#{link.Number}(?!\d)",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 }
