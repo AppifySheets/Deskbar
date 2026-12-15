@@ -145,6 +145,75 @@ public sealed class RecurringTasksTests : IDisposable
         Assert.False(task.IsSnoozed);
     }
 
+    // --- ending a run's last session by hand (Deskbar task cc981378) ---------------------------------------------------
+    // The user ended the hourly overseer's only session while its run stood In progress. Nothing resumes such a session,
+    // so the task sat In progress for good and every later occurrence was skipped. Ending it now ends the run instead.
+
+    [Fact]
+    public void Ending_the_last_session_of_a_run_by_hand_puts_the_task_to_sleep_until_its_next_run()
+    {
+        var (board, id) = Fresh();
+        board = board.Join(id, Session(), Now).Value.SetRepeat(id, Repeat(), Now, Plus4).Value;
+
+        var task = Of(board.EndedByUser(id, "s1", Now + TimeSpan.FromMinutes(5)).Value, id);
+
+        Assert.Equal(TaskStatus.Backlog, task.Status);
+        Assert.Equal(Assignee.Claude, task.Assignee);
+        Assert.True(task.IsBetweenRuns);
+        Assert.Equal(Now + Hour, task.SnoozedUntil.Value);
+        Assert.True(task.Sessions.Single().EndedByUser);
+    }
+
+    [Fact]
+    public void Ending_the_session_of_a_later_run_ends_it_too_and_drops_a_hand_back()
+    {
+        var (board, id) = Fresh();
+        // A first run's session that merely ended, then the current run's session, handed back as unreachable.
+        board = board.Join(id, Session("s0"), Now - Hour).Value.SessionEnded("s0", Now - Hour)
+            .Join(id, Session(), Now).Value.SetRepeat(id, Repeat(), Now, Plus4).Value;
+        board = new TaskBoard(board.Tasks.Select(t => t.Id == id
+            ? t with { Assignee = Assignee.Me, HandedBack = Now, StatusLine = StalledTasks.UnreachedLine("checking") }
+            : t).ToArray());
+
+        var task = Of(board.EndedByUser(id, "s1", Now).Value, id);
+
+        Assert.Equal(TaskStatus.Backlog, task.Status);
+        Assert.Equal(Assignee.Claude, task.Assignee);
+        Assert.False(task.HandedBack.HasValue);
+        Assert.Equal("checking", task.StatusLine);
+        Assert.True(task.IsSnoozed);
+    }
+
+    [Fact]
+    public void Ending_one_of_two_live_sessions_of_a_run_leaves_the_run_in_progress()
+    {
+        var (board, id) = Fresh();
+        board = board.Join(id, Session(), Now).Value.Join(id, Session("s2"), Now).Value.SetRepeat(id, Repeat(), Now, Plus4).Value;
+
+        var task = Of(board.EndedByUser(id, "s1", Now).Value, id);
+
+        Assert.Equal(TaskStatus.InProgress, task.Status);
+        Assert.False(task.IsSnoozed);
+    }
+
+    [Fact]
+    public void Ending_the_last_session_of_a_task_that_does_not_repeat_leaves_it_in_progress()
+    {
+        var (board, id) = Fresh();
+        board = board.Join(id, Session(), Now).Value;
+
+        Assert.Equal(TaskStatus.InProgress, Of(board.EndedByUser(id, "s1", Now).Value, id).Status);
+    }
+
+    [Fact]
+    public void Ending_the_last_session_of_a_run_that_waits_on_the_user_keeps_it_waiting()
+    {
+        var (board, id) = Fresh();
+        board = board.Join(id, Session(), Now).Value.SetRepeat(id, Repeat(), Now, Plus4).Value.Ask(id, "merge it?", Now).Value;
+
+        Assert.Equal(TaskStatus.WaitingOnYou, Of(board.EndedByUser(id, "s1", Now).Value, id).Status);
+    }
+
     [Fact]
     public void SetRepeat_refuses_a_closed_task_and_changes_nothing()
     {

@@ -1032,15 +1032,41 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
         Lookup(taskId)
             .Ensure(task => task.Sessions.Any(s => s.Id == sessionId), $"Session {sessionId} is not on this task.")
             .Map(task => task.Sessions.Any(s => s.Id == sessionId && !s.EndedByUser)
-                ? Replaced(task with
+                ? RunEndedByUser(task with
                 {
                     Sessions = task.Sessions.Select(s => s.Id == sessionId
                         ? s with { Ended = s.Ended.HasValue ? s.Ended : now, EndedByUserAt = now }
                         : s).ToArray(),
                     UpdatedAt = now,
                     SortingOut = false,
-                })
+                }) is var ended && ended.Status != task.Status
+                    // Only a run this End ended goes to sleep: a task already between runs that the user woke to look
+                    // at stays awake when he ends a leftover session of it.
+                    ? Replaced(ended).SleepUntilNextRun(taskId, now)
+                    : Replaced(ended)
                 : this);
+
+    // ENDING THE LAST SESSION OF A RECURRING TASK'S RUN ENDS THE RUN, NOT THE REPEAT (Deskbar task cc981378, 2026-12-15).
+    // The hourly overseer's session was ended by hand while its task stood In progress. Nothing resumes a session the user
+    // ended, so the task sat In progress with no one on it: 25 minutes later the went-quiet check could reach no session
+    // and handed it to the user as "No Claude session of this task can be reached", and the next occurrence was skipped
+    // as "a run is already in progress", as every one after it would have been. Ending a run's sessions is the user
+    // saying "this run is over"; ending the job is removing the repeat (ClearRepeat). So once no session of an In progress
+    // recurring task can carry its run on (RecurringRuns.RunIsOver), the task goes back to Backlog, Claude's, and sleeps
+    // until its next run (EndedByUser's SleepUntilNextRun), as a run that finished would. The thread, the status line
+    // and the sessions stay, so the next run reads where this one stopped. A task waiting on the user keeps waiting:
+    // its question is still his. Anything else comes back as it was. A task the went-quiet check had already handed back
+    // (StalledTasks) loses that mark and its "no session can be reached" line here too: Replaced does not run Unmarked,
+    // and the hand-back no longer says why the task is where it is.
+    static TaskItem RunEndedByUser(TaskItem task) =>
+        task is { Repeat.HasValue: true, Status: TaskStatus.InProgress } && RecurringRuns.RunIsOver(task)
+            ? task with
+            {
+                Status = TaskStatus.Backlog, Assignee = Assignee.Claude,
+                HandedBack = Maybe<DateTimeOffset>.None, HandBackAsked = false,
+                StatusLine = StalledTasks.WithoutUnreached(task.StatusLine),
+            }
+            : task;
 
     /// <summary>
     /// Petre stopped the session's turn with the Stop button (task e58a63c4): every entry of the session, on any task,

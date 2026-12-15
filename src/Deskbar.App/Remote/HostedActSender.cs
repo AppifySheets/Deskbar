@@ -596,8 +596,13 @@ public sealed class HostedActSender : IDisposable
                                    $"Any work it had not pushed is still in its folder there.");
                 break;
             case HostedActKind.End:
+                // A recurring task's run this End ended sleeps until its next run (TaskBoard.RunEndedByUser, Deskbar task
+                // cc981378); the note says when, as ClaudeSessions.End's does.
+                var wasRunning = tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId) is { Status: TaskStatus.InProgress };
                 tasks.EndedByUser(taskId, pending.Act.SessionId)
-                    .Tap(() => tasks.Note(taskId, $"Session {Short(pending.Act.SessionId)} on {machine} ended by you at {ui.Now.ToLocalTime():HH:mm}. Nothing wakes it again on its own."))
+                    .Tap(() => tasks.Note(taskId, wasRunning && tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId) is { IsBetweenRuns: true, NextRun.HasValue: true } repeating
+                        ? $"Session {Short(pending.Act.SessionId)} on {machine} ended by you at {ui.Now.ToLocalTime():HH:mm}, which ends this run. The next run starts at {repeating.NextRun.Value.ToLocalTime():HH:mm}."
+                        : $"Session {Short(pending.Act.SessionId)} on {machine} ended by you at {ui.Now.ToLocalTime():HH:mm}. Nothing wakes it again on its own."))
                     .TapError(e => trace($"hosted acts: {pending.Act.SessionId} ended on {machine} but not marked: {e}"));
                 break;
         }
