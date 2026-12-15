@@ -75,11 +75,22 @@ public static class TaskLink
     // own board, and its sessions put their task's link atop each pull request and issue they open, so a colleague's
     // pull request carries a link to a task on THEIR PC. Petre merged one (gepha-geo/stock #730), clicked its link, and
     // got "No task with id ed73fae0-...", which read as a broken Deskbar rather than as a link that was never his.
+    // Deskbar task e6290b03 (stock#790): the explanation alone still left him with "no task for this", although this PC
+    // held one for the pull request; the button beside the link opens it (TaskFromThread.Holder), so the text says so.
     public static string NotOnThisPc(string id) =>
         $"Task {id[..Math.Min(8, id.Length)]} is not on this PC's Deskbar.\n\n"
         + "A task link opens its task on the PC whose Deskbar made it. A link in someone else's pull request or issue "
         + "names a task on their PC, so it opens only there.\n\n"
+        + "To open this PC's own task for that pull request or issue, click the Start a Deskbar task button at its top: "
+        + "it opens the task this PC already has for it, or makes one.\n\n"
         + "If the task was yours, it is no longer on this PC's task list.";
+
+    // The same in one line, for the task window's problem line, where a task link clicked INSIDE Deskbar lands (TasksBoard's
+    // OpenLink). It showed the board's bare "No task with id ...", which NotOnThisPc was written to replace (review of
+    // Deskbar task e6290b03: reviewers' reviews now carry their own task's link, so the author's PC meets such links more).
+    public static string NotOnThisPcLine(string id) =>
+        $"Task {id[..Math.Min(8, id.Length)]} is not on this PC's Deskbar: a link from someone else's pull request or issue "
+        + "names a task on their PC. Its Start a Deskbar task button opens this PC's own task for it.";
 
     // THE "START A DESKBAR TASK" BUTTON (spec docs/superpowers/specs/2026-12-10-task-issue-design.md, "The button").
     // A button atop a GitHub issue or pull request names that THREAD, not a task: a click makes a task from it, or
