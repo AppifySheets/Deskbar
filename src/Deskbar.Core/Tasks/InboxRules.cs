@@ -115,10 +115,46 @@ public static class InboxRules
     // two PCs on one such login would both ignore each other's claims (untrusted) and both take the thread. The login is
     // the person's own, so no stranger can write under it; every PC of the login ranks the same set of claims and agrees
     // on the winner.
-    public static Maybe<IssueComment> EarliestClaim(IReadOnlyList<IssueComment> comments, string login) =>
-        comments.Where(c => (TaskIssues.Trusted(c) || string.Equals(c.Login, login, StringComparison.OrdinalIgnoreCase)) && ClaimOf(c.Body).HasValue)
+    //
+    // <paramref name="main"/> (Deskbar task ee1dd4d3): this PC's machine id and the time the person made it the login's MAIN
+    // PC (MainPc, MainPcMark.SetAt), when it is. Only the main PC's inbox claims, so a claim under this very login by
+    // ANOTHER machine written BEFORE that time is left over from before the person picked a main PC, not a rival (stock PR
+    // 754: IT-PC094 claimed it on 2026-12-13, the main PC lost and left it alone for good, and the author's answer two days
+    // later reached only IT-PC094's board, which nobody reads). Those claims are skipped here (LeftOverSince). One written
+    // after it still counts: Start pressed on a PC that is not main, or a claim made in the minute before the old main PC
+    // read the gist, is that PC's live work. One with no creation time counts too, since it cannot be told older. A claim
+    // by another LOGIN always counts, since a colleague's main PC races this one on a team intake issue.
+    public static Maybe<IssueComment> EarliestClaim(IReadOnlyList<IssueComment> comments, string login, Maybe<MainSince> main = default) =>
+        comments.Where(c => (TaskIssues.Trusted(c) || SameLogin(c, login)) && ClaimOf(c.Body).HasValue && !LeftOver(c, login, main))
             .OrderBy(c => c.Id)
             .TryFirst();
+
+    /// <summary>
+    /// Where a left-over claim's hold on the thread ends, if the thread carries one (a claim under <paramref name="login"/>
+    /// by another machine from before this PC became main, see <see cref="EarliestClaim"/>): the later of that claim and the
+    /// newest comment or review under this login after it that is no claim and asks nothing (<see cref="Asks"/>), that is,
+    /// the other PC's session's last word. The inbox takes the thread over only when something was asked after this time.
+    /// None when there is no left-over claim.
+    /// </summary>
+    // Why not the claim's time alone (review of this change): a pull request is assigned, then asked about, and the other PC
+    // claimed within a minute of the assignment, so the original question itself, or a closing "thanks", came after the
+    // claim, and every finished leftover would have been taken over with a new session on the main PC's first tick. The
+    // other PC's session answering moves the line past what it already handled; stock PR 754 still qualifies, as its author
+    // answered the review two days later.
+    public static Maybe<DateTimeOffset> LeftOverSince(IReadOnlyList<IssueComment> commentsAndReviews, string login, MainSince main, bool reviews = false) =>
+        commentsAndReviews.Where(c => LeftOver(c, login, Maybe.From(main))).OrderBy(c => c.Id).TryFirst()
+            .Map(claim => commentsAndReviews
+                .Where(c => SameLogin(c, login) && ClaimOf(c.Body).HasNoValue && !Asks(c, login, reviews) && c.Created > claim.Created)
+                .Select(c => c.Created!.Value)
+                .Append(claim.Created!.Value)
+                .Max());
+
+    static bool SameLogin(IssueComment comment, string login) => string.Equals(comment.Login, login, StringComparison.OrdinalIgnoreCase);
+
+    // A claim under this login by another machine, written before this PC became main.
+    static bool LeftOver(IssueComment comment, string login, Maybe<MainSince> main) =>
+        main.HasValue && SameLogin(comment, login) && comment.Created is { } created && created < main.Value.Since
+        && ClaimOf(comment.Body).Map(id => id != main.Value.Me).GetValueOrDefault(false);
 
     /// <summary>
     /// Whether a comment asks this login's Claude something, and is no claim. Under another login it must be trusted
@@ -387,3 +423,9 @@ public abstract record InboxStep
     /// </summary>
     public sealed record TakeAgain(Guid ClosedTaskId, DateTimeOffset ClosedAt) : InboxStep;
 }
+
+/// <summary>
+/// This PC as the login's main PC (Deskbar task ee1dd4d3): its machine id, and since when it is main (MainPcMark.SetAt).
+/// Claims under the login by other machines from before <see cref="Since"/> are left over (<see cref="InboxRules.EarliestClaim"/>).
+/// </summary>
+public sealed record MainSince(Guid Me, DateTimeOffset Since);

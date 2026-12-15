@@ -43,6 +43,12 @@ namespace Deskbar.Core.Tasks;
 //      this PC's own (posted on an earlier tick whose look lagged, or before a restart) is found by its machine id and is
 //      never posted a second time.
 //      For a TakeAgain this look is also where the new question is looked for (above).
+//      ON THE MAIN PC (`mainSince`, Deskbar task ee1dd4d3) a claim another machine wrote under this login before this PC
+//      became main is no rival: only the main PC claims, so it is left over from before the person picked one. Such a
+//      thread is taken over when something was asked on it after that claim and after the other PC's session's last word
+//      (InboxRules.LeftOverSince; the TakeAgain rule, with that time for the close), and its new task's comment watch
+//      starts from there; otherwise it is refused at its updated_at. The threads this PC lost before it
+//      was main (`leftAlone`) are looked at again the same way.
 //   3. An intake issue is assigned to this login (assignSelf; one this login cannot be assigned to is remembered as
 //      refused at its updated_at, so a 403 is not asked again every minute), then the claim is posted
 //      (InboxRules.ClaimBody), then the thread is looked at again and the earliest claim decides (InboxRules.EarliestClaim,
@@ -115,6 +121,10 @@ public sealed class ClaudeInbox : IDisposable
     readonly IScheduler background;
     readonly Action<string>? trace;
     readonly Func<bool> enabled;
+    // Since when this PC is the login's main PC (MainPc, MainPcMark.SetAt), the only one of the login that claims; none when
+    // it is not (Deskbar task ee1dd4d3). Then another machine's claim under this login from before that time is left over,
+    // not a rival (InboxRules.EarliestClaim), and the memory of threads lost before (`leftAlone`) no longer keeps them out.
+    readonly Func<Maybe<DateTimeOffset>> mainSince;
     readonly Func<IssueLink, Task<Result<ThreadFacts>>>? read;
     readonly PersonNames? names;
     readonly SerialDisposable lookCall = new();
@@ -175,6 +185,9 @@ public sealed class ClaudeInbox : IDisposable
     /// <param name="enabled">Whether sessions keep their tasks at all (AppState.ClaudeTasksInEffect): a tick asks nothing while it is false.</param>
     /// <param name="read">What GitHub says about one thread's labels and assignees (GitHubCli.Thread), for Start's claim
     /// (<see cref="ClaimForStart"/>); without it that claim fails and starts nothing.</param>
+    /// <param name="mainSince">Since when this PC is the login's main PC, the only one that claims (MainPc; Deskbar task
+    /// ee1dd4d3), none when it is not: another PC's claim under this login from before then no longer keeps a thread out.
+    /// Left null, every claim counts as before.</param>
     /// <param name="names">People's GitHub profile names (Deskbar task a9ade916), learnt before a take so the task's
     /// description names its author and assigner by name; without it they show by login.</param>
     public ClaudeInbox(TaskService tasks, Func<Task<Result<IReadOnlyList<InboxThread>>>> assigned,
@@ -185,7 +198,7 @@ public sealed class ClaudeInbox : IDisposable
         Func<IReadOnlyList<string>> intakeRepos, Func<IReadOnlyList<string>, InboxPlace> place, Func<IReadOnlySet<string>> leftAlone,
         Action<string> leaveAlone, Action<TaskItem, string> start, IScheduler scheduler, IScheduler? background = null,
         Action<string>? trace = null, Func<bool>? enabled = null, Func<IssueLink, Task<Result<ThreadFacts>>>? read = null,
-        PersonNames? names = null)
+        PersonNames? names = null, Func<Maybe<DateTimeOffset>>? mainSince = null)
     {
         this.tasks = tasks;
         this.assigned = assigned;
@@ -210,6 +223,7 @@ public sealed class ClaudeInbox : IDisposable
         this.enabled = enabled ?? (() => true);
         this.read = read;
         this.names = names;
+        this.mainSince = mainSince ?? (() => Maybe<DateTimeOffset>.None);
         subscriptions.Add(Observable.Interval(Every, scheduler).StartWith(scheduler, 0L).Subscribe(_ => Look()));
         subscriptions.Add(lookCall);
     }
@@ -279,7 +293,7 @@ public sealed class ClaudeInbox : IDisposable
             .SelectMany(a => a.Threads.Select(t => t.Link.Key))
             .ToList()
             .ForEach(key => claimedForStart.Remove(key));
-        var alone = leftAlone();
+        var alone = Alone();
         var steps = good.SelectMany(a => a.Threads).DistinctBy(t => t.Link.Key)
             .Select(t => (Thread: t, Step: InboxRules.Decide(t, tasks.Board, alone)))
             .ToArray();
@@ -366,7 +380,12 @@ public sealed class ClaudeInbox : IDisposable
     // before posting, and the task made and started when this PC wins (Won). The outcome is only Start's business
     // (ClaimForStart): the tick goes on to its next thread whatever it was.
     IObservable<Unit> Claim(InboxThread thread, Maybe<InboxStep.TakeAgain> again, string who) =>
-        Claiming(thread, again, who, posts: true, won: facts => Won(thread, facts, again, who)).Select(_ => Unit.Default);
+        Claiming(thread, again, who, posts: true, won: facts => Won(thread, facts, again, who), tick: true).Select(_ => Unit.Default);
+
+    // Where the hold of another PC of this login, which claimed the thread before this PC became the main one, ends
+    // (InboxRules.LeftOverSince: its claim or its session's last word), while this PC is the main one; none otherwise.
+    Maybe<DateTimeOffset> LeftOverSince(InboxThread thread, IssueFacts facts, string who) =>
+        Main().Bind(main => InboxRules.LeftOverSince([.. facts.Comments, .. facts.Reviews ?? []], who, main, InboxRules.Reviews(thread, who)));
 
     /// <summary>
     /// Start's claim on a click-made task's thread (task issue spec docs/superpowers/specs/2026-12-10-task-issue-design.md,
@@ -446,7 +465,10 @@ public sealed class ClaudeInbox : IDisposable
     // to someone else since the click, or its label gone): nobody claims such a thread, so nothing is posted and nobody is
     // assigned, but a claim another PC already made still decides, and the task does not start over it.
     // Every path ends in exactly one outcome; the inbox ignores it, Start says it on the task.
-    IObservable<ClaimOutcome> Claiming(InboxThread thread, Maybe<InboxStep.TakeAgain> again, string who, bool posts, Action<IssueFacts> won) =>
+    // `tick` is the inbox's own take, against Start's press: a thread another PC of this login claimed before this PC became
+    // the main one (InboxRules.LeftOverSince) is taken over by a tick only when something was asked on it since that hold,
+    // as a closed holder's TakeAgain is (Deskbar task ee1dd4d3); a press is the person asking, so it goes on.
+    IObservable<ClaimOutcome> Claiming(InboxThread thread, Maybe<InboxStep.TakeAgain> again, string who, bool posts, Action<IssueFacts> won, bool tick = false) =>
         Looked($"the comments on {thread.Link.Key}", () => look(thread.Link))
             .ObserveOn(scheduler)
             .SelectMany(before => before.IsFailure
@@ -455,6 +477,9 @@ public sealed class ClaudeInbox : IDisposable
                 // comment beside it) is a new request too, so the reviews are read with the comments.
                 : again.HasValue && !InboxRules.AskedSince([.. before.Value.Comments, .. before.Value.Reviews ?? []], who, again.Value.ClosedAt, InboxRules.Reviews(thread, who))
                     ? Refuse(thread, "its task is closed and nothing new was asked on it since (the move was a bot, a label, a commit or others talking)")
+                    : tick && again.HasNoValue && LeftOverSince(thread, before.Value, who) is { HasValue: true } stale
+                        && !InboxRules.AskedSince([.. before.Value.Comments, .. before.Value.Reviews ?? []], who, stale.Value, InboxRules.Reviews(thread, who))
+                        ? Refuse(thread, $"another PC of this login had it until {stale.Value:u}, before this PC was the main one, and nothing was asked on it since")
                     : Settle(thread, before.Value, who, won,
                         whenNobody: posts
                             ? () => SelfAssigned(thread, who).SelectMany(assigned => assigned.IsSuccess
@@ -538,7 +563,7 @@ public sealed class ClaudeInbox : IDisposable
     Standing StandingOf(InboxThread thread, IssueFacts facts, string who)
     {
         var mine = MyClaims(thread, facts);
-        var earliest = InboxRules.EarliestClaim(facts.Comments, who);
+        var earliest = InboxRules.EarliestClaim(facts.Comments, who, Main());
         // This PC's own claims the look SHOWS count whatever their author and association (found by machine id): with the
         // login rule above this matters only for a claim this PC posted under a login it no longer runs as. Rivals under
         // another login still need to be trusted. Without this the standing stayed Unseen for good, two calls a minute.
@@ -548,6 +573,15 @@ public sealed class ClaudeInbox : IDisposable
             : mine.Count == 0 || earliest.Value.Id < mine.Min() ? Standing.Another
             : Standing.Unseen;
     }
+
+    // This PC as the login's main PC (`mainSince`), for InboxRules.EarliestClaim and LeftOverSince.
+    Maybe<MainSince> Main() => mainSince().Map(since => new MainSince(machineId, since));
+
+    // The threads this PC lost a claim on, as Decide skips them. On the main PC none is skipped (Deskbar task ee1dd4d3):
+    // every loss in that memory was to a claim that counted when it was made, and a loss to another PC of this login no
+    // longer would, so each is looked at again. A thread lost to another login loses again on that look, and Lost
+    // remembers it refused at its updated_at, in memory only: it costs a look once per run and once per move.
+    IReadOnlySet<string> Alone() => mainSince().HasValue ? new HashSet<string>() : leftAlone();
 
     bool IsMine(IssueComment comment) => InboxRules.ClaimOf(comment.Body).Map(id => id == machineId).GetValueOrDefault(false);
 
@@ -582,6 +616,9 @@ public sealed class ClaudeInbox : IDisposable
         var wasIntake = thread.Intake || selfAssigned.Contains(key);
         Settled(key);
         var asked = Asked(thread, facts, who, wasIntake);
+        // Where the new task's comment watch starts: a TakeAgain's close, or the claim of another PC of this login that held
+        // the thread before this PC was the main one (Deskbar task ee1dd4d3), so the question asked since reaches the session.
+        var since = again.Map(a => a.ClosedAt).Or(() => LeftOverSince(thread, facts, who));
         // An assigned thread names the person who assigned it, from the event. An intake issue was never assigned by a
         // person (this login assigned itself), so its requester, the issue's author, is the asker.
         var assigner = !wasIntake && assigners.TryGetValue(key, out var actor) ? actor : asked.Assigner;
@@ -591,7 +628,7 @@ public sealed class ClaudeInbox : IDisposable
         var people = new[] { thread.Author, assigner == NoAuthor ? "" : assigner };
         if (names is null || names.Knows(people))
         {
-            Make(thread, asked.Question, assigner, again, who);
+            Make(thread, asked.Question, assigner, again, since, who);
             return;
         }
         // The wait, review of this change: SubscribeOn(background) so gh's process start runs off the UI thread (FromAsync's
@@ -605,11 +642,11 @@ public sealed class ClaudeInbox : IDisposable
             .ObserveOn(scheduler)
             .Finally(() => subscriptions.Remove(wait))
             .Subscribe(
-                _ => Guarded(key, () => Make(thread, asked.Question, assigner, again, who)),
+                _ => Guarded(key, () => Make(thread, asked.Question, assigner, again, since, who)),
                 error =>
                 {
                     trace?.Invoke($"claude inbox: the names for {key} could not be learnt, people show by login: {error.Message}");
-                    Guarded(key, () => Make(thread, asked.Question, assigner, again, who));
+                    Guarded(key, () => Make(thread, asked.Question, assigner, again, since, who));
                 });
     }
 
@@ -629,17 +666,17 @@ public sealed class ClaudeInbox : IDisposable
 
     // The task itself, once the claim is won and the names are in. `thread` is the thread as listed, whose own body places
     // it (a companion issue names its code repository there); `question` is what the description carries as the body.
-    void Make(InboxThread thread, string question, string assigner, Maybe<InboxStep.TakeAgain> again, string who)
+    void Make(InboxThread thread, string question, string assigner, Maybe<InboxStep.TakeAgain> again, Maybe<DateTimeOffset> since, string who)
     {
         var key = thread.Link.Key;
-        if (InboxRules.Decide(thread, tasks.Board, leftAlone()) is not (InboxStep.Take or InboxStep.TakeAgain))
+        if (InboxRules.Decide(thread, tasks.Board, Alone()) is not (InboxStep.Take or InboxStep.TakeAgain))
         {
             trace?.Invoke($"claude inbox: claimed {key}, but a task on this board took it meanwhile; no second task is made");
             return;
         }
         var where = place(TaskIssueBody.PlacementRepos(thread.Link, thread.Body));
         // `who` is this login: a pull request someone else wrote is taken for review (InboxRules.Reviews, task 7e033766).
-        tasks.TakeThread(thread with { Body = question }, assigner, where, again.Map(a => a.ClosedTaskId), again.Map(a => a.ClosedAt),
+        tasks.TakeThread(thread with { Body = question }, assigner, where, again.Map(a => a.ClosedTaskId), since,
                 InboxRules.Reviews(thread, who), names is null ? null : names.Of)
             .Tap(task => trace?.Invoke($"claude inbox: took {key} as task {task.Id:N}" + (where.Folder.HasValue ? "" : " (no local clone: it waits for its person)")))
             .Tap(task => where.Folder.Tap(folder => start(task, folder)))
@@ -690,7 +727,7 @@ public sealed class ClaudeInbox : IDisposable
     {
         var key = thread.Link.Key;
         var mine = MyClaims(thread, facts);
-        var winner = InboxRules.EarliestClaim(facts.Comments, who);
+        var winner = InboxRules.EarliestClaim(facts.Comments, who, Main());
         // Two PCs on ONE login share the assignee: when the winning claim is written under this very login, the
         // assignment is the winner's too, so the loser keeps its hands off it. Only a rival login's win takes it back.
         var unassign = selfAssigned.Remove(key)
@@ -698,6 +735,9 @@ public sealed class ClaudeInbox : IDisposable
         claimed.Remove(key);
         failing.Remove(key);
         leaveAlone(key);
+        // On the main PC `leftAlone` keeps nothing out (Alone), so the loss is remembered at the thread's updated_at instead:
+        // the next tick's gate skips it with no call until it moves or the app restarts (Deskbar task ee1dd4d3).
+        if (mainSince().HasValue) refused[key] = thread.UpdatedAt;
         trace?.Invoke($"claude inbox: another PC claimed {key} first; this PC leaves it" + (mine.Count > 0 ? " and withdraws its claim" : ""));
         return mine.Select(id => Called($"deleting this PC's claim on {key}", () => delete(thread.Link.Owner, thread.Link.Repo, id)))
             .Concat(unassign ? [Called($"taking this login off {key}", () => unassignSelf(thread.Link, who))] : Array.Empty<IObservable<Result>>())

@@ -404,4 +404,29 @@ public sealed class InboxRulesTests
         await names.Learn(["jdoe", "nobody", "flaky"]);
         Assert.Equal(["jdoe", "nobody", "flaky", "flaky"], asked);
     }
+
+    // Deskbar task ee1dd4d3: on the login's main PC another machine's claim under this login from before it became main is
+    // left over, not a rival; one made after, or by another login, still counts.
+    [Fact]
+    public void A_main_pc_skips_older_claims_of_other_machines_under_its_login_but_not_newer_or_other_logins()
+    {
+        var me = Guid.Parse("11111111-1111-1111-1111-111111111111");
+        var other = Guid.Parse("22222222-2222-2222-2222-222222222222");
+        var at = new DateTimeOffset(2026, 12, 13, 18, 20, 22, TimeSpan.Zero);
+        var main = new MainSince(me, at.AddDays(1));
+        var mine = new IssueComment(30, "p", InboxRules.ClaimBody(me, "p", "MAIN"), "u30", at.AddDays(2), "MEMBER");
+        var leftover = new IssueComment(20, "p", InboxRules.ClaimBody(other, "p", "SERVER"), "u20", at, "MEMBER");
+        var colleague = new IssueComment(25, "q", InboxRules.ClaimBody(other, "q", "THEIRS"), "u25", at, "MEMBER");
+        var later = new IssueComment(26, "p", InboxRules.ClaimBody(other, "p", "SERVER"), "u26", at.AddDays(1.5), "MEMBER");
+        var reply = new IssueComment(27, "p", "Reviewed: two findings.", "u27", at.AddHours(1), "MEMBER");
+
+        Assert.Equal(20, InboxRules.EarliestClaim([leftover, mine], "p").Value.Id);
+        Assert.Equal(30, InboxRules.EarliestClaim([leftover, mine], "p", Maybe.From(main)).Value.Id);
+        Assert.Equal(25, InboxRules.EarliestClaim([leftover, colleague, mine], "p", Maybe.From(main)).Value.Id);
+        Assert.Equal(26, InboxRules.EarliestClaim([leftover, later, mine], "p", Maybe.From(main)).Value.Id);
+        Assert.Equal(20, InboxRules.EarliestClaim([leftover with { Created = null }, mine], "p", Maybe.From(main)).Value.Id);
+        Assert.Equal(Maybe.From(at), InboxRules.LeftOverSince([leftover, colleague, mine], "p", main));
+        Assert.Equal(Maybe.From(at.AddHours(1)), InboxRules.LeftOverSince([leftover, reply, mine], "p", main));
+        Assert.True(InboxRules.LeftOverSince([colleague, later, mine], "p", main).HasNoValue);
+    }
 }
