@@ -1139,4 +1139,24 @@ public class InboxTabsTests
 
         Assert.DoesNotContain(snoozed, recent.Recent.Select(l => l.Id));
     }
+
+    // A PINNED TASK STAYS ON TOP WHILE SNOOZED (Deskbar task 074a1efc): the panel's keep takes in a snoozed pinned task, so
+    // it keeps its line in the Pinned section with the moon mark, counted under All alone; a snoozed task that is not pinned stays out of view.
+    [Fact]
+    public void A_kept_snoozed_pinned_task_stays_in_the_pinned_section()
+    {
+        var pinned = Note("Pinned, then snoozed");
+        var other = Note("Snoozed, not pinned");
+        Change(b => b.PinOnTop(pinned, true, clock));
+        Change(b => b.Snooze(pinned, clock.AddDays(1), clock));
+        Change(b => b.Snooze(other, clock.AddDays(1), clock));
+        var (listed, nested) = TaskViews.UnderParents(
+            TaskViews.Grouped(board, TaskFilter.Open, TaskWorkspaceFilter.All, keep: t => t.PinnedOnTop), pins: true);
+
+        var lines = InboxTabs.Split(listed, nested, board, Limited).Lines;
+
+        // Its tab is All alone, so it adds to no other tab's count.
+        Assert.Equal([(pinned, InboxSection.Pinned, InboxMark.Snoozed, InboxTab.All)], lines.Select(l => (l.Id, l.Section, l.Mark, l.Tab)).ToArray());
+        Assert.DoesNotContain(pinned, Listed());
+    }
 }

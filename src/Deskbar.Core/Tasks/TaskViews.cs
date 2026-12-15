@@ -152,6 +152,13 @@ sealed record Admit(TaskWorkspaceFilter Workspace, TaskAssigneeFilter Assignee, 
     public bool Keeps(TaskItem task) => Keep?.Invoke(task) == true;
 
     public bool Admits(TaskItem task) => Keeps(task) || Workspace.Admits(task) && Assignee.Admits(task);
+
+    // Whether the open view draws the task: one out of view (snoozed, or waiting for its finished-turn close) is left
+    // out, unless it is kept. A PINNED TASK STAYS ON TOP WHILE SNOOZED (Deskbar task 074a1efc, Petre: "i want the pinned
+    // items to not be hidden when they're snoozed"): the Inbox's keep (TasksBoard.View's KeptPinned) takes in a snoozed
+    // pinned task, so it keeps its line in the Pinned section with the moon mark. KeptPinned still leaves out a task
+    // awaiting its finished-turn close, which is on its way out, not put away.
+    public bool Shows(TaskItem task) => !task.IsOutOfView || Keeps(task);
 }
 
 /// <summary>
@@ -276,7 +283,7 @@ public static class TaskViews
 
     // The pinned block (TaskBoard.Pinned: the questions, then the Done tasks, full discs before rings), narrowed by the filters.
     static TaskGroup Waiting(TaskBoard board, Admit where, Func<TaskItem, bool> shows, Func<TaskItem, bool>? hollow) =>
-        new(TaskGroupKind.WaitingOnYou, board.Pinned(hollow).Where(t => !t.IsOutOfView && where.Admits(t) && shows(t)).ToArray());
+        new(TaskGroupKind.WaitingOnYou, board.Pinned(hollow).Where(t => where.Shows(t) && where.Admits(t) && shows(t)).ToArray());
 
     /// <summary>
     /// Whether Claude is at work on the task (task 93fa0b9b, see the header): it is open, not Done and not waiting on
@@ -292,7 +299,7 @@ public static class TaskViews
     static IEnumerable<TaskGroup> Working(TaskBoard board, Admit where, Func<TaskItem, bool> shows, Func<TaskItem, bool>? busy)
     {
         var atWork = Quadrants.SelectMany(q => board.Group(q.Quadrant))
-            .Where(t => AtWork(t) && where.Admits(t) && !t.IsOutOfView && shows(t)).ToArray();
+            .Where(t => AtWork(t) && where.Admits(t) && where.Shows(t) && shows(t)).ToArray();
         return busy is null
             ? [new TaskGroup(TaskGroupKind.ClaudeWorking, atWork)]
             : [new TaskGroup(TaskGroupKind.ClaudeWorking, atWork.Where(busy).ToArray()),
@@ -307,7 +314,7 @@ public static class TaskViews
 
     // A quadrant's group leaves out the tasks Claude is at work on: they are in the Claude working block above.
     static IEnumerable<TaskGroup> QuadrantGroups(TaskBoard board, Admit where, Func<TaskItem, bool> shows) =>
-        Quadrants.Select(q => new TaskGroup(q.Kind, board.Group(q.Quadrant).Where(t => where.Admits(t) && !t.IsOutOfView && !AtWork(t) && shows(t)).ToArray()));
+        Quadrants.Select(q => new TaskGroup(q.Kind, board.Group(q.Quadrant).Where(t => where.Admits(t) && where.Shows(t) && !AtWork(t) && shows(t)).ToArray()));
 
     /// <summary>How many tasks a filter shows, for its chip: a snoozed task counts under Snoozed and nowhere else.</summary>
     public static int Count(TaskBoard board, TaskFilter filter, TaskWorkspaceFilter where, TaskAssigneeFilter? who = null) =>
@@ -564,7 +571,8 @@ public static class TaskViews
         var pinned = pins ? PinnedIds(groups.SelectMany(g => g.Tasks)) : new HashSet<Guid>();
         return groups.Select(g => g with
             {
-                Tasks = g.Tasks.Where(t => !(nested.Contains(t.Id) || FamilyFolds(snoozedFamily, t))
+                // A task pinned to the top never folds for a snoozed ancestor (Deskbar task 074a1efc): a pin is never hidden.
+                Tasks = g.Tasks.Where(t => !(nested.Contains(t.Id) || FamilyFolds(snoozedFamily, t) && !(pins && t.PinnedOnTop))
                     || t.Status == TaskStatus.WaitingOnYou || Kept(keep, t) || Kept(page, t) || BlocksFinishedParent(finished, t) || AtWork(t)
                     || UnderPinnedParent(pinned, t)).ToArray(),
             })
