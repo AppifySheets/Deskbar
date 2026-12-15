@@ -432,6 +432,33 @@ public sealed class SessionMoveTests : IDisposable
         Assert.True(SessionMove.CarryFolder([unread], worktree).IsFailure);
     }
 
+    // Deskbar task 4f327f4a: the one folder holding work is sent, even when the transcript last stood in the main checkout.
+    [Fact]
+    public void The_one_folder_holding_work_is_the_folder_sent()
+    {
+        var joined = @"E:\repos\x";
+        var worktree = @"E:\repos\x\.claude\worktrees\topic";
+        var other = @"E:\repos\x\.claude\worktrees\other";
+        var mine = (worktree, "has uncommitted changes", Held(0));
+        var main = (joined, "has uncommitted changes", Held(0));
+
+        // Work in the worktree, last cwd in the main checkout: the worktree goes, and its work can be carried.
+        Assert.Equal(worktree, SessionMove.SendFolder([mine], Maybe<string>.None, joined));
+        Assert.Equal(worktree, SessionMove.CarryFolder([mine], SessionMove.SendFolder([mine], Maybe<string>.None, joined)).Value.Value);
+        // Work in the worktree, last cwd in another worktree: still the one with the work.
+        Assert.Equal(worktree, SessionMove.SendFolder([mine], other, joined));
+        // Nothing held: the last worktree, else the joined folder, as before.
+        Assert.Equal(other, SessionMove.SendFolder([], other, joined));
+        Assert.Equal(joined, SessionMove.SendFolder([], Maybe<string>.None, joined));
+        // Several held: as before, and CarryFolder refuses them.
+        Assert.Equal(other, SessionMove.SendFolder([mine, main], other, joined));
+        // Stray work in the main checkout never beats the worktree the session last worked in: refused as before.
+        Assert.Equal(other, SessionMove.SendFolder([main], other, joined));
+        Assert.Contains("not the folder the session resumes from", SessionMove.CarryFolder([main], SessionMove.SendFolder([main], other, joined)).Error);
+        // With no last worktree, the main checkout's work is the session's own (it worked there): sent, as before.
+        Assert.Equal(joined, SessionMove.SendFolder([main], Maybe<string>.None, joined));
+    }
+
     [Fact]
     public void Work_is_staged_beside_the_transcript_not_over_it()
     {
