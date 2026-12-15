@@ -158,7 +158,14 @@ public enum InboxFilter { Status, Claude, Workspace, Assignee, Goal, WaitingForM
 // pinned section in every other way (IsPinned below): held by every tab, its lines counted in the tab their own state
 // gives them, kept out of the workspace groups. The first thread with someone at its other end pins the task (TaskBoard.AddIssue); once the user
 // unpins it, it goes back to the section its state gives it and keeps only its look (the line's ring and mark).
-public enum InboxSection { WithOthers, Pinned, Starting, WorkingNow, WaitingForSlot, Permissions, Questions, WentQuiet, FixesRedMain, Merges, Deploys, Finished, Replied, WaitingForMerge, Idle, MachineBusy, UsageLimit, HeldByYou, NotStarted, DoFirst, Plan, QuickOnes, Someday, AddedToday, AddedYesterday, AddedEarlier, Matches }
+// SNOOZED, AT THE BOTTOM OF ALL (Deskbar task 6dd66a82, Petre: "let All filter include snoozed as well; at the bottom, in
+// a separate section, called snoozed"). Under the Open status the panel hands Split the snoozed tasks too, in a Snoozed
+// group after every other (TasksBoard.View, only while the tabs apply), and their lines go to a Snoozed section declared
+// after Someday, so the sort by section leaves it the last of All. Its lines' own Tab is All (TabOf), the one exception to
+// "a line's own tab is one of the three": they belong to no other tab, so Needs you, Claude and Notes neither show nor
+// count them, while All's count takes them in. A snoozed task is never pinned on top (PinnedOnTop), never a Recent line
+// (InboxRecent) and never in a workspace block (InboxWorkspaceGroups.Arrange keeps the section last and ungrouped).
+public enum InboxSection { WithOthers, Pinned, Starting, WorkingNow, WaitingForSlot, Permissions, Questions, WentQuiet, FixesRedMain, Merges, Deploys, Finished, Replied, WaitingForMerge, Idle, MachineBusy, UsageLimit, HeldByYou, NotStarted, DoFirst, Plan, QuickOnes, Someday, Snoozed, AddedToday, AddedYesterday, AddedEarlier, Matches }
 
 /// <summary>
 /// A line's state mark: one shape per state, so the marks are told apart without their colours (spec, "A line").
@@ -246,7 +253,7 @@ public sealed record InboxView(bool Tabbed, IReadOnlyList<InboxLine> Lines)
     /// </summary>
     public IReadOnlyList<InboxLine> In(InboxTab tab) => tab == InboxTab.Recent ? Recent : Lines.Where(l => Holds(tab, l)).ToArray();
 
-    /// <summary>The tab that holds a task's line, none when the Inbox has no line for it. Never All: a line's own tab.</summary>
+    /// <summary>The tab that holds a task's line, none when the Inbox has no line for it. A line's own tab: All only for a snoozed line, which no other tab holds (Deskbar task 6dd66a82).</summary>
     public Maybe<InboxTab> TabOf(Guid id) => Lines.TryFirst(l => l.Id == id).Map(l => l.Tab);
 
     /// <summary>
@@ -274,6 +281,8 @@ public static class InboxTabs
             or InboxSection.Finished => InboxTab.NeedsYou,
         InboxSection.Starting or InboxSection.Replied or InboxSection.WorkingNow or InboxSection.WaitingForMerge or InboxSection.Idle or InboxSection.WaitingForSlot or InboxSection.MachineBusy or InboxSection.UsageLimit or InboxSection.HeldByYou or InboxSection.NotStarted => InboxTab.Claude,
         InboxSection.AddedToday or InboxSection.AddedYesterday or InboxSection.AddedEarlier => InboxTab.Recent,
+        // Only All shows the snoozed tasks (Deskbar task 6dd66a82, see the section's comment).
+        InboxSection.Snoozed => InboxTab.All,
         // A pinned line's own tab comes from the section its state would give it (Split), never from Pinned; Notes only
         // answers for a caller that asks about the section itself.
         _ => InboxTab.Notes,
@@ -313,6 +322,7 @@ public static class InboxTabs
         InboxSection.Plan => ("Plan", "important, not urgent"),
         InboxSection.QuickOnes => ("Quick ones", "urgent, not important"),
         InboxSection.Someday => ("Someday", "neither"),
+        InboxSection.Snoozed => ("Snoozed", "back when the snooze ends"),
         // The Recent tab's days (task 21476d41): by the line's latest activity since task 2a38121c (it was when the task
         // was added, hence the names), on the local clock. "Today", not "Added today": a task added last month that asked
         // something this morning sits here too.
@@ -422,7 +432,10 @@ public static class InboxTabs
         {
             not (TaskGroupKind.Closed or TaskGroupKind.Snoozed) when asksPermission?.Invoke(task) == true => InboxSection.Permissions,
             TaskGroupKind.WaitingOnYou => task.Status == TaskStatus.Done ? InboxSection.Finished : InboxSection.Questions,
-            TaskGroupKind.Closed or TaskGroupKind.Snoozed => InboxSection.Matches,
+            // A Snoozed group under the tabs is All's bottom section (Deskbar task 6dd66a82); with no tabs every line is a
+            // match anyway (Split), so the Snoozed filter's list is as before.
+            TaskGroupKind.Snoozed => InboxSection.Snoozed,
+            TaskGroupKind.Closed => InboxSection.Matches,
             _ when HandedBack(task) => InboxSection.WentQuiet,
             _ when stoppedOnLimit(task) => InboxSection.UsageLimit,
             _ when waitsForSlot?.Invoke(task) == true => InboxSection.WaitingForSlot,
@@ -437,8 +450,9 @@ public static class InboxTabs
         };
 
     // Pinned to the top (task be98c892): a pinned task's block goes to the Pinned section, unless it is among the matches
-    // (a closed or snoozed task under its own filter), where no section applies.
-    static bool PinnedOnTop(TaskItem task, InboxSection own) => task.PinnedOnTop && own != InboxSection.Matches;
+    // (a closed or snoozed task under its own filter), where no section applies, and unless it is snoozed: a snooze puts a
+    // pinned task away too (TasksBoard's KeptPinned), so in All it waits under Snoozed with the others (Deskbar task 6dd66a82).
+    static bool PinnedOnTop(TaskItem task, InboxSection own) => task.PinnedOnTop && own is not (InboxSection.Matches or InboxSection.Snoozed);
 
     /// <summary>
     /// Whether a section is one of the two drawn on top of every tab: Pinned (task be98c892) and With others (Deskbar task

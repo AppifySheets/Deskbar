@@ -2746,7 +2746,17 @@ public sealed partial class TasksBoard : IDisposable
         // under its pinned parent still counts in the Inbox tab its own state gives it.
         var pins = InboxShown && InboxTabs.TabsApply(filter, search.IsBlank, foundById.HasValue);
         var ownKinds = grouped.SelectMany(g => g.Tasks.Select(t => (t.Id, g.Kind))).GroupBy(x => x.Id).ToDictionary(g => g.Key, g => g.First().Kind);
-        var (underParents, nested) = TaskViews.UnderParents(grouped, pins);
+        var (awakeUnderParents, nested) = TaskViews.UnderParents(grouped, pins);
+        // ALL SHOWS THE SNOOZED TASKS AT ITS BOTTOM (Deskbar task 6dd66a82, Petre: "let All filter include snoozed as well;
+        // at the bottom, in a separate section, called snoozed"). Only while the Inbox shows its tabs (pins) under the Open
+        // status: the Snoozed group goes after the others and InboxTabs.Split gives its lines the Snoozed section, which
+        // only All holds. Appended AFTER the nesting, on purpose: UnderParents would otherwise move an awake subtask under
+        // its snoozed parent, out of its own tab into the Snoozed block, and a snoozed subtask out of Snoozed under its
+        // awake parent. The List never gets it (pins needs the Inbox), so its Open view is as before. Same workspace and
+        // assignee filters as the open lines, so "Everywhere" or one workspace reads the same for both.
+        var underParents = pins && filter == TaskFilter.Open
+            ? awakeUnderParents.Concat(TaskViews.Grouped(listedBoard, TaskFilter.Snoozed, shown, assigneeFilter)).ToArray()
+            : awakeUnderParents;
         // The "Subtasks" checkbox unticked (task 173ef268): the lines drawn under a parent are left out, and the parent's
         // own "· N subtasks" says they are there. Read from the saved state, as OpenFresh reads CurrentWorkspace.
         // A search by id never folds (task 6e4dc116): the subtask asked for by its id would vanish under its parent.
@@ -2888,7 +2898,9 @@ public sealed partial class TasksBoard : IDisposable
             // the "of N" too and a tab never reads more lines than its N.
             var all = TaskViews.Grouped(whole, TaskFilter.Open, everyShown, TaskAssigneeFilter.All, split, Hollow, pinsNeverHide ? KeptPinned : null);
             var kinds = all.SelectMany(g => g.Tasks.Select(t => (t.Id, g.Kind))).GroupBy(x => x.Id).ToDictionary(g => g.Key, g => g.First().Kind);
-            var (under, moved) = TaskViews.UnderParents(all, pins);
+            var (awake, moved) = TaskViews.UnderParents(all, pins);
+            // All's snoozed lines (Deskbar task 6dd66a82) count in its "of N" too, added after the nesting as in `listed`.
+            var under = pins ? awake.Concat(TaskViews.Grouped(whole, TaskFilter.Snoozed, everyShown)).ToArray() : awake;
             var family = TaskViews.UnderSnoozedParent(whole, everyShown, TaskAssigneeFilter.All);
             var lines = TaskViews.WithOpenPage(TaskViews.IntoOpenThreads(
                 showsSubtasks ? under : TaskViews.FoldSubtasks(under, moved, selection.Current, family, openPage, pins),

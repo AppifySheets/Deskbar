@@ -1063,4 +1063,72 @@ public class InboxTabsTests
         Assert.Equal([pinned], Listed(t => t.PinnedOnTop));
         Assert.DoesNotContain(other, Listed(t => t.PinnedOnTop));
     }
+    // ALL HOLDS THE SNOOZED TASKS AT ITS BOTTOM (Deskbar task 6dd66a82, Petre: "let All filter include snoozed as well; at
+    // the bottom, in a separate section, called snoozed"). The panel appends the Snoozed group after the nesting
+    // (TasksBoard.View); this builds the groups the same way.
+    InboxView InboxWithSnoozed()
+    {
+        var (awake, nested) = TaskViews.UnderParents(TaskViews.Grouped(board, TaskFilter.Open, TaskWorkspaceFilter.All), pins: true);
+        var listed = awake.Concat(TaskViews.Grouped(board, TaskFilter.Snoozed, TaskWorkspaceFilter.All)).ToArray();
+        return InboxTabs.Split(listed, nested, board, Limited);
+    }
+
+    [Fact]
+    public void A_snoozed_task_is_last_in_all_under_snoozed_and_in_no_other_tab()
+    {
+        var kinds = EveryKind();
+        var snoozed = Note("Renew the domain");
+        Change(b => b.Snooze(snoozed, clock.AddDays(3), clock));
+
+        var inbox = InboxWithSnoozed();
+
+        Assert.Equal((InboxSection.Snoozed, snoozed), Sections(inbox, InboxTab.All)[^1]);
+        Assert.Equal(InboxTab.All, inbox.TabOf(snoozed).Value);
+        new[] { InboxTab.NeedsYou, InboxTab.Claude, InboxTab.Notes }.ToList()
+            .ForEach(tab => Assert.DoesNotContain(snoozed, inbox.In(tab).Select(l => l.Id)));
+        // All counts it, Notes (where its quadrant would put it awake) does not.
+        Assert.Equal(inbox.Count(InboxTab.NeedsYou) + inbox.Count(InboxTab.Claude) + inbox.Count(InboxTab.Notes) + 1, inbox.Count(InboxTab.All));
+        Assert.Equal(InboxMark.Snoozed, inbox.Lines.Single(l => l.Id == snoozed).Mark);
+        Assert.Equal(("Snoozed", "back when the snooze ends"), InboxTabs.CaptionOf(InboxSection.Snoozed));
+        Assert.Contains(kinds.Someday, inbox.In(InboxTab.Notes).Select(l => l.Id));
+    }
+
+    // A pin does not lift a snoozed task to the top: the snooze put it away, so it waits under Snoozed with the others.
+    [Fact]
+    public void A_pinned_snoozed_task_stays_under_snoozed()
+    {
+        var snoozed = Note("Pinned, then snoozed");
+        Change(b => b.PinOnTop(snoozed, true, clock));
+        Change(b => b.Snooze(snoozed, clock.AddDays(1), clock));
+
+        var line = InboxWithSnoozed().Lines.Single(l => l.Id == snoozed);
+
+        Assert.Equal((InboxSection.Snoozed, InboxTab.All), (line.Section, line.Tab));
+    }
+
+    // Grouped by workspace, the snoozed lines stay one section at the very end, outside every workspace block.
+    [Fact]
+    public void Snoozed_lines_stay_last_and_ungrouped_when_the_inbox_groups_by_workspace()
+    {
+        var awake = Note("Awake");
+        var snoozed = Note("Asleep");
+        Change(b => b.Snooze(snoozed, clock.AddDays(1), clock));
+
+        var arranged = InboxWorkspaceGroups.Arrange(InboxWithSnoozed().Lines, _ => Free, []);
+
+        Assert.Equal([awake, snoozed], arranged.Select(l => l.Id));
+        Assert.Null(arranged[^1].Group);
+    }
+
+    // The Recent tab leaves a snoozed task out: put away is not recent work.
+    [Fact]
+    public void Recent_leaves_the_snoozed_lines_out()
+    {
+        var snoozed = Note("Added and snoozed");
+        Change(b => b.Snooze(snoozed, clock.AddDays(1), clock));
+
+        var recent = InboxRecent.With(InboxWithSnoozed(), id => board.Tasks.TryFirst(t => t.Id == id), clock, TimeZoneInfo.Utc);
+
+        Assert.DoesNotContain(snoozed, recent.Recent.Select(l => l.Id));
+    }
 }
