@@ -3,6 +3,7 @@ using System.IO;
 using System.Reactive.Concurrency;
 using System.Reactive.Disposables;
 using System.Reactive.Linq;
+using System.Reactive.Threading.Tasks;
 using System.Text.Json;
 using CSharpFunctionalExtensions;
 using Deskbar.Core.Domain;
@@ -225,9 +226,14 @@ public sealed class HostedActSender : IDisposable
         queue = queue.With(new PendingAct(act, session.Host.Value, comments.ToValueList(), ui.Now, ui.Now) { Reason = reason.ToString() });
         Save();
         trace($"hosted acts: {kind} {act.Id:N} queued for {session.Id} of task {taskId} on {MachineOf(session.Host.Value)}");
-        // Said on the task while the server is away, so a comment is not taken for lost.
-        if (!Connected(session.Host.Value) && kind == HostedActKind.Comment && comments.Count > 0)
-            tasks.Note(taskId, $"{MachineOf(session.Host.Value)} is not connected; the comment goes as soon as it is.");
+        // Said on the task while the server is away, so a comment is not taken for lost. With the hand-over wired (Deskbar
+        // task b7135fd2) the line says what happens if it stays away; one away long enough already continues here in the
+        // Pump below, whose own line says so, so this one is left out then.
+        if (!Connected(session.Host.Value) && kind == HostedActKind.Comment && comments.Count > 0
+            && !(ContinueHere is not null && queue.AwayTooLong(ui.Now, Connected, LastSeenOf).Any(p => p.Act.Id == act.Id)))
+            tasks.Note(taskId, ContinueHere is null
+                ? $"{MachineOf(session.Host.Value)} is not connected; the comment goes as soon as it is."
+                : $"{MachineOf(session.Host.Value)} is not connected; the comment goes as soon as it is, or Claude continues on this PC if it is still away in a few minutes.");
         Pump();
     }
 
@@ -239,9 +245,11 @@ public sealed class HostedActSender : IDisposable
         {
             queue = kept;
             Save();
-            expired.ToList().ForEach(p => tasks.Note(p.Act.TaskId,
-                $"Not sent to Claude on {MachineOf(p.Server)}: it was not reachable for two days. Comment again to try once more."));
+            expired.ToList().ForEach(p => tasks.Note(p.Act.TaskId, p.Act.Kind == HostedActKind.End
+                ? $"Session {Short(p.Act.SessionId)} on {MachineOf(p.Server)} was not ended there: it was not reachable for two days."
+                : $"Not sent to Claude on {MachineOf(p.Server)}: it was not reachable for two days. Comment again to try once more."));
         }
+        HandOver();
         var due = queue.Due(ui.Now, Connected);
         if (due.Count == 0) return;
         queue = queue.Sent(due.Select(p => p.Act.Id).ToList(), ui.Now);
@@ -260,6 +268,62 @@ public sealed class HostedActSender : IDisposable
         // Not sent: it is still queued, and goes again after Resend.
         if (sent.IsFailure) trace($"hosted acts: {pending.Act.Id:N} not sent: {sent.Error}");
     }
+
+    // ---- a comment for a PC that stays away continues on this one (Deskbar task b7135fd2) ----
+
+    /// <summary>
+    /// Continues a hosted session on this PC with the comments that waited for its server (SessionMover.ContinueHere): the
+    /// task, the session, its server and the messages as composed for it. A failure: refused before anything changed, and
+    /// the comments wait for the server. Set by the App; none (the tests, an older wiring): comments wait as before.
+    /// </summary>
+    public Func<Guid, string, Guid, string, Result<Task<Result<string>>>>? ContinueHere { get; set; }
+
+    // The sessions whose hand-over was refused, by session id, with when: tried again only after RetryHandOver, so a pump
+    // every Tick does not write the same refusal into the thread. UI thread only.
+    ImmutableDictionary<string, DateTimeOffset> handOverRefused = ImmutableDictionary<string, DateTimeOffset>.Empty;
+    static readonly TimeSpan RetryHandOver = TimeSpan.FromMinutes(30);
+
+    // The comments whose server has been away AwayBeforeHere go to this PC instead, one hand-over per session carrying all
+    // of its waiting comments. They leave the queue before the move begins, so a server that connects meanwhile cannot get
+    // them too. The comments are marked Read once the session resumed here with them (they were its prompt); a move that
+    // fails after it began says so on the task and leaves them unmarked, to comment again.
+    void HandOver()
+    {
+        if (ContinueHere is null) return;
+        queue.AwayTooLong(ui.Now, Connected, LastSeenOf)
+            .GroupBy(p => (p.Act.TaskId, p.Act.SessionId, p.Server))
+            .Where(g => !(handOverRefused.TryGetValue(g.Key.SessionId, out var at) && ui.Now - at < RetryHandOver))
+            .ToList()
+            .ForEach(group =>
+            {
+                var acts = group.OrderBy(p => p.Queued).ToList();
+                var machine = MachineOf(group.Key.Server);
+                var began = ContinueHere(group.Key.TaskId, group.Key.SessionId, group.Key.Server, string.Join("\n\n", acts.Select(p => p.Act.Text)));
+                if (began.IsFailure)
+                {
+                    handOverRefused = handOverRefused.SetItem(group.Key.SessionId, ui.Now);
+                    trace($"hosted acts: {group.Key.SessionId} not continued here: {began.Error}");
+                    tasks.Note(group.Key.TaskId, $"{machine} is still away, and Claude could not continue on this PC ({began.Error}). The comment goes once {machine} is back.");
+                    return;
+                }
+                handOverRefused = handOverRefused.Remove(group.Key.SessionId);
+                queue = queue.Without(acts.Select(p => p.Act.Id).ToList());
+                Save();
+                trace($"hosted acts: {acts.Count} comment(s) for {group.Key.SessionId} handed to this PC, {machine} is away");
+                began.Value.ToObservable().ObserveOn(ui).Subscribe(went => went.Match(
+                    line =>
+                    {
+                        tasks.MarkComments(acts.SelectMany(p => p.Comments).ToList(), CommentMark.Read);
+                        tasks.Note(group.Key.TaskId, line);
+                        // The session's copy there, if that PC only slept: ended once it connects, as Stop's and End's acts wait.
+                        Queue(group.Key.TaskId, new TaskSession(group.Key.SessionId, "", ui.Now, Maybe<DateTimeOffset>.None) { Host = group.Key.Server }, HostedActKind.End, "", []);
+                    },
+                    error => tasks.Note(group.Key.TaskId, $"{machine} is away, and Claude did not continue on this PC: {error}. Comment again to try once more.")));
+            });
+    }
+
+    // When the server was last heard while connected (kept across a dropped link); null before it ever connected here.
+    DateTimeOffset? LastSeenOf(Guid server) => link.Servers.FirstOrDefault(s => s.Id == server)?.LastSeen;
 
     // Connected and able to take acts.
     bool Connected(Guid server) =>
@@ -362,6 +426,12 @@ public sealed class HostedActSender : IDisposable
                 // page then ends that turn, which the transcript never does. An older server sends none.
                 if (done.StoppedTurn is { Length: > 0 } turn) tasks.TurnStopped(pending.Act.SessionId, turn);
                 tasks.Note(taskId, $"Claude's turn on {machine} was stopped. The session waits there for the next comment.");
+                break;
+            // The copy of a session that continued on this PC while its server was away (Deskbar task b7135fd2, HandOver):
+            // its entry names this PC now, so the answer only says the copy there went, and the session here runs on.
+            case HostedActKind.End when tasks.HostOf(pending.Act.SessionId) != Maybe.From(server):
+                tasks.Note(taskId, $"The copy of session {Short(pending.Act.SessionId)} left on {machine} was ended there, now that {machine} is back. " +
+                                   $"Any work it had not pushed is still in its folder there.");
                 break;
             case HostedActKind.End:
                 tasks.EndedByUser(taskId, pending.Act.SessionId)

@@ -264,6 +264,21 @@ public static class SessionMove
         $"fetch and look at what you have here (git status, git log) before you go on; redo or recover what is missing, or " +
         $"tell the person what stayed on {from} if it matters.\n{SessionKeeper.TaskLine(taskId)}";
 
+    /// <summary>
+    /// The message a session continued on this PC because its server stayed out of reach is resumed with (Deskbar task
+    /// b7135fd2, HostedActQueue.AwayTooLong): nothing could be checked or carried from <paramref name="from"/>, so the
+    /// session is told its conversation may end a little early, its work there may not have reached origin, and then gets
+    /// the comments that waited for it (<paramref name="comments"/>, the messages as they were composed for the server).
+    /// </summary>
+    public static string ContinuedHereMessage(Guid taskId, string from, string comments) =>
+        $"Deskbar continued this session on this PC because {from}, where it ran, has been out of reach for a while. Nothing " +
+        $"could be checked or brought from {from}: your conversation here is the copy this PC last had, so its very last " +
+        $"steps may be missing, and any work you did not push is still in the session's folder there. This folder is a " +
+        $"different checkout: run git fetch and look at what you have (git status, git log) before you change anything, and " +
+        $"make a worktree of your own from the branch you pushed, or from origin's default branch, if you need one. If " +
+        $"something that stayed on {from} matters, say so on the task.\n{SessionKeeper.TaskLine(taskId)}\n\n" +
+        $"Then answer what came for you while {from} was away:\n\n{comments}";
+
     // A folder as text that compares whichever separators git or Windows wrote it with (git prints D:/x, Windows D:\x).
     static string Comparable(string folder) => folder.Replace('\\', '/').TrimEnd('/');
 

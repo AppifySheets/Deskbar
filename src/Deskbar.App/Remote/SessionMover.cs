@@ -623,6 +623,66 @@ public sealed class SessionMover : IDisposable
               $"The task's sessions start here from now on (task start {taskId} --on auto undoes that).";
     }
 
+    // A COMMENT FOR A PC THAT STAYS AWAY CONTINUES HERE (Deskbar task b7135fd2; the rule for which comments is Core's
+    // HostedActQueue.AwayTooLong, and HostedActSender hands them over). Petre: "other pc not connected means that the
+    // session should start or continue on this pc". A move here normally asks the server to check its folder and end the
+    // session first (FromServer's leave act); a server that is asleep or switched off answers nothing, so that move was
+    // refused and the comment sat for up to two days. This road asks nothing of the server:
+    //   1. the checks that need nothing slow: the task is open, no move is under way, the entry still names that server (it
+    //      did not move meanwhile), no other session of the task runs, the folder it joined from is on this PC, and this PC
+    //      mirrored its conversation (HostedTranscripts.PathOf). Any of these refuses before anything changes, and the
+    //      comment keeps waiting for the server as before;
+    //   2. ToHere as a move here does, with the copy as mirrored (it cannot be caught up), the comments in the resume
+    //      message (SessionMove.ContinuedHereMessage), and the task NOT pinned here: once the PC is back, later sessions
+    //      are placed as usual.
+    // The session's copy on the server, if that PC only slept, is ended once it connects again (HostedActSender queues an
+    // End; its answer leaves the entry that runs here alone). Its work stays in its folder there, as the message says.
+    /// <summary>
+    /// Continues a hosted session on this PC because its server has been away too long (see above). A failure: refused
+    /// before anything changed. A success: the move began, and its task completes with the thread's line, or the failure.
+    /// </summary>
+    public Result<Task<Result<string>>> ContinueHere(Guid taskId, string sessionId, Guid server, string comments)
+    {
+        if (moving.Contains(taskId)) return Result.Failure<Task<Result<string>>>("a move of this task's session is under way already");
+        if (tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId) is not { IsOpen: true } task)
+            return Result.Failure<Task<Result<string>>>("the task is not open");
+        if (task.Sessions.LastOrDefault(s => s.Id == sessionId) is not { } session || session.Host != Maybe.From(server))
+            return Result.Failure<Task<Result<string>>>("the session no longer runs there");
+        if (task.Sessions.FirstOrDefault(s => s.IsLive && s.Id != sessionId) is { } other)
+            return Result.Failure<Task<Result<string>>>($"session {Short(other.Id)} of the task runs{(other.Hosted ? $" on {MachineOf(other)}" : "")}");
+        if (session.Folder.Length == 0 || !Directory.Exists(session.Folder))
+            return Result.Failure<Task<Result<string>>>($"the folder it started from, {session.Folder}, is not on this PC");
+        if (mirror.PathOf(session) is not { HasValue: true } mirrored)
+            return Result.Failure<Task<Result<string>>>("this PC has no copy of its conversation");
+        var from = MachineOf(session);
+        moving = moving.Add(taskId);
+        Noted(taskId, sessionId, from, "this PC", under: true);
+        trace($"session mover: {taskId} continues {sessionId} here, {from} is away");
+        return Result.Success(Continue());
+
+        async Task<Result<string>> Continue()
+        {
+            try
+            {
+                var went = await ToHere(taskId, session, mirrored.Value, from, SessionMove.ContinuedHereMessage(taskId, from, comments), pin: false);
+                trace($"session mover: {taskId} continued here: {(went.IsSuccess ? "resumed" : went.Error)}");
+                return went.Map(_ => $"{from} has been out of reach for a while, so session {Short(sessionId)} continues on this PC with " +
+                                     $"your comment, from the conversation this PC last had. Any work it did not push stays on {from}; " +
+                                     $"its copy there is ended once {from} connects again.");
+            }
+            catch (Exception e)
+            {
+                trace($"session mover: {taskId} did not continue here: {e}");
+                return Result.Failure<string>(e.Message);
+            }
+            finally
+            {
+                moving = moving.Remove(taskId);
+                Noted(taskId, sessionId, from, "this PC", under: false);
+            }
+        }
+    }
+
     // A leave act that went unanswered in time (review of PR 3b) may still have ended the session: a session that was live
     // and that the server's rows now list as ended did leave (a refusal leaves it running). Its rows come every 15 seconds,
     // so they are watched for a little longer. A session already ended before cannot be told apart: that stays a failure.
@@ -726,8 +786,10 @@ public sealed class SessionMover : IDisposable
     // ---- to this PC ----
 
     // `message`: what it is resumed with; none for a plain move (SessionMove.ResumeMessage), HereAnyway's otherwise.
+    // `pin`: whether the task's later sessions start here (his Restart on); ContinueHere's comment for an away server does
+    // not pin (Deskbar task b7135fd2), and is resumed as his comment, the wake it carries.
     async Task<Result<string>> ToHere(Guid taskId, TaskSession session, string mirrored, string from, string? message = null,
-        Maybe<(string Package, CarriedWork Work)> carried = default, bool auto = false)
+        Maybe<(string Package, CarriedWork Work)> carried = default, bool auto = false, bool pin = true)
     {
         var folder = session.Folder;
         // The work came by origin: fetched here, so the session can bring its branch up to date (its message says how). A
@@ -769,13 +831,13 @@ public sealed class SessionMover : IDisposable
         var here = tasks.NewSession(session.Id, folder) with { Host = Maybe<Guid>.None };
         // An automatic move (Deskbar task 06a12c6c) leaves the task unpinned: its later sessions are placed afresh.
         var joined = tasks.MovedHere(taskId, session.Id)
-            .Bind(() => auto ? Result.Success() : tasks.SetStartOn(taskId, SessionHosting.Here))
+            .Bind(() => auto || !pin ? Result.Success() : tasks.SetStartOn(taskId, SessionHosting.Here))
             .Bind(() => tasks.Join(taskId, here));
         if (joined.IsFailure) return Result.Failure<string>(joined.Error);
         // Woken as the busy hold's carry-on would have woken it, for an automatic move: Deskbar's own wake, not his.
         var resumed = await sessions.ResumeWith(taskId, here,
             message ?? SessionMove.ResumeMessage(taskId, from, "this PC", startsFrom, applied.GetValueOrDefault(), How(auto, from, "this PC")),
-            reason: auto ? WakeReason.MachineBusyResume : WakeReason.UserStart);
+            reason: auto ? WakeReason.MachineBusyResume : pin ? WakeReason.UserStart : WakeReason.UserComment);
         if (resumed.IsSuccess) MovedLine(auto, taskId, "this PC");
         return resumed.IsFailure
             ? Result.Failure<string>($"its transcript is here, but the resume failed: {resumed.Error}. Open it to try again.")
