@@ -1306,7 +1306,9 @@ public partial class TasksBoardTests
         var first = t.Window.OpenedMenu!.Items.OfType<MenuItem>().First(i => i.IsEnabled);
         first.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         t.Window.OpenedMenu!.IsOpen = false;
-        Assert.DoesNotContain(k.Note, t.Window.InboxShown!.Lines.Select(l => l.Id));
+        // Gone from Notes; since Deskbar task 6dd66a82 its line waits at the bottom of All, under Snoozed, and nowhere else.
+        Assert.DoesNotContain(k.Note, t.Window.InboxShown!.In(InboxTab.Notes).Select(l => l.Id));
+        Assert.Equal((InboxSection.Snoozed, k.Note), t.Window.InboxShown!.In(InboxTab.All).Select(l => (l.Section, l.Id)).Last());
 
         t.Controller.Filter(TaskFilter.Snoozed);
         Assert.False(t.Window.InboxShown!.Tabbed);
@@ -1314,7 +1316,7 @@ public partial class TasksBoardTests
         Assert.Equal(InboxMark.Snoozed, t.Window.InboxShown!.Lines.Single().Mark);
         t.Window.Actions!.Wake!(k.Note);
         t.Controller.Filter(TaskFilter.Open);
-        Assert.Contains(k.Note, t.Window.InboxShown!.Lines.Select(l => l.Id));
+        Assert.Contains(k.Note, t.Window.InboxShown!.In(InboxTab.Notes).Select(l => l.Id));
     });
 
     // Criterion 13: every state mark has a shape of its own, so the screen in grey still tells them apart.
