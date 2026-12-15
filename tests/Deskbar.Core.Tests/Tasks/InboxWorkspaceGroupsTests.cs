@@ -200,4 +200,57 @@ public class InboxWorkspaceGroupsTests
 
         Assert.All(lines, l => Assert.False(InboxWorkspaceGroups.Folded(l, new HashSet<Guid> { Iam, Guid.Empty })));
     }
+
+    // Task 0392de7b: the bar's groups over the workspaces. Deskbar and iam.ge in one group, "Other" on its own after them.
+    static readonly Guid Family = Guid.NewGuid(), Other = Guid.NewGuid();
+    static readonly IReadOnlyList<Guid> GroupedOrder = [Deskbar, Iam, Other];
+    static Maybe<Guid> GroupOf(Guid workspace) => workspace == Deskbar || workspace == Iam ? Family : Maybe<Guid>.None;
+
+    IReadOnlyList<InboxLine> ArrangeGrouped(params InboxLine[] lines) =>
+        InboxWorkspaceGroups.Arrange(lines, id => workspaces.GetValueOrDefault(id), GroupedOrder);
+
+    [Fact]
+    public void A_group_caption_heads_its_first_workspace_and_counts_every_member()
+    {
+        var iam = Line(InboxSection.Questions, Iam);
+        var deskbar = Line(InboxSection.Questions, Deskbar);
+        var deskbarChild = Line(InboxSection.Questions, Deskbar, nested: true);
+        var other = Line(InboxSection.Idle, Other);
+        var arranged = ArrangeGrouped(iam, deskbar, deskbarChild, other);
+
+        var captions = arranged.Select((_, i) => InboxWorkspaceGroups.GroupCaptionAt(arranged, i, GroupOf)).ToArray();
+
+        Assert.Equal([true, false, false, false], captions.Select(c => c.HasValue));
+        var run = captions[0].Value;
+        Assert.Equal(Family, run.Group);
+        Assert.Equal(2, run.Count);
+        Assert.Equal([new InboxWorkspaceCount(Deskbar, 1), new InboxWorkspaceCount(Iam, 1)], run.Workspaces);
+    }
+
+    [Fact]
+    public void One_group_alone_draws_no_group_caption_unless_folded()
+    {
+        var arranged = ArrangeGrouped(Line(InboxSection.Questions, Iam), Line(InboxSection.Questions, Deskbar));
+
+        Assert.True(InboxWorkspaceGroups.GroupCaptionAt(arranged, 0, GroupOf).HasNoValue);
+        Assert.True(InboxWorkspaceGroups.GroupCaptionAt(arranged, 0, GroupOf, new HashSet<Guid> { Family }).HasValue);
+    }
+
+    [Fact]
+    public void Folding_a_group_hides_every_member_but_not_the_workspace_on_its_own()
+    {
+        var iam = Line(InboxSection.Questions, Iam);
+        var deskbar = Line(InboxSection.Idle, Deskbar);
+        var other = Line(InboxSection.Idle, Other);
+        var pinned = Line(InboxSection.Pinned, Iam);
+        var arranged = ArrangeGrouped(pinned, iam, deskbar, other);
+        var folded = new HashSet<Guid> { Family };
+
+        Assert.Equal([deskbar.Id, iam.Id], arranged.Where(l => InboxWorkspaceGroups.Folded(l, folded, GroupOf)).Select(l => l.Id));
+        // What unfolds a line: its group's key, and its workspace's as well when that is folded too.
+        var iamLine = arranged.Single(l => l.Id == iam.Id);
+        Assert.Equal([Family], InboxWorkspaceGroups.FoldsHiding(iamLine, folded, GroupOf));
+        Assert.Equal([Iam, Family], InboxWorkspaceGroups.FoldsHiding(iamLine, new HashSet<Guid> { Iam, Family }, GroupOf));
+        Assert.Empty(InboxWorkspaceGroups.FoldsHiding(arranged[0], folded, GroupOf));
+    }
 }

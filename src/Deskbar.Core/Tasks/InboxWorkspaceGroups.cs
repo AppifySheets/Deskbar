@@ -124,7 +124,73 @@ public static class InboxWorkspaceGroups
         var count = lines.Skip(index).TakeWhile(l => l.Section == line.Section && l.Group == line.Group).Count(l => !l.Nested);
         return new InboxSectionCount(line.Section, count);
     }
+
+    // THE BAR'S GROUPS OVER THE WORKSPACES (task 0392de7b, Petre: "give those workspaces their groups too, collapsible, so
+    // i'd collapse GPH and everything would collapse inside it"). The bar puts workspaces in groups (AppState.Groups, one
+    // colour, caption and bracket each); the Inbox's blocks come in the bar's order, so a group's members are already
+    // next to each other, and a caption over them folds them all at once. The fold is kept in the same set as the
+    // workspaces' (AppState.InboxFoldedWorkspaces), under the group's id: a group's id and a workspace's id are both
+    // fresh Guids and never meet, and a group that is gone leaves a key nothing reads, as a gone workspace does.
+    //
+    // `groupOf` gives a workspace's group, none for a workspace on its own; the caller reads it off the bar's order
+    // (WorkspaceChipMenu.Entries), the same walk the blocks were ordered by.
+
+    // The group a line's block sits in: none for a line outside every workspace block, and for a workspace on its own.
+    static Maybe<Guid> GroupOfLine(InboxLine line, Func<Guid, Maybe<Guid>> groupOf) =>
+        line.Group is { HasValue: true, Value: var workspace } ? groupOf(workspace) : Maybe<Guid>.None;
+
+    /// <summary>
+    /// Whether the line is hidden because its workspace is folded, or the group its workspace is in is folded
+    /// (task 0392de7b). A line with no Group never is, as in <see cref="Folded(InboxLine, IReadOnlySet{Guid})"/>.
+    /// </summary>
+    public static bool Folded(InboxLine line, IReadOnlySet<Guid> folded, Func<Guid, Maybe<Guid>> groupOf) =>
+        Folded(line, folded) || (GroupOfLine(line, groupOf) is { HasValue: true, Value: var group } && folded.Contains(group));
+
+    /// <summary>
+    /// The keys whose fold hides the line, the workspace's and its group's, those of them in <paramref name="folded"/>:
+    /// what to unfold so the line is drawn again (a task just added, or the one whose page is open).
+    /// </summary>
+    public static IReadOnlyList<Guid> FoldsHiding(InboxLine line, IReadOnlySet<Guid> folded, Func<Guid, Maybe<Guid>> groupOf)
+    {
+        if (line.Group is not { } workspace) return [];
+        var group = GroupOfLine(line, groupOf);
+        var keys = group.HasValue ? new[] { FoldKey(workspace), group.Value } : [FoldKey(workspace)];
+        return keys.Where(folded.Contains).ToArray();
+    }
+
+    /// <summary>
+    /// The group caption to draw over the line at <paramref name="index"/> (task 0392de7b): none when the line's
+    /// workspace is in no group, or the line above is in the same group. Drawn only while the grouped lines hold more
+    /// than one top-level unit (a group, a workspace on its own, the free tasks): a group button showing one group's
+    /// workspaces would otherwise draw one caption over everything. A folded group keeps its caption whatever, since it
+    /// is the only way back to its lines. The count is the group's lines, subtasks drawn under a parent not counted; the
+    /// workspaces are the group's, in order, each with its count, for the summary a folded caption shows.
+    /// </summary>
+    public static Maybe<InboxGroupRun> GroupCaptionAt(IReadOnlyList<InboxLine> lines, int index, Func<Guid, Maybe<Guid>> groupOf,
+        IReadOnlySet<Guid>? folded = null)
+    {
+        var line = lines[index];
+        if (GroupOfLine(line, groupOf) is not { HasValue: true, Value: var group }) return Maybe.None;
+        if (index > 0 && GroupOfLine(lines[index - 1], groupOf) == group) return Maybe.None;
+        // The top-level units: a group by its id, any other block by its own fold key, told apart by the flag.
+        var units = lines.Where(l => l.Group is not null)
+            .Select(l => GroupOfLine(l, groupOf) is { HasValue: true, Value: var g } ? (true, g) : (false, FoldKey(l.Group!.Value)))
+            .Distinct().Count();
+        if (units < 2 && !(folded?.Contains(group) ?? false)) return Maybe.None;
+        var block = lines.Skip(index).TakeWhile(l => GroupOfLine(l, groupOf) == group).Where(l => !l.Nested).ToArray();
+        return new InboxGroupRun(group, block.Length,
+            block.GroupBy(l => l.Group!.Value).Select(w => new InboxWorkspaceCount(w.Key, w.Count())).ToArray());
+    }
 }
+
+/// <summary>
+/// A group's caption over its workspaces' blocks (task 0392de7b): the group, how many lines its workspaces hold, and each
+/// workspace with its count, in order, for the summary a folded caption shows.
+/// </summary>
+public sealed record InboxGroupRun(Guid Group, int Count, IReadOnlyList<InboxWorkspaceCount> Workspaces);
+
+/// <summary>One workspace's lines in a group's caption: the workspace and how many lines its block holds.</summary>
+public sealed record InboxWorkspaceCount(Maybe<Guid> Workspace, int Count);
 
 /// <summary>A section's caption: the section and how many lines it holds (subtasks under a parent not counted).</summary>
 public sealed record InboxSectionCount(InboxSection Section, int Count);
