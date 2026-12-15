@@ -41,6 +41,11 @@ namespace Deskbar.Core.Tasks;
 //
 //       enter to confirm · esc to cancel
 //
+// The screen is read as the rows the terminal shows (ScreenText, Deskbar task b3d41bb0): `claude logs` writes a full-width
+// row (a rule, an option padded to the width) and the next one with no line break between, which is why the rule and the
+// headline share a line above. Read line by line, a permission dialog's "❯ 1. Yes" and "2. No" came out on its question's
+// line, and the cursor was looked for in the chat above instead.
+//
 // So a dialog is read as: the LAST line that starts with the cursor "❯ " followed by text; the options are the run of lines
 // around it whose text starts in the cursor line's text column (two to the right of the cursor); a line indented further
 // inside the run is a description or a wrapped line and is skipped; any other line ends the run. It counts as a dialog only
@@ -75,8 +80,10 @@ public sealed record ScreenDialog(IReadOnlyList<string> Text, IReadOnlyList<stri
     /// <summary>The dialog at the bottom of `claude logs` output, none when the screen shows none (the idle prompt included).</summary>
     public static Maybe<ScreenDialog> Of(string screen)
     {
-        // Blank lines are kept here (unlike ResumeLanding.PlainLines): they end a dialog's text and its option run.
-        var all = ResumeLanding.StripEscapes(screen).Split('\n').Select(line => line.TrimEnd('\r', ' ')).ToList();
+        // The screen's rows as the terminal shows them (ScreenText: a full-width row runs into the next one with no line break,
+        // Deskbar task b3d41bb0). Blank rows are kept here (unlike ResumeLanding.PlainLines): they end a dialog's text and
+        // its option run.
+        var all = ScreenText.Rows(screen).ToList();
         var lines = all.Skip(Math.Max(0, all.Count - Tail)).ToList();
         var cursorAt = lines.FindLastIndex(line => line.TrimStart().StartsWith(Cursor + " ", StringComparison.Ordinal)
                                                    && line.TrimStart().Length > Cursor.Length + 1);
@@ -155,11 +162,13 @@ public sealed record ScreenDialog(IReadOnlyList<string> Text, IReadOnlyList<stri
 
     /// <summary>
     /// The end of `claude logs` output as a server sends it to the client (HostedActDone.Screen, Deskbar task a1580e20): the
-    /// escape codes taken out and only the last WireLines lines kept, which is all Of and ResumeLanding.ScreenQuestion read.
+    /// screen's rows as the terminal shows them (ScreenText, so no escape codes) and only the last WireLines of them kept,
+    /// which is all Of and ResumeLanding.ScreenQuestion read.
     /// </summary>
     public static string ForWire(string screen)
     {
-        var lines = ResumeLanding.StripEscapes(screen).Split('\n').Select(line => line.TrimEnd('\r', ' ')).ToList();
+        // Rendered rows (ScreenText), so an older client that still splits on line breaks reads them right too.
+        var lines = ScreenText.Rows(screen);
         return string.Join("\n", lines.Skip(Math.Max(0, lines.Count - WireLines)));
     }
 }
