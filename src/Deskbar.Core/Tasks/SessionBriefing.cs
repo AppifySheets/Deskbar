@@ -377,6 +377,19 @@ public static class SessionBriefing
     // terminal functionality to this chat"). The Skill tool is still not called: it would refuse, and its refusal tells
     // the model not to follow the skill by other means. Without a file (none found), the session says why it did not run.
     /// <summary>
+    /// The last line when the real Esc stopped the turn (Deskbar task e139c2a4, IClaudeTerminal): Esc was pressed in the
+    /// session's own terminal and the message typed, so its background commands still run.
+    /// </summary>
+    public const string EscapedForComment =
+        "Deskbar: the user pressed Esc on your turn to send the message above, as in a terminal. "
+        + "Read it before anything else and let it decide what you do next. The work you were in the middle of was cut off; "
+        + "background commands you had running (a watch, a build) still run.\n";
+
+    /// <summary>The same when the session was idle and the message was simply typed into it (task e139c2a4).</summary>
+    public const string TypedForComment =
+        "Deskbar: the user sent the message above to you straight away. Read it before anything else and let it decide what you do next.\n";
+
+    /// <summary>
     /// The last line of the message a session is resumed with after the user's "Stop Claude's turn and send now" (task
     /// 060f6502; CommentWaker's stop and send). It goes AFTER the comments, never before them: the prompt must still open
     /// with a comment's own words, or DeliveredByDeskbar would take it for the user typing and set the task's question aside.

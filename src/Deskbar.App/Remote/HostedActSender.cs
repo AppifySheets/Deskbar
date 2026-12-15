@@ -145,7 +145,9 @@ public sealed class HostedActSender : IDisposable
     {
         HostedActRoad.Inbox => LandingRoad.Handover,
         HostedActRoad.Resumed or HostedActRoad.StoppedAndResumed or HostedActRoad.Restarted
-            or HostedActRoad.StoppedForComment or HostedActRoad.RestartedForComment => LandingRoad.Resume,
+            or HostedActRoad.StoppedForComment or HostedActRoad.RestartedForComment
+            // Typed in after an Esc (Deskbar task e139c2a4): the words start a turn as a resume's would.
+            or HostedActRoad.EscapedForComment => LandingRoad.Resume,
         _ => Maybe<LandingRoad>.None,
     };
 
@@ -529,6 +531,9 @@ public sealed class HostedActSender : IDisposable
             (HostedActRoad.StoppedForComment, true) => $"Stopped Claude's turn on {machine} for your comment. The session reads it now, with the earlier messages it had not read yet.",
             (HostedActRoad.RestartedForComment, false) => $"Restarted the idle session on {machine} for your comment. It reads it now.",
             (HostedActRoad.RestartedForComment, true) => $"Restarted the idle session on {machine} for your comment. It reads it now, with the earlier messages it had not read yet.",
+            // Deskbar task e139c2a4: Esc pressed and the comment typed, the session neither stopped nor restarted.
+            (HostedActRoad.EscapedForComment, false) => $"Pressed Esc in Claude's session on {machine} and typed your comment. It reads it now.",
+            (HostedActRoad.EscapedForComment, true) => $"Pressed Esc in Claude's session on {machine} and typed your comment. It reads it now, with the earlier messages it had not read yet.",
             // Neutral on purpose (finding 7): the server may be older than the tick, have resumed the session moments ago,
             // have had its stop refused, or the session runs in a window there that Deskbar cannot stop.
             (HostedActRoad.Inbox, _) => $"Claude on {machine} was not stopped for your comment, so it reads it the usual way, at its next step or when it next stops.",
