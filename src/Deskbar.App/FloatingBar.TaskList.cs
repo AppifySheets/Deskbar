@@ -719,8 +719,8 @@ public partial class FloatingBar
             // The paired server a live session of the task runs on, and its machine name, for the line's server chip
             // (Deskbar task 5602b339, HostFilter.HostOf). None for a task whose live sessions all run on this PC.
             Host = HostFilter.HostOf(t),
-            // Made from a GitHub thread, a person waiting on it (Deskbar task f196b3b9): the line wears the rose ring.
-            FromGitHub = t.FromGitHub,
+            // Other people or their Deskbars involved (Deskbar task f196b3b9): the line wears the rose ring.
+            WithOthers = t.WithOthers,
             HostMachine = HostFilter.HostOf(t).Map(h => machineOf?.Invoke(h).GetValueOrDefault("the server") ?? "the server").GetValueOrDefault(),
             // The repeat mark's facts (task 0b78269e, Task 9): the schedule in words, when it next runs and its model.
             RepeatLabel = t.Repeat.Map(r => r.Schedule.Label).GetValueOrDefault(),
@@ -1601,8 +1601,8 @@ public partial class FloatingBar
         // The server chip (Deskbar task 5602b339): a session going to or leaving a paired server, or the server's name
         // being learnt once the link connects, changes nothing else on the line.
         $"{line.Host}|{line.HostMachine}|" +
-        // The GitHub rose ring (Deskbar task f196b3b9): `task issue` can put a picked thread on a task already drawn.
-        $"{line.FromGitHub}|" +
+        // The others rose ring (Deskbar task f196b3b9): a filed issue or `task issue` can bring others onto a task already drawn.
+        $"{line.WithOthers}|" +
         // Subtasks: the parent's title (the arrow's tooltip), the count, and where the line is drawn. A count can change
         // with no line of the bar changing (a subtask assigned to Claude is not on the bar), so it must be in the shape.
         $"{line.ParentTitle}|{line.SubtaskCount}|{line.ShownIn}|" +
@@ -3255,8 +3255,8 @@ internal sealed record TaskLine(Guid Id, string Title, string Detail, TaskStatus
     /// </summary>
     public Maybe<Guid> Host { get; init; }
 
-    /// <summary>Whether the task was made from a GitHub thread (Deskbar task f196b3b9, TaskItem.FromGitHub): the rose ring.</summary>
-    public bool FromGitHub { get; init; }
+    /// <summary>Whether other people or their Deskbars are involved (Deskbar task f196b3b9, TaskItem.WithOthers): the rose ring.</summary>
+    public bool WithOthers { get; init; }
 
     /// <summary>The machine name of <see cref="Host"/> ("the server" while unknown); null with no host.</summary>
     public string? HostMachine { get; init; }

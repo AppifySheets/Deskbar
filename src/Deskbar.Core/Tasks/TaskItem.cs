@@ -662,19 +662,26 @@ public sealed record TaskItem(
     public bool Unclaimed { get; init; }
 
     /// <summary>
-    /// Whether the task was made from a GitHub thread (Deskbar task f196b3b9, Petre: "give tasks that have been initiated
-    /// from github a distinct look, not a question, so that i know to prioritize them; they're from real people waiting on
-    /// me; also, pin them and put them at the top"). True when a thread sits on the task as Picked: the two takes put
-    /// it there (TaskService.Take: the inbox's take of a thread assigned to this login, and the "Start a Deskbar task"
-    /// button's click, the tasks whose title opens with "GH-", InboxRules.TaskTitle, and which arrive pinned), and so does
-    /// `task issue <url>` (RemoteControl's ThreadSide), which records a colleague's thread a task works on; that one gets
-    /// the look but no pin, since nobody asked Deskbar to put it on top. A thread the task's own
-    /// session filed or opened (Filed, Author, Asked) or its Briefing thread does not count: those are this side's own
-    /// work, not someone else's request. A closed thread still counts: the task was still a person's request, and its
-    /// look only ends when the task itself is closed (the closed list draws no ring, InboxTabs puts it among the matches).
-    /// Computed, never stored, so a task taken before this existed reads right too.
+    /// Whether other people, or their Deskbars, are involved in the task (Deskbar task f196b3b9, Petre: "give tasks that
+    /// have been initiated from github a distinct look, not a question, so that i know to prioritize them; they're from real
+    /// people waiting on me; also, pin them and put them at the top", then: "not only initiated by others, but where there
+    /// are other people or their deskbars involved, i want those tasks different colored, and pinned at the top"). True
+    /// when a GitHub thread sits on the task on a side that has someone else at its other end:
+    /// - Picked: a colleague's thread the task works on, from the two takes (TaskService.Take: the inbox's take of a
+    ///   thread assigned to this login and the "Start a Deskbar task" click, the tasks titled "GH-<number>") or from
+    ///   `task issue <url>` (RemoteControl's ThreadSide).
+    /// - Filed: an issue the task's session filed for a colleague, which their Deskbar picks up and works on.
+    /// - Asked: a colleague's pull request the task asked a question on.
+    /// Not Author (the task's own pull request, which every coding task has, so it would colour almost every line) and not
+    /// Briefing (the task's own thread in the shared task space, which is this side's bookkeeping). A closed thread still
+    /// counts: the people were involved, and the look ends only when the task itself closes (the closed list draws no ring,
+    /// InboxTabs puts it among the matches). Computed, never stored, so a task from before this reads right too. Adding
+    /// such a thread also pins an open task (TaskBoard.AddIssue).
     /// </summary>
-    public bool FromGitHub => Issues.Any(i => i.Side == IssueSide.Picked);
+    public bool WithOthers => Issues.Any(i => IsWithOthers(i.Side));
+
+    /// <summary>Whether an issue side has another person or their Deskbar at its other end (<see cref="WithOthers"/>).</summary>
+    public static bool IsWithOthers(IssueSide side) => side is IssueSide.Picked or IssueSide.Filed or IssueSide.Asked;
 
     /// <summary>
     /// Where this task's sessions start (server-first placement PR 3, SessionPlacement in Core): a server's machine name, a

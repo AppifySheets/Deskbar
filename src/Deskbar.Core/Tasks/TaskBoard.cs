@@ -345,6 +345,13 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
                     ? new TaskIssue(link, side, 0, false, Clicked: clicked, Reviews: reviews)
                     : new TaskIssue(link, side, null, false, since ?? now, clicked, reviews)],
                 UpdatedAt = now,
+                // PINNED WHEN OTHERS COME IN (Deskbar task f196b3b9, "where there are other people or their deskbars
+                // involved, i want those tasks different colored, and pinned at the top"): the first thread with someone
+                // at its other end (TaskItem.IsWithOthers: a take, a filed issue, an asked pull request) pins an open task
+                // to the top of the Inbox, where InboxTabs draws it in the "With others" section. Only on that thread's
+                // arrival: a stored pin, so the user's Unpin holds and a later thread does not pin it again unless it is
+                // the first such thread. A closed task takes the thread but no pin (PinOnTop refuses a closed one too).
+                PinnedOnTop = task.PinnedOnTop || task.IsOpen && TaskItem.IsWithOthers(side) && !task.WithOthers,
             }));
 
     /// <summary>
