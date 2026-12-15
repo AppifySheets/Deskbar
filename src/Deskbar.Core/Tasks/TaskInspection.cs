@@ -1,5 +1,6 @@
 using CSharpFunctionalExtensions;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Deskbar.Core.Tasks;
 
@@ -32,10 +33,27 @@ namespace Deskbar.Core.Tasks;
 //     or the owner no longer in flight). The repo watch hands the fix to the task whose merge broke it; a red main from
 //     elsewhere (a push, a scheduled run) has nobody.
 //
+// GITHUB ISSUES AND THEIR TASKS (the user, on this task: "let that task inspector also look at github issues and their
+// linking with the deskbar tasks, identify if anything needs to be assigned to the current user or a task be created";
+// "Issues in this PR too"). These need GitHub, which the board does not hold, so ManagerActions keeps a snapshot
+// (IssueSnapshot) it refreshes in the background every ScanEvery, and before an Inspect, with two of the Claude inbox's
+// own questions: every open issue and pull request assigned to the user (any label), and the open issues labelled claude
+// that nobody is assigned to in the repositories the board works in but Team intake does not cover (ScanRepos). The
+// inbox already takes what is labelled claude and assigned, and Team intake's repositories; these checks find what falls
+// between them. A snapshot that failed or never ran gives no issue findings, never a guess.
+//   * AssignedUnlinked: assigned to the user, open, IssueAfter quiet, and no task on the board holds it (its issues, its
+//     pull requests, or its link in a task's own words). Work nobody tracks: a task should be made.
+//   * AssignedClosedTask: the same, but the only tasks holding it are closed. The work was given up or finished
+//     elsewhere, and the issue still says it is the user's.
+//   * UnassignedClaude: labelled claude, nobody assigned, IssueAfter quiet, in a repository the board works in outside
+//     Team intake: no Deskbar will ever take it. It needs assigning to the user (or the repository added to the intake).
+//   * IssueClosedTaskOpen: an open task picked up from an issue (side Picked) whose every such issue has closed, not Done,
+//     no question, quiet for MergedAfter. The issue watch told its session of the close; nothing came of it.
+//
 // A PURE CLASS: the facts come in (InspectionFacts), the findings go out. ManagerActions gathers the facts.
 
 /// <summary>What the inspector found wrong, one problem each.</summary>
-public enum FindingKind { HeldWake, Stuck, MergedUnfinished, RedMainUntaken }
+public enum FindingKind { HeldWake, Stuck, MergedUnfinished, RedMainUntaken, AssignedUnlinked, AssignedClosedTask, UnassignedClaude, IssueClosedTaskOpen }
 
 /// <summary>
 /// One problem: its kind, the task it is about (none for a red main nobody owns), and the line the manager reads, which
@@ -45,6 +63,12 @@ public sealed record Finding(FindingKind Kind, Maybe<Guid> TaskId, string Line);
 
 /// <summary>A message to a session Deskbar holds for a slot (CommentWaker's held list): its task, what it is and how long it waited.</summary>
 public sealed record HeldWake(Guid TaskId, string What, TimeSpan Waited);
+
+/// <summary>
+/// What GitHub said at <paramref name="At"/>: the open issues and pull requests assigned to the user, and the open issues
+/// labelled claude that nobody is assigned to in the repositories ScanRepos named (the Claude inbox's thread shape).
+/// </summary>
+public sealed record IssueSnapshot(DateTimeOffset At, IReadOnlyList<InboxThread> Assigned, IReadOnlyList<InboxThread> Unassigned);
 
 /// <summary>
 /// Everything the inspector reads, gathered by the app at one moment.
@@ -62,7 +86,11 @@ public sealed record InspectionFacts(
     int Cap,
     IReadOnlyDictionary<string, DateTimeOffset> TurnsStarted,
     Func<PullRequestLink, Maybe<PullRequestState>> StateOf,
-    DateTimeOffset Now);
+    DateTimeOffset Now)
+{
+    /// <summary>The last GitHub issue snapshot (ManagerActions), or none when it never succeeded: then no issue findings.</summary>
+    public Maybe<IssueSnapshot> Issues { get; init; }
+}
 
 public static class TaskInspection
 {
@@ -78,6 +106,18 @@ public static class TaskInspection
     /// <summary>A red main nobody owns this long is a problem; the repo watch hands a fix out at its next poll when it can.</summary>
     public static readonly TimeSpan RedAfter = TimeSpan.FromMinutes(30);
 
+    /// <summary>
+    /// An issue is a problem once it has been quiet this long (GitHub's updated_at): the Claude inbox takes a labelled,
+    /// assigned thread within minutes, and a fresh assignment deserves a moment for its person to act.
+    /// </summary>
+    public static readonly TimeSpan IssueAfter = TimeSpan.FromHours(1);
+
+    /// <summary>How often ManagerActions asks GitHub for a fresh IssueSnapshot: each look is a few gh calls, mostly 304s.</summary>
+    public static readonly TimeSpan ScanEvery = TimeSpan.FromMinutes(30);
+
+    /// <summary>At most this many repositories are asked for unassigned claude issues in one scan, so a big board stays cheap.</summary>
+    public const int ReposScanned = 15;
+
     /// <summary>At most this many findings of one kind go into a message, so a bad hour stays readable.</summary>
     public const int PerKind = 10;
 
@@ -89,8 +129,72 @@ public static class TaskInspection
             .Concat(Stuck(facts, open))
             .Concat(MergedUnfinished(facts, open))
             .Concat(RedMainsUntaken(facts, open))
+            .Concat(facts.Issues.Map(issues => AssignedThreads(facts, issues)).GetValueOrDefault([]))
+            .Concat(facts.Issues.Map(issues => UnassignedClaude(facts, issues)).GetValueOrDefault([]))
+            .Concat(IssueClosedTaskOpen(facts, open))
             .ToList();
     }
+
+    /// <summary>
+    /// The repositories a scan asks for unassigned claude issues: the lower-case "owner/repo" of every open task's pull
+    /// requests and issues (not the briefing issues, which live in the task-issues repository), less Team intake's, which
+    /// the inbox already takes. Most used first, at most ReposScanned.
+    /// </summary>
+    public static IReadOnlyList<string> ScanRepos(TaskBoard board, IReadOnlyCollection<string> intake)
+    {
+        var skip = intake.Select(r => r.ToLowerInvariant()).ToHashSet();
+        return board.Tasks.Where(t => t.IsOpen)
+            .SelectMany(t => t.PullRequests.Select(p => p.Repository)
+                .Concat(t.Issues.Where(i => i.Side != IssueSide.Briefing).Select(i => $"{i.Link.Owner}/{i.Link.Repo}".ToLowerInvariant())))
+            .Where(repo => !skip.Contains(repo))
+            .GroupBy(repo => repo)
+            .OrderByDescending(g => g.Count())
+            .Take(ReposScanned)
+            .Select(g => g.Key)
+            .ToList();
+    }
+
+    // AssignedUnlinked and AssignedClosedTask: each thread assigned to the user, quiet for IssueAfter, by the tasks that
+    // hold it. Any open holder: tracked, fine. Only closed holders: AssignedClosedTask. None: AssignedUnlinked.
+    static IEnumerable<Finding> AssignedThreads(InspectionFacts facts, IssueSnapshot issues) =>
+        issues.Assigned
+            .Where(thread => facts.Now - thread.UpdatedAt >= IssueAfter)
+            .Select(thread => (Thread: thread, Holders: facts.Board.Tasks.Where(t => Holds(t, thread.Link)).ToList()))
+            .Where(x => !x.Holders.Any(t => t.IsOpen))
+            .OrderBy(x => x.Thread.UpdatedAt)
+            .Select(x => x.Holders.Count == 0
+                ? new Finding(FindingKind.AssignedUnlinked, Maybe<Guid>.None,
+                    $"{x.Thread.Link.Url} \"{x.Thread.Title}\", quiet for {Took(facts.Now - x.Thread.UpdatedAt)}")
+                : new Finding(FindingKind.AssignedClosedTask, x.Holders[0].Id,
+                    $"{x.Thread.Link.Url} \"{x.Thread.Title}\" is still open and assigned to the user; its task {Name(x.Holders[0])} is closed"));
+
+    // UnassignedClaude: labelled claude, nobody assigned, quiet for IssueAfter, and no task holds it yet (one that does
+    // is being worked on; its assignment is a nicety, not a gap).
+    static IEnumerable<Finding> UnassignedClaude(InspectionFacts facts, IssueSnapshot issues) =>
+        issues.Unassigned
+            .Where(thread => facts.Now - thread.UpdatedAt >= IssueAfter && !facts.Board.Tasks.Any(t => t.IsOpen && Holds(t, thread.Link)))
+            .OrderBy(thread => thread.UpdatedAt)
+            .Select(thread => new Finding(FindingKind.UnassignedClaude, Maybe<Guid>.None,
+                $"{thread.Link.Url} \"{thread.Title}\" by {thread.Author}, unassigned for {Took(facts.Now - thread.UpdatedAt)}"));
+
+    // IssueClosedTaskOpen: from the board alone, so it needs no snapshot.
+    static IEnumerable<Finding> IssueClosedTaskOpen(InspectionFacts facts, IReadOnlyDictionary<Guid, TaskItem> open) =>
+        open.Values
+            .Where(t => t.Status != TaskStatus.Done && !t.IsBetweenRuns && t.Question.HasNoValue && facts.Now - t.UpdatedAt >= MergedAfter)
+            .Select(t => (Task: t, Picked: t.Issues.Where(i => i.Side == IssueSide.Picked).ToList()))
+            .Where(x => x.Picked.Count > 0 && x.Picked.All(i => i.Closed))
+            .OrderBy(x => x.Task.UpdatedAt)
+            .Select(x => new Finding(FindingKind.IssueClosedTaskOpen, x.Task.Id,
+                $"{Name(x.Task)}: {string.Join(", ", x.Picked.Select(i => i.Link.Label))} closed, and the task has been quiet for {Took(facts.Now - x.Task.UpdatedAt)}"));
+
+    // Whether a task holds a thread: one of its issues, its own or deploy pull requests, or the thread's link or label
+    // ("repo#12", "repo #12") in its own words. Words are a hint the manager checks; the links are certain.
+    static bool Holds(TaskItem task, IssueLink link) =>
+        task.Issues.Any(i => i.Link.Key == link.Key)
+        || task.PullRequests.Concat(task.DeployPullRequests).Any(p => p.Key == link.Key)
+        || Regex.IsMatch(string.Join("\n", new[] { task.Title, task.StatusLine, task.Description }),
+            $@"github\.com/{Regex.Escape(link.Owner)}/{Regex.Escape(link.Repo)}/(issues|pull)/{link.Number}(?!\d)|(?<![\w./-]){Regex.Escape(link.Repo)}\s?#{link.Number}(?!\d)",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     // HeldWake: one line per task (a task can have several messages held), its longest wait, a closed task's left out
     // (the waker drops those on its next pass).
@@ -179,6 +283,14 @@ public static class TaskInspection
             "Tasks whose pull requests merged but that were never finished. Nudge each with one comment (task comment <id> -) to finish in order: the release run, task deployed, task done.");
         Kind(FindingKind.RedMainUntaken,
             "Red mains that no task is fixing. For each, file one task that fixes it (task add - --workspace <the repository's workspace>, naming the failed run), then start it with task start <id>. Check task overview first that no task already works on it.");
+        Kind(FindingKind.AssignedUnlinked,
+            "Open GitHub issues and pull requests assigned to the user that no task holds. For each that is real work, file a task with its link in the text (task add - --workspace <the repository's workspace>) and start it; put any you are unsure of to the user in one task ask.");
+        Kind(FindingKind.AssignedClosedTask,
+            "Open GitHub issues still assigned to the user whose task is closed. Ask the user in one task ask, naming each, whether to reopen the work or close the issue.");
+        Kind(FindingKind.UnassignedClaude,
+            "Issues labelled claude that nobody is assigned to, in repositories the board works in but Team intake does not cover, so no Deskbar will take them. Ask the user in one task ask, naming each, whether to assign them to themselves (the Claude inbox then takes them) or add the repository to Team intake (deskbar intake add <owner/repo>).");
+        Kind(FindingKind.IssueClosedTaskOpen,
+            "Tasks picked up from a GitHub issue that has since closed, quiet for hours. Comment on each (task comment <id> -) to finish it or say why it stays open.");
         return text.ToString();
 
         void Kind(FindingKind kind, string what)
@@ -196,6 +308,6 @@ public static class TaskInspection
     /// </summary>
     public static string Message(IReadOnlyList<Finding> findings, int running, int cap) =>
         findings.Count == 0
-            ? $"{ManagerWakes.Prefix} Inspect. The user asked Deskbar's inspector to look over the board; it found nothing wrong (no message held for a slot, no session stuck in a turn, no merged work left unfinished, no red main without an owner). Tell the user so in one line, and look over the board yourself only if they asked for more."
+            ? $"{ManagerWakes.Prefix} Inspect. The user asked Deskbar's inspector to look over the board; it found nothing wrong (no message held for a slot, no session stuck in a turn, no merged work left unfinished, no red main without an owner, no GitHub issue of the user's without a task). Tell the user so in one line, and look over the board yourself only if they asked for more."
             : $"{ManagerWakes.Prefix} Inspect. The user asked Deskbar's inspector to look over the board now.\n{Section(findings, running, cap)}Never close a task or mark one a duplicate. End with one line: what you did about each.";
 }
