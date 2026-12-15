@@ -386,6 +386,12 @@ public static class HostedActKind
     public const string AnswerStart = "answer-start";
     public const string AnswerUse = "use";
     public const string AnswerWithout = "without";
+    // Deskbar task 02a17107: read what the session's screen waits on (`claude logs <short id>` on the server). A message the
+    // server handed to the session's waiter started no turn within ResumeLanding.Wait, and the client's rows show the
+    // session running but not busy: the client asks this to say on the task WHY (Claude Code's account picker, another
+    // picker, or nothing recognised). The answer's Road is ResumeLanding.RoadOf(ScreenWait). Sent only to a server that
+    // lists LinkFeatures.ReadScreen; for an older one the client says the general line without asking.
+    public const string Screen = "screen";
 }
 
 public static class HostedActRoad
@@ -631,6 +637,10 @@ public static class LinkFeatures
     // HostedActKind.CarryWork and serves it (WorkWant), stages it from TranscriptPut.Work, and applies it for a start with
     // StartHosted.CarriesWork. Listed by the server; to or from an older one a move refuses such work as before.
     public const string WorkCarry = "work-carry";
+
+    // Deskbar task 02a17107: the server answers HostedActKind.Screen with what the session's screen waits on. Listed by the
+    // server; the client asks only a server that listed it, and for an older one says the general "started no turn" line.
+    public const string ReadScreen = "read-screen";
 }
 
 // JSON in and out. Read never throws: a bad frame from the other PC is an expected situation.

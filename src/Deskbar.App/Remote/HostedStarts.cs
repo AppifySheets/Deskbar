@@ -946,6 +946,22 @@ public sealed class HostedStarts : IDisposable
         latest.Values.SelectMany(rows => rows.Rows).Any(r => r.SessionId == sessionId && r.Busy && r.State is HostedState.Running);
 
     /// <summary>
+    /// Whether the server's latest rows show this session stuck for a message that started no turn (Deskbar task 02a17107,
+    /// ResumeLanding.HostedStuck): running, not busy, not waiting at its start (that has its own line, WaitingLine). False
+    /// while its server is not connected: rows from a server that went away say nothing about the session now.
+    /// </summary>
+    public bool Stuck(TaskSession session) =>
+        session.Host.HasValue
+        && link.Servers.FirstOrDefault(s => s.Id == session.Host.Value) is { Status.State: LinkState.Connected }
+        && latest.TryGetValue(session.Host.Value, out var rows)
+        && rows.Rows.FirstOrDefault(r => r.SessionId == session.Id) is { } row
+        && ResumeLanding.HostedStuck(row.State == HostedState.Running, row.Busy, HostedBook.Waits(row.Problem));
+
+    /// <summary>The machine name of the server a hosted session runs on, "the other PC" when it is not known.</summary>
+    public string MachineOf(TaskSession session) =>
+        session.Host.HasValue ? MachineOf(session.Host.Value, "the other PC") : "the other PC";
+
+    /// <summary>
     /// The session joined to its task now, on its first call, before the rows name it (they do only after the server's
     /// next poll, up to 15 s later, and the session's SessionStart comes first). With the waiting start's folder when there
     /// is one, otherwise (a restart lost it) the folder of the task's last session. A session already on the task is left.

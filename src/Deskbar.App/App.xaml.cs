@@ -8,6 +8,7 @@ using H.NotifyIcon;
 using H.NotifyIcon.Core;
 using Deskbar.Core;
 using Deskbar.Core.Abstractions;
+using Deskbar.Core.Tasks;
 using Deskbar.Core.Control;
 using Deskbar.Core.Domain;
 using Deskbar.Core.Migration;
@@ -3514,7 +3515,17 @@ public partial class App : Application
             ToServer = (taskId, session, message, comments, reason, turnAge, intoTurnOnly, stopsTurn) =>
                 hostedActs?.Comment(taskId, session, message, comments, reason, turnAge, intoTurnOnly, stopsTurn),
             ToServerInTurn = sessionId => hostedStarts?.Busy(sessionId) ?? false,
+            // Deskbar task 02a17107: Deskbar's own message handed to an idle session's live waiter is watched until its
+            // turn starts, and the task says what the screen waits on when none does (ClaudeSessions.Landing.cs).
+            HandedOver = (taskId, sessionId, since) => claudeSessions.ExpectTurn(taskId, sessionId, since, LandingRoad.Handover),
         };
+        // The same for a message a paired server delivered to a hosted session: the hooks reach this PC, the screen is read
+        // there (HostedActKind.Screen), and the rows say whether the session is stuck.
+        if (hostedActs is { } actsForLanding && hostedStarts is { } startsForLanding)
+        {
+            actsForLanding.Landing = claudeSessions.ExpectTurn;
+            claudeSessions.HostedLandingCheck = new HostedLanding(startsForLanding.Stuck, startsForLanding.MachineOf, actsForLanding.ReadScreen);
+        }
         // The bar's "4 wait" counts the deliveries the waker holds for a slot (usage pacing step 3).
         // Deskbar task e0324eb0: a session waiting at its start on the project's MCP servers asks about them on its task, and
         // the task's buttons answer it without a terminal (McpQuestions). Asked where each road learns of such a session: a
