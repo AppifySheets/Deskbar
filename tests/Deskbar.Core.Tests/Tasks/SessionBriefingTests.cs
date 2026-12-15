@@ -404,25 +404,49 @@ public sealed class SessionBriefingTests
     [Fact]
     public void The_briefing_stays_under_10000_characters()
     {
-        var offered = Enumerable.Range(1, 50).Select(i => i % 2 == 0
-            ? Task($"Task {i} " + new string('x', 300)) with { StatusLine = new string('s', 300) }
-            : Task($"Task {i} " + new string('x', 300), TaskStatus.WaitingOnYou) with { Question = new string('q', 300) }).ToArray();
+        // Report #113 (Deskbar-reports): the worst case is a task on NO workspace with a long description too, since each
+        // adds to its line (", on no workspace" and up to 200 characters of the description). The test used to give
+        // every task a workspace and no description, so a real board reached about 14,000 characters and nothing failed.
+        var offered = Enumerable.Range(1, 50).Select(i => (i % 2 == 0
+            ? Task($"Task {i} " + new string('x', 300), workspace: Maybe<Guid>.None) with { StatusLine = new string('s', 300) }
+            : Task($"Task {i} " + new string('x', 300), TaskStatus.WaitingOnYou, Maybe<Guid>.None) with { Question = new string('q', 300) })
+            with { Description = new string('d', 300) }).ToArray();
 
         var text = SessionBriefing.Start(Start(), Maybe<TaskItem>.None, offered);
         // B3 of the limit-resume fix: the briefing of a fork or resume with no task, with the same fifty tasks.
         var continued = SessionBriefing.Start(Start(), Maybe<TaskItem>.None, offered, continued: true);
 
         Assert.True(text.Length < 10_000, $"{text.Length} characters");
-        Assert.True(continued.Length <= text.Length, $"{continued.Length} characters continued, {text.Length} fresh");
-        Assert.Contains("and 33 more: deskbar.cmd task list", continued);
-        Assert.Contains("and 33 more: deskbar.cmd task list", text);
+        Assert.True(continued.Length < 10_000, $"{continued.Length} characters continued");
+        // The list is cut to fit, and the pointer counts exactly the tasks left out, in both forms.
+        new[] { text, continued }.ToList().ForEach(briefing =>
+        {
+            var listed = Enumerable.Range(1, 50).Count(i => briefing.Contains($"\"Task {i} "));
+            Assert.InRange(listed, 5, 17);
+            Assert.Contains($"and {50 - listed} more: deskbar.cmd task list", briefing);
+            Assert.Contains("\"Task 1 ", briefing);
+        });
+        Assert.Contains(", on no workspace", text);
         Assert.DoesNotContain(new string('x', 81), text);
         Assert.DoesNotContain(new string('s', 81), text);
         Assert.DoesNotContain(new string('q', 81), text);
+        Assert.DoesNotContain(new string('d', 201), text);
         Assert.Contains(new string('s', 70), text);
         Assert.Contains(new string('q', 70), text);
-        Assert.Contains("Task 17 ", text);
-        Assert.DoesNotContain("Task 18 ", text);
+        Assert.Contains(new string('d', 190), text);
+    }
+
+    // Short entries still stop at the list's own cap of 17 (ListLength): the cut to fit only ever lists fewer.
+    [Fact]
+    public void A_short_offered_list_stops_at_seventeen()
+    {
+        var offered = Enumerable.Range(1, 50).Select(i => Task($"Task {i} short")).ToArray();
+
+        var text = SessionBriefing.Start(Start(), Maybe<TaskItem>.None, offered);
+
+        Assert.Contains("\"Task 17 short\"", text);
+        Assert.DoesNotContain("\"Task 18 short\"", text);
+        Assert.Contains("and 33 more: deskbar.cmd task list", text);
     }
 
     [Fact]
