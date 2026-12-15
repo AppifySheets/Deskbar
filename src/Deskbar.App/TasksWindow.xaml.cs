@@ -694,7 +694,7 @@ public partial class TasksWindow : Window
         // and every other view draws none.
         ResetStickyCaption(view.Inbox is not null);
         // The rails down the Inbox's left edge (task 0392de7b, TasksWindow.InboxGroups.cs) likewise: DrawInbox records them.
-        ResetInboxRails();
+        ResetInboxRails(view.Inbox is not null);
         // The Inbox draws the same rows its own way (TasksWindow.Inbox.cs, task 740a2231). LeaveList first: it empties Rows
         // and lets go of the List's kept blocks, which the Inbox does not use.
         if (view.Inbox is not null)
@@ -754,7 +754,7 @@ public partial class TasksWindow : Window
             $"{view.ManagerAsks?.Question}{view.ManagerAsks?.AskedAt}{view.ManagerAsks?.Answered}",
             // Without the Recent row (task 46eddcb0): it reorders on every note filed elsewhere, nothing drawn shows it,
             // and every menu reads it from `latest` as it opens (the workspace filter's too), so it never forces a redraw.
-            string.Join('|', view.Places.Where(p => !p.Recent).Select(p => $"{p.IsGroup}{p.Workspace}{p.Name}{(p.Colour as SolidColorBrush)?.Color}")),
+            string.Join('|', view.Places.Where(p => !p.Recent).Select(p => $"{p.IsGroup}{p.Group}{p.Workspace}{p.Name}{(p.Colour as SolidColorBrush)?.Color}")),
             view.EmptyText,
             $"{renaming}{editingComment}{linking}{subtaskUnder}{string.Join(",", settledOpen.Order())}|{string.Join(",", earlierOpen.Order())}|{string.Join(",", longOpen.Order())}",
             // The heights texts were dragged to (task 2088e1ed), so a redraw after a drag builds them at that height.

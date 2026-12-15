@@ -138,14 +138,18 @@ public partial class TasksWindow
         if (stickyShown != StickySignature(run)) ShowStickyCopy(run);
         // Pushed up by whatever comes next, the next caption or the end of the grouped lines, once it reaches the copy's
         // bottom edge.
-        var next = index + 1 < stickyRuns.Count ? TopInScroller(stickyRuns[index + 1].Caption) : blockBottom;
+        // A group's caption can come between this block and the next workspace's (task 0392de7b): the block's own bottom
+        // then comes first, and the copy is pushed by it rather than covering the group's caption (review finding).
+        var next = Math.Min(index + 1 < stickyRuns.Count ? TopInScroller(stickyRuns[index + 1].Caption) : blockBottom, blockBottom);
         // The measured height (ShowStickyCopy measures), not ActualHeight, which is the previous copy's until the next layout.
         var height = StickyCaption.DesiredSize.Height;
         StickyCaption.RenderTransform = new TranslateTransform(0, Math.Min(0, next - height));
         // Clear of the scroll bar, so it stays in sight and takes its clicks. The bar is shown whenever the copy is (the list
         // is scrolled), but Fluent's bar may float over the content and leave ViewportWidth the full width, so the system's
         // scroll bar width is the least kept free.
-        StickyCaption.Width = Math.Max(0, Scroller.ActualWidth - StickyBarRoom);
+        StickyCaption.Width = Math.Max(0, Scroller.ActualWidth - StickyBarRoom - Rows.Margin.Left);
+        // In line with the real captions, which sit right of the rails' room while the Inbox draws rails (task 0392de7b).
+        StickyCaption.Margin = new Thickness(Rows.Margin.Left, 0, 0, 0);
     }
 
     // The copy of the run's caption: WorkspaceCaption's own, as the first caption of a list draws it (no hairline above),
@@ -165,7 +169,7 @@ public partial class TasksWindow
         StickyCaption.Child = copy;
         StickyCaption.Visibility = Visibility.Visible;
         // Measured now, so this first placement already pushes it by the right height.
-        StickyCaption.Measure(new Size(Math.Max(0, Scroller.ActualWidth - StickyBarRoom), double.PositiveInfinity));
+        StickyCaption.Measure(new Size(Math.Max(0, Scroller.ActualWidth - StickyBarRoom - Rows.Margin.Left), double.PositiveInfinity));
     }
 
     // Everything the copy draws from its run: the workspace (its name and colour are read from the view's places), whether

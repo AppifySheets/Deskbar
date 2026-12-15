@@ -302,7 +302,9 @@ public partial class TasksWindow
                 Rows.Children.Add(GroupCaption(view, groupRun, foldedGroup, Rows.Children.Count > 0));
                 // The group's line runs beside its members' blocks, under its caption; a folded group has none to run by.
                 if (!foldedGroup) rails.StartGroup(Rows.Children.Count, groupRun.Group, GroupPlace(view, groupRun.Group).Map(p => p.Colour).GetValueOrDefault(null));
-                afterGroupCaption = true;
+                // Only an open group is followed by its first member's caption; after a folded one comes the next block,
+                // which keeps its hairline (review finding).
+                afterGroupCaption = !foldedGroup;
                 underWorkspace = false;
             }
             // Behind a folded group: not its members' captions, their sections or their lines; its caption stands for them.
