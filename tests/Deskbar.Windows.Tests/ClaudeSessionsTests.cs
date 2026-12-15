@@ -3263,6 +3263,55 @@ public class ClaudeSessionsTests
         Assert.False(sessions.Starting(note.Id));
     }
 
+    // Deskbar task 517b54c2 ("appeared at the top as pending and disappeared immediately"): once the list shows the new
+    // session, Starting ends, but the Inbox calls the task Working now only once a turn of it is seen. AwaitsFirstTurn
+    // bridges that gap, so the Inbox keeps the task under Starting until a turn of its session is seen, and never past
+    // FirstTurnWait when none is. A fresh session's first prompt hook usually lands BEFORE the list shows it
+    // (ClaudeActivity.TurnBeganSinceList), so the first task's hook fires inside the launch itself: it must still count.
+    [Fact]
+    public async Task A_start_that_went_awaits_its_first_turn_until_one_is_seen_or_the_wait_runs_out()
+    {
+        using var rig = new Rig();
+        var early = rig.Tasks.AddNote("Turn comes before the listing", Maybe<Guid>.None).Value;
+        var never = rig.Tasks.AddNote("Turn never comes", Maybe<Guid>.None).Value;
+        var late = rig.Tasks.AddNote("Turn comes after the join", Maybe<Guid>.None).Value;
+        var starts = 0;
+        rig.Cli.Start = (_, folder) =>
+        {
+            var id = $"f{++starts:D7}-0000-4000-8000-000000000000";
+            // The first session's prompt hook runs before the list shows its row, as it does on a real fresh start.
+            if (starts == 1) rig.Tasks.TurnStarted(id);
+            rig.Cli.Listed.Add(new Row(id, folder ?? "", "started"));
+            return Result.Success($"backgrounded · {id[..8]} · started");
+        };
+        var sessions = rig.Begin();
+        rig.RunTo(Seconds(1));
+        Assert.False(sessions.AwaitsFirstTurn(rig.Task(early.Id)));
+
+        var first = sessions.Start(rig.Task(early.Id), @"E:\repos\Work", capped: false);
+        var second = sessions.Start(rig.Task(never.Id), @"E:\repos\Work", capped: false);
+        var third = sessions.Start(rig.Task(late.Id), @"E:\repos\Work", capped: false);
+        rig.RunTo(Seconds(30));
+        Assert.True((await first).IsSuccess);
+        Assert.True((await second).IsSuccess);
+        var lateSession = (await third).Value;
+
+        // Found and joined, so no longer Starting. The early hook already counts; the other two have seen no turn.
+        Assert.False(sessions.Starting(never.Id));
+        Assert.False(sessions.AwaitsFirstTurn(rig.Task(early.Id)));
+        Assert.True(sessions.AwaitsFirstTurn(rig.Task(never.Id)));
+        Assert.True(sessions.AwaitsFirstTurn(rig.Task(late.Id)));
+
+        // A first prompt after the join ends the wait for its own task only.
+        rig.Tasks.TurnStarted(lateSession);
+        Assert.False(sessions.AwaitsFirstTurn(rig.Task(late.Id)));
+        Assert.True(sessions.AwaitsFirstTurn(rig.Task(never.Id)));
+
+        // No turn is ever reported for the second: it leaves Starting once FirstTurnWait has passed.
+        rig.RunTo(Seconds(1) + ClaudeSessions.FirstTurnWait + Seconds(5));
+        Assert.False(sessions.AwaitsFirstTurn(rig.Task(never.Id)));
+    }
+
     // Task baf83d68, review of PR 2: a task he held starts nothing of Deskbar's. A capped start (the manager's `task
     // start`) is refused with how to go past it, and launches nothing even with a slot free; a recurring run is dropped
     // quietly, never completed, so RecurringRunner asks nothing. His own start goes, and ends the hold.

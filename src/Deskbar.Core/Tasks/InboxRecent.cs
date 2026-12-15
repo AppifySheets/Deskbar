@@ -65,8 +65,10 @@ public static class InboxRecent
     /// <param name="zone">The zone whose calendar decides "today" and "yesterday" (the local one in the app).</param>
     /// <param name="starting">Whether a start of the task is in flight (task 03b603f9, the same test InboxTabs.Split is
     /// handed). None: never.</param>
+    /// <param name="freshStart">Whether the task's start went and its first turn is not seen yet (Deskbar task 517b54c2,
+    /// the same test InboxTabs.Split is handed): starting too while its line is idle or not started. None: never.</param>
     public static InboxView With(InboxView view, Func<Guid, Maybe<TaskItem>> taskOf, DateTimeOffset now, TimeZoneInfo zone,
-        Func<TaskItem, bool>? starting = null)
+        Func<TaskItem, bool>? starting = null, Func<TaskItem, bool>? freshStart = null)
     {
         if (!view.Tabbed) return view with { Recent = [] };
         var today = DayOf(now, zone);
@@ -78,7 +80,10 @@ public static class InboxRecent
                 .Select(x => (x.Line, Task: x.Task.Value, Active: ActivityOf(x.Line, x.Task.Value)))
                 // Days before today; an activity stamped later than the clock (another machine's clock, a hand edit) is today's.
                 .Select(x => (x.Line, x.Task, x.Active, Ago: Math.Max(0, today.DayNumber - DayOf(x.Active, zone).DayNumber),
-                    Starting: starting?.Invoke(x.Task) == true))
+                    // A fresh start before its first turn (Deskbar task 517b54c2) counts as starting only while its line
+                    // is quiet (idle or not started), as InboxTabs.ForStarting has it: never over a question or a hold.
+                    Starting: starting?.Invoke(x.Task) == true
+                        || x.Line.Mark is InboxMark.Idle or InboxMark.NotStarted && freshStart?.Invoke(x.Task) == true))
                 .Where(x => OnTop(x.Line, x.Starting) || AddedByYou(x.Task) && x.Ago < Days)
                 .Select(x => (x.Line, x.Active, Section: SectionOf(x.Line, x.Starting, x.Ago)))
                 // Tier by section (spelled out, so the days' place in the enum does not matter), then the

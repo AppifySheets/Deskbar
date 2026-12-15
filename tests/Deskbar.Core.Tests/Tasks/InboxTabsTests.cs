@@ -482,6 +482,26 @@ public class InboxTabsTests
         Assert.Equal((InboxSection.NotStarted, added), Sections(before, InboxTab.Claude).Last());
     }
 
+    // Deskbar task 517b54c2 ("appeared at the top as pending and disappeared immediately"): a start that went, whose first
+    // turn is not seen yet (`freshStart`), stays under Starting instead of falling to Not started, but never over news: a
+    // question keeps its own section even with the same test saying yes for it.
+    [Fact]
+    public void A_fresh_start_stays_under_starting_out_of_quiet_sections_but_never_over_a_question()
+    {
+        var k = EveryKind();
+        var added = Note("Just added");
+        Change(b => b.Assign(added, Assignee.Claude, clock));
+        var (listed, nested) = TaskViews.UnderParents(TaskViews.Grouped(board, TaskFilter.Open, TaskWorkspaceFilter.All, busy: Busy));
+
+        var view = InboxTabs.Split(listed, nested, board, Limited, Busy, freshStart: t => t.Id == added || t.Id == k.Asking);
+
+        Assert.Equal((InboxSection.Starting, added), Sections(view, InboxTab.Claude).First());
+        Assert.Equal(InboxSection.Questions, view.Lines.Single(l => l.Id == k.Asking).Section);
+        Assert.True(InboxTabs.QuietBeforeFirstTurn(InboxSection.NotStarted));
+        Assert.False(InboxTabs.QuietBeforeFirstTurn(InboxSection.Permissions));
+        Assert.False(InboxTabs.QuietBeforeFirstTurn(InboxSection.UsageLimit));
+    }
+
     // A subtask drawn under its parent goes where the parent goes, even when its own state would put it elsewhere; its
     // mark still says its own state.
     [Fact]

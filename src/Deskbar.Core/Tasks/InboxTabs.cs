@@ -353,7 +353,7 @@ public static class InboxTabs
         Func<TaskItem, bool>? asksPermission = null, Func<TaskItem, bool>? @unchecked = null, Func<TaskItem, bool>? waitsForSlot = null,
         IReadOnlyDictionary<Guid, TaskGroupKind>? ownKinds = null, Func<TaskItem, bool>? replied = null, Func<TaskItem, bool>? waitsForMerge = null,
         Func<TaskItem, bool>? waitsForMachine = null, Func<TaskItem, bool>? rechecking = null, Func<TaskItem, bool>? starting = null,
-        Func<TaskItem, bool>? fixesRedMain = null)
+        Func<TaskItem, bool>? fixesRedMain = null, Func<TaskItem, bool>? freshStart = null)
     {
         // A BLOCK LEAVES QUESTIONS ONLY WHEN NOTHING IN IT STILL ASKS (task 1500626c, review finding). A line drawn under
         // its parent goes where its parent's block goes, so a parent he replied to would take a subtask's unanswered
@@ -369,7 +369,7 @@ public static class InboxTabs
         // its parent counts with the parent's block, as before.
         // The section a line's state gives it: the List's group first, then the moves the mark decides (each ForX below).
         InboxSection Place(TaskGroupKind kind, TaskItem task, InboxMark mark) =>
-            ForStarting(ForHeld(ForMachine(ForMerge(ForReply(ForMergeAsk(ForDeploy(SectionOf(kind, task, stoppedOnLimit, asksPermission, waitsForSlot), mark), mark, fixesRedMain?.Invoke(task) == true), mark), mark), mark), mark), task, starting);
+            ForStarting(ForHeld(ForMachine(ForMerge(ForReply(ForMergeAsk(ForDeploy(SectionOf(kind, task, stoppedOnLimit, asksPermission, waitsForSlot), mark), mark, fixesRedMain?.Invoke(task) == true), mark), mark), mark), mark), task, starting, freshStart);
         InboxTab TabUnder(TaskItem task, InboxSection section, InboxSection own, InboxMark mark) =>
             section == InboxSection.Pinned && ownKinds is not null && ownKinds.TryGetValue(task.Id, out var kind)
                 ? TabOf(Place(kind, task, mark))
@@ -488,8 +488,24 @@ public static class InboxTabs
     // the newest news about the task. In practice it moves a new task from Not started, its quadrant or Idle; once the
     // session is found the line is Working now (or Waiting for a slot, if the cap holds it), still on top. The mark is left
     // as MarkOf gives it, so this only decides where the line is drawn, not what it shows.
-    static InboxSection ForStarting(InboxSection section, TaskItem task, Func<TaskItem, bool>? starting) =>
-        starting?.Invoke(task) == true && section != InboxSection.Matches ? InboxSection.Starting : section;
+    // A FRESH START WAITING FOR ITS FIRST TURN (Deskbar task 517b54c2, `freshStart`, ClaudeSessions.AwaitsFirstTurn): its
+    // session is listed and joined, but no turn of it is seen yet, so the line would fall to Idle, Not started or its
+    // quadrant for a few seconds before it shows under Working now, and to Petre the task he had just added vanished. It
+    // stays under Starting meanwhile, but ONLY out of those quiet sections (QuietBeforeFirstTurn): a permission prompt, a
+    // question, a usage-limit stop, a quiet hand-back, the busy machine or his hold keep their own sections, since each is
+    // news he must see, and a fresh start must never hide one.
+    static InboxSection ForStarting(InboxSection section, TaskItem task, Func<TaskItem, bool>? starting, Func<TaskItem, bool>? freshStart = null) =>
+        section == InboxSection.Matches ? section
+        : starting?.Invoke(task) == true ? InboxSection.Starting
+        : QuietBeforeFirstTurn(section) && freshStart?.Invoke(task) == true ? InboxSection.Starting
+        : section;
+
+    /// <summary>
+    /// The sections a task just started can pass through before its first turn is seen (Deskbar task 517b54c2): Idle, Not
+    /// started and the four quadrants. Only out of these does a fresh start stay under Starting (see ForStarting).
+    /// </summary>
+    public static bool QuietBeforeFirstTurn(InboxSection section) =>
+        section is InboxSection.Idle or InboxSection.NotStarted or InboxSection.DoFirst or InboxSection.Plan or InboxSection.QuickOnes or InboxSection.Someday;
 
     /// <summary>
     /// Claude's work that no session has taken up yet (task 72358c2f): open, assigned to Claude, no session ever on it.

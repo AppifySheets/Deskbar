@@ -861,10 +861,13 @@ public sealed partial class ClaudeSessions : IDisposable
         // scheduler) still finds its own entry to take out (LaunchEnded).
         var done = new TaskCompletionSource<Result<string>>();
         launching = launching.SetItem(task.Id, done.Task);
+        // When the launch began, before `claude --bg` runs (Deskbar task 517b54c2, AwaitsFirstTurn): a fresh session's first
+        // prompt hook usually lands before the list shows it, so a turn is compared with this time, not the launch's end.
+        var began = scheduler.Now;
         Pulse();
         LaunchOnce(task, folder, model, reason).Subscribe(
-            result => LaunchEnded(task.Id, done, result),
-            error => LaunchEnded(task.Id, done, Result.Failure<string>(error.Message)));
+            result => LaunchEnded(task.Id, done, result, began),
+            error => LaunchEnded(task.Id, done, Result.Failure<string>(error.Message), began));
         return done.Task;
     }
 
@@ -912,12 +915,56 @@ public sealed partial class ClaudeSessions : IDisposable
 
     // The start's own end (see Launch): it leaves `launching`, only if the entry is still its own, the windows hear it,
     // then its callers do.
-    void LaunchEnded(Guid taskId, TaskCompletionSource<Result<string>> done, Result<string> result)
+    void LaunchEnded(Guid taskId, TaskCompletionSource<Result<string>> done, Result<string> result, DateTimeOffset began)
     {
         if (launching.TryGetValue(taskId, out var going) && going == done.Task) launching = launching.Remove(taskId);
+        // A start that went (its session found, or only listed late: the claim still joins it) waits for its first turn
+        // in the Inbox's Starting section (AwaitsFirstTurn). A start that failed outright has nothing to wait for.
+        if (result.IsSuccess || LateListing.Says(result.Error)) AwaitFirstTurn(taskId, began);
         Pulse();
         done.TrySetResult(result);
     }
+
+    // THE GAP BETWEEN "STARTING" AND "WORKING NOW" (Deskbar task 517b54c2; Petre: "just added a task to deskbar; appeared
+    // at the top as pending and disappeared immediately", then "when i add a task it goes from the top, pending, to under
+    // it, starting, working, question, etc." and "i want that progression in the inbox"). `launching` ends the moment the
+    // list shows the new session, but the Inbox only calls the task Working now once a turn of that session is seen (the
+    // list's busy flag or the session's first UserPromptSubmit hook, ClaudeTaskActions.WorkingCount). In between the line
+    // fell to wherever an idle or sessionless task goes (Idle, Not started, or a day under Recent), below every running
+    // line and every question, and came back on top a few seconds later: from where he sat, it vanished. So a start that
+    // went keeps its task under Starting until its first turn is seen, for at most FirstTurnWait from the launch, and only
+    // out of those quiet sections (InboxTabs.ForStarting): a question, a permission prompt or a hold still shows where it
+    // belongs. A turn counts from when the launch began, since the first prompt hook usually lands before the list shows
+    // the session (ClaudeActivity.TurnBeganSinceList measured 11:04:30 against a join at 11:04:36). Only the Inbox reads
+    // this (TasksBoard's `freshStart`), never the Start button, the run chip or `task hand-off`, which go by `Starting`:
+    // a session waiting on a question at its start (WaitingAtStart) must stay offered there.
+    ImmutableDictionary<Guid, DateTimeOffset> firstTurnAwaited = ImmutableDictionary<Guid, DateTimeOffset>.Empty;
+
+    /// <summary>How long a start that went is kept under the Inbox's Starting while no turn of it is seen.</summary>
+    internal static readonly TimeSpan FirstTurnWait = TimeSpan.FromSeconds(90);
+
+    // `began` is when the launch began (Launch), the time a turn must be at or after to count as this start's.
+    void AwaitFirstTurn(Guid taskId, DateTimeOffset began)
+    {
+        // Entries whose wait has run out are dropped here, so the map holds only the starts of the last FirstTurnWait.
+        var now = scheduler.Now;
+        firstTurnAwaited = firstTurnAwaited.RemoveRange(firstTurnAwaited.Where(e => now - e.Value >= FirstTurnWait).Select(e => e.Key))
+            .SetItem(taskId, began);
+        // One redraw when the wait runs out, so a session that never began a turn (or whose turn no hook reported) leaves
+        // Starting by itself rather than at the next unrelated repaint.
+        scheduler.Schedule(FirstTurnWait, Pulse);
+    }
+
+    /// <summary>
+    /// Whether the task's last start went and no turn of its sessions has been seen since (see the comment above
+    /// <c>firstTurnAwaited</c>), for at most <see cref="FirstTurnWait"/>; only while the task is in progress with no
+    /// question, so a task that asks or finishes leaves Starting at once. The Inbox draws such a task under Starting.
+    /// </summary>
+    public bool AwaitsFirstTurn(TaskItem task) =>
+        firstTurnAwaited.TryGetValue(task.Id, out var since)
+        && scheduler.Now - since < FirstTurnWait
+        && task.Status == TaskStatus.InProgress && task.Question.HasNoValue
+        && !task.Sessions.Any(session => tasks.TurnsStarted.TryGetValue(session.Id, out var turn) && turn >= since);
 
     /// <summary>
     /// Whether a start of the task is in flight (see Launch): asked for, and its session not yet found or given up on.

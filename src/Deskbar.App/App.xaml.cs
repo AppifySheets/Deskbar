@@ -4652,6 +4652,9 @@ public partial class App : Application
                 // A start in flight (task ef2b68c9): the task's window and line leave Start Claude on this out until its
                 // session is found, so a click in that gap cannot be taken for a second start.
                 starting: task => claudeActions?.Starting(task) ?? false,
+                // And, for the Inbox only, a start that went and has not begun its first turn yet (Deskbar task 517b54c2,
+                // ClaudeSessions.AwaitsFirstTurn): the new task stays under Starting until it shows under Working now.
+                freshStart: task => claudeSessions?.AwaitsFirstTurn(task) ?? false,
                 // The Stop button (task e58a63c4): shown while a background session of the task is in a turn, and what it does.
                 stopsClaude: task => claudeActions?.CanStopTurn(task) ?? false,
                 stopClaude: task => claudeActions?.StopTurn(task) ?? Result.Failure(ClaudeActionsNotReady),

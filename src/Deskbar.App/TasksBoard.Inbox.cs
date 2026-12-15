@@ -133,6 +133,13 @@ public sealed partial class TasksBoard
     // THE RED MAINS' FIXES (Deskbar task ac76f81c, RedMainFixes in Core): the task owning each red main's fix, from the
     // repository watch's memory, with how many tasks wait for it. Asked afresh at every paint: the watch changes at each
     // poll, and a red main that turned green must drop its line from the section at once.
+    // A FRESH START IN THE INBOX (Deskbar task 517b54c2): a start that went whose session has not begun a turn yet
+    // (`freshStart`, ClaudeSessions.AwaitsFirstTurn), until the line can show it working (Busy). InboxTabs.ForStarting and
+    // InboxRecent keep such a task under Starting only while it would otherwise sit in a quiet section (Idle, Not started,
+    // a quadrant, a day), so it goes Starting, then Working now, and never drops out of sight in between, while a
+    // question, a permission prompt or a hold still shows where it belongs. The task's window and line menu keep `starting`.
+    bool FreshStart(TaskItem task) => freshStart(task) && !(knowsActivity() && Busy(task));
+
     IReadOnlyDictionary<Guid, RedMainFix> RedFixes() => RedMainFixes.Of(tasks.Watch, tasks.Board);
 
     // Asked per line, so it only looks for the owner (a handful of red mains at most) and leaves the counting to RedFixes.
@@ -152,7 +159,7 @@ public sealed partial class TasksBoard
         var at = now();
         InboxView SplitOf(IReadOnlyList<TaskGroup> groups, IReadOnlySet<Guid> moved, IReadOnlyDictionary<Guid, TaskGroupKind> kinds) =>
             InboxRecent.With(SplitOnly(groups, moved, kinds), id => byId.TryGetValue(id, out var task) ? task : Maybe<TaskItem>.None, at, TimeZoneInfo.Local,
-                starting);
+                starting, FreshStart);
         InboxView SplitOnly(IReadOnlyList<TaskGroup> groups, IReadOnlySet<Guid> moved, IReadOnlyDictionary<Guid, TaskGroupKind> kinds) =>
             InboxTabs.Split(groups, moved, tasks.Board, LimitWait(),
                 busy: knowsActivity() ? Busy : null,
@@ -177,6 +184,8 @@ public sealed partial class TasksBoard
                 // A start in flight (task 03b603f9): its own "Starting" section on top, so a task he has just added with
                 // Claude started is the first line he sees, not one under "Not started" at the bottom of the Claude tab.
                 starting: starting,
+                // Deskbar task 517b54c2: a start that went stays under Starting until its first turn, out of quiet sections only.
+                freshStart: FreshStart,
                 // The owner of a red main's fix (task ac76f81c, RedMainFixes): its merge question heads the merges.
                 fixesRedMain: FixesRedMain);
         var inbox = SplitOf(listed, nested, ownKinds);
