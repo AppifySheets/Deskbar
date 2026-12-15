@@ -42,32 +42,71 @@ public static class ScreenText
         return Render(frame, Width(frame));
     }
 
-    /// <summary>The last full repaint in the output: from the last cursor-home on, or all of it when there is none.</summary>
+    /// <summary>
+    /// The last full repaint in the output: from the last cursor-home that has rows after it (a bare home at the very end,
+    /// parking the cursor, is no frame), or all of it when there is none.
+    /// </summary>
     static string LastFrame(string screen)
     {
-        var home = screen.LastIndexOf("\u001b[H", StringComparison.Ordinal);
-        return home < 0 ? screen : screen[(home + 3)..];
+        var end = screen.Length;
+        while (end > 0)
+        {
+            var home = screen.LastIndexOf("\u001b[H", end - 1, StringComparison.Ordinal);
+            if (home < 0) break;
+            var rest = screen[(home + 3)..];
+            if (rest.Contains('\n')) return rest;
+            end = home;
+        }
+        return screen;
     }
 
-    /// <summary>The terminal's width as the frame's longest leading rule shows it; none (no wrapping) under MinWidth.</summary>
+    /// <summary>
+    /// The terminal's width as the frame's longest leading rule shows it; none (no wrapping) under MinWidth. A run is of
+    /// ONE rule character, so a ─ rule running into a ▔ one is not read as one run; and two full-width rules of the same
+    /// character running together (twice the width) give way to a shorter bare rule they are a whole multiple of (review of
+    /// task b3d41bb0's branch).
+    /// </summary>
     public static int Width(string frame)
     {
-        var longest = ResumeLanding.StripEscapes(frame).Split('\n')
-            .Select(line => line.TrimStart('\r').TakeWhile(RuleChars.Contains).Count())
-            .DefaultIfEmpty(0)
-            .Max();
-        return longest >= MinWidth ? longest : int.MaxValue;
+        var runs = ResumeLanding.StripEscapes(frame).Split('\n')
+            .Select(line => line.TrimStart('\r'))
+            .Where(line => line.Length > 0 && RuleChars.Contains(line[0]))
+            .Select(line => (Run: line.TakeWhile(ch => ch == line[0]).Count(), Line: line.TrimEnd()))
+            .Where(rule => rule.Run >= MinWidth)
+            .ToList();
+        if (runs.Count == 0) return int.MaxValue;
+        var longest = runs.Max(rule => rule.Run);
+        // Only a bare rule (nothing after it on its line) may stand for the width against a longer run: a labelled rule
+        // ("──── name ─") is shorter than the width and may happen to be half of it.
+        return runs.Where(rule => rule.Line.Length == rule.Run && longest % rule.Run == 0 && longest / rule.Run >= 2)
+            .Select(rule => rule.Run).DefaultIfEmpty(longest).Max();
     }
 
     /// <summary>How many columns a character takes: two for East Asian wide ones and emoji, none for combining marks.</summary>
     static int Columns(int rune) =>
         rune < 0x300 ? 1
+        : WideEmoji.Any(range => rune >= range.From && rune <= range.To) ? 2
         : CharUnicodeInfo.GetUnicodeCategory(rune) is UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark or UnicodeCategory.Format ? 0
         : rune is >= 0x1100 and <= 0x115F or >= 0x2E80 and <= 0x303E or >= 0x3041 and <= 0x33FF or >= 0x3400 and <= 0x4DBF
             or >= 0x4E00 and <= 0x9FFF or >= 0xA000 and <= 0xA4CF or >= 0xAC00 and <= 0xD7A3 or >= 0xF900 and <= 0xFAFF
             or >= 0xFE30 and <= 0xFE4F or >= 0xFF00 and <= 0xFF60 or >= 0xFFE0 and <= 0xFFE6 or >= 0x1F300 and <= 0x1FAFF
             or >= 0x20000 and <= 0x3FFFD ? 2
         : 1;
+
+    // The emoji below U+1F300 that terminals (and Claude Code's own width function) draw two columns wide: East Asian
+    // Width W in Unicode's table (✅ ❌ ✨ ⭐ ⚡ ⏳ and the like), plus the mahjong, card and enclosed blocks.
+    static readonly (int From, int To)[] WideEmoji =
+    [
+        (0x231A, 0x231B), (0x23E9, 0x23EC), (0x23F0, 0x23F0), (0x23F3, 0x23F3), (0x25FD, 0x25FE), (0x2614, 0x2615),
+        (0x2648, 0x2653), (0x267F, 0x267F), (0x2693, 0x2693), (0x26A1, 0x26A1), (0x26AA, 0x26AB), (0x26BD, 0x26BE),
+        (0x26C4, 0x26C5), (0x26CE, 0x26CE), (0x26D4, 0x26D4), (0x26EA, 0x26EA), (0x26F2, 0x26F3), (0x26F5, 0x26F5),
+        (0x26FA, 0x26FA), (0x26FD, 0x26FD), (0x2705, 0x2705), (0x270A, 0x270B), (0x2728, 0x2728), (0x274C, 0x274C),
+        (0x274E, 0x274E), (0x2753, 0x2755), (0x2757, 0x2757), (0x2795, 0x2797), (0x27B0, 0x27B0), (0x27BF, 0x27BF),
+        (0x2B1B, 0x2B1C), (0x2B50, 0x2B50), (0x2B55, 0x2B55), (0x1F000, 0x1F2FF),
+    ];
+
+    /// <summary>The most rows and (with no width known) columns the grid takes: a cursor move past them is clamped.</summary>
+    const int MostRows = 1000, MostColumns = 2000;
 
     // Replays the frame onto a grid `width` columns wide (see the header). The grid grows downward as rows are written; a
     // frame of Claude Code's is drawn on the alternate screen and never scrolls, so no row is ever pushed off the top.
@@ -105,19 +144,22 @@ public static class ScreenText
             if (ch == '\u001b')
             {
                 i = Escape(frame, i, out var final, out var args);
-                var n = args.Count > 0 && args[0] > 0 ? args[0] : 1;
+                // Every move is clamped to the grid (review of task b3d41bb0's branch): a huge count must neither overflow
+                // nor grow the grid without end. A move up, down or back from past the last column (pending wrap) starts
+                // from the last column, as a terminal's does.
+                var n = Math.Min(args.Count > 0 && args[0] > 0 ? args[0] : 1, MostColumns);
+                var lastColumn = width == int.MaxValue ? MostColumns - 1 : width - 1;
                 switch (final)
                 {
                     case 'H' or 'f':
-                        row = Math.Max(0, (args.Count > 0 ? args[0] : 1) - 1);
-                        col = Math.Max(0, (args.Count > 1 ? args[1] : 1) - 1);
+                        row = Math.Clamp((args.Count > 0 ? args[0] : 1) - 1, 0, MostRows - 1);
+                        col = Math.Clamp((args.Count > 1 ? args[1] : 1) - 1, 0, lastColumn);
                         break;
-                    case 'A': row = Math.Max(0, row - n); break;
-                    case 'B': row += n; break;
-                    // Forward stops at the last column, as a terminal's does; back at the first.
-                    case 'C': col = width == int.MaxValue ? col + n : Math.Min(width - 1, col + n); break;
-                    case 'D': col = Math.Max(0, Math.Min(col, width) - n); break;
-                    case 'G': col = Math.Max(0, n - 1); break;
+                    case 'A': row = Math.Max(0, row - n); col = Math.Min(col, lastColumn); break;
+                    case 'B': row = Math.Min(MostRows - 1, row + n); col = Math.Min(col, lastColumn); break;
+                    case 'C': col = Math.Min(lastColumn, Math.Min(col, lastColumn) + n); break;
+                    case 'D': col = Math.Max(0, Math.Min(col, lastColumn) - n); break;
+                    case 'G': col = Math.Clamp(n - 1, 0, lastColumn); break;
                     case 'K': Erase(row, col, int.MaxValue); break;
                     case 'X': Erase(row, col, n); break;
                     case 'J':
@@ -132,7 +174,7 @@ public static class ScreenText
                 continue;
             }
             if (ch == '\r') col = 0;
-            else if (ch == '\n') { row++; col = 0; }
+            else if (ch == '\n') { row = Math.Min(MostRows - 1, row + 1); col = 0; }
             else if (!char.IsControl(ch))
             {
                 var text = char.IsHighSurrogate(ch) && i + 1 < frame.Length && char.IsLowSurrogate(frame[i + 1]) ? frame.Substring(i, 2) : ch.ToString();
@@ -147,7 +189,7 @@ public static class ScreenText
                 else
                 {
                     // Pending wrap: the cursor sits past the last column after a full row and moves down only now.
-                    if (col + wide > width) { row++; col = 0; }
+                    if (col + wide > width || col + wide > MostColumns) { row = Math.Min(MostRows - 1, row + 1); col = 0; }
                     Put(row, col, text);
                     if (wide == 2) Put(row, col + 1, "");
                     col += wide;
