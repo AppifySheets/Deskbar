@@ -2105,8 +2105,18 @@ public sealed class ClaudeTaskActions : IDisposable
             }, e => $"Deskbar could not write the command's script into {runFolder}: {e.Message}")
             .Bind(() => Launch(task.WorkspaceId, CommandRun.Window(folder, runFolder, run.Command, tools), CommandRun.Console(folder, runFolder, run.Command, tools))
                 .MapError(e => $"Deskbar could not open a terminal to run the command:\n\n{e}"))
+            .Tap(() => FollowRun(task))
             .Map(() => Ended(runFolder, run));
     }
+
+    // THE CLICK FOLLOWS ITS TERMINAL (Deskbar task 000c12d3; Petre: "pressing run moves the window to a workspace other
+    // than the current, which is correct, but doesn't change the workspace and i have to fish for where to go"). The run's
+    // terminal opens on the task's workspace (Launch, StartIn), which is right, so the click goes there with it, as Go
+    // does for a line's double-click. Only once the window was started: a launch that failed leaves Petre where he is,
+    // looking at the message that says why. A free task's terminal opens on the workspace in front, so there is nothing to
+    // switch to (SwitchTo does nothing without a workspace). A switch that fails only costs the follow, never the run.
+    void FollowRun(TaskItem task) =>
+        SwitchTo(task).TapError(e => trace?.Invoke($"claude actions: could not switch to the workspace of {task.Id} after a run: {e}"));
 
     // THE MIRROR OF A RUN ON THE SERVER (Deskbar task 3cd9ec44; CommandRun.MirrorScript has the story). The command runs on
     // the server as before; its output, as each piece comes over the link, is appended to output.txt in a run folder here,
@@ -2156,6 +2166,8 @@ public sealed class ClaudeTaskActions : IDisposable
                 made.Bind(_ => Result.Try(() => System.IO.File.WriteAllBytes(System.IO.Path.Combine(mirrorFolder, CommandRun.MirrorFile),
                         CommandRun.BytesOf(CommandRun.MirrorScript(run, server, mirrorFolder, Environment.ProcessId))), e => e.Message))
                     .Bind(() => Launch(task.WorkspaceId, CommandRun.MirrorWindow(Home, mirrorFolder, title, tools), CommandRun.MirrorConsole(Home, mirrorFolder, title, tools)))
+                    // The mirror's window is the run's view, so the click follows it as it follows a local run's (FollowRun).
+                    .Tap(() => FollowRun(task))
                     .TapError(e => trace?.Invoke($"claude actions: no mirror window for a run on {server} for {task.Id}: {e}"));
             })
             .TapError(_ => DeleteLater(mirrorFolder, TimeSpan.Zero))
@@ -2168,6 +2180,8 @@ public sealed class ClaudeTaskActions : IDisposable
     {
         var title = CommandRun.MirrorTitle(run.Command, seams.HostedServerName(session));
         Launch(task.WorkspaceId, Core.Remote.SshAttach.RunWindow(target, remote, title, Home), Core.Remote.SshAttach.RunConsole(target, remote, title, Home))
+            // Seconds after the click, once the server answered, but still the view the click asked for (FollowRun).
+            .Tap(() => FollowRun(task))
             .TapError(e => SayAndTell(task.Id, $"Deskbar could not open the SSH terminal for the command:\n\n{e}"));
     }
 
