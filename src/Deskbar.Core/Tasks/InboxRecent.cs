@@ -74,7 +74,9 @@ public static class InboxRecent
         var today = DayOf(now, zone);
         return view with
         {
+            // All's snoozed lines (Deskbar task 6dd66a82) stay out: a snoozed task is put away, not recent work.
             Recent = view.Lines
+                .Where(line => line.Section != InboxSection.Snoozed)
                 .Select(line => (Line: line, Task: taskOf(line.Id)))
                 .Where(x => x.Task.HasValue)
                 .Select(x => (x.Line, Task: x.Task.Value, Active: ActivityOf(x.Line, x.Task.Value)))

@@ -52,11 +52,14 @@ public static class InboxWorkspaceGroups
         var pinned = blocks.Where(block => InboxTabs.IsPinned(block[0].Section)).SelectMany(block => block);
         // Every other block by its workspace's place on the bar. OrderBy is stable, so inside one workspace the blocks keep
         // Split's order, which is by section, then the List's order: the sections come out in their order per workspace.
-        var grouped = blocks.Where(block => !InboxTabs.IsPinned(block[0].Section))
+        // All's Snoozed section (Deskbar task 6dd66a82) last and ungrouped, as Split left it: "at the bottom, in a separate
+        // section", not spread over the workspaces' blocks.
+        var snoozed = blocks.Where(block => block[0].Section == InboxSection.Snoozed).SelectMany(block => block);
+        var grouped = blocks.Where(block => !InboxTabs.IsPinned(block[0].Section) && block[0].Section != InboxSection.Snoozed)
             .Select(block => (block, workspace: Known(workspaceOf(block[0].Id))))
             .OrderBy(x => RankOf(x.workspace))
             .SelectMany(x => x.block.Select(line => line with { Group = x.workspace }));
-        return pinned.Concat(grouped).ToArray();
+        return pinned.Concat(grouped).Concat(snoozed).ToArray();
     }
 
     // The lines cut into blocks: a line not drawn under a parent starts one, and the nested lines after it join it. A nested
