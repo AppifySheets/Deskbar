@@ -79,6 +79,8 @@ public static class InboxRecent
                 .Where(line => line.Section != InboxSection.Snoozed)
                 .Select(line => (Line: line, Task: taskOf(line.Id)))
                 .Where(x => x.Task.HasValue)
+                // Nor a snoozed pinned task kept on top in the Pinned section (Deskbar task 074a1efc): its mark says snoozed.
+                .Where(x => x.Line.Mark != InboxMark.Snoozed)
                 .Select(x => (x.Line, Task: x.Task.Value, Active: ActivityOf(x.Line, x.Task.Value)))
                 // Days before today; an activity stamped later than the clock (another machine's clock, a hand edit) is today's.
                 .Select(x => (x.Line, x.Task, x.Active, Ago: Math.Max(0, today.DayNumber - DayOf(x.Active, zone).DayNumber),

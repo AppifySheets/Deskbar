@@ -56,7 +56,7 @@ namespace Deskbar.Core.Tasks;
 // line in the Pinned section counts in the tab its own state gives it. The pin needs the tabs: a search, a
 // search by id, Closed or Snoozed list the matches as before. The filters no longer hide a pin (Deskbar task 5fb35a17,
 // Petre: "pinned tasks should never hide out of the top"): while the tabs apply, the panel lists every open pinned task
-// that is not snoozed past the workspace, assignee, status, goal, Claude and merge filters (not a machine chip, which
+// past the workspace, assignee, status, goal, Claude and merge filters, snoozed ones too (Deskbar task 074a1efc; not a machine chip, which
 // asks where work runs) (TasksBoard.View's
 // KeptPinned, TaskViews.Grouped's keep), so the Inbox still only places what the List lists, and the List now lists them.
 //
@@ -163,7 +163,8 @@ public enum InboxFilter { Status, Claude, Workspace, Assignee, Goal, WaitingForM
 // group after every other (TasksBoard.View, only while the tabs apply), and their lines go to a Snoozed section declared
 // after Someday, so the sort by section leaves it the last of All. Its lines' own Tab is All (TabOf), the one exception to
 // "a line's own tab is one of the three": they belong to no other tab, so Needs you, Claude and Notes neither show nor
-// count them, while All's count takes them in. A snoozed task is never pinned on top (PinnedOnTop), never a Recent line
+// count them, while All's count takes them in. A snoozed PINNED task is not among them: it stays in the Pinned section on
+// top (Deskbar task 074a1efc, TasksBoard's KeptPinned), with All for its tab. A snoozed task is never a Recent line
 // (InboxRecent). Grouped by workspace, each workspace ends with its own Snoozed section (Petre: "at the bottom of each
 // workspace, not at the bottom of the inbox"): InboxWorkspaceGroups.Arrange keeps Split's section order inside a
 // workspace, so being declared last is enough. Ungrouped, it is the bottom of All.
@@ -412,7 +413,10 @@ public static class InboxTabs
                     own = Place(group.Kind, task, mark);
                     section = PinnedOnTop(task, own) ? task.WithOthers ? InboxSection.WithOthers : InboxSection.Pinned : own;
                 }
-                lines.Add(new InboxLine(task.Id, under ? TabUnder(task, section, own, mark) : TabOf(own), section, mark, SinceOf(task, mark), nested.Contains(task.Id),
+                // A snoozed task on show in the Pinned section (Deskbar task 074a1efc, TasksBoard.View's KeptPinned) is
+                // put away, so it counts in no tab but All: a snoozed pinned question must not make Needs you say 1.
+                var tab = IsPinned(section) && task.IsSnoozed ? InboxTab.All : under ? TabUnder(task, section, own, mark) : TabOf(own);
+                lines.Add(new InboxLine(task.Id, tab, section, mark, SinceOf(task, mark), nested.Contains(task.Id),
                     board.Links(task.Id).Map(l => !l.IsEmpty).GetValueOrDefault(false)));
             }
         }
@@ -452,8 +456,10 @@ public static class InboxTabs
         };
 
     // Pinned to the top (task be98c892): a pinned task's block goes to the Pinned section, unless it is among the matches
-    // (a closed or snoozed task under its own filter), where no section applies, and unless it is snoozed: a snooze puts a
-    // pinned task away too (TasksBoard's KeptPinned), so in All it waits under Snoozed with the others (Deskbar task 6dd66a82).
+    // (a closed or snoozed task under its own filter), where no section applies, or in All's Snoozed section (Deskbar task
+    // 6dd66a82). A snoozed pinned task never reaches that section: the panel keeps it in its open group (TasksBoard's
+    // KeptPinned, Deskbar task 074a1efc, Petre: "i want the pinned items to not be hidden when they're snoozed") and leaves
+    // it out of the Snoozed group, so its one line is in Pinned on top, with the moon mark and All for its tab.
     static bool PinnedOnTop(TaskItem task, InboxSection own) => task.PinnedOnTop && own is not (InboxSection.Matches or InboxSection.Snoozed);
 
     /// <summary>
