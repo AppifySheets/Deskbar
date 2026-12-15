@@ -178,7 +178,7 @@ public partial class FloatingBar : Window
             // carries no window news at all, so if this came second a rebuild would run for nothing
             // before the visible part happened.
             ApplyAppearance();
-            // The docking setting, followed here so every way of changing it (Manage, the remote
+            // The docking setting, followed here so every way of changing it (Settings, the remote
             // command) reaches the bar the same way.
             FollowDockSetting();
             // The stats line goes while the stats are detached into their own window, and comes back with them
@@ -366,7 +366,7 @@ public partial class FloatingBar : Window
     void ApplyAppearance()
     {
         // Docked means full strength, whatever the fade was doing. The usual guard below would leave a fade
-        // already under way to land at its OLD target, and docking from Manage happens with the pointer off
+        // already under way to land at its OLD target, and docking from Settings happens with the pointer off
         // the bar, which is exactly when a fade is likely to be running (see RestingOpacity).
         if (manager.State.DockBar && (fading || fadeDelay.IsEnabled || Opacity < 1.0 - 0.001))
         {
@@ -653,7 +653,7 @@ public partial class FloatingBar : Window
     // band. It steps aside: it is not hidden, not minimised and not moved. The bar is still there, one step
     // down, and it comes back the moment the covering window leaves.
     //
-    // On by default. #295 first shipped it as an opt-in box in Manage, off by default, and Petre, looking at
+    // On by default. #295 first shipped it as an opt-in box in Settings, off by default, and Petre, looking at
     // the floating bar over a full-screen video in Edge: "can we always hide it?", then "it's hidden in docked
     // mode". Docked, the shell's own full-screen notice moves the bar out of the band (OnFullScreenApp);
     // this gives the floating bar the same behaviour, and since task b488e2e9 the docked bar asks this too
@@ -674,7 +674,7 @@ public partial class FloatingBar : Window
     // owned window always sits above its owner, but measured on build 26300 a cross-process owner ATTACHES
     // the two threads' input queues, exactly as AttachThreadInput does: the owned thread's GetGUIThreadInfo
     // reported the owner's active and focus windows while owned, and its own again once released. So the
-    // player and Deskbar's UI thread, which runs the bar, Manage and the control pipe, would share one input
+    // player and Deskbar's UI thread, which runs the bar, Settings and the control pipe, would share one input
     // state: a hung player can stall input to all of Deskbar, and a busy Deskbar the player's keys. Re-asserting
     // topmost every 100 ms and stripping the player's WS_EX_TOPMOST every 15 ms were measured too, and both
     // still blinked.
@@ -938,7 +938,7 @@ public partial class FloatingBar : Window
     bool docking;
 
     // Docking is a SETTING (AppState.DockBar, off by default; Petre: "make this a config setting and
-    // disable by default"), set in Manage or with `deskbar.cmd bar dock|undock`. The bar follows it
+    // disable by default"), set in Settings or with `deskbar.cmd bar dock|undock`. The bar follows it
     // whenever the state pulses, and only while it is on screen: a minimized bar has given its strip back
     // and docks again when it is restored (see ShowBar).
     void FollowDockSetting()
@@ -2678,7 +2678,7 @@ public partial class FloatingBar : Window
             if (fresh) FillStripsAlone(queried.Value);
             // The strips' frost (FloatingBar.StripFrost.cs) rides on the bar's frost check, which a full rebuild
             // schedules through ApplySurfaceSetting below. A minimized bar never gets there and has no moves of its
-            // own, so without this a new strip, or Manage's see-through box or blur slider, would wait for the
+            // own, so without this a new strip, or Settings' see-through box or blur slider, would wait for the
             // one-minute watch.
             ScheduleFrost();
             return;
@@ -2727,7 +2727,7 @@ public partial class FloatingBar : Window
             frontsElsewhere = FrontsElsewhere.Of(overview);
             // ...and the same windows' outlines on the screen itself, with the focused one (FloatingBar.FocusRing.cs).
             ShowFocusRings(overview);
-            // ...and the band behind the rows, see-through or flat as Manage says (FloatingBar.Surface.cs).
+            // ...and the band behind the rows, see-through or flat as Settings says (FloatingBar.Surface.cs).
             ApplySurfaceSetting();
             // The blink runs only while some row is asking (FloatingBar.Asking.cs).
             SyncAsking(overview);
@@ -6561,7 +6561,7 @@ public partial class FloatingBar : Window
     // That last sentence is the whole argument for deleting the popup picker: if the bar is
     // where he looks to confirm the landing anyway, a second surface listing the same
     // workspaces only makes his eyes cross the screen twice. The same move that deleted the
-    // tray switcher panel and Manage's Windows tab once the bar covered their jobs.
+    // tray switcher panel and Settings' Windows tab once the bar covered their jobs.
     //
     // The SAME SHAPE as the current-workspace ring, in a different colour, and that pairing is
     // deliberate rather than convenient: the two mean the same kind of thing in different
@@ -7690,7 +7690,7 @@ public partial class FloatingBar : Window
     // on top or under the current workspace, something like a insert before/after, also move
     // workspaces up or down, in the right click."
     //
-    // All four already existed on Manage and in WorkspaceManager; what was missing was reaching
+    // All four already existed on Settings and in WorkspaceManager; what was missing was reaching
     // them from the surface actually being looked at. Until now right-clicking a workspace name
     // did nothing at all -- only ICONS carried a menu, and the bar's own background menu went with
     // "Hide floating bar".
@@ -7797,8 +7797,8 @@ public partial class FloatingBar : Window
         // NO Move up / Move down / Move to top / Move to end here any more. Petre: "retire old move up/down in favor
         // of arranging by drag and drop". The bar's arrange mode (FloatingBar.Arrange.cs, FloatingBar.ArrangeDrag.cs)
         // drags a row straight to where it goes, groups included, so four items stepping it one place at a time were
-        // the slow way to do the same thing. The reorder itself is not gone: Manage's ↑ Up and ↓ Down and the pipe's
-        // `reorder` (RemoteControl.Workspaces.cs) still call MoveWorkspace and MoveWorkspaceTo, since neither Manage's
+        // the slow way to do the same thing. The reorder itself is not gone: Settings' ↑ Up and ↓ Down and the pipe's
+        // `reorder` (RemoteControl.Workspaces.cs) still call MoveWorkspace and MoveWorkspaceTo, since neither Settings'
         // list nor a script can drag a bar row.
         menu.Items.Add(new Separator());
 
@@ -7827,7 +7827,7 @@ public partial class FloatingBar : Window
         // roster entry (placement memory), yes."
         Add("🗑", "Delete workspace…", () =>
         {
-            // What is shown and what happens after Yes is decided in Core, so Manage's
+            // What is shown and what happens after Yes is decided in Core, so Settings'
             // Remove button cannot differ from this item. Only the dialog lives here.
             //
             // MessageBoxResult.No as the default button, which this dialog did not set while the
@@ -7868,7 +7868,7 @@ public partial class FloatingBar : Window
     // click as "Close window" is a mis-aim waiting to happen.
     //
     // ...and docking, which acts on the bar for the same reason. Petre: "add dock as the rightclick
-    // option", after it became a setting. So it is both: this item flips the SAME setting Manage's
+    // option", after it became a setting. So it is both: this item flips the SAME setting Settings'
     // checkbox shows (AppState.DockBar), and the bar follows the setting, so the two can never disagree.
     // One item that flips, like Fold row / Unfold row.
     // The bar's BACKGROUND menu. Petre: "make right-clicking possible in the empty area when docked; now it
@@ -7890,7 +7890,7 @@ public partial class FloatingBar : Window
 
     // Petre, with this menu open: "include all non-workspace specific options here as well". So besides New
     // workspace and the bar's own items, it carries the one app-wide item from the workspace menu (where the
-    // titled list goes) and the tray's: Manage, Check for updates, a pending update, Exit. The tray's actions
+    // titled list goes) and the tray's: Settings, Check for updates, a pending update, Exit. The tray's actions
     // come from the composition root (AppActions), the same ones the tray calls, so the two menus cannot drift.
     internal void FillBarMenu(ContextMenu menu)
     {
@@ -7912,7 +7912,7 @@ public partial class FloatingBar : Window
 
         // Task Manager, the same launch the stats line's click does (FloatingBar.Stats.cs). Petre: "i want a task
         // manager to be on the right click menu of the bar". Outside AppActions because it is not one of the
-        // tray's commands, and so the tests see it too. No control pipe twin, like Manage and Exit: anything that
+        // tray's commands, and so the tests see it too. No control pipe twin, like Settings and Exit: anything that
         // can talk to the pipe can start taskmgr.exe itself.
         menu.Items.Add(new Separator());
         Add("▤", "Task Manager", () => OpenTaskManager());
@@ -7931,7 +7931,7 @@ public partial class FloatingBar : Window
             menu.Items.Add(new Separator());
         }
         if (app.PendingUpdate() is { } update) Add("⬇", update.Label, update.Open);
-        Add("⚙", "Manage…", app.OpenManage);
+        Add("⚙", "Settings…", app.OpenManage);
         Add("↻", "Check for updates…", app.CheckForUpdates);
         if (app.ReportProblem is { } report) Add("⚑", "Report a problem…", report);
         // The stored Claude sign-ins (Deskbar task 6ff7038b), the same submenu the tray has (TrayMenu.AddClaudeAccountItems).

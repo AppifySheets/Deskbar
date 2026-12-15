@@ -11,7 +11,7 @@ The current workspace's windows, with their titles, sit in a thin strip along th
 
 Each screen's strip holds that screen's windows of the workspace you are in, and maximized windows stop below it. The active window's title is white and the rest are dimmer. Pinned windows carry a pin glyph.
 
-The strip stands on its screen's wallpaper, blurred, like the bar's rows. It turns flat with the see-through setting in Manage off, and over a solid-colour or tiled wallpaper.
+The strip stands on its screen's wallpaper, blurred, like the bar's rows. It turns flat with the see-through setting in Settings off, and over a solid-colour or tiled wallpaper.
 
 A full-screen window, such as a maximized Remote Desktop session, a video or a browser in F11, covers the whole screen, strip included. The strip goes behind it while it is in front and comes back when you switch to another window on that screen or the full-screen window closes.
 
@@ -31,9 +31,9 @@ Every screen's strip, the current workspace's titled list and the Windows taskba
 
 ## Settings
 
-The **Window list** submenu sets where the list goes. **Keep new windows off this screen**, at the top of a strip's menu, keeps that one screen for what you put there yourself (see [Where windows go](where-windows-go.md#a-screen-kept-clear)). The fewest lines the window list keeps is a slider on Manage's The bar page.
+The **Window list** submenu sets where the list goes. **Keep new windows off this screen**, at the top of a strip's menu, keeps that one screen for what you put there yourself (see [Where windows go](where-windows-go.md#a-screen-kept-clear)). The fewest lines the window list keeps is a slider on Settings' The bar page.
 
-The previous workspace's item follows **Show the previous workspace on the strips and the taskbar** in Manage. Until you choose, it is on while the window list is on the screens and Windows' taskbar auto-hides, and off otherwise. Once you tick or untick the box, your choice holds from then on, and it takes effect at once.
+The previous workspace's item follows **Show the previous workspace on the strips and the taskbar** in Settings. Until you choose, it is on while the window list is on the screens and Windows' taskbar auto-hides, and off otherwise. Once you tick or untick the box, your choice holds from then on, and it takes effect at once.
 
 ## From a script
 

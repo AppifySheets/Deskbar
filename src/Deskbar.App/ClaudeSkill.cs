@@ -18,7 +18,7 @@ namespace Deskbar.App;
 // The rules it keeps, because it writes into another program's folder:
 //
 //   * Only when ~/.claude already exists. No Claude Code, no folder, nothing written.
-//   * Only while the setting is on (AppState.ClaudeSkill, on by default; Manage's checkbox, `claude-skill on|off`).
+//   * Only while the setting is on (AppState.ClaudeSkill, on by default; Settings' checkbox, `claude-skill on|off`).
 //   * Rewritten only when the text differs, which is every new version (the text names it), so a session always
 //     reads what the running Deskbar actually accepts.
 //   * Turning it off removes the file, and only a file that says Deskbar wrote it, then the folder if that left it
@@ -36,7 +36,7 @@ namespace Deskbar.App;
 // Deskbar is not running. And it passes the session's folder (CLAUDE_PROJECT_DIR, which Claude Code sets for hooks)
 // so the right workspace blinks.
 //
-// AND THREE MORE HOOKS, under a setting of their own (AppState.ClaudeTasks, Manage's "Claude Code sessions keep their
+// AND THREE MORE HOOKS, under a setting of their own (AppState.ClaudeTasks, Settings' "Claude Code sessions keep their
 // tasks in the task list", `claude-tasks on|off`; design docs/superpowers/specs/2026-11-22-tasks-board-design.md,
 // "Who gets it"). SessionStart, UserPromptSubmit and SessionEnd run claude-task-hook.cmd, the same text as
 // claude-hook.cmd under a name older builds do not know (Ruling 35; ClaudeHooks says why). Both run `claude-hook` with
@@ -906,7 +906,7 @@ static class ClaudeSkill
         # Deskbar
 
         {{Marker}} {{version}}. It rewrites this file when it updates, so edits here are lost. To stop it, untick
-        "Teach Claude Code about Deskbar" in Deskbar's Manage window, or run `deskbar.cmd claude-skill off`.
+        "Teach Claude Code about Deskbar" in Deskbar's Settings window, or run `deskbar.cmd claude-skill off`.
 
         Deskbar names Windows' virtual desktops; a named one is a workspace. The user is often looking at a different
         workspace from the one your VS Code window is on, and a window you open appears on the desktop the user is

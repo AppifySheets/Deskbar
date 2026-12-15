@@ -113,7 +113,7 @@ public sealed class ClaudeTaskActions : IDisposable
 
     /// <summary>Why nothing starts while the feature is off.</summary>
     public const string FeatureOff =
-        "Claude sessions are off. Turn on \"Claude Code sessions keep their tasks in the task list\" in Manage first.";
+        "Claude sessions are off. Turn on \"Claude Code sessions keep their tasks in the task list\" in Settings first.";
 
     // Every window of Windows Terminal belongs to this process, whichever `wt.exe` asked for it, so a new window is
     // expected by this name, not by wt's.
@@ -1601,7 +1601,7 @@ public sealed class ClaudeTaskActions : IDisposable
             // let it start in the bg and show me a separate chip for all tasks that are running AND are pending so i can
             // interact with the newly added task"). From task 2d3ccb8d to here an add box's start opened the task's own
             // window at this point, on top of the desktop in front, because once Claude joined the task left the bar and
-            // the window was the only place it showed; Manage could swap it for the tasks panel (task bf20f870). Both
+            // the window was the only place it showed; Settings could swap it for the tasks panel (task bf20f870). Both
             // are gone. The bar's "running · pending" chip (FloatingBar.RunChip.cs, ClaudeRuns) counts it from this
             // moment (ClaudeSessions.Starting), whoever it is assigned to, and its list lights the task remembered here.
             if (fromAddBox) LastAddStart = task.Id;
@@ -2033,7 +2033,7 @@ public sealed class ClaudeTaskActions : IDisposable
         var verb = missing.Count == 1 ? "is" : "are";
         var uses = string.Join("\n", missing.Select(tool => $"{ToolSetup.Name(tool)}: {ToolSetup.Purpose(tool)}"));
         if (!seams.OfferInstall($"{ToolSetup.Names(missing)} {verb} not installed on this computer. Deskbar's Claude sessions use:\n\n{uses}\n\n"
-                + $"Install now? {SetupWindowSays(missing)}\n\nNo starts the session without {(missing.Count == 1 ? "it" : "them")}; Manage lists them to install later."))
+                + $"Install now? {SetupWindowSays(missing)}\n\nNo starts the session without {(missing.Count == 1 ? "it" : "them")}; Settings lists them to install later."))
             return false;
         var join = ClaudeStart.TerminalJoin(task.Id);
         var claude = seams.Claude();
@@ -2053,10 +2053,10 @@ public sealed class ClaudeTaskActions : IDisposable
         + (missing.Contains(SetupTool.ClaudeCode) ? "Claude asks you to sign in and trust the folder, and starts on this task in the same window." : "Claude starts on this task in the same window.");
 
     /// <summary>
-    /// Manage's "Install what is missing" (task eb28fb28, ManageWindow.Tools.cs): the setup window for every tool that
+    /// Settings' "Install what is missing" (task eb28fb28, ManageWindow.Tools.cs): the setup window for every tool that
     /// cannot be found, in the user's home folder on the workspace in front, with no task. With Claude Code among them it
     /// ends on claude for the sign-in; without, it only installs. Nothing missing opens nothing. A window that will not
-    /// open is the failure, for Manage to say.
+    /// open is the failure, for Settings to say.
     /// </summary>
     public Result InstallTools()
     {

@@ -12,9 +12,9 @@ namespace Deskbar.App;
 // features went away:
 //   - switching workspaces is the floating bar's row labels, plus the Win+Ctrl+Tab switcher,
 //     so a list of workspaces here was a third way to do the same thing;
-//   - "Show floating bar" moved into Manage, next to "Start with Windows". It could not
+//   - "Show floating bar" moved into Settings, next to "Start with Windows". It could not
 //     simply be deleted: the bar can hide itself from its own right-click menu, and with no
-//     way back a hidden bar would look like data loss. Manage is now one left-click away,
+//     way back a hidden bar would look like data loss. Settings is now one left-click away,
 //     which makes it a better home for a persistent setting than a transient menu.
 //
 // The manager is no longer a parameter at all, which is the real signal that this menu
@@ -87,12 +87,12 @@ public static class TrayMenu
             menu.Items.Add(new Separator());
         }
 
-        var manage = new MenuItem { Header = "Manage…" };
+        var manage = new MenuItem { Header = "Settings…" };
         manage.Click += (_, _) => openManage();
         menu.Items.Add(manage);
 
-        // Directly under Manage, above the update check: it acts on the surface Petre looks at all
-        // day, which puts it closer in kind to Manage than to anything below it.
+        // Directly under Settings, above the update check: it acts on the surface Petre looks at all
+        // day, which puts it closer in kind to Settings than to anything below it.
         if (bar is { } toggle)
         {
             var item = new MenuItem { Header = toggle.Label };

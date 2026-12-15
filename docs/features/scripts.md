@@ -57,7 +57,7 @@ A new workspace goes at the end of the bar unless you say where. `--group <group
 
 `open <link>` is for a session or a terminal inside VS Code. It finds the VS Code window whose folder holds the caller's folder. When that window is in a workspace you are not looking at, the link gets a new window of your default browser there, and you stay where you are. Otherwise it opens as usual.
 
-`delete` closes nothing unless you add `--close-windows`. The menu asks before closing, and a command cannot ask, so you have to say it. Manage, Check for updates and Exit deliberately have no command.
+`delete` closes nothing unless you add `--close-windows`. The menu asks before closing, and a command cannot ask, so you have to say it. Settings, Check for updates and Exit deliberately have no command.
 
 Exit codes: 0 done, 1 refused, 2 Deskbar is not running, 3 no window matched.
 

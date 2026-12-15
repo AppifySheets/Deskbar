@@ -292,7 +292,7 @@ public partial class App : Application
     // stays until the user is on the new version. Nothing is downloaded and nothing is replaced;
     // the app is portable on purpose and the link hands the decision back to the user.
 
-    // The watch that keeps Windows' taskbar flashing in step with Manage's box and with auto-hide (see where it is
+    // The watch that keeps Windows' taskbar flashing in step with Settings' box and with auto-hide (see where it is
     // wired in OnStartup). Disposed on every orderly way out, just before the switch is put back. The poll is
     // slow on purpose: auto-hide changes by hand, rarely, and a few seconds' lag on it costs nothing.
     IDisposable? quietTaskbarWatch;
@@ -352,7 +352,7 @@ public partial class App : Application
             // Since every merge started releasing, "once per release" became twenty dialogs on a busy day, so
             // ordinary releases are now offered at most once a day (task 5e1e1a12, UpdateCadence). The tick stays
             // at five minutes for the two cases that still want speed: a critical release, and a copy whose owner
-            // ticked "every release" in Manage.
+            // ticked "every release" in Settings.
             //
             // The cost is twelve requests an hour to GitHub's unauthenticated releases endpoint, whose
             // limit is sixty an hour PER IP. Fine for one machine, and worth knowing for a shared
@@ -386,11 +386,11 @@ public partial class App : Application
     // finds it null and does nothing.
     //
     // The Pro reminder line is repainted on the same landing: a purchase takes it away, and since this runs on the
-    // five-minute tick, a new day brings it back without a restart (FloatingBar.ProReminder.cs). So is Manage's
-    // Deskbar Pro tab when Manage is open (ManageWindow.Pro.cs), so it turns into the thank-you as soon as Pro is bought.
+    // five-minute tick, a new day brings it back without a restart (FloatingBar.ProReminder.cs). So is Settings'
+    // Deskbar Pro tab when Settings is open (ManageWindow.Pro.cs), so it turns into the thank-you as soon as Pro is bought.
     void RefreshEntitlement() => _ = RefreshEntitlementAsync();
 
-    // The same, as a task that completes once the repaint has run on the UI thread: Manage's "Check again" awaits it
+    // The same, as a task that completes once the repaint has run on the UI thread: Settings' "Check again" awaits it
     // so its "Checked at" note is written after the new answer is on screen, not before.
     Task RefreshEntitlementAsync() =>
         Entitlement.RefreshAsync(barHandle)
@@ -403,7 +403,7 @@ public partial class App : Application
             .Unwrap();
 
     // Whether the Pro reminder line is due right now: ProReminder.Due (Core.Licensing) over the live verdict, the two
-    // dates in AppState, the active time used since the start date (the time tracker, the same numbers as Manage's
+    // dates in AppState, the active time used since the start date (the time tracker, the same numbers as Settings'
     // Time tab) and today's LOCAL date, since "once a day" means the user's day. No tracker (compatibility mode,
     // which has no bar anyway) counts as no use, so the line never shows there.
     //
@@ -489,14 +489,14 @@ public partial class App : Application
     //
     // Nothing else to wire: the Tiler subscribes to the manager's StateChanged and WindowMoved, the monitor's
     // events, the desktops' CurrentChanged and the surface's Settled and ScreensChanged itself, so the row menu,
-    // Manage and `deskbar.cmd tile` reach it through the state they change. Pro is the only input it reads from
+    // Settings and `deskbar.cmd tile` reach it through the state they change. Pro is the only input it reads from
     // outside, through the delegate below and a Refresh after each licence refresh (RefreshEntitlement).
     void StartTiling()
     {
         if (compatibilityMode || manager is null || monitor is null || desktops is null) return;
 
         // "Ours" is decided the way the bar already decides it (FloatingBar.IsOwnWindow: the window's process
-        // is this process), so Deskbar never tiles its own bar, Manage, a dialog of its own or the tasks panel, which is
+        // is this process), so Deskbar never tiles its own bar, Settings, a dialog of its own or the tasks panel, which is
         // docked, not a tile (TasksBoard.KeptFromTiling). The floating tasks window used to be the one exception ("maybe
         // even tile it", 2026-11-23) until it became the panel (tasks panel plan, Task 6). A task window
         // (TaskDetailWindow) does tile: it is an ordinary window, and Petre wants it "docked as regular windows are"
@@ -640,7 +640,7 @@ public partial class App : Application
         }
 
         // HOW OFTEN (task 5e1e1a12, UpdateCadence has the rule): at most one ordinary offer a day, unless this copy
-        // asked for every release (Manage's box, Petre's copy) or the release fixes something critical that no offer
+        // asked for every release (Settings' box, Petre's copy) or the release fixes something critical that no offer
         // has covered yet. A release held back gets no dialog and no balloon, and the next tick asks again; by the
         // time the day is up it is usually a newer release that gets offered.
         if (manager is { } state)
@@ -850,7 +850,7 @@ public partial class App : Application
     // update" on the tray menu for anyone who wants it now, and otherwise restarts into it through the same HandOver the
     // offer's button uses once nobody has touched the keyboard or mouse for AutoInstall.AwayFor.
 
-    // Read fresh every time rather than cached: the box in Manage can be ticked or unticked while the app runs.
+    // Read fresh every time rather than cached: the box in Settings can be ticked or unticked while the app runs.
     bool AutoInstallApplies =>
         AutoInstall.Applies(manager?.State.AutoUpdate == true, PackageIdentity.IsPackaged, IsTestBuild);
 
@@ -1858,7 +1858,7 @@ public partial class App : Application
     // someone has typed what happened, pasted a screenshot and pressed Send, the windows have moved on. A dump that
     // cannot be composed does not stop a report; the report then carries the reason instead.
     //
-    // One window at a time, like Manage: a second click brings the open one forward rather than starting a second
+    // One window at a time, like Settings: a second click brings the open one forward rather than starting a second
     // report and a second dump.
     void ReportProblem()
     {
@@ -1937,7 +1937,7 @@ public partial class App : Application
     }
 
     // The app's icon, loaded once from the Resource the csproj also stamps into the exe.
-    // Public so every window can bind its own Icon to it (Manage, switcher, prompts) without
+    // Public so every window can bind its own Icon to it (Settings, switcher, prompts) without
     // each one re-decoding the file or hardcoding its own path.
     // Assembly-qualified pack URI, matching the window XAML: the short "/Assets/..." form
     // resolves against Application.ResourceAssembly, which only a WPF exe's generated Main
@@ -2131,7 +2131,7 @@ public partial class App : Application
             // design, "One machine, one running Deskbar"
             // (docs/superpowers/specs/2026-10-24-deskbar-store-packaging-design.md).
             MessageBox.Show(
-                $"{OtherInstance.Describe(OtherDeskbarExePaths())}\n\nLook for the tiled icon in the notification area, and click it to open Manage.",
+                $"{OtherInstance.Describe(OtherDeskbarExePaths())}\n\nLook for the tiled icon in the notification area, and click it to open Settings.",
                 "Deskbar", MessageBoxButton.OK, MessageBoxImage.Information);
             singleInstance = null; // not ours to release
             Shutdown();
@@ -2388,8 +2388,8 @@ public partial class App : Application
             // by session, which only covers the first moment of startup.
             sessionWorkspace: shortId => tasks is { } board ? board.Board.WorkspaceOfSession(shortId) : Maybe<Guid>.None);
 
-        // Voice notes (docs/superpowers/specs/2026-12-12-voice-notes-design.md) read Manage's two settings at the moment a
-        // note is turned into words, so a change in Manage applies to the next note without anything being rebuilt.
+        // Voice notes (docs/superpowers/specs/2026-12-12-voice-notes-design.md) read Settings' two settings at the moment a
+        // note is turned into words, so a change in Settings applies to the next note without anything being rebuilt.
         Voice.VoiceNotes.Settings = () => (manager.State.VoiceLanguage, manager.State.VoiceKeepRecordings);
         // The microphone (Deskbar task 7387962b) is read when a note starts, and the microphone's right-click menu sets it.
         Voice.VoiceNotes.Microphone = () => manager.State.VoiceMicrophone;
@@ -2504,7 +2504,7 @@ public partial class App : Application
             // banner") -- it just can't reconcile desktops (there are none to reconcile
             // onto) or start the window monitor (no desktop moves/renames will ever
             // happen, so there's nothing for it to drive). LoadState() alone gives the
-            // tray menu and Manage window a read-only view of what's on disk.
+            // tray menu and Settings window a read-only view of what's on disk.
             var loaded = manager.LoadState();
             // A newer file must not reach the "empty list" path either: a later Save would overwrite it.
             if (loaded.IsFailure && RefuseNewerState(loaded.Error))
@@ -2562,7 +2562,7 @@ public partial class App : Application
             // Finding 1(b): monitor.Start() was also unchecked. A failure here means
             // WinEvent hooks never registered -- the app would run silently believing it
             // sees every window when it in fact sees none. Never fatal (v1 can limp along
-            // with manual "Refresh" in Manage), but never silent either.
+            // with manual "Refresh" in Settings), but never silent either.
             monitor.Start().TapError(err => MessageBox.Show(
                 $"Deskbar: window monitoring is unavailable:\n{err}\n\nRules, auto-renaming and the window list will not update automatically.",
                 "Deskbar", MessageBoxButton.OK, MessageBoxImage.Warning));
@@ -2900,14 +2900,14 @@ public partial class App : Application
                 Keep: (id, folder) => claudeActions?.KeepWorkspaceFolder(id, folder) ?? manager.SetWorkspaceFolder(id, folder)),
             // `remote ...`: the link built above (docs/superpowers/specs/2026-12-07-remote-sessions-design.md).
             remote: remoteLink,
-            // `main-pc this` (App.MainPc.cs, Deskbar task 8875a256): the helper Manage's button uses.
+            // `main-pc this` (App.MainPc.cs, Deskbar task 8875a256): the helper Settings' button uses.
             makeMainPc: () => MakeThisPcMain(manager));
         // A Deskbar that just started holds only the permission questions a restarting copy handed it (task 760a75f5,
         // App.PermissionHandover.cs): those are put back before the pipe serves, and every other slot left from before is
         // deleted, its hook script, if still waiting, ending printing nothing (PermissionDesk).
         ResumePermissions();
         // THE QUESTION CHIME (Deskbar-reports #12, QuestionChimes): Windows' notification sound once when a task starts
-        // waiting on the user, while Manage's "Play a sound when a task asks you something" is ticked. It starts watching
+        // waiting on the user, while Settings' "Play a sound when a task asks you something" is ticked. It starts watching
         // HERE: after ResumePermissions, so the permission cards a restarting copy handed over are already back and its
         // first look learns them instead of ringing for them, and before the pipe serves, the only way a session can ask,
         // so no question is missed. Lives as long as the app.
@@ -3046,8 +3046,8 @@ public partial class App : Application
         });
 
         // ...and the Claude Code skill that tells sessions about all of the above (ClaudeSkill), kept in step with the
-        // setting now and whenever the state changes, so Manage's checkbox and `claude-skill on|off` take effect at once.
-        // The task setting rides along (`claude-tasks on|off`, Manage's box under it): it adds or removes the three
+        // setting now and whenever the state changes, so Settings' checkbox and `claude-skill on|off` take effect at once.
+        // The task setting rides along (`claude-tasks on|off`, Settings' box under it): it adds or removes the three
         // task hooks, and only counts while the skill is on (ClaudeHooks).
         //
         // The comment waiter's Stop entry (a comment wakes its session) is written only for a Claude Code known to honour
@@ -3096,7 +3096,7 @@ public partial class App : Application
         // Claude Code's own list of live sessions, kept in step with the task board (ClaudeSessions; design
         // docs/superpowers/specs/2026-11-23-tasks-open-claude-sessions-design.md): it polls `claude agents --json` while
         // sessions keep tasks, adopts sessions no task knows, resumes the sessions of open tasks that stopped running
-        // (unless Manage's resume box is off) and starts a session from a task. Built here rather than beside the task
+        // (unless Settings' resume box is off) and starts a session from a task. Built here rather than beside the task
         // service because its first read adopts sessions onto the workspaces of the editor windows showing their
         // folders, which needs the state loaded and the window monitor running. Its answers land on this thread (the
         // scheduler below posts to the dispatcher); the `claude` calls themselves run on the thread pool.
@@ -3793,7 +3793,7 @@ public partial class App : Application
                 said => ClickTrace.Write($"usage alarm: {trip.Signal} handed to the investigator: {said}"),
                 refused => ClickTrace.Write($"usage alarm: {trip.Signal} not handed to the investigator: {refused}")));
 
-        // Windows' "Show flashing on taskbar apps", held off while this copy runs when Manage's box says so, and by
+        // Windows' "Show flashing on taskbar apps", held off while this copy runs when Settings' box says so, and by
         // default whenever the taskbar auto-hides (AppState.QuietTaskbarChoice, TaskbarFlashing.Wanted;
         // docs/superpowers/specs/2026-11-18-taskbar-flashing-switch-design.md): now, whenever the box changes, and
         // whenever auto-hide is switched in Windows' settings, which no state pulse reports. That last one is a
@@ -3843,11 +3843,11 @@ public partial class App : Application
             ContextMenu = TrayMenu.Build(compatibilityMode, OpenManage, ExitApp, CheckForUpdateNow, null, BarToggle(), ReportProblem, RestartApp,
                 TestBuildMenu(), claudeAccounts),
             // Petre: "left click gives us the main window, right click gives exit and
-            // manage". RightClick only, so a left-click is free to open Manage (wired
+            // manage". RightClick only, so a left-click is free to open Settings (wired
             // below) instead of raising the same menu twice.
             MenuActivation = PopupActivationMode.RightClick,
         };
-        // Left-click IS the main window now. Manage was previously reachable only through a
+        // Left-click IS the main window now. Settings was previously reachable only through a
         // menu item, which made the app's one real window the least accessible thing in it.
         trayIcon.TrayLeftMouseUp += (_, _) => OpenManage();
         // H.NotifyIcon 2.x creates the shell icon lazily: with no window/XAML tree, a
@@ -3861,7 +3861,7 @@ public partial class App : Application
         // Clicking the notification is what a notification saying "click here to update" has to do.
         // Subscribed ONCE, here, rather than alongside each ShowNotification: routed-event handlers
         // accumulate, so re-adding it per check would run the flow twice after the second check.
-        // The update offer, or with no update waiting and no PC main, Manage's GitHub tab (OnBalloonClicked, App.MainPc.cs).
+        // The update offer, or with no update waiting and no PC main, Settings' GitHub tab (OnBalloonClicked, App.MainPc.cs).
         trayIcon.TrayBalloonTipClicked += (_, _) => OnBalloonClicked();
 
         // AFTER ForceCreate, necessarily: a balloon needs a registered shell icon to come out of,
@@ -3919,7 +3919,7 @@ public partial class App : Application
                 // tries a failed one again on the 1 s timer (ScreenStrips.PinIfShown), tracing each failure itself.
                 pinToAllDesktops: hwnd => desktops!.Pin(new WindowHandle(hwnd)),
                 // What a new strip moves down off its band (ScreenStrips.ClearUnder): the windows the bar knows, minus
-                // Deskbar's own (the bar and the strips are not in that list at all, being ignored, and Manage or the
+                // Deskbar's own (the bar and the strips are not in that list at all, being ignored, and Settings or the
                 // detached stats are the app's to place), with the real screen layout, and ScreenLayout.IsShellArranged
                 // for the windows the shell sizes itself (maximized OR snapped), which must not be moved.
                 windows: () => manager.KnownWindows.Where(w => w.ProcessId != Environment.ProcessId).Select(w => w.Handle).ToList(),
@@ -4067,7 +4067,7 @@ public partial class App : Application
                 UsageLine = UsageLineNow,
                 // ...and the session cap's stepper on that line (task c7e0f4d4): the running task sessions, counted by the same
                 // rule as ClaudeSessions.Slots (the panel's Claude card used it until it counted working lines), over the SETTING, AppState.ClaudeMaxSessions, which minus
-                // and plus change through the method Manage's box and `claude-max-sessions` use. Not over Slots().Cap: since
+                // and plus change through the method Settings' box and `claude-max-sessions` use. Not over Slots().Cap: since
                 // pacing step 3 that is the usage pace under the setting, and stepping from it would turn a pace of 3 under a
                 // setting of 8 into a setting of 2 at one click on minus. The pace itself the line already says ("pace 3 of 8").
                 // Repainted by the subscription after the bar is up.
@@ -4190,7 +4190,7 @@ public partial class App : Application
             // strips are the window list and stay while the bar is behind its taskbar button (spec, "What it does").
             //
             // Three moments reconcile them: here at start; the setting changing (every way of changing it, the menu,
-            // Manage or `window-list`, lands in the state, so the state stream is the one place to follow it, and only
+            // Settings or `window-list`, lands in the state, so the state stream is the one place to follow it, and only
             // a change of the on/off answer reconciles, not every window pulse); and the bar's settled display layout,
             // the same 1.2 s debounce the bar acts on, so a burst of display changes is acted on once, on its last
             // arrangement. Each reconcile that made or closed a strip asks the bar to rebuild, so a new strip gets its
@@ -4224,7 +4224,7 @@ public partial class App : Application
                 .Subscribe(_ => floatingBar.Dispatcher.InvokeAsync(floatingBar.RepaintUsage));
 
             // The session cap's stepper on the same line (task c7e0f4d4): its running count moves with each read of Claude
-            // Code's session list (ClaudeSessions.Live, every poll) and its cap with the state (a step, Manage's box, the
+            // Code's session list (ClaudeSessions.Live, every poll) and its cap with the state (a step, Settings' box, the
             // pipe). The bar compares with what it shows and repaints only on a change (FloatingBar.RepaintSessionCap).
             // The count also moves with the hooks' turn marks, which pulse neither, so a session that just ended its turn
             // can read as running until the next poll, at most 15 seconds.
@@ -4399,13 +4399,13 @@ public partial class App : Application
         // that is permanently on screen or one left-click away:
         //   see every window across workspaces -> the floating bar
         //   jump to a window                   -> bar icons
-        //   drag windows between workspaces    -> bar rows, and Manage's Windows tab
+        //   drag windows between workspaces    -> bar rows, and Settings' Windows tab
         //   switch workspace                   -> bar row labels, and the Win+Ctrl+Tab switcher
-        //   rename / pin / restore             -> bar icon right-click, Manage's Windows tab
+        //   rename / pin / restore             -> bar icon right-click, Settings' Windows tab
         //
-        // The deletion was cheap for one specific reason: the panel and Manage's Windows tab
+        // The deletion was cheap for one specific reason: the panel and Settings' Windows tab
         // already shared ONE control (WindowGroupsView), built that way in Task 10 so they
-        // could not drift apart. Removing the panel left that control untouched in Manage, so
+        // could not drift apart. Removing the panel left that control untouched in Settings, so
         // grouped drag-and-drop window management survived intact.
 
         // The app's ONE global chord: the Alt+Tab-style workspace switcher, Win+Ctrl+Tab by
@@ -4845,11 +4845,11 @@ public partial class App : Application
             manager.StateChanged.Subscribe(_ => RebindSwitcherIfChanged());
             manager.StateChanged.Subscribe(_ => RebindQuickFindIfChanged());
             // At most one failure per chord, each naming its chord, since the whole point is that
-            // the reader can go and change it on Manage -> Shortcuts.
+            // the reader can go and change it on Settings -> Shortcuts.
             if (hotkeys.Failures.Count > 0)
                 MessageBox.Show(
                     string.Join("\n", hotkeys.Failures)
-                    + "\n\nDeskbar will keep running. Pick a different chord on Manage → Shortcuts.",
+                    + "\n\nDeskbar will keep running. Pick a different chord on Settings → Shortcuts.",
                     "Deskbar", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
 
@@ -4952,7 +4952,7 @@ public partial class App : Application
         // my first answer and it was the wrong one -- he did not want a better-timed prompt, he
         // did not want the prompt.
         //
-        // Removing it left the whole LAUNCH path unreachable, because Manage's Windows tab (the
+        // Removing it left the whole LAUNCH path unreachable, because Settings' Windows tab (the
         // other ▶ Start surface) had already gone: StartWorkspace, StartRosterEntry,
         // RegisterPendingLaunch, PendingPlacements, IAppLauncher and AppLauncher are all deleted
         // with it, and placement precedence drops from three tiers to two.
@@ -5193,7 +5193,7 @@ public partial class App : Application
     //
     // Pinning our own window used to be invisible to the rest of the app because
     // WindowMonitor hooked with WINEVENT_SKIPOWNPROCESS. That flag is gone (Petre wanted to
-    // see the Manage window in the bar), so the bar would now be a perfectly ordinary
+    // see the Settings window in the bar), so the bar would now be a perfectly ordinary
     // pinned window as far as the overview is concerned -- which is exactly why the caller
     // registers this handle with monitor.Ignore first.
     // ORDER IS LOAD-BEARING, and this is the second time this file has had to learn it. Petre, with a

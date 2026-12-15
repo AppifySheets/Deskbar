@@ -27,7 +27,7 @@ A row that leaves a group of two dissolves it. Dragging a group header moves the
 
 ## Settings
 
-Manage has no setting for arranging. The mode lasts until you end it.
+Settings has no setting for arranging. The mode lasts until you end it.
 
 ## From a script
 

@@ -452,12 +452,12 @@ public class FloatingBarShellTests(ITestOutputHelper output)
         bar.FillBarMenu(menu);
         var items = menu.Items.OfType<MenuItem>().ToList();
         output.WriteLine(string.Join(" | ", items.Select(i => (string)i.Header)));
-        Assert.Equal(["New workspace…", "Window list", "Whole window lines bring the window up", "Icons on collapsed bars bring their window up", "Arrange workspaces", "Stay on top of full-screen windows", "Dock to screen edge", "Minimize bar", "Task Manager", "Restart Explorer", "Manage…", "Check for updates…", "Report a problem…", "Restart Deskbar", "Exit"],
+        Assert.Equal(["New workspace…", "Window list", "Whole window lines bring the window up", "Icons on collapsed bars bring their window up", "Arrange workspaces", "Stay on top of full-screen windows", "Dock to screen edge", "Minimize bar", "Task Manager", "Restart Explorer", "Settings…", "Check for updates…", "Report a problem…", "Restart Deskbar", "Exit"],
             items.Select(i => (string)i.Header).Where(h => h != "Dock across both screens"));
 
         items.Single(i => (string)i.Header == "Task Manager").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         items.Single(i => (string)i.Header == "Restart Explorer").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-        items.Single(i => (string)i.Header == "Manage…").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        items.Single(i => (string)i.Header == "Settings…").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         items.Single(i => (string)i.Header == "Check for updates…").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         items.Single(i => (string)i.Header == "Report a problem…").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         items.Single(i => (string)i.Header == "Restart Deskbar").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));

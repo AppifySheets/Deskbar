@@ -11,7 +11,7 @@ The bar is an always-on-top strip with one row per workspace. It shows the windo
 
 Each row carries the workspace's name on a line of its own above the icons, cut with an ellipsis when it does not fit. Every row has a colour rail. The current workspace's row is tinted with its colour and ringed in a solid outline. The row you came from is ringed in dashes and the one before that in dots, so you can see where one tap of `Win+Ctrl+Tab` will take you without pressing anything. Hovering a row rings it in amber, the same ring the chord uses for the row it would land on.
 
-Workspaces you have not used lately fade back. The longer a workspace goes unused, the more its rail, name and icons dim, until after two hours it sits well behind the rest. Behind the workspace rows and the bar's top the bar is slightly see-through (the default), and a workspace you used in the last few minutes sits on a solid patch, faintly tinted with its colour; the patch wears away as the row fades, until the desktop shows faintly through the row. What shows through is your wallpaper, blurred so its colours come through without its detail. Docked, it is sharp at the bar's inner edge so the bar runs into the desktop with no hard line. Floating, the bar shows the wallpaper too, even over a window, the way Windows 11 tints a window from the desktop picture, and the frost slides with the bar as you drag it. How blurred is a slider in Manage. Only focusing a window counts as using its workspace: windows that merely opened, say after Windows restarts, leave it faded. Nothing moves or hides, and every row can still be clicked where it is.
+Workspaces you have not used lately fade back. The longer a workspace goes unused, the more its rail, name and icons dim, until after two hours it sits well behind the rest. Behind the workspace rows and the bar's top the bar is slightly see-through (the default), and a workspace you used in the last few minutes sits on a solid patch, faintly tinted with its colour; the patch wears away as the row fades, until the desktop shows faintly through the row. What shows through is your wallpaper, blurred so its colours come through without its detail. Docked, it is sharp at the bar's inner edge so the bar runs into the desktop with no hard line. Floating, the bar shows the wallpaper too, even over a window, the way Windows 11 tints a window from the desktop picture, and the frost slides with the bar as you drag it. How blurred is a slider in Settings. Only focusing a window counts as using its workspace: windows that merely opened, say after Windows restarts, leave it faded. Nothing moves or hides, and every row can still be clicked where it is.
 
 What each icon tells you:
 
@@ -35,7 +35,7 @@ The bar does not appear in `Alt+Tab` or on the taskbar. It stays bright while yo
 
 ## Settings
 
-Manage's The bar page holds the bar's settings, and each applies as you change it:
+Settings' The bar page holds the bar's settings, and each applies as you change it:
 
 - the see-through band behind the workspace rows, on unless you untick it (it shows your wallpaper blurred under half the bar's colour, docked or floating; across two screens, or over a tiled or solid-colour wallpaper, it keeps 85% of the bar's colour; the top of the bar, with Start, search and the pinned apps, wears the same band, the strips along the top of each screen show their own slice of the wallpaper the same way, and only the footer stays solid);
 - what the bottom strip shows;
@@ -46,7 +46,7 @@ Manage's The bar page holds the bar's settings, and each applies as you change i
 
 You choose a slider's value by watching the bar while you drag. **Reset the bar's look to defaults** puts the sliders and the bottom strip back.
 
-The bar draws at 90% by default. To make it bigger or smaller, set `"BarScale"` in `%APPDATA%\Deskbar\state.json` to anything between `0.5` and `2.0` and restart Deskbar. Manage has no setting for it yet.
+The bar draws at 90% by default. To make it bigger or smaller, set `"BarScale"` in `%APPDATA%\Deskbar\state.json` to anything between `0.5` and `2.0` and restart Deskbar. Settings has no setting for it yet.
 
 ## From a script
 

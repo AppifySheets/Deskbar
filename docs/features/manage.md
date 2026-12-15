@@ -1,14 +1,14 @@
 ---
-title: Manage
-summary: Manage holds every setting, the shortcuts, the time spent per workspace and Deskbar Pro.
+title: Settings
+summary: Settings holds every setting, the shortcuts, the time spent per workspace and Deskbar Pro.
 order: 13
 ---
 
-Manage is Deskbar's settings window. Left-click the tray icon to open it.
+Settings is Deskbar's settings window. Left-click the tray icon to open it.
 
 ## How to use it
 
-Manage lists its pages down the left, like Windows' own Settings, and opens on General. Every box and slider applies as you change it, and the version you are running is at the bottom right of every page.
+Settings lists its pages down the left, like Windows' own Settings, and opens on General. Every box and slider applies as you change it, and the version you are running is at the bottom right of every page.
 
 - General starts Deskbar with Windows and checks for updates.
 - The bar holds the bar's boxes, what its bottom strip shows, and its sliders.
@@ -44,7 +44,7 @@ The Windows page has the outline around the window you are in, which also outlin
 
 ## From a script
 
-Some settings have a command: `see-through on|off`, `previous-workspace on|off`, `claude-skill off`, `claude-tasks on|off` and `claude-resume on|off`. Manage itself deliberately has no command.
+Some settings have a command: `see-through on|off`, `previous-workspace on|off`, `claude-skill off`, `claude-tasks on|off` and `claude-resume on|off`. Settings itself deliberately has no command.
 
 ## Claude sessions on another PC
 
@@ -67,7 +67,7 @@ One task can be pinned to a place of its own with **Start on** in its ⋯ menu, 
 
 From a script, `deskbar.cmd task start <id> --on <where>` does the same: a machine name, a label, `here` or `server`. The pin comes before the repo's word, applies to every later session of the task, and your click on Start does not override it: a task pinned to a machine waits for that machine. `--on auto` takes the pin off. A server's labels are set on the server with `deskbar.cmd remote labels gpu,big` (or `clear`); its OS, `windows` or `linux`, works as a label without being set. The server's listener restarts to send new labels, so the paired PC sees them a few seconds later.
 
-Two words name this PC too. Its own machine name means this PC, as `here` does. A label this PC carries means any machine with it: a server with the label first, and this PC when none has room, under the same overflow line as `auto` (your click starts it here). Give this PC labels with the same `deskbar.cmd remote labels infisical` on it; with its server role off there are no chips for them in Manage. So a task that needs a tool only some PCs have, such as a secrets CLI, can say `--on infisical` and never land on a server without it. A Claude session that files such a task pins it as it files it: `task later`, `task subtask` and `task add` take the same `--on <where>`, and the pin holds from the task's first session.
+Two words name this PC too. Its own machine name means this PC, as `here` does. A label this PC carries means any machine with it: a server with the label first, and this PC when none has room, under the same overflow line as `auto` (your click starts it here). Give this PC labels with the same `deskbar.cmd remote labels infisical` on it; with its server role off there are no chips for them in Settings. So a task that needs a tool only some PCs have, such as a secrets CLI, can say `--on infisical` and never land on a server without it. A Claude session that files such a task pins it as it files it: `task later`, `task subtask` and `task add` take the same `--on <where>`, and the pin holds from the task's first session.
 
 A task that already has a session can move it to another machine without losing the conversation: **Restart on** in the task's ⋯ menu, on its page or its line in the tasks panel, lists each connected server that can take it and, for a session on a server, **This PC**. `deskbar.cmd task restart <id> --on <machine or here>` does the same. The session's work must be on GitHub first. If any folder it worked in (the one it started in, and any worktree it moved into) has uncommitted changes to tracked files or commits that no branch on GitHub has, the move is refused with the reason. A session is also refused while Claude is in a turn (stop it or wait), and while a start or restart of the task is still on its way to a server. Comments on the task wait while the session moves, and reach it once it runs on the new machine. Then Deskbar ends the session where it runs, copies its conversation to the other machine and resumes it there in its repo's clone or worktree, told it moved and to pull. Its later sessions start there too, as `task start --on` would pin them. The task's thread says each step and how it ended. A server that runs an older Deskbar is not offered.
 
