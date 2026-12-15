@@ -105,10 +105,12 @@ public sealed partial class CommentWakerTests : IDisposable
         paceStopped: () => paceStopped,
         freeSlotsBesideBusy: () => besideBusy ?? (atCap ? 0 : 1),
         finished: finishedTasks.Contains,
-        startNew: (task, byUser) =>
+        startNew: (task, byUser, failedLater) =>
         {
             startedNew.Add(task.Id);
             startedNewByUser.Add(byUser);
+            // Kept so a test can fail the start after it was accepted (Deskbar task 1a2af3a6).
+            startFailedLater.Add(failedLater);
             return startNewAnswer;
         },
         cardHeld: cardsHeld.Contains,
@@ -130,6 +132,8 @@ public sealed partial class CommentWakerTests : IDisposable
     // GitHub: a capped one, whole-branch review Important 2).
     readonly List<bool> startedNewByUser = [];
     Result startNewAnswer = Result.Success();
+    // For each start in startedNew, what the start calls when it fails after it was accepted (Deskbar task 1a2af3a6).
+    readonly List<Action<string>> startFailedLater = [];
 
     // The queue's file (Deskbar task 42d9a932, PendingComments): what a restart must not lose.
     // One instance, shared by every waker a test builds, as the app has one per run.
@@ -2191,6 +2195,51 @@ public sealed partial class CommentWakerTests : IDisposable
         Assert.Equal([false], startedNewByUser);
         Assert.Empty(resumed);
         Assert.Contains(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar && c.Markdown == CommentWaker.StartedNewForWatchLine);
+    }
+
+    // Deskbar task 1a2af3a6 (Deskbar #1381's review finding 4): the other side finished a filed issue, the nudge started a
+    // new session, and the start, accepted at first, failed later (the folder gone, say). Before, only the thread said so
+    // and the task sat "in progress" with nobody on it; now it goes to its user, waiting, with the outcome as its question.
+    [Fact]
+    public void Finished_issue_whose_start_fails_later_goes_to_the_user()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        transcripts = false;
+        clock = At.AddMinutes(30);
+        live.OnNext([]);
+        using var waker = Waker();
+        const string outcome = "[i#3] was closed as completed by lika";
+
+        tasks.SendWatchNudge(new WatchNudge(id, "The other side finished [i#3].") { StartsNew = true, Outcome = outcome });
+        Assert.Equal([id], startedNew);
+        Assert.NotEqual(Deskbar.Core.Tasks.TaskStatus.WaitingOnYou, tasks.Board.Tasks.Single().Status);
+
+        Assert.Single(startFailedLater)("The folder E:\\repos\\Work is gone.");
+
+        var task = tasks.Board.Tasks.Single();
+        Assert.Equal(Deskbar.Core.Tasks.TaskStatus.WaitingOnYou, task.Status);
+        Assert.Equal(outcome, task.StatusLine);
+        Assert.Contains(task.Comments, c => c.Markdown == TaskService.FinishedQuestion(outcome));
+    }
+
+    // Its pair: a plain reply's start that fails later leaves the task as it is. Only a nudge saying the other side
+    // finished (WatchNudge.Outcome) hands a task over; a reply still needs a session, which the next comment can start.
+    [Fact]
+    public void Reply_whose_start_fails_later_leaves_the_task_alone()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        transcripts = false;
+        clock = At.AddMinutes(30);
+        live.OnNext([]);
+        using var waker = Waker();
+        var before = tasks.Board.Tasks.Single();
+
+        tasks.SendWatchNudge(new WatchNudge(id, "New on the pull request [r#7], from the other side: because of the cache.") { StartsNew = true });
+        Assert.Single(startFailedLater)("The folder E:\\repos\\Work is gone.");
+
+        var after = tasks.Board.Tasks.Single();
+        Assert.Equal(before.Status, after.Status);
+        Assert.Equal(before.StatusLine, after.StatusLine);
     }
 
     // Its pair: a watch nudge that may not start one (a task's own pull request, or RepoWatch's news) starts nothing on a

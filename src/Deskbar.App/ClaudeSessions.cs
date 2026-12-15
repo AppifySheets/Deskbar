@@ -100,6 +100,10 @@ namespace Deskbar.App;
 // NOTHING HERE OPENS A WINDOW OR A TERMINAL. Putting a window on a session is the caller's (ClaudeTaskActions, Task 9).
 public sealed partial class ClaudeSessions : IDisposable
 {
+    // Said when Deskbar shuts down before Claude Code lists a session it launched (LaunchOnce). The session may well be
+    // running, so a caller that acts on a real failure (ClaudeTaskActions.ReplyStartFailed, Deskbar task 1a2af3a6) skips it.
+    public const string ClosedBeforeFound = "Deskbar closed before the session was found.";
+
     /// <summary>How often `claude agents --json` is read while the feature is on.</summary>
     public static readonly TimeSpan Poll = TimeSpan.FromSeconds(15);
 
@@ -1004,7 +1008,7 @@ public sealed partial class ClaudeSessions : IDisposable
             .Do(started => { if (started.run.WithoutBypass) trace?.Invoke($"claude sessions: task {task.Id} start retried without {ClaudeStart.BypassInCycle}, because this machine has not accepted the bypass disclaimer ({(started.run.Launched.IsSuccess ? "the retry started" : "the retry failed too")})"); })
             .SelectMany(started => Launched(task, folder, started.run.Launched, (started.Issued, reason)))
             .TakeUntil(stopping)
-            .DefaultIfEmpty(Result.Failure<string>("Deskbar closed before the session was found."));
+            .DefaultIfEmpty(Result.Failure<string>(ClosedBeforeFound));
 
     // A task's `claude --bg` start, tried once more without ClaudeStart.BypassInCycle when Claude Code refuses that flag
     // because this machine never accepted the bypass disclaimer (ClaudeStart.BypassRefused, task 99dd709f). Without the
@@ -1039,7 +1043,7 @@ public sealed partial class ClaudeSessions : IDisposable
             .SelectMany(started => Launched(task, folder, started.Launched, (started.Issued, reason)))
             .Catch((Exception e) => Observable.Return(Result.Failure<string>(e.Message)))
             .TakeUntil(stopping)
-            .DefaultIfEmpty(Result.Failure<string>("Deskbar closed before the session was found."))
+            .DefaultIfEmpty(Result.Failure<string>(ClosedBeforeFound))
             .ToTask();
 
     /// <summary>The status line a start waiting for a free slot puts on its task (see Start), before the reason.</summary>
@@ -4369,7 +4373,7 @@ public sealed partial class ClaudeSessions : IDisposable
             // A fault the CLI did not turn into a Result is a failure like any other, never a dispatcher crash.
             .Catch((Exception e) => Observable.Return(Result.Failure<ClaudeAgent>(e.Message)))
             .TakeUntil(stopping)
-            .DefaultIfEmpty(Result.Failure<ClaudeAgent>("Deskbar closed before the session was found."))
+            .DefaultIfEmpty(Result.Failure<ClaudeAgent>(ClosedBeforeFound))
             .ToTask();
 
     // A MANAGER START CLAUDE CODE LISTS LATE (Deskbar task "would this be reported automatically?", 2026-12-14). On a busy

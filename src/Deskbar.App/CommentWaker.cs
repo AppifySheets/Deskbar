@@ -81,7 +81,10 @@ sealed class CommentWaker : IDisposable
     // false for a watch nudge's reply on GitHub (PR comment watch, whole-branch review Important 2), which starts capped
     // (ClaudeTaskActions.StartForReply), so a hold or a running session on the task stops it and the wake ledger records
     // it as a start nobody clicked for (queued-start), not his click (user-start).
-    readonly Func<TaskItem, bool, Result>? startNew;
+    // The third argument (Deskbar task 1a2af3a6) is called when a start that was accepted fails LATER (its folder gone or
+    // untrusted, Claude Code missing, a capped start that waited in the queue and then failed). Only the reply's start
+    // (StartForReply) calls it; the user's comment start keeps its own failure line in the thread and nothing more.
+    readonly Func<TaskItem, bool, Action<string>, Result>? startNew;
     // Whether a comment's opening skill is one the task's sessions have (task 29bdd158); none, no comment asks for a skill.
     readonly Func<TaskItem, string, Task<bool>>? knowsSkill;
     // Whether such a skill is one Claude Code runs only when typed (ClaudeSkills.UserOnly; Deskbar-reports #13). None, never.
@@ -447,7 +450,7 @@ sealed class CommentWaker : IDisposable
         Func<string, bool>? runsWithChrome = null, Func<TaskSession, bool>? compactFirst = null, Action<WakeEntry>? recordWake = null,
         Func<Guid, bool>? heldByYou = null, Action<Guid>? endHold = null, Func<TaskItem, string, bool>? userOnlySkill = null,
         PendingComments? pending = null, Func<bool>? paceStopped = null, Func<TaskItem, string, Maybe<string>>? skillFileOf = null,
-        Func<TaskItem, bool, Result>? startNew = null, Func<Guid, TaskSession, string, Task<Result>>? stopForComment = null,
+        Func<TaskItem, bool, Action<string>, Result>? startNew = null, Func<Guid, TaskSession, string, Task<Result>>? stopForComment = null,
         Func<int>? freeSlotsBesideBusy = null, Func<Guid, bool>? finished = null,
         Func<string, bool>? cardHeld = null, Func<string, DateTimeOffset, bool>? answeredOnCardSince = null,
         Func<bool>? inReserve = null, Func<Guid, bool>? priorityRuns = null, Func<string, Maybe<string>>? coldWakeHeld = null,
@@ -1608,7 +1611,13 @@ sealed class CommentWaker : IDisposable
             case WakePlan.StartNew:
                 // So do a retired waiter's leftovers (Orphaned; review of the branch): the run reads the thread, not the inbox.
                 if (delivery.Retrying is not null || delivery.Reason == WakeReason.LeftInInbox) delivery.Undelivered?.Invoke();
-                (startNew?.Invoke(task, delivery.ByUser) ?? Result.Failure("Deskbar cannot start sessions yet"))
+                // A start accepted here can still fail later (Deskbar task 1a2af3a6): the folder gone or untrusted by the time
+                // `claude --bg` runs, Claude Code missing, or a capped start that waited in the queue and then failed. The
+                // start says so in the thread itself; for a nudge saying the other side finished, the task is then handed
+                // to its user as when the start is refused at once (FinishedWithoutSession is a no-op for any other
+                // delivery), or it would sit "in progress" with nobody working on it.
+                (startNew?.Invoke(task, delivery.ByUser, error => FinishedWithoutSession(delivery, error))
+                    ?? Result.Failure("Deskbar cannot start sessions yet"))
                     .Tap(() => trace?.Invoke($"comment waker: {delivery.What} on {taskId} starts a new session, none is left to resume"))
                     // The new session reads the thread first (ClaudeStart.CarryOn; Deskbar task 3fa342e8): read.
                     .Tap(() => MarkRead(taskId, delivery))

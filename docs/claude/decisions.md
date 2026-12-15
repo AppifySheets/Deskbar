@@ -191,7 +191,8 @@ This file holds the full text moved out of [CLAUDE.md](../../CLAUDE.md) on 2026-
   A comment carrying `<!-- deskbar:done -->`, or the filed issue closed by another login, starts the asker's session
   (`IssueStep.Finished`, `WatchNudge.StartsNew`), which tells its user, closes the issue and runs `task done`. When no
   session can take it, the task goes to its user waiting, with the outcome as status line and question
-  (`TaskService.FinishedWithoutSession`). Not done directly: a close can be "not planned", the asker may disagree that it
+  (`TaskService.FinishedWithoutSession`); so does a start that was accepted and failed later, its folder gone or untrusted,
+  Claude Code missing or a capped start failing in the queue (Deskbar task 1a2af3a6, `StartForReply`'s `failedLater`). Not done directly: a close can be "not planned", the asker may disagree that it
   is finished, and a task can still hold a pull request or a deploy.
 - The product name is settled: Deskbar, chosen on 2026-10-18 after a clearance search. The
   former name, TaskSpaces, and the candidates Spacebar and Virtual Taskbar were rejected. Do

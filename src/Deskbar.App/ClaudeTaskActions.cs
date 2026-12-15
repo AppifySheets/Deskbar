@@ -293,14 +293,39 @@ public sealed class ClaudeTaskActions : IDisposable
     // it (the refusal lands in the thread through CommentWaker), and with no free slot it waits its turn under a
     // "Waits to start" line. CommentWaker already holds such a delivery for a free slot before its plan reaches StartNew
     // (StartsTurn counts StartNew), as it holds every message of Deskbar's, so the queue is the rare case.
-    public Result StartForReply(TaskItem task) => StartInOnlyFolder(task, clicked: false);
+    //
+    // A START THAT FAILS AFTER IT WAS ACCEPTED (Deskbar task 1a2af3a6, follow-up to Deskbar #1381's review finding 4). This
+    // answers at once, and the start can still fail later: the folder gone or untrusted by the time `claude --bg` runs,
+    // Claude Code missing, a capped start that waited in the queue and then failed. Such a failure used to reach only the
+    // thread, so a task the other side had finished sat "in progress" with nobody on it. Now `failedLater` hears it too
+    // (CommentWaker hands the task to its user then), after the thread's usual line, and only for a real failure: the two
+    // answers that say the session DID start (WaitingAtStart, LateListing) are not failures to act on.
+    public Result StartForReply(TaskItem task, Action<string>? failedLater = null) => StartInOnlyFolder(task, clicked: false, failedLater);
 
-    Result StartInOnlyFolder(TaskItem task, bool clicked) =>
+    Result StartInOnlyFolder(TaskItem task, bool clicked, Action<string>? failedLater = null) =>
         Folders(task) is [var only]
             // Only a comment of his own (clicked, StartForComment) may claim an unclaimed task's thread; a GitHub reply
             // (StartForReply) never does, and is refused for such a task (Start, UnclaimedRefusal).
-            ? Start(task, only, quiet: true, clicked: clicked, claim: clicked)
+            // Without failedLater the start's failure takes Start's quiet road (a line in the thread), as before.
+            ? Start(task, only, quiet: true, clicked: clicked, claim: clicked,
+                failed: failedLater is null ? null : error => ReplyStartFailed(task.Id, only, error, failedLater))
             : Result.Failure("Deskbar does not know which folder to start it in. Start Claude on the task from its menu to pick one.");
+
+    // The reply start's later failure (see StartForReply): the thread's line first, exactly as a quiet start without a
+    // `failed` callback says it (QuietStartFailed), then the caller's callback for a real failure only.
+    void ReplyStartFailed(Guid taskId, string folder, string error, Action<string> failedLater)
+    {
+        QuietStartFailed(taskId, folder, error);
+        // Deskbar shutting down before the session was listed is no failure of the session either (review of task 1a2af3a6):
+        // it may be running and finish the task, so the task is not handed over for it.
+        if (!WaitingAtStart.Says(error) && !LateListing.Says(error) && error != ClaudeSessions.ClosedBeforeFound) failedLater(error);
+    }
+
+    // What a quiet start with no `failed` callback does with its failure (Start's Failed): its line in the thread. A session
+    // waiting on a question at its start was started (Deskbar-reports #32), and so was one Claude Code listed late
+    // (LateListing): each line says so by itself.
+    void QuietStartFailed(Guid taskId, string folder, string error) =>
+        Say(taskId, WaitingAtStart.Says(error) || LateListing.Says(error) ? error : $"Could not start a Claude session in {folder}:\n\n{error}");
 
     /// <summary>
     /// Hold, and `task hold &lt;id&gt;`: the task's session is stopped and held until Petre starts it again
@@ -1873,9 +1898,7 @@ public sealed class ClaudeTaskActions : IDisposable
         void Failed(string error)
         {
             if (quiet && failed is not null) failed(error);
-            // A session waiting on a question at its start was started (Deskbar-reports #32), and so was one Claude Code
-            // listed late (LateListing): each line says so by itself.
-            else if (quiet) Say(task.Id, WaitingAtStart.Says(error) || LateListing.Says(error) ? error : $"Could not start a Claude session in {folder}:\n\n{error}");
+            else if (quiet) QuietStartFailed(task.Id, folder, error);
             else StartFailed(task.Id, folder, error);
         }
         // A picked folder is trusted first (see the header, task f77ad68c), off the UI thread like every other write of
