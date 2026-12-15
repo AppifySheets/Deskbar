@@ -535,7 +535,12 @@ public sealed class ClaudeTaskActions : IDisposable
             seams.BringForward(open.Handle).TapError(e => trace?.Invoke($"claude actions: window on hosted {session.Id} not brought forward: {e}"));
             return;
         }
-        if (attaching.TryGetValue(session.Id, out var launched) && scheduler.Now - launched < AttachPending) return;
+        if (Launching(session.Id))
+        {
+            // Traced (review of the branch, finding 2): ReopenHosted calls this too, and would otherwise not know.
+            trace?.Invoke($"claude actions: a window on hosted {session.Id} is on its way already, not launched again");
+            return;
+        }
 
         var title = ClaudeStart.AttachTitle(task.Title, task.Id);
         var home = seams.Home();
@@ -551,6 +556,41 @@ public sealed class ClaudeTaskActions : IDisposable
                 else trace?.Invoke($"claude actions: hosted {session.Id} not opened: {e}");
             });
     }
+
+    /// <summary>
+    /// Opens the SSH window on a task's hosted session again after the server's hidden attach pushed it off (Deskbar task
+    /// c5e26d86, HostedActSender.ReopenWindow): a session takes one `claude attach` at a time, so a Stop or a ticked comment
+    /// carried out there through its own attach closes the one Open Claude opened here. As ClaudeSessions.Reopen does for
+    /// this PC's sessions, it waits for the old window to go first: opened while that one still shows, OpenHosted would only
+    /// bring the dying window forward. Polled each ReopenPoll for at most ClaudeSessions.ReopenWithin; a window that
+    /// lingers past that, a task closed meanwhile, or a session no longer the task's (moved, ended) gets nothing, said in
+    /// the trace only. The open itself is OpenHosted's, without a click: a failure goes to the trace, never a message box.
+    /// </summary>
+    public void ReopenHosted(Guid taskId, string sessionId) =>
+        Observable.Interval(ReopenPoll, scheduler)
+            .Select(_ => Current(taskId))
+            // Not while a window launched on the session is still on its way (AttachPending, review of the branch, finding 3):
+            // OpenHosted would return without opening, and a window launched seconds ago may not be listed yet. A Stop
+            // pressed right after Open Claude can be answered inside those ten seconds.
+            .Where(task => task.HasNoValue || !task.Value.IsOpen || !HasWindow(manager, task.Value) && !Launching(sessionId))
+            .Take(1)
+            .Timeout(ClaudeSessions.ReopenWithin, scheduler)
+            .Subscribe(
+                task => task
+                    .Where(t => t.IsOpen)
+                    .Bind(t => t.Sessions.TryFirst(s => s.Id == sessionId && s.Hosted && !s.EndedByUser && !s.Moved && !s.Replaced).Map(s => (Task: t, Session: s)))
+                    .Match(
+                        found => OpenHosted(found.Task, found.Session, tell: false),
+                        () => trace?.Invoke($"claude actions: window on hosted {sessionId} not reopened, its task is closed or no longer runs it there")),
+                _ => trace?.Invoke($"claude actions: window on hosted {sessionId} not reopened, a window on its task was still open after {ClaudeSessions.ReopenWithin}"));
+
+    // Whether a window was launched on the session less than AttachPending ago (see `attaching`).
+    bool Launching(string sessionId) =>
+        attaching.TryGetValue(sessionId, out var launched) && scheduler.Now - launched < AttachPending;
+
+    // How often ReopenHosted looks whether the bumped window has gone. The SSH window closes within a second or two of the
+    // bump; a second is the bar's own pace for its windows.
+    static readonly TimeSpan ReopenPoll = TimeSpan.FromSeconds(1);
 
     // The window on a task's background session, titled for the task and opened on its workspace (the one in front for a
     // free task). A launch that fails (wt missing from the PATH, say) is said in the thread AND to Petre at once (final

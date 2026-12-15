@@ -3317,6 +3317,11 @@ public partial class App : Application
         hostedActs = new Remote.HostedActSender(tasks!, picturesLink, hostedStarts, Path.Combine(AppPaths.NewStateDir, "remote"),
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
             ClickTrace.Write, wakes!.Record);
+        // The SSH window on a hosted session, pushed off by the server's hidden attach when a Stop or a ticked comment goes
+        // through it, opens again once the server answers (Deskbar task c5e26d86, HostedActSender.ReopenWindow). The task
+        // actions are built further down, so both are read at the call.
+        hostedActs.WindowOpen = taskId => tasks!.Board.Tasks.TryFirst(t => t.Id == taskId).Map(t => ClaudeTaskActions.HasWindow(manager, t)).GetValueOrDefault(false);
+        hostedActs.ReopenWindow = (taskId, sessionId) => claudeActions?.ReopenHosted(taskId, sessionId);
         // End on a hosted session crosses the link too.
         claudeSessions.EndHosted = hostedActs.End;
         // And keep-warm, judged here from the facts the server sends, its rounds carried out there (part B, "this PC decides").
