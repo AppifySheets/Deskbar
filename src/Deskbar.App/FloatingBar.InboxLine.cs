@@ -54,16 +54,17 @@ public partial class FloatingBar
 
     // Whether a line wears the server's ring (Deskbar task 01a5a5b8): in the Inbox look, a task whose session runs on a
     // paired server. The old look has no ring; its frame's edge is the selection's 2 DIP bar on the left.
-    // A task other people are involved in (Deskbar task f196b3b9) wears a ring too, in the others rose (InboxLook.OthersRose),
-    // which outranks the server's cyan: a person waits on it. Everything that asks about the ring (the frame's padding,
-    // the selection's test) treats both rings alike.
-    bool WearsRing(TaskLine line) => InboxBarOn && (line.Host.HasValue || line.WithOthers);
+    // A task other people are involved in (Deskbar task f196b3b9) wore a rose ring here too, until Petre said "don't like
+    // that ring" (Deskbar task 479d40e9): it now wears only the server's cyan when it runs on one. The bar draws no other
+    // with-others cue (the rose tile edge and person mark are the panel's, TasksWindow.InboxLine.cs), so here such a line
+    // looks like any other; TaskLine.WithOthers stays for the shape key in case a cue comes back.
+    bool WearsRing(TaskLine line) => InboxBarOn && line.Host.HasValue;
 
     // A line's edge, selected or not. A server line keeps its cyan ring whether or not it is selected, so the selection
     // says itself by the fill alone there, as it does on every Inbox line (whose edge has no width and never shows). The
     // old look's edge is the selection's blue bar. One place for the build and the selection's paint, so they agree.
     Brush LineEdgeOf(TaskLine line, bool selected) =>
-        WearsRing(line) ? line.WithOthers ? InboxLook.OthersRose : InboxLook.ServerRing : selected ? TaskPickedEdge : Brushes.Transparent;
+        WearsRing(line) ? InboxLook.ServerRing : selected ? TaskPickedEdge : Brushes.Transparent;
 
     internal const string InboxBarLineTag = "inbox-bar-line";
     internal const string InboxBarCaptionTag = "inbox-bar-caption";
