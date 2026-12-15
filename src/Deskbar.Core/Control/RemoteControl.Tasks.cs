@@ -242,7 +242,8 @@ public sealed partial class RemoteControl
             // merged) refuses too, and its refusal names `--anyway`, the ticks' "Close anyway".
             // The manager's close (task a2e7022d): only a Done task that does not repeat (ManagerSession.MayClose), with the
             // board's own refusals as they come, never the hints at --anyway and --stop-claude, which it may not run.
-            ["close", var id] when byManager => TaskChange(service, id, t => ManagerSession.MayClose(t).Bind(() => service.Close(t.Id))),
+            // Its answer is one line (ManagerClosed, task 348947a6), not the whole task as every other change prints.
+            ["close", var id] when byManager => ManagerClosed(service, id),
             ["close", var id] => TaskChange(service, id, t => service.Close(t.Id)
                 .MapError(e => e == TaskViews.ClaudeStillWorkingRefusal ? $"{e} (task close {id} --stop-claude)"
                     : e == TaskViews.UnfinishedRefusal ? $"{e} (task close {id} --anyway)"
@@ -1206,6 +1207,18 @@ public sealed partial class RemoteControl
         service.Board.Find(id)
             .Bind(task => change(task).Map(() => service.Board.Tasks.First(t => t.Id == task.Id)))
             .Match(task => Success(Describe(task)), ControlReply.Fail);
+
+    // THE MANAGER'S CLOSE ANSWERS IN ONE LINE (Deskbar task 348947a6). Every task change prints the changed task as JSON,
+    // thread included: 3 to 7 KB for a finished task. On 2026-12-15 the user told the manager to close the done tasks, 89
+    // of them, one `task close` each (its briefing asks for one call per task). The manager runs with --autocompact 100000,
+    // so those replies filled its context again within three turns of each compaction, three times running, and Claude Code
+    // stopped the turn with "Autocompact is thrashing". That turn ended with no Stop hook, so no comment waiter, and every
+    // wake and page message after it sat unread in the manager's inbox for seven hours (ManagerActions.RestartIfUnclaimed is
+    // the other half of the fix). The manager needs only to know the close worked, so it gets the task's short id and title.
+    ControlReply ManagerClosed(TaskService service, string id) =>
+        service.Board.Find(id)
+            .Bind(task => ManagerSession.MayClose(task).Bind(() => service.Close(task.Id)).Map(() => task))
+            .Match(task => Success($"Closed {task.Id.ToString()[..8]}: {task.Title}"), ControlReply.Fail);
 
     // `task comment-edit <comment-id> <markdown>`: finds the comment first, then Board.EditComment refuses one a session
     // wrote. The reply is the task the comment is on.

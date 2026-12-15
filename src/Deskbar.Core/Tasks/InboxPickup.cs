@@ -38,4 +38,33 @@ public static class InboxPickup
         unread
         && handedTo.HasValue && generationNow.HasValue && handedTo.Value == generationNow.Value
         && row is { HasValue: true, Value: { Background: true, HasProcess: true, TurnOver: true, WaitsOnPrompt: false, ShortId.HasValue: true } };
+
+    /// <summary>When an unclaimed inbox was first seen under one waiter generation (<see cref="Watch"/>).</summary>
+    public sealed record Sighting(long Generation, Maybe<DateTime> Written, DateTimeOffset At);
+
+    // THE SAME LOOK FOR THE MANAGER, FROM ITS TICK (Deskbar task 348947a6). The manager's wakes and page messages go into its
+    // inbox whenever its waiter looks alive, and nothing looked whether that waiter took them. On 2026-12-15 its turn ended
+    // on Claude Code's "Autocompact is thrashing" stop, which runs no Stop hook: the waiter that had woken it for that turn
+    // had exited, its gen file stood, its Claude process still ran, so Lapsed stayed false. Three wakes and the user's
+    // message went into the inbox (02:40, 08:15, 09:59 local) and sat there, the list reading the manager idle, until the
+    // user typed into its terminal by hand. Rather than a timer per hand-over, as the hosting PC does, the manager's tick
+    // (every poll of the list) asks Watch, so an inbox that was already stranded when Deskbar started is caught too.
+    //
+    // Watch keeps the first sighting while the inbox stays unclaimed, under the same generation and the same last write,
+    // with the session idle (Missed with the generation now as the hand-over's); anything else clears it or starts it
+    // again. The write time matters because the looks are a poll apart (review of the branch): a live waiter can claim
+    // the inbox, its turn can run, and a later wake can refill the inbox, all between two looks and before that turn's
+    // Stop registers a newer generation (a busy UI thread delays it). The refilled file has a new write time, so the
+    // clock starts again instead of stopping a healthy session. Overdue says the sighting has stood Within.
+
+    /// <summary>The sighting to keep after this look: the one before while nothing changed, a new one from now, or none
+    /// when the inbox is claimed, the waiter changed or retired, or the session is not idle (Missed).</summary>
+    public static Maybe<Sighting> Watch(Maybe<Sighting> before, bool unread, Maybe<long> generation, Maybe<DateTime> written,
+        Maybe<ClaudeAgent> row, DateTimeOffset now) =>
+        !Missed(unread, generation, generation, row) ? Maybe<Sighting>.None
+        : before is { HasValue: true } seen && seen.Value.Generation == generation.Value && seen.Value.Written == written ? seen
+        : new Sighting(generation.Value, written, now);
+
+    /// <summary>Whether the sighting has stood <see cref="Within"/>: no live waiter will claim that inbox.</summary>
+    public static bool Overdue(Maybe<Sighting> seen, DateTimeOffset now) => seen.HasValue && now - seen.Value.At >= Within;
 }

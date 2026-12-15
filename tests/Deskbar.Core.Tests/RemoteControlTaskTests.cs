@@ -670,6 +670,8 @@ public class RemoteControlTaskTests
 
         Assert.Equal(ControlReply.Ok, reply.ExitCode);
         Assert.Equal(TaskStatus.Closed, Only.Status);
+        // One line, not the task's JSON (task 348947a6): 89 closes of 3 to 7 KB each made the manager's autocompact thrash.
+        Assert.Equal($"Closed {Only.Id.ToString()[..8]}: {Only.Title}", reply.Output.Trim());
     }
 
     // Anything short of Done is still work, and closing it stays the user's call; the refusal says why, not the general one.

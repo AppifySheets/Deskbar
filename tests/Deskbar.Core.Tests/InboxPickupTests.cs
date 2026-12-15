@@ -81,4 +81,58 @@ public sealed class InboxPickupTests
         }
         finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
     }
+
+    // ---- the manager's tick (Deskbar task 348947a6): Watch keeps the first sighting, Overdue says it stood Within ----
+
+    static readonly DateTimeOffset T0 = new(2026, 12, 15, 2, 40, 12, TimeSpan.Zero);
+    static readonly Maybe<DateTime> W0 = new DateTime(2026, 12, 15, 2, 40, 12, DateTimeKind.Utc);
+
+    // Claimed by a live waiter and refilled by a later wake between two looks, before that turn's Stop registered a newer
+    // generation (review of the branch): the new write starts the clock again, so a healthy session is not stopped.
+    [Fact]
+    public void A_refilled_inbox_starts_the_watch_again()
+    {
+        var first = InboxPickup.Watch(Maybe<InboxPickup.Sighting>.None, unread: true, Gen, W0, Idle(), T0);
+        var later = InboxPickup.Watch(first, unread: true, Gen, Maybe.From(W0.Value.AddSeconds(15)), Idle(), T0 + InboxPickup.Within);
+
+        Assert.Equal(T0 + InboxPickup.Within, later.Value.At);
+        Assert.False(InboxPickup.Overdue(later, T0 + InboxPickup.Within));
+    }
+
+    // The 2026-12-15 manager: a thrashing autocompact ended its turn with no Stop, its wake sat unread under the old waiter's
+    // generation while the list read it idle. Two looks Within apart make it overdue.
+    [Fact]
+    public void An_inbox_unclaimed_under_one_waiter_for_Within_is_overdue()
+    {
+        var first = InboxPickup.Watch(Maybe<InboxPickup.Sighting>.None, unread: true, Gen, W0, Idle(), T0);
+        var later = InboxPickup.Watch(first, unread: true, Gen, W0, Idle(), T0 + InboxPickup.Within);
+
+        Assert.Equal(T0, later.Value.At);
+        Assert.False(InboxPickup.Overdue(first, T0 + InboxPickup.Within - TimeSpan.FromSeconds(1)));
+        Assert.True(InboxPickup.Overdue(later, T0 + InboxPickup.Within));
+    }
+
+    // A turn that ran and ended between the looks registered a newer waiter: the clock starts again from that one.
+    [Fact]
+    public void A_newer_waiter_starts_the_watch_again()
+    {
+        var first = InboxPickup.Watch(Maybe<InboxPickup.Sighting>.None, unread: true, Gen, W0, Idle(), T0);
+        var later = InboxPickup.Watch(first, unread: true, Maybe.From(Gen.Value + 1), W0, Idle(), T0 + InboxPickup.Within);
+
+        Assert.Equal(T0 + InboxPickup.Within, later.Value.At);
+        Assert.False(InboxPickup.Overdue(later, T0 + InboxPickup.Within));
+    }
+
+    // Claimed, retired, or the manager in a turn now: nothing is watched, and a later sighting starts from scratch.
+    [Fact]
+    public void A_claimed_inbox_a_retired_waiter_or_a_busy_session_clears_the_watch()
+    {
+        var first = InboxPickup.Watch(Maybe<InboxPickup.Sighting>.None, unread: true, Gen, W0, Idle(), T0);
+        var at = T0 + InboxPickup.Within;
+
+        Assert.True(InboxPickup.Watch(first, unread: false, Gen, W0, Idle(), at).HasNoValue);
+        Assert.True(InboxPickup.Watch(first, unread: true, Maybe<long>.None, W0, Idle(), at).HasNoValue);
+        Assert.True(InboxPickup.Watch(first, unread: true, Gen, W0, Idle(a => a with { Busy = true, State = Maybe.From("working") }), at).HasNoValue);
+        Assert.False(InboxPickup.Overdue(Maybe<InboxPickup.Sighting>.None, at));
+    }
 }

@@ -372,6 +372,14 @@ public sealed partial class CommentInbox(string folder, Func<DateTimeOffset> now
         Named(sessionId).Map(name => Result.Try(() => new FileInfo(InboxPath(name)) is { Exists: true, Length: > 0 }).GetValueOrDefault(false))
             .GetValueOrDefault(false);
 
+    /// <summary>When the session's inbox file was last written, or none when it is not there (Deskbar task 348947a6:
+    /// InboxPickup.Watch starts its clock again on a new write, so an inbox a live waiter claimed and a later message refilled
+    /// between two looks is not taken for one that sat unclaimed all along).</summary>
+    public Maybe<DateTime> WrittenAt(string sessionId) =>
+        Named(sessionId).Map(name => Result.Try(() => new FileInfo(InboxPath(name)) is { Exists: true } file ? Maybe.From(file.LastWriteTimeUtc) : Maybe<DateTime>.None)
+                .GetValueOrDefault(Maybe<DateTime>.None))
+            .GetValueOrDefault(Maybe<DateTime>.None);
+
     /// <summary>The session's waiter generation as its gen file says now, or none when it has no gen file (never
     /// registered, retired). Read SHARED, as a hold reads it, so it never collides with a registration's write.</summary>
     public Maybe<long> Generation(string sessionId) =>
