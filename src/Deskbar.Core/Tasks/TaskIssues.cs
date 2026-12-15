@@ -58,6 +58,34 @@ public static class TaskIssues
     /// <summary>The marker line a session that asked a question on a pull request starts its comments with.</summary>
     public const string AskerMarker = "<!-- deskbar:asker -->";
 
+    // THE DONE MARKER (Deskbar task f1539add; the BackendAPITasks README, "Finishing an issue"). The side that did the work
+    // ends an issue it was asked with one last "Done from our side" comment carrying this line beside its side marker:
+    //
+    //     **Done from our side.** ...
+    //     *<model>*
+    //     <!-- deskbar:done -->
+    //     <!-- deskbar:business -->
+    //
+    // It is NOT a side marker: whose comment it is still comes from the side marker (MarkerOf, FromOtherSide). It only
+    // says the work is over, so the asking task's session is told to report the outcome and finish (IssueStep.Finished).
+    // Looked for among the comment's last few non-empty lines (DoneTailLines), wherever it sits among them, so a
+    // signature or the side marker after it does not hide it; deeper than that it is a quote, not the author's word.
+
+    /// <summary>The line a comment from the other side carries when it says the work asked on the thread is finished.</summary>
+    public const string DoneMarker = "<!-- deskbar:done -->";
+
+    // How many of a comment's last non-empty lines may hold the done marker: the side marker's TailLines plus one, since
+    // the done line usually sits just above the side marker.
+    const int DoneTailLines = TailLines + 1;
+
+    /// <summary>
+    /// Whether a comment says the work is finished: one of its last few non-empty lines is <see cref="DoneMarker"/>.
+    /// Never the first line (review finding 5): MarkerOf reads any Deskbar marker there as the comment's side marker, so a
+    /// comment opening with the done line would lose its side and read as the other side's to both.
+    /// </summary>
+    public static bool HasDoneMarker(string body) =>
+        body.Trim().Split('\n').Select(line => line.Trim()).Where(line => line.Length > 0).TakeLast(DoneTailLines).Contains(DoneMarker);
+
     const string MarkerStart = "<!-- deskbar:";
 
     // WHERE A MARKER LINE SITS (Deskbar-reports #60). Sessions were told to START every comment with it, and a colleague's
@@ -490,13 +518,29 @@ public static class TaskIssues
         var reopened = tellsState && !facts.Closed && issue.Closed;
         // Comments, reviews and comments on lines of the code told together, in the order they were written.
         var told = fresh.Concat(freshReviews).Concat(freshLines).OrderBy(c => c.Created ?? DateTimeOffset.MinValue).ToArray();
+        // THE OTHER SIDE FINISHED (Deskbar task f1539add). On a thread this task asked on, the work is over when the other
+        // side says so with the done marker (DoneMarker, the BackendAPITasks README's "Done from our side" comment), on a
+        // Filed issue or an Asked thread; or, on an issue this task FILED, when someone other than this login closes it.
+        // A close by this login is this side's own (the asker's Claude closing the issue after reading the Done comment),
+        // so it finishes nothing new. When GitHub did not say who closed it, the close counts as the other side's: the
+        // cost of being wrong is one extra wake of a session that then sees there is nothing to do. A close only counts
+        // when the step tells it (ClosedReason), so it is told once. Asked threads are left out for a bare close: there
+        // the thread is someone else's own work, and its close says nothing about the question asked on it.
+        var done = issue.Side is IssueSide.Filed or IssueSide.Asked ? told.LastOrDefault(c => HasDoneMarker(c.Body)) : null;
+        var closedByOther = issue.Side == IssueSide.Filed && closed.HasValue
+            && !string.Equals(facts.ClosedBy, me, StringComparison.OrdinalIgnoreCase);
+        // Told once per thread (TaskIssue.FinishTold, review finding 3), until it is reopened.
+        var finished = (done is not null || closedByOther) && (reopened || !issue.FinishTold);
+        var finishTold = finished || (issue.FinishTold && !reopened);
         return new IssueStep(issue with { LastComment = newest, Closed = facts.Closed, LastReview = newestReview,
-                LastLineAt = lineAt, LastLineComment = lineId },
+                LastLineAt = lineAt, LastLineComment = lineId, FinishTold = finishTold },
             told, closed)
         {
             Reopened = reopened,
             Merged = closed.HasValue && facts.Merged,
             Claims = claims,
+            Finished = finished,
+            DoneComment = finished ? Maybe.From(done) : Maybe<IssueComment>.None,
         };
     }
 
@@ -537,9 +581,17 @@ public static class TaskIssues
     /// its own (only comments on lines of the code, or a bare approval) says so.
     /// </summary>
     public static string Text(IssueComment comment) =>
-        WithoutMarker(comment.Body) is { Length: > 0 } text || comment.Review.Length == 0
-            ? WithoutMarker(comment.Body)
+        WithoutDone(WithoutMarker(comment.Body)) is { Length: > 0 } text || comment.Review.Length == 0
+            ? WithoutDone(WithoutMarker(comment.Body))
             : "(no summary; any comments are on lines of the code)";
+
+    // The done marker's line taken out of what a person reads (Deskbar task f1539add): like the side marker it means nothing
+    // to them, and the thread line and the nudge already say in words that the other side is done. Only a line that is
+    // the marker alone goes, so a quote of it inside a sentence stays.
+    static string WithoutDone(string text) =>
+        HasDoneMarker(text)
+            ? string.Join("\n", text.Split('\n').Where(line => line.Trim() != DoneMarker)).Trim()
+            : text;
 
     // How a review is named in a line or a nudge (Deskbar-reports #109): by its GitHub state. Empty for a comment.
     static string ReviewWords(IssueComment comment) =>
@@ -589,8 +641,49 @@ public static class TaskIssues
         string.Join("\n\n", (step.Reopened ? [$"The {kind} [{link.Label}]({link.Url}) was reopened."] : Array.Empty<string>())
             .Concat(step.NewComments.Select(c => $"New on the {kind} [{link.Label}]({c.Url}), from the other side ({c.Login}{(c.Path.Length > 0 ? $", on {LineWords(c)}" : c.Review.Length == 0 ? "" : $", {ReviewWords(c)}")}):\n\n{Text(c)}"))
             .Concat(step.ClosedReason.HasValue ? [$"The {kind} [{link.Label}]({link.Url}) {ClosedWords(step.ClosedReason.Value, step.Merged)}."] : []))
-        + $"\n\nDeskbar watches this {kind} for you: carry on as your instructions for it say, and end your turn when you are waiting on the other side again."
+        + (step.Finished
+            ? FinishedHint(link, step, kind)
+            : $"\n\nDeskbar watches this {kind} for you: carry on as your instructions for it say, and end your turn when you are waiting on the other side again.")
         + AnswerHint(step.Issue);
+
+    // What a session is asked to do once the other side finished (IssueStep.Finished, Deskbar task f1539add): the rest of
+    // the BackendAPITasks README's "Finishing an issue", on the asker's side. Deskbar does not mark the task done itself
+    // (the decision on the task: a close can be "not planned", the asker may disagree that it is finished, and the task can
+    // hold more than this one thread, a pull request or a deploy still to come), so the session does it, after telling
+    // its user.
+    static string FinishedHint(IssueLink link, IssueStep step, string kind) =>
+        $"\n\nThe other side has finished what was asked on this {kind}"
+        + (step.DoneComment.HasValue ? $" (their comment carries `{DoneMarker}`)" : " (they closed it)")
+        + ". Tell your user the outcome in plain words"
+        + (step.Issue.Side == IssueSide.Filed && !step.Issue.Closed
+            ? $", close the {kind} with a link to the comment that settled it (`gh issue close {link.Url} --comment ...`, the comment ending with the line `{OwnMarker(step.Issue)}`)"
+            : "")
+        + ", then finish your task as your instructions say (`task done`, after `task deployed` where a deploy is involved)."
+        + $" If you disagree that it is finished, say why on the {kind} instead and leave it open; if something is left for your user, ask them with `task ask`.";
+
+    /// <summary>
+    /// The thread line written when the other side finished (Deskbar task f1539add, review finding 1): a session STARTED
+    /// for the news reads only the thread (ClaudeStart.CarryOn), not the nudge, so what to do has to be there too. Worded
+    /// for the person as much as for Claude, since both read the thread.
+    /// </summary>
+    public static string FinishedNote(IssueLink link, IssueStep step) =>
+        $"The other side has finished [{link.Label}]({link.Url})"
+        + (step.DoneComment.HasValue ? "" : " (they closed it)")
+        + ". Claude: tell the user the outcome in plain words"
+        + (step.Issue.Side == IssueSide.Filed && !step.Issue.Closed ? $", close the issue with a link to the comment that settled it (ending that comment with `{OwnMarker(step.Issue)}`)" : "")
+        + ", then finish this task as your instructions say (`task done`, after `task deployed` where a deploy is involved). If it is not finished, say why on the issue instead.";
+
+    /// <summary>
+    /// The one line the task is left with when the other side finished and no session could take it (Deskbar task
+    /// f1539add, TaskService.FinishedWithoutSession): the thread and what the other side said, short enough for a status
+    /// line. The Done comment's first line of text, or how the issue was closed.
+    /// </summary>
+    public static string OutcomeLine(IssueLink link, IssueStep step) =>
+        step.DoneComment.Match(
+            comment => $"Done on {link.Label}: {Shorten(Text(comment).Split('\n', 2)[0].Replace("**", "").Trim(), 90)}",
+            () => $"{link.Label} {ClosedWords(step.ClosedReason.GetValueOrDefault(""), step.Merged)} by the other side");
+
+    static string Shorten(string text, int most) => text.Length <= most ? text : text[..(most - 1)].TrimEnd() + "…";
 
     // The word a thread goes by in what Deskbar writes: GitHub's issues API serves both, the link's kind tells them apart.
     static string Kind(IssueLink link) => link.Kind == IssueKind.PullRequest ? "pull request" : "issue";
@@ -647,12 +740,20 @@ public static class TaskIssues
             var merged = root.TryGetProperty("pull_request", out var pr) && pr.ValueKind == JsonValueKind.Object
                 && pr.TryGetProperty("merged_at", out var at) && at.ValueKind == JsonValueKind.String;
             var reviews = reviewLines is null ? null : Lines(reviewLines);
+            // Who closed it (Deskbar task f1539add, IssueFacts.ClosedBy): closed_by is null while the thread is open.
+            var closedBy = root.TryGetProperty("closed_by", out var by) && by.ValueKind == JsonValueKind.Object
+                && by.TryGetProperty("login", out var login) && login.ValueKind == JsonValueKind.String
+                ? login.GetString()!
+                : "";
             return new IssueFacts(closed, reason, Lines(commentLines), merged,
                 // A COMMENTED review with no text of its own is only the wrapper GitHub makes around line comments (and
                 // each reply in a thread on a line): told through those comments, never on its own (ReviewsJq).
                 reviews?.Where(r => r.Review != "COMMENTED" || r.Body.Length > 0).ToArray(),
                 // Line comments are dated by their review's submission (Step), so they need the reviews read too.
-                lineCommentLines is null || reviews is null ? null : LineCommentLines(lineCommentLines, reviews));
+                lineCommentLines is null || reviews is null ? null : LineCommentLines(lineCommentLines, reviews))
+            {
+                ClosedBy = closedBy,
+            };
         }
         catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
         {
@@ -877,7 +978,12 @@ public enum IssueSide { Filed, Picked, Author, Asked, Briefing }
 // not an id). Null until the first look that reads them (MinValue and 0 once a look read none); a thread looked at before
 // (LastComment set) only learns where they stand on that look, so an upgrade wakes nobody with old line comments.
 public sealed record TaskIssue(IssueLink Link, IssueSide Side, long? LastComment, bool Closed, DateTimeOffset? Since = null, bool Clicked = false,
-    bool Reviews = false, long? LastReview = null, bool Announced = false, DateTimeOffset? LastLineAt = null, long? LastLineComment = null);
+    bool Reviews = false, long? LastReview = null, bool Announced = false, DateTimeOffset? LastLineAt = null, long? LastLineComment = null,
+    bool FinishTold = false);
+// FinishTold (Deskbar task f1539add, review finding 3): a look already told the task that the other side finished this
+// thread (IssueStep.Finished), so a second sign of it (the Done comment, then a close by another login or GitHub's own
+// close on a merge) does not wake the session again while it waits on a deploy or on its user. Reopening the thread
+// clears it, so a new finish after a reopen counts. Persisted (JsonTaskStore writes it only when true).
 
 /// <summary>A comment a task's own session posted on a thread, as its command's output named it (task a0b3ec76).</summary>
 public sealed record PostedComment(IssueLink Link, long Id);
@@ -899,7 +1005,15 @@ public sealed record IssueComment(long Id, string Login, string Body, string Url
 /// of its code (task 384cf3ad), each with its Path; null when they were not read (an issue, or a token that cannot).
 /// </summary>
 public sealed record IssueFacts(bool Closed, string StateReason, IReadOnlyList<IssueComment> Comments, bool Merged = false,
-    IReadOnlyList<IssueComment>? Reviews = null, IReadOnlyList<IssueComment>? LineComments = null);
+    IReadOnlyList<IssueComment>? Reviews = null, IReadOnlyList<IssueComment>? LineComments = null)
+{
+    /// <summary>
+    /// The login that closed it (the issues API's closed_by), "" while open or when GitHub did not say. Step reads it so
+    /// that this side's own close (the asker's Claude closing the issue after the other side's Done comment) does not
+    /// count as the other side finishing (Deskbar task f1539add).
+    /// </summary>
+    public string ClosedBy { get; init; } = "";
+}
 
 /// <summary>One look's outcome: the issue to remember, the other side's new comments, and the close reason when it just closed.</summary>
 public sealed record IssueStep(TaskIssue Issue, IReadOnlyList<IssueComment> NewComments, Maybe<string> ClosedReason)
@@ -917,6 +1031,16 @@ public sealed record IssueStep(TaskIssue Issue, IReadOnlyList<IssueComment> NewC
     /// are not part of <see cref="Tells"/>.
     /// </summary>
     public IReadOnlyList<IssueComment> Claims { get; init; } = [];
+
+    /// <summary>
+    /// The other side finished what this task asked on the thread (Deskbar task f1539add): a comment of theirs carrying
+    /// <see cref="TaskIssues.DoneMarker"/> on a Filed issue or an Asked thread, or a Filed issue closed by another login.
+    /// TaskService.IssueLooked then lets the nudge start a session, and has the task handed to its user when none can.
+    /// </summary>
+    public bool Finished { get; init; }
+
+    /// <summary>The newest told comment carrying the done marker, when that is what <see cref="Finished"/> rests on.</summary>
+    public Maybe<IssueComment> DoneComment { get; init; }
 
     /// <summary>Whether the task's session has anything to hear. Claims are not: a claim answers nothing.</summary>
     public bool Tells => NewComments.Count > 0 || ClosedReason.HasValue || Reopened;

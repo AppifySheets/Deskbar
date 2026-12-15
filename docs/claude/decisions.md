@@ -187,6 +187,12 @@ This file holds the full text moved out of [CLAUDE.md](../../CLAUDE.md) on 2026-
   written anywhere (no cache, no trace line). Step labels are redacted before they are cut (`ClaudeChat.Redact`: Authorization
   and Bearer values, `token=`, `key=`, `password=`, `secret=`, long hex or base64 runs), and Deskbar's own `deskbar.cmd task ...`
   calls are left out of the steps. The stream is updated in place and moved into a rebuilt page: a poll must never call `Draw`.
+- **The other side finishing a filed issue never marks the asker's task done** (2026-12-15, Deskbar task f1539add).
+  A comment carrying `<!-- deskbar:done -->`, or the filed issue closed by another login, starts the asker's session
+  (`IssueStep.Finished`, `WatchNudge.StartsNew`), which tells its user, closes the issue and runs `task done`. When no
+  session can take it, the task goes to its user waiting, with the outcome as status line and question
+  (`TaskService.FinishedWithoutSession`). Not done directly: a close can be "not planned", the asker may disagree that it
+  is finished, and a task can still hold a pull request or a deploy.
 - The product name is settled: Deskbar, chosen on 2026-10-18 after a clearance search. The
   former name, TaskSpaces, and the candidates Spacebar and Virtual Taskbar were rejected. Do
   not reopen it.
