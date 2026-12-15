@@ -23,6 +23,21 @@ public static class RecurringRuns
     public static bool IsRepeatQuestion(Maybe<string> question) =>
         question.HasValue && question.Value is FolderGoneQuestion or StartFailedQuestion;
 
+    /// <summary>
+    /// Whether a recurring task's run is over although the task still says In progress: no session of it is live, and its
+    /// LATEST session (by Joined, the one SessionKeeper would resume) was ended by the user (End, End all sessions),
+    /// replaced by /clear or moved to another task. Nothing resumes such a session (TaskSession.EndedByUser, Replaced,
+    /// Moved), so the run would otherwise stay "in progress" for ever and every later occurrence would be skipped
+    /// (Deskbar task cc981378). Only the latest counts because every run joins a fresh session and the earlier runs'
+    /// sessions stay on the task merely ended (measured: 22, 36 and 4 of them on the live recurring tasks). A latest
+    /// session that merely ended (a crash, a reboot, a closed terminal) does not count: the keeper resumes it in its turn,
+    /// so that run is still in flight. A task with no session at all does not count either: it was set In progress by
+    /// hand, and what to do with it is the user's call.
+    /// </summary>
+    public static bool RunIsOver(TaskItem task) =>
+        !task.Sessions.Any(s => s.IsLive)
+        && task.Sessions.MaxBy(s => s.Joined) is { } latest && (latest.EndedByUser || latest.Replaced || latest.Moved);
+
     /// <summary>The thread note for an occurrence skipped because the repeat's folder is gone.</summary>
     public static string FolderGoneNote(string folder) => $"Scheduled run skipped: {folder} no longer exists.";
 
@@ -38,6 +53,13 @@ public static class RecurringRuns
     //   4. In progress or waiting    -> Skip. In progress is a run in flight (the keeper looks after it); waiting is a
     //      question Petre has to answer. This also covers a task already waiting with either repeat question, so a
     //      folder that stays gone says so once and not on every sweep.
+    //      EXCEPT a run that is over (RunIsOver: every session of it ended by the user, cleared or moved to another task).
+    //      Nothing resumes such a session, so the run can never end by itself, and skipping it would skip every later
+    //      occurrence too, silently and for good (Deskbar task cc981378, 2026-12-15: the hourly overseer's session was
+    //      ended by hand at 13:50, the task stayed In progress, came back as "No Claude session of this task can be
+    //      reached", and the 14:48 run was skipped as "a run is already in progress"). Such a task goes on to rule 5 and
+    //      starts a fresh run, which reads the thread when it joins. TaskBoard.EndedByUser now also ends the run at once,
+    //      so this branch mostly catches a task that was ended before that rule existed, or by /clear or a move.
     //   5. The folder is missing     -> FolderGone (the keeper asks the question and leaves a note on the thread).
     //   6. Otherwise                 -> Start, carrying the repeat so the keeper starts exactly what was scheduled.
     // A Done task between runs reaches rule 6: a recurring task's done ends a run, it does not end the task.
@@ -56,7 +78,7 @@ public static class RecurringRuns
         task.NextRun.HasNoValue ? new RunDecision.Schedule(task.Id)
         : task.NextRun.Value > now ? null
         : running(task) ? new RunDecision.Skip(task.Id, "a session is still running")
-        : task.Status is TaskStatus.InProgress ? new RunDecision.Skip(task.Id, "a run is already in progress")
+        : task.Status is TaskStatus.InProgress && !RunIsOver(task) ? new RunDecision.Skip(task.Id, "a run is already in progress")
         : task.Status is TaskStatus.WaitingOnYou ? new RunDecision.Skip(task.Id, "the task is waiting on a question")
         : !folderExists(task.Repeat.Value.Folder) ? new RunDecision.FolderGone(task.Id, task.Repeat.Value.Folder)
         : new RunDecision.Start(task.Id, task.Repeat.Value);

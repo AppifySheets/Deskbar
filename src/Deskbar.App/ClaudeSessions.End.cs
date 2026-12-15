@@ -111,11 +111,17 @@ public sealed partial class ClaudeSessions
                     return Said(taskId, Result.Failure<string>($"Session {shortId} could not be ended: {why}"));
                 }
                 trace?.Invoke($"claude sessions: {session.Id} ended for the user (stop {(ended.Stopped.IsSuccess ? "ok" : ended.Stopped.Error)}, {ended.Killed} process tree(s) killed)");
+                // Whether a run was in flight before this End: only then can the End have ended a recurring task's run.
+                var wasRunning = tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId) is { Status: TaskStatus.InProgress };
                 return tasks.EndedByUser(taskId, session.Id)
                     // Its comment waiter, if one is left, exits instead of claiming the next comment (as CommentWaker
                     // retires the waiter of a session it stopped). retireWaiter is the app's CommentInbox.Retire.
                     .Tap(() => retireWaiter(session.Id))
-                    .Map(() => $"Session {shortId} ended by you at {at:HH:mm}. Nothing wakes it again on its own; Open brings it back.")
+                    // A recurring task whose run this ended sleeps until its next run (TaskBoard.RunEndedByUser, Deskbar
+                    // task cc981378), so the note says when that is instead of "nothing wakes it".
+                    .Map(() => wasRunning && tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId) is { IsBetweenRuns: true, NextRun.HasValue: true } repeating
+                        ? $"Session {shortId} ended by you at {at:HH:mm}, which ends this run. The next run starts at {repeating.NextRun.Value.ToLocalTime():HH:mm}."
+                        : $"Session {shortId} ended by you at {at:HH:mm}. Nothing wakes it again on its own; Open brings it back.")
                     .Tap(line => Say(taskId, line))
                     .TapError(error => Say(taskId, $"Session {shortId} was stopped, but not marked ended: {error}"));
             })

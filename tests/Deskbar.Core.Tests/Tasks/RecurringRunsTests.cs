@@ -53,6 +53,41 @@ public sealed class RecurringRunsTests
     public void A_due_task_in_progress_or_waiting_is_skipped(TaskStatus status) =>
         Assert.IsType<RunDecision.Skip>(Assert.Single(Plan(Repeating(TimeSpan.Zero, status))));
 
+    // A session that merely ended (a crash, a reboot) is resumed by the keeper in its turn, so the run is still in flight.
+    [Fact]
+    public void A_due_task_in_progress_whose_session_merely_ended_is_skipped() =>
+        Assert.IsType<RunDecision.Skip>(Assert.Single(Plan(Repeating(TimeSpan.Zero, TaskStatus.InProgress) with
+        {
+            Sessions = [new TaskSession("s1", Hourly.Folder, Now.AddHours(-2), Now.AddHours(-1))],
+        })));
+
+    // Deskbar task cc981378: every session of the run ended by the user (or cleared, or moved to another task). Nothing
+    // resumes any of them, so skipping would skip every later occurrence for good: a fresh run starts instead.
+    [Fact]
+    public void A_due_task_in_progress_whose_sessions_the_user_ended_starts_a_fresh_run()
+    {
+        var ended = new TaskSession("s1", Hourly.Folder, Now.AddHours(-2), Now.AddHours(-1)) { EndedByUserAt = Now.AddHours(-1) };
+        var cleared = new TaskSession("s2", Hourly.Folder, Now.AddHours(-2), Now.AddHours(-1)) { ReplacedAt = Now.AddHours(-1) };
+        var task = Repeating(TimeSpan.Zero, TaskStatus.InProgress) with { Sessions = [ended, cleared] };
+
+        Assert.True(RecurringRuns.RunIsOver(task));
+        Assert.IsType<RunDecision.Start>(Assert.Single(Plan(task)));
+    }
+
+    // Every run joins a fresh session and the earlier runs' sessions stay on the task, merely ended: only the latest says
+    // whether this run can go on (review of the branch; the live overseer had a dozen such sessions).
+    [Fact]
+    public void A_due_task_whose_latest_session_the_user_ended_starts_despite_earlier_runs_sessions()
+    {
+        var earlier = new TaskSession("s0", Hourly.Folder, Now.AddHours(-5), Now.AddHours(-4));
+        var ended = new TaskSession("s1", Hourly.Folder, Now.AddHours(-2), Now.AddHours(-1)) { EndedByUserAt = Now.AddHours(-1) };
+        var task = Repeating(TimeSpan.Zero, TaskStatus.InProgress) with { Sessions = [earlier, ended] };
+
+        Assert.IsType<RunDecision.Start>(Assert.Single(Plan(task)));
+        // The other way round, the latest merely ended: the keeper resumes it, so the run is still in flight.
+        Assert.IsType<RunDecision.Skip>(Assert.Single(Plan(task with { Sessions = [earlier with { Joined = Now.AddHours(-1) }, ended with { Joined = Now.AddHours(-3) }] })));
+    }
+
     [Fact]
     public void A_due_task_that_is_done_between_runs_starts() =>
         Assert.IsType<RunDecision.Start>(Assert.Single(Plan(Repeating(TimeSpan.Zero, TaskStatus.Done))));
