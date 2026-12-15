@@ -3009,6 +3009,30 @@ public partial class FloatingBarTaskListTests
         Assert.Same(before, t.Tasks.Board);
     });
 
+    // Task 8284d764 ("clicking a deskbar item sometimes does nothing; same for clicking on a chip"): a quick click that
+    // travels past the system drag distance but stays on its own line is still a click. The drag used to start there,
+    // take the capture, swallow the Click and drop the line where it was.
+    [Fact]
+    public void A_routed_press_that_wobbles_within_its_line_is_still_a_click() => StaThread.Run(() =>
+    {
+        var captures = new Captures();
+        var (t, pointer, went) = RoutedBar(captures);
+        using var _ = t;
+        var before = t.Tasks.Board;
+        var line = t.Lines[0];
+        pointer.At = In(t, line, 0.5);
+
+        RealPress(line);
+        pointer.At = new Point(pointer.At.X + 12, pointer.At.Y);
+        RealMove(line);
+        Assert.False(t.Bar.TaskDragging);
+        Assert.True(RealRelease(t, line));
+        Assert.Equal(0, captures.Count);
+
+        Assert.Equal([((TaskLine)line.Tag).Id], went);
+        Assert.Same(before, t.Tasks.Board);
+    });
+
     [Fact]
     public void A_routed_drag_drops_and_its_release_raises_no_click() => StaThread.Run(() =>
     {

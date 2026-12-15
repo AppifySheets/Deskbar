@@ -1237,7 +1237,12 @@ public partial class FloatingBar
         {
             e.Handled = true;
             MarkPressConsumed();
-            if (ignoredWhen?.Invoke() == true) return;
+            // A dropped click is traced by name (task 8284d764), so a lost one on a tick or a chip is not an absence.
+            if (ignoredWhen?.Invoke() == true)
+            {
+                if (ClickTrace.On) ClickTrace.Write($"task button click dropped (guard) {name}");
+                return;
+            }
             press();
         };
         return button;
@@ -1822,10 +1827,14 @@ public partial class FloatingBar
                     lastClickedTask = null;
                     OnTaskLineGo(line);
                 }
+                else if (ClickTrace.On) ClickTrace.Write($"task double-click dropped (first click elsewhere) {line.Title}");
                 return;
             }
             lastClickedTask = line.Id;
             if (TaskClickClock() - taskLinesChangedAt >= RepaintGrace) OnTaskLineOpen(line);
+            // A click the repaint grace drops does nothing on screen, which is exactly "clicking sometimes does nothing"
+            // (task 8284d764): the trace names it, so a lost click reads as this line rather than as an absence.
+            else if (ClickTrace.On) ClickTrace.Write($"task click dropped (repaint grace) {line.Title}");
         };
         return button;
     }
