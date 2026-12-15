@@ -360,6 +360,30 @@ public static class SessionMove
         };
 
     /// <summary>
+    /// The folder a move from this PC has the target prepare, the one the session resumes from there (Deskbar task
+    /// 4f327f4a, 2026-12-15). When exactly one folder holds work origin lacks, that folder: it is where the session did its
+    /// work, and the only folder whose work the move can carry (CarryFolder). Otherwise the worktree the transcript last
+    /// worked in (<paramref name="lastWorktree"/>), or else the folder the session joined from.
+    /// </summary>
+    /// <remarks>
+    /// Why the held folder wins over the last cwd: a session of the GEPHA repo worked in its worktree
+    /// (.claude\worktrees\web-367-migration) and left a change there, but its transcript's last cwd was back in the main
+    /// checkout, so the target was to prepare the main checkout and the move refused: "It is not the folder the session
+    /// resumes from, so a move cannot carry it." Claude Code's shell can go back to the folder a session started in, so a
+    /// last cwd outside the worktree says little about where the work is. A folder git could not read is still sent and
+    /// still refused by CarryFolder with git's reason, as before.
+    ///
+    /// Only a worktree wins over a last worktree (review): the folder the session joined from, usually the repo's main
+    /// checkout, is always checked, and stray changes there by another session or by hand are not this session's work. A
+    /// session that last stood in its worktree and pushed everything there is still refused over such a main checkout,
+    /// rather than resumed away from its branch with someone else's edits.
+    /// </remarks>
+    public static string SendFolder(IReadOnlyList<(string Folder, string Why, WorkFacts Facts)> held, Maybe<string> lastWorktree, string joined) =>
+        held is [var one] && (lastWorktree.HasNoValue || WorktreeOwnership.IsWorktree(one.Folder))
+            ? one.Folder
+            : lastWorktree.GetValueOrDefault(joined);
+
+    /// <summary>
     /// A transcript's lines, read while Claude Code may still be writing it (shared for writing and deleting), none when it
     /// cannot be read. Read off the UI thread: a long session's transcript runs to tens of megabytes.
     /// </summary>

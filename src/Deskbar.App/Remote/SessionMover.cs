@@ -392,12 +392,14 @@ public sealed class SessionMover : IDisposable
         // Every folder it worked in must be on origin (review of PR 3b, finding 1): a session that entered a worktree after
         // joining commits there, so the folder it joined from alone says nothing about its work.
         var lines = await Task.Run(() => SessionMove.LinesOf(transcript.Value));
-        // The server prepares the folder the session last worked in when that is a worktree here, so it resumes on that
-        // worktree's branch; otherwise the folder it joined from.
-        var folder = WorkTree(lines).GetValueOrDefault(session.Folder);
         // Work origin lacks is carried when the server can take it (Deskbar task 203b7362), as long as it is all in the
         // folder the server prepares (SessionMove.CarryFolder); otherwise the move refuses it as before.
         var held = await SessionMove.Held(git, SessionMove.WorkFolders(session.Folder, lines), Directory.Exists);
+        // The server prepares the one folder that holds work, wherever the session's shell last stood (Deskbar task
+        // 4f327f4a: a worktree's change was refused because the last cwd was the main checkout); with none or several,
+        // the folder the session last worked in when that is a worktree here, so it resumes on that worktree's branch,
+        // otherwise the folder it joined from. SessionMove.SendFolder has the reasoning.
+        var folder = SessionMove.SendFolder(held, WorkTree(lines), session.Folder);
         if (held.Count > 0 && !Carries(target.Server.Value)) return Result.Failure<string>(held[0].Why);
         var carryFrom = SessionMove.CarryFolder(held, folder);
         if (carryFrom.IsFailure) return Result.Failure<string>(carryFrom.Error);
