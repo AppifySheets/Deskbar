@@ -1688,8 +1688,61 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
         until <= now ? Result.Failure<TaskBoard>("A snooze has to end later than now")
         : Lookup(id).Bind(task =>
             !task.IsOpen ? Result.Failure<TaskBoard>(TaskIsClosed)
-            : task.SnoozedUntil.HasValue && task.SnoozedUntil.Value == until ? this
-            : Result.Success(Replaced(task with { SnoozedUntil = until, UpdatedAt = now, Adopted = false })));
+            : Result.Success(WithSubtasksSnoozed(
+                task.SnoozedUntil.HasValue && task.SnoozedUntil.Value == until ? this
+                    : Replaced(task with { SnoozedUntil = until, UpdatedAt = now, Adopted = false }),
+                task, until, now)));
+
+    // A SNOOZED PARENT TAKES ITS SUBTASKS INTO SLEEP (task 66c04c3c, Petre with a screenshot: three waiting subtasks of a
+    // parent he had snoozed until Monday stayed in the Inbox). Snoozing a parent puts its family off, so each open subtask
+    // sleeps until the same time: out of the Inbox, the bar, the chimes and the manager's relays, exactly as if he had
+    // snoozed it himself. Before this only the "Subtasks" box unticked folded them (TaskViews.UnderSnoozedParent).
+    //
+    // Which subtasks follow: an awake one, one already asleep with the parent (its snooze ends when the parent's did, so a
+    // parent snoozed longer or shorter takes it along), and one snoozed on its own to an EARLIER time. One snoozed on its
+    // own past the parent's new time keeps its later time. Three kinds never follow:
+    //   - a recurring subtask: its SnoozedUntil is its sleep between runs (NextRun), which a parent's snooze must not move;
+    //   - a subtask in progress: a session is at work on it, and a snoozed task drops out of the stall watch and the run
+    //     chip (StalledTasks, ClaudeRuns), so hiding it could let stopped work go unseen. It comes to him on its own
+    //     terms anyway: when it asks or finishes, its status changes;
+    //   - a Backlog subtask assigned to Claude: it is queued for pickup, and pickup never starts a snoozed task
+    //     (TaskPickup.Eligible), so a sweep would quietly stall the family's queued work until the snooze ends.
+    // Snoozing the parent again to the same time still sweeps its family, so a parent snoozed before this build takes
+    // its subtasks along by being snoozed once more. Every subtask that is a NEW thing still wakes alone (Woken).
+    // Waking the parent wakes the subtasks that slept with it: see WithSubtasksWoken.
+    TaskBoard WithSubtasksSnoozed(TaskBoard snoozed, TaskItem parent, DateTimeOffset until, DateTimeOffset now)
+    {
+        var followers = snoozed.Tasks
+            .Where(t => t.ParentId is { HasValue: true } p && p.Value == parent.Id && t.Id != parent.Id && t.IsOpen
+                && !t.Repeat.HasValue && t.Status != TaskStatus.InProgress
+                && !(t.Status == TaskStatus.Backlog && t.Assignee.IsClaude)
+                && (!t.SnoozedUntil.HasValue
+                    || (t.SnoozedUntil.Value < until)
+                    || (parent.SnoozedUntil.HasValue && t.SnoozedUntil.Value == parent.SnoozedUntil.Value && t.SnoozedUntil.Value != until)))
+            .Select(t => t.Id).ToHashSet();
+        return followers.Count == 0 ? snoozed
+            : new TaskBoard(snoozed.Tasks.Select(t => followers.Contains(t.Id) ? t with { SnoozedUntil = until, UpdatedAt = now } : t).ToArray());
+    }
+
+    // THE SUBTASKS THAT SLEPT WITH A PARENT WAKE WITH IT (task 66c04c3c). Whatever ends the parent's snooze, "Wake now",
+    // a fresh question on it or a status change (Woken), its open subtasks still snoozed until the parent's old time wake
+    // too: they went to sleep with it, so they come back with it. One snoozed on its own to another time keeps sleeping.
+    // The timer needs none of this: WakeDue ends every snooze due at that time, the family's together. Applied by Change
+    // and Replaced, the two ways a task is rewritten, as Woken is.
+    TaskBoard WithSubtasksWoken(TaskItem was)
+    {
+        // The cheap test first: nearly every rewrite is of a task that was not snoozed, and those skip the scan.
+        if (!was.SnoozedUntil.HasValue) return this;
+        var after = Tasks.FirstOrDefault(t => t.Id == was.Id);
+        if (after is null || after.IsSnoozed) return this;
+        var slept = was.SnoozedUntil.Value;
+        var risers = Tasks
+            .Where(t => t.ParentId is { HasValue: true } p && p.Value == was.Id && t.Id != was.Id && t.IsOpen
+                && !t.Repeat.HasValue && t.SnoozedUntil.HasValue && t.SnoozedUntil.Value == slept)
+            .Select(t => t.Id).ToHashSet();
+        return risers.Count == 0 ? this
+            : new TaskBoard(Tasks.Select(t => risers.Contains(t.Id) ? t with { SnoozedUntil = Maybe<DateTimeOffset>.None, UpdatedAt = after.UpdatedAt } : t).ToArray());
+    }
 
     /// <summary>Petre wakes a snoozed task early ("Wake now"). A task that is not snoozed returns this same board.</summary>
     // A task between runs also gets NextRun = now (recurring tasks spec, Task 3): "Wake now" on a sleeping recurring task
@@ -3071,11 +3124,15 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     // Both ways a task changes end in TaskItem.WithSetAsideNotesFolded (task aa42794f): a "Set aside while Claude works
     // on your reply" line folds the moment its task no longer holds a set-aside question, whichever change cleared it
     // (Restored, Answered, SettleQuestion, an ask of a different question, done, a close, an assign).
-    TaskBoard Replaced(TaskItem updated) => new(Tasks.Select(t => t.Id == updated.Id ? Woken(t, OptionsKept(updated).WithSetAsideNotesFolded()) : t).ToArray());
+    // Both also end in WithSubtasksWoken (task 66c04c3c): a parent whose snooze ended takes the subtasks that slept with it.
+    TaskBoard Replaced(TaskItem updated) =>
+        Tasks.FirstOrDefault(t => t.Id == updated.Id) is { } was
+            ? new TaskBoard(Tasks.Select(t => t.Id == updated.Id ? Woken(t, OptionsKept(updated).WithSetAsideNotesFolded()) : t).ToArray()).WithSubtasksWoken(was)
+            : new TaskBoard(Tasks.ToArray());
 
     Result<TaskBoard> Change(Guid id, Func<TaskItem, TaskItem> change) =>
-        Tasks.Any(t => t.Id == id)
-            ? new TaskBoard(Tasks.Select(t => t.Id == id ? Woken(t, OptionsKept(Unmarked(t, change(t))).WithSetAsideNotesFolded()) : t).ToArray())
+        Tasks.FirstOrDefault(t => t.Id == id) is { } was
+            ? new TaskBoard(Tasks.Select(t => t.Id == id ? Woken(t, OptionsKept(Unmarked(t, change(t))).WithSetAsideNotesFolded()) : t).ToArray()).WithSubtasksWoken(was)
             : Result.Failure<TaskBoard>(NoTask(id.ToString()));
 
     // THE ANSWER OPTIONS LIVE AS LONG AS THEIR QUESTION (TaskItem.QuestionOptions), and this is the one place that says so:
