@@ -140,6 +140,10 @@ public sealed partial class TasksBoard : IDisposable
     readonly Func<TaskItem, Maybe<ClaudeWakeStep>> wakeStepOf;
     // Whether a start of the task is in flight (task ef2b68c9; the App's ClaudeTaskActions.Starting): TaskRowView.Starting.
     readonly Func<TaskItem, bool> starting;
+    // A start that went and whose first turn is not seen yet (Deskbar task 517b54c2, ClaudeSessions.AwaitsFirstTurn): the
+    // Inbox keeps the task under Starting meanwhile, so a new task goes Starting, then Working now, and never drops out of
+    // sight in between. Read by the Inbox only (InboxStarting), never by the Start button.
+    readonly Func<TaskItem, bool> freshStart;
     readonly Func<bool> knowsActivity;
     // Whether Open Claude on a task can open anything (task 6a57f59b; the App's ClaudeTaskActions.CanOpen): TaskRowView.OpensSession.
     readonly Func<TaskItem, bool> opensSession;
@@ -469,7 +473,7 @@ public sealed partial class TasksBoard : IDisposable
         Func<TaskItem, string, Result>? compactSession = null, Func<TaskItem, string, Result>? clearSession = null,
         Func<TaskItem, bool>? startsAnyway = null, Func<TaskItem, Result>? startAnyway = null,
         Func<TaskItem, bool>? holds = null, Func<TaskItem, Result>? hold = null, Func<TaskItem, bool>? takingMessage = null,
-        Func<TaskItem, bool>? starting = null,
+        Func<TaskItem, bool>? starting = null, Func<TaskItem, bool>? freshStart = null,
         Func<Guid, OwnWork, bool>? goPastReserve = null,
         Func<TaskItem, Maybe<ClaudeWakeStep>>? wakeStepOf = null,
         Func<TaskItem, bool>? holdsUntilLimits = null, Func<TaskItem, Result>? holdUntilLimits = null,
@@ -507,6 +511,7 @@ public sealed partial class TasksBoard : IDisposable
         this.takingMessage = takingMessage ?? (_ => false);
         this.wakeStepOf = wakeStepOf ?? (_ => Maybe<ClaudeWakeStep>.None);
         this.starting = starting ?? (_ => false);
+        this.freshStart = freshStart ?? (_ => false);
         this.startAnyway = startAnyway;
         this.startsAnyway = startAnyway is null ? _ => false : startsAnyway ?? (_ => false);
         this.hold = hold;
