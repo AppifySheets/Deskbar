@@ -139,6 +139,148 @@ public sealed class TaskSnoozeTests : IDisposable
         Assert.Same(board, board.Snooze(note, until, clock).Value);
     }
 
+    // --- a snoozed parent takes its subtasks along (task 66c04c3c) -------------------------------------------------------
+
+    Guid Under(Guid parent, string title)
+    {
+        var id = Note(title);
+        board = board.SetParent(id, parent, clock).Value;
+        return id;
+    }
+
+    [Fact]
+    public void Snoozing_a_parent_snoozes_its_open_subtasks_until_the_same_time()
+    {
+        var parent = Note("parent");
+        var waiting = Claudes("waiting", "s1");
+        board = board.SetParent(waiting, parent, clock).Value;
+        board = board.Ask(waiting, "which bank?", clock).Value;
+        var plain = Under(parent, "plain");
+        var other = Note("other");
+
+        Snooze(parent, TimeSpan.FromDays(1));
+
+        Assert.Equal(Get(parent).SnoozedUntil, Get(waiting).SnoozedUntil);
+        Assert.Equal(Get(parent).SnoozedUntil, Get(plain).SnoozedUntil);
+        Assert.False(Get(other).IsSnoozed);
+        Assert.Equal(0, TaskViews.Count(board, TaskFilter.WaitingOnYou, TaskWorkspaceFilter.All));
+    }
+
+    [Fact]
+    public void A_subtask_in_progress_or_snoozed_longer_on_its_own_stays_as_it_was()
+    {
+        var parent = Note("parent");
+        var working = Claudes("working", "s1");
+        board = board.SetParent(working, parent, clock).Value;
+        var later = Under(parent, "later");
+        Snooze(later, TimeSpan.FromDays(5));
+        var laterUntil = Get(later).SnoozedUntil;
+
+        Snooze(parent, TimeSpan.FromDays(1));
+
+        Assert.Equal(TaskStatus.InProgress, Get(working).Status);
+        Assert.False(Get(working).IsSnoozed);
+        Assert.Equal(laterUntil, Get(later).SnoozedUntil);
+    }
+
+    // Pickup never starts a snoozed task, so a subtask queued for Claude stays awake, or the family's work would stall.
+    [Fact]
+    public void A_subtask_queued_for_claude_stays_awake_and_one_snoozed_earlier_follows()
+    {
+        var parent = Note("parent");
+        var queued = Under(parent, "queued");
+        board = board.Assign(queued, Assignee.Claude, clock).Value;
+        var earlier = Under(parent, "earlier");
+        Snooze(earlier, TimeSpan.FromHours(1));
+
+        Snooze(parent, TimeSpan.FromDays(1));
+
+        Assert.Equal(TaskStatus.Backlog, Get(queued).Status);
+        Assert.False(Get(queued).IsSnoozed);
+        Assert.Equal(Get(parent).SnoozedUntil, Get(earlier).SnoozedUntil);
+    }
+
+    // The cascade sits in Replaced and Change, so a parent woken by a new question (Woken) brings its family too.
+    [Fact]
+    public void A_parent_woken_by_a_new_question_wakes_its_subtasks()
+    {
+        var parent = Claudes("parent", "s1");
+        board = board.Ask(parent, "first?", clock).Value;
+        var child = Under(parent, "child");
+        clock = clock.AddMinutes(1);
+        Snooze(parent, TimeSpan.FromDays(1));
+        Assert.True(Get(child).IsSnoozed);
+
+        board = board.Ask(parent, "and now?", clock).Value;
+
+        Assert.False(Get(parent).IsSnoozed);
+        Assert.False(Get(child).IsSnoozed);
+    }
+
+    [Fact]
+    public void Snoozing_the_parent_again_moves_the_subtasks_that_sleep_with_it()
+    {
+        var parent = Note("parent");
+        var child = Under(parent, "child");
+        Snooze(parent, TimeSpan.FromDays(3));
+        Snooze(parent, TimeSpan.FromHours(2));
+
+        Assert.Equal(clock + TimeSpan.FromHours(2), Get(child).SnoozedUntil.Value);
+    }
+
+    // A parent snoozed before this build: snoozing it to the same time again still sweeps its family.
+    [Fact]
+    public void Snoozing_a_parent_to_its_own_time_again_takes_an_awake_subtask_along()
+    {
+        var parent = Note("parent");
+        var until = clock.AddDays(1);
+        board = board.Snooze(parent, until, clock).Value;
+        var child = Under(parent, "child");
+        Assert.False(Get(child).IsSnoozed);
+
+        board = board.Snooze(parent, until, clock).Value;
+
+        Assert.Equal(until, Get(child).SnoozedUntil.Value);
+        Assert.Same(board, board.Snooze(parent, until, clock).Value);
+    }
+
+    [Fact]
+    public void Waking_a_parent_wakes_the_subtasks_that_slept_with_it_and_no_other()
+    {
+        var parent = Note("parent");
+        var child = Under(parent, "child");
+        var own = Under(parent, "own");
+        Snooze(parent, TimeSpan.FromDays(1));
+        Snooze(own, TimeSpan.FromDays(4));
+
+        board = board.Wake(parent, clock).Value;
+
+        Assert.False(Get(parent).IsSnoozed);
+        Assert.False(Get(child).IsSnoozed);
+        Assert.True(Get(own).IsSnoozed);
+    }
+
+    [Fact]
+    public void A_subtask_asking_wakes_alone_and_the_timer_wakes_the_family_together()
+    {
+        var parent = Note("parent");
+        var asker = Claudes("asker", "s1");
+        board = board.SetParent(asker, parent, clock).Value;
+        board = board.Ask(asker, "first?", clock).Value;
+        var quiet = Under(parent, "quiet");
+        clock = clock.AddMinutes(1);
+        Snooze(parent, TimeSpan.FromHours(1));
+
+        board = board.Ask(asker, "and now?", clock).Value;
+        Assert.False(Get(asker).IsSnoozed);
+        Assert.True(Get(parent).IsSnoozed);
+        Assert.True(Get(quiet).IsSnoozed);
+
+        board = board.WakeDue(clock.AddHours(1));
+        Assert.False(Get(parent).IsSnoozed);
+        Assert.False(Get(quiet).IsSnoozed);
+    }
+
     // --- what ends a snooze ----------------------------------------------------------------------------------------------
 
     [Fact]
