@@ -88,15 +88,52 @@ public static partial class GitHubCli
                 // The tasks a merged pull request's body says it fixes ride along (FixLinks, Deskbar task 29187cc1), read
                 // from the same answer: an open one's body can still change, so only a merge's is read.
                 .Bind(json => RunningChanges.ParseMerge(json)
-                    .Map(pr => (pr.State, pr.MergeCommit, pr.MergedAt, Fixes: pr.State == PullRequestState.Merged ? FixLinks.InPullJson(json) : [])))
+                    .Map(pr => (pr.State, pr.MergeCommit, pr.MergedAt, Fixes: pr.State == PullRequestState.Merged ? FixLinks.InPullJson(json) : [],
+                        StackedOn: StackedMerges.StackedOn(json))))
                 .Bind(pr => pr.State == PullRequestState.Merged && runningCommit.HasValue
-                    ? new ClaudeCli(gh.Value)
-                        .Run(["api", $"repos/{link.Owner}/{link.Repo}/compare/{pr.MergeCommit.Value}...{runningCommit.Value}?per_page=1", "--jq", ".status"], null, Timeout)
-                        .Bind(RunningChanges.Contains)
+                    ? (pr.StackedOn.HasNoValue
+                        ? Holds(gh.Value, link, pr.MergeCommit.Value, runningCommit.Value)
+                        // Merged into a feature branch: when its own merge commit is not in the running commit (or that
+                        // compare fails: the commit may live only on a deleted branch), the pull requests that carried
+                        // that branch decide (StackedMerges, Deskbar task c8383208). Asked only in this case, so a pull
+                        // request merged into the default branch costs nothing more.
+                        : StackedHolds(gh.Value, link, pr.MergeCommit.Value, pr.StackedOn.Value, pr.MergedAt, runningCommit.Value))
                         .Map(running => new PullRequestArrival(pr.State, running) { Fixes = pr.Fixes, MergedAt = pr.MergedAt })
                     // The merge time rides along for the deploy notices (DeployNotices.Margin, Deskbar task c5629563).
                     : Task.FromResult(Result.Success(new PullRequestArrival(pr.State, false) { Fixes = pr.Fixes, MergedAt = pr.MergedAt })))
             : Task.FromResult(Result.Failure<PullRequestArrival>("gh.exe is not on the PATH or in %ProgramFiles%\\GitHub CLI"));
+
+    // Whether the running commit holds `commit`, by GitHub's compare (RunningChanges.Contains). `per_page=1` keeps the
+    // compare's list of commits to one; only its status is read.
+    static Task<Result<bool>> Holds(string gh, PullRequestLink link, string commit, string runningCommit) =>
+        new ClaudeCli(gh)
+            .Run(["api", $"repos/{link.Owner}/{link.Repo}/compare/{commit}...{runningCommit}?per_page=1", "--jq", ".status"], null, Timeout)
+            .Bind(RunningChanges.Contains);
+
+    // Whether a stacked pull request runs: its own merge commit in the running commit, or else a carrier's (CarriedIn).
+    static async Task<Result<bool>> StackedHolds(string gh, PullRequestLink link, string mergeCommit, string branch,
+        Maybe<DateTimeOffset> mergedAt, string runningCommit) =>
+        await Holds(gh, link, mergeCommit, runningCommit) is { IsSuccess: true, Value: true }
+        || (await CarriedIn(gh, link, branch, mergedAt, runningCommit, StackedMerges.Depth)).GetValueOrDefault(false);
+
+    // Whether a pull request merged into `branch` at `mergedAt` runs, by the pull requests that carried that branch on
+    // (StackedMerges' THE RULE): each one whose head is the branch, merged at or after it, earliest first, until one's
+    // merge commit is in the running commit; one that is itself stacked is followed, `depth` links at most. No carrier,
+    // the depth spent, or a lookup that fails is "not running" (a success), as Deskbar said before it followed carriers.
+    static async Task<Result<bool>> CarriedIn(string gh, PullRequestLink link, string branch, Maybe<DateTimeOffset> mergedAt,
+        string runningCommit, int depth)
+    {
+        if (depth <= 0) return false;
+        var candidates = await new ClaudeCli(gh)
+            .Run(["api", StackedMerges.CarriersPath(link, branch), "--jq", StackedMerges.CarriersJq], null, Timeout)
+            .Bind(StackedMerges.ParseCarriers);
+        if (candidates.IsFailure) return false;
+        // One after another, stopping at the first that holds: most branches have exactly one carrier, so one compare.
+        return await StackedMerges.CarriersOf(candidates.Value, mergedAt).Aggregate(Task.FromResult(false),
+            async (sofar, carrier) => await sofar
+                || await Holds(gh, link, carrier.MergeCommit, runningCommit) is { IsSuccess: true, Value: true }
+                || (carrier.Stacked && await CarriedIn(gh, link, carrier.Base, carrier.MergedAt, runningCommit, depth - 1) is { IsSuccess: true, Value: true }));
+    }
 
     /// <summary>
     /// Whether the signed-in user may push to (and so merge in) a pull request's repository (task 4d890f8c; MergePermissions

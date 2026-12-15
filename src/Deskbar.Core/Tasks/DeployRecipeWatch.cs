@@ -152,7 +152,7 @@ public sealed class DeployRecipeWatch : IDisposable
         switch (verdict)
         {
             case RecipeVerdict.Matched matched:
-                tasks.RecipeMatched(task.Id, due.Recipe.SetAt, matched.Evidence, matched.Confirmed);
+                tasks.RecipeMatched(task.Id, due.Recipe.SetAt, matched.Evidence, matched.Confirmed, matched.Shown);
                 break;
             case RecipeVerdict.Dropped dropped:
                 tasks.RecipeDropped(task.Id, due.Recipe.SetAt, dropped.Reason);

@@ -607,6 +607,8 @@ public sealed class DeployRecipesTests : IDisposable
         using var watch = new Watch();
         Assert.True(watch.Tasks.Ask(watch.Id, "Redeploy the portal stack", "s1", deploy: true).IsSuccess);
         Assert.True(watch.Tasks.SetDeployRecipe(watch.Id, [Page], Maybe<string>.None).IsSuccess);
+        // The line a session leaves when it hands the deploy over (Deskbar task c8383208): it must not outlive the deploy.
+        Assert.True(watch.Tasks.SetStatusLine(watch.Id, "Released; waits for the portal redeploy").IsSuccess);
         Assert.Contains(watch.Task.Comments, c => c.ByDeskbar && c.Markdown == $"Deskbar checks {Page} for this change every 5 minutes.");
         watch.Pages[Page] = $"<html>{Body}</html>";
         watch.GitHub[Portal.Key] = Holds;
@@ -618,6 +620,7 @@ public sealed class DeployRecipesTests : IDisposable
         Assert.Equal(TaskStatus.Done, task.Status);
         Assert.True(task.Question.HasNoValue);
         Assert.Equal($"Deskbar read {Body} at {Page}, which holds iam.ge #618", task.Deployed.Single().Note);
+        Assert.Equal($"Live in {Body}", task.StatusLine);
         Assert.IsType<DeployRecipeState.Matched>(task.DeployRecipe.Value.State);
         Assert.Contains(task.Comments, c => c.ByDeskbar && c.Markdown.EndsWith("Marked deployed and done.", StringComparison.Ordinal));
         Assert.All(task.Comments.Where(c => c.Asks), c => Assert.True(c.Settled.HasValue));
@@ -625,6 +628,13 @@ public sealed class DeployRecipesTests : IDisposable
         // The whole point: no road that wakes a session was taken.
         Assert.Empty(watch.Wakes);
     }
+
+    [Theory]
+    [InlineData(new[] { "2026.12.15.59-c453122" }, 0, "Live in 2026.12.15.59-c453122")]
+    [InlineData(new[] { "2026.12.15.59-c453122", "2026.12.15.13-34c50cb" }, 0, "Live in 2026.12.15.59-c453122, 2026.12.15.13-34c50cb")]
+    [InlineData(new[] { "2026.12.15.59-c453122" }, 1, "Live in 2026.12.15.59-c453122; 1 more to deploy")]
+    public void A_match_leaves_a_status_line_naming_what_the_pages_showed(string[] shown, int waiting, string line) =>
+        Assert.Equal(line, DeployRecipes.LiveLine(shown, Enumerable.Repeat(Stacks, waiting).ToArray()));
 
     [Fact]
     public void A_plain_question_stays_with_the_session_after_a_match()

@@ -811,12 +811,15 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// is finished, its deploy hand-over settled and the task marked done, only when its open question is a deploy
     /// hand-over or there is none (DeployRecipes.FinishesOnMatch) AND no merged pull request of it in any repository is
     /// still unreported after that (DeployRecipes.Unreported); otherwise the deploys and the thread line are all that
-    /// change. No session is woken. A recipe that is no longer that live one changes nothing.
+    /// change. No session is woken. A recipe that is no longer that live one changes nothing. A finished task's status
+    /// line becomes what the pages showed (DeployRecipes.LiveLine, <paramref name="shown"/>), so a line that said it waits
+    /// on the redeploy does not outlive the redeploy (Deskbar task c8383208).
     /// </summary>
-    public void RecipeMatched(Guid id, DateTimeOffset setAt, string evidence, IReadOnlyList<string> confirmed) =>
-        Automatically("when the deploy check found it running", () => RecipeMatchedNow(id, setAt, evidence, confirmed));
+    public void RecipeMatched(Guid id, DateTimeOffset setAt, string evidence, IReadOnlyList<string> confirmed,
+        IReadOnlyList<string>? shown = null) =>
+        Automatically("when the deploy check found it running", () => RecipeMatchedNow(id, setAt, evidence, confirmed, shown ?? []));
 
-    void RecipeMatchedNow(Guid id, DateTimeOffset setAt, string evidence, IReadOnlyList<string> confirmed)
+    void RecipeMatchedNow(Guid id, DateTimeOffset setAt, string evidence, IReadOnlyList<string> confirmed, IReadOnlyList<string> shown)
     {
         if (Board.Tasks.FirstOrDefault(t => t.Id == id) is not { IsOpen: true, HasLiveRecipe: true } task || task.DeployRecipe.Value.SetAt != setAt) return;
         var before = Board;
@@ -827,8 +830,12 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         var waiting = DeployRecipes.Unreported(stamped.Tasks.Single(t => t.Id == id), facts, SelfChecked);
         var finish = DeployRecipes.FinishesOnMatch(task) && waiting.Count == 0;
         trace?.Invoke($"deploy recipes: {Line(Board, id)} matched: {evidence}");
-        var matched = Board.RecipeDeployed(id, confirmed, evidence, finish, at)
+        var recorded = Board.RecipeDeployed(id, confirmed, evidence, finish, at)
             .RecipeMatched(id, setAt, evidence, DeployRecipes.MatchedLine(evidence, finish, waiting), at, makeId());
+        // The session's own line ("waits for the portal redeploy") is out of date the moment the page holds the merge, but
+        // only a FINISHED task's line is replaced (review finding): an unfinished one may hold a line Deskbar reads as state
+        // (a hold, a carry-on, a queued start) or one explaining the plain question it still waits on.
+        var matched = finish ? recorded.RewordStatusLine(id, DeployRecipes.LiveLine(shown, waiting)).GetValueOrDefault(recorded) : recorded;
         // A recipe's match is a deploy report too: the tasks this one fixes close with it (CloseFixed, Deskbar task 29187cc1).
         Commit(CloseFixed(matched, id, matched.FixesOf(id).Select(t => t.Id)));
         Announce(before, id, facts);

@@ -374,10 +374,12 @@ public static class AskedPullRequests
     // an OPEN pull request too (GitHub's test merge), so it is passed on only when merged, as gh's mergeCommit is.
     // Measured to print the same JSON as `gh pr view` for a merged, an open and a closed-unmerged pull request (Deskbar
     // #987, #992 and #823). `body` rides along for FixLinks (Deskbar task 29187cc1): the tasks a merged pull request
-    // says it fixes are read from the answer the watch already gets, so the link costs no call of its own. Parse and
+    // says it fixes are read from the answer the watch already gets, so the link costs no call of its own. `base` and
+    // `defaultBranch` ride along for StackedMerges (Deskbar task c8383208): a pull request merged into another feature
+    // branch runs when the one that carried that branch runs, not when its own merge commit does. Parse and
     // ParseMerge ignore it.
     public const string RestJq =
-        """{state: (if .merged then "MERGED" elif .state == "open" then "OPEN" else "CLOSED" end), closedAt: .closed_at, mergeCommit: (if .merged then {oid: .merge_commit_sha} else null end), body: .body}""";
+        """{state: (if .merged then "MERGED" elif .state == "open" then "OPEN" else "CLOSED" end), closedAt: .closed_at, mergeCommit: (if .merged then {oid: .merge_commit_sha} else null end), body: .body, base: .base.ref, defaultBranch: .base.repo.default_branch}""";
 
     /// <summary>
     /// What `gh pr view &lt;url&gt; --json state,closedAt` printed, read: the state and when it closed. Measured on
