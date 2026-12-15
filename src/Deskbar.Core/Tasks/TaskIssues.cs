@@ -27,9 +27,15 @@ namespace Deskbar.Core.Tasks;
 // 2026-12-10 13:27 UTC, and the filing session was never woken. So now the login alone no longer settles it: an unmarked
 // comment by one's own login is the other side's unless THIS TASK's sessions posted it. The PostToolUse hook reads the
 // comment link `gh issue comment` and `gh pr comment` print (Posted) and TaskService remembers those ids per task and
-// thread until a look has passed them. A task's own pull request (side Author) keeps the old rule: the PR comment watch
-// spec (2026-12-09, "Not in this design") left the person's own comments on their sessions' pull requests unheard, since
-// they talk to those sessions on the task.
+// thread until a look has passed them.
+//
+// A TASK'S OWN PULL REQUEST FOLLOWS THE SAME RULE (Deskbar task 384cf3ad). The PR comment watch spec (2026-12-09, "Not in
+// this design") used to leave the person's own comments on their sessions' pull requests unheard, on the reasoning that
+// they talk to those sessions on the task. The person asked otherwise ("will a comment on a pr or issue wake the
+// corresponding task? it should"): a remark written on GitHub, where the diff is, is as much for the session as one
+// written on the task. So side Author no longer keeps the login rule: an unmarked comment under one's own login wakes the
+// task's session unless its own sessions posted it (`posted`, with Step's PostHold covering a hook still on its way),
+// and the session's own answers carry the author marker anyway.
 //
 // Nothing here runs a process: GitHubCli asks gh, IssueWatchPoll decides when, TaskService keeps the memory. These are
 // the pure rules, tested without GitHub.
@@ -242,7 +248,8 @@ public static class TaskIssues
     /// <summary>
     /// Whether a comment is the other side's: it carries a Deskbar marker that is not this side's, or it carries none and
     /// either a login other than this machine's own GitHub login wrote it, or this login wrote it and it is not one of
-    /// <paramref name="posted"/>, the comments this task's own sessions posted (never for a task's own pull request). A
+    /// <paramref name="posted"/>, the comments this task's own sessions posted (a task's own pull request included, task
+    /// 384cf3ad). A
     /// claim comment (<see cref="InboxRules.ClaimOf"/>) is never the other side: it says which PC took the thread, it
     /// answers nothing (<see cref="IssueStep.Claims"/>). <paramref name="clicked"/> is <see cref="TaskIssue.Clicked"/>,
     /// which picks this side's marker (<see cref="OwnMarker(IssueSide, IssueKind, bool, bool)"/>), and so is
@@ -262,20 +269,19 @@ public static class TaskIssues
         // right there and stays: the inbox takes a same-login question only with it (InboxRules.Asks), so a merge asked of
         // one's own login on another PC needs it. The id is the one fact that cannot be mistaken, so it settles it first.
         !(posted?.Contains(comment.Id) ?? false) &&
-        // The marker line, first or last (MarkerOf, Deskbar-reports #60).
-        (HasMarker(comment.Body)
+        // The marker line, first or last (MarkerOf, Deskbar-reports #60). With none, the comment is the other side's
+        // whoever wrote it: task a0b3ec76 made one's own login on another PC (another Claude, or the person on GitHub)
+        // the other side unless this task's sessions posted it, which `posted` settled above, and task 384cf3ad extended
+        // that to a task's own pull request (see the top).
+        (!HasMarker(comment.Body)
             // Deskbar task 7e033766: a marker tells two sessions of ONE login apart, and nothing more. Two logins that
             // write the same marker (two Deskbars that each think they are the author side, or an older build on the
             // other end) are still two sides, so this side's own marker under another login wakes too. Without this,
             // a marker collision silences the other side for good, which is what stock #757 hit. A comment this task's
             // sessions posted stays theirs whatever login it shows (a `gh auth switch` or a repository's own GH_TOKEN after
             // `me` was learned), so a session never wakes on its own answer.
-            ? !HasMarker(comment.Body, OwnMarker(side, kind, clicked, reviews))
-                || !string.Equals(comment.Login, me, StringComparison.OrdinalIgnoreCase)
-            : !string.Equals(comment.Login, me, StringComparison.OrdinalIgnoreCase)
-                // Task a0b3ec76: one's own login on another PC (another Claude, or the person on GitHub) is the other
-                // side too, unless this task's sessions posted it. Side Author keeps the login rule (see the top).
-                || side != IssueSide.Author);
+            || !HasMarker(comment.Body, OwnMarker(side, kind, clicked, reviews))
+            || !string.Equals(comment.Login, me, StringComparison.OrdinalIgnoreCase));
 
     // The commands that post a comment, each as a command of its own anywhere in the line (the same rule as CommentCommand):
     // `gh issue comment`, `gh pr comment`, and `gh api` sending a body to a thread's comments, which is how some sessions
@@ -286,12 +292,13 @@ public static class TaskIssues
         @"(^|[;&|(){}\n]\s*)gh\s+((issue|pr)\s+comment\b|api\b[^;&|\n]*/(issues|pulls)/\d+/comments\b[^;&|\n]*(\s-[fF]\s*['""]?body=|--(raw-)?field\s+['""]?body=|--input\b))",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    // The link a post leaves in the output: an issue or pull request link, then #issuecomment-<id>. Review finding 3: only
+    // The link a post leaves in the output: an issue or pull request link, then #issuecomment-<id>, or #discussion_r<id>
+    // for a comment on a line of a pull request's code (`gh api .../pulls/N/comments`, task 384cf3ad). Review finding 3: only
     // a link standing alone on its line (what `gh issue comment` and `gh pr comment` print) or as a JSON "html_url" value
     // (what `gh api` prints for the comment it made) counts, so a compound line's `gh issue view --json comments` cannot
     // pass another PC's comment off as this session's own.
     static readonly Regex PostedLink = new(
-        @"(^[ \t]*|""html_url""\s*:\s*"")https?://github\.com/(?<owner>[A-Za-z0-9_.-]+)/(?<repo>[A-Za-z0-9_.-]+)/(?<kind>issues|pull)/(?<number>\d+)#issuecomment-(?<id>\d+)(?=[ \t]*\r?$|"")",
+        @"(^[ \t]*|""html_url""\s*:\s*"")https?://github\.com/(?<owner>[A-Za-z0-9_.-]+)/(?<repo>[A-Za-z0-9_.-]+)/(?<kind>issues|pull)/(?<number>\d+)#(issuecomment-|discussion_r)(?<id>\d+)(?=[ \t]*\r?$|"")",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline);
 
     /// <summary>
@@ -322,6 +329,23 @@ public static class TaskIssues
     /// local clock a little behind GitHub's.
     /// </summary>
     public static readonly TimeSpan PostHold = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// How long a comment on a line of a pull request's code waits before a look tells it or marks it (task 384cf3ad, Step):
+    /// time for every review submitted in the same second to show in the reviews read, which dates its line comments.
+    /// </summary>
+    public static readonly TimeSpan LineSettle = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// The ids, among what this look read, that <paramref name="issue"/> (a step's outcome) has passed: conversation comments
+    /// at or below its LastComment and line comments at or before its line mark. TaskService forgets a posted id only once
+    /// it is among these (second review, finding 1): line comment ids run in a sequence of their own, far below comment
+    /// ids, so "at or below LastComment" alone would forget a posted line comment before its own mark passed it.
+    /// </summary>
+    public static IReadOnlySet<long> Passed(TaskIssue issue, IssueFacts facts) =>
+        facts.Comments.Where(c => c.Id <= (issue.LastComment ?? 0)).Select(c => c.Id)
+            .Concat(issue.LastLineAt is null ? [] : (facts.LineComments ?? []).Where(l => !LineNew(l, issue)).Select(l => l.Id))
+            .ToHashSet();
 
     /// <summary>
     /// Whether a comment may wake a session at all. Anyone can comment on a public repository, and what a comment says
@@ -408,6 +432,48 @@ public static class TaskIssues
         var newestReview = facts.Reviews is null
             ? issue.LastReview
             : Math.Max(reviews.Count == 0 ? 0 : reviews.Max(r => r.Id), issue.LastReview ?? 0);
+        // Deskbar task 384cf3ad: a pull request's comments on LINES OF THE CODE (facts.LineComments, null when they were
+        // not read). GitHub stamps such a comment's id and created_at when it is DRAFTED, and shows it to others only when
+        // its review is submitted, so neither can mark what was told: a review drafted for an hour, submitted after a quick
+        // line comment of someone else's, would sit below that comment's id and never be told. Parse therefore dates each
+        // line comment by its review's submission, and the mark is that time (LastLineAt) with the newest id at that very
+        // second (LastLineComment), so two reviews submitted in one second are both told.
+        //
+        // Whose a line comment is: on a task's OWN pull request the comments' rule (FromOtherSide with `posted`, the hook
+        // learning the `#discussion_r` ids a session posts), since the person reviewing their session's work on GitHub
+        // writes exactly there, and a young unclaimed one under this login is held as a comment is (PostHold). On every
+        // other side the reviews' rule, so a reviewing session's unmarked line comments never wake it.
+        var author = issue.Side == IssueSide.Author;
+        var allLines = facts.LineComments ?? [];
+        var lineHeldAt = author && tells && now is { } lineNow
+            ? allLines
+                .Where(l => l.Created > lineNow - PostHold && LineNew(l, issue) && MaybeOwnPost(l, issue, me, posted))
+                .Select(l => l.Created)
+                .Min()
+            : null;
+        // Second review, finding 2: a review submitted in the very second a look reads the reviews may miss that read, and
+        // its line comments (dropped by Parse) can carry a lower id than one the mark takes from that second, which would
+        // leave them below the mark for good. So with a clock, a line comment submitted in the last LineSettle waits a look.
+        var lines = allLines
+            .Where(l => (lineHeldAt is not { } heldAt || l.Created < heldAt) && (now is not { } settleNow || l.Created <= settleNow - LineSettle))
+            .ToArray();
+        var lineWindow = issue.LastLineAt is not null
+            ? lines.Where(l => LineNew(l, issue)).ToArray()
+            : issue.LastComment is null && issue.Since is { } lineSince
+                ? lines.Where(l => l.Created > lineSince).ToArray()
+                : [];
+        var freshLines = tells
+            ? lineWindow.Where(l => author
+                ? FromOtherSide(l, issue.Side, me, issue.Link.Kind, posted, issue.Clicked, issue.Reviews)
+                : ReviewFromOtherSide(l, OwnMarker(issue), me)).ToArray()
+            : [];
+        // The newest line comment seen, by (submitted, id); with none seen the mark only learns that the read happened.
+        var newestLine = lines.OrderBy(l => l.Created).ThenBy(l => l.Id).LastOrDefault();
+        var (lineAt, lineId) = facts.LineComments is null
+            ? (issue.LastLineAt, issue.LastLineComment)
+            : newestLine is not null && LineNew(newestLine, issue)
+                ? (newestLine.Created, newestLine.Id)
+                : (issue.LastLineAt ?? DateTimeOffset.MinValue, issue.LastLineComment ?? 0);
         var claims = issue.Side is IssueSide.Filed or IssueSide.Asked or IssueSide.Briefing
             ? window.Where(c => Trusted(c) && InboxRules.ClaimOf(c.Body).HasValue).ToArray()
             : issue.Side == IssueSide.Picked && unclaimed
@@ -422,15 +488,24 @@ public static class TaskIssues
         var tellsState = issue.Side is not (IssueSide.Author or IssueSide.Briefing) && !(issue.Side == IssueSide.Asked && issue.LastComment is null);
         var closed = tellsState && facts.Closed && !issue.Closed ? Maybe.From(facts.StateReason) : Maybe<string>.None;
         var reopened = tellsState && !facts.Closed && issue.Closed;
-        // Comments and reviews told together, in the order they were written.
-        var told = fresh.Concat(freshReviews).OrderBy(c => c.Created ?? DateTimeOffset.MinValue).ToArray();
-        return new IssueStep(issue with { LastComment = newest, Closed = facts.Closed, LastReview = newestReview }, told, closed)
+        // Comments, reviews and comments on lines of the code told together, in the order they were written.
+        var told = fresh.Concat(freshReviews).Concat(freshLines).OrderBy(c => c.Created ?? DateTimeOffset.MinValue).ToArray();
+        return new IssueStep(issue with { LastComment = newest, Closed = facts.Closed, LastReview = newestReview,
+                LastLineAt = lineAt, LastLineComment = lineId },
+            told, closed)
         {
             Reopened = reopened,
             Merged = closed.HasValue && facts.Merged,
             Claims = claims,
         };
     }
+
+    // Whether a line comment comes after the task's line mark (Step): submitted later, or in the same second with a higher
+    // id. With no mark yet everything is after it.
+    static bool LineNew(IssueComment line, TaskIssue issue) =>
+        issue.LastLineAt is not { } at
+        || line.Created > at
+        || (line.Created == at && line.Id > (issue.LastLineComment ?? 0));
 
     // WHOSE A REVIEW IS (Deskbar-reports #109). The comments' rule, with one difference: an UNMARKED review under this
     // machine's own login is always this side's, on every side. The PostToolUse hook learns the comments a session posts
@@ -449,7 +524,7 @@ public static class TaskIssues
 
     // A comment the other side's rule counts only because this task may not have been told yet that it posted it: under
     // this machine's own login and, without being among `posted`, the other side's (review finding 1, Step's hold). That
-    // covers the unmarked comment on any side but Author, as before, and since Deskbar-reports #114 also a comment under
+    // covers the unmarked comment on every side (a task's own pull request too since task 384cf3ad), and since Deskbar-reports #114 also a comment under
     // this login carrying a marker other than this side's: a session that wrote the wrong marker is told it posted the
     // comment by the hook, and the hold gives the hook its time. Such a comment from a second session of this login is
     // the other side's after all, and reaches its session one look later.
@@ -479,7 +554,10 @@ public static class TaskIssues
 
     /// <summary>The thread line a new comment becomes on the task, so the person reads it in Deskbar.</summary>
     public static string Note(IssueLink link, IssueComment comment) =>
-        $"On [{link.Label}]({comment.Url}), {comment.Login} {(comment.Review.Length == 0 ? "wrote" : $"left {ReviewWords(comment)}")}:\n\n{Text(comment)}";
+        $"On [{link.Label}]({comment.Url}), {comment.Login} {(comment.Path.Length > 0 ? $"wrote on {LineWords(comment)}" : comment.Review.Length == 0 ? "wrote" : $"left {ReviewWords(comment)}")}:\n\n{Text(comment)}";
+
+    // Where a comment on a line of the code sits (task 384cf3ad), as a line or a nudge names it: the file, in code style.
+    static string LineWords(IssueComment comment) => $"a line of `{comment.Path}`";
 
     /// <summary>
     /// The thread line the issue or pull request closing becomes on the task: "was merged" for a pull request that
@@ -509,7 +587,7 @@ public static class TaskIssues
 
     static string Nudge(IssueLink link, IssueStep step, string kind) =>
         string.Join("\n\n", (step.Reopened ? [$"The {kind} [{link.Label}]({link.Url}) was reopened."] : Array.Empty<string>())
-            .Concat(step.NewComments.Select(c => $"New on the {kind} [{link.Label}]({c.Url}), from the other side ({c.Login}{(c.Review.Length == 0 ? "" : $", {ReviewWords(c)}")}):\n\n{Text(c)}"))
+            .Concat(step.NewComments.Select(c => $"New on the {kind} [{link.Label}]({c.Url}), from the other side ({c.Login}{(c.Path.Length > 0 ? $", on {LineWords(c)}" : c.Review.Length == 0 ? "" : $", {ReviewWords(c)}")}):\n\n{Text(c)}"))
             .Concat(step.ClosedReason.HasValue ? [$"The {kind} [{link.Label}]({link.Url}) {ClosedWords(step.ClosedReason.Value, step.Merged)}."] : []))
         + $"\n\nDeskbar watches this {kind} for you: carry on as your instructions for it say, and end your turn when you are waiting on the other side again."
         + AnswerHint(step.Issue);
@@ -548,7 +626,15 @@ public static class TaskIssues
     /// As <see cref="Parse(string, string)"/>, with a pull request's reviews (Deskbar-reports #109) as JSON lines through
     /// <see cref="ReviewsJq"/>; null when they were not asked for (an issue), which leaves <see cref="IssueFacts.Reviews"/> null.
     /// </summary>
-    public static Result<IssueFacts> Parse(string issueJson, string commentLines, string? reviewLines)
+    public static Result<IssueFacts> Parse(string issueJson, string commentLines, string? reviewLines) =>
+        Parse(issueJson, commentLines, reviewLines, null);
+
+    /// <summary>
+    /// As <see cref="Parse(string, string, string?)"/>, with a pull request's comments on lines of the code (task 384cf3ad)
+    /// as JSON lines through <see cref="LineCommentsJq"/>; null when they were not read, which leaves
+    /// <see cref="IssueFacts.LineComments"/> null.
+    /// </summary>
+    public static Result<IssueFacts> Parse(string issueJson, string commentLines, string? reviewLines, string? lineCommentLines)
     {
         try
         {
@@ -560,7 +646,13 @@ public static class TaskIssues
             // (null while open or closed unmerged). An issue has no such object: never merged.
             var merged = root.TryGetProperty("pull_request", out var pr) && pr.ValueKind == JsonValueKind.Object
                 && pr.TryGetProperty("merged_at", out var at) && at.ValueKind == JsonValueKind.String;
-            return new IssueFacts(closed, reason, Lines(commentLines), merged, reviewLines is null ? null : Lines(reviewLines));
+            var reviews = reviewLines is null ? null : Lines(reviewLines);
+            return new IssueFacts(closed, reason, Lines(commentLines), merged,
+                // A COMMENTED review with no text of its own is only the wrapper GitHub makes around line comments (and
+                // each reply in a thread on a line): told through those comments, never on its own (ReviewsJq).
+                reviews?.Where(r => r.Review != "COMMENTED" || r.Body.Length > 0).ToArray(),
+                // Line comments are dated by their review's submission (Step), so they need the reviews read too.
+                lineCommentLines is null || reviews is null ? null : LineCommentLines(lineCommentLines, reviews));
         }
         catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
         {
@@ -568,8 +660,9 @@ public static class TaskIssues
         }
     }
 
-    // JSON lines of {id, login, body, url, created, association, bot} (CommentsJq), and for a review also its state
-    // (ReviewsJq's "review"), read into IssueComments. Throws what Parse catches when a line does not read.
+    // JSON lines of {id, login, body, url, created, association, bot} (CommentsJq), for a review also its state
+    // (ReviewsJq's "review") and for a comment on a line of the code its file (LineCommentsJq's "path"), read into
+    // IssueComments. Throws what Parse catches when a line does not read.
     static IssueComment[] Lines(string lines) =>
         lines.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(line =>
@@ -585,9 +678,31 @@ public static class TaskIssues
                         : null,
                     e.TryGetProperty("association", out var a) && a.ValueKind == JsonValueKind.String ? a.GetString()! : "",
                     e.TryGetProperty("bot", out var bt) && bt.ValueKind == JsonValueKind.True,
-                    e.TryGetProperty("review", out var rv) && rv.ValueKind == JsonValueKind.String ? rv.GetString()! : "");
+                    e.TryGetProperty("review", out var rv) && rv.ValueKind == JsonValueKind.String ? rv.GetString()! : "",
+                    e.TryGetProperty("path", out var pt) && pt.ValueKind == JsonValueKind.String ? pt.GetString()! : "");
             })
             .ToArray();
+
+    // A pull request's line comments (LineCommentsJq), each dated by when its review was submitted (`reviewId` against the
+    // reviews read beside them), since its own created_at is when it was drafted (Step). One whose review is not among them
+    // (still a draft, or submitted after the reviews were read) is left for the next look.
+    static IssueComment[] LineCommentLines(string lines, IReadOnlyList<IssueComment> reviews)
+    {
+        // DistinctBy: a list that shifts between pages can name one review twice (second review, finding 4).
+        var submitted = reviews.Where(r => r.Created is not null).DistinctBy(r => r.Id).ToDictionary(r => r.Id, r => r.Created!.Value);
+        return lines.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(line =>
+            {
+                using var c = JsonDocument.Parse(line);
+                return c.RootElement.TryGetProperty("reviewId", out var r) && r.ValueKind == JsonValueKind.Number
+                    && submitted.TryGetValue(r.GetInt64(), out var at)
+                    ? Lines(line)[0] with { Created = at }
+                    : null;
+            })
+            .Where(l => l is not null)
+            .Select(l => l!)
+            .ToArray();
+    }
 
     /// <summary>
     /// Whether gh's answer for <c>repos/o/r/issues/n</c> is a pull request (it carries a pull_request object), whose reviews
@@ -612,11 +727,20 @@ public static class TaskIssues
 
     /// <summary>
     /// gh's --jq for a pull request's reviews (<c>repos/o/r/pulls/n/reviews</c>, Deskbar-reports #109): the comment shape of
-    /// <see cref="CommentsJq"/> plus the review's state. A PENDING review is a draft only its writer sees, left out. So is
-    /// a COMMENTED review with no text: GitHub makes one for every single comment on a line of the code and every reply in
-    /// such a thread, and since those line comments are not read, each would wake the session with nothing to say.
+    /// <see cref="CommentsJq"/> plus the review's state. A PENDING review is a draft only its writer sees, left out. A
+    /// COMMENTED review with no text is read (its submission dates its line comments, task 384cf3ad) but never told:
+    /// GitHub makes one for every single comment on a line of the code and every reply in such a thread, and those line
+    /// comments (<see cref="LineCommentsJq"/>) tell what was said (Parse).
     /// </summary>
-    public const string ReviewsJq = ".[] | select(.state != \"PENDING\" and (.state != \"COMMENTED\" or ((.body // \"\") | length) > 0)) | {id, login: .user.login, body: (.body // \"\"), url: .html_url, created: .submitted_at, association: .author_association, bot: (.user.type == \"Bot\"), review: .state}";
+    public const string ReviewsJq = ".[] | select(.state != \"PENDING\") | {id, login: .user.login, body: (.body // \"\"), url: .html_url, created: .submitted_at, association: .author_association, bot: (.user.type == \"Bot\"), review: .state}";
+
+    /// <summary>
+    /// gh's --jq for a pull request's comments on lines of the code (<c>repos/o/r/pulls/n/comments</c>, Deskbar task
+    /// 384cf3ad): the comment shape of <see cref="CommentsJq"/> plus the file the comment sits on and the review it was
+    /// submitted with, whose submission dates it (Parse). Replies in a thread on a line are comments of the same list, so
+    /// they are told too.
+    /// </summary>
+    public const string LineCommentsJq = ".[] | {id, login: .user.login, body, url: .html_url, created: .created_at, association: .author_association, bot: (.user.type == \"Bot\"), path, reviewId: .pull_request_review_id}";
 
     /// <summary>
     /// The REST path that lists a repository's issues and pull requests updated since a time, open and closed (PR comment
@@ -747,8 +871,13 @@ public enum IssueSide { Filed, Picked, Author, Asked, Briefing }
 // <login>'s Claude on <PC>", which says nothing of what is being done. Until this is true, every prompt line asks the
 // session to open with a comment saying it has started and what it understood (SessionBriefing.ColleagueHint). Kept on
 // the board, not in memory, so a restart does not ask a second time.
+//
+// LastLineAt and LastLineComment (Deskbar task 384cf3ad): how far a look has passed a pull request's comments on LINES OF
+// THE CODE, as the submission time of the newest one's review and that comment's id (TaskIssues.Step says why a time and
+// not an id). Null until the first look that reads them (MinValue and 0 once a look read none); a thread looked at before
+// (LastComment set) only learns where they stand on that look, so an upgrade wakes nobody with old line comments.
 public sealed record TaskIssue(IssueLink Link, IssueSide Side, long? LastComment, bool Closed, DateTimeOffset? Since = null, bool Clicked = false,
-    bool Reviews = false, long? LastReview = null, bool Announced = false);
+    bool Reviews = false, long? LastReview = null, bool Announced = false, DateTimeOffset? LastLineAt = null, long? LastLineComment = null);
 
 /// <summary>A comment a task's own session posted on a thread, as its command's output named it (task a0b3ec76).</summary>
 public sealed record PostedComment(IssueLink Link, long Id);
@@ -756,19 +885,21 @@ public sealed record PostedComment(IssueLink Link, long Id);
 /// <summary>
 /// One comment on an issue: GitHub's id, who wrote it, its text, its link and when it was written. A pull request review
 /// (Deskbar-reports #109) is read into the same shape with <paramref name="Review"/> set to GitHub's state for it
-/// (APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED); a comment leaves it empty.
+/// (APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED); a comment leaves it empty. A comment on a line of a pull request's
+/// code (task 384cf3ad) carries <paramref name="Path"/>, the file it sits on; every other comment leaves it empty.
 /// </summary>
 public sealed record IssueComment(long Id, string Login, string Body, string Url, DateTimeOffset? Created = null, string Association = "", bool Bot = false,
-    string Review = "");
+    string Review = "", string Path = "");
 
 /// <summary>
 /// What GitHub says about one issue or pull request now: closed or not, why (completed, not_planned, or ""), every
 /// comment, and for a pull request whether it merged (false for an issue, and by default, so older callers read on).
 /// <paramref name="Reviews"/> are a pull request's submitted reviews (Deskbar-reports #109), each an IssueComment with its
-/// Review state; empty for an issue, and by default.
+/// Review state; empty for an issue, and by default. <paramref name="LineComments"/> are a pull request's comments on lines
+/// of its code (task 384cf3ad), each with its Path; null when they were not read (an issue, or a token that cannot).
 /// </summary>
 public sealed record IssueFacts(bool Closed, string StateReason, IReadOnlyList<IssueComment> Comments, bool Merged = false,
-    IReadOnlyList<IssueComment>? Reviews = null);
+    IReadOnlyList<IssueComment>? Reviews = null, IReadOnlyList<IssueComment>? LineComments = null);
 
 /// <summary>One look's outcome: the issue to remember, the other side's new comments, and the close reason when it just closed.</summary>
 public sealed record IssueStep(TaskIssue Issue, IReadOnlyList<IssueComment> NewComments, Maybe<string> ClosedReason)
