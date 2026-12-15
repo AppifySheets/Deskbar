@@ -389,6 +389,13 @@ sealed class CommentWaker : IDisposable
     /// </summary>
     public Func<Guid, bool>? Moving { get; init; }
 
+    /// <summary>
+    /// Deskbar's own message went into the inbox of an idle session with a live waiter (Deskbar task 02a17107): the task,
+    /// the session and the moment just before the hand-over, for ClaudeSessions.ExpectTurn, which says on the task when
+    /// no turn follows. None, nothing watches it.
+    /// </summary>
+    public Action<Guid, string, DateTimeOffset>? HandedOver { get; init; }
+
     // How long ago a hosted session's running turn began, by its hooks here, when the server's rows say it is in one.
     Maybe<TimeSpan> HostedTurnAge(TaskSession session) =>
         ToServerInTurn?.Invoke(session.Id) == true && TurnRunning(session.Id) is { HasValue: true } began
@@ -1337,6 +1344,7 @@ sealed class CommentWaker : IDisposable
                     // that turn away from the wake that started it (ReserveStop.ExemptWakeAt).
                     var intoTurn = midTurn.HasValue
                         || listed.Any(agent => agent.SessionId == sessionId && InTurn(agent));
+                    var handedAt = tasks.Now;
                     Into(taskId, sessionId, message, delivery.Reason, recorded: delivery.Retrying is null, turnBegan: midTurn,
                         intoTurn: intoTurn, comment: CommentOf(delivery));
                     // Into the inbox of a running session with a live waiter: that waiter takes it within seconds and ends.
@@ -1353,6 +1361,15 @@ sealed class CommentWaker : IDisposable
                     if (delivery.ByUser && delivery.Retrying is null && midTurn.HasNoValue && !Lapsed(sessionId) && !underCard
                         && listed.Any(agent => agent.SessionId == sessionId && agent is { HasProcess: true, Busy: false }))
                         AwaitPickup(taskId, sessionId, message, delivery);
+                    // DESKBAR'S OWN MESSAGE handed to an idle session's live waiter is expected to start a turn too (Deskbar
+                    // task 02a17107, Deskbar-reports #116: four red-main nudges sat behind Claude Code's account picker for
+                    // 26 minutes and nothing said so). ClaudeSessions watches it with the resume's rules (ResumeLanding) and
+                    // says on the task what the screen waits on when no turn comes. Stamped with the moment before the
+                    // hand-over (handedAt), since the waiter may start the turn before this line runs. The user's own
+                    // comments have AwaitPickup above; a session in a turn reads it at its Stop, which needs no watch.
+                    if (!delivery.ByUser && delivery.Retrying is null && midTurn.HasNoValue && !Lapsed(sessionId) && !underCard
+                        && listed.Any(agent => agent.SessionId == sessionId && agent is { HasProcess: true, Busy: false } && !InTurn(agent)))
+                        HandedOver?.Invoke(taskId, sessionId, handedAt);
                     // The user's own message into an inbox nothing reads, of an idle window (task 9884f7ec): said, not
                     // left silent. See UnwakeableLine.
                     // The inbox's own word (review of the branch), not the waker's Lapsed, which also counts a session

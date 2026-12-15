@@ -78,4 +78,38 @@ public class ResumeLandingTests
     [Fact]
     public void The_account_note_says_what_to_pick() =>
         Assert.Contains("pick Continue", ResumeLanding.Note(ScreenWait.OtherAccount));
+    // Deskbar task 02a17107: a message handed to a live waiter, and a hosted session's, are said the same way.
+
+    [Fact]
+    public void A_hand_over_note_says_the_message_reached_the_session() =>
+        Assert.StartsWith("Deskbar's message reached the session, but it has not started a turn: Claude Code is asking which account",
+            ResumeLanding.Note(ScreenWait.OtherAccount, LandingRoad.Handover, Maybe<string>.None));
+
+    [Fact]
+    public void A_hosted_note_names_the_server_to_open_it_on() =>
+        Assert.Contains("Open the session on IT-PC094 and answer it",
+            ResumeLanding.Note(ScreenWait.Picker, LandingRoad.Handover, Maybe.From("IT-PC094")));
+
+    [Fact]
+    public void The_resume_note_is_unchanged_by_the_road_overload() =>
+        Assert.Equal(ResumeLanding.Note(ScreenWait.Unknown), ResumeLanding.Note(ScreenWait.Unknown, LandingRoad.Resume, Maybe<string>.None));
+
+    [Theory]
+    [InlineData(ScreenWait.OtherAccount)]
+    [InlineData(ScreenWait.Picker)]
+    [InlineData(ScreenWait.Unknown)]
+    public void A_screen_wait_survives_the_screen_acts_road(ScreenWait wait) =>
+        Assert.Equal(wait, ResumeLanding.FromRoad(ResumeLanding.RoadOf(wait)));
+
+    [Fact]
+    public void A_road_this_build_does_not_know_reads_as_unknown() =>
+        Assert.Equal(ScreenWait.Unknown, ResumeLanding.FromRoad("some-newer-wait"));
+
+    [Fact]
+    public void A_hosted_session_is_stuck_only_running_idle_and_past_its_start() =>
+        Assert.Equal((true, false, false, false),
+            (ResumeLanding.HostedStuck(running: true, busy: false, waitsAtStart: false),
+             ResumeLanding.HostedStuck(running: true, busy: true, waitsAtStart: false),
+             ResumeLanding.HostedStuck(running: true, busy: false, waitsAtStart: true),
+             ResumeLanding.HostedStuck(running: false, busy: false, waitsAtStart: false)));
 }
