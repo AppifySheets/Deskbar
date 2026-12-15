@@ -779,6 +779,31 @@ public class MarkdownBlocksTests
             new Deskbar.Core.Tasks.CommandToRun("gh run list", Deskbar.Core.Tasks.CommandShell.PowerShell)], ran);
     });
 
+    // Deskbar task 385a564c ("pressing run usually does nothing the first time"): the chat moves the button under a still
+    // pointer between the press and the release, which gave it a MouseLeave that disarmed it. Now the press holds the
+    // mouse, so neither a MouseLeave nor a capture lost to a redraw that replaced the button loses the run, and the
+    // release after a lost capture does not run it a second time.
+    [Fact]
+    public void A_press_on_the_run_button_runs_once_whatever_moves_before_the_release() => StaThread.Run(() =>
+    {
+        var (runner, ran) = Runner();
+        var buttons = RunButtons(MarkdownBlocks.Render("! git status\n\n! git log", note: _ => { }, run: runner));
+        Assert.Equal(2, buttons.Count);
+        static void Raise(UIElement element, RoutedEvent routed) =>
+            element.RaiseEvent(routed == UIElement.MouseLeftButtonDownEvent || routed == UIElement.MouseLeftButtonUpEvent
+                ? new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left) { RoutedEvent = routed }
+                : new System.Windows.Input.MouseEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0) { RoutedEvent = routed });
+
+        // The page slides the button away mid-click: the release still runs it.
+        new[] { UIElement.MouseLeftButtonDownEvent, UIElement.MouseLeaveEvent, UIElement.MouseLeftButtonUpEvent }.ToList()
+            .ForEach(routed => Raise(buttons[0], routed));
+        // A redraw takes the button, and its capture, before the release: the press runs once, and the release runs nothing more.
+        new[] { UIElement.MouseLeftButtonDownEvent, UIElement.LostMouseCaptureEvent, UIElement.MouseLeftButtonUpEvent }.ToList()
+            .ForEach(routed => Raise(buttons[1], routed));
+
+        Assert.Equal(["git status", "git log"], ran.Select(r => r.Command));
+    });
+
     [Fact]
     public void A_bang_code_span_gets_the_button_and_other_code_does_not() => StaThread.Run(() =>
     {
