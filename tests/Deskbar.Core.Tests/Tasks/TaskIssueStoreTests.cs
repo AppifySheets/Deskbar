@@ -243,6 +243,26 @@ public sealed class TaskIssueStoreTests : IDisposable
         Assert.Null(issues.Single(i => i.Link.Number == 8).LastReview);
     }
 
+    // Deskbar task 384cf3ad: the mark of a pull request's comments on lines of the code (TaskIssue.LastLineComment)
+    // survives a save and a load, and a thread without one reads back without one.
+    [Fact]
+    public void The_line_comment_mark_round_trips()
+    {
+        var (board, task) = Made();
+        var pull = new IssueLink("o", "r", 7, IssueKind.PullRequest);
+        var other = new IssueLink("o", "r", 8, IssueKind.PullRequest);
+        var added = board.AddIssue(task.Id, pull, IssueSide.Author, clock).Value.AddIssue(task.Id, other, IssueSide.Author, clock).Value;
+        var looked = added.Tasks.Single().Issues.Single(i => i.Link.Number == 7) with { LastComment = 5, LastLineAt = clock, LastLineComment = 2617263482 };
+        var saved = added.RememberIssue(task.Id, looked).Value;
+
+        Assert.True(new JsonTaskStore(dir).Save(saved).IsSuccess);
+        var issues = new JsonTaskStore(dir).Load().Value.Tasks.Single().Issues;
+        Assert.Equal(2617263482, issues.Single(i => i.Link.Number == 7).LastLineComment);
+        Assert.Equal(clock, issues.Single(i => i.Link.Number == 7).LastLineAt);
+        Assert.Null(issues.Single(i => i.Link.Number == 8).LastLineComment);
+        Assert.Null(issues.Single(i => i.Link.Number == 8).LastLineAt);
+    }
+
     // Final review of PR 2, I1: the click-origin bit (TaskIssue.Clicked) survives a save and a load, is written only when
     // true, and anything but true reads as false.
     [Fact]

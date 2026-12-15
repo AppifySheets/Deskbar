@@ -575,7 +575,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         // Final review of PR 2, M1: an Unclaimed task (click-made, waiting for Start) hears claims on its Picked thread.
         var unclaimed = Board.Tasks.First(t => t.Id == taskId).Unclaimed;
         var step = TaskIssues.Step(issue, facts, me, posted.TryGetValue(key, out var ids) ? ids : null, now(), unclaimed, machine);
-        ForgetPosted(key, step.Issue.LastComment ?? 0);
+        ForgetPosted(key, TaskIssues.Passed(step.Issue, facts));
         ApplyIfChanged(Board.RememberIssue(taskId, step.Issue));
         // Deskbar task ea466083, review: the thread itself also says whether this side has written there. A comment under
         // this login ending with this side's marker counts as announced, which covers a task already in flight when this
@@ -636,11 +636,12 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
             ApplyIfChanged(Board.IssueAnnounced(taskId, c.Link));
         });
 
-    // Drops the posted ids a look has passed (at or below its newest comment): Step only ever tells comments above that.
-    void ForgetPosted(string key, long newest)
+    // Drops the posted ids a look has passed (TaskIssues.Passed): Step only ever tells comments beyond its marks. Passed
+    // names the ids themselves, since comments on lines of the code (task 384cf3ad) are numbered apart from comments.
+    void ForgetPosted(string key, IReadOnlySet<long> passed)
     {
         if (!posted.TryGetValue(key, out var ids)) return;
-        ids.RemoveWhere(id => id <= newest);
+        ids.RemoveWhere(passed.Contains);
         if (ids.Count == 0) posted.Remove(key);
     }
 

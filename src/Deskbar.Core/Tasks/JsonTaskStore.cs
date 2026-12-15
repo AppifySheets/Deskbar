@@ -375,8 +375,11 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
     // Announced: TaskIssue.Announced (Deskbar task ea466083), a session of the task has posted on the thread. Written only
     // when true and read like Clicked; an older build drops it on save, and the session is asked for its opening comment
     // once more on a colleague's issue.
+    // LastLineAt and LastLineComment: TaskIssue's mark of a pull request's comments on lines of the code (Deskbar task
+    // 384cf3ad). Written when set, like LastReview; an older build drops them on save, and the next look then only learns
+    // where those comments stand.
     sealed record IssueDto(string Url, string Side, long? LastComment, bool? Closed, DateTimeOffset? Since = null, bool? Clicked = null,
-        bool? Reviews = null, long? LastReview = null, bool? Announced = null);
+        bool? Reviews = null, long? LastReview = null, bool? Announced = null, DateTimeOffset? LastLineAt = null, long? LastLineComment = null);
 
     // TaskItem.DeployRecipe as stored (see the field above). Every part is nullable: the reader fills what it finds and
     // RecipeOf decides whether that is a recipe.
@@ -576,7 +579,7 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             t.AnsweredInReply.HasValue ? t.AnsweredInReply.Value.ToUniversalTime() : null,
             t.FirstWords.Length > 0 ? t.FirstWords : null,
             t.Issues.Count > 0
-                ? t.Issues.Select(i => new IssueDto(i.Link.Url, i.Side switch { IssueSide.Picked => "picked", IssueSide.Author => "author", IssueSide.Asked => "asked", IssueSide.Briefing => "briefing", _ => "filed" }, i.LastComment, i.Closed ? true : null, i.Since, i.Clicked ? true : null, i.Reviews ? true : null, i.LastReview, i.Announced ? true : null)).ToArray()
+                ? t.Issues.Select(i => new IssueDto(i.Link.Url, i.Side switch { IssueSide.Picked => "picked", IssueSide.Author => "author", IssueSide.Asked => "asked", IssueSide.Briefing => "briefing", _ => "filed" }, i.LastComment, i.Closed ? true : null, i.Since, i.Clicked ? true : null, i.Reviews ? true : null, i.LastReview, i.Announced ? true : null, i.LastLineAt, i.LastLineComment)).ToArray()
                 : null,
             t.WaitsForSubtasks ? true : null,
             t.HandedOver.Count > 0
@@ -720,7 +723,7 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             Issues = (d.Issues ?? [])
                 .SelectMany(i => TaskIssues.Thread(i.Url).Take(1).Select(link => new TaskIssue(link,
                     i.Side switch { "picked" => IssueSide.Picked, "author" => IssueSide.Author, "asked" => IssueSide.Asked, "briefing" => IssueSide.Briefing, _ => IssueSide.Filed },
-                    i.LastComment, i.Closed == true, i.Since, i.Clicked == true, i.Reviews == true, i.LastReview, i.Announced == true)))
+                    i.LastComment, i.Closed == true, i.Since, i.Clicked == true, i.Reviews == true, i.LastReview, i.Announced == true, i.LastLineAt, i.LastLineComment)))
                 .DistinctBy(i => i.Link.Key)
                 .ToArray(),
             // Deskbar task a23a93e4: absent, or anything but true, reads as not waiting.
@@ -915,7 +918,9 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
                     Part(entry, "clicked") is { ValueKind: JsonValueKind.True } ? true : null,
                     Part(entry, "reviews") is { ValueKind: JsonValueKind.True } ? true : null,
                     Part(entry, "lastReview") is { ValueKind: JsonValueKind.Number } lastReview && lastReview.TryGetInt64(out var r) ? r : null,
-                    Part(entry, "announced") is { ValueKind: JsonValueKind.True } ? true : null)
+                    Part(entry, "announced") is { ValueKind: JsonValueKind.True } ? true : null,
+                    Part(entry, "lastLineAt") is { ValueKind: JsonValueKind.String } lineAt && lineAt.TryGetDateTimeOffset(out var la) ? la : null,
+                    Part(entry, "lastLineComment") is { ValueKind: JsonValueKind.Number } lastLine && lastLine.TryGetInt64(out var l) ? l : null)
                 : null;
 
         static JsonElement? Part(JsonElement entry, string name) =>
@@ -938,6 +943,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
                 if (i.Reviews == true) writer.WriteBoolean("reviews", true);
                 if (i.LastReview is { } lastReview) writer.WriteNumber("lastReview", lastReview);
                 if (i.Announced == true) writer.WriteBoolean("announced", true);
+                if (i.LastLineAt is { } lastLineAt) writer.WriteString("lastLineAt", lastLineAt);
+                if (i.LastLineComment is { } lastLine) writer.WriteNumber("lastLineComment", lastLine);
                 writer.WriteEndObject();
             });
             writer.WriteEndArray();

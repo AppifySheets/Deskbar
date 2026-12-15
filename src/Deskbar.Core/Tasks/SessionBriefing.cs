@@ -946,10 +946,13 @@ public static class SessionBriefing
     // Nothing for a task without one, so other sessions read no extra words.
     // PR COMMENT WATCH: each thread is named with the marker its side starts comments with (TaskIssues.OwnMarker), since
     // two sessions of one login can tell their comments apart only by it, and a session resumed or started for a reply
-    // reads it here first. A task's OWN pull request (side Author) is named only once it had a comment (LastComment above
-    // 0): nearly every task has one, and a thread nobody wrote on would lengthen every prompt line for nothing.
+    // reads it here first. A task's OWN pull request (side Author) is named too, while open, from the start (Deskbar task
+    // 384cf3ad): an unmarked comment under the person's login there now wakes the session, so a comment the session posts
+    // in a way the hook cannot learn the id of (`gh pr close --comment`, a `gh api` post whose output was filtered, an MCP
+    // tool) would wake it with its own words unless it carries the author marker, and this is where it learns to write it.
+    // Closed or merged too, since IssueWatchPoll watches it until the task is Done.
     static string IssuesHint(TaskItem task) =>
-        task.Issues.Where(i => !i.Closed && (i.Side != IssueSide.Author || i.LastComment is > 0))
+        task.Issues.Where(i => !i.Closed || i.Side == IssueSide.Author)
             // The kind matters for a picked-up pull request (Claude inbox): it writes the author marker, not the executor's;
             // one a click on the Start a Deskbar task button put there (TaskIssue.Clicked) asks its owner, with the asker's, and
             // so does another login's one the inbox took for review (TaskIssue.Reviews, task 7e033766).

@@ -167,18 +167,28 @@ public static partial class GitHubCli
     /// (TaskIssues.IsPullRequest), not the stored link. When the reviews cannot be read (a token that may read issues but
     /// not pull requests), the look goes on with the comments alone: Reviews stays null, so the reviews' mark does not
     /// move past a review that was not read, and the comments are watched as they were before reviews were.
+    ///
+    /// Its comments on LINES OF THE CODE are read the same way (Deskbar task 384cf3ad), from <c>pulls/N/comments</c> through
+    /// <see cref="TaskIssues.LineCommentsJq"/>: a remark left on a line of the diff is a comment on the pull request as much
+    /// as one in its conversation, and it woke nobody. Each of the two optional reads fails on its own: what could not be
+    /// read stays null, so its mark does not move, and the rest is watched as before.
     public static Task<Result<IssueFacts>> Issue(IssueLink link) =>
         Find() is { HasValue: true } gh
             ? new ClaudeCli(gh.Value).Run(["api", $"repos/{link.Owner}/{link.Repo}/issues/{link.Number}"], null, Timeout)
                 .Bind(issue => new ClaudeCli(gh.Value)
                     .Run(["api", "--paginate", $"repos/{link.Owner}/{link.Repo}/issues/{link.Number}/comments?per_page=100", "--jq", TaskIssues.CommentsJq], null, Timeout)
-                    .Bind(comments => TaskIssues.IsPullRequest(issue)
-                        ? new ClaudeCli(gh.Value)
-                            .Run(["api", "--paginate", $"repos/{link.Owner}/{link.Repo}/pulls/{link.Number}/reviews?per_page=100", "--jq", TaskIssues.ReviewsJq], null, Timeout)
-                            .Map(reviews => TaskIssues.Parse(issue, comments, reviews))
-                            .Match(parsed => parsed, _ => TaskIssues.Parse(issue, comments))
-                        : Task.FromResult(TaskIssues.Parse(issue, comments))))
+                    .Bind(async comments => TaskIssues.IsPullRequest(issue)
+                        ? TaskIssues.Parse(issue, comments,
+                            await Optional(gh.Value, $"repos/{link.Owner}/{link.Repo}/pulls/{link.Number}/reviews?per_page=100", TaskIssues.ReviewsJq),
+                            await Optional(gh.Value, $"repos/{link.Owner}/{link.Repo}/pulls/{link.Number}/comments?per_page=100", TaskIssues.LineCommentsJq))
+                        : TaskIssues.Parse(issue, comments)))
             : Task.FromResult(Result.Failure<IssueFacts>("gh.exe is not on the PATH or in %ProgramFiles%\\GitHub CLI"));
+
+    // One of a pull request's optional reads for Issue (its reviews, its comments on lines of the code): every page through
+    // the given --jq, or null when gh could not answer, so the look goes on without it.
+    static async Task<string?> Optional(string gh, string path, string jq) =>
+        (await new ClaudeCli(gh).Run(["api", "--paginate", path, "--jq", jq], null, Timeout))
+            .Match(lines => (string?)lines, _ => null);
 
     /// <summary>
     /// The numbers of a repository's issues and pull requests updated since <paramref name="since"/> (PR comment watch,

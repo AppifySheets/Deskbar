@@ -595,9 +595,9 @@ public sealed class SessionBriefingTests
         Assert.Contains("briefs-tasks#9 is a colleague's request", plain);
     }
 
-    // PR comment watch (Task 5): each watched thread is named with the marker its side starts comments with. A task's own
-    // pull request (side Author) is named only once it had a comment, so every task with a pull request does not carry
-    // the extra words on every prompt line.
+    // PR comment watch (Task 5): each watched thread is named with the marker its side starts comments with. Since task
+    // 384cf3ad a task's own pull request (side Author) is named from the start, comment or not: the person's own unmarked
+    // comments there wake the session, so its own comments must carry the author marker.
     [Fact]
     public void PromptNamesEachWatchedThreadWithItsMarker()
     {
@@ -617,20 +617,25 @@ public sealed class SessionBriefingTests
         Assert.Single(text.Trim().Split('\n'));
         Assert.Contains("Deskbar watches stock#724 (end your comments with the line `<!-- deskbar:asker -->`)", text);
         Assert.Contains("shop#11 (end your comments with the line `<!-- deskbar:author -->`)", text);
-        Assert.DoesNotContain("shop#9", text);
-        Assert.DoesNotContain("shop#10", text);
+        Assert.Contains("shop#9 (end your comments with the line `<!-- deskbar:author -->`)", text);
+        Assert.Contains("shop#10 (end your comments with the line `<!-- deskbar:author -->`)", text);
     }
 
-    // A task whose only thread is its own pull request with no comment yet hears nothing about the comment watch.
+    // Task 384cf3ad: a task whose only thread is its own pull request, with no comment yet, is told its marker, and still
+    // after it merged (the watch goes on until the task is Done); another side's closed thread is not named.
     [Fact]
-    public void PromptSaysNothingOfAnOwnPullRequestWithoutComments()
+    public void PromptNamesAnOwnPullRequestWithoutCommentsEvenClosed()
     {
-        var task = Task("Shop task") with
+        var open = Task("Shop task") with
         {
             Issues = [new TaskIssue(new IssueLink("o", "shop", 9, IssueKind.PullRequest), IssueSide.Author, 0, false)],
         };
+        var merged = open with { Issues = [open.Issues[0] with { Closed = true }] };
+        var askedClosed = open with { Issues = [open.Issues[0] with { Side = IssueSide.Asked, Closed = true }] };
 
-        Assert.DoesNotContain("wakes you with", SessionBriefing.Prompt(Sid, task, Maybe<TaskItem>.None));
+        Assert.Contains("shop#9 (end your comments with the line `<!-- deskbar:author -->`)", SessionBriefing.Prompt(Sid, open, Maybe<TaskItem>.None));
+        Assert.Contains("shop#9 (end your comments with the line `<!-- deskbar:author -->`)", SessionBriefing.Prompt(Sid, merged, Maybe<TaskItem>.None));
+        Assert.DoesNotContain("wakes you with", SessionBriefing.Prompt(Sid, askedClosed, Maybe<TaskItem>.None));
     }
 
     // Deskbar task c8e6967d (spec 2026-11-27-repo-watcher-design.md): the prompt line says Deskbar watches the pull request,

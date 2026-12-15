@@ -176,8 +176,10 @@ public sealed class TaskIssuesTests
         Assert.True(TaskIssues.FromOtherSide(Comment(2, "Jane", "answered from the other PC"), IssueSide.Asked, "jane"));
         Assert.False(TaskIssues.FromOtherSide(Comment(2, "Jane", "what this task's session wrote"), IssueSide.Filed, "jane", posted: new HashSet<long> { 2 }));
         Assert.False(TaskIssues.FromOtherSide(Comment(2, "Jane", "what this task's session wrote"), IssueSide.Asked, "jane", posted: new HashSet<long> { 2 }));
-        // A task's own pull request keeps the login rule: the person's own comments there are not the other side's.
-        Assert.False(TaskIssues.FromOtherSide(Comment(3, "jane", "a note on my own pull request"), IssueSide.Author, "jane"));
+        // Task 384cf3ad: a task's own pull request follows the same rule. The person's own comment there, written on
+        // GitHub, wakes the session; what the session posted itself does not.
+        Assert.True(TaskIssues.FromOtherSide(Comment(3, "jane", "a note on my own pull request"), IssueSide.Author, "jane", IssueKind.PullRequest));
+        Assert.False(TaskIssues.FromOtherSide(Comment(3, "jane", "what the session wrote"), IssueSide.Author, "jane", IssueKind.PullRequest, posted: new HashSet<long> { 3 }));
         Assert.True(TaskIssues.FromOtherSide(Comment(4, "bob", "a review remark"), IssueSide.Author, "jane"));
         // A marker still decides first: the own side's marker never counts, whatever was posted.
         Assert.False(TaskIssues.FromOtherSide(Comment(5, "jane", TaskIssues.BusinessMarker + "\nmine"), IssueSide.Filed, "jane"));
@@ -850,5 +852,178 @@ public sealed class TaskIssuesTests
         Assert.Null(TaskIssues.Parse("""{"state":"open"}""", "").Value.Reviews);
         Assert.True(TaskIssues.IsPullRequest("""{"pull_request":{}}"""));
         Assert.False(TaskIssues.IsPullRequest("""{"state":"open"}"""));
+    }
+
+    // Deskbar task 384cf3ad: "will a comment on a pr or issue wake the corresponding task? it should". The person's own
+    // comment on their session's pull request, written on GitHub, now does; one the session posted (the hook named its
+    // id) does not, and one younger than PostHold that the hook has not claimed yet waits a look.
+    [Fact]
+    public void The_persons_own_comment_on_a_sessions_pull_request_wakes_it()
+    {
+        var now = new DateTimeOffset(2026, 12, 15, 18, 0, 0, TimeSpan.Zero);
+        IssueComment At(long id, string body, DateTimeOffset at) =>
+            new(id, "petre", body, $"https://github.com/o/r/pull/7#issuecomment-{id}", at, "OWNER");
+        var own = new TaskIssue(Pr7, IssueSide.Author, 10, false);
+        var facts = new IssueFacts(false, "", [At(11, "Please also rename the field.", now.AddMinutes(-2)), At(12, "Rebased.", now.AddMinutes(-1))]);
+
+        var step = TaskIssues.Step(own, facts, "petre", new HashSet<long> { 12 }, now);
+
+        Assert.Equal([11L], step.NewComments.Select(c => c.Id));
+        Assert.Equal(12, step.Issue.LastComment);
+        Assert.Contains("Please also rename the field.", TaskIssues.Nudge(Pr7, step));
+
+        var young = TaskIssues.Step(own, new IssueFacts(false, "", [At(11, "Just posted.", now.AddSeconds(-3))]), "petre", null, now);
+        Assert.False(young.Tells);
+        Assert.Equal(10, young.Issue.LastComment);
+    }
+
+    static IssueComment Line(long id, string login, string body, DateTimeOffset at, string path = "src/App.cs") =>
+        new(id, login, body, $"https://github.com/octo-org/stock/pull/749#discussion_r{id}", at, "MEMBER", false, "", path);
+
+    static readonly DateTimeOffset NoMark = DateTimeOffset.MinValue;
+
+    // Deskbar task 384cf3ad: a comment on a line of the code wakes the pull request's session as a conversation comment
+    // does, named with its file, and keeps a mark of its own: its review's submission time and its id.
+    [Fact]
+    public void A_comment_on_a_line_of_the_code_wakes_the_session()
+    {
+        var owner = new TaskIssue(Pull749, IssueSide.Author, 100, false, LastReview: 0, LastLineAt: NoMark, LastLineComment: 0);
+        var line = Line(5, "bob", "This null check is backwards.", Noon);
+
+        var step = TaskIssues.Step(owner, new IssueFacts(false, "", [], Reviews: [], LineComments: [line]), "jane");
+
+        Assert.Equal(line, Assert.Single(step.NewComments));
+        Assert.Equal(Noon, step.Issue.LastLineAt);
+        Assert.Equal(5, step.Issue.LastLineComment);
+        Assert.Equal(100, step.Issue.LastComment);
+        Assert.Contains("on a line of `src/App.cs`", TaskIssues.Nudge(Pull749, step));
+        Assert.Contains("This null check is backwards.", TaskIssues.Nudge(Pull749, step));
+        Assert.Contains("bob wrote on a line of `src/App.cs`", TaskIssues.Note(Pull749, line));
+        Assert.False(TaskIssues.Step(step.Issue, new IssueFacts(false, "", [], Reviews: [], LineComments: [line]), "jane").Tells);
+    }
+
+    // The review finding behind dating line comments by submission: GitHub gives a line comment its id when it is
+    // drafted. A review drafted for an hour (comment 100) submitted after someone's quick line comment (105) is still told.
+    [Fact]
+    public void A_long_drafted_line_comment_is_told_after_a_newer_quick_one()
+    {
+        var owner = new TaskIssue(Pull749, IssueSide.Author, 100, false, LastLineAt: NoMark, LastLineComment: 0);
+        var quick = Line(105, "carol", "Typo here.", Noon);
+        var first = TaskIssues.Step(owner, new IssueFacts(false, "", [], LineComments: [quick]), "jane");
+        Assert.Equal(105, Assert.Single(first.NewComments).Id);
+
+        var drafted = Line(100, "bob", "Drafted long ago, submitted now.", Noon.AddMinutes(5));
+        var second = TaskIssues.Step(first.Issue, new IssueFacts(false, "", [], LineComments: [drafted, quick]), "jane");
+        Assert.Equal(100, Assert.Single(second.NewComments).Id);
+
+        // Two reviews submitted in one second: the second, seen a look later, is still told (the id breaks the tie).
+        var sameSecond = Line(90, "bob", "Same second.", Noon.AddMinutes(5));
+        var third = TaskIssues.Step(second.Issue, new IssueFacts(false, "", [], LineComments: [drafted, quick, sameSecond]), "jane");
+        Assert.Empty(third.NewComments);
+        var tie = Line(101, "bob", "Same second, higher id.", Noon.AddMinutes(5));
+        Assert.Equal(101, Assert.Single(TaskIssues.Step(second.Issue, new IssueFacts(false, "", [], LineComments: [drafted, tie]), "jane").NewComments).Id);
+    }
+
+    // On a task's own pull request a line comment follows the comments' rule: the person's own one wakes the session,
+    // one the session posted (the hook read its #discussion_r id) does not, and a young unclaimed one waits a look. On a
+    // reviewing side an unmarked one under this login stays this side's, as an unmarked review does.
+    [Fact]
+    public void Line_comments_under_ones_own_login()
+    {
+        var now = Noon.AddMinutes(10);
+        var owner = new TaskIssue(Pull749, IssueSide.Author, 100, false, LastLineAt: NoMark, LastLineComment: 0);
+        var mine = Line(5, "jane", "Rename this.", Noon);
+
+        Assert.True(TaskIssues.Step(owner, new IssueFacts(false, "", [], LineComments: [mine]), "jane", null, now).Tells);
+        Assert.False(TaskIssues.Step(owner, new IssueFacts(false, "", [], LineComments: [mine]), "jane", new HashSet<long> { 5 }, now).Tells);
+
+        var young = TaskIssues.Step(owner, new IssueFacts(false, "", [], LineComments: [Line(6, "jane", "Just now.", now.AddSeconds(-2))]), "jane", null, now);
+        Assert.False(young.Tells);
+        Assert.Equal(NoMark, young.Issue.LastLineAt);
+
+        var reviewer = new TaskIssue(Pull749, IssueSide.Picked, 100, false, Reviews: true, LastLineAt: NoMark, LastLineComment: 0);
+        Assert.False(TaskIssues.Step(reviewer, new IssueFacts(false, "", [], LineComments: [mine]), "jane").Tells);
+        Assert.True(TaskIssues.Step(reviewer, new IssueFacts(false, "", [],
+            LineComments: [Line(7, "jane", "Why this?\n" + TaskIssues.AuthorMarker, Noon)]), "jane").Tells);
+    }
+
+    [Fact]
+    public void A_thread_watched_before_line_comments_were_read_only_learns_where_they_stand()
+    {
+        var old = new TaskIssue(Pull749, IssueSide.Author, 100, false, LastReview: 3);
+        var first = TaskIssues.Step(old, new IssueFacts(false, "", [], LineComments: [Line(5, "bob", "Old.", Noon)]), "jane");
+
+        Assert.False(first.Tells);
+        Assert.Equal(Noon, first.Issue.LastLineAt);
+        // Line comments not read (null) leave the mark where it was.
+        Assert.Equal(Noon, TaskIssues.Step(first.Issue, new IssueFacts(false, "", []), "jane").Issue.LastLineAt);
+
+        var next = TaskIssues.Step(first.Issue, new IssueFacts(false, "", [],
+            LineComments: [Line(5, "bob", "Old.", Noon), Line(8, "bob", "New.", Noon.AddMinutes(1))]), "jane");
+        Assert.Equal(8, Assert.Single(next.NewComments).Id);
+
+        // A read with none still sets the mark, so the first one written later is told.
+        var none = TaskIssues.Step(old, new IssueFacts(false, "", [], LineComments: []), "jane");
+        Assert.Equal(NoMark, none.Issue.LastLineAt);
+        Assert.True(TaskIssues.Step(none.Issue, new IssueFacts(false, "", [], LineComments: [Line(5, "bob", "First.", Noon)]), "jane").Tells);
+    }
+
+    [Fact]
+    public void Line_comments_parse_dated_by_their_review()
+    {
+        const string reviews = """
+            {"id":1,"login":"bob","body":"","url":"u1","created":"2026-12-15T10:05:00Z","association":"MEMBER","bot":false,"review":"COMMENTED"}
+            {"id":2,"login":"bob","body":"Fix these.","url":"u2","created":"2026-12-15T10:06:00Z","association":"MEMBER","bot":false,"review":"CHANGES_REQUESTED"}
+            """;
+        const string lines = """
+            {"id":9,"login":"bob","body":"Hm.","url":"https://github.com/o/r/pull/7#discussion_r9","created":"2026-12-15T09:00:00Z","association":"MEMBER","bot":false,"path":"src/A.cs","reviewId":1}
+            {"id":10,"login":"bob","body":"Draft.","url":"https://github.com/o/r/pull/7#discussion_r10","created":"2026-12-15T09:00:00Z","association":"MEMBER","bot":false,"path":"src/A.cs","reviewId":3}
+            """;
+        var facts = TaskIssues.Parse("""{"state":"open","pull_request":{}}""", "", reviews, lines).Value;
+
+        var line = Assert.Single(facts.LineComments!);
+        Assert.Equal("src/A.cs", line.Path);
+        Assert.Equal(new DateTimeOffset(2026, 12, 15, 10, 5, 0, TimeSpan.Zero), line.Created);
+        // The empty COMMENTED review is only the line comment's wrapper: not told as a review.
+        Assert.Equal(2, Assert.Single(facts.Reviews!).Id);
+        Assert.Null(TaskIssues.Parse("""{"state":"open","pull_request":{}}""", "", null, lines).Value.LineComments);
+        Assert.Null(TaskIssues.Parse("""{"state":"open"}""", "").Value.LineComments);
+    }
+
+    [Fact]
+    public void A_posted_line_comment_is_learned_from_gh_api_output()
+    {
+        var posted = TaskIssues.Posted(Maybe.From("gh api repos/o/r/pulls/7/comments -f body=hi -f path=a.cs"),
+            "{\"id\":42,\"html_url\":\"https://github.com/o/r/pull/7#discussion_r42\"}");
+
+        Assert.Equal(42, Assert.Single(posted).Id);
+    }
+
+    // Second review, finding 2: a line comment submitted in the last LineSettle waits a look, so a review submitted in the
+    // same second that missed this look's reviews read is not left below the mark.
+    [Fact]
+    public void A_line_comment_from_the_last_seconds_waits_a_look()
+    {
+        var owner = new TaskIssue(Pull749, IssueSide.Author, 100, false, LastLineAt: NoMark, LastLineComment: 0);
+        var fresh = Line(500, "bob", "Just submitted.", Noon);
+
+        var early = TaskIssues.Step(owner, new IssueFacts(false, "", [], LineComments: [fresh]), "jane", null, Noon.AddSeconds(1));
+        Assert.False(early.Tells);
+        Assert.Equal(NoMark, early.Issue.LastLineAt);
+
+        var late = TaskIssues.Step(early.Issue, new IssueFacts(false, "", [], LineComments: [Line(400, "bob", "Drafted earlier.", Noon), fresh]),
+            "jane", null, Noon.AddMinutes(1));
+        Assert.Equal([400L, 500L], late.NewComments.Select(c => c.Id).Order());
+    }
+
+    // Second review, finding 1: the ids a look has passed are named one by one, a line comment's against its own mark.
+    [Fact]
+    public void Passed_names_line_comments_by_their_own_mark()
+    {
+        var issue = new TaskIssue(Pull749, IssueSide.Author, 7_000_000_000, false, LastLineAt: Noon, LastLineComment: 5);
+        var facts = new IssueFacts(false, "", [Comment(7_000_000_000, "bob", "seen")],
+            LineComments: [Line(5, "bob", "seen", Noon), Line(6, "jane", "not yet", Noon.AddMinutes(1))]);
+
+        Assert.Equal(new HashSet<long> { 7_000_000_000, 5 }, TaskIssues.Passed(issue, facts));
     }
 }
