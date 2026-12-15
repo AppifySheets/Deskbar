@@ -175,6 +175,104 @@ public sealed class TaskInspectionTests
     public void AFreshRedMainIsNot() =>
         Assert.Empty(Find(Facts([], At(1), watch: Red(Maybe<Guid>.None, redAt: 0.9))));
 
+    // --- GitHub issues and their tasks ---------------------------------------------------------------------------
+
+    static readonly IssueLink Issue = new("AppifySheets", "Deskbar", 1400);
+
+    static InboxThread Thread(IssueLink link, double quietHours, bool intake = false) =>
+        new(link, "Bar flickers", "", "colleague", "MEMBER", At(2 - quietHours), intake);
+
+    static InspectionFacts WithIssues(IReadOnlyList<TaskItem> tasks, IReadOnlyList<InboxThread> assigned, IReadOnlyList<InboxThread>? unassigned = null) =>
+        Facts(tasks, At(2)) with { Issues = new IssueSnapshot(At(2), assigned, unassigned ?? []) };
+
+    [Fact]
+    public void AnAssignedIssueNoTaskHoldsIsAFinding()
+    {
+        var finding = Assert.Single(Find(WithIssues([], [Thread(Issue, 2)])));
+        Assert.Equal(FindingKind.AssignedUnlinked, finding.Kind);
+        Assert.Contains(Issue.Url, finding.Line);
+    }
+
+    // A fresh assignment is the Claude inbox's to take first.
+    [Fact]
+    public void AFreshAssignmentIsNot() =>
+        Assert.Empty(Find(WithIssues([], [Thread(Issue, 0.5)])));
+
+    // Held by the task's issues, its pull requests, or its link or label in the task's own words.
+    [Fact]
+    public void AnAssignedIssueATaskHoldsIsNot()
+    {
+        var byIssue = Task(id1, "Fix flicker") with { Issues = [new TaskIssue(Issue, IssueSide.Picked, null, false)] };
+        var byWords = Task(id1, "Fix flicker") with { Description = $"See {Issue.Url}" };
+        var byLabel = Task(id1, "Deskbar #1400 flicker");
+        var byPull = Task(id1, "x") with { PullRequests = [new PullRequestLink("AppifySheets", "Deskbar", 1400)] };
+        Assert.All(new[] { byIssue, byWords, byLabel, byPull }, task => Assert.Empty(Find(WithIssues([task], [Thread(Issue, 2)]))));
+    }
+
+    // "#14000" is not "#1400".
+    [Fact]
+    public void ALongerNumberIsNotTheIssue() =>
+        Assert.Single(Find(WithIssues([Task(id1, "Deskbar #14000")], [Thread(Issue, 2)])));
+
+    [Fact]
+    public void AnAssignedIssueWhoseTaskIsClosedIsAFinding()
+    {
+        var closed = Task(id1, "Fix flicker", TaskStatus.Closed) with { Issues = [new TaskIssue(Issue, IssueSide.Picked, null, false)] };
+        var finding = Assert.Single(Find(WithIssues([closed], [Thread(Issue, 2)])));
+        Assert.Equal(FindingKind.AssignedClosedTask, finding.Kind);
+        Assert.Equal(id1, finding.TaskId.Value);
+    }
+
+    [Fact]
+    public void AnUnassignedClaudeIssueNoTaskHoldsIsAFinding()
+    {
+        var finding = Assert.Single(Find(WithIssues([], [], [Thread(Issue, 3, intake: true)])));
+        Assert.Equal(FindingKind.UnassignedClaude, finding.Kind);
+        Assert.Contains("colleague", finding.Line);
+        Assert.Empty(Find(WithIssues([Task(id1, "Deskbar #1400")], [], [Thread(Issue, 3, intake: true)])));
+    }
+
+    // No snapshot (gh missing, never ran): no issue findings, never a guess.
+    [Fact]
+    public void NoSnapshotNoIssueFindings() =>
+        Assert.Empty(Find(Facts([], At(2))));
+
+    [Fact]
+    public void ATaskWhosePickedIssueClosedAndWentQuietIsAFinding()
+    {
+        var task = Task(id1, "Fix flicker") with { Issues = [new TaskIssue(Issue, IssueSide.Picked, null, true)] };
+        var finding = Assert.Single(Find(Facts([task], At(3))));
+        Assert.Equal(FindingKind.IssueClosedTaskOpen, finding.Kind);
+        Assert.Empty(Find(Facts([task], At(1))));
+        Assert.Empty(Find(Facts([task with { Status = TaskStatus.Done }], At(3))));
+        Assert.Empty(Find(Facts([task with { Issues = [new TaskIssue(Issue, IssueSide.Picked, null, false)] }], At(3))));
+    }
+
+    // The repositories the board works in, most used first, less Team intake's and the briefing issues'.
+    [Fact]
+    public void ScanReposSkipsIntakeAndBriefings()
+    {
+        var tasks = new[]
+        {
+            Task(id1, "a") with { PullRequests = [new PullRequestLink("AppifySheets", "Deskbar", 1), new PullRequestLink("Gepha", "stock", 2)] },
+            Task(id2, "b") with
+            {
+                PullRequests = [new PullRequestLink("AppifySheets", "Deskbar", 3)],
+                Issues = [new TaskIssue(new IssueLink("appifysheets", "deskbar-tasks", 206), IssueSide.Briefing, null, false)],
+            },
+        };
+        Assert.Equal(["appifysheets/deskbar"], TaskInspection.ScanRepos(new TaskBoard(tasks), ["Gepha/stock"]));
+        Assert.Equal(["appifysheets/deskbar", "gepha/stock"], TaskInspection.ScanRepos(new TaskBoard(tasks), []));
+    }
+
+    [Fact]
+    public void TheSectionSaysWhatToDoWithIssues()
+    {
+        var section = TaskInspection.Section(Find(WithIssues([], [Thread(Issue, 2)], [Thread(new IssueLink("Gepha", "stock", 9), 2, true)])), 2, 8);
+        Assert.Contains("task add -", section);
+        Assert.Contains("Team intake", section);
+    }
+
     // --- the messages ----------------------------------------------------------------------------------------------
 
     [Fact]

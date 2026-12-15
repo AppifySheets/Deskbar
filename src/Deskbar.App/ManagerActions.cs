@@ -144,6 +144,26 @@ public sealed class ManagerActions : IDisposable
     // The messages CommentWaker holds for a slot (CommentWaker.HeldWakes), for the inspector's HeldWake finding. None in
     // tests of the click, and then the inspector reports no held message.
     readonly Func<IReadOnlyList<HeldWake>>? heldWakes;
+
+    // THE INSPECTOR'S GITHUB SNAPSHOT (task 9a61011a, TaskInspection's issue checks). `scanIssues` asks GitHub (gh, off
+    // the UI thread) for the issues assigned to the user and the unassigned claude issues of the repositories named;
+    // `intakeRepos` is Team intake's list, which the scan leaves to the Claude inbox. A scan starts on a tick every
+    // TaskInspection.ScanEvery, and at once for an Inspect. `issues` is the last good snapshot, written by the scan's
+    // continuation on the thread pool and read on `scheduler`, so it is swapped whole with Volatile; `scanning` is 1 while
+    // a scan is out, so two never overlap. Without `scanIssues` (tests of the click) there are no issue findings.
+    readonly Func<IReadOnlyList<string>, Task<Result<IssueSnapshot>>>? scanIssues;
+    readonly Func<IReadOnlyCollection<string>> intakeRepos;
+    IssueSnapshot? issues;
+    int scanning;
+    DateTimeOffset lastScan = DateTimeOffset.MinValue;
+    // When the Inspect being handled began to wait for its fresh scan; null while none waits. `scheduler` only.
+    DateTimeOffset? inspectSince;
+
+    /// <summary>How long an Inspect waits for its fresh GitHub snapshot before it goes with the last one it has.</summary>
+    public static readonly TimeSpan InspectWait = TimeSpan.FromMinutes(2);
+
+    /// <summary>A snapshot this recent is fresh enough for an Inspect, which then asks GitHub nothing more.</summary>
+    public static readonly TimeSpan SnapshotFresh = TimeSpan.FromMinutes(5);
     // An event wake held by the usage pace was traced (Tick), so a hold of an hour writes one line, not one a poll.
     bool wakeHeldTraced;
     bool openAfterWakeAttaches;
@@ -205,8 +225,11 @@ public sealed class ManagerActions : IDisposable
         IScheduler scheduler, Func<DateOnly>? today = null, Action<string>? trace = null, Func<string, string>? longPath = null,
         Func<string, string>? shortPath = null, TaskService? tasks = null, CommentInbox? inbox = null,
         Action<WakeEntry>? recordWake = null, Func<TimeSpan>? sinceLastInput = null, Func<bool>? locked = null,
-        Func<TimeSpan>? idleFor = null, Func<IReadOnlyList<HeldWake>>? heldWakes = null)
+        Func<TimeSpan>? idleFor = null, Func<IReadOnlyList<HeldWake>>? heldWakes = null,
+        Func<IReadOnlyList<string>, Task<Result<IssueSnapshot>>>? scanIssues = null, Func<IReadOnlyCollection<string>>? intakeRepos = null)
     {
+        this.scanIssues = scanIssues;
+        this.intakeRepos = intakeRepos ?? (() => []);
         this.idleFor = idleFor;
         this.heldWakes = heldWakes;
         this.recordWake = recordWake ?? (_ => { });
@@ -712,6 +735,39 @@ public sealed class ManagerActions : IDisposable
         return Result.Success();
     }
 
+    // Whether the Inspect the user asked for may go now: none asked, no; a snapshot fresher than SnapshotFresh, or no scan
+    // out after the first look, or InspectWait spent, yes (taking the request). The first tick of a request starts the
+    // scan. On `scheduler`.
+    bool InspectionReady()
+    {
+        if (Volatile.Read(ref inspectAsked) == 0) return false;
+        inspectSince ??= scheduler.Now;
+        var fresh = Volatile.Read(ref issues) is { } snapshot && scheduler.Now - snapshot.At < SnapshotFresh;
+        if (!fresh && scheduler.Now - inspectSince.Value < InspectWait && (ScanIssuesIfDue(force: scheduler.Now == inspectSince.Value) || Volatile.Read(ref scanning) == 1))
+            return false;
+        inspectSince = null;
+        return Interlocked.Exchange(ref inspectAsked, 0) == 1;
+    }
+
+    // Starts a GitHub scan for the inspector when one is due (every ScanEvery, or `force` for an Inspect) and none is out;
+    // true when it started one. The repositories are read from the board here, on `scheduler`; gh runs on the thread pool.
+    // A failure keeps the last snapshot and is traced: the next scan tries again.
+    bool ScanIssuesIfDue(bool force)
+    {
+        if (scanIssues is null || tasks is null || Volatile.Read(ref scanning) == 1) return false;
+        if (!force && scheduler.Now - lastScan < TaskInspection.ScanEvery) return false;
+        lastScan = scheduler.Now;
+        var repos = TaskInspection.ScanRepos(tasks.Board, intakeRepos());
+        Interlocked.Exchange(ref scanning, 1);
+        Task.Run(() => scanIssues(repos)).ContinueWith(done =>
+        {
+            if (done.IsCompletedSuccessfully && done.Result.IsSuccess) Volatile.Write(ref issues, done.Result.Value);
+            else trace?.Invoke($"manager: the inspector's GitHub scan failed: {(done.IsCompletedSuccessfully ? done.Result.Error : done.Exception?.GetBaseException().Message)}");
+            Volatile.Write(ref scanning, 0);
+        }, TaskScheduler.Default);
+        return true;
+    }
+
     // What the task inspector finds wrong now (TaskInspection.Find), from the board, the repo watch, the held messages,
     // this tick's list and the slots. On `scheduler`: the held messages are read on the UI thread.
     IReadOnlyList<Finding> Findings(IReadOnlyCollection<ClaudeAgent> listed)
@@ -720,7 +776,8 @@ public sealed class ManagerActions : IDisposable
         var slots = sessions.Slots();
         var (running, cap) = (slots.Running, slots.Cap);
         return TaskInspection.Find(new InspectionFacts(tasks.Board, tasks.Watch, listed,
-            heldWakes?.Invoke() ?? [], running, cap, tasks.TurnsStarted, tasks.StateOf, scheduler.Now));
+            heldWakes?.Invoke() ?? [], running, cap, tasks.TurnsStarted, tasks.StateOf, scheduler.Now)
+            { Issues = Maybe.From(Volatile.Read(ref issues)!) });
     }
 
     /// <summary>
@@ -754,9 +811,12 @@ public sealed class ManagerActions : IDisposable
             else trace?.Invoke("manager: usage alert dropped, the manager is yesterday's");
             return;
         }
+        // The inspector's GitHub snapshot is kept fresh in the background (ScanIssuesIfDue); a scan never holds a tick.
+        ScanIssuesIfDue(force: false);
         // The inspection the user asked for (Inspect, task 9a61011a) goes like an alert: before the planned wakes, outside
         // their gap, by the same roads, the record kept as it is. Not held by the usage pace: the user asked for it now.
-        if (Interlocked.Exchange(ref inspectAsked, 0) == 1)
+        // It first waits, up to InspectWait, for a fresh GitHub snapshot; the ticks meanwhile go on as usual.
+        if (InspectionReady())
         {
             if (record.Day != today())
             {

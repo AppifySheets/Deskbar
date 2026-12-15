@@ -878,7 +878,9 @@ have been away from the computer for three hours or more, and while the usage pa
 Each sweep carries what Deskbar's task inspector finds wrong across the board, worked out without a model: a message held
 for a slot for half an hour or more, a session busy in one turn for three hours with nothing said on its task, a task
 whose pull requests merged two hours ago that was never marked done, and a red main that no task has taken on for half
-an hour. The manager acts on each one. It sends held messages and reports a slot Deskbar failed to use, nudges stuck and
+an hour. It also looks at GitHub every half hour: an issue or pull request assigned to you that no task holds, one
+whose task is closed, an issue labelled claude that nobody is assigned to in a repository the board works in but Team
+intake does not cover, and a task picked up from an issue that has since closed. The manager acts on each one. It sends held messages and reports a slot Deskbar failed to use, nudges stuck and
 unfinished tasks, and files and starts a task for each red main. When something looks off between sweeps, the manager
 page's **Inspect** button (`deskbar.cmd task manager inspect`) runs the inspector now and hands the findings to the
 manager without clearing its conversation.

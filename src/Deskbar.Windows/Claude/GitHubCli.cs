@@ -226,6 +226,25 @@ public static partial class GitHubCli
         Threads($"intake:{owner}/{repo}".ToLowerInvariant(), $"repos/{owner}/{repo}/issues?state=open&labels=claude&assignee=none&per_page=100")
             .Map(lines => InboxRules.ParseThreads(lines, true));
 
+    /// <summary>
+    /// The task inspector's GitHub snapshot (Deskbar task 9a61011a, TaskInspection's issue checks): every open issue and
+    /// pull request assigned to the signed-in user, ANY label (the inbox's <see cref="Assigned"/> asks only for `claude`),
+    /// and the open, unassigned `claude` issues of each repository named (TaskInspection.ScanRepos, which leaves Team
+    /// intake's out, so these never share a conditional cache key with the inbox's). The repositories are asked one after
+    /// another, so a slow gh never piles calls up; one that fails is left out of the snapshot, a failed assigned list fails
+    /// it all. With the ETags most answers are 304s and cost nothing of the hourly budget.
+    /// </summary>
+    public static async Task<Result<IssueSnapshot>> InspectionIssues(IReadOnlyList<string> repos)
+    {
+        var assigned = await Threads("inspect:assigned", "issues?filter=assigned&state=open&per_page=100")
+            .Map(lines => InboxRules.ParseThreads(lines, false));
+        if (assigned.IsFailure) return Result.Failure<IssueSnapshot>(assigned.Error);
+        var unassigned = new List<InboxThread>();
+        foreach (var repo in repos.Select(r => r.Split('/')).Where(parts => parts.Length == 2))
+            (await Intake(repo[0], repo[1])).Tap(unassigned.AddRange);
+        return new IssueSnapshot(DateTimeOffset.Now, assigned.Value, unassigned);
+    }
+
     // One inbox question (a list of up to 100 threads per page): asked with the last answer's ETag (Conditional, Deskbar
     // task 6ac96ad2), so an inbox that did not change answers 304 and costs nothing of the hourly REST budget, where it
     // used to cost a call a minute. Only a full page is asked again in full, paginated, so no thread is lost.

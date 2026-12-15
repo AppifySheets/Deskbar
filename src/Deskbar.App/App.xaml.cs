@@ -3756,7 +3756,11 @@ public partial class App : Application
             idleFor: new InputActivity().SinceLastInput,
             // The task inspector's held messages (task 9a61011a, TaskInspection's HeldWake), read on the UI thread at a
             // sweep or an Inspect; the waker is made before this.
-            heldWakes: () => commentWaker?.HeldWakes() ?? []);
+            heldWakes: () => commentWaker?.HeldWakes() ?? [],
+            // Its GitHub snapshot (task 9a61011a, TaskInspection's issue checks): the user's assigned issues and the
+            // unassigned claude issues of the board's repositories outside Team intake, which the inbox already takes.
+            scanIssues: Deskbar.Windows.Claude.GitHubCli.InspectionIssues,
+            intakeRepos: () => manager.State.TeamIntakeRepos);
 
         // ...and the usage investigator (UsageInvestigationActions): its sessions start through the same ClaudeSessions, in
         // the state folder's usage-investigator folder, naming the same shim the manager names; each call in its digest
