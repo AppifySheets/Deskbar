@@ -369,6 +369,9 @@ public sealed partial class TasksBoard : IDisposable
     /// <summary>The manager page's Clear (task 3cd6deba, ManagerActions.Clear). None: no Clear button on the page.</summary>
     internal Func<Result>? ClearManager { get; init; }
 
+    /// <summary>The manager page's Inspect (task 9a61011a, ManagerActions.Inspect). None: no Inspect button on the page.</summary>
+    internal Func<Result>? InspectManager { get; init; }
+
     /// <summary>
     /// What finally opens a link once OpenLink has gone to the task's workspace. The App gives WorkspaceManager.OpenLinkHere
     /// (Deskbar task 18f7e775): a new browser window when the desktop in front has none of the browser's, else
@@ -656,6 +659,7 @@ public sealed partial class TasksBoard : IDisposable
             // App sets them after this constructor. A refusal shows on the page.
             CompactManager = () => ReportManager(CompactManager?.Invoke() ?? Result.Failure("The manager is not available.")),
             ClearManager = () => ReportManager(ClearManager?.Invoke() ?? Result.Failure("The manager is not available.")),
+            InspectManager = () => ReportManager(InspectManager?.Invoke() ?? Result.Failure("The manager is not available.")),
             // The docked manager's "Make room" box (task 4c4a78ce): whether its panel reserves its strip or covers the windows.
             ManagerMakesRoom = () => manager.State.ManagerDockMakesRoom,
             SetManagerMakesRoom = SetManagerMakesRoom,
@@ -4216,6 +4220,9 @@ internal sealed partial record TasksWindowActions(
 
     /// <summary>The manager page's Clear (task 3cd6deba). None, no Clear button on the page.</summary>
     public Action? ClearManager { get; init; }
+
+    /// <summary>The manager page's Inspect (task 9a61011a). None, no Inspect button on the page.</summary>
+    public Action? InspectManager { get; init; }
 
     /// <summary>
     /// Whether the manager's docked panel makes room for itself (task 4c4a78ce, AppState.ManagerDockMakesRoom): the docked

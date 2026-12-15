@@ -2838,6 +2838,8 @@ public partial class App : Application
                 // manager page's and a session line's Compact and Clear.
                 CompactManager = () => managerActions?.Compact() ?? Result.Failure(ClaudeActionsNotReady),
                 ClearManager = () => managerActions?.Clear() ?? Result.Failure(ClaudeActionsNotReady),
+                // `task manager inspect` (task 9a61011a), the twin of the manager page's Inspect (ManagerActions.Inspect).
+                InspectManager = () => managerActions?.Inspect() ?? Result.Failure(ClaudeActionsNotReady),
                 CompactSession = (task, session) => claudeActions?.CompactSession(task, session) ?? Result.Failure(ClaudeActionsNotReady),
                 ClearSession = (task, session) => claudeActions?.ClearSession(task, session) ?? Result.Failure(ClaudeActionsNotReady),
                 // `task overview` tells working from idle by the latest list's busy flag (ClaudeTaskActions.Busy).
@@ -3751,7 +3753,10 @@ public partial class App : Application
             recordWake: wakes!.Record,
             // The timed sweep's away reading (task 636e2394, ManagerSweep.Due): no sweep while the user has been away
             // longer than the sweep's interval. Not `sinceLastInput`, which would switch the relay back on.
-            idleFor: new InputActivity().SinceLastInput);
+            idleFor: new InputActivity().SinceLastInput,
+            // The task inspector's held messages (task 9a61011a, TaskInspection's HeldWake), read on the UI thread at a
+            // sweep or an Inspect; the waker is made before this.
+            heldWakes: () => commentWaker?.HeldWakes() ?? []);
 
         // ...and the usage investigator (UsageInvestigationActions): its sessions start through the same ClaudeSessions, in
         // the state folder's usage-investigator folder, naming the same shim the manager names; each call in its digest
@@ -4797,6 +4802,8 @@ public partial class App : Application
                 // The page's Compact and Clear (task 3cd6deba): /compact on today's manager, or a new manager in its place.
                 CompactManager = () => managerActions?.Compact() ?? Result.Failure(ClaudeActionsNotReady),
                 ClearManager = () => managerActions?.Clear() ?? Result.Failure(ClaudeActionsNotReady),
+                // The page's Inspect (task 9a61011a): today's manager is woken with the task inspector's findings.
+                InspectManager = () => managerActions?.Inspect() ?? Result.Failure(ClaudeActionsNotReady),
                 ManagerChat = ManagerChatSource,
                 // A task page whose session is on its way to a server says so, not that it ran there (Deskbar task 2c5aea16).
                 // Read at each choice, since the mover is made with the remote link, after the board.

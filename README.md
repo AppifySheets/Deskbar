@@ -875,6 +875,14 @@ look like one job are put to you as one question; the sweep never closes a task.
 manager (its question or unread answer is up, or you wrote to it in the last hour), while its window is open, while you
 have been away from the computer for three hours or more, and while the usage pace holds Deskbar's own work.
 
+Each sweep carries what Deskbar's task inspector finds wrong across the board, worked out without a model: a message held
+for a slot for half an hour or more, a session busy in one turn for three hours with nothing said on its task, a task
+whose pull requests merged two hours ago that was never marked done, and a red main that no task has taken on for half
+an hour. The manager acts on each one. It sends held messages and reports a slot Deskbar failed to use, nudges stuck and
+unfinished tasks, and files and starts a task for each red main. When something looks off between sweeps, the manager
+page's **Inspect** button (`deskbar.cmd task manager inspect`) runs the inspector now and hands the findings to the
+manager without clearing its conversation.
+
 A reported deploy reaches the other sessions without the manager. When a session reports its change deployed (`task
 deployed`, or you use Mark deployed), other tasks whose pull request in the same repository has merged but is not
 reported deployed may be in that deploy as well. Deskbar writes a line in each one's thread and tells its Claude

@@ -1704,7 +1704,7 @@ public class RemoteControlTaskTests
              // Task 3cd6deba: the session line's Compact and Clear, and the manager page's.
              "compact-session <id> <session>", "clear-session <id> <session>",
              // The manager session: the bar's Manager button's twin.
-             "manager", "manager compact", "manager clear",
+             "manager", "manager compact", "manager clear", "manager inspect",
              // A Claude session's own forms (plan Task 8, RemoteControl.ClaudeHook.cs); `-` reads the text from stdin.
              "join <id> --session <session>", "new <title>|- --session <session>", "status-line <text>|- --session <session>",
              // The task's brief for its GitHub issue (task-issue design spec), written by the session.

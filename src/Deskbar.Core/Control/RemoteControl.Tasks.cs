@@ -446,6 +446,9 @@ public sealed partial class RemoteControl
             // place. Both answer at once; a later failure is told in a message, as the page's buttons do.
             ["manager", "compact"] => WithSessions(c => Reply(c.CompactManager(), () => new { compacting = true })),
             ["manager", "clear"] => WithSessions(c => Reply(c.ClearManager(), () => new { clearing = true })),
+            // The task inspector on demand (task 9a61011a, the manager page's Inspect): today's manager is woken with what
+            // Deskbar finds wrong across the board. Answers at once; the findings go with the next poll.
+            ["manager", "inspect"] => WithSessions(c => Reply(c.InspectManager(), () => new { inspecting = true })),
             // A session line's Compact and Clear (task 3cd6deba), named by the session's full or short id as open-session.
             ["compact-session", var id, var sessionId] => WithSessions(c => TaskSessionStep(service, id, sessionId, c.CompactSession)),
             ["clear-session", var id, var sessionId] => WithSessions(c => TaskSessionStep(service, id, sessionId, c.ClearSession)),
@@ -1666,6 +1669,9 @@ public sealed record TaskSessionCommands(
 
     /// <summary>`task manager clear` (task 3cd6deba), the manager page's Clear (ManagerActions.Clear). The default refuses.</summary>
     public Func<Result> ClearManager { get; init; } = () => Result.Failure("The manager is not available");
+
+    /// <summary>`task manager inspect` (task 9a61011a), the manager page's Inspect (ManagerActions.Inspect). The default refuses.</summary>
+    public Func<Result> InspectManager { get; init; } = () => Result.Failure("The manager is not available");
 
     /// <summary>
     /// `task compact-session &lt;id&gt; &lt;session&gt;` (task 3cd6deba), a session line's Compact

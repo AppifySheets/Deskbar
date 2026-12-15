@@ -95,6 +95,9 @@ public partial class TasksWindow
     internal const string ManagerCompactTip =
         "Compact: summarise the manager's conversation and go on from the summary, as /compact does, so its next wake reads far fewer tokens";
 
+    internal const string ManagerInspectTip =
+        "Inspect: Deskbar looks over every open task for what is wrong (a message held for a slot, a session stuck in a turn, merged work nobody finished, a red main nobody fixes) and hands the findings to the manager to act on";
+
     internal const string ManagerClearTip =
         "Clear: clear the manager's conversation and start it afresh, as /clear does. It reads the board again, and this page's chat starts empty";
 
@@ -249,6 +252,10 @@ public partial class TasksWindow
                 AddRight(first, Small(ClearSessionText, "Clear the manager", () => clear(), ManagerClearTip));
             if (Actions?.CompactManager is { } compact)
                 AddRight(first, Small(CompactSessionText, "Compact the manager", () => compact(), ManagerCompactTip));
+            // THE TASK INSPECTOR ON DEMAND (task 9a61011a: "a button or menu item in Deskbar to run it on demand when
+            // something looks off"): wakes the manager with what Deskbar finds wrong across the board (ManagerActions.Inspect).
+            if (Actions?.InspectManager is { } inspect)
+                AddRight(first, Small("Inspect", "Inspect the tasks", () => inspect(), ManagerInspectTip));
         }
         // The manager's violet tile, in the place a task's state mark has (ManagerLook: the colours of its line and window).
         var tile = new Border

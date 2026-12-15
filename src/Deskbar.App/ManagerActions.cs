@@ -136,6 +136,14 @@ public sealed class ManagerActions : IDisposable
 
     // An alert and the wake reason it is recorded under (UsageAlert or MemoryAlert).
     sealed record QueuedAlert(string Message, WakeReason Reason);
+
+    // THE TASK INSPECTOR ON DEMAND (Deskbar task 9a61011a, TaskInspection): 1 once the user asked for an inspection (the
+    // pipe's `task manager inspect`, the manager page's Inspect button) and the next tick has not run it yet. Set from any
+    // thread, taken on `scheduler`, as `alert` is: the findings read the held messages, which live on the UI thread.
+    int inspectAsked;
+    // The messages CommentWaker holds for a slot (CommentWaker.HeldWakes), for the inspector's HeldWake finding. None in
+    // tests of the click, and then the inspector reports no held message.
+    readonly Func<IReadOnlyList<HeldWake>>? heldWakes;
     // An event wake held by the usage pace was traced (Tick), so a hold of an hour writes one line, not one a poll.
     bool wakeHeldTraced;
     bool openAfterWakeAttaches;
@@ -197,9 +205,10 @@ public sealed class ManagerActions : IDisposable
         IScheduler scheduler, Func<DateOnly>? today = null, Action<string>? trace = null, Func<string, string>? longPath = null,
         Func<string, string>? shortPath = null, TaskService? tasks = null, CommentInbox? inbox = null,
         Action<WakeEntry>? recordWake = null, Func<TimeSpan>? sinceLastInput = null, Func<bool>? locked = null,
-        Func<TimeSpan>? idleFor = null)
+        Func<TimeSpan>? idleFor = null, Func<IReadOnlyList<HeldWake>>? heldWakes = null)
     {
         this.idleFor = idleFor;
+        this.heldWakes = heldWakes;
         this.recordWake = recordWake ?? (_ => { });
         this.sinceLastInput = sinceLastInput;
         this.locked = locked ?? (() => false);
@@ -689,6 +698,32 @@ public sealed class ManagerActions : IDisposable
     }
 
     /// <summary>
+    /// THE TASK INSPECTOR ON DEMAND (Deskbar task 9a61011a): the pipe's `task manager inspect` and the manager page's
+    /// Inspect button. The next tick gathers the findings (TaskInspection.Find) and wakes today's manager with them, into
+    /// its inbox while it is busy, keeping its conversation. Fails when there is no manager today: nothing starts one for
+    /// an inspection, the user opens it with the Manager button. Safe from any thread.
+    /// </summary>
+    public Result Inspect()
+    {
+        if (manager.State.Manager is not { } record || record.Day != today()) return Result.Failure("there is no manager session today; open it with the Manager button first");
+        if (tasks is null || inbox is null) return Result.Failure("the task board is not loaded");
+        Interlocked.Exchange(ref inspectAsked, 1);
+        trace?.Invoke($"manager: inspection queued for {record.SessionId}");
+        return Result.Success();
+    }
+
+    // What the task inspector finds wrong now (TaskInspection.Find), from the board, the repo watch, the held messages,
+    // this tick's list and the slots. On `scheduler`: the held messages are read on the UI thread.
+    IReadOnlyList<Finding> Findings(IReadOnlyCollection<ClaudeAgent> listed)
+    {
+        if (tasks is null) return [];
+        var slots = sessions.Slots();
+        var (running, cap) = (slots.Running, slots.Cap);
+        return TaskInspection.Find(new InspectionFacts(tasks.Board, tasks.Watch, listed,
+            heldWakes?.Invoke() ?? [], running, cap, tasks.TurnsStarted, tasks.StateOf, scheduler.Now));
+    }
+
+    /// <summary>
     /// One tick of the sessions poll (see the header): a wake when ManagerWakes.Plan says so, or the record kept current
     /// (Since filled in for a record saved before step 2). Nothing while a click or a wake is under way, while Claude
     /// sessions are off, or with no manager stored. Called on `scheduler`.
@@ -717,6 +752,22 @@ public sealed class ManagerActions : IDisposable
         {
             if (record.Day == today()) Wake(record, waiting.Message, record, listed, waiting.Reason);
             else trace?.Invoke("manager: usage alert dropped, the manager is yesterday's");
+            return;
+        }
+        // The inspection the user asked for (Inspect, task 9a61011a) goes like an alert: before the planned wakes, outside
+        // their gap, by the same roads, the record kept as it is. Not held by the usage pace: the user asked for it now.
+        if (Interlocked.Exchange(ref inspectAsked, 0) == 1)
+        {
+            if (record.Day != today())
+            {
+                trace?.Invoke("manager: inspection dropped, the manager is yesterday's");
+                return;
+            }
+            var findings = Findings(listed);
+            var slots = sessions.Slots();
+            var (running, cap) = (slots.Running, slots.Cap);
+            trace?.Invoke($"manager: inspection woke {record.SessionId} with {findings.Count} findings");
+            Wake(record, TaskInspection.Message(findings, running, cap), record, listed, WakeReason.ManagerInspect);
             return;
         }
         // THE RELAY WHILE AWAY (task 7290502b; the rule and its reasons in ManagerWakes.Relay): the questions tasks asked
@@ -873,7 +924,12 @@ public sealed class ManagerActions : IDisposable
         // not tried again on every fifteen second tick.
         nextSweepTry = scheduler.Now + SweepRetry;
         trace?.Invoke($"manager: timed sweep of {record.SessionId}, its conversation began {(record.Began ?? record.Since):O}");
-        return ClearWith(ManagerSweep.Message(tasks.Board), Due)
+        // The inspector's findings ride the sweep (task 9a61011a): the fresh manager acts on them in its first turn.
+        var findings = Findings(listed);
+        var slots = sessions.Slots();
+        var (running, cap) = (slots.Running, slots.Cap);
+        if (findings.Count > 0) trace?.Invoke($"manager: the sweep carries {findings.Count} inspector findings");
+        return ClearWith(ManagerSweep.Message(tasks.Board, TaskInspection.Section(findings, running, cap)), Due)
             .TapError(e => trace?.Invoke($"manager: the timed sweep did not start: {e}"))
             .IsSuccess;
     }
