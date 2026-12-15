@@ -601,6 +601,25 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
     async Task<Result<HostedActOutcome>> ScreenPress(HostedActRequest request)
     {
         if (!ScreenPick.FromActText(request.Text).TryGetValue(out var pick)) return Result.Failure<HostedActOutcome>($"no answer in \"{request.Text}\"");
+        // One press per session at a time (review of task a1580e20's branch): a client that gave up waiting can see the
+        // dialog still up mid-press and ask again, and a second hidden attach beside the first would fight it for the session.
+        if (pressing.Contains(request.SessionId)) return Result.Failure<HostedActOutcome>("an answer is already being pressed in that session.");
+        pressing = pressing.Add(request.SessionId);
+        try
+        {
+            return await PressNow(request, pick);
+        }
+        finally
+        {
+            pressing = pressing.Remove(request.SessionId);
+        }
+    }
+
+    // The sessions a press is under way in. UI thread only (Carry's `ui`; the awaits come back to it).
+    ImmutableHashSet<string> pressing = ImmutableHashSet<string>.Empty;
+
+    async Task<Result<HostedActOutcome>> PressNow(HostedActRequest request, ScreenPick pick)
+    {
         var listed = await Listed();
         var shortId = ShortIdOf(request, listed);
         trace($"hosted acts: pressing \"{pick.Options[pick.Target]}\" on {request.SessionId}");
