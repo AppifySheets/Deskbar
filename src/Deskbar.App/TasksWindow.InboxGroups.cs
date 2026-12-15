@@ -145,8 +145,11 @@ public partial class TasksWindow
         }
     }
 
-    // Before every draw of the panel: no rails, and the list back at the left edge. DrawInbox records them anew.
-    void ResetInboxRails()
+    // Before every draw of the panel: DrawInbox records the rails anew. NOT CLEARED for an Inbox redraw (review finding,
+    // the blink TasksWindow.StickyCaption.cs's header tells of): the new rails are placed after the layout pass, and WPF
+    // renders between the two, so clearing here would show one frame with no rails on every status pulse. PlaceInboxRails
+    // replaces the old ones then. Every other view clears them and puts the list back at the left edge.
+    void ResetInboxRails(bool inbox)
     {
         if (!inboxRailsWired)
         {
@@ -155,6 +158,7 @@ public partial class TasksWindow
             Rows.SizeChanged += (_, _) => PlaceInboxRails();
         }
         inboxRails = [];
+        if (inbox) return;
         InboxRails.Children.Clear();
         Rows.Margin = new Thickness(0, 0, 0, 8);
     }
