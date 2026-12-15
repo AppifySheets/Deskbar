@@ -704,7 +704,9 @@ public sealed class SessionBriefingTests
         var text = SessionBriefing.Start(Start(), Maybe<TaskItem>.None, []);
 
         Assert.Contains("say what needs the user, and nothing else", text);
-        Assert.Contains("title is a few words", text);
+        Assert.Contains("A task you make gets a title of a few words", text);
+        // Task 07485e7f: a title the user typed is kept, never shortened by the session.
+        Assert.Contains("a title the user typed stays as typed", text);
         Assert.Contains("under about 60 characters", text);
         Assert.Contains("Comments are rare", text);
         Assert.Contains("no progress logs, measurements, spike notes or findings", text);

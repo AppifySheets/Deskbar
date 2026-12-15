@@ -1514,7 +1514,9 @@ public static class SessionBriefing
         // the lines after it as the description, and refuse a session's title over 80 characters with a message that
         // says the rest (plain words, no slash command). The briefing had 4 characters to spare, so this line gained the
         // brief and the `later` and Choice lines gave up their "title on stdin", which the free-text line already says.
-        "Keep the task lean: say what needs the user, and nothing else. The title is a few words naming the work, the brief below it after a blank line. The status line is one phrase, under about 60 characters. Comments are rare: only what needs the user or a result they must know; no progress logs, measurements, spike notes or findings dumps.",
+        // Task 07485e7f (the user: "if i gave it a title, keep it so i recognize the task"): "a few words" is for a task the
+        // session makes; a title the user typed is never renamed, however long (ClaudeStart.TitleAsk says why).
+        "Keep the task lean: say what needs the user, and nothing else. A task you make gets a title of a few words, the brief below it after a blank line; a title the user typed stays as typed. The status line is one phrase, under about 60 characters. Comments are rare: only what needs the user or a result they must know; no progress logs, measurements, spike notes or findings dumps.",
         "Never close or delete a task; leave the user's own notes alone unless they ask.",
     ];
 
