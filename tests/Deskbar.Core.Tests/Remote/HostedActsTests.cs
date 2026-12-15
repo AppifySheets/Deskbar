@@ -208,7 +208,7 @@ public sealed class HostedActsTests
     }
 
     [Fact]
-    public void Only_the_users_comments_never_sent_and_for_a_server_not_connected_continue_here()
+    public void Only_the_users_comments_for_a_server_not_connected_continue_here_sent_once_or_not()
     {
         var late = At + TimeSpan.FromHours(1);
         var deskbarsOwn = Act(queued: At);
@@ -216,7 +216,8 @@ public sealed class HostedActsTests
         var sentOnce = Comment(At, sent: true);
         var queue = HostedActQueue.Empty.With(deskbarsOwn).With(stop).With(sentOnce);
 
-        Assert.Empty(queue.AwayTooLong(late, _ => false, _ => null));
+        // The copy there is ended once it is back, so a comment it may have got goes here too.
+        Assert.Equal(new[] { sentOnce }, queue.AwayTooLong(late, _ => false, _ => null));
         Assert.Empty(HostedActQueue.Empty.With(Comment(At)).AwayTooLong(late, _ => true, _ => null));
     }
 
