@@ -121,7 +121,9 @@ public static class BarKinds
     /// </summary>
     public static IReadOnlyList<InboxSection> SectionsOf(BarKind kind) => kind switch
     {
-        BarKind.Questions => [InboxSection.Permissions, InboxSection.Questions, InboxSection.WentQuiet],
+        // From GitHub first (Deskbar task f196b3b9): its pinned questions sit above the Questions caption, and the press
+        // scrolls to the first of these captions on show, so a person's question is never scrolled out of view by it.
+        BarKind.Questions => [InboxSection.GitHub, InboxSection.Permissions, InboxSection.Questions, InboxSection.WentQuiet],
         BarKind.ToMerge => [InboxSection.FixesRedMain, InboxSection.Merges],
         BarKind.ToDeploy => [InboxSection.Deploys],
         BarKind.Finished => [InboxSection.Finished],

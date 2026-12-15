@@ -3066,6 +3066,7 @@ public sealed partial class TasksBoard : IDisposable
         Urgent = task.Urgent,
         SnoozedUntil = task.SnoozedUntil.Map(until => (DateTimeOffset?)until).GetValueOrDefault(),
         PinnedOnTop = task.PinnedOnTop,
+        FromGitHub = task.FromGitHub,
         Priority = task.Priority,
         CloseWhenFinished = task.CloseWhenFinished,
         // The repeat (task 0b78269e): the schedule's text (the menu's tick) and words (the line's mark, Task 9), and when
@@ -3615,6 +3616,12 @@ internal sealed record TaskRowView(Guid Id, string Title, string Detail, TaskSta
 
     /// <summary>Whether the task is pinned to the top of the Inbox (task be98c892): the menu's "Pin to top" or "Unpin".</summary>
     public bool PinnedOnTop { get; init; }
+
+    /// <summary>
+    /// Whether the task was made from a GitHub thread, so a person waits on it (Deskbar task f196b3b9, TaskItem.FromGitHub):
+    /// its Inbox line wears the GitHub rose ring and, while it asks, the person mark instead of the "?" bubble.
+    /// </summary>
+    public bool FromGitHub { get; init; }
 
     /// <summary>
     /// Whether the task is a priority task (Deskbar task 861bbb5a, TaskItem.Priority): the page's "Priority" checkbox, the

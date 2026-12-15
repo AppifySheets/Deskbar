@@ -318,6 +318,24 @@ public sealed class TaskFromThreadTests
         Assert.Equal(TaskIssues.AuthorMarker, TaskIssues.OwnMarker(answered));
     }
 
+    // Deskbar task f196b3b9 ("pin them and put them at the top"): a task made from a thread, by the inbox's take or by a
+    // click, is a person's request: it reads as from GitHub and arrives pinned to the top of the Inbox.
+    [Fact]
+    public async Task A_task_made_from_a_thread_is_from_GitHub_and_arrives_pinned()
+    {
+        var inbox = new Click();
+        var taken = inbox.Tasks.TakeThread(new InboxThread(Thread, "Add the car's number", "", "dana", "MEMBER", Now, false), "dana",
+            new InboxPlace(Maybe<Guid>.None, Maybe<string>.None), Maybe<Guid>.None).Value;
+        Assert.True(taken.FromGitHub);
+        Assert.True(taken.PinnedOnTop);
+
+        var click = new Click();
+        var made = await click.From.Open(Pull);
+        var clicked = click.Tasks.Board.Tasks.Single(t => t.Id == made.Value);
+        Assert.True(clicked.FromGitHub);
+        Assert.True(clicked.PinnedOnTop);
+    }
+
     // Deskbar task 7e033766 (stock #757): the inbox takes another login's pull request for review, so the thread is marked
     // Reviews and asks its owner; the user's own pull request taken by the inbox still answers for it. Both survive a save.
     [Fact]

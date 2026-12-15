@@ -550,6 +550,11 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
             // owner too, since the owner's own task answers for it with the author marker.
             .Bind(x => x.Board.AddIssue(x.Id, thread.Link, IssueSide.Picked, at, since.HasValue ? since.Value : null, clicked, reviews).Map(board => x with { Board = board }))
             .Bind(x => x.Board.Assign(x.Id, assignee, at).Map(board => x with { Board = board }))
+            // PINNED ON ARRIVAL (Deskbar task f196b3b9, "pin them and put them at the top"): a task made from a thread is a
+            // real person waiting, so it is pinned to the top of the Inbox from the start, where InboxTabs.Split draws it
+            // in the "From GitHub" section above even the user's own pins. A stored pin, not a computed one, so the line
+            // menu's Unpin still takes it down like any other pin: the user decides, Deskbar only puts it up once.
+            .Bind(x => x.Board.PinOnTop(x.Id, on: true, at).Map(board => x with { Board = board }))
             .Bind(x => relatedTo.HasValue ? x.Board.Relate(x.Id, relatedTo.Value, at).Map(board => x with { Board = board }) : Result.Success(x))
             .Bind(x => unclaimed ? x.Board.SetUnclaimed(x.Id, on: true).Map(board => x with { Board = board }) : Result.Success(x))
             .Tap(x => Commit(x.Board))

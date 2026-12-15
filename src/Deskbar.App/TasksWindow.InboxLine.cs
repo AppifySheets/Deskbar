@@ -138,9 +138,11 @@ public partial class TasksWindow
             Content = new Border
             {
                 // Compact since task 74062a9a: 5 DIP above and below, 8 at the sides, each 1 less under a server's ring.
-                Padding = row.Host.HasValue ? new Thickness(7, 4, 7, 4) : new Thickness(8, 5, 8, 5), Child = grid, CornerRadius = new CornerRadius(12),
-                BorderThickness = new Thickness(row.Host.HasValue ? 1 : 0),
-                BorderBrush = row.Host.HasValue ? InboxLook.ServerRing : null,
+                // A task made from a GitHub thread (Deskbar task f196b3b9, InboxLook.GitHubRose) wears the rose ring instead:
+                // a person waits on it, which is what the user must see first; its server chip still says where it runs.
+                Padding = Ringed(row) ? new Thickness(7, 4, 7, 4) : new Thickness(8, 5, 8, 5), Child = grid, CornerRadius = new CornerRadius(12),
+                BorderThickness = new Thickness(Ringed(row) ? 1 : 0),
+                BorderBrush = row.FromGitHub ? InboxLook.GitHubRose : row.Host.HasValue ? InboxLook.ServerRing : null,
             },
             Template = (ControlTemplate)FindResource("InboxLineButton"),
             Background = Brushes.Transparent,
@@ -217,6 +219,21 @@ public partial class TasksWindow
     static bool HeldFromClose(TaskRowView row, InboxLine line) =>
         row.CloseHeldBy > 0 && (line.Mark is InboxMark.Note or InboxMark.NotStarted or InboxMark.Finished or InboxMark.FinishedNotRunning or InboxMark.DeployUnchecked || QueuedUnstarted(row, line));
 
+    // Whether a line wears a 1 DIP ring: the server's cyan (task 01a5a5b8) or the GitHub rose (Deskbar task f196b3b9).
+    static bool Ringed(TaskRowView row) => row.FromGitHub || row.Host.HasValue;
+
+    // A QUESTION FROM A PERSON (Deskbar task f196b3b9, "a distinct look, not a question"): a task made from a GitHub thread
+    // that asks wears the rose person mark instead of the amber "?" bubble, and says why on hover. Every other state keeps
+    // its own mark (working, finished, to merge...), since the state is still worth seeing; the line's ring and the tile's
+    // rose edge say "a person waits" in every state.
+    static bool PersonAsks(TaskRowView row, InboxLine line) => row.FromGitHub && line.Mark == InboxMark.Asks;
+
+    // The room inside a mark tile: a GitHub task's tile spends 1 DIP a side on its rose edge, so a button filling the tile
+    // is that much smaller, or WPF would lay it out from the top left and clip its hover fill (review of Deskbar task f196b3b9).
+    static double InsideTile(TaskRowView row) => row.FromGitHub ? MarkSize - 2 : MarkSize;
+
+    internal const string PersonAsksWords = "From GitHub: a person is waiting on your answer";
+
     Border MarkTile(TaskRowView row, InboxLine line)
     {
         var tile = new Border
@@ -226,9 +243,15 @@ public partial class TasksWindow
             Height = MarkSize,
             CornerRadius = new CornerRadius(9),
             Background = InboxLook.Raised,
-            ToolTip = LineWords(row, line.Mark),
+            ToolTip = PersonAsks(row, line) ? PersonAsksWords : LineWords(row, line.Mark),
+            // The rose edge of a GitHub task's tile (Deskbar task f196b3b9): on the border, not the fill, so the hover and
+            // selection fills (PickInboxLine's Raised / RaisedHot) never wash it out.
+            BorderThickness = new Thickness(row.FromGitHub ? 1 : 0),
+            BorderBrush = row.FromGitHub ? InboxLook.GitHubRose : null,
         };
-        var icon = InboxMarks.Icon(InboxMarks.IconOf(line.Mark), 15, InboxMarks.InkOf(line.Mark), InboxLook.Raised, turning: line.Mark == InboxMark.Working);
+        var icon = PersonAsks(row, line)
+            ? InboxMarks.Icon("person", 15, InboxLook.GitHubRose, InboxLook.Raised)
+            : InboxMarks.Icon(InboxMarks.IconOf(line.Mark), 15, InboxMarks.InkOf(line.Mark), InboxLook.Raised, turning: line.Mark == InboxMark.Working);
         if (row.Closing)
             tile.Child = Centred(TickOf(row.Id, row.Status, row.Closing, ""));
         // A parent with an open subtask is not closeable (task d73038e1, TaskViews.FinishedWaitsForSubtasks' comment): its
@@ -251,8 +274,8 @@ public partial class TasksWindow
             // build 4: "I had impression that if task is finished I could click on this tick and task would close").
             var close = Small(icon, "Close", () => Actions?.Close(row.Id), TaskViews.TickTip(row.Claudes, row.CloseHeldBy, row.ClaudeWorking, carriesDone: row.SubtaskCount > 0));
             close.Padding = new Thickness(0);
-            close.Width = MarkSize;
-            close.Height = MarkSize;
+            close.Width = InsideTile(row);
+            close.Height = InsideTile(row);
             close.HorizontalAlignment = HorizontalAlignment.Stretch;
             tile.Child = close;
         }
@@ -262,10 +285,10 @@ public partial class TasksWindow
         {
             var face = Centred(icon);
             // The button covers the tile, so its tooltip is the one shown: it takes the line's words (task 6467ebcd).
-            if (RecheckButton(row, face, LineWords(row, line.Mark)) is { } recheck)
+            if (RecheckButton(row, face, PersonAsks(row, line) ? PersonAsksWords : LineWords(row, line.Mark)) is { } recheck)
             {
-                recheck.Width = MarkSize;
-                recheck.Height = MarkSize;
+                recheck.Width = InsideTile(row);
+                recheck.Height = InsideTile(row);
                 recheck.HorizontalAlignment = HorizontalAlignment.Stretch;
                 tile.Child = recheck;
             }

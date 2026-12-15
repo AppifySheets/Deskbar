@@ -151,7 +151,14 @@ public enum InboxFilter { Status, Claude, Workspace, Assignee, Goal, WaitingForM
 // and it used to wait in "To merge" among the others (a one-line fix sat 2h20m on 2026-12-14). Declared right above
 // Merges: the top of the merges, still below the questions and the quiet sessions, which stop a session each. Placed by
 // the mark (ForMergeAsk), so the line still wears the merge glyph; its words say how many tasks wait.
-public enum InboxSection { Pinned, Starting, WorkingNow, WaitingForSlot, Permissions, Questions, WentQuiet, FixesRedMain, Merges, Deploys, Finished, Replied, WaitingForMerge, Idle, MachineBusy, UsageLimit, HeldByYou, NotStarted, DoFirst, Plan, QuickOnes, Someday, AddedToday, AddedYesterday, AddedEarlier, Matches }
+// GitHub (Deskbar task f196b3b9, Petre: "give tasks that have been initiated from github a distinct look, not a question,
+// so that i know to prioritize them; they're from real people waiting on me; also, pin them and put them at the top"): a
+// pinned task made from a GitHub thread (TaskItem.FromGitHub) is drawn in a "From GitHub" section of its own, declared
+// before Pinned so it is the very top of every tab: a colleague waits on it, which outranks the user's own pins. It is a
+// pinned section in every other way (IsPinned below): held by every tab, its lines counted in the tab their own state
+// gives them, kept out of the workspace groups. The take pins such a task on arrival (TaskService.Take); once the user
+// unpins it, it goes back to the section its state gives it and keeps only its look (the line's ring and mark).
+public enum InboxSection { GitHub, Pinned, Starting, WorkingNow, WaitingForSlot, Permissions, Questions, WentQuiet, FixesRedMain, Merges, Deploys, Finished, Replied, WaitingForMerge, Idle, MachineBusy, UsageLimit, HeldByYou, NotStarted, DoFirst, Plan, QuickOnes, Someday, AddedToday, AddedYesterday, AddedEarlier, Matches }
 
 /// <summary>
 /// A line's state mark: one shape per state, so the marks are told apart without their colours (spec, "A line").
@@ -255,7 +262,7 @@ public sealed record InboxView(bool Tabbed, IReadOnlyList<InboxLine> Lines)
     // 21476d41) holds the lines it has a copy of, so a task just added and shown while Recent is on show keeps Recent on
     // show, and one added more than a week ago takes the user to its own tab.
     bool Holds(InboxTab tab, InboxLine line) =>
-        tab == InboxTab.Recent ? Recent.Any(r => r.Id == line.Id) : tab == InboxTab.All || line.Tab == tab || line.Section == InboxSection.Pinned;
+        tab == InboxTab.Recent ? Recent.Any(r => r.Id == line.Id) : tab == InboxTab.All || line.Tab == tab || InboxTabs.IsPinned(line.Section);
 }
 
 public static class InboxTabs
@@ -278,6 +285,7 @@ public static class InboxTabs
     /// </summary>
     public static (string Caption, string Words) CaptionOf(InboxSection section) => section switch
     {
+        InboxSection.GitHub => ("From GitHub", "someone is waiting on you"),
         InboxSection.Pinned => ("Pinned", "kept on top"),
         InboxSection.Permissions => ("Asks permission", "a yes or a no"),
         InboxSection.Questions => ("Questions", ""),
@@ -371,7 +379,7 @@ public static class InboxTabs
         InboxSection Place(TaskGroupKind kind, TaskItem task, InboxMark mark) =>
             ForStarting(ForHeld(ForMachine(ForMerge(ForReply(ForMergeAsk(ForDeploy(SectionOf(kind, task, stoppedOnLimit, asksPermission, waitsForSlot), mark), mark, fixesRedMain?.Invoke(task) == true), mark), mark), mark), mark), task, starting, freshStart);
         InboxTab TabUnder(TaskItem task, InboxSection section, InboxSection own, InboxMark mark) =>
-            section == InboxSection.Pinned && ownKinds is not null && ownKinds.TryGetValue(task.Id, out var kind)
+            IsPinned(section) && ownKinds is not null && ownKinds.TryGetValue(task.Id, out var kind)
                 ? TabOf(Place(kind, task, mark))
                 : TabOf(own);
         var lines = new List<InboxLine>();
@@ -390,7 +398,7 @@ public static class InboxTabs
                 if (!under)
                 {
                     own = Place(group.Kind, task, mark);
-                    section = PinnedOnTop(task, own) ? InboxSection.Pinned : own;
+                    section = PinnedOnTop(task, own) ? task.FromGitHub ? InboxSection.GitHub : InboxSection.Pinned : own;
                 }
                 lines.Add(new InboxLine(task.Id, under ? TabUnder(task, section, own, mark) : TabOf(own), section, mark, SinceOf(task, mark), nested.Contains(task.Id),
                     board.Links(task.Id).Map(l => !l.IsEmpty).GetValueOrDefault(false)));
@@ -431,6 +439,13 @@ public static class InboxTabs
     // Pinned to the top (task be98c892): a pinned task's block goes to the Pinned section, unless it is among the matches
     // (a closed or snoozed task under its own filter), where no section applies.
     static bool PinnedOnTop(TaskItem task, InboxSection own) => task.PinnedOnTop && own != InboxSection.Matches;
+
+    /// <summary>
+    /// Whether a section is one of the two drawn on top of every tab: Pinned (task be98c892) and From GitHub (Deskbar task
+    /// f196b3b9), which is Pinned for a task a person on GitHub waits on. Every rule that holds for the pinned lines (every
+    /// tab holds them, they count in their own tab, the workspace groups leave them first and ungrouped) asks this.
+    /// </summary>
+    public static bool IsPinned(InboxSection section) => section is InboxSection.GitHub or InboxSection.Pinned;
 
     // A question whose mark says it only waits for his deploy moves from Questions to Deploys (task 1f6ae26e, see the
     // section's comment). Asked of the mark, so the section can never disagree with the ring the line shows: a merged task asking

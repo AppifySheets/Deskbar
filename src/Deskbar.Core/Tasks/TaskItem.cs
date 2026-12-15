@@ -662,6 +662,21 @@ public sealed record TaskItem(
     public bool Unclaimed { get; init; }
 
     /// <summary>
+    /// Whether the task was made from a GitHub thread (Deskbar task f196b3b9, Petre: "give tasks that have been initiated
+    /// from github a distinct look, not a question, so that i know to prioritize them; they're from real people waiting on
+    /// me; also, pin them and put them at the top"). True when a thread sits on the task as Picked: the two takes put
+    /// it there (TaskService.Take: the inbox's take of a thread assigned to this login, and the "Start a Deskbar task"
+    /// button's click, the tasks whose title opens with "GH-", InboxRules.TaskTitle, and which arrive pinned), and so does
+    /// `task issue <url>` (RemoteControl's ThreadSide), which records a colleague's thread a task works on; that one gets
+    /// the look but no pin, since nobody asked Deskbar to put it on top. A thread the task's own
+    /// session filed or opened (Filed, Author, Asked) or its Briefing thread does not count: those are this side's own
+    /// work, not someone else's request. A closed thread still counts: the task was still a person's request, and its
+    /// look only ends when the task itself is closed (the closed list draws no ring, InboxTabs puts it among the matches).
+    /// Computed, never stored, so a task taken before this existed reads right too.
+    /// </summary>
+    public bool FromGitHub => Issues.Any(i => i.Side == IssueSide.Picked);
+
+    /// <summary>
     /// Where this task's sessions start (server-first placement PR 3, SessionPlacement in Core): a server's machine name, a
     /// server label, or "here", set by `task start <id> --on <where>`; none for the repo's `remote run-on` word. It
     /// outranks the repo's word, and a click on Start does not override it, since it is the person's own pin for this task.
