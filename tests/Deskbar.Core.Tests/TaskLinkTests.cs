@@ -52,6 +52,17 @@ public class TaskLinkTests
         var text = TaskLink.NotOnThisPc("ed73fae0-ef9d-4ef8-a010-2c868a27a5cf");
         Assert.StartsWith("Task ed73fae0 is not on this PC's Deskbar.", text);
         Assert.Contains("someone else's pull request or issue", text);
+        // Deskbar task e6290b03: the way to this PC's own task for the thread is named.
+        Assert.Contains("Start a Deskbar task button", text);
+    }
+
+    [Fact]
+    public void Says_a_missing_task_is_on_another_pc_in_one_line_for_the_problem_line()
+    {
+        var text = TaskLink.NotOnThisPcLine("ed73fae0-ef9d-4ef8-a010-2c868a27a5cf");
+        Assert.StartsWith("Task ed73fae0 is not on this PC's Deskbar:", text);
+        Assert.DoesNotContain("\n", text);
+        Assert.Contains("Start a Deskbar task button", text);
     }
 
     // Anything else stays out, so the protocol cannot carry a command, a path or a shorter prefix into the pipe.

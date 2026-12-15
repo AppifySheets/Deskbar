@@ -998,12 +998,16 @@ public static class SessionBriefing
     // own session may run under the same GitHub login as the reviewer (one person's Claude on two PCs); only the marker
     // tells it the review is the other side's (TaskIssues.ReviewFromOtherSide). This login's own pull request gets no such
     // line: its marker would be the author's, the owner's own, and GitHub refuses a verdict on one's own pull request.
+    // The same review STARTS with this task's own link (Deskbar task e6290b03, stock#790): the description's only task
+    // link was the author's, a task on their PC, and the review this side posted carried none, so from the pull request
+    // Petre had nothing to click that led to his own task for it ("no task for this"). TaskLink.Markdown is the form
+    // every other link takes; the id is known here, so the session does not have to run `task link` for it.
     static string ColleagueHint(TaskItem task) =>
         string.Concat(task.Issues.Where(i => !i.Closed && i.Side == IssueSide.Picked)
             .Select(i => (i.Link.Kind == IssueKind.PullRequest
                     ? i.Clicked
                         ? $" {i.Link.Label} is a pull request your user clicked to ask its owner about: put your questions on the thread, and ask your user with task ask before changing code, pushing, closing or merging."
-                        : $" {i.Link.Label} is a pull request assigned to your user: if the request asks a question, answer it on the thread from the code and history; otherwise have a subagent on the strongest model you can use review its diff at high effort, and tell your user with task ask what to do next (approve, ask for changes, or what to check first), with buttons; approving, requesting changes, changing code, pushing, closing or merging waits for their answer.{(i.Reviews ? $" A review you then submit (gh pr review) ends with the line `{TaskIssues.OwnMarker(i)}`, as your comments do, so the pull request's own session is woken with it." : "")}"
+                        : $" {i.Link.Label} is a pull request assigned to your user: if the request asks a question, answer it on the thread from the code and history; otherwise have a subagent on the strongest model you can use review its diff at high effort, and tell your user with task ask what to do next (approve, ask for changes, or what to check first), with buttons; approving, requesting changes, changing code, pushing, closing or merging waits for their answer.{(i.Reviews ? $" A review you then submit (gh pr review) starts with the line {TaskLink.Markdown(task.Id)}, so your user can reach this task from the pull request (any task link in its description is its author's, on their PC), and ends with the line `{TaskIssues.OwnMarker(i)}`, as your comments do, so the pull request's own session is woken with it." : "")}"
                     : $" {i.Link.Label} is a colleague's request, not your user's: answer it on the thread from the code and history, and ask your user with task ask before changing code, pushing, closing or merging." + KeepsTold(i))
                 + (TaskIssueBody.TaskIdOf(task.Description).HasValue
                     ? $" {i.Link.Label} is the briefing of a colleague's Deskbar task: put questions about it there as comments, and end them with the line `{TaskIssues.OwnMarker(i)}`, which wakes the owner's session."

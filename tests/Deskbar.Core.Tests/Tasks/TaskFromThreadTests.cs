@@ -359,6 +359,9 @@ public sealed class TaskFromThreadTests
         var prompt = SessionBriefing.Prompt("s1", task, Maybe<TaskItem>.None);
         Assert.Contains("is a pull request assigned to your user", prompt);
         Assert.DoesNotContain("clicked to ask its owner", prompt);
+        // Deskbar task e6290b03 (stock#790): the review starts with this task's own link, the only one on the pull
+        // request that opens a task on this PC.
+        Assert.Contains($"starts with the line {TaskLink.Markdown(task.Id)}", prompt);
     }
 
     // A clicked issue keeps the executor marker: the clicker works on what the issue asks, as a pick-up does.

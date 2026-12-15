@@ -2019,7 +2019,10 @@ public sealed partial class TasksBoard : IDisposable
         // does not have (one on another PC's board) is said on the problem line.
         if (TaskLink.TaskIdOf(uri.OriginalString) is { HasValue: true } linked)
         {
-            Report(tasks.Board.Find(linked.Value).Bind(task => OpenWindow(task.Id)));
+            // Not on this board: say why in words that name the way to this PC's own task (TaskLink.NotOnThisPcLine).
+            Report(tasks.Board.Find(linked.Value)
+                .MapError(e => e.StartsWith(TaskBoard.NoTaskText, StringComparison.Ordinal) ? TaskLink.NotOnThisPcLine(linked.Value) : e)
+                .Bind(task => OpenWindow(task.Id)));
             return;
         }
 
