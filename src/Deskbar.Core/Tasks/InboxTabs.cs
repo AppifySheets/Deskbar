@@ -164,7 +164,9 @@ public enum InboxFilter { Status, Claude, Workspace, Assignee, Goal, WaitingForM
 // after Someday, so the sort by section leaves it the last of All. Its lines' own Tab is All (TabOf), the one exception to
 // "a line's own tab is one of the three": they belong to no other tab, so Needs you, Claude and Notes neither show nor
 // count them, while All's count takes them in. A snoozed task is never pinned on top (PinnedOnTop), never a Recent line
-// (InboxRecent) and never in a workspace block (InboxWorkspaceGroups.Arrange keeps the section last and ungrouped).
+// (InboxRecent). Grouped by workspace, each workspace ends with its own Snoozed section (Petre: "at the bottom of each
+// workspace, not at the bottom of the inbox"): InboxWorkspaceGroups.Arrange keeps Split's section order inside a
+// workspace, so being declared last is enough. Ungrouped, it is the bottom of All.
 public enum InboxSection { WithOthers, Pinned, Starting, WorkingNow, WaitingForSlot, Permissions, Questions, WentQuiet, FixesRedMain, Merges, Deploys, Finished, Replied, WaitingForMerge, Idle, MachineBusy, UsageLimit, HeldByYou, NotStarted, DoFirst, Plan, QuickOnes, Someday, Snoozed, AddedToday, AddedYesterday, AddedEarlier, Matches }
 
 /// <summary>
