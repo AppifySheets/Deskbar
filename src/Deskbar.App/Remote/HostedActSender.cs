@@ -139,6 +139,92 @@ public sealed class HostedActSender : IDisposable
     /// </summary>
     public Action<Guid, string, DateTimeOffset, LandingRoad>? Landing { get; set; }
 
+    // ---- the window on the task, opened again after the server's hidden attach bumped it (Deskbar task c5e26d86) ----
+    //
+    // A hosted session takes one `claude attach` at a time. Stop and a ticked comment (and a comment right after a Stop's
+    // Esc) are carried out on the server through a hidden attach that presses a real Esc and types (Deskbar task e139c2a4,
+    // HostedSessionActs.TypedAfterEsc); the roads that fall back to `claude stop` and a resume end the process the attach
+    // runs on. Either way the SSH terminal Open Claude opened on this PC (ClaudeTaskActions.OpenHosted) is pushed off and
+    // closes. On this PC's own sessions ClaudeSessions.Reopen opens such a window again; a hosted session is not listed
+    // here, so nothing did. So the sender notes, as it queues the act, whether a window was open on the task (WindowOpen),
+    // and once the server answers with a road that bumps it (Bumps), hands the task and session to ReopenWindow, which
+    // waits for the old window to go and opens a new one.
+
+    /// <summary>
+    /// Whether a window Deskbar opened is open on the task now (ClaudeTaskActions.HasWindow). Set by the App; none: no act
+    /// reopens anything, as before.
+    /// </summary>
+    public Func<Guid, bool>? WindowOpen { get; set; }
+
+    /// <summary>
+    /// Opens the window on the task's hosted session again (ClaudeTaskActions.ReopenHosted): the task and the session's id.
+    /// Set by the App; none: nothing is reopened.
+    /// </summary>
+    public Action<Guid, string>? ReopenWindow { get; set; }
+
+    // The sessions whose window was open when a stop or a comment for them was queued, by session id: when the latest
+    // such act was queued, and whether an answer since went through the session's attach (Bumps). PER SESSION, NOT PER
+    // ACT (review of the branch, finding 2): a Stop and a comment sent seconds apart each take the attach on the server,
+    // and the comment may be queued after the Stop's bump closed the window, when WindowOpen says no. Kept per session,
+    // the note carries over to it, and the window is reopened once, at the answer of the last act still waiting for the
+    // session, so a reopened window is not pushed off again by the next act's hidden attach. In memory only: after a
+    // restart of this app the window it would reopen is no concern of an act answered later. UI thread only.
+    ImmutableDictionary<string, (DateTimeOffset Queued, bool Bumped)> windowOn = ImmutableDictionary<string, (DateTimeOffset, bool)>.Empty;
+
+    // How long after the latest act was queued its answer still reopens the window. A stop or comment that waited for a
+    // server that was away is answered long after the SSH window, which broke with the link, was given up on: opening one
+    // then would be a window nobody asked for. The same two minutes a ticked comment keeps its tick (StopTickFor), written
+    // out: StopTickFor is declared further down, and a static field read before its own initializer runs reads zero.
+    static readonly TimeSpan ReopenFor = TimeSpan.FromMinutes(2);
+
+    // The roads that went through the session's one attach: the hidden one's Esc and typing (Stopped by a real Esc,
+    // EscapedForComment), or a `claude stop` and a resume that ended the process the attach ran on (the Stopped fallback,
+    // StoppedForComment, RestartedForComment, and StoppedAndResumed: a plain comment right after a Stop's fallback, or
+    // one for a session whose waiter lapsed, review finding 1). The server answers those only once the session runs
+    // again (HostedSessionActs: RunAndFind before Stopped and StoppedAndResumed, the resume before the comment roads), so
+    // a new attach finds it. Into the inbox (Inbox), a resume of a session that had no process (Resumed: no live attach
+    // to bump), or End, touch no live attach or want none.
+    static bool Bumps(string kind, string road) =>
+        kind == HostedActKind.Stop && road == HostedActRoad.Stopped
+        || kind == HostedActKind.Comment && road is HostedActRoad.EscapedForComment or HostedActRoad.StoppedForComment
+            or HostedActRoad.RestartedForComment or HostedActRoad.StoppedAndResumed;
+
+    static bool TakesAttach(string kind) => kind is HostedActKind.Stop or HostedActKind.Comment;
+
+    // Notes the act's window (see above): a stop or a comment queued while a window is open on its task, or while the
+    // session already has a note (an earlier act's answer, or its bump, may be under way).
+    void NoteWindow(HostedAct act)
+    {
+        if (!TakesAttach(act.Kind)) return;
+        var noted = windowOn.TryGetValue(act.SessionId, out var note);
+        if (noted || WindowOpen?.Invoke(act.TaskId) == true)
+            windowOn = windowOn.SetItem(act.SessionId, (ui.Now, noted && note.Bumped));
+    }
+
+    // The answer to a stop or comment of a noted session (see above). A road that went through the attach marks the note;
+    // while another stop or comment for the session still waits, nothing more happens. At the last one, the note goes,
+    // and the window is reopened when an answer bumped it and the latest act was queued recently enough.
+    void ReopenAfter(PendingAct pending, HostedActDone done)
+    {
+        var id = pending.Act.SessionId;
+        if (!TakesAttach(pending.Act.Kind) || !windowOn.TryGetValue(id, out var note)) return;
+        var bumped = note.Bumped || done.Error is null && Bumps(pending.Act.Kind, done.Road);
+        if (queue.Waits(id, HostedActKind.Stop) || queue.Waits(id, HostedActKind.Comment))
+        {
+            windowOn = windowOn.SetItem(id, (note.Queued, bumped));
+            return;
+        }
+        windowOn = windowOn.Remove(id);
+        if (!bumped) return;
+        if (ui.Now - note.Queued > ReopenFor)
+        {
+            trace($"hosted acts: window on {id} not reopened, its last stop or comment was answered too late");
+            return;
+        }
+        trace($"hosted acts: the attach of {id} was taken on its server ({pending.Act.Kind} {done.Road}), its window reopens");
+        ReopenWindow?.Invoke(pending.Act.TaskId, id);
+    }
+
     // The landing road for a Comment act's answer: the inbox is a hand-over, every road that resumed the session is a
     // resume; anything else (refused, or a road this build does not know) is not watched.
     static Maybe<LandingRoad> LandingRoadOf(string road) => road switch
@@ -226,6 +312,7 @@ public sealed class HostedActSender : IDisposable
         var act = new HostedAct(Guid.NewGuid(), taskId, session.Id, kind, text)
             { TurnAgeMs = turnAge.HasValue ? (long)turnAge.Value.TotalMilliseconds : null, StopsTurn = stopsTurn && Connected(session.Host.Value) };
         queue = queue.With(new PendingAct(act, session.Host.Value, comments.ToValueList(), ui.Now, ui.Now) { Reason = reason.ToString() });
+        NoteWindow(act);
         Save();
         trace($"hosted acts: {kind} {act.Id:N} queued for {session.Id} of task {taskId} on {MachineOf(session.Host.Value)}");
         // Said on the task while the server is away, so a comment is not taken for lost. With the hand-over wired (Deskbar
@@ -249,6 +336,9 @@ public sealed class HostedActSender : IDisposable
         {
             queue = kept;
             Save();
+            // A session whose last waiting act expired has no answer to reopen its window at (see windowOn).
+            windowOn = windowOn.RemoveRange(expired.Select(p => p.Act.SessionId).Distinct()
+                .Where(id => !queue.Waits(id, HostedActKind.Stop) && !queue.Waits(id, HostedActKind.Comment)));
             expired.ToList().ForEach(p => tasks.Note(p.Act.TaskId, p.Act.Kind == HostedActKind.End
                 ? $"Session {Short(p.Act.SessionId)} on {MachineOf(p.Server)} was not ended there: it was not reachable for two days."
                 : $"Not sent to Claude on {MachineOf(p.Server)}: it was not reachable for two days. Comment again to try once more."));
@@ -330,6 +420,8 @@ public sealed class HostedActSender : IDisposable
                 // copy there, which is ended once it is back, and a message would only resume it first.
                 queue = queue.Without(queue.Pending.Where(p => p.Act.SessionId == group.Key.SessionId).Select(p => p.Act.Id).ToList());
                 Save();
+                // Its acts are gone, so no answer comes to reopen a window at (see windowOn); the session runs here now.
+                windowOn = windowOn.Remove(group.Key.SessionId);
                 trace($"hosted acts: {acts.Count} comment(s) for {group.Key.SessionId} handed to this PC, {machine} is away");
                 began.Value.ToObservable().ObserveOn(ui).Subscribe(went => went.Match(
                     line =>
@@ -424,6 +516,7 @@ public sealed class HostedActSender : IDisposable
         var taskId = pending.Act.TaskId;
         trace($"hosted acts: {pending.Act.Kind} {done.Id:N} answered by {machine}: {done.Road} {done.Error}");
         if (pending.Act.Kind == HostedActKind.AnswerStart) StartAnswered?.Invoke(taskId, done.Error is null);
+        ReopenAfter(pending, done);
         if (done.Error is { } error)
         {
             // Deskbar's own message refused (a pause for a turn that is over, say) is traced, not written on the task: only the
