@@ -97,7 +97,7 @@ public sealed class TaskFromThreadTests
 
         var task = Assert.Single(click.Tasks.Board.Tasks);
         Assert.Equal(task.Id, made.Value);
-        Assert.Equal("Fix the thing", task.Title);
+        Assert.Equal("GH-3 Fix the thing", task.Title);
         Assert.Equal(Assignee.Me, task.Assignee);
         Assert.Equal(Workspace, task.WorkspaceId.Value);
         Assert.Equal(IssueSide.Picked, Assert.Single(task.Issues).Side);

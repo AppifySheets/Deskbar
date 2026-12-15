@@ -273,6 +273,34 @@ public static class InboxRules
     public static Maybe<string> TrackerKeyOf(string title) =>
         TrackerKey.Match(title) is { Success: true } match ? Maybe.From(match.Groups["key"].Value) : Maybe<string>.None;
 
+    /// <summary>The mark a task made from a GitHub thread opens its title with, before the thread's number: "GH-".</summary>
+    public const string GitHubMark = "GH-";
+
+    /// <summary>
+    /// THE TITLE OF A TASK MADE FROM A GITHUB THREAD (Deskbar task a642523f: "with gh-initiated tasks, always say so at the
+    /// front: GH-something"). On the board a task the inbox or the Start a Deskbar task button made from an issue or a pull
+    /// request read exactly like one the person typed, so the person could not tell at a glance which tasks came in from
+    /// GitHub (a colleague's request) and which were their own. The title now opens with "GH-" and the thread's number,
+    /// in the same shape as a tracker key ("GH-4 Add the car's registration number"), always, also when the thread's own
+    /// title already carries a tracker key ("GH-770 WEB-727 Order formation"): the mark says where the task came from, the
+    /// key says which ticket it is, and they are different things.
+    /// Only the number goes in, not the repository: the task's thread chip names "BackendAPITasks#4" beside the title, and
+    /// a repository name at the front would push the words that say what the task is off a narrow line.
+    /// A thread with no title gets its label ("briefs#3") after the mark, since a blank title is refused. A title that
+    /// already opens with this thread's own mark (a thread renamed by hand to carry it) is left as it is, so it never
+    /// reads "GH-4 GH-4 ...".
+    /// The title is set once, when the task is made: the person may rename the task afterwards, and a task made before this
+    /// shipped keeps the title it has.
+    /// </summary>
+    public static string TaskTitle(InboxThread thread)
+    {
+        var mark = $"{GitHubMark}{thread.Link.Number}";
+        var title = string.IsNullOrWhiteSpace(thread.Title) ? thread.Link.Label : thread.Title.Trim();
+        return title.StartsWith(mark + " ", StringComparison.OrdinalIgnoreCase) || string.Equals(title, mark, StringComparison.OrdinalIgnoreCase)
+            ? title
+            : $"{mark} {title}";
+    }
+
     /// <summary>
     /// A person as a task names them: "Full Name (login)" when their GitHub profile has a name, else the login alone. A
     /// name that only repeats the login is left out.

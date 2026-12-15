@@ -210,7 +210,7 @@ public sealed class ClaudeInboxTests
         using var inbox = new Inbox(hub: h => h.Assigned = Threads(Thread(Issue3, Made)));
         inbox.First();
         var task = Assert.Single(inbox.Tasks.Board.Tasks);
-        Assert.Equal("Which shop does the brief mean?", task.Title);
+        Assert.Equal("GH-3 Which shop does the brief mean?", task.Title);
         Assert.Equal(IssueSide.Picked, Assert.Single(task.Issues).Side);
         Assert.Equal(Maybe.From(Workspace), task.WorkspaceId);
         Assert.Equal(Assignee.Claude, task.Assignee);

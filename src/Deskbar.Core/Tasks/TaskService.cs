@@ -539,8 +539,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         Maybe<DateTimeOffset> since, bool unclaimed, bool clicked, string line, bool reviews)
     {
         var at = now();
-        // A thread with no title still gets a task: its label ("briefs#3") stands in, since a blank title is refused.
-        var title = string.IsNullOrWhiteSpace(thread.Title) ? thread.Link.Label : thread.Title;
+        // "GH-<number> " and the thread's title (InboxRules.TaskTitle, Deskbar task a642523f), so the board shows which
+        // tasks came in from GitHub. A thread with no title still gets a task: its label ("briefs#3") stands in.
+        var title = InboxRules.TaskTitle(thread);
         return Board.AddNote(title, workspace, at, makeId())
             .Bind(made => made.Board.Describe(made.Task.Id, description, at).Map(board => (Board: board, Id: made.Task.Id)))
             // `clicked` (TaskIssue.Clicked, final review of PR 2, I1): the click's take marks the thread as a click's, so a
