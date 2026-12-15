@@ -134,7 +134,9 @@ public sealed record ScreenDialog(IReadOnlyList<string> Text, IReadOnlyList<stri
 
     static bool IsRule(string line) => line.Length >= 3 && RuleChars.Contains(line[0]) && line.Take(3).All(RuleChars.Contains);
 
-    static string AfterRule(string line) => IsRule(line) ? new string(line.SkipWhile(RuleChars.Contains).ToArray()).Trim() : "";
+    // What follows the rule on its line, kept only when it has words: a box's closing corner ("╭────╮") is not a headline.
+    static string AfterRule(string line) =>
+        IsRule(line) && new string(line.SkipWhile(RuleChars.Contains).ToArray()).Trim() is var rest && rest.Any(char.IsLetterOrDigit) ? rest : "";
 
     static readonly HashSet<char> RuleChars = ['▔', '─', '━', '═', '▁', '-', '╭', '╰', '┌', '└'];
 

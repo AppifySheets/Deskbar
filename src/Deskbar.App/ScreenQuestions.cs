@@ -23,9 +23,9 @@ namespace Deskbar.App;
 //   2. a hidden `claude attach` is opened and given AttachSettle (it replays the chat first, and a key sent before the
 //      session takes input is lost, as ModeSwitch measured);
 //   3. one arrow key at a time toward the option picked, the screen read after each (ScreenDialog.StepToward), at most
-//      MaxPresses; then Enter, only with the cursor on the option;
+//      MaxPresses; then Enter, only once two reads PressSettle apart agree the cursor rests on the option (Settled);
 //   4. after AfterEnter the attach is closed and the screen read once more: the same dialog still up means the press did
-//      not take (said, question settled, the waiting watch asks again later); ANOTHER dialog (the account picker's
+//      not take (said, question settled, and the waiting watch told to look again, NotAnswered); ANOTHER dialog (the account picker's
 //      confirm) is asked at once as a new question; none, the question is settled with ScreenQuestion.Pressed.
 // One click is carried out at a time per task (`carrying`).
 //
@@ -73,6 +73,12 @@ public sealed class ScreenQuestions(TaskService tasks, Func<string, Task<Result<
             .IsSuccess;
     }
 
+    /// <summary>
+    /// The session's question was settled without its dialog being answered (a press that failed), so the waiting watch
+    /// may look at its screen again (ClaudeSessions.LookAgain). Set by the App; none, nothing is told.
+    /// </summary>
+    public Action<string>? NotAnswered { get; set; }
+
     /// <summary>Whether Deskbar has the task's screen question up for this session now (the waiting watch asks only once).</summary>
     public bool Asking(Guid taskId, string sessionId) =>
         asked.TryGetValue(taskId, out var was) && was.SessionId == sessionId
@@ -88,6 +94,9 @@ public sealed class ScreenQuestions(TaskService tasks, Func<string, Task<Result<
         if (tasks.Board.Tasks.TryFirst(t => t.Id == taskId) is not { HasValue: true } task || !ScreenQuestion.Asks(task.Value)) return Maybe<Result>.None;
         if (ScreenQuestion.Chosen(where.Dialog, option) is not { HasValue: true } chosen) return Maybe<Result>.None;
         if (carrying.Contains(taskId)) return Result.Success();
+        // A Deskbar window opened on the session since the ask (review of the branch): the hidden attach would take the
+        // session from it, so the answer is the person's to give there.
+        if (windowOpen(task.Value)) return Result.Failure("A Deskbar window is open on this session: answer the question there.");
         carrying = carrying.Add(taskId);
         trace($"screen question: {taskId} picked \"{where.Dialog.Options[chosen.Value]}\" on {where.ShortId}");
         _ = Carry(taskId, where, chosen.Value);
@@ -112,6 +121,7 @@ public sealed class ScreenQuestions(TaskService tasks, Func<string, Task<Result<
             {
                 trace($"screen question: {taskId} not pressed on {where.ShortId}: {outcome.Error}");
                 Settle(taskId, outcome.Error == ScreenQuestion.Gone ? ScreenQuestion.Gone : ScreenQuestion.NotPressed(outcome.Error));
+                NotAnswered?.Invoke(where.SessionId);
             }
         }
         catch (Exception e)
@@ -119,6 +129,7 @@ public sealed class ScreenQuestions(TaskService tasks, Func<string, Task<Result<
             asked = asked.Remove(taskId);
             trace($"screen question: {taskId} not pressed on {where.ShortId}: {e.Message}");
             Settle(taskId, ScreenQuestion.NotPressed(e.Message));
+            NotAnswered?.Invoke(where.SessionId);
         }
         finally
         {
@@ -137,15 +148,21 @@ public sealed class ScreenQuestions(TaskService tasks, Func<string, Task<Result<
         using (var terminal = opened.Value)
         {
             await Task.Delay(AttachSettle);
-            var current = first;
-            for (var presses = 0; current.StepToward(target).TryGetValue(out var key); presses++)
+            // Every decision below is taken on a screen read AFTER the attach (review of the branch): the cursor may have
+            // moved since the click (another client), and Enter must never go out on a cursor read before it.
+            var presses = 0;
+            while (true)
             {
-                if (presses >= MaxPresses) return Result.Failure<Maybe<ScreenDialog>>("the cursor did not reach the answer.");
-                terminal.Send(key);
-                await Task.Delay(PressSettle);
-                if (!(await Dialog(where.ShortId)).TryGetValue(out var now) || !now.SameAs(first))
-                    return Result.Failure<Maybe<ScreenDialog>>("the question changed on the screen while the cursor moved.");
-                current = now;
+                var read = await Settled(where.ShortId, first);
+                if (read.IsFailure) return Result.Failure<Maybe<ScreenDialog>>(read.Error);
+                if (read.Value.StepToward(target).TryGetValue(out var key))
+                {
+                    if (presses++ >= MaxPresses) return Result.Failure<Maybe<ScreenDialog>>("the cursor did not reach the answer.");
+                    terminal.Send(key);
+                    await Task.Delay(PressSettle);
+                    continue;
+                }
+                break;
             }
             terminal.Send(ScreenDialog.Enter);
             await Task.Delay(AfterEnter);
@@ -154,6 +171,23 @@ public sealed class ScreenQuestions(TaskService tasks, Func<string, Task<Result<
         return after.TryGetValue(out var shown) && shown.SameAs(first)
             ? Result.Failure<Maybe<ScreenDialog>>("Enter was pressed, but the question is still on the screen.")
             : Result.Success(after);
+    }
+
+    // The dialog where its cursor has come to rest: two reads PressSettle apart that agree on the cursor (review of the
+    // branch: a key slower than PressSettle would otherwise look lost and be pressed twice, and a cursor still moving would
+    // take Enter onto the next option). A failure when the question is not the one asked any more, or never settles.
+    async Task<Result<ScreenDialog>> Settled(string shortId, ScreenDialog asked)
+    {
+        var last = Maybe<ScreenDialog>.None;
+        for (var reads = 0; reads < MaxPresses; reads++)
+        {
+            if (!(await Dialog(shortId)).TryGetValue(out var now) || !now.SameAs(asked))
+                return Result.Failure<ScreenDialog>("the question changed on the screen while the cursor moved.");
+            if (last.TryGetValue(out var before) && before.Selected == now.Selected) return now;
+            last = now;
+            await Task.Delay(PressSettle);
+        }
+        return Result.Failure<ScreenDialog>("the cursor did not come to rest.");
     }
 
     async Task<Maybe<ScreenDialog>> Dialog(string shortId)
