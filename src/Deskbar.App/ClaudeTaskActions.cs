@@ -1323,8 +1323,11 @@ public sealed class ClaudeTaskActions : IDisposable
     /// 7b445bda, Core's ReserveAsk): inside the usage reserve it asks Petre first, after every refusal below has had its
     /// say and before anything is stopped, so a Clear that would be refused anyway asks nothing, and No leaves the old
     /// session as it was. The pipe's `task clear-session` leaves it false: no one is at the desktop to ask.
+    /// <paramref name="failed"/> marks a clear nobody clicked (task c4e6d782: a session whose conversation no longer fits,
+    /// ClaudeSessions.TurnErrors.cs): its fresh session starts under the cap like any start Deskbar chose, and a failure
+    /// that comes after this returns (the stop, or the start) is handed to it as well as told in the thread.
     /// </summary>
-    public Result ClearSession(TaskItem task, string sessionId, bool askPastReserve = false)
+    public Result ClearSession(TaskItem task, string sessionId, bool askPastReserve = false, Action<string>? failed = null)
     {
         if (!manager.State.ClaudeTasksInEffect) return Result.Failure(FeatureOff);
         if (!Current(task.Id).GetValueOrDefault(task).IsOpen) return Result.Failure(RemoteControl.ClosedTaskRefusal);
@@ -1350,16 +1353,22 @@ public sealed class ClaudeTaskActions : IDisposable
                                 // Nothing started, so the hold goes and another Clear may try once the reason is dealt with.
                                 clearedAt = clearedAt.Remove(task.Id);
                                 Note(task.Id, $"Not cleared: {stopped.Error}");
+                                failed?.Invoke(stopped.Error);
                                 return;
                             }
                             Note(task.Id, $"Cleared: session {shortId} stays in the list, ended, and a fresh session starts on the task in {found.Session.Folder}.");
-                            Current(task.Id).Tap(t => Start(t, found.Session.Folder, background: true, clicked: true)
-                                .TapError(e => Note(task.Id, $"No fresh session started: {e}")));
+                            Current(task.Id).Tap(t => Start(t, found.Session.Folder, quiet: failed is not null, failed: failed, background: true, clicked: failed is null)
+                                .TapError(e =>
+                                {
+                                    Note(task.Id, $"No fresh session started: {e}");
+                                    failed?.Invoke(e);
+                                }));
                         },
                         error =>
                         {
                             clearedAt = clearedAt.Remove(task.Id);
                             Note(task.Id, $"Not cleared: {error.Message}");
+                            failed?.Invoke(error.Message);
                         });
                 return Result.Success();
             });

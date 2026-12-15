@@ -1070,6 +1070,9 @@ public sealed class ManagerActions : IDisposable
     // The error entry ClearIfFull last cleared the manager for (task c4e6d782), so the same entry is not cleared twice.
     DateTimeOffset? fullClearedFor;
 
+    // After a full-context clear failed, when it may be tried again (SweepRetry later).
+    DateTimeOffset nextFullClearTry = DateTimeOffset.MinValue;
+
     // Tick's full-context check (see there): true when a clear started, so the tick does nothing else.
     bool ClearIfFull(ManagerRecord record)
     {
@@ -1078,11 +1081,25 @@ public sealed class ManagerActions : IDisposable
         if (sessions.LastTurnError(session) is not { HasValue: true, Value: { Kind: TurnErrorKind.ContextFull, At.HasValue: true } error }) return false;
         if (fullClearedFor == error.At.Value) return false;
         if (manager.KnownWindows.Any(w => ManagerSession.IsWindow(w.ProcessPath, w.Title))) return false;
+        if (scheduler.Now < nextFullClearTry) return false;
+        // As for a task's session: the list may still read it busy right after the turn died.
+        if (scheduler.Now - error.At.Value < TurnErrorKinds.RetryAfter) return false;
         fullClearedFor = error.At.Value;
         trace?.Invoke($"manager: {record.SessionId} stopped on a full context ({error.Code}/{error.ApiError}) at {error.At.Value:O}, cleared into a fresh manager");
-        return ClearWith(Maybe<string>.None, _ => true)
-            .TapError(e => trace?.Invoke($"manager: the full-context clear did not start: {e}"))
-            .IsSuccess;
+        // A failure is traced, and the same entry is tried again after SweepRetry rather than never (review).
+        void Retry(string why)
+        {
+            trace?.Invoke($"manager: the full-context clear did not run: {why}");
+            fullClearedFor = null;
+            nextFullClearTry = scheduler.Now + SweepRetry;
+        }
+        // On the clear's fresh list the manager must still be idle: a page message that started a turn in between is not
+        // stopped (review). Its turn then ends on a new entry, error or not, which this check reads afresh.
+        bool StillIdle(IReadOnlyCollection<ClaudeAgent> list) =>
+            !list.Any(agent => agent.SessionId == record.SessionId && (agent.Busy || agent.WaitsOnPrompt));
+        var started = ClearWith(Maybe<string>.None, StillIdle, Retry);
+        started.TapError(Retry);
+        return started.IsSuccess;
     }
 
     // The page's Clear, or the timed sweep's (task 636e2394, SweepIfDue): `sweep` is the sweep's message, the cleared
@@ -1090,7 +1107,9 @@ public sealed class ManagerActions : IDisposable
     // a dialog out of nowhere every few hours would be worse than a sweep that waits for the next tick.
     // `stillDue` is asked again on the fresh list the clear reads anyway: for the sweep, the manager may have turned busy
     // (a phone message) since the tick's list, and clearing would stop that turn.
-    Result ClearWith(Maybe<string> sweep, Func<IReadOnlyCollection<ClaudeAgent>, bool> stillDue)
+    // `quiet` (task c4e6d782, ClearIfFull): a clear nobody clicked that is not the sweep; its failure goes there instead of
+    // a dialog, for the same reason as the sweep's.
+    Result ClearWith(Maybe<string> sweep, Func<IReadOnlyCollection<ClaudeAgent>, bool> stillDue, Action<string>? quiet = null)
     {
         if (!manager.State.ClaudeTasksInEffect) return Result.Failure(ClaudeTaskActions.FeatureOff);
         if (pending) return Result.Failure(ManagerOccupied);
@@ -1121,6 +1140,7 @@ public sealed class ManagerActions : IDisposable
                     if (manager.State.Manager is { } after && after.SessionId != old && after.Day == day)
                         manager.SetManagerSession(after with { Began = oldBegan });
                 });
+                else if (quiet is not null) done.TapError(quiet);
                 else done.TapError(Failed);
                 Settled();
             });

@@ -3725,7 +3725,7 @@ public partial class App : Application
         var actions = claudeActions;
         // Task c4e6d782: a session whose conversation no longer fits ("Autocompact is thrashing") is replaced the way the
         // session line's Clear replaces one: its sessions stopped and a fresh one started on the task.
-        claudeSessions.ClearForTurnError = (task, sessionId) => actions.ClearSession(task, sessionId);
+        claudeSessions.ClearForTurnError = (task, sessionId, failed) => actions.ClearSession(task, sessionId, failed: failed);
         recurringRunner = new RecurringRunner(tasks!, () => manager.State.ClaudeTasksInEffect, actions.HasRunningSession, Directory.Exists,
             // `clicked`: a run Petre asked for himself (his comment, Wake now) starts uncapped (usage pacing step 3).
             (task, folder, model, failed, clicked) => actions.Start(task, folder, model, quiet: true, failed, clicked: clicked),
