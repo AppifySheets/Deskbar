@@ -883,7 +883,7 @@ whose task is closed, an issue labelled claude that nobody is assigned to in a r
 intake does not cover, and a task picked up from an issue that has since closed. The manager acts on each one. It sends held messages and reports a slot Deskbar failed to use, nudges stuck and
 unfinished tasks, and files and starts a task for each red main. When something looks off between sweeps, the manager
 page's **Inspect** button (`deskbar.cmd task manager inspect`) runs the inspector now and hands the findings to the
-manager without clearing its conversation.
+manager without clearing its conversation. A sweep repeats a problem only once a day; Inspect shows them all.
 
 A reported deploy reaches the other sessions without the manager. When a session reports its change deployed (`task
 deployed`, or you use Mark deployed), other tasks whose pull request in the same repository has merged but is not

@@ -59,7 +59,15 @@ public enum FindingKind { HeldWake, Stuck, MergedUnfinished, RedMainUntaken, Ass
 /// One problem: its kind, the task it is about (none for a red main nobody owns), and the line the manager reads, which
 /// already names the task by its short id and title.
 /// </summary>
-public sealed record Finding(FindingKind Kind, Maybe<Guid> TaskId, string Line);
+public sealed record Finding(FindingKind Kind, Maybe<Guid> TaskId, string Line)
+{
+    /// <summary>
+    /// What makes two findings the same problem, for the memory of what was already handed to the manager
+    /// (TaskInspection.Unreported): the kind and the task, or for a finding with no task (a red main, an issue) the first
+    /// word of its line, which is the repository or the issue's link.
+    /// </summary>
+    public string Key => $"{Kind}:{TaskId.Map(id => id.ToString()).GetValueOrDefault(Line.Split(' ')[0])}";
+}
 
 /// <summary>A message to a session Deskbar holds for a slot (CommentWaker's held list): its task, what it is and how long it waited.</summary>
 public sealed record HeldWake(Guid TaskId, string What, TimeSpan Waited);
@@ -68,7 +76,12 @@ public sealed record HeldWake(Guid TaskId, string What, TimeSpan Waited);
 /// What GitHub said at <paramref name="At"/>: the open issues and pull requests assigned to the user, and the open issues
 /// labelled claude that nobody is assigned to in the repositories ScanRepos named (the Claude inbox's thread shape).
 /// </summary>
-public sealed record IssueSnapshot(DateTimeOffset At, IReadOnlyList<InboxThread> Assigned, IReadOnlyList<InboxThread> Unassigned);
+/// <paramref name="InboxOwns"/> are the assigned threads labelled claude, the Claude inbox's own: it takes them, or leaves
+/// them alone on purpose (a claim another PC of the login won, a bot's assignment), so the inspector never reports them.
+public sealed record IssueSnapshot(DateTimeOffset At, IReadOnlyList<InboxThread> Assigned, IReadOnlyList<InboxThread> Unassigned)
+{
+    public IReadOnlyList<InboxThread> InboxOwns { get; init; } = [];
+}
 
 /// <summary>
 /// Everything the inspector reads, gathered by the app at one moment.
@@ -115,6 +128,18 @@ public static class TaskInspection
     /// <summary>How often ManagerActions asks GitHub for a fresh IssueSnapshot: each look is a few gh calls, mostly 304s.</summary>
     public static readonly TimeSpan ScanEvery = TimeSpan.FromMinutes(30);
 
+    /// <summary>
+    /// A snapshot older than this gives no issue findings: scans that keep failing (gh signed out, offline) must not
+    /// report issues that may have closed hours ago.
+    /// </summary>
+    public static readonly TimeSpan SnapshotStale = TimeSpan.FromHours(1);
+
+    /// <summary>
+    /// A finding already handed to the manager by a sweep is not handed again for this long (Unreported), so a problem
+    /// the manager or the user chose to leave does not come back every three hours. An Inspect hands everything.
+    /// </summary>
+    public static readonly TimeSpan RepeatAfter = TimeSpan.FromHours(24);
+
     /// <summary>At most this many repositories are asked for unassigned claude issues in one scan, so a big board stays cheap.</summary>
     public const int ReposScanned = 15;
 
@@ -125,12 +150,14 @@ public static class TaskInspection
     public static IReadOnlyList<Finding> Find(InspectionFacts facts)
     {
         var open = facts.Board.Tasks.Where(t => t.IsOpen).ToDictionary(t => t.Id);
+        // A snapshot from a scan too long ago is no evidence of anything now.
+        var issues = facts.Issues.Where(snapshot => facts.Now - snapshot.At <= SnapshotStale);
         return HeldWakes(facts, open)
             .Concat(Stuck(facts, open))
             .Concat(MergedUnfinished(facts, open))
             .Concat(RedMainsUntaken(facts, open))
-            .Concat(facts.Issues.Map(issues => AssignedThreads(facts, issues)).GetValueOrDefault([]))
-            .Concat(facts.Issues.Map(issues => UnassignedClaude(facts, issues)).GetValueOrDefault([]))
+            .Concat(issues.Map(snapshot => AssignedThreads(facts, snapshot)).GetValueOrDefault([]))
+            .Concat(issues.Map(snapshot => UnassignedClaude(facts, snapshot)).GetValueOrDefault([]))
             .Concat(IssueClosedTaskOpen(facts, open))
             .ToList();
     }
@@ -156,10 +183,15 @@ public static class TaskInspection
 
     // AssignedUnlinked and AssignedClosedTask: each thread assigned to the user, quiet for IssueAfter, by the tasks that
     // hold it. Any open holder: tracked, fine. Only closed holders: AssignedClosedTask. None: AssignedUnlinked.
-    static IEnumerable<Finding> AssignedThreads(InspectionFacts facts, IssueSnapshot issues) =>
-        issues.Assigned
-            .Where(thread => facts.Now - thread.UpdatedAt >= IssueAfter)
-            .Select(thread => (Thread: thread, Holders: facts.Board.Tasks.Where(t => Holds(t, thread.Link)).ToList()))
+    // The inbox's own threads (InboxOwns) are left out. A closed task holds a thread only by its links, not its words:
+    // the words of every closed task on a long board would cost the UI thread a regex each, for a hint at best.
+    static IEnumerable<Finding> AssignedThreads(InspectionFacts facts, IssueSnapshot issues)
+    {
+        var inboxOwns = issues.InboxOwns.Select(t => t.Link.Key).ToHashSet();
+        return issues.Assigned
+            .Where(thread => facts.Now - thread.UpdatedAt >= IssueAfter && !inboxOwns.Contains(thread.Link.Key))
+            .Select(thread => (Thread: thread, Holders: facts.Board.Tasks
+                .Where(t => t.IsOpen ? Holds(t, thread.Link) : HoldsByLink(t, thread.Link)).ToList()))
             .Where(x => !x.Holders.Any(t => t.IsOpen))
             .OrderBy(x => x.Thread.UpdatedAt)
             .Select(x => x.Holders.Count == 0
@@ -167,6 +199,7 @@ public static class TaskInspection
                     $"{x.Thread.Link.Url} \"{x.Thread.Title}\", quiet for {Took(facts.Now - x.Thread.UpdatedAt)}")
                 : new Finding(FindingKind.AssignedClosedTask, x.Holders[0].Id,
                     $"{x.Thread.Link.Url} \"{x.Thread.Title}\" is still open and assigned to the user; its task {Name(x.Holders[0])} is closed"));
+    }
 
     // UnassignedClaude: labelled claude, nobody assigned, quiet for IssueAfter, and no task holds it yet (one that does
     // is being worked on; its assignment is a nicety, not a gap).
@@ -190,8 +223,7 @@ public static class TaskInspection
     // Whether a task holds a thread: one of its issues, its own or deploy pull requests, or the thread's link or label
     // ("repo#12", "repo #12") in its own words. Words are a hint the manager checks; the links are certain.
     static bool Holds(TaskItem task, IssueLink link) =>
-        task.Issues.Any(i => i.Link.Key == link.Key)
-        || task.PullRequests.Concat(task.DeployPullRequests).Any(p => p.Key == link.Key)
+        HoldsByLink(task, link)
         || Regex.IsMatch(string.Join("\n", new[] { task.Title, task.StatusLine, task.Description }),
             $@"github\.com/{Regex.Escape(link.Owner)}/{Regex.Escape(link.Repo)}/(issues|pull)/{link.Number}(?!\d)|(?<![\w./-]){Regex.Escape(link.Repo)}\s?#{link.Number}(?!\d)",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -255,6 +287,23 @@ public static class TaskInspection
     // running-change watch's answer.
     static Maybe<PullRequestState> StateOf(InspectionFacts facts, PullRequestLink link) =>
         facts.Watch.Seen.TryGetValue(link.Key, out var seen) ? Maybe.From(seen) : facts.StateOf(link);
+
+    // Whether one of the task's recorded issues or pull requests is the thread.
+    static bool HoldsByLink(TaskItem task, IssueLink link) =>
+        task.Issues.Any(i => i.Link.Key == link.Key)
+        || task.PullRequests.Concat(task.DeployPullRequests).Any(p => p.Key == link.Key);
+
+    /// <summary>
+    /// The findings a sweep hands the manager: those not handed within RepeatAfter (by Key), and the memory with these
+    /// added and entries past RepeatAfter dropped. Pure, so the rule is tested; ManagerActions keeps the memory.
+    /// </summary>
+    public static (IReadOnlyList<Finding> Fresh, IReadOnlyDictionary<string, DateTimeOffset> Reported) Unreported(
+        IReadOnlyList<Finding> findings, IReadOnlyDictionary<string, DateTimeOffset> reported, DateTimeOffset now)
+    {
+        var kept = reported.Where(pair => now - pair.Value < RepeatAfter).ToDictionary(pair => pair.Key, pair => pair.Value);
+        var fresh = findings.Where(f => !kept.ContainsKey(f.Key)).ToList();
+        return (fresh, kept.Concat(fresh.DistinctBy(f => f.Key).Select(f => KeyValuePair.Create(f.Key, now))).ToDictionary());
+    }
 
     static DateTimeOffset Later(DateTimeOffset a, DateTimeOffset b) => a > b ? a : b;
 
