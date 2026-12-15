@@ -507,6 +507,19 @@ static class ChatThread
         return panel;
     }
 
+    /// <summary>
+    /// Whether <paramref name="comment"/> is the one that carries Stop and send in its thread: the newest of the comments
+    /// still marked "sent, not read yet" (Deskbar task baf42725). One press has the session read every waiting message
+    /// (TasksBoard.StopAndSend), so the link under each of them said the same thing several times; it now stands only at
+    /// the bottom, under the last one. With no thread to compare against (a page that does not know its task's comments),
+    /// every waiting comment keeps it, as before. A settled comment is left out of the pick: it is folded out of the
+    /// thread, and picking it would leave the link under no comment on screen.
+    /// </summary>
+    internal static bool CarriesStopAndSend(TaskCommentView comment, IEnumerable<TaskCommentView>? thread) =>
+        thread is null
+        || thread.Where(c => c.Mark is { Mark: CommentMark.Sent } && !c.Settled).MaxBy(c => c.At) is not { } newest
+        || newest.Id == comment.Id;
+
     // The "·" between the parts of the line under a bubble.
     static TextBlock Dot(Thickness margin) =>
         new() { Text = "·", FontSize = 10, Foreground = L.Dim, VerticalAlignment = VerticalAlignment.Center, Margin = margin };

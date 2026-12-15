@@ -800,11 +800,13 @@ public partial class TaskDetailWindow : Window
         var placed = isEvent ? ChatThread.Event(comment, parts, timeInBody, actions)
             : ChatThread.Message(comment, parts, actions,
                 // Send now beside his held comment's mark (Deskbar task 3fa342e8), Stop and send beside one still waiting
-                // for the session (Deskbar task 7db38826).
+                // for the session (Deskbar task 7db38826), and only under the newest of those (Deskbar task baf42725,
+                // ChatThread.CarriesStopAndSend): one press sends them all.
                 sendNow: comment.Mark switch
                 {
                     { Mark: Deskbar.Core.Tasks.CommentMark.Held } when Actions?.SendHeldNow is { } send => () => send(comment.Id),
-                    { Mark: Deskbar.Core.Tasks.CommentMark.Sent } when Actions?.StopAndSend is { } push => () => push(comment.Id),
+                    { Mark: Deskbar.Core.Tasks.CommentMark.Sent } when Actions?.StopAndSend is { } push
+                        && ChatThread.CarriesStopAndSend(comment, latest?.Row.Comments) => () => push(comment.Id),
                     _ => null,
                 });
         placed.Tag = CommentTag;
