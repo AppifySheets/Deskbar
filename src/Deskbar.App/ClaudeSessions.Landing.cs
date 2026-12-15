@@ -239,6 +239,8 @@ public sealed partial class ClaudeSessions
             ? tasks.Board.Tasks.Where(task => task.IsOpen)
                 .SelectMany(task => task.Sessions.Where(session => session is { Hosted: true, IsLive: true } && check.WaitsOnDialog(session))
                     .Select(session => (TaskId: task.Id, Session: session)))
+                // A session joined to two open tasks is read once (review of the branch), for the first.
+                .DistinctBy(item => item.Session.Id)
                 .ToList()
             : [];
         var ids = waiting.Select(agent => agent.SessionId).Concat(hosted.Select(item => item.Session.Id)).ToHashSet(StringComparer.Ordinal);

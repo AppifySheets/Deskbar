@@ -32,10 +32,11 @@ public sealed class ScreenPresser(Func<string, Task<Result<string>>> readScreen,
     public static readonly TimeSpan AfterEnter = TimeSpan.FromSeconds(3);
 
     /// <summary>
-    /// The longest a press can take: the attach, every key with the reads that settle it, Enter and the read after it. A
-    /// client waits this long and a margin for the server's answer (HostedActSender.Press).
+    /// How long a client waits for a server's press (HostedActSender.ScreenSeat): the attach, every key with the reads that
+    /// settle it (each a `claude logs` of a few seconds), Enter and the read after it, with room for a loaded server. A press
+    /// that outlives it is still refused a twin on the server (HostedSessionActs.ScreenPress).
     /// </summary>
-    public static TimeSpan Longest => AttachSettle + AfterEnter + PressSettle * (MaxPresses + 1) * (MaxPresses + 1) + TimeSpan.FromSeconds(30);
+    public static readonly TimeSpan Longest = TimeSpan.FromMinutes(4);
 
     /// <summary>The most arrow keys one answer may take: options plus a few lost presses.</summary>
     const int MaxPresses = 8;
