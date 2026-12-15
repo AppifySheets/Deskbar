@@ -2430,6 +2430,8 @@ public sealed partial class ClaudeSessions : IDisposable
         // A resume with a prompt that has not started its turn in time is said on its task (Deskbar task 9a55bc0f,
         // ClaudeSessions.Landing.cs).
         CheckLanding(listed, askedAt);
+        // A background session waiting on a dialog nobody heard of is asked on its task (task bf518019, ClaudeSessions.Landing.cs).
+        CheckWaiting(listed, askedAt);
         live.OnNext(listed);
         liveRead.OnNext(new AgentsRead(listed, askedAt));
         Drain();

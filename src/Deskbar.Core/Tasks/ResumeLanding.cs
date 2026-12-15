@@ -78,9 +78,12 @@ public static class ResumeLanding
     // CSI sequences (colours, cursor moves, erase-line), OSC sequences (titles, links) and the lone escapes left over.
     static readonly Regex Escapes = new(@"\x1B\[[0-?]*[ -/]*[@-~]|\x1B\][^\x07\x1B]*(\x07|\x1B\\)|\x1B[@-_]", RegexOptions.CultureInvariant);
 
+    /// <summary>`claude logs` output with its escape sequences taken out, lines and blanks as they were (ScreenDialog).</summary>
+    public static string StripEscapes(string screen) => Escapes.Replace(screen, "");
+
     /// <summary>`claude logs` output as plain lines: escapes taken out, trailing blanks trimmed, empty lines dropped.</summary>
     public static IReadOnlyList<string> PlainLines(string screen) =>
-        Escapes.Replace(screen, "").Split('\n').Select(line => line.TrimEnd('\r', ' ')).Where(line => line.Trim().Length > 0).ToList();
+        StripEscapes(screen).Split('\n').Select(line => line.TrimEnd('\r', ' ')).Where(line => line.Trim().Length > 0).ToList();
 
     /// <summary>
     /// What the screen waits on, from the last lines of `claude logs`: the account picker by its headline, any other

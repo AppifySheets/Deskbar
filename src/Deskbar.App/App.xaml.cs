@@ -236,6 +236,8 @@ public partial class App : Application
     CommentWaker? commentWaker;
     // The MCP servers' question on a task whose session waits at its start (Deskbar task e0324eb0).
     McpQuestions? mcpQuestions;
+    // Dialogs read off a session's screen, asked on the task and answered by a click (Deskbar task bf518019).
+    ScreenQuestions? screenQuestions;
 
     // Allow / Deny from a task's page: the permission questions on show and the slots their answers go through
     // (PermissionDesk), which `claude-permission` registers into, and what keeps it honest (PermissionKeeper).
@@ -3546,6 +3548,16 @@ public partial class App : Application
         }
         // A server's refusal of the answer lets the question be asked again at once.
         if (hostedActs is { } actsToServers) actsToServers.StartAnswered = mcpQuestions.Carried;
+        // Deskbar task bf518019: a dialog only the screen shows (the account picker after a login switch, any picker no hook
+        // hears) is asked on its task with its answers as buttons, and a click presses the answer in the session through a
+        // hidden attach (ScreenQuestions). Asked when a message started no turn, and when a background session has waited
+        // on a dialog that no permission card of Deskbar's explains.
+        screenQuestions = new ScreenQuestions(tasks!, claudeSessions.ReadScreenText,
+            (shortId, folder) => Deskbar.Windows.Claude.ClaudeAttach.Open(shortId, folder),
+            task => ClaudeTaskActions.HasWindow(manager, task), ClickTrace.Write);
+        claudeSessions.ScreenAsk = screenQuestions.Ask;
+        claudeSessions.ScreenAsking = screenQuestions.Asking;
+        claudeSessions.PromptCarded = PermissionDesk.Asks;
         claudeSessions.HeldDeliveries = () => commentWaker?.HeldCount ?? 0;
         // The usage log (task 3206e543): what ClaudeSessions decides, and the messages the waker holds for a slot.
         claudeSessions.UsageLog = usageLog;
@@ -4620,7 +4632,9 @@ public partial class App : Application
                 deskbarAnswer: (id, option) => (hostedStarts is { } hosted && claudeActions is { } actions
                         ? hosted.AnswerStartAgain(id, option, actions.StartForComment)
                         : Maybe<Result>.None)
-                    .Or(() => mcpQuestions?.Answer(id, option) ?? Maybe<Result>.None),
+                    .Or(() => mcpQuestions?.Answer(id, option) ?? Maybe<Result>.None)
+                    // A dialog read off a session's screen (Deskbar task bf518019, ScreenQuestions).
+                    .Or(() => screenQuestions?.Answer(id, option) ?? Maybe<Result>.None),
                 // Its checkbox card (Deskbar task 8495fd3e): the servers to tick, and the ticked ones carried out.
                 mcpServers: id => mcpQuestions?.ServersOf(id) ?? [],
                 mcpPick: (id, ticked) => mcpQuestions?.Pick(id, ticked) ?? Result.Failure(Core.Tasks.McpQuestion.NoLongerWaits),
