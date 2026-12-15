@@ -128,6 +128,18 @@ public static class DeployRecipes
         $"{evidence}. Marked deployed{(done ? " and done" : "")}."
         + (waiting.Count > 0 ? $" Not done yet: no deploy is reported for {Joined(waiting.Select(l => l.Label).ToArray())}." : "");
 
+    // THE STATUS LINE A MATCH LEAVES (Deskbar task c8383208, 2026-12-16). A session that hands its deploy over writes a
+    // status line such as "Released; waits for the portal redeploy" and stops. When the recipe matched, Deskbar marked the
+    // task deployed and done but left that line, so six done iam.ge tasks still said they waited on a redeploy that had
+    // happened. A match now replaces the line with what Deskbar read, the version the page showed.
+    /// <summary>
+    /// The status line a match leaves on the task: "Live in" and what the pages showed, and, while
+    /// <paramref name="waiting"/> holds merged pull requests of other repositories with no deploy reported, how many.
+    /// </summary>
+    public static string LiveLine(IReadOnlyList<string> shown, IReadOnlyList<PullRequestLink> waiting) =>
+        $"Live in {(shown.Count == 0 ? "the checked page" : string.Join(", ", shown))}"
+        + (waiting.Count == 0 ? "" : $"; {waiting.Count} more to deploy");
+
     /// <summary>Deskbar's line when it stops checking: which pages, and why.</summary>
     public static string DroppedLine(DeployRecipe recipe, string reason) =>
         $"Deskbar stopped checking {Joined(recipe.Urls)}: {reason.TrimEnd('.')}.";
@@ -246,6 +258,10 @@ public static class DeployRecipes
             ? new RecipeOutcome.Match(string.Join("; ", looked.Select(p =>
                 $"Deskbar read {p.Page.Shown} at {p.Page.Url}, which holds {Joined(merged.Select(l => l.Label).ToArray())}")),
                 merged.Select(l => l.Key).ToArray())
+            {
+                // What each page showed, once each: the status line a match leaves on the task (LiveLine).
+                Shown = looked.Select(p => p.Page.Shown).Distinct(StringComparer.Ordinal).ToArray(),
+            }
             : new RecipeOutcome.NotYet();
     }
 
@@ -263,7 +279,7 @@ public static class DeployRecipes
         DateTimeOffset? failingSince = outcome is RecipeOutcome.Failure ? before.Map(m => m.FailingSince).GetValueOrDefault() ?? now : null;
         RecipeVerdict verdict = outcome switch
         {
-            RecipeOutcome.Match match => new RecipeVerdict.Matched(match.Evidence, match.Confirmed),
+            RecipeOutcome.Match match => new RecipeVerdict.Matched(match.Evidence, match.Confirmed) { Shown = match.Shown },
             RecipeOutcome.Failure failed when now - failingSince >= FailureLimit => new RecipeVerdict.Dropped(failed.Reason),
             _ when !owed && now - recipe.SetAt >= NoMatchLimit => new RecipeVerdict.Dropped(NoMatchReason),
             _ => new RecipeVerdict.Keep(),
@@ -328,7 +344,11 @@ public abstract record RecipeOutcome
     /// Every page holds every merged pull request; <paramref name="Confirmed"/> are those pull requests' keys
     /// (PullRequestLink.Key), the only ones the match may report deployed.
     /// </summary>
-    public sealed record Match(string Evidence, IReadOnlyList<string> Confirmed) : RecipeOutcome;
+    public sealed record Match(string Evidence, IReadOnlyList<string> Confirmed) : RecipeOutcome
+    {
+        /// <summary>What each page showed around its commit, once each (PageCommit.Shown), for DeployRecipes.LiveLine.</summary>
+        public IReadOnlyList<string> Shown { get; init; } = [];
+    }
 
     /// <summary>A pull request is still open, none is merged yet, or a page's commit does not hold a merge yet.</summary>
     public sealed record NotYet : RecipeOutcome;
@@ -346,7 +366,11 @@ public abstract record RecipeVerdict
     public sealed record Keep : RecipeVerdict;
 
     /// <summary>The recipe matched: the <paramref name="Confirmed"/> pull requests are reported deployed with the evidence.</summary>
-    public sealed record Matched(string Evidence, IReadOnlyList<string> Confirmed) : RecipeVerdict;
+    public sealed record Matched(string Evidence, IReadOnlyList<string> Confirmed) : RecipeVerdict
+    {
+        /// <summary>What each page showed around its commit (RecipeOutcome.Match.Shown), for DeployRecipes.LiveLine.</summary>
+        public IReadOnlyList<string> Shown { get; init; } = [];
+    }
 
     /// <summary>Deskbar stops checking, for the reason.</summary>
     public sealed record Dropped(string Reason) : RecipeVerdict;
