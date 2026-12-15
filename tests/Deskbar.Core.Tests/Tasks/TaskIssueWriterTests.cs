@@ -198,6 +198,23 @@ public sealed class TaskIssueWriterTests
         Assert.False(rig.Writer.EffectiveOn("octo-me/shop").Value);
     }
 
+    // Task 6d442b00: a deploy repository is reached only by pull requests opened from another checkout, so Manage lists the
+    // open tasks' pull request repositories too, own and deploy alike, and a finished task's are left out like its folder.
+    [Fact]
+    public void The_open_tasks_pull_request_repositories_are_listed_own_and_deploy_alike()
+    {
+        var (board, ids) = Board(Shop, Site);
+        var withPrs = board
+            .AddPullRequest(ids[0], new PullRequestLink("Octo-Me", "Shop", 12), Made).Value
+            .AddDeployPullRequest(ids[0], new PullRequestLink("octo-me", "shop-deploy", 3), Made).Value
+            .AddPullRequest(ids[1], new PullRequestLink("octo-me", "old-site", 7), Made).Value
+            .MarkDone(ids[1], Made).Value;
+        using var rig = new Rig(withPrs);
+
+        Assert.Equal(["octo-me/shop", "octo-me/shop-deploy"], rig.Writer.PullRequestRepos());
+        Assert.Empty(rig.GitHub.Calls);
+    }
+
     [Fact]
     public void Listing_the_open_repositories_reads_each_folder_once_and_never_keeps_a_miss()
     {

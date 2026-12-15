@@ -10,7 +10,9 @@ namespace Deskbar.App;
 // and when the issue is opened"; AppState.TaskIssueSwitches; `deskbar.cmd task-issues` is the remote twin).
 //
 // WHAT IS LISTED: the repositories the open tasks work in (TaskIssueWriter.OpenTaskRepos, TaskIssueRepos.RepoOf over the
-// open tasks, distinct), plus any owner or repository that already has a switch, so a switch never disappears from view
+// open tasks, distinct), the repositories the open tasks have pull requests in (TaskIssueWriter.PullRequestRepos: a deploy
+// repository is reached only that way, task 6d442b00; noted as such, since no task's issue goes there), plus any owner or
+// repository that already has a switch, so a switch never disappears from view
 // just because no task uses it now. Grouped by owner: an owner row, then its repositories under it.
 //
 // EACH ROW is a three-state checkbox: ticked = switched on, unticked = switched off, filled square = no switch (the
@@ -50,12 +52,16 @@ public partial class ManageWindow
     {
         if (taskIssues is null) return;
         var switches = manager.State.TaskIssueSwitches;
-        var repos = taskIssues.OpenTaskRepos().Concat(switches.Repos.Keys).Distinct().Order().ToArray();
+        var worked = taskIssues.OpenTaskRepos();
+        // A repository the open tasks reach only by pull request (a deploy repository, task 6d442b00) is listed too, with a
+        // note saying no task's issue goes there: issues follow the repository a task's session runs in.
+        var pullRequestOnly = taskIssues.PullRequestRepos().Except(worked).ToHashSet();
+        var repos = worked.Concat(pullRequestOnly).Concat(switches.Repos.Keys).Distinct().Order().ToArray();
         var owners = repos.Select(r => r.Split('/')[0]).Concat(switches.Owners.Keys).Distinct().Order().ToArray();
         var rows = owners
             .SelectMany(owner => new[] { (Key: owner, Stored: switches.Owners, Note: OwnerNote(owner, switches), Indent: 0.0, Weight: FontWeights.SemiBold) }
                 .Concat(repos.Where(r => r.StartsWith(owner + "/", StringComparison.Ordinal))
-                    .Select(repo => (Key: repo, Stored: switches.Repos, Note: RepoNote(repo), Indent: 20.0, Weight: FontWeights.Normal))))
+                    .Select(repo => (Key: repo, Stored: switches.Repos, Note: pullRequestOnly.Contains(repo) ? PullRequestOnlyNote : RepoNote(repo), Indent: 20.0, Weight: FontWeights.Normal))))
             .ToArray();
         var signature = string.Join('\n', rows.Select(r => $"{r.Key}|{(r.Stored.TryGetValue(r.Key, out var on) ? on.ToString() : "-")}|{r.Note}"));
         if (signature == shownTaskIssues) return;
@@ -110,6 +116,12 @@ public partial class ManageWindow
         switches.Owners.TryGetValue(owner, out var on) ? (on ? "on for private repositories" : "off")
         : taskIssues!.OwnerOn(owner) is { HasValue: true } mine ? (mine.Value ? "on for private repositories" : "off until switched on")
         : "not known yet";
+
+    // A repository the open tasks have only pull requests in (task 6d442b00). Its switch is kept and shown by the box, but
+    // new task issues go to the repository a task's session runs in, so the note says that instead of an on/off the writer
+    // would rarely act on: it asks gh about such a repository only when a task already has its briefing issue there (one
+    // picked up from an issue in it), so the state would otherwise stay "not known yet".
+    const string PullRequestOnlyNote = "only pull requests here; a task's issue goes to the repository its session runs in";
 
     // Unknown facts say "not known yet", except where the owner is known to be off: the repository has no switch (an
     // explicit one would make it known), so it is off until switched on.

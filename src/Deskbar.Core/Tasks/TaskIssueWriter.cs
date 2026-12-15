@@ -284,6 +284,22 @@ public sealed class TaskIssueWriter : IDisposable
             .Order()
             .ToArray();
 
+    /// <summary>
+    /// The repositories the open tasks have pull requests in, their own and their deploy pull requests alike, lower case
+    /// and distinct. Manage lists them beside <see cref="OpenTaskRepos"/> (task 6d442b00): a deploy repository such as
+    /// stock-deploy is worked on only through pull requests opened from another checkout, so it never shows as a session's
+    /// folder, and Petre missed it from the list. Listing it does not make the writer file there: a task's issue still goes
+    /// to the repository its session runs in (TaskIssueRepos.RepoOf). Reads only the board, so it is cheap.
+    /// </summary>
+    public IReadOnlyList<string> PullRequestRepos() =>
+        tasks.Board.Tasks
+            .Where(t => t.Status is not (TaskStatus.Done or TaskStatus.Closed))
+            .SelectMany(t => t.PullRequests.Concat(t.DeployPullRequests))
+            .Select(pr => pr.Repository)
+            .Distinct()
+            .Order()
+            .ToArray();
+
     // Manage redraws on every state change, so the git config of each session folder is read once and a FOUND origin is
     // kept for the run (UI thread only). A folder with no origin is never kept: it may become a checkout later (the
     // project's rule of never caching a failure that can succeed).
