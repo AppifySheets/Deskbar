@@ -223,6 +223,8 @@ public partial class TasksWindow : Window
         // A press on the window holds a redraw (MustWait); its release, after the click it made has been handled (the
         // handler sees handled events too, and runs once the button under it has raised its Click), draws what waited.
         AddHandler(MouseLeftButtonUpEvent, new MouseButtonEventHandler((_, _) => Flush()), handledEventsToo: true);
+        // A run started with "Run here", or closed, on the page on show redraws it (TasksWindow.PageRuns.cs).
+        pageRunsStarted = WatchPageRuns();
         // The search box: every keystroke goes to the controller at once, which narrows and redraws (no debounce, see
         // TasksBoard.Search for why). The box is never written by a redraw, only read, so typing keeps its text, caret
         // and keyboard through every redraw ("the search box" below).
@@ -755,6 +757,9 @@ public partial class TasksWindow : Window
             $"{renaming}{editingComment}{linking}{subtaskUnder}{string.Join(",", settledOpen.Order())}|{string.Join(",", earlierOpen.Order())}|{string.Join(",", longOpen.Order())}",
             // The heights texts were dragged to (task 2088e1ed), so a redraw after a drag builds them at that height.
             BodyHeightsSignature,
+            // The page's runs started with "Run here" (Deskbar task 385a564c, TasksWindow.PageRuns.cs): one starting or
+            // closing adds or takes away their block above the box. Their output is followed in place, never by a redraw.
+            PageRunsSignature,
             // The two width flags (Task 8): which line is drawn and whether the view switch shows. Not the width itself, so
             // a grip drag that crosses neither threshold redraws nothing.
             $"{view.Matrix}{view.MatrixAllowed}{view.Slim}",
