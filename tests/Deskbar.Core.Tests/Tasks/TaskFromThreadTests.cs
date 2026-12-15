@@ -319,20 +319,20 @@ public sealed class TaskFromThreadTests
     }
 
     // Deskbar task f196b3b9 ("pin them and put them at the top"): a task made from a thread, by the inbox's take or by a
-    // click, is a person's request: it reads as from GitHub and arrives pinned to the top of the Inbox.
+    // click, is a person's request: it reads as with others and arrives pinned to the top of the Inbox.
     [Fact]
-    public async Task A_task_made_from_a_thread_is_from_GitHub_and_arrives_pinned()
+    public async Task A_task_made_from_a_thread_is_with_others_and_arrives_pinned()
     {
         var inbox = new Click();
         var taken = inbox.Tasks.TakeThread(new InboxThread(Thread, "Add the car's number", "", "dana", "MEMBER", Now, false), "dana",
             new InboxPlace(Maybe<Guid>.None, Maybe<string>.None), Maybe<Guid>.None).Value;
-        Assert.True(taken.FromGitHub);
+        Assert.True(taken.WithOthers);
         Assert.True(taken.PinnedOnTop);
 
         var click = new Click();
         var made = await click.From.Open(Pull);
         var clicked = click.Tasks.Board.Tasks.Single(t => t.Id == made.Value);
-        Assert.True(clicked.FromGitHub);
+        Assert.True(clicked.WithOthers);
         Assert.True(clicked.PinnedOnTop);
     }
 

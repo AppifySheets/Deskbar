@@ -112,8 +112,8 @@ internal static class InboxMarks
         // limit's arrow, the machine's chip, the queue and every Claude ring.
         ["hand"] = [S("M5.5 8.5V4a1 1 0 0 1 2 0v3.5M7.5 7V2.75a1 1 0 0 1 2 0V7M9.5 7V3.5a1 1 0 0 1 2 0v4.5M11.5 8V6a1 1 0 0 1 2 0v3.5"
             + "a5 5 0 0 1-5 5h-.6a4.5 4.5 0 0 1-3.6-1.8L2.4 10.2a1.1 1.1 0 0 1 1.7-1.4l1.4 1.4")],
-        // A person (Deskbar task f196b3b9): a filled head and shoulders, the mark a question from a task made from a GitHub
-        // thread wears instead of the "?" bubble, since a real person waits on that answer, not only Claude. The only
+        // A person (Deskbar task f196b3b9): a filled head and shoulders, the mark a question from a task other people are involved in
+        // (TaskItem.WithOthers) wears instead of the "?" bubble, since a real person waits on that answer, not only Claude. The only
         // figure among the marks, so it is told from the bubble in grey too (criterion 13).
         ["person"] = [Disc(8, 4.9, 3), F("M2 14.2a6 5.2 0 0 1 12 0 .8.8 0 0 1-.8.8H2.8a.8.8 0 0 1-.8-.8z")],
         ["flag"] = [S("M3.5 14V2.5"), S("M3.5 3h8.2L9.9 5.75l1.8 2.75H3.5")],
@@ -437,14 +437,15 @@ internal static class InboxLook
     // reads on the bar's frost as on the panel's flat ground without shouting louder than the chip.
     internal static readonly Brush ServerRing = Frozen(0x99, 0x4D, 0xD4, 0xFF);
 
-    // A TASK A PERSON ON GITHUB WAITS ON (Deskbar task f196b3b9, Petre: "give tasks that have been initiated from github a
-    // distinct look, not a question, so that i know to prioritize them; they're from real people waiting on me"). Its line
-    // wears a ring in this rose (TaskRowView.FromGitHub), its mark tile a rose edge, and while it asks, the person mark in
+    // A TASK OTHER PEOPLE ARE INVOLVED IN (Deskbar task f196b3b9, Petre: "give tasks that have been initiated from github a
+    // distinct look, not a question, so that i know to prioritize them; they're from real people waiting on me", then "where
+    // there are other people or their deskbars involved, i want those tasks different colored"). Its line
+    // wears a ring in this rose (TaskRowView.WithOthers), its mark tile a rose edge, and while it asks, the person mark in
     // rose instead of the amber "?" bubble. Rose because every nearer colour already says something: amber is "your step"
     // on any line, red the usage limit, cyan a server, blue Claude at work, violet and green the dialog's tags. The ring is
     // the same 1 DIP as the server's and outranks it (the server chip still says where it runs); fully opaque, unlike the
     // server's 60%, since this one is meant to be noticed first.
-    internal static readonly Brush GitHubRose = Frozen(0xFF, 0x86, 0xB4);
+    internal static readonly Brush OthersRose = Frozen(0xFF, 0x86, 0xB4);
 
     internal static readonly Brush Violet = Frozen(0xB9, 0xA2, 0xFF);
     // The dialog card's "Recommended" tag (TasksWindow.DialogCard): Claude's own pick, told apart from the user's (blue).

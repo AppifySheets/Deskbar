@@ -136,33 +136,42 @@ public sealed class PinnedOnTopTests : IDisposable
         Assert.Equal([pinned, note], view.In(InboxTab.Notes).Select(l => l.Id));
     }
 
-    // Deskbar task f196b3b9 ("they're from real people waiting on me; also, pin them and put them at the top"): a pinned
-    // task made from a GitHub thread is drawn in the From GitHub section, above the user's own pins, on every tab but
-    // Recent; it still counts in the tab its own state gives it, and unpinned it goes back there.
+    // Deskbar task f196b3b9 ("where there are other people or their deskbars involved, i want those tasks different
+    // colored, and pinned at the top"): the first thread with someone at its other end (picked, filed, asked) pins an open
+    // task, which the Inbox draws in the With others section above the user's own pins, on every tab but Recent; it
+    // still counts in the tab its own state gives it, and unpinned it goes back there and stays unpinned.
     [Fact]
-    public void A_pinned_GitHub_task_is_above_the_pins_and_unpinned_goes_back_to_its_own_section()
+    public void A_task_with_others_is_pinned_above_the_pins_and_unpinned_goes_back_to_its_own_section()
     {
         var mine = Note("Weekly plan");
         Change(b => b.PinOnTop(mine, true, clock));
         var asked = Claudes("GH-4 Add the car's number", "s1");
         Change(b => b.AddIssue(asked, new IssueLink("octo-org", "briefs", 4), IssueSide.Picked, clock));
         Change(b => b.Ask(asked, "Which field?", clock));
-        Change(b => b.PinOnTop(asked, true, clock));
-        // A thread the task's own session filed is this side's work, not a person's request.
-        var filed = Note("Filed one");
+        Assert.True(Task(asked).PinnedOnTop);
+        var filed = Note("Asked a colleague for the key");
         Change(b => b.AddIssue(filed, new IssueLink("octo-org", "briefs", 5), IssueSide.Filed, clock));
-        Assert.True(Task(asked).FromGitHub);
-        Assert.False(Task(filed).FromGitHub);
+        Assert.True(Task(filed).WithOthers);
+        Assert.True(Task(filed).PinnedOnTop);
+        // The task's own pull request and its briefing thread are this side's own: no others, no pin.
+        var own = Note("Own work");
+        Change(b => b.AddIssue(own, new IssueLink("octo-org", "briefs", 6, IssueKind.PullRequest), IssueSide.Author, clock));
+        Change(b => b.AddIssue(own, new IssueLink("octo-org", "tasks", 7), IssueSide.Briefing, clock));
+        Assert.False(Task(own).WithOthers);
+        Assert.False(Task(own).PinnedOnTop);
 
         var view = Inbox();
 
         Assert.All(Enum.GetValues<InboxTab>().Where(tab => tab != InboxTab.Recent), tab =>
-            Assert.Equal([asked, mine], view.In(tab).Take(2).Select(l => l.Id)));
+            Assert.Equal(InboxSection.WithOthers, view.In(tab)[0].Section));
         var line = view.Lines.Single(l => l.Id == asked);
-        Assert.Equal((InboxSection.GitHub, InboxTab.NeedsYou, InboxMark.Asks), (line.Section, line.Tab, line.Mark));
+        Assert.Equal((InboxSection.WithOthers, InboxTab.NeedsYou, InboxMark.Asks), (line.Section, line.Tab, line.Mark));
         Assert.Equal(InboxSection.Pinned, view.Lines.Single(l => l.Id == mine).Section);
 
         Change(b => b.PinOnTop(asked, false, clock));
+        // A later thread with others does not pin it again: the user's unpin holds.
+        Change(b => b.AddIssue(asked, new IssueLink("octo-org", "briefs", 8), IssueSide.Filed, clock));
+        Assert.False(Task(asked).PinnedOnTop);
         Assert.Equal(InboxSection.Questions, Inbox().Lines.Single(l => l.Id == asked).Section);
     }
 
