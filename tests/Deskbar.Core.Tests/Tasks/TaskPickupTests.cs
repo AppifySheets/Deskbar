@@ -124,6 +124,23 @@ public class TaskPickupTests
     }
 
     [Fact]
+    public void An_older_recurring_sibling_that_has_run_does_not_hold_the_next_one_back()
+    {
+        // Deskbar task a9e0a070: the overseer's recurring "Hourly data check" had sessions from its runs and goes back to
+        // the backlog between them, so it never finishes. It held the voice player subtask filed beside it back all day.
+        var parent = Claudes("overseer") with { Status = TaskStatus.InProgress, Sessions = [Ended("s0")] };
+        var hourly = Claudes("hourly data check", createdMinutesAgo: 3000) with
+        {
+            ParentId = parent.Id,
+            Sessions = [Ended("s1"), Ended("s2")],
+            Repeat = new TaskRepeat(new RepeatSchedule.Daily(new TimeOnly(9, 0)), "sonnet", @"E:\repos\X"),
+        };
+        var voice = Claudes("voice player too narrow", createdMinutesAgo: 300) with { ParentId = parent.Id };
+
+        Assert.Equal(["voice player too narrow"], Picked(parent, hourly, voice));
+    }
+
+    [Fact]
     public void A_subtask_left_for_a_start_by_hand_is_not_picked_up()
     {
         // `task subtask --no-start`: the user asked for the piece to wait.
