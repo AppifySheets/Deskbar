@@ -55,6 +55,13 @@ public sealed partial class ClaudeSessions
     /// </summary>
     public Func<Guid, string, string, string, ScreenDialog, bool>? ScreenAsk { get; set; }
 
+    /// <summary>
+    /// Puts a dialog read off the screen of a session a paired server hosts on its task (Deskbar task a1580e20,
+    /// ScreenQuestions.AskOn with the server's seat): task, the task's record of the session, the dialog. False when it was
+    /// not asked. None, a hosted session's dialog is never asked, and its landing check says the one line as before.
+    /// </summary>
+    public Func<Guid, TaskSession, ScreenDialog, bool>? HostedScreenAsk { get; set; }
+
     /// <summary>Whether the task's screen question for that session is up now (ScreenQuestions.Asking). None, never.</summary>
     public Func<Guid, string, bool>? ScreenAsking { get; set; }
 
@@ -145,7 +152,9 @@ public sealed partial class ClaudeSessions
     }
 
     // A hosted session's message that started no turn: said only when its server's rows show it stuck, with the screen the
-    // server read (Unknown when it could not). The answer comes back on the UI thread (HostedActSender.Ask).
+    // server read (Unknown when it could not). A server that sends the screen's text (LinkFeatures.ScreenPress, task
+    // a1580e20) lets a dialog on it be asked on the task with its answers instead (HostedScreenAsk); the line is said only
+    // when there is none, or it could not be asked. Back on the UI thread (ObserveOn) before anything touches the task.
     void JudgeHosted(string sessionId, Landing watch, TaskSession session)
     {
         if (HostedLandingCheck is not { } check || !check.Stuck(session))
@@ -154,12 +163,15 @@ public sealed partial class ClaudeSessions
             return;
         }
         var machine = check.Machine(session);
-        Observable.FromAsync(() => check.Screen(watch.TaskId, session))
+        Observable.FromAsync(() => HostedScreenOf(check, watch.TaskId, session))
+            .ObserveOn(scheduler)
             .TakeUntil(stopping)
             .Subscribe(
-                wait =>
+                screen =>
                 {
+                    var wait = screen.Text.Map(ResumeLanding.ScreenQuestion).GetValueOrDefault(screen.Wait);
                     trace?.Invoke($"claude sessions: {watch.Road} to hosted {sessionId} (task {watch.TaskId}) started no turn in {ResumeLanding.Wait.TotalMinutes:0} min; on {machine}, screen: {wait}");
+                    if (screen.Text.TryGetValue(out var text) && AskedOnTask(watch.TaskId, session, text)) return;
                     Say(watch.TaskId, ResumeLanding.Note(wait, watch.Road, machine));
                 },
                 error =>
@@ -168,6 +180,21 @@ public sealed partial class ClaudeSessions
                     Say(watch.TaskId, ResumeLanding.Note(ScreenWait.Unknown, watch.Road, machine));
                 });
     }
+
+    // A hosted session's screen as its server reads it: the text from a server that sends it (task a1580e20), otherwise only
+    // what it waits on, as an older server answers (task 02a17107). A server that sends text but could not read the screen
+    // this time gives Unknown, without a second ask.
+    static async Task<(Maybe<string> Text, ScreenWait Wait)> HostedScreenOf(HostedLanding check, Guid taskId, TaskSession session)
+    {
+        if (!check.SendsScreen(session)) return (Maybe<string>.None, await check.Screen(taskId, session));
+        var text = await check.ScreenText(taskId, session);
+        return (text.IsSuccess ? Maybe.From(text.Value) : Maybe<string>.None, ScreenWait.Unknown);
+    }
+
+    // The dialog on a hosted session's screen, asked on its task (HostedScreenAsk). False when the screen shows none, or it
+    // was not asked.
+    bool AskedOnTask(Guid taskId, TaskSession session, string screen) =>
+        HostedScreenAsk is { } ask && ScreenDialog.Of(screen).TryGetValue(out var dialog) && ask(taskId, session, dialog);
 
     // The dialog on a stuck row's screen, asked on its task (ScreenAsk). False when the screen shows none, or it was not asked.
     bool AskedOnTask(Guid taskId, ClaudeAgent row, string screen) =>
@@ -199,23 +226,60 @@ public sealed partial class ClaudeSessions
     /// <summary>A screen question was settled without its dialog answered: the waiting watch reads that screen at its next list.</summary>
     public void LookAgain(string sessionId) => waitingLooked = waitingLooked.Remove(sessionId);
 
-    // From Heard, on the UI thread, with the list just read and when it was read.
+    // From Heard, on the UI thread, with the list just read and when it was read. Since Deskbar task a1580e20 it covers the
+    // sessions a paired server hosts for this PC's open tasks too: their server's rows say which wait on a dialog
+    // (HostedRow.Waiting, HostedLanding.WaitsOnDialog), timed by this PC's lists like its own; the screen is read there
+    // (the Screen act) and a dialog on it asked on the task (HostedScreenAsk). The server's own watch never sees them: they
+    // belong to no task of its own.
     void CheckWaiting(IReadOnlyCollection<ClaudeAgent> listed, DateTimeOffset readAt)
     {
         if (ScreenAsk is null) return;
         var waiting = listed.Where(agent => agent is { Waiting: true, Background: true, HasProcess: true } && agent.ShortId.HasValue).ToList();
-        var ids = waiting.Select(agent => agent.SessionId).ToHashSet(StringComparer.Ordinal);
+        var hosted = HostedLandingCheck is { } check && HostedScreenAsk is not null
+            ? tasks.Board.Tasks.Where(task => task.IsOpen)
+                .SelectMany(task => task.Sessions.Where(session => session is { Hosted: true, IsLive: true } && check.WaitsOnDialog(session))
+                    .Select(session => (TaskId: task.Id, Session: session)))
+                .ToList()
+            : [];
+        var ids = waiting.Select(agent => agent.SessionId).Concat(hosted.Select(item => item.Session.Id)).ToHashSet(StringComparer.Ordinal);
         waitingSince = waitingSince.RemoveRange(waitingSince.Keys.Where(id => !ids.Contains(id)).ToList())
-            .AddRange(waiting.Where(agent => !waitingSince.ContainsKey(agent.SessionId)).Select(agent => KeyValuePair.Create(agent.SessionId, readAt)));
+            .AddRange(ids.Where(id => !waitingSince.ContainsKey(id)).Select(id => KeyValuePair.Create(id, readAt)));
         waitingLooked = waitingLooked.RemoveRange(waitingLooked.Keys.Where(id => !ids.Contains(id)).ToList());
         waiting
-            .Where(agent => readAt - waitingSince[agent.SessionId] >= WaitingWatch
-                            && (!waitingLooked.TryGetValue(agent.SessionId, out var looked) || readAt - looked >= LookAgainAfter))
-            .Where(agent => PromptCarded?.Invoke(agent.SessionId) != true)
+            .Where(agent => Due(agent.SessionId, readAt))
             .Select(agent => (Agent: agent, Task: tasks.Board.Tasks.TryFirst(task => task.IsOpen && task.Sessions.Any(session => session.Id == agent.SessionId && !session.Hosted))))
             .Where(item => item.Task.HasValue && ScreenAsking?.Invoke(item.Task.Value.Id, item.Agent.SessionId) != true)
             .ToList()
             .ForEach(item => LookAtWaiting(item.Task.Value.Id, item.Agent, readAt));
+        hosted
+            .Where(item => Due(item.Session.Id, readAt) && ScreenAsking?.Invoke(item.TaskId, item.Session.Id) != true)
+            .ToList()
+            .ForEach(item => LookAtHosted(item.TaskId, item.Session, readAt));
+    }
+
+    // Whether a waiting session's screen is read now: it has waited WaitingWatch, was not read within LookAgainAfter, and no
+    // card of Deskbar's explains its wait.
+    bool Due(string sessionId, DateTimeOffset readAt) =>
+        readAt - waitingSince[sessionId] >= WaitingWatch
+        && (!waitingLooked.TryGetValue(sessionId, out var looked) || readAt - looked >= LookAgainAfter)
+        && PromptCarded?.Invoke(sessionId) != true;
+
+    // A hosted session that has waited: its server reads the screen (only a server that sends the text: WaitsOnDialog is
+    // true only on its rows), and a dialog there is asked on the task. Back on the UI thread before the ask.
+    void LookAtHosted(Guid taskId, TaskSession session, DateTimeOffset readAt)
+    {
+        waitingLooked = waitingLooked.SetItem(session.Id, readAt);
+        if (HostedLandingCheck is not { } check) return;
+        Observable.FromAsync(() => check.ScreenText(taskId, session))
+            .ObserveOn(scheduler)
+            .TakeUntil(stopping)
+            .Subscribe(
+                screen =>
+                {
+                    var asked = screen.IsSuccess && AskedOnTask(taskId, session, screen.Value);
+                    trace?.Invoke($"claude sessions: hosted {session.Id} (task {taskId}) has waited {WaitingWatch.TotalMinutes:0} min on {check.Machine(session)}; {(asked ? "its dialog is asked on the task" : screen.IsSuccess ? "no dialog asked from its screen" : $"screen not read: {screen.Error}")}");
+                },
+                error => trace?.Invoke($"claude sessions: hosted {session.Id} (task {taskId}) has waited; screen not read: {error.Message}"));
     }
 
     void LookAtWaiting(Guid taskId, ClaudeAgent row, DateTimeOffset readAt)
@@ -250,4 +314,18 @@ public sealed partial class ClaudeSessions
 public sealed record HostedLanding(
     Func<TaskSession, bool> Stuck,
     Func<TaskSession, string> Machine,
-    Func<Guid, TaskSession, Task<ScreenWait>> Screen);
+    Func<Guid, TaskSession, Task<ScreenWait>> Screen)
+{
+    /// <summary>
+    /// Whether the session's server sends the screen's text and presses answers (LinkFeatures.ScreenPress, Deskbar task
+    /// a1580e20). None, no server does, and only Screen is asked.
+    /// </summary>
+    public Func<TaskSession, bool> SendsScreen { get; init; } = _ => false;
+
+    /// <summary>The screen's text as the server reads it (HostedActSender.ScreenText); asked only when SendsScreen.</summary>
+    public Func<Guid, TaskSession, Task<Result<string>>> ScreenText { get; init; } =
+        (_, _) => Task.FromResult(Result.Failure<string>("the server does not send the screen"));
+
+    /// <summary>Whether the server's latest rows say the session waits on a dialog mid-turn (HostedRow.Waiting).</summary>
+    public Func<TaskSession, bool> WaitsOnDialog { get; init; } = _ => false;
+}

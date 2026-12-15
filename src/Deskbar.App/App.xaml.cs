@@ -3209,7 +3209,11 @@ public partial class App : Application
             // And carries out the client's comments, stops and ends for those sessions (remote sessions step 5, part A),
             // on the UI thread where ClaudeSessions lives (HostedSessionActs).
             act: new Remote.HostedSessionActs(claudeSessions, commentInbox,
-                work => Dispatcher.InvokeAsync(work).Task.Unwrap(), SessionProcesses.End, ClickTrace.Write).Carry,
+                work => Dispatcher.InvokeAsync(work).Task.Unwrap(), SessionProcesses.End,
+                // Deskbar task a1580e20: an answer the client's person picked for a dialog on a hosted session's screen is
+                // pressed here as this PC presses one for its own sessions (ScreenPresser).
+                new ScreenPresser(claudeSessions.ReadScreenText, (shortId, folder) => Deskbar.Windows.Claude.ClaudeAttach.Open(shortId, folder)),
+                ClickTrace.Write).Carry,
             // The memory under each Claude session, for this PC's own list of what it runs for the client (Deskbar task
             // ee0bf0c4): claude and every process it started, read every half minute on the pool while one runs.
             sessionMemory: SampleSessionMemory,
@@ -3534,7 +3538,14 @@ public partial class App : Application
         if (hostedActs is { } actsForLanding && hostedStarts is { } startsForLanding)
         {
             actsForLanding.Landing = claudeSessions.ExpectTurn;
-            claudeSessions.HostedLandingCheck = new HostedLanding(startsForLanding.Stuck, startsForLanding.MachineOf, actsForLanding.ReadScreen);
+            claudeSessions.HostedLandingCheck = new HostedLanding(startsForLanding.Stuck, startsForLanding.MachineOf, actsForLanding.ReadScreen)
+            {
+                // Deskbar task a1580e20: a server that sends the screen's text lets its dialog be asked on the task, and its
+                // rows say which sessions wait on one, for the waiting watch.
+                SendsScreen = actsForLanding.PressesScreen,
+                ScreenText = actsForLanding.ScreenText,
+                WaitsOnDialog = startsForLanding.WaitsOnDialog,
+            };
         }
         // The bar's "4 wait" counts the deliveries the waker holds for a slot (usage pacing step 3).
         // Deskbar task e0324eb0: a session waiting at its start on the project's MCP servers asks about them on its task, and
@@ -3554,9 +3565,13 @@ public partial class App : Application
         // hears) is asked on its task with its answers as buttons, and a click presses the answer in the session through a
         // hidden attach (ScreenQuestions). Asked when a message started no turn, and when a background session has waited
         // on a dialog that no permission card of Deskbar's explains.
-        screenQuestions = new ScreenQuestions(tasks!, claudeSessions.ReadScreenText,
-            (shortId, folder) => Deskbar.Windows.Claude.ClaudeAttach.Open(shortId, folder),
+        screenQuestions = new ScreenQuestions(tasks!,
+            new ScreenPresser(claudeSessions.ReadScreenText, (shortId, folder) => Deskbar.Windows.Claude.ClaudeAttach.Open(shortId, folder)),
             task => ClaudeTaskActions.HasWindow(manager, task), ClickTrace.Write);
+        // Deskbar task a1580e20: the same for a session a paired server hosts; the server reads its screen and presses the
+        // answer there (HostedActSender.ScreenSeat, the ScreenPress act). Only for a server that does both.
+        claudeSessions.HostedScreenAsk = (taskId, session, dialog) =>
+            hostedActs is { } acts && acts.PressesScreen(session) && screenQuestions?.AskOn(taskId, session.Id, acts.ScreenSeat(taskId, session), dialog) == true;
         claudeSessions.ScreenAsk = screenQuestions.Ask;
         claudeSessions.ScreenAsking = screenQuestions.Asking;
         claudeSessions.PromptCarded = PermissionDesk.Asks;

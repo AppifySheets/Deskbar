@@ -37,7 +37,7 @@ namespace Deskbar.App.Remote;
 // Threads: every call comes from the pool (RemoteHosting.Act) and runs on the UI thread (`ui`), where ClaudeSessions lives.
 public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbox,
     Func<Func<Task<Result<HostedActOutcome>>>, Task<Result<HostedActOutcome>>> ui,
-    Func<string, Maybe<int>, int> endProcesses, Action<string> trace)
+    Func<string, Maybe<int>, int> endProcesses, ScreenPresser presser, Action<string> trace)
 {
     // A SESSION THIS SERVER WOKE MOMENTS AGO TAKES THE NEXT MESSAGE IN ITS INBOX (as CommentWaker's `handed` does on the
     // client, review item 1 of task 3c321bab). Right after a resume the list can still show the session idle, and its old
@@ -80,7 +80,8 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
             HostedActKind.KeepWarm => Road(KeepWarmRound(request)),
             HostedActKind.KeepWarmEnd => KeepWarmEnd(request),
             HostedActKind.AnswerStart => Road(AnswerStart(request)),
-            HostedActKind.Screen => Road(Screen(request)),
+            HostedActKind.Screen => Screen(request),
+            HostedActKind.ScreenPress => ScreenPress(request),
             var other => Task.FromResult(Result.Failure<HostedActOutcome>($"unknown act {other}")),
         });
 
@@ -574,16 +575,38 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
     // which is what `claude --bg` prints.
     // ---- the screen (Deskbar task 02a17107) ----
 
-    // A message for the session started no turn within ResumeLanding.Wait, as the client sees by the session's hooks, and
-    // the client asks what its screen waits on, to say it on the task (ClaudeSessions.Landing.cs on the client). Read here
-    // with `claude logs <short id>`, as the client reads a session of its own; the road is ResumeLanding.RoadOf, "unknown"
-    // when nothing is recognised or the screen could not be read. Read only: nothing on the session is touched.
-    async Task<Result<string>> Screen(HostedActRequest request)
+    // A message for the session started no turn within ResumeLanding.Wait, as the client sees by the session's hooks, or
+    // the session has waited on a dialog for a while (the client's waiting watch, from HostedRow.Waiting, task a1580e20),
+    // and the client asks what its screen waits on, to say it on the task (ClaudeSessions.Landing.cs on the client). Read
+    // here with `claude logs <short id>`, as the client reads a session of its own; the road is ResumeLanding.RoadOf,
+    // "unknown" when nothing is recognised or the screen could not be read. Since task a1580e20 the answer carries the
+    // screen's last lines too (ScreenDialog.ForWire), so the client can put the dialog's own words and answers on the task;
+    // an older client ignores them. Read only: nothing on the session is touched.
+    async Task<Result<HostedActOutcome>> Screen(HostedActRequest request)
     {
         var listed = await Listed();
-        var wait = await sessions.ReadScreen(ShortIdOf(request, listed));
-        trace($"hosted acts: screen of {request.SessionId} read: {wait}");
-        return ResumeLanding.RoadOf(wait);
+        var screen = await sessions.ReadScreenText(ShortIdOf(request, listed));
+        var wait = screen.IsSuccess ? ResumeLanding.ScreenQuestion(screen.Value) : ScreenWait.Unknown;
+        trace($"hosted acts: screen of {request.SessionId} read: {wait}{(screen.IsFailure ? $" (not read: {screen.Error})" : "")}");
+        return new HostedActOutcome(ResumeLanding.RoadOf(wait), Screen: screen.IsSuccess ? ScreenDialog.ForWire(screen.Value) : null);
+    }
+
+    // ---- an answer pressed in the dialog on the screen (Deskbar task a1580e20) ----
+
+    // The person clicked an answer of the screen question on the client's task (ScreenQuestions there): pressed here as
+    // this PC presses one for a session of its own (ScreenPresser: the screen read again, a hidden attach, arrow keys with
+    // the screen read after each, Enter once the cursor rests on the answer), only while the dialog the client read is up
+    // (ScreenPick.On). The answer carries the screen after the press, where the client looks for a dialog that followed.
+    // The press waits seconds between keys, so it runs on the pool, never holding the UI thread.
+    async Task<Result<HostedActOutcome>> ScreenPress(HostedActRequest request)
+    {
+        if (!ScreenPick.FromActText(request.Text).TryGetValue(out var pick)) return Result.Failure<HostedActOutcome>($"no answer in \"{request.Text}\"");
+        var listed = await Listed();
+        var shortId = ShortIdOf(request, listed);
+        trace($"hosted acts: pressing \"{pick.Options[pick.Target]}\" on {request.SessionId}");
+        var pressed = await Task.Run(() => presser.Press(shortId, request.Folder, pick));
+        trace($"hosted acts: press on {request.SessionId}: {(pressed.IsSuccess ? "done" : pressed.Error)}");
+        return pressed.Map(after => new HostedActOutcome(HostedActRoad.Pressed, Screen: ScreenDialog.ForWire(after)));
     }
 
     static string ShortIdOf(HostedActRequest request, IReadOnlyCollection<ClaudeAgent> listed) =>

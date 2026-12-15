@@ -140,4 +140,27 @@ public class ScreenDialogTests
         Assert.Equal((true, false),
             (ScreenDialog.Of(AccountPicker).Value.SameAs(ScreenDialog.Of(AccountPicker).Value with { Selected = 2 }),
              ScreenDialog.Of(AccountPicker).Value.SameAs(ScreenDialog.Of(Confirm).Value)));
+
+    // Deskbar task a1580e20: the pick a client sends with the ScreenPress act comes back as it went, and is refused when the
+    // text holds no place or a place past the options.
+    [Fact]
+    public void A_pick_crosses_the_link_as_it_went()
+    {
+        var dialog = ScreenDialog.Of(AccountPicker).Value;
+        var back = ScreenPick.FromActText(new ScreenPick(3, dialog.Options).ActText()).Value;
+        Assert.Equal((3, true, true), (back.Target, back.Options.SequenceEqual(dialog.Options), back.On(dialog with { Selected = 1 })));
+        Assert.Equal((false, false, false, false),
+            (ScreenPick.FromActText("").HasValue, ScreenPick.FromActText("x\nA\nB").HasValue, ScreenPick.FromActText("2\nA\nB").HasValue,
+             back.On(ScreenDialog.Of(Confirm).Value)));
+    }
+
+    // The screen a server sends is plain text, its last lines only, and still reads as the same dialog on the client.
+    [Fact]
+    public void The_screen_sent_over_the_link_reads_as_the_same_dialog()
+    {
+        var scrolled = string.Concat(Enumerable.Range(0, 200).Select(i => $"line {i}\n")) + AccountPicker;
+        var wire = ScreenDialog.ForWire(scrolled);
+        Assert.Equal((false, true, ScreenDialog.WireLines),
+            (wire.Contains('\u001b'), ScreenDialog.Of(wire).Value.SameAs(ScreenDialog.Of(AccountPicker).Value), wire.Split('\n').Length));
+    }
 }

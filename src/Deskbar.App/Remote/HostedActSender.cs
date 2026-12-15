@@ -167,6 +167,35 @@ public sealed class HostedActSender : IDisposable
     // `claude logs` on the server takes a few seconds at most; the link adds little.
     static readonly TimeSpan ScreenWithin = TimeSpan.FromSeconds(30);
 
+    /// <summary>
+    /// The hosted session's screen as its server reads it, its last lines without escape codes (the Screen act's
+    /// HostedActDone.Screen, Deskbar task a1580e20), so the client can ask the dialog on it on the task. A failure when the
+    /// server is not connected, does not list LinkFeatures.ScreenPress (an older one: ReadScreen still says the one line),
+    /// sends no screen, or does not answer in time. Call and complete on the UI thread.
+    /// </summary>
+    public async Task<Result<string>> ScreenText(Guid taskId, TaskSession session)
+    {
+        if (!PressesScreen(session)) return Result.Failure<string>("the server does not send the screen");
+        var answer = await Ask(taskId, session, HostedActKind.Screen, "", ScreenWithin);
+        if (answer.IsFailure) trace($"hosted acts: the screen of {session.Id} was not read: {answer.Error}");
+        return answer.Bind(done => done.Screen is { } screen ? Result.Success(screen) : Result.Failure<string>("the server sent no screen"));
+    }
+
+    /// <summary>Whether the session's server answers the screen's text and presses answers (LinkFeatures.ScreenPress; connected now).</summary>
+    public bool PressesScreen(TaskSession session) =>
+        session.Host.HasValue && link.Servers.FirstOrDefault(s => s.Id == session.Host.Value) is { } server && server.Offers(LinkFeatures.ScreenPress);
+
+    /// <summary>
+    /// Where a hosted session's screen question is answered (Deskbar task a1580e20, ScreenQuestions): the server's machine
+    /// name for the question's words, and a press that sends the ScreenPress act and answers the screen after it, or why the
+    /// server did not press (ScreenQuestion.Gone as the server words it, when the dialog had changed). The press waits for
+    /// the whole of the server's press (ScreenPresser.Longest). Its Press must be called on the UI thread, as Ask is.
+    /// </summary>
+    public ScreenSeat ScreenSeat(Guid taskId, TaskSession session) =>
+        new(session.Id[..Math.Min(8, session.Id.Length)], Maybe.From(session.Host.HasValue ? MachineOf(session.Host.Value) : "the other PC"),
+            async pick => (await Ask(taskId, session, HostedActKind.ScreenPress, pick.ActText(), ScreenPresser.Longest + ScreenWithin))
+                .Map(done => done.Screen ?? ""));
+
     /// <summary>The Stop button for a hosted session: its turn stopped on the server, the session kept idle.</summary>
     public Result Stop(Guid taskId, TaskSession session) => Once(taskId, session, HostedActKind.Stop);
 
