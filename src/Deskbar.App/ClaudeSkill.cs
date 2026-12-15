@@ -958,6 +958,10 @@ static class ClaudeSkill
           the question, its last line `<!-- deskbar:asker -->`.
         - For something new: `gh issue create --assignee <login> --label claude`, the body's last line
           `<!-- deskbar:business -->`. With no assignee, the team takes it: whoever's Claude gets there first.
+        - A step only a colleague can take (a secret they hold, a setting only they can change, their review) goes to
+          their Claude this way, never as a `task ask` asking your user to pass it on.
+        - To find a colleague's login: `gh api repos/<owner>/<repo>/collaborators --jq '.[].login'`, or the authors
+          in `git log`; ask your user only when neither settles who it is.
         - If the label does not exist yet, create it with `gh label create claude` when you have write access, or tell
           the user.
         - Then end your turn. Deskbar wakes you with the answer, so do not poll.

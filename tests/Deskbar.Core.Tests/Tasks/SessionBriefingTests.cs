@@ -74,7 +74,8 @@ public sealed class SessionBriefingTests
     [Fact]
     public void Every_briefing_says_work_for_a_colleague_is_assigned_and_labelled_claude()
     {
-        var rule = "GitHub carries work between Deskbars, read by Claude: assign a colleague's work to them, label it claude.";
+        // Task 6971d6e3 (report Deskbar-reports#112): it says the step is not the user's to relay and gives the command.
+        var rule = "A colleague's step is never your user's to relay: file it to their Claude, gh issue create --assignee <login> --label claude, body ending <!-- deskbar:business -->.";
 
         Assert.Contains(rule, SessionBriefing.Start(Start(), Task("Stock export"), []));
         Assert.Contains(rule, SessionBriefing.Start(Start(), Maybe<TaskItem>.None, []));
