@@ -705,17 +705,44 @@ internal static class MarkdownBlocks
         face.ToolTipOpening += (_, _) => face.ToolTip = RunHover(run, runner);
         face.MouseEnter += (_, _) => face.Background = RunHoverFill;
         face.MouseLeave += (_, _) => face.Background = RunFill;
-        // A run starts on a release that follows a single press on the button itself: a double click's second press
+        // A run starts on the release that follows a single press on the button itself: a double click's second press
         // disarms it, so one double click opens one terminal and posts one reply, and a press that began elsewhere and
         // slid onto the button runs nothing (code review).
+        //   THE PRESS HOLDS THE MOUSE UNTIL ITS RELEASE (Deskbar task 385a564c, Petre: "pressing run usually does nothing
+        //   the first time and i have to press again"). The button used to disarm on MouseLeave, and the release was
+        //   wherever WPF found the pointer then. But the button sits in a chat that moves on its own: the page is held at
+        //   its end (TasksWindow.KeepPlace), so any line that shows or goes below the button (a bubble's time and Settle
+        //   on hover, ChatThread.Signing; a poll's update, ChatStreamPanel.Apply; the panel settling as it comes to the
+        //   front with the very press) slides it out from under a still pointer, and a redraw can replace it outright.
+        //   WPF re-checks what is under the pointer after every layout, so either gave the button a MouseLeave or the
+        //   release to another element, and the press ran nothing and said nothing. The second press, with the page
+        //   settled, worked. So the press captures the mouse: the release comes back to this button wherever the layout
+        //   has put it, and no MouseLeave disarms it on the way. A capture lost before the release (the button replaced by
+        //   a redraw, which takes it out of the tree, or another window taking the mouse) still runs the press it began
+        //   with, once: a press on the button was the approval. A drag off the button before letting go no longer cancels;
+        //   nothing about a run needs that, and it was the very thing that ate the click.
         var armed = false;
+        void Fire(string how)
+        {
+            if (!armed) return;
+            armed = false;
+            ClickTrace.Write($"run button: {how}, running {run.Command.Length} characters in {run.Shell}");
+            // Let go of the mouse before the run (it opens a terminal), so the panel is not left holding it. Its
+            // LostMouseCapture comes back here with armed already false and does nothing.
+            if (face.IsMouseCaptured) face.ReleaseMouseCapture();
+            runner.Run(run);
+            note.Note(container, RunStartedNote);
+        }
         face.MouseLeftButtonDown += (_, e) =>
         {
             e.Handled = true;
             // 0 is a press made in code (the tests), not by the mouse: one press all the same.
             armed = e.ClickCount <= 1;
+            // A capture can fail (a window not shown, as in the tests); the release then comes as it always did.
+            var held = armed && face.CaptureMouse();
+            ClickTrace.Write($"run button: press, click count {e.ClickCount}, {(armed ? "armed" : "not armed")}, mouse {(held ? "held" : "not held")}");
         };
-        face.MouseLeave += (_, _) => armed = false;
+        face.LostMouseCapture += (_, _) => Fire("capture lost before the release");
         // RUN OVER SSH ON THE RIGHT-CLICK (Deskbar task 3cd9ec44, Petre's "Both: mirror, SSH on right-click"). A left click
         // on a hosted session's command runs it on the server headless and mirrors its output here, read-only; this item
         // runs it there in an SSH terminal instead, which can be typed into. Offered only where it can run: the runner
@@ -739,10 +766,10 @@ internal static class MarkdownBlocks
         face.MouseLeftButtonUp += (_, e) =>
         {
             e.Handled = true;
-            if (!armed) return;
-            armed = false;
-            runner.Run(run);
-            note.Note(container, RunStartedNote);
+            // A release with no press of its own (one that began elsewhere) is traced too, so a click that still runs
+            // nothing says which half went missing.
+            if (!armed) ClickTrace.Write("run button: release with nothing armed");
+            Fire("release");
         };
         return container;
     }
