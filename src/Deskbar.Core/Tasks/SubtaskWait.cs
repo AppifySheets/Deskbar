@@ -36,6 +36,13 @@ namespace Deskbar.Core.Tasks;
 // waited for closes, Petre would close every subtask, wait for the parent's session to wake and mark Done, and only then
 // close the parent: a round trip through him for nothing. A subtask waiting on Petre, in progress or in the backlog is
 // unfinished, so the parent keeps waiting for it.
+//
+// A RECURRING SUBTASK IS NOT WAITED ON (Deskbar task 10ba2fd2). It is never finished: between runs it goes back to the
+// backlog (RecurringRunner), never Done or closed. Counted as unfinished, it refused its non-recurring parent's Done for
+// good, the promised wake never came, and Waits stayed true, so StalledTasks never asked that parent again. Its runs are
+// not a piece of the parent's work that comes in once: they go on on their own clock after the parent is finished. So
+// Unfinished leaves it out, and every rule above (HoldsDone, Waits, NowFinished) follows from that. Pickup's sibling rule,
+// TaskPickup.EarlierSiblingOpen, had the same flaw (Deskbar task a9e0a070, Deskbar PR 1365).
 public static class SubtaskWait
 {
     /// <summary>The status line a parent refused its Done gets, and the mark that keeps StalledTasks from asking it.</summary>
@@ -50,9 +57,12 @@ public static class SubtaskWait
     /// <summary>A subtask whose work is in: Done (its session finished) or closed (see the header).</summary>
     public static bool Finished(TaskItem task) => !task.IsOpen || task.Status == TaskStatus.Done;
 
-    /// <summary>The task's subtasks that are not finished yet, in board order.</summary>
+    /// <summary>
+    /// The task's subtasks that are not finished yet, in board order. A recurring subtask is never among them (see the
+    /// header): it never finishes, so waiting for it would hold the parent for good.
+    /// </summary>
     public static IReadOnlyList<TaskItem> Unfinished(TaskBoard board, Guid parent) =>
-        board.Tasks.Where(t => t.ParentId == parent && !Finished(t)).ToArray();
+        board.Tasks.Where(t => t.ParentId == parent && t.Repeat.HasNoValue && !Finished(t)).ToArray();
 
     /// <summary>
     /// Whether the board refuses this task's Done for its subtasks (TaskBoard.MarkDone): it is open, not Done already, not
@@ -136,9 +146,10 @@ public static class SubtaskWait
         tasks.Count == 1 ? $"its subtask {Quoted(tasks[0])}"
         : $"its subtasks {Quoted(tasks[0])} and {tasks.Count - 1} more";
 
-    // Each subtask with how it finished: "\"A\" (done), \"B\" (closed)".
+    // Each subtask with how it finished: "\"A\" (done), \"B\" (closed), \"C\" (recurring)". A recurring one is open and
+    // not Done between runs, so "done" would be wrong for it; it is listed as recurring, not waited on (the header).
     static string Listed(IReadOnlyList<TaskItem> tasks) =>
-        string.Join(", ", tasks.Select(t => $"{Quoted(t)} ({(t.IsOpen ? "done" : "closed")})"));
+        string.Join(", ", tasks.Select(t => $"{Quoted(t)} ({(t.Repeat.HasValue && t.IsOpen ? "recurring" : t.IsOpen ? "done" : "closed")})"));
 
     static string Quoted(TaskItem task) =>
         task.Title.Split('\n', 2)[0].Trim() is var first && first.Length > TitleLength
