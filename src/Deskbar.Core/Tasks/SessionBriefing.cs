@@ -446,6 +446,10 @@ public static class SessionBriefing
             ? "\nRead each image path above with your Read tool.\n" : "")
         + (task.Status == TaskStatus.Done
             ? $"\nYour task is done. If this comment gives you more work on it, run {Shim} task join {task.Id.ToString()[..8]} --session <your session id> to put it back in progress; if it only asks about the finished work, leave it done.\n"
+            // His message took the task from Done back to In progress before it reached you (TaskBoard.ResumedByReply,
+            // Deskbar task f1168835), so the session hears what the Done line above used to tell it.
+            : task.AwaitsPickUp
+            ? $"\nYour task was done, and this comment put it back in progress. If it gives you more work, carry on; if it only asks about the finished work, answer, then run {Shim} task done --session <your session id> to finish it again.\n"
             : "");
 
     /// <summary>

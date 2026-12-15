@@ -1968,6 +1968,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     {
         var at = now();
         ImmutableInterlocked.Update(ref turnsStarted, map => map.SetItem(sessionId, at));
+        // A task his message took from Done back to work is picked up now (TaskBoard.TurnStartedOn, Deskbar task
+        // f1168835). Saves only when one carried the mark.
+        CommitIfChanged(Board.TurnStartedOn(sessionId, at));
         turns.OnNext(sessionId);
     }
 
