@@ -49,10 +49,10 @@ public static class InboxWorkspaceGroups
         int RankOf(Maybe<Guid> workspace) => workspace.Map(id => rank[id]).GetValueOrDefault(int.MaxValue);
         var blocks = BlocksOf(lines);
         // The pinned blocks first, as Split left them and ungrouped (see the header).
-        var pinned = blocks.Where(block => block[0].Section == InboxSection.Pinned).SelectMany(block => block);
+        var pinned = blocks.Where(block => InboxTabs.IsPinned(block[0].Section)).SelectMany(block => block);
         // Every other block by its workspace's place on the bar. OrderBy is stable, so inside one workspace the blocks keep
         // Split's order, which is by section, then the List's order: the sections come out in their order per workspace.
-        var grouped = blocks.Where(block => block[0].Section != InboxSection.Pinned)
+        var grouped = blocks.Where(block => !InboxTabs.IsPinned(block[0].Section))
             .Select(block => (block, workspace: Known(workspaceOf(block[0].Id))))
             .OrderBy(x => RankOf(x.workspace))
             .SelectMany(x => x.block.Select(line => line with { Group = x.workspace }));

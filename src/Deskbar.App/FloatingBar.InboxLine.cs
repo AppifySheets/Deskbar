@@ -54,13 +54,16 @@ public partial class FloatingBar
 
     // Whether a line wears the server's ring (Deskbar task 01a5a5b8): in the Inbox look, a task whose session runs on a
     // paired server. The old look has no ring; its frame's edge is the selection's 2 DIP bar on the left.
-    bool WearsServerRing(TaskLine line) => InboxBarOn && line.Host.HasValue;
+    // A task made from a GitHub thread (Deskbar task f196b3b9) wears a ring too, in the GitHub rose (InboxLook.GitHubRose),
+    // which outranks the server's cyan: a person waits on it. Everything that asks about the ring (the frame's padding,
+    // the selection's test) treats both rings alike.
+    bool WearsRing(TaskLine line) => InboxBarOn && (line.Host.HasValue || line.FromGitHub);
 
     // A line's edge, selected or not. A server line keeps its cyan ring whether or not it is selected, so the selection
     // says itself by the fill alone there, as it does on every Inbox line (whose edge has no width and never shows). The
     // old look's edge is the selection's blue bar. One place for the build and the selection's paint, so they agree.
     Brush LineEdgeOf(TaskLine line, bool selected) =>
-        WearsServerRing(line) ? InboxLook.ServerRing : selected ? TaskPickedEdge : Brushes.Transparent;
+        WearsRing(line) ? line.FromGitHub ? InboxLook.GitHubRose : InboxLook.ServerRing : selected ? TaskPickedEdge : Brushes.Transparent;
 
     internal const string InboxBarLineTag = "inbox-bar-line";
     internal const string InboxBarCaptionTag = "inbox-bar-caption";
@@ -204,12 +207,12 @@ public partial class FloatingBar
             // No edge of its own: the selection's brush is set on it as on today's frame, and stays invisible. A server
             // line is the exception, with a 1 DIP cyan ring (task 01a5a5b8, LineEdgeOf); its padding gives that DIP back on
             // every side, so its text sits exactly where any other line's does.
-            BorderThickness = new Thickness(WearsServerRing(line) ? 1 : 0),
+            BorderThickness = new Thickness(WearsRing(line) ? 1 : 0),
             BorderBrush = LineEdgeOf(line, selected),
             Background = LineFillOf(selected),
             CornerRadius = new CornerRadius(9),
             // 2 DIP above and below the text (was 4 and 5 while the chip had its own row): the denser line of task 891caa7c.
-            Padding = WearsServerRing(line) ? new Thickness(4, 1, 5, 1) : new Thickness(5, 2, 6, 2),
+            Padding = WearsRing(line) ? new Thickness(4, 1, 5, 1) : new Thickness(5, 2, 6, 2),
             Child = grid,
             // A permission question waiting on this line's session is said in the tooltip, above the bar's own text for
             // the line (TipOf, the Button's tooltip, which shows whenever this one is null).

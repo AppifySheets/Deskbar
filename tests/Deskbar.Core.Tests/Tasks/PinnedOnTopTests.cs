@@ -136,6 +136,36 @@ public sealed class PinnedOnTopTests : IDisposable
         Assert.Equal([pinned, note], view.In(InboxTab.Notes).Select(l => l.Id));
     }
 
+    // Deskbar task f196b3b9 ("they're from real people waiting on me; also, pin them and put them at the top"): a pinned
+    // task made from a GitHub thread is drawn in the From GitHub section, above the user's own pins, on every tab but
+    // Recent; it still counts in the tab its own state gives it, and unpinned it goes back there.
+    [Fact]
+    public void A_pinned_GitHub_task_is_above_the_pins_and_unpinned_goes_back_to_its_own_section()
+    {
+        var mine = Note("Weekly plan");
+        Change(b => b.PinOnTop(mine, true, clock));
+        var asked = Claudes("GH-4 Add the car's number", "s1");
+        Change(b => b.AddIssue(asked, new IssueLink("octo-org", "briefs", 4), IssueSide.Picked, clock));
+        Change(b => b.Ask(asked, "Which field?", clock));
+        Change(b => b.PinOnTop(asked, true, clock));
+        // A thread the task's own session filed is this side's work, not a person's request.
+        var filed = Note("Filed one");
+        Change(b => b.AddIssue(filed, new IssueLink("octo-org", "briefs", 5), IssueSide.Filed, clock));
+        Assert.True(Task(asked).FromGitHub);
+        Assert.False(Task(filed).FromGitHub);
+
+        var view = Inbox();
+
+        Assert.All(Enum.GetValues<InboxTab>().Where(tab => tab != InboxTab.Recent), tab =>
+            Assert.Equal([asked, mine], view.In(tab).Take(2).Select(l => l.Id)));
+        var line = view.Lines.Single(l => l.Id == asked);
+        Assert.Equal((InboxSection.GitHub, InboxTab.NeedsYou, InboxMark.Asks), (line.Section, line.Tab, line.Mark));
+        Assert.Equal(InboxSection.Pinned, view.Lines.Single(l => l.Id == mine).Section);
+
+        Change(b => b.PinOnTop(asked, false, clock));
+        Assert.Equal(InboxSection.Questions, Inbox().Lines.Single(l => l.Id == asked).Section);
+    }
+
     [Fact]
     public void A_pinned_task_that_asks_keeps_its_mark_and_counts_under_Needs_you()
     {
