@@ -7038,7 +7038,10 @@ public partial class TasksBoardTests
         var entry = t.Window.DragEntryOf(subtask)!;
         var start = entry.TranslatePoint(new Point(5, entry.ActualHeight / 2), t.Window.DragSurface);
         t.Window.DragPress(subtask, start, fromThread: true);
-        t.Window.DragMove(new Point(start.X, start.Y + (to.Y > start.Y ? 8 : -8)));
+        // The first step leaves the entry's own box: within it a press stays a click, however far it wobbles (task
+        // 8284d764, TasksWindow.DragMove).
+        var step = entry.ActualHeight / 2 + 8;
+        t.Window.DragMove(new Point(start.X, start.Y + (to.Y > start.Y ? step : -step)));
         Assert.True(t.Window.Dragging); // the press armed: a test of "nothing moved" must not pass on a dead press
         t.Window.DragMove(to);
         t.Window.DragRelease();

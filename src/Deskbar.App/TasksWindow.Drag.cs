@@ -145,6 +145,10 @@ public partial class TasksWindow
         {
             if (Math.Abs(at.X - current.PressedAt.X) < SystemParameters.MinimumHorizontalDragDistance
                 && Math.Abs(at.Y - current.PressedAt.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+            // A click that wobbles stays a click, as on the bar (task 8284d764, FloatingBar.TaskDrag.cs, TaskDragMove): a
+            // few pixels of travel on a line or a chip inside it started a drag that ate the Click and then dropped the
+            // line where it already was. The drag starts once the pointer has left the pressed line's (or entry's) box.
+            if (WithinPressed(current, at)) return;
             drag = current = current with { Started = true };
             DragMouse.Capture(DragSurface);
             if (DraggedButton(current) is { } dragged) dragged.Opacity = DragDimming;
@@ -158,6 +162,12 @@ public partial class TasksWindow
         dropShown = DropAt(current.Id, at);
         dropAdorner?.InvalidateVisual();
     }
+
+    // Whether a point (in the drag surface's coordinates) is still inside the pressed line's or entry's own box
+    // (DragMove). A button not drawn on the surface answers no, so it can never hold a drag back.
+    bool WithinPressed(DragState current, Point at) =>
+        DraggedButton(current) is { } pressed && pressed.IsDescendantOf(DragSurface)
+        && new Rect(pressed.TranslatePoint(new Point(0, 0), DragSurface), pressed.RenderSize).Contains(at);
 
     /// <summary>
     /// The release: a press that never became a drag is only let go (its Click follows); a drag drops where its line

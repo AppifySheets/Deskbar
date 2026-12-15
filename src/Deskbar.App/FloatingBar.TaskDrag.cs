@@ -125,6 +125,15 @@ public partial class FloatingBar
         {
             if (Math.Abs(inList.X - drag.PressedAt.X) < SystemParameters.MinimumHorizontalDragDistance
                 && Math.Abs(inList.Y - drag.PressedAt.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+            // A CLICK THAT WOBBLES STAYS A CLICK (task 8284d764, "clicking a deskbar item sometimes does nothing; same for
+            // clicking on a chip"; #48's FOURTH mechanism, ClickTrace, met again on the task lines). The system drag
+            // distance is a few pixels, so a quick click on a line, or on a chip inside one, often travels it; the drag
+            // then took the capture from the pressed button, which raised no Click, and the drop landed on the line it
+            // came from and moved nothing. The click was simply gone. Dropped on its own line a task goes nowhere (before
+            // or after itself is where it is, and it cannot nest into itself), so nothing is lost by starting the drag
+            // only once the pointer has left the pressed line's box: until then the press stays the button's, and its
+            // release is the line's or the chip's ordinary Click.
+            if (WithinOwnLine(drag.Line, inList)) return;
             taskDrag = drag = drag with { Started = true };
             var captured = ArrangeMouseInput.Capture(taskLinesPanel);
             drag.Line.Opacity = TaskDragDimming;
@@ -139,6 +148,13 @@ public partial class FloatingBar
         taskDropShown = TaskDropAt(drag.Id, inList);
         taskDropAdorner?.InvalidateVisual();
     }
+
+    // Whether a point (in the lines panel's coordinates) is still inside the pressed line's own box (TaskDragMove). A
+    // line no longer in the panel (it cannot be, the list waits during a press, but a stale one must not hold a drag
+    // back for ever) answers no.
+    bool WithinOwnLine(Button line, Point inList) =>
+        taskLinesPanel is not null && line.IsDescendantOf(taskLinesPanel)
+        && new Rect(line.TranslatePoint(new Point(0, 0), taskLinesPanel), line.RenderSize).Contains(inList);
 
     /// <summary>
     /// The release. A press that never became a drag is only let go, painting nothing: its release is on its way to
