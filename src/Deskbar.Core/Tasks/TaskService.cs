@@ -591,6 +591,10 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         if (step.Reopened) Note(taskId, TaskIssues.ReopenedNote(link));
         step.NewComments.ToList().ForEach(c => Note(taskId, TaskIssues.Note(link, c)));
         if (step.ClosedReason.HasValue) Note(taskId, TaskIssues.ClosedNote(link, step.ClosedReason.Value, step.Merged));
+        // The other side finished (Deskbar task f1539add): said in the thread too, which is all a session STARTED for it
+        // reads (review finding 1). Not on a Done task, where nothing is left to finish.
+        var finishes = step.Finished && Board.Tasks.First(t => t.Id == taskId).Status != TaskStatus.Done;
+        if (finishes) Note(taskId, TaskIssues.FinishedNote(link, step));
         // ReachesDone (review finding 1): a Done task still hears its issue, since the comment is remembered as seen now.
         // StartsNew (PR comment watch, spec "The flow" step 7): an asked, picked-up or filed thread's reply often comes
         // after its session ended, and a quiet nudge to a session that is not running is just missed, so the nudge asks
@@ -599,12 +603,44 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         // Whole-branch review, Important 3: only a REPLY starts a session. A step that tells only a state change ("was
         // merged", "was closed", "was reopened") is news the session can hear when it next runs; starting a session for
         // it would spend a start on nothing to answer. A reply on a Done task still starts one (ReachesDone above).
+        // THE OTHER SIDE FINISHED (Deskbar task f1539add, IssueStep.Finished): a Done comment, or the filed issue closed by
+        // another login. Before this a bare close only wrote "was closed" and nudged a session that happened to run, so the
+        // asker's task stayed in progress for ever (Lika's BackendAPITasks tasks). Now it starts a session as a reply does,
+        // which reports the outcome and finishes the task, and carries the outcome (WatchNudge.Outcome) for CommentWaker
+        // to hand the task to its user when no session can take it (FinishedWithoutSession). Not on a task already Done:
+        // there the close is most likely its own session's last step, and nothing is left to finish.
         SendWatchNudge(new WatchNudge(taskId, TaskIssues.Nudge(link, step))
         {
             ReachesDone = true,
-            StartsNew = step.Issue.Side != IssueSide.Author && step.NewComments.Count > 0,
+            StartsNew = step.Issue.Side != IssueSide.Author && (step.NewComments.Count > 0 || finishes),
+            Outcome = finishes ? TaskIssues.OutcomeLine(link, step) : null,
         });
     }
+
+    // THE OTHER SIDE FINISHED AND NO SESSION CAN TAKE IT (Deskbar task f1539add; CommentWaker calls it for a nudge carrying
+    // WatchNudge.Outcome that it could not hand to a session: the task has none, none can be resumed and none could be
+    // started). The task goes to its user, waiting on them, with the outcome as its status line and as the question, so
+    // it shows in their list of things to look at instead of staying "in progress" with nobody working on it. Asked as
+    // Deskbar (TaskComment.DeskbarAuthor), so the line goes into the thread too and wakes no session.
+    //
+    // NOT MARKED DONE (the decision on the task): a close can be "not planned", the asker may not agree it is finished,
+    // and a task can hold more than this one thread; the user closes the task once they have read the outcome. A task
+    // that is already Done, closed, or already waiting on the user (an open question of its own must not be replaced)
+    // is left alone, and so is one already handed over with this outcome, settled or not (review finding 2: a kept nudge
+    // is delivered again after a restart or a change of the task's sessions, and must not ask the same thing twice), and
+    // one the user put on hold (review finding 7: the hold lives in the status line, which this would overwrite).
+    public Result FinishedWithoutSession(Guid taskId, string outcome) =>
+        Board.Tasks.TryFirst(t => t.Id == taskId)
+            .ToResult($"No task with id {taskId}")
+            .Ensure(t => t.IsOpen && t.Status is not (TaskStatus.Done or TaskStatus.WaitingOnYou), "The task is not one to hand over")
+            .Ensure(t => !ReserveStop.IsHeld(t.StatusLine), "The task is on hold")
+            .Ensure(t => !t.Comments.Any(c => c.Markdown.Contains(FinishedQuestion(outcome), StringComparison.Ordinal)), "The task was already handed over with this outcome")
+            .Bind(_ => RewordStatusLine(taskId, outcome))
+            .Bind(() => Ask(taskId, FinishedQuestion(outcome), TaskComment.DeskbarAuthor));
+
+    /// <summary>The question a finished task is handed to its user with (FinishedWithoutSession).</summary>
+    public static string FinishedQuestion(string outcome) =>
+        $"{outcome}. No Claude session could start to wrap it up: read the thread, then close this task if nothing more is needed.";
 
     // COMMENTS A TASK'S OWN SESSIONS POSTED (task a0b3ec76, TaskIssues.FromOtherSide): per task and thread ("<task id:N>
     // <thread key>"), the ids of the comments its sessions posted with `gh issue comment` or `gh pr comment`, which the

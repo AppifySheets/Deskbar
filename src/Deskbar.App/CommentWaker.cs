@@ -1149,6 +1149,8 @@ sealed class CommentWaker : IDisposable
             if (delivery.NudgeId.HasValue && delivery.At.HasValue && (delivery.StillDue?.Invoke() ?? true)
                 && tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId) is { } sessionlessTask)
                 WaitForSession(sessionlessTask, delivery, "the task has no session");
+            // The other side finished and the task has no session to tell (Deskbar task f1539add): it goes to its user.
+            FinishedWithoutSession(delivery, "the task has no session");
             return System.Reactive.Unit.Default;
         }
         // A delivery that waited in the queue can be moot by now (StillDue, set by the regenerate request only).
@@ -1538,6 +1540,9 @@ sealed class CommentWaker : IDisposable
                 break;
             case WakePlan.Nothing(var why):
                 delivery.Undelivered?.Invoke();
+                // The other side finished and no session can take it (Deskbar task f1539add): the task goes to its user,
+                // and a kept nudge still waits below for a session that may join later.
+                FinishedWithoutSession(delivery, why);
                 // A kept watch nudge (NudgeId) waits for a session of the task instead of being lost (WaitForSession).
                 if (delivery.NudgeId.HasValue)
                 {
@@ -1612,7 +1617,9 @@ sealed class CommentWaker : IDisposable
                         : StartedNewForWatchLine))
                     .TapError(e => tasks.Note(taskId, delivery.Reason == WakeReason.UserComment
                         ? $"No session of this task can be resumed, and no new one could be started for the comment: {e}"
-                        : $"No session of this task can be resumed, and no new one could be started for the reply on GitHub: {e}"));
+                        : $"No session of this task can be resumed, and no new one could be started for the reply on GitHub: {e}"))
+                    // The other side finished and the start was refused (Deskbar task f1539add): the task goes to its user.
+                    .TapError(e => FinishedWithoutSession(delivery, e));
                 break;
         }
         return System.Reactive.Unit.Default;
@@ -2246,6 +2253,23 @@ sealed class CommentWaker : IDisposable
         string.Join(";", task.Sessions.OrderBy(s => s.Id, StringComparer.Ordinal)
             .Select(s => $"{s.Id}:{s.IsLive}:{s.EndedByUser}:{s.Replaced}:{s.Moved}:{s.Hosted}:{hasTranscript(s)}"
                 + (s.Hosted ? $":{ToServerTakes?.Invoke(s) == true}:{ServerRuns?.Invoke(task.Id, s) == true}" : "")));
+
+    // THE OTHER SIDE FINISHED, AND NO SESSION TOOK THE NEWS (Deskbar task f1539add, WatchNudge.Outcome). The issue watch's
+    // nudge for a finished thread may start a session (StartsNew); when the task has no session, none can be resumed and
+    // none could be started (the Claude features off, no folder, the start refused), nobody would ever finish the task,
+    // and it would sit "in progress" for good. So it is handed to its user with the outcome (TaskService.
+    // FinishedWithoutSession: waiting on them, the outcome as status line and question). Only for a nudge still due, so a
+    // task finished or closed meanwhile is left alone; TaskService leaves alone a task already waiting on its user.
+    void FinishedWithoutSession(Delivery delivery, string why)
+    {
+        if (delivery.Nudge?.Outcome is not { } outcome || !(delivery.StillDue?.Invoke() ?? true)) return;
+        // A session that joined moments ago reads the thread anyway (startsNew's JustJoined guard in DeliverOnce): it is the
+        // one to finish the task, so the user is not asked over its head.
+        if (tasks.Board.Tasks.FirstOrDefault(t => t.Id == delivery.TaskId)?.Sessions.Any(s => !s.Moved && tasks.Now - s.Joined < JustJoined) == true) return;
+        trace?.Invoke($"comment waker: {delivery.What} on {delivery.TaskId} says the other side finished, and no session took it ({why}): handed to the user");
+        tasks.FinishedWithoutSession(delivery.TaskId, outcome)
+            .TapError(e => trace?.Invoke($"comment waker: {delivery.TaskId} not handed to the user: {e}"));
+    }
 
     void WaitForSession(TaskItem task, Delivery delivery, string why)
     {

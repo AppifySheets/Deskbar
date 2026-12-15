@@ -911,6 +911,13 @@ public sealed record WatchNudge(Guid TaskId, string Text)
     /// session was waiting for, often after it ended; not for a task's own pull request (side Author).
     /// </summary>
     public bool StartsNew { get; init; }
+
+    /// <summary>
+    /// The other side finished what the task asked on a thread (Deskbar task f1539add, IssueStep.Finished): the one line
+    /// (TaskIssues.OutcomeLine) the task is handed to its user with when no session of it can take this nudge, so the task
+    /// does not sit "in progress" for ever. Null on every other nudge. Kept in watch-nudges.json with the nudge.
+    /// </summary>
+    public string? Outcome { get; init; }
 }
 
 /// <summary>
