@@ -685,6 +685,9 @@ public sealed class ManagerActions : IDisposable
             manager.SetManagerSession(settled.Value);
             record = settled.Value;
         }
+        // An inbox nobody claims comes before any new wake (RestartIfUnclaimed, task 348947a6): one more wake into it
+        // would only wait with the rest, and the restart hands all of them over at once.
+        if (RestartIfUnclaimed(record, listed)) return;
         // A usage alert goes before the planned wakes and outside their gap (ManagerWakes.UsageAlert). The record is kept
         // as it is: the alert moves no Since, so the event wakes keep their own rhythm. A day turned since it was queued
         // drops it; that manager is not today's any more.
@@ -747,6 +750,77 @@ public sealed class ManagerActions : IDisposable
                 KeepRunning(record, listed);
                 break;
         }
+    }
+
+    // AN INBOX NOBODY CLAIMS (Deskbar task 348947a6; the measurement and the rule are in Core's InboxPickup.Watch). On
+    // 2026-12-15 the manager's turn ended on "Autocompact is thrashing", which runs no Stop hook, so no new waiter. The old
+    // waiter's gen file stood and its Claude process ran on, so CommentInbox.Lapsed said the waiter was alive, and three
+    // wakes and the user's own page message went into the inbox and stayed there for seven hours while the list read the
+    // manager idle. The manager page showed the message sent and nothing after: "manager dead, again".
+    //
+    // So every tick looks: today's manager listed idle in the background, its inbox unread under the same waiter
+    // generation for InboxPickup.Within, means the waiter is gone. Not within Within of Deskbar's own resume (its turn may
+    // not show in the list yet), not while the manager's terminal window is open (the stop would close it under the
+    // user), and not while a usage limit holds it (the resume would only hit the limit; its first turn after the reset
+    // reads the inbox). Then RestartUnclaimed hands the inbox over by a stop and a resume, the way a lapsed waiter's
+    // message goes (CommentWake.PlanFor's StopThenResume). True when it started that, so the tick does nothing else.
+    bool RestartIfUnclaimed(ManagerRecord record, IReadOnlyCollection<ClaudeAgent> listed)
+    {
+        var id = record.SessionId;
+        var row = listed.TryFirst(agent => agent.SessionId == id);
+        var mayLook = record.Day == today()
+            && !(lastResume is { } resumed && scheduler.Now - resumed < InboxPickup.Within)
+            && !manager.KnownWindows.Any(w => ManagerSession.IsWindow(w.ProcessPath, w.Title))
+            && !sessions.HeldByLimit(new TaskSession(id, folder, DateTimeOffset.MinValue, Maybe<DateTimeOffset>.None));
+        unclaimed = mayLook
+            ? InboxPickup.Watch(unclaimed, inbox!.Unread(id), inbox.Generation(id), inbox.WrittenAt(id), row, scheduler.Now)
+            : Maybe<InboxPickup.Sighting>.None;
+        if (!InboxPickup.Overdue(unclaimed, scheduler.Now)) return false;
+        var generation = unclaimed.Value.Generation;
+        unclaimed = Maybe<InboxPickup.Sighting>.None;
+        RestartUnclaimed(id, generation);
+        return true;
+    }
+
+    // The first sighting of the manager's inbox unclaimed (RestartIfUnclaimed); touched only on `scheduler`.
+    Maybe<InboxPickup.Sighting> unclaimed = Maybe<InboxPickup.Sighting>.None;
+
+    // The restart itself, under `pending` like a wake, so a click or a page message meanwhile waits and runs after it
+    // (Settled). As the hosting PC's own (HostedSessionActs.Unclaimed):
+    //   * a fresh list first, and Missed asked again on it: the tick's list can be fifteen seconds old, and a turn the
+    //     user started from the phone or the terminal since then reads the inbox at its own Stop;
+    //   * the waiter retired BEFORE the take, so a waiter alive after all ends at its next look, and anything it already
+    //     claimed is gone from the inbox, so the take finds nothing and nothing is stopped;
+    //   * the words taken before the stop, so a stop is spent only on words that are there;
+    //   * stopped for a resume (StopFirst, thenResumed) and resumed by the job with the words and RestartedForUnread
+    //     (ResumedWith, RestoreChecks: Deskbar stopped it itself, so it waits longer for the list to let go). A resume that
+    //     cannot happen leaves the words in the inbox again (Waits), so none is lost.
+    void RestartUnclaimed(string id, long generation)
+    {
+        pending = waking = true;
+        var issued = scheduler.Now;
+        wakingUp.Disposable = OnScheduler(sessions.ListNow)
+            .SelectMany(fresh =>
+            {
+                var row = fresh.IsSuccess ? fresh.Value.TryFirst(agent => agent.SessionId == id) : Maybe<ClaudeAgent>.None;
+                if (!InboxPickup.Missed(inbox!.Unread(id), generation, inbox.Generation(id), row))
+                    return Observable.Return(Result.Failure("claimed or in a turn by the time the list was read again, so left alone"));
+                trace?.Invoke($"manager: the inbox of {id} went unclaimed for {InboxPickup.Within.TotalSeconds:0} s while it was idle, so its waiter is gone; restarting it with the inbox");
+                inbox.Retire(id);
+                var words = inbox.Take(id);
+                if (words.HasNoValue) return Observable.Return(Result.Failure("the inbox was empty once taken"));
+                return StopFirst(row, "today's", thenResumed: true)
+                    .SelectMany(_ => ResumedWith(id, words.Value.TrimEnd() + "\n\n" + SessionBriefing.RestartedForUnread, RestoreChecks));
+            })
+            .Catch((Exception e) => Observable.Return(Result.Failure(e.Message)))
+            .Subscribe(sent =>
+            {
+                pending = waking = false;
+                // A cut-off turn picked up again: the keeper's reason, for the wake ledger.
+                if (sent.IsSuccess) recordWake(new WakeEntry(issued, id, Maybe<Guid>.None, WakeReason.KeeperResume));
+                else trace?.Invoke($"manager: its unclaimed inbox was not handed over: {sent.Error}");
+                Settled();
+            });
     }
 
     // COMPACTING THE MANAGER ONCE IT HAS GONE COLD (task a9ca4329; why cold and not warm, and the arithmetic, are in Core's
