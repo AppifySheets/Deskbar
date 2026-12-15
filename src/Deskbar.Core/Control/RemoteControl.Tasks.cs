@@ -142,6 +142,8 @@ public sealed partial class RemoteControl
         // (HostedCommand, remote sessions step 4).
         // `task restart` names its task by id, so a --session along with it (sessions add it to every command out of
         // habit, and a session moving itself runs it, Deskbar task baf4e710) only says who asked: the by-id form runs.
+        // Who asked is still read by the restart, though: its own session gets the after-turn form (Deskbar-reports #108).
+        var restartCaller = args is ["restart", ..] ? (string.IsNullOrWhiteSpace(session) ? caller : session.Trim()) : null;
         if (session is not null && args is ["restart", ..] && !byManager) session = null;
         if (session is not null)
             return string.IsNullOrWhiteSpace(session)
@@ -263,6 +265,10 @@ public sealed partial class RemoteControl
             // moves to that machine with its transcript and resumes there, and the task's sessions start there from now on.
             // Refused at once with the reason (unpushed work, a turn under way, a target not connected); otherwise the move's
             // steps and its outcome land in the task's thread, since a transcript upload takes longer than the pipe waits.
+            // From the task's own session (Deskbar-reports #108) the plain form is the after-turn one: that session is always
+            // in a turn while it runs the command, so the plain move would only refuse it. Anyone else, as before.
+            ["restart", var id, "--on", var where] when !byManager && OwnSession(service, id, restartCaller) =>
+                WithSessions(c => TaskRestartAfterTurn(service, c, id, where)),
             ["restart", var id, "--on", var where] => WithSessions(c => TaskRestart(service, c, id, where)),
             // A SESSION MOVING ITSELF (Deskbar task baf4e710): a session on a server that finds its task needs this PC runs
             // `task restart <id> --on here --after-turn` and ends its turn. It cannot move while in a turn (the move ends it),
@@ -1463,6 +1469,15 @@ public sealed partial class RemoteControl
                         with { Later = RestartAnswered(service, task.Id, outcome) }
                 : RestartReply(service, task.Id, commands.RestartOn(task, where)),
             ControlReply.Fail);
+
+    // Whether the caller of `task restart <id>` is the session the restart would move (SessionMove.SessionOf): the session
+    // moving itself. The caller is the --session it typed, else its `--caller-session` (CLAUDE_CODE_SESSION_ID, which the
+    // client adds; for a hosted session's call the client's HostedCallRunner adds it). Deskbar-reports #108.
+    static bool OwnSession(TaskService service, string id, string? caller) =>
+        caller is { Length: > 0 }
+        && service.Board.Find(id).Match(
+            task => SessionMove.SessionOf(task).Map(s => string.Equals(s.Id, caller, StringComparison.OrdinalIgnoreCase)).GetValueOrDefault(false),
+            _ => false);
 
     // `task restart --after-turn`: the move at once when the session is not in a turn, otherwise queued for the turn's end.
     ControlReply TaskRestartAfterTurn(TaskService service, TaskSessionCommands commands, string id, string where) =>

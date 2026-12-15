@@ -167,6 +167,44 @@ public sealed class PlacementCheckTests
         Assert.Equal(["after here", "after here", "after here", "now here"], asked);
     }
 
+    // Deskbar-reports #108: the session a restart would move, running the plain `task restart <id> --on <where>` on itself,
+    // gets the after-turn form, since it is always in a turn while it runs the command. Told by its --session or by the
+    // `--caller-session` the client adds (a hosted session's comes from HostedCallRunner). Any other caller: the plain move.
+    [Fact]
+    public void Task_restart_from_the_tasks_own_session_waits_for_its_turn_to_end()
+    {
+        var tasks = new TaskService(new MemoryTaskStore(), () => Clock);
+        var item = tasks.AddNote("needs production", Maybe<Guid>.None).Value;
+        Assert.True(tasks.Join(item.Id, new TaskSession("own-session", "C:\\repo", Clock, Maybe<DateTimeOffset>.None)).IsSuccess);
+        var asked = new List<string>();
+        var commands = new TaskSessionCommands(_ => Result.Success(), _ => [], (_, _, _) => Result.Success(), (_, _) => Result.Success())
+        {
+            RestartOn = (_, where) =>
+            {
+                asked.Add($"now {where}");
+                return "Restarting.";
+            },
+            RestartAfterTurn = (_, where) =>
+            {
+                asked.Add($"after {where}");
+                return "Queued.";
+            },
+        };
+        var control = new RemoteControl(new WorkspaceManager(new FakeDesktops(), new FakeMonitor(), new FakeTitles(), new FakeStore()),
+            tasks: tasks, taskSessions: commands);
+        var id = item.Id.ToString();
+
+        var own = control.Execute(["task", "restart", id, "--on", "here", ControlArguments.CallerSessionOption, "own-session"]);
+        Assert.Equal(ControlReply.Ok, own.ExitCode);
+        Assert.Equal("Queued.", JsonDocument.Parse(own.Output).RootElement.GetProperty("outcome").GetString());
+        control.Execute(["task", "restart", id, "--on", "here", "--session", "own-session"]);
+        control.Execute(["task", "restart", id, "--on", "here", ControlArguments.CallerSessionOption, "another"]);
+        control.Execute(["task", "restart", id, "--on", "here", "--session", "another"]);
+        control.Execute(["task", "restart", id, "--on", "here"]);
+
+        Assert.Equal(["after here", "after here", "now here", "now here", "now here"], asked);
+    }
+
     sealed class MemoryTaskStore : ITaskStore
     {
         public Result<TaskBoard> Load() => TaskBoard.Empty;
