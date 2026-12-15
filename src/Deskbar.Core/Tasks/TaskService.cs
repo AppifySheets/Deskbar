@@ -574,6 +574,12 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         var step = TaskIssues.Step(issue, facts, me, posted.TryGetValue(key, out var ids) ? ids : null, now(), unclaimed, machine);
         ForgetPosted(key, step.Issue.LastComment ?? 0);
         ApplyIfChanged(Board.RememberIssue(taskId, step.Issue));
+        // Deskbar task ea466083, review: the thread itself also says whether this side has written there. A comment under
+        // this login ending with this side's marker counts as announced, which covers a task already in flight when this
+        // shipped and a post the PostToolUse hook missed (output thrown away, a subtask's session), so the session is
+        // not asked for an opening comment it already wrote. The look reads every comment (GitHubCli pages through them).
+        if (!issue.Announced && facts.Comments.Any(c => c.Login.Equals(me, StringComparison.OrdinalIgnoreCase) && TaskIssues.HasMarker(c.Body, TaskIssues.OwnMarker(issue))))
+            ApplyIfChanged(Board.IssueAnnounced(taskId, link));
         // Claude inbox (spec "The flow" step 6): a claim comment, the line another PC (or this one's inbox) posts when it
         // takes the thread, is one line on the asking task and never a nudge: it answers nothing, so a step whose only
         // news is claims ends here, before any wake or start.
@@ -622,6 +628,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
             var key = PostedKey(taskId, c.Link);
             if (!posted.TryGetValue(key, out var ids)) posted[key] = ids = [];
             ids.Add(c.Id);
+            // Deskbar task ea466083: the task's session has now written on this thread, so its prompt line stops asking
+            // for the opening comment on a colleague's issue (TaskIssue.Announced). Saved, unlike the ids above.
+            ApplyIfChanged(Board.IssueAnnounced(taskId, c.Link));
         });
 
     // Drops the posted ids a look has passed (at or below its newest comment): Step only ever tells comments above that.

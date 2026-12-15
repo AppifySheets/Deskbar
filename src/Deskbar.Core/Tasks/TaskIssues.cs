@@ -741,8 +741,14 @@ public enum IssueSide { Filed, Picked, Author, Asked, Briefing }
 // comment written before it 7678425376, so one high-water mark over both would skip every review (or every comment). Null
 // until the first look that reads reviews; a thread looked at before this existed (LastComment set, LastReview null) only
 // learns where its reviews stand on that look, so an upgrade wakes nobody with old reviews (TaskIssues.Step).
+//
+// Announced (Deskbar task ea466083): a session of the task has posted a comment on this thread (TaskService.CommentsPosted,
+// from the PostToolUse hook). On a colleague's issue (side Picked) the only line the colleague saw was the claim, "Taken by
+// <login>'s Claude on <PC>", which says nothing of what is being done. Until this is true, every prompt line asks the
+// session to open with a comment saying it has started and what it understood (SessionBriefing.ColleagueHint). Kept on
+// the board, not in memory, so a restart does not ask a second time.
 public sealed record TaskIssue(IssueLink Link, IssueSide Side, long? LastComment, bool Closed, DateTimeOffset? Since = null, bool Clicked = false,
-    bool Reviews = false, long? LastReview = null);
+    bool Reviews = false, long? LastReview = null, bool Announced = false);
 
 /// <summary>A comment a task's own session posted on a thread, as its command's output named it (task a0b3ec76).</summary>
 public sealed record PostedComment(IssueLink Link, long Id);
