@@ -710,7 +710,7 @@ public sealed partial class TasksBoard : IDisposable
             // init properties are, so both read RunCommandIn and DescribeRun at the click and the hover.
             RunCommand = RunCommand,
             // Empty for a run over SSH when nothing can say where the session runs: its right-click item then stays hidden.
-            DescribeRun = (id, run) => DescribeRun?.Invoke(id, run) ?? (run.OverSsh ? "" : $"Run in {CommandRun.NameOf(run.Shell)}, in a new terminal"),
+            DescribeRun = (id, run) => DescribeRun?.Invoke(id, run) ?? (run.OverSsh ? "" : $"Run in {CommandRun.NameOf(run.Shell)}, {(run.InPage ? "with its output on this page" : "in a new terminal")}"),
             // A task id in a task's text is a link to that task (task 1789d0e3). The board is read at each lookup, since
             // tasks.Board is replaced on every change.
             TaskOf = id => TaskMentions.On(tasks.Board)(id),

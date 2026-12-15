@@ -2210,7 +2210,9 @@ public partial class TasksWindow : Window
     // controller, so commands have no button, and on the manager's page, which is no task to run for or reply to.
     CommandRunner? RunnerOf(Guid taskId) =>
         Actions?.RunCommand is { } run && taskId != ManagerSession.PageId
-            ? new CommandRunner(command => run(taskId, command), command => Actions?.DescribeRun?.Invoke(taskId, command) ?? "")
+            // Run here beside Run only on the task's own page, the one place that shows such a run (PageRunsFor).
+            ? new CommandRunner(command => run(taskId, command), command => Actions?.DescribeRun?.Invoke(taskId, command) ?? "",
+                InPage: inboxPage == taskId)
             : null;
 
     internal const string ShowAllText = "Show all in window";

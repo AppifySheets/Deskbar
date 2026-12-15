@@ -443,7 +443,7 @@ internal static class MarkdownBlocks
             // A line written for Claude Code's prompt, "! cd x && dotnet test", ends with the Run button (Deskbar task
             // 5b367f87, CommandRun.OfBangLine): it runs in Git Bash, as Claude Code would run it.
             if (open.Runner is { } runner)
-                CommandRun.OfBangLine(x.line).Tap(run => paragraph.Inlines.AddRange(new Inline[] { new Run(" "), RunButton(run, runner, open.LinkCopy) }));
+                CommandRun.OfBangLine(x.line).Tap(run => paragraph.Inlines.AddRange(RunButtons(run, runner, open.LinkCopy)));
         });
         return paragraph;
     }
@@ -472,7 +472,7 @@ internal static class MarkdownBlocks
         // A block in a shell's language, or in none, is a command: the Run button after its last line (Deskbar task
         // 5b367f87, CommandRun.OfFence). A block of json, C# or any other language is not, and has none.
         if (open.Runner is { } runner)
-            CommandRun.OfFence(lines[0], body).Tap(run => code.Inlines.AddRange(new Inline[] { new Run(" "), RunButton(run, runner, open.LinkCopy) }));
+            CommandRun.OfFence(lines[0], body).Tap(run => code.Inlines.AddRange(RunButtons(run, runner, open.LinkCopy)));
         return (code, body.Length + (closed ? 2 : 1));
     }
 
@@ -588,7 +588,7 @@ internal static class MarkdownBlocks
             // since most backticks hold a file name or a word, not a command (Petre's choice 1, A).
             var command = CommandRun.OfCode(code.Text);
             if (CommandRun.OfBangLine(code.Text).HasValue)
-                return new Span().With([code, new Run(" "), RunButton(command, runner, open.LinkCopy)]);
+                return new Span().With([code, .. RunButtons(command, runner, open.LinkCopy)]);
             CodeMenu(code, command, runner, open.LinkCopy);
             return code;
         }
@@ -656,6 +656,15 @@ internal static class MarkdownBlocks
     /// <summary>The words on the Run button.</summary>
     internal const string RunText = "Run";
 
+    /// <summary>The "Run here" button's tag, for the tests to find it.</summary>
+    internal const string RunHereButtonTag = "run-command-here";
+
+    /// <summary>The words on the button that runs a command with its output on the page (Deskbar task 385a564c).</summary>
+    internal const string RunHereText = "Run here";
+
+    /// <summary>The note at the pointer once a run on the page has been asked for.</summary>
+    internal const string RunHereStartedNote = "Running: the output shows above the comment box";
+
     /// <summary>The item on backticked text's right-click that runs it.</summary>
     internal const string RunInTerminalText = "Run in a terminal";
 
@@ -677,11 +686,23 @@ internal static class MarkdownBlocks
     static readonly Brush RunInk = Frozen(Color.FromRgb(0xA6, 0xE3, 0xBD));
     static readonly Geometry RunArrow = FrozenGeometry("M0,0 L7,4 L0,8 Z");
 
-    static InlineUIContainer RunButton(CommandToRun run, CommandRunner runner, Copier note)
+    // RUN AND RUN HERE (Deskbar task 385a564c, Petre's "Two separate buttons"). Beside Run, which opens a terminal, stands
+    // "Run here", which runs the command with no window and shows its output on the task's page as it comes (PageRuns has
+    // the story). Both reply to the session the same way when the run ends. Run here is drawn only where the page can show
+    // the run (the runner says so, CommandRunner.InPage: the task's own page) and never for a private command: its output
+    // is kept nowhere, so the page would show only an exit code, and its point is the window that shows the secret once.
+    static Inline[] RunButtons(CommandToRun run, CommandRunner runner, Copier note) =>
+        runner.InPage && !run.Private
+            ? [new Run(" "), RunButton(run, runner, note), new Run(" "),
+                RunButton(run with { InPage = true }, runner, note, RunHereText, RunHereButtonTag, RunHereStartedNote)]
+            : [new Run(" "), RunButton(run, runner, note)];
+
+    static InlineUIContainer RunButton(CommandToRun run, CommandRunner runner, Copier note, string text = RunText,
+        string tag = RunButtonTag, string started = RunStartedNote)
     {
         var face = new System.Windows.Controls.Border
         {
-            Tag = RunButtonTag,
+            Tag = tag,
             Background = RunFill,
             BorderBrush = RunEdge,
             BorderThickness = new Thickness(1),
@@ -690,14 +711,14 @@ internal static class MarkdownBlocks
             Cursor = System.Windows.Input.Cursors.Hand,
             Focusable = false,
             // Set for real when it opens (ToolTipOpening): the folder and the shell are asked then, not at every redraw.
-            ToolTip = RunText,
+            ToolTip = text,
             Child = new System.Windows.Controls.StackPanel
             {
                 Orientation = System.Windows.Controls.Orientation.Horizontal,
                 Children =
                 {
                     new System.Windows.Shapes.Path { Data = RunArrow, Fill = RunInk, Margin = new Thickness(0, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center },
-                    new System.Windows.Controls.TextBlock { Text = RunText, Foreground = RunInk, FontSize = 11.5, FontFamily = TextFont, FontWeight = FontWeights.SemiBold },
+                    new System.Windows.Controls.TextBlock { Text = text, Foreground = RunInk, FontSize = 11.5, FontFamily = TextFont, FontWeight = FontWeights.SemiBold },
                 },
             },
         };
@@ -726,12 +747,12 @@ internal static class MarkdownBlocks
         {
             if (!armed) return;
             armed = false;
-            ClickTrace.Write($"run button: {how}, running {run.Command.Length} characters in {run.Shell}");
+            ClickTrace.Write($"{text} button: {how}, running {run.Command.Length} characters in {run.Shell}");
             // Let go of the mouse before the run (it opens a terminal), so the panel is not left holding it. Its
             // LostMouseCapture comes back here with armed already false and does nothing.
             if (face.IsMouseCaptured) face.ReleaseMouseCapture();
             runner.Run(run);
-            note.Note(container, RunStartedNote);
+            note.Note(container, started);
         }
         face.MouseLeftButtonDown += (_, e) =>
         {
@@ -740,7 +761,7 @@ internal static class MarkdownBlocks
             armed = e.ClickCount <= 1;
             // A capture can fail (a window not shown, as in the tests); the release then comes as it always did.
             var held = armed && face.CaptureMouse();
-            ClickTrace.Write($"run button: press, click count {e.ClickCount}, {(armed ? "armed" : "not armed")}, mouse {(held ? "held" : "not held")}");
+            ClickTrace.Write($"{text} button: press, click count {e.ClickCount}, {(armed ? "armed" : "not armed")}, mouse {(held ? "held" : "not held")}");
         };
         face.LostMouseCapture += (_, _) => Fire("capture lost before the release");
         // RUN OVER SSH ON THE RIGHT-CLICK (Deskbar task 3cd9ec44, Petre's "Both: mirror, SSH on right-click"). A left click
@@ -750,6 +771,8 @@ internal static class MarkdownBlocks
         face.ContextMenuOpening += (_, e) =>
         {
             e.Handled = true;
+            // Run here has no right-click: over SSH is a terminal, the very thing it does without.
+            if (run.InPage) return;
             var overSsh = run with { OverSsh = true };
             if (runner.Describe(overSsh).Length == 0) return;
             var menu = OwnMenus.AtPointer(null);
@@ -768,7 +791,7 @@ internal static class MarkdownBlocks
             e.Handled = true;
             // A release with no press of its own (one that began elsewhere) is traced too, so a click that still runs
             // nothing says which half went missing.
-            if (!armed) ClickTrace.Write("run button: release with nothing armed");
+            if (!armed) ClickTrace.Write($"{text} button: release with nothing armed");
             Fire("release");
         };
         return container;
@@ -1066,4 +1089,6 @@ internal static class MarkdownBlocks
 /// command for the task the text belongs to, and says, for the button's hover text, how it will run (the shell, the
 /// folder, where the output goes).
 /// </summary>
-internal sealed record CommandRunner(Action<CommandToRun> Run, Func<CommandToRun, string> Describe);
+/// <paramref name="InPage"/>: the text is on the task's own page, which shows a run there (PageRuns), so a command also gets
+/// "Run here" beside Run (Deskbar task 385a564c).
+internal sealed record CommandRunner(Action<CommandToRun> Run, Func<CommandToRun, string> Describe, bool InPage = false);

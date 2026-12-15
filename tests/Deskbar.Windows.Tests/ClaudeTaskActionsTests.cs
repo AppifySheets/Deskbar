@@ -37,6 +37,10 @@ public class ClaudeTaskActionsTests
         public List<ConsoleLaunch> Consoles { get; } = [];
         // Whether wt.exe is installed; no on Windows Server 2022 (task abfe1db8).
         public bool HasTerminal { get; set; } = true;
+        // "Run here"'s headless run on this PC (Deskbar task 385a564c, seams.RunHeadless): each request is recorded and
+        // answered by the pieces a test pushes into Pieces.
+        public List<Deskbar.Hosting.HostedRunRequest> HeadlessRuns { get; } = [];
+        public Subject<Deskbar.Hosting.HostedRunPiece> Pieces { get; } = new();
         public List<WindowHandle> BroughtForward { get; } = [];
         public List<(Guid Task, string Session)> Resumes { get; } = [];
         public List<(string Title, string Folder)> Starts { get; } = [];
@@ -235,6 +239,11 @@ public class ClaudeTaskActionsTests
                     return Result.Success<int?>(5432);
                 },
                 HostedAttach = session => HostedTarget(session),
+                RunHeadless = request =>
+                {
+                    HeadlessRuns.Add(request);
+                    return Pieces;
+                },
                 HostedBusy = id => ServerBusy(id),
                 Home = () => Home,
             }, Clock);
@@ -2138,6 +2147,43 @@ public class ClaudeTaskActionsTests
     });
 
     // ProgramLaunch holds a list, so two launches compare by their parts.
+    // RUN HERE (Deskbar task 385a564c): a command for a session on this PC runs headless (no window opens), its output goes
+    // to the task's page as it comes, and its end makes the same reply a terminal run makes. Stop ends it with no reply.
+    [Fact]
+    public void Run_here_shows_the_output_on_the_page_and_replies_when_it_ends() => StaThread.Run(() =>
+    {
+        var rig = new Rig();
+        var task = rig.ClaudeTask();
+        var replies = new List<string>();
+
+        var run = rig.Actions.RunCommand(task.Id, new CommandToRun("git status", CommandShell.GitBash, InPage: true));
+        Assert.True(run.IsSuccess);
+        run.Value.Subscribe(replies.Add);
+        rig.Pieces.OnNext(new Deskbar.Hosting.HostedRunPiece("On branch main\n", null));
+        rig.Clock.AdvanceBy(1);
+
+        var page = PageRuns.Shared.Of(task.Id).Single();
+        Assert.Empty(rig.Launches);
+        Assert.Single(rig.HeadlessRuns);
+        Assert.Equal("On branch main\n", page.Text);
+        Assert.True(page.Running);
+        Assert.True(page.CanStop);
+
+        rig.Pieces.OnNext(new Deskbar.Hosting.HostedRunPiece("nothing to commit\n", 0));
+        rig.Clock.AdvanceBy(1);
+        Assert.Equal(0, page.ExitCode);
+        Assert.Equal([CommandRun.ReplyOf(new CommandToRun("git status", CommandShell.GitBash), "On branch main\nnothing to commit\n", 0)], replies);
+
+        // Run here again, then Stop: no reply, and the page says it was stopped.
+        var again = rig.Actions.RunCommand(task.Id, new CommandToRun("git status", CommandShell.GitBash, InPage: true));
+        again.Value.Subscribe(replies.Add);
+        var second = PageRuns.Shared.Of(task.Id).Single();
+        second.Stop();
+        Assert.Equal(PageRun.StoppedText, second.Failed);
+        Assert.Single(replies);
+        PageRuns.Shared.Close(second);
+    });
+
     sealed class LaunchComparer : IEqualityComparer<ProgramLaunch>
     {
         public static readonly LaunchComparer Instance = new();
