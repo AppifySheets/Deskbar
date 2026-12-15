@@ -87,6 +87,7 @@ public class ScreenDialogTests
         Assert.Equal(
             (new[] { "1. Yes", "2. Yes, and don't ask again for git push commands in E:\\repo", "3. No, and tell Claude what to do differently (esc)" }, "Do you want to proceed?"),
             (dialog.Options.ToArray(), dialog.Text[^1]));
+        Assert.Equal("Bash command", dialog.Text[0]);
     }
 
     [Fact]
@@ -111,7 +112,7 @@ public class ScreenDialogTests
     public void Options_alike_once_cut_are_numbered()
     {
         var dialog = new ScreenDialog(["Pick"], ["Continue with the long account name number one here", "Continue with the long account name number two here"], 0);
-        Assert.Equal(new[] { "1. Continue with the long account name n…", "2. Continue with the long account name n…" }, ScreenQuestion.Labels(dialog));
+        Assert.Equal(new[] { "1. Continue with the long account name…", "2. Continue with the long account name…" }, ScreenQuestion.Labels(dialog));
     }
 
     [Fact]

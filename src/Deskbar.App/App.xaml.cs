@@ -3558,6 +3558,7 @@ public partial class App : Application
         claudeSessions.ScreenAsk = screenQuestions.Ask;
         claudeSessions.ScreenAsking = screenQuestions.Asking;
         claudeSessions.PromptCarded = PermissionDesk.Asks;
+        screenQuestions.NotAnswered = claudeSessions.LookAgain;
         claudeSessions.HeldDeliveries = () => commentWaker?.HeldCount ?? 0;
         // The usage log (task 3206e543): what ClaudeSessions decides, and the messages the waker holds for a slot.
         claudeSessions.UsageLog = usageLog;

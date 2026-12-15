@@ -182,15 +182,22 @@ public sealed partial class ClaudeSessions
     // stops on a dialog mid-turn, or on one nobody sent a message past, would sit there unseen. So every list also looks at
     // the background rows of this PC that wait (status "waiting": a dialog or a permission prompt) and belong to an open
     // task: once one has waited WaitingWatch without a break, with no card of Deskbar's explaining it (PromptCarded) and no
-    // screen question up for it, its screen is read once, and a dialog there is asked on the task. Once per waiting
-    // stretch: a row that stops waiting is forgotten, and its next wait is a new stretch.
+    // screen question up for it, its screen is read, and a dialog there is asked on the task. While it keeps waiting with
+    // no question up (the task waited on another question then, or a press failed, LookAgain), it is read again every
+    // LookAgainAfter. A row that stops waiting is forgotten, and its next wait is a new stretch.
 
     /// <summary>How long a background session may wait on a dialog before its screen is read (task bf518019).</summary>
     public static readonly TimeSpan WaitingWatch = TimeSpan.FromMinutes(2);
 
-    // Since when each waiting row has waited, by session id; and the ones whose screen was read this stretch.
+    /// <summary>How often a session that keeps waiting with no question up has its screen read again.</summary>
+    public static readonly TimeSpan LookAgainAfter = TimeSpan.FromMinutes(5);
+
+    // Since when each waiting row has waited, by session id; and when its screen was last read this stretch.
     ImmutableDictionary<string, DateTimeOffset> waitingSince = ImmutableDictionary<string, DateTimeOffset>.Empty;
-    ImmutableHashSet<string> waitingLooked = ImmutableHashSet<string>.Empty;
+    ImmutableDictionary<string, DateTimeOffset> waitingLooked = ImmutableDictionary<string, DateTimeOffset>.Empty;
+
+    /// <summary>A screen question was settled without its dialog answered: the waiting watch reads that screen at its next list.</summary>
+    public void LookAgain(string sessionId) => waitingLooked = waitingLooked.Remove(sessionId);
 
     // From Heard, on the UI thread, with the list just read and when it was read.
     void CheckWaiting(IReadOnlyCollection<ClaudeAgent> listed, DateTimeOffset readAt)
@@ -200,19 +207,20 @@ public sealed partial class ClaudeSessions
         var ids = waiting.Select(agent => agent.SessionId).ToHashSet(StringComparer.Ordinal);
         waitingSince = waitingSince.RemoveRange(waitingSince.Keys.Where(id => !ids.Contains(id)).ToList())
             .AddRange(waiting.Where(agent => !waitingSince.ContainsKey(agent.SessionId)).Select(agent => KeyValuePair.Create(agent.SessionId, readAt)));
-        waitingLooked = waitingLooked.Intersect(ids);
+        waitingLooked = waitingLooked.RemoveRange(waitingLooked.Keys.Where(id => !ids.Contains(id)).ToList());
         waiting
-            .Where(agent => !waitingLooked.Contains(agent.SessionId) && readAt - waitingSince[agent.SessionId] >= WaitingWatch)
+            .Where(agent => readAt - waitingSince[agent.SessionId] >= WaitingWatch
+                            && (!waitingLooked.TryGetValue(agent.SessionId, out var looked) || readAt - looked >= LookAgainAfter))
             .Where(agent => PromptCarded?.Invoke(agent.SessionId) != true)
             .Select(agent => (Agent: agent, Task: tasks.Board.Tasks.TryFirst(task => task.IsOpen && task.Sessions.Any(session => session.Id == agent.SessionId && !session.Hosted))))
             .Where(item => item.Task.HasValue && ScreenAsking?.Invoke(item.Task.Value.Id, item.Agent.SessionId) != true)
             .ToList()
-            .ForEach(item => LookAtWaiting(item.Task.Value.Id, item.Agent));
+            .ForEach(item => LookAtWaiting(item.Task.Value.Id, item.Agent, readAt));
     }
 
-    void LookAtWaiting(Guid taskId, ClaudeAgent row)
+    void LookAtWaiting(Guid taskId, ClaudeAgent row, DateTimeOffset readAt)
     {
-        waitingLooked = waitingLooked.Add(row.SessionId);
+        waitingLooked = waitingLooked.SetItem(row.SessionId, readAt);
         OffThread(() => cli.Run(["logs", row.ShortId.Value], null, ReadTimeout))
             .TakeUntil(stopping)
             .Subscribe(
