@@ -188,10 +188,24 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
     {
         if (args.Count == 0) return ControlReply.Fail(ControlUsage.Text);
         var (plain, callerSession) = ControlArguments.SplitCallerSession(args);
-        return plain.Count == 0
-            ? ControlReply.Fail(ControlUsage.Text)
-            : HostedCommand(plain, callerSession).GetValueOrDefault(() => Dispatch(plain[0].ToLowerInvariant(), plain.Skip(1).ToArray()));
+        if (plain.Count == 0) return ControlReply.Fail(ControlUsage.Text);
+        // Kept for the length of this call only (CallerSession below), and put back after, since a COM call inside a
+        // handler can pump the queue and run another Execute in the middle of this one.
+        var outer = caller;
+        caller = string.IsNullOrWhiteSpace(callerSession) ? null : callerSession.Trim();
+        try
+        {
+            return HostedCommand(plain, callerSession).GetValueOrDefault(() => Dispatch(plain[0].ToLowerInvariant(), plain.Skip(1).ToArray()));
+        }
+        finally
+        {
+            caller = outer;
+        }
     }
+
+    // The Claude session the running call came from (its `--caller-session`), or null for one from outside a session. One
+    // reader so far: `task restart` from the task's own session waits for its turn to end (Deskbar-reports #108).
+    string? caller;
 
     // A HOSTED SESSION'S `task` OR `report` (remote sessions step 4, plan docs/superpowers/plans/2026-12-10-remote-sessions-step4.md):
     // the session is the CALLER's own (--caller-session), and only for a caller that does not say (an older client) the one

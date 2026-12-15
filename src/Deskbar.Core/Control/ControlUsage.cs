@@ -137,7 +137,8 @@ public static class ControlUsage
                 + "      the session is ended where it runs, its transcript copied over and resumed there, so the\n"
                 + "      conversation goes on; the task's sessions start there from now on (as start --on); the move's\n"
                 + "      steps and outcome land in the task's thread; --after-turn waits for a turn under way to end\n"
-                + "      instead of refusing, so a session can move itself: run it, then end your turn"),
+                + "      instead of refusing, so a session can move itself: run it, then end your turn; run by the\n"
+                + "      session it would move, the restart always waits like that, with or without --after-turn"),
             new("task", "reopen <id>", "reopen a closed task: in progress while a session is live on it, else backlog"),
             new("task", "status <id> <backlog|in-progress|waiting|done>",
                 "set a task's status by hand (waiting is waiting on you); close closes"),
