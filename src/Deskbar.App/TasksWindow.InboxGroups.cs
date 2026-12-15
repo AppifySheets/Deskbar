@@ -154,8 +154,11 @@ public partial class TasksWindow
         if (!inboxRailsWired)
         {
             inboxRailsWired = true;
-            // A line growing (its subtasks shown, a status line wrapping) or the panel resized moves every block below.
+            // A line growing (its subtasks shown, a status line wrapping) or the panel resized moves every block below, and
+            // a scroll moves them all: the canvas sits beside the scroller, not in its content (TasksWindow.xaml).
             Rows.SizeChanged += (_, _) => PlaceInboxRails();
+            Scroller.ScrollChanged += (_, _) => PlaceInboxRails();
+            Scroller.IsVisibleChanged += (_, _) => PlaceInboxRails();
         }
         inboxRails = [];
         if (inbox) return;
@@ -177,7 +180,8 @@ public partial class TasksWindow
     void PlaceInboxRails()
     {
         InboxRails.Children.Clear();
-        if (inboxRails.Count == 0 || !Rows.IsVisible) return;
+        // Not over the Stats view, the Matrix or a page, which hide the scroller and leave the canvas in sight.
+        if (inboxRails.Count == 0 || !Rows.IsVisible || !Scroller.IsVisible) return;
         inboxRails.Where(span => span.First.IsVisible && span.Last.IsVisible).ToList().ForEach(span =>
         {
             // From the caption's own row, not its hairline and the room above it (WorkspaceCaption's border and padding).
