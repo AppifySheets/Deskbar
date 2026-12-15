@@ -1458,12 +1458,16 @@ public static class SessionBriefing
         // remember in deskbar for all projects"). A session listed two separate follow-ups (pairing a server, a setting
         // to design) in its question and waited; the user wants each made a subtask, so the parent waits on its
         // subtasks (ParentLines) instead of on the user reading a list. A step only the user can do (on another PC, a
-        // sign-in) is still a subtask: --no-start so no session takes it, and `task assign <id> me` so it shows on the
-        // user's bar. "Piece the task still needs" keeps it apart from `task later` (work beyond the task, which it does not
+        // sign-in) is still a subtask, and it STARTS like any other (Deskbar task edb076c3, the user: "can't it just
+        // start?", then "notes are only mine, unless i ask the session to create a note on my behalf"). It used to be
+        // made with --no-start and `task assign <id> me`, which left it in the backlog drawn as one of his own notes:
+        // nothing said it waited on him, and he asked why it never started. Started, its session asks him for the step
+        // with `task ask`, so it shows under Needs you and stays Claude's. "Piece the task still needs" keeps it apart from `task later` (work beyond the task, which it does not
         // wait on); the next move the current work waits on stays a `task ask`. The skill's Subtasks section has the
         // longer form. Paid for from the 117 characters to spare in the worst case (fifty offered tasks measured 9,883
-        // before, 9,977 after; "at once" went for the room, "unless --no-start" still says it starts by itself).
-        $"  {Shim} task subtask - --session {sessionId}   (each piece the task needs, never a list in an ask; a session starts on it unless --no-start; a step only the user can do: --no-start, task assign <id> me)",
+        // before, 9,977 after; "at once" went for the room, "unless --no-start" still says it starts by itself). Task
+        // edb076c3 swapped the user's-step clause for one of the same length (60 characters), so the measure stands.
+        $"  {Shim} task subtask - --session {sessionId}   (each piece the task needs, never a list in an ask; a session starts on it unless --no-start; a step only the user can do starts too, and its session asks)",
         // Task e52e33cb (design docs/superpowers/specs/2026-11-25-session-model-pick-design.md). A week of Petre's
         // transcripts, measured: the usage is in the long sessions, and about two thirds of it is the conversation
         // read again on every turn. So what a session keeps OUT of its own conversation is what saves his limits:
