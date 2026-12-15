@@ -16,7 +16,7 @@ namespace Deskbar.App;
 //   2. a hidden `claude attach` is opened and given AttachSettle (it replays the chat first, and a key sent before the
 //      session takes input is lost, as ModeSwitch measured);
 //   3. one arrow key at a time toward the option picked, the screen read after each (ScreenDialog.StepToward), at most
-//      MaxPresses; then Enter, only once two reads PressSettle apart agree the cursor rests on the option (Settled);
+//      MaxPresses, and never two in a row that leave the cursor where it was (LostPresses); then Enter, only once two reads PressSettle apart agree the cursor rests on the option (Settled);
 //   4. after AfterEnter the attach is closed and the screen read once more: the same dialog still up means the press did
 //      not take (a failure); anything else is a success carrying that screen, where the caller looks for a dialog that
 //      followed (the account picker's confirm).
@@ -41,6 +41,9 @@ public sealed class ScreenPresser(Func<string, Task<Result<string>>> readScreen,
     /// <summary>The most arrow keys one answer may take: options plus a few lost presses.</summary>
     const int MaxPresses = 8;
 
+    /// <summary>How many keys in a row may leave the cursor where it was before the press gives up (see Press).</summary>
+    const int LostPresses = 1;
+
     /// <summary>
     /// Presses <paramref name="pick"/> in the dialog on the screen of the session <paramref name="shortId"/> (the steps of the
     /// header). Success: the dialog is gone, with the screen as it is after the press; failure: why not, ScreenQuestion.Gone
@@ -58,14 +61,22 @@ public sealed class ScreenPresser(Func<string, Task<Result<string>>> readScreen,
             // Every decision below is taken on a screen read AFTER the attach (review of task bf518019's branch): the cursor
             // may have moved since the click (another client), and Enter must never go out on a cursor read before it.
             var presses = 0;
+            // Presses in a row after which the cursor read did not move (Deskbar task b3d41bb0). One is a key the session
+            // dropped and is pressed again; a second means the screen is not read the way it is drawn, and every further
+            // key would move the real cursor somewhere nobody sees, so the press stops there.
+            var still = 0;
+            var last = Maybe<int>.None;
             while (true)
             {
                 var read = await Settled(shortId, first);
                 if (read.IsFailure) return Result.Failure<string>(read.Error);
+                still = last.TryGetValue(out var was) && was == read.Value.Selected ? still + 1 : 0;
+                if (still > LostPresses) return Result.Failure<string>("the cursor did not move on the screen as the keys were pressed.");
                 if (read.Value.StepToward(pick.Target).TryGetValue(out var key))
                 {
                     if (presses++ >= MaxPresses) return Result.Failure<string>("the cursor did not reach the answer.");
                     terminal.Send(key);
+                    last = read.Value.Selected;
                     await Task.Delay(PressSettle);
                     continue;
                 }

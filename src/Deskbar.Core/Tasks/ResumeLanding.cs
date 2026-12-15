@@ -81,9 +81,12 @@ public static class ResumeLanding
     /// <summary>`claude logs` output with its escape sequences taken out, lines and blanks as they were (ScreenDialog).</summary>
     public static string StripEscapes(string screen) => Escapes.Replace(screen, "");
 
-    /// <summary>`claude logs` output as plain lines: escapes taken out, trailing blanks trimmed, empty lines dropped.</summary>
+    /// <summary>
+    /// `claude logs` output as plain lines: the screen's rows as the terminal shows them (ScreenText, Deskbar task b3d41bb0:
+    /// a full-width row runs into the next one with no line break), trailing blanks trimmed, empty rows dropped.
+    /// </summary>
     public static IReadOnlyList<string> PlainLines(string screen) =>
-        StripEscapes(screen).Split('\n').Select(line => line.TrimEnd('\r', ' ')).Where(line => line.Trim().Length > 0).ToList();
+        ScreenText.Rows(screen).Where(line => line.Trim().Length > 0).ToList();
 
     /// <summary>
     /// What the screen waits on, from the last lines of `claude logs`: the account picker by its headline, any other
