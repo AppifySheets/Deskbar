@@ -393,12 +393,16 @@ public class LinkLoopbackTests
 
     // Last seen is written on connect, not on every heartbeat: a client that stays connected
     // through a dozen heartbeats costs the store one write for the pairing and one for the connect.
+    // Steady on both sides, as for Heartbeats_keep_last_seen_moving: Fast's 400 ms silence limit let a
+    // loaded runner drop the link as silent during the 1.2 s wait, so the server read Listening and
+    // main's Release failed on an unrelated merge (run 49611977990). Heartbeats still go every 100 ms,
+    // so the dozen the test counts against still happen.
     [Fact]
     public async Task Last_seen_is_written_on_connect_not_on_every_heartbeat()
     {
         var serverSecrets = new CountingStore(new MemorySecretStore());
-        await using var server = StartServer(serverSecrets);
-        await using var client = await PairedClient(server, new MemorySecretStore());
+        await using var server = StartServer(serverSecrets, timings: Steady);
+        await using var client = await PairedClient(server, new MemorySecretStore(), Steady);
 
         await Task.Delay(TimeSpan.FromMilliseconds(1200));
 
