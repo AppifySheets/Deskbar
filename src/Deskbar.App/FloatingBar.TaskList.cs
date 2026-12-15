@@ -1799,6 +1799,10 @@ public partial class FloatingBar
             // A press inside the line's own editor is the editor's: selecting text must not drag the line (review, I-1).
             if (editingTask == line.Id) return;
             taskPressClicks = e.ClickCount;
+            // A press on the Inbox look's "NEEDS YOU" caption is the caption's own (InboxBarCaption) and arms no drag:
+            // the caption takes the press, so nothing holds the capture, and a release off the lines panel would never
+            // reach it to let the armed press go, leaving every paint held back (review of task 8284d764's fix).
+            if (InsideCaption(e.OriginalSource)) return;
             if (taskLinesPanel is not null) TaskDragPress(line.Id, ArrangeMouseInput.Position(e, taskLinesPanel));
         };
         // Right-click: the line's menu, Edit first (FloatingBar.TaskEdit.cs).
@@ -1827,14 +1831,14 @@ public partial class FloatingBar
                     lastClickedTask = null;
                     OnTaskLineGo(line);
                 }
-                else if (ClickTrace.On) ClickTrace.Write($"task double-click dropped (first click elsewhere) {line.Title}");
+                else if (ClickTrace.On) ClickTrace.Write($"task double-click dropped (first click elsewhere) {FirstLine(line.Title)}");
                 return;
             }
             lastClickedTask = line.Id;
             if (TaskClickClock() - taskLinesChangedAt >= RepaintGrace) OnTaskLineOpen(line);
             // A click the repaint grace drops does nothing on screen, which is exactly "clicking sometimes does nothing"
             // (task 8284d764): the trace names it, so a lost click reads as this line rather than as an absence.
-            else if (ClickTrace.On) ClickTrace.Write($"task click dropped (repaint grace) {line.Title}");
+            else if (ClickTrace.On) ClickTrace.Write($"task click dropped (repaint grace) {FirstLine(line.Title)}");
         };
         return button;
     }
@@ -1901,7 +1905,11 @@ public partial class FloatingBar
             MarkPressConsumed();
             // The click guard, as on a task line: a click landing within half a second of the lines moving was aimed at
             // whatever sat here before (#48).
-            if (TaskClickClock() - taskLinesChangedAt < RepaintGrace) return;
+            if (TaskClickClock() - taskLinesChangedAt < RepaintGrace)
+            {
+                if (ClickTrace.On) ClickTrace.Write("task group click dropped (repaint grace)");
+                return;
+            }
             OpenTasksFromGroup();
         };
         return button;
@@ -2049,6 +2057,16 @@ public partial class FloatingBar
     static readonly FontFamily TaskTextFont = SystemFonts.MessageFontFamily;
 
     /// <summary>A title's first line: the bar shows one line of a title that holds line breaks.</summary>
+    // Whether a press landed in the Inbox look's "NEEDS YOU" caption, by walking up from what was hit to the caption's tag.
+    // A Run inside a TextBlock is a ContentElement with no visual parent, so its logical parent is the step up from it.
+    static bool InsideCaption(object source) => source switch
+    {
+        FrameworkElement { Tag: InboxBarCaptionTag } => true,
+        Visual visual => VisualTreeHelper.GetParent(visual) is { } parent && InsideCaption(parent),
+        DependencyObject other => LogicalTreeHelper.GetParent(other) is { } parent && InsideCaption(parent),
+        _ => false,
+    };
+
     internal static string FirstLine(string title) => title.Split('\n')[0].TrimEnd('\r');
 
     // The workspace's chip in its row's colour (the colour the rebuild noted for that row), or a grey "none".

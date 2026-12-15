@@ -192,7 +192,11 @@ public partial class TasksWindow
         };
         button.Click += (_, _) =>
         {
-            if (ClickIgnored() || row.Closing || renaming == row.Id) return;
+            if (ClickIgnored() || row.Closing || renaming == row.Id)
+            {
+                if (ClickTrace.On) ClickTrace.Write($"tasks window: inbox line click dropped {FloatingBar.FirstLine(row.Title)}");
+                return;
+            }
             OpenInboxPage(row.Id);
         };
         return button;
