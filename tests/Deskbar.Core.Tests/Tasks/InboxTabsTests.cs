@@ -1106,18 +1106,26 @@ public class InboxTabsTests
         Assert.Equal((InboxSection.Snoozed, InboxTab.All), (line.Section, line.Tab));
     }
 
-    // Grouped by workspace, the snoozed lines stay one section at the very end, outside every workspace block.
+    // Grouped by workspace, each workspace ends with its own snoozed lines (Petre: "at the bottom of each workspace, not at
+    // the bottom of the inbox").
     [Fact]
-    public void Snoozed_lines_stay_last_and_ungrouped_when_the_inbox_groups_by_workspace()
+    public void Grouped_by_workspace_each_workspace_ends_with_its_snoozed_lines()
     {
-        var awake = Note("Awake");
-        var snoozed = Note("Asleep");
-        Change(b => b.Snooze(snoozed, clock.AddDays(1), clock));
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        var awakeFirst = Note("Awake, first");
+        var asleepFirst = Note("Asleep, first");
+        var awakeSecond = Note("Awake, second");
+        var asleepSecond = Note("Asleep, second");
+        Change(b => b.Snooze(asleepFirst, clock.AddDays(1), clock));
+        Change(b => b.Snooze(asleepSecond, clock.AddDays(1), clock));
+        var workspaceOf = new Dictionary<Guid, Guid> { [awakeFirst] = first, [asleepFirst] = first, [awakeSecond] = second, [asleepSecond] = second };
 
-        var arranged = InboxWorkspaceGroups.Arrange(InboxWithSnoozed().Lines, _ => Free, []);
+        var arranged = InboxWorkspaceGroups.Arrange(InboxWithSnoozed().Lines, id => Maybe.From(workspaceOf[id]), [first, second]);
 
-        Assert.Equal([awake, snoozed], arranged.Select(l => l.Id));
-        Assert.Null(arranged[^1].Group);
+        Assert.Equal([(awakeFirst, InboxSection.Someday, first), (asleepFirst, InboxSection.Snoozed, first),
+            (awakeSecond, InboxSection.Someday, second), (asleepSecond, InboxSection.Snoozed, second)],
+            arranged.Select(l => (l.Id, l.Section, l.Group!.Value.Value)));
     }
 
     // The Recent tab leaves a snoozed task out: put away is not recent work.
