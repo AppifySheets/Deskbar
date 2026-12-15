@@ -10,8 +10,9 @@ namespace Deskbar.Core.Tasks;
 // session copies commands rather than composing them. Two rules keep it cheap, since every session pays for it:
 //
 //   * Start (SessionStart) is the long one, and it is bounded: a title is cut at 80 characters and the offered list at
-//     18 tasks, with a pointer at `task list` for the rest, which keeps it far under Claude Code's 10,000 characters
-//     for a hook's context (the test builds fifty tasks with 300-character titles). A session on a task reads its family
+//     17 tasks and at what fits under StartLength (report #113), with a pointer at `task list` for the rest, which keeps
+//     it under Claude Code's 10,000 characters for a hook's context (the test builds fifty tasks on no workspace with
+//     300-character titles, status lines and descriptions). A session on a task reads its family
 //     and linked tasks instead, cut together to what is left under StartLength (task 8985ca7e, see Start).
 //   * Prompt (UserPromptSubmit, on every prompt) is ONE line.
 //
@@ -723,13 +724,22 @@ public static class SessionBriefing
     public static string Start(ClaudeHookEvent e, Maybe<TaskItem> own, IReadOnlyList<TaskItem> offered, Func<string, string>? expand = null,
         string family = "", bool reopened = false, bool continued = false, bool held = false)
     {
+        // THE OFFERED LIST IS CUT TO FIT, not only at ListLength (report #113 on Deskbar-reports). Each entry can carry a
+        // 200-character description and ", on no workspace" beside its cut title and status line, so 17 of them came to
+        // about 14,000 characters, over Claude Code's 10,000 for a hook's context, and nothing cut the list (the test gave
+        // every task a workspace and no description). So the briefing is first written with the list empty, and what is
+        // left of StartLength is the list's budget: whole entries from the top, then the pointer at `task list` naming how
+        // many were left out. Only for a session with no task; a session on its own task is offered nothing.
+        IEnumerable<string> Pick(IReadOnlyList<string> listed) =>
+            continued ? Continued(e.SessionId, offered, listed) : Choice(e.SessionId, offered, listed);
+        IReadOnlyList<string> listed = own.HasValue ? [] : Listed(offered, StartLength - Joined([.. Intro(e.SessionId), .. Pick([]), .. Commands(e.SessionId), DigestLine(e.SessionId), ""]).Length);
         var head = Intro(e.SessionId)
             .Concat(own.HasValue
                 ? [$"{(reopened ? "The user had closed your task; resuming this session reopened it. " : "")}Your task is {Describe(own.Value, expand ?? Same)}. Keep working on it.",
                    LinkLine(own.Value, e.SessionId),
                    // In every briefing of a session on its task, a held one too, so a resume after a restart still hears it.
                    SealLine(own.Value.Id)]
-                : continued ? Continued(e.SessionId, offered) : Choice(e.SessionId, offered))
+                : Pick(listed))
             .ToArray();
         // A RESUME THAT STILL HOLDS ITS EARLIER BRIEFING (task c1c79bff, BriefingInTranscript) gets the own task, its link
         // and its family as always, since those move while the session is away, but not the commands again: one line
@@ -1206,7 +1216,21 @@ public static class SessionBriefing
         $"Run every command below in your working folder through {Shim} (%APPDATA%\\Deskbar\\deskbar.cmd; in Git Bash \"$APPDATA/Deskbar/deskbar.cmd\").",
     ];
 
-    static IEnumerable<string> Choice(string sessionId, IReadOnlyList<TaskItem> offered) =>
+    // The offered list's lines (Start): at most ListLength entries, fewer when they do not fit in `room` characters, and
+    // the pointer at `task list` when any are left out. The pointer is counted in the room, so the whole always fits; if
+    // not even one entry fits, the pointer alone is listed.
+    static IReadOnlyList<string> Listed(IReadOnlyList<TaskItem> offered, int room)
+    {
+        var entries = offered.Take(ListLength).Select(t => $"  {Describe(t)}").ToArray();
+        IReadOnlyList<string> Of(int count) =>
+            [.. entries.Take(count), .. offered.Count > count ? [$"  and {offered.Count - count} more: {Shim} task list"] : Array.Empty<string>()];
+        // Each line costs its length plus the newline that joins it.
+        return Enumerable.Range(0, entries.Length + 1).Reverse()
+            .Select(Of)
+            .FirstOrDefault(lines => lines.Sum(l => l.Length + 1) <= room) ?? Of(0);
+    }
+
+    static IEnumerable<string> Choice(string sessionId, IReadOnlyList<TaskItem> offered, IReadOnlyList<string> listed) =>
         offered.Count == 0
             ? [
                 "There are no open tasks for you to join. Once you know what this session is working on, create its task:",
@@ -1214,8 +1238,7 @@ public static class SessionBriefing
               ]
             : [
                 "This session has no task yet. Once you know its work, join the task it continues, or create one if none fits. Open tasks:",
-                .. offered.Take(ListLength).Select(t => $"  {Describe(t)}"),
-                .. offered.Count > ListLength ? [$"  and {offered.Count - ListLength} more: {Shim} task list"] : Array.Empty<string>(),
+                .. listed,
                 $"Join one: {Shim} task join <id> --session {sessionId}",
                 $"Or create one: {Shim} task new - --session {sessionId}   (as below)",
               ];
@@ -1227,14 +1250,13 @@ public static class SessionBriefing
     // conversations that day lived under two or more ids). So it is told it continues an earlier session, that Deskbar
     // joins it to that session's task as soon as its first message names one (RemoteControl.Prompted), and not to create a
     // task; it may join one by id when nothing names one. The offered list stays, for that join.
-    static IEnumerable<string> Continued(string sessionId, IReadOnlyList<TaskItem> offered) =>
+    static IEnumerable<string> Continued(string sessionId, IReadOnlyList<TaskItem> offered, IReadOnlyList<string> listed) =>
     [
         // Kept no longer than Choice's lines: the worst case of the start briefing is within a few characters of Claude
         // Code's 10,000 for a hook's context (SessionBriefingTests).
         "This session continues an earlier one and has no task yet. Do not create a task: Deskbar joins you to the task your first message names.",
         $"If none is named, join the earlier session's task: {Shim} task join <id> --session {sessionId}{(offered.Count > 0 ? ". Open tasks:" : $", an id from {Shim} task list.")}",
-        .. offered.Take(ListLength).Select(t => $"  {Describe(t)}"),
-        .. offered.Count > ListLength ? [$"  and {offered.Count - ListLength} more: {Shim} task list"] : Array.Empty<string>(),
+        .. listed,
     ];
 
     // FREE TEXT GOES ON STDIN (review of PR B, I-1): deskbar.cmd hands its command line to cmd, which runs whatever
