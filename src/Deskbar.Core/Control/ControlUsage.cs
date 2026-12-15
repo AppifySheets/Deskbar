@@ -588,6 +588,10 @@ public static class ControlUsage
                 "Manage's \"Only sessions started from Deskbar get a task\" setting: a session you start yourself, in VS Code\n"
                 + "      or a terminal, is offered no task and not adopted, unless it joins one itself; a task it already has stays\n"
                 + "      until you close it (off by default; off while claude-tasks is off)"),
+            new("claude-shorten-titles", "on|off|status",
+                "Manage's \"Let Claude shorten a long title you typed\" setting: a task's first session renames a title\n"
+                + "      longer than 60 characters to a few words, your words kept as the chat's first message (off by default:\n"
+                + "      a title you type stays as typed; off while claude-tasks is off)"),
             new("claude-model", "[<model>]",
                 "the model every Claude session started on a task runs on, an alias (opus, sonnet, fable) or a model's\n"
                 + "      full name; opus until set. Without a name it says what is set. A running session keeps its own"),

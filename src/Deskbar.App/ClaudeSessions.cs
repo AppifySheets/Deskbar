@@ -945,7 +945,9 @@ public sealed partial class ClaudeSessions : IDisposable
                 // Pickup's "no one folder" line is not part of the brief (task 54139aa1): the start just taken back said it.
                 var briefed = task.StatusLine == TaskPickup.NoFolderLine ? task with { StatusLine = "" } : task;
                 return Observable.Return((Arguments: ClaudeStart.Arguments(briefed, model.GetValueOrDefault(manager.State.ClaudeTaskModelInEffect),
-                    ClaudeSkills.SkillOf(task.Title).Map(skill => KnowsSkill(folder, skill)).GetValueOrDefault(false)), Issued: scheduler.Now));
+                    ClaudeSkills.SkillOf(task.Title).Map(skill => KnowsSkill(folder, skill)).GetValueOrDefault(false),
+                    // Only asks a session to shorten a long typed title when the user chose that (task 07485e7f).
+                    manager.State.ClaudeShortensTitlesInEffect), Issued: scheduler.Now));
             })
             .SelectMany(prepared => OffThread(() => RunStart(prepared.Arguments, folder)).Select(run => (run, prepared.Issued)))
             .Do(started => { if (started.run.WithoutBypass) trace?.Invoke($"claude sessions: task {task.Id} start retried without {ClaudeStart.BypassInCycle}, because this machine has not accepted the bypass disclaimer ({(started.run.Launched.IsSuccess ? "the retry started" : "the retry failed too")})"); })

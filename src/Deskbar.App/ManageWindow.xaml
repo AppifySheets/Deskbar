@@ -471,6 +471,14 @@
                                   ToolTip="A session you start yourself, in VS Code or a terminal, gets no task unless you tell it to join one. A task it already has stays until you close it.">
                             <TextBlock TextWrapping="Wrap" Text="Only sessions started from Deskbar get a task"/>
                         </CheckBox>
+                        <!-- Let Claude shorten a long title the user typed (AppState.ClaudeShortensTitles, Deskbar task 07485e7f;
+                             the user: "make keeping titles an option"). OFF by default: a typed title stays as typed. Under the
+                             tasks box, greyed and unticked while that box is. Changes no hook entry.
+                             `claude-shorten-titles on|off|status` is its twin. -->
+                        <CheckBox x:Name="ClaudeShortensTitles" Margin="40,6,0,0" Checked="OnClaudeShortensTitlesToggled" Unchecked="OnClaudeShortensTitlesToggled"
+                                  ToolTip="Off: a title you type stays as you typed it. On: a task's first session renames a title longer than 60 characters to a few words, and your words stay as the chat's first message.">
+                            <TextBlock TextWrapping="Wrap" Text="Let Claude shorten a long title you typed"/>
+                        </CheckBox>
                         <!-- The question chime (Deskbar-reports #12, AppState.QuestionSound, QuestionChime in Core,
                              QuestionChimes in the App): Windows' notification sound once when a task starts waiting on you
                              or a permission question comes up. Off by default. `question-sound on|off|status` is its twin. -->

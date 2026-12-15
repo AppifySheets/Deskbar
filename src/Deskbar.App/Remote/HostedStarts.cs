@@ -543,7 +543,7 @@ public sealed class HostedStarts : IDisposable
         }
         var start = new StartHosted(task.Id, task.Title, hosted.Value,
             // With the line that tells a session on a server how to move itself back here (Deskbar task baf4e710).
-            ClaudeStart.OnServer(ClaudeStart.Arguments(task, model.GetValueOrDefault(manager.State.ClaudeTaskModelInEffect)), task.Id, Environment.MachineName).ToValueList(),
+            ClaudeStart.OnServer(ClaudeStart.Arguments(task, model.GetValueOrDefault(manager.State.ClaudeTaskModelInEffect), shortenTitles: manager.State.ClaudeShortensTitlesInEffect), task.Id, Environment.MachineName).ToValueList(),
             // The briefing and the task record are carried from step 4, which gives the session its task on the server.
             "", "");
         // His click while the checks ran makes the start his (review finding 3).

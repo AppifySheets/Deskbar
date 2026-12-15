@@ -342,6 +342,7 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
         ("claude-plan-choice", [var onOff]) => ClaudePlanChoice(onOff),
         // Whether only the sessions Deskbar started get a task (task 00cf2ab1, RemoteControl.ClaudeHook.cs).
         ("claude-own-sessions-only", [var onOff]) => ClaudeOwnSessionsOnly(onOff),
+        ("claude-shorten-titles", [var onOff]) => ClaudeShortensTitles(onOff),
         ("claude-model", []) => ClaudeModel(Maybe<string>.None),
         ("claude-model", [var model]) => ClaudeModel(model),
         ("claude-max-sessions", []) => ClaudeMaxSessions(Maybe<string>.None),

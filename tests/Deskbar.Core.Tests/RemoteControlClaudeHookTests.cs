@@ -2289,6 +2289,32 @@ public class RemoteControlClaudeHookTests
         Assert.Contains(ControlUsage.All, c => c.Verb == "claude-own-sessions-only");
     }
 
+    // Deskbar task 07485e7f: the twin of Manage's "Let Claude shorten a long title you typed" box. Off by default.
+    [Fact]
+    public void Claude_shorten_titles_turns_the_setting_on_and_off()
+    {
+        var manager = Started();
+        Assert.False(manager.State.ClaudeShortensTitles);
+        Assert.Contains("\"claudeShortensTitles\": \"off\"", Run(manager, "claude-shorten-titles", "status").Output);
+
+        var on = Run(manager, "claude-shorten-titles", "on");
+        Assert.Equal(ControlReply.Ok, on.ExitCode);
+        Assert.True(manager.State.ClaudeShortensTitles);
+        Assert.Contains("\"claudeShortensTitles\": \"on\"", on.Output);
+        Assert.Contains("\"inEffect\": true", on.Output);
+
+        Assert.Equal(ControlReply.Failed, Run(manager, "claude-shorten-titles", "maybe").ExitCode);
+        Assert.True(manager.State.ClaudeShortensTitles);
+
+        var off = Run(manager, "claude-shorten-titles", "off");
+        Assert.Equal(ControlReply.Ok, off.ExitCode);
+        Assert.False(manager.State.ClaudeShortensTitles);
+        Assert.Contains("\"claudeShortensTitles\": \"off\"", off.Output);
+
+        Assert.Contains(ControlUsage.All, c => c.Verb == "claude-shorten-titles");
+        Assert.False(System.Text.Json.JsonSerializer.Deserialize<Deskbar.Core.Persistence.AppState>("{}")!.ClaudeShortensTitles);
+    }
+
     // The waiting Stop hook registers a waiter for the manager too (event wakes, docs/superpowers/specs/2026-11-25-manager-
     // event-wakes-design.md): Deskbar's wake of a running, idle manager goes into its inbox, as a comment goes to a task's.
     [Fact]

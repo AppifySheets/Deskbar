@@ -1897,6 +1897,24 @@ public sealed partial class RemoteControl
         inEffect = manager.State.ClaudeOwnSessionsOnlyInEffect,
     };
 
+    // Whether a long title the user typed may be asked to be shortened (AppState.ClaudeShortensTitles, Deskbar task
+    // 07485e7f), the remote twin of Manage's box. `status` only reports. The reply says whether it is in effect, since it
+    // is off while sessions do not keep tasks.
+    ControlReply ClaudeShortensTitles(string onOff) =>
+        onOff.ToLowerInvariant() switch
+        {
+            "on" or "true" or "yes" => Reply(manager.SetClaudeShortensTitles(true), DescribeClaudeShortensTitles),
+            "off" or "false" or "no" => Reply(manager.SetClaudeShortensTitles(false), DescribeClaudeShortensTitles),
+            "status" => Reply(Result.Success(), DescribeClaudeShortensTitles),
+            _ => ControlReply.Fail(ControlUsage.LineFor("claude-shorten-titles")),
+        };
+
+    object DescribeClaudeShortensTitles() => new
+    {
+        claudeShortensTitles = manager.State.ClaudeShortensTitles ? "on" : "off",
+        inEffect = manager.State.ClaudeShortensTitlesInEffect,
+    };
+
     // The model task sessions start on (AppState.ClaudeTaskModel; design
     // docs/superpowers/specs/2026-11-25-session-model-pick-design.md). With no name it only says what is set; the
     // setting has no box in Manage yet, so this is how it is read and changed.

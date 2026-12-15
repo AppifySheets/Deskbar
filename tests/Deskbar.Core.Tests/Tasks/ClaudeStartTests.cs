@@ -133,6 +133,12 @@ public class ClaudeStartTests
 
     static TaskBoard Board(params TaskItem[] tasks) => new(tasks);
 
+    // The ask to give a long title a few words (task e487e2e6), as it ends the first message when the user turned on
+    // "Let Claude shorten a long title you typed" (AppState.ClaudeShortensTitles, Deskbar task 07485e7f).
+    static string ShortenAsk(Guid id) =>
+        $" Once joined, first give it a title of a few words: deskbar task rename {id} - (the title on stdin). "
+        + "Deskbar keeps the user's words as the chat's first message.";
+
     static string JoinLine(Guid id) => $"Join this task (deskbar task join {id}{ClaudeStart.ShimWhere}) and start on it.";
 
     [Fact]
@@ -434,6 +440,66 @@ public class ClaudeStartTests
             Assert.DoesNotContain("rename", ClaudeStart.FirstMessage(Task(taskId, typed, Maybe<Guid>.None)));
             Assert.DoesNotContain("rename", ClaudeStart.FirstMessage(Task(taskId, typed, Maybe<Guid>.None) with { Description = "The brief." }));
         });
+    }
+
+    // Deskbar task 07485e7f (the user: "make keeping titles an option"): with the setting on, task e487e2e6's behaviour is
+    // back. A title longer than 60 characters is a request, not a name, so the session is asked to give the task a few
+    // words first. The ask follows the join line, because Deskbar keeps the user's words only on a task a session has
+    // joined, and it counts in the 1000 characters: the title is what is cut.
+    [Fact]
+    public void A_long_title_asks_the_session_for_a_short_one_after_joining_when_the_setting_is_on()
+    {
+        var title = "Please look at why the tasks panel jumps when I open a long chat, and then fix it";
+        Assert.True(title.Length > 60);
+
+        var message = ClaudeStart.FirstMessage(Task(taskId, title, Maybe<Guid>.None, "waiting for CI"), shortenTitles: true);
+
+        Assert.Equal($"Deskbar task {taskId}: {title}\nwaiting for CI\n{JoinLine(taskId)}{ShortenAsk(taskId)}", message);
+        Assert.Contains($"deskbar task rename {taskId} -", message);
+        Assert.True(message.IndexOf("rename", StringComparison.Ordinal) > message.IndexOf("deskbar task join", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_short_title_is_not_asked_to_be_shortened()
+    {
+        var sixty = new string('x', 60);
+
+        Assert.Equal($"Deskbar task {taskId}: {sixty}\n{JoinLine(taskId)}", ClaudeStart.FirstMessage(Task(taskId, sixty, Maybe<Guid>.None), shortenTitles: true));
+        Assert.DoesNotContain("rename", ClaudeStart.FirstMessage(Task(taskId, "Fix the bar", Maybe<Guid>.None), shortenTitles: true));
+        Assert.Contains("rename", ClaudeStart.FirstMessage(Task(taskId, new string('x', 61), Maybe<Guid>.None), shortenTitles: true));
+    }
+
+    // Task b329f56a: a session's `new`, `later`, `subtask` or `add` puts its brief in the description and keeps the
+    // title within 80 characters, so such a title is a name, and is not asked to be shortened past 60; one with no
+    // description, or longer than 80, still is (with the setting on).
+    [Fact]
+    public void A_title_kept_short_at_the_source_with_its_brief_below_is_not_asked_to_be_shortened()
+    {
+        var seventy = Task(taskId, new string('x', 70), Maybe<Guid>.None) with { Description = "The brief." };
+
+        Assert.DoesNotContain("rename", ClaudeStart.FirstMessage(seventy, shortenTitles: true));
+        Assert.Contains("rename", ClaudeStart.FirstMessage(seventy with { Description = "" }, shortenTitles: true));
+        Assert.Contains("rename", ClaudeStart.FirstMessage(seventy with { Title = new string('x', 81) }, shortenTitles: true));
+    }
+
+    [Fact]
+    public void A_long_title_with_the_ask_stays_within_1000_characters_and_the_title_is_what_is_cut()
+    {
+        var message = ClaudeStart.FirstMessage(Task(taskId, new string('x', 900), Maybe<Guid>.None, new string('y', 300)), shortenTitles: true);
+
+        Assert.True(message.Length <= 1000);
+        Assert.EndsWith("\n" + JoinLine(taskId) + ShortenAsk(taskId), message);
+        Assert.StartsWith($"Deskbar task {taskId}: xxx", message);
+    }
+
+    // The setting reaches the arguments `claude` is started with, not only the message.
+    [Fact]
+    public void The_setting_reaches_the_start_arguments()
+    {
+        var task = Task(taskId, new string('x', 100), Maybe<Guid>.None);
+
+        Assert.DoesNotContain(ClaudeStart.Arguments(task, "opus"), a => a.Contains("rename"));
+        Assert.Contains(ClaudeStart.Arguments(task, "opus", shortenTitles: true), a => a.Contains("rename"));
     }
 
     // Task 5d4aa972 (the user: "why didn't it rename the task from the screenshot?"): a task of a picture alone, titled

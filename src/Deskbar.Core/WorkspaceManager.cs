@@ -5141,6 +5141,14 @@ public sealed partial class WorkspaceManager(
             ? Result.Success()
             : Result.Success().Tap(() => Persist(State with { ClaudeOwnSessionsOnly = on }));
 
+    // Whether a long title the user typed may be asked to be shortened (AppState.ClaudeShortensTitles, Deskbar task
+    // 07485e7f): Manage's box and `claude-shorten-titles on|off`. A no-op when unchanged, like SetClaudeOwnSessionsOnly.
+    // Nothing in settings.json changes: ClaudeSessions and HostedStarts read the setting each time they start a session.
+    public Result SetClaudeShortensTitles(bool on) =>
+        State.ClaudeShortensTitles == on
+            ? Result.Success()
+            : Result.Success().Tap(() => Persist(State with { ClaudeShortensTitles = on }));
+
     // The model every task session is started on (AppState.ClaudeTaskModel): `claude-model <name>`. A name `claude`
     // could misread is refused (ClaudeStart.Model); an unchanged one writes nothing. ClaudeSessions reads the setting
     // at each start, so it holds from the next session on, and a running session keeps the model it started with.
