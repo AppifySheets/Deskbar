@@ -108,4 +108,28 @@ public class ScreenTextTests
         var wire = ScreenDialog.ForWire(Permission);
         Assert.Equal(ScreenText.Rows(Permission), ScreenText.Rows(wire));
     }
+
+    // Two full-width rules touching (no line break between them) are not read as one rule twice the width; the frame's
+    // last row, the prompt's bottom rule, is a bare one.
+    [Fact]
+    public void Two_rules_running_together_do_not_double_the_width()
+    {
+        var frame = "\u001b[H" + Rule + new string('▔', Width) + "  Headline\u001b[K\r\n" + Rule + Rule + "  ❯ \u001b[K\r\n" + Rule;
+        Assert.Equal(Width, ScreenText.Width(frame));
+    }
+
+    // A huge cursor move is clamped, never an exception or a grid without end.
+    [Fact]
+    public void A_huge_cursor_move_is_clamped()
+    {
+        var rows = ScreenText.Rows("\u001b[H" + Rule + "\r\nx\u001b[2147483647Cy\u001b[999999999Bz");
+        Assert.Equal((Rule, "x" + new string(' ', Width - 2) + "y"), (rows[0], rows[1]));
+    }
+
+    // A bare cursor-home after the last frame (parking the cursor) is not taken for a frame of its own.
+    [Fact]
+    public void A_bare_home_after_the_frame_is_not_a_frame()
+    {
+        Assert.Equal(new[] { "1. Yes", "2. No" }, ScreenDialog.Of(Permission + "\u001b[H\u001b[?25l").Value.Options);
+    }
 }

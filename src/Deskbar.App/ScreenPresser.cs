@@ -41,6 +41,9 @@ public sealed class ScreenPresser(Func<string, Task<Result<string>>> readScreen,
     /// <summary>The most arrow keys one answer may take: options plus a few lost presses.</summary>
     const int MaxPresses = 8;
 
+    /// <summary>How long the cursor must stay on the answer before Enter (see Press).</summary>
+    static readonly TimeSpan ConfirmWait = TimeSpan.FromSeconds(2);
+
     /// <summary>How many keys in a row may leave the cursor where it was before the press gives up (see Press).</summary>
     const int LostPresses = 1;
 
@@ -80,7 +83,15 @@ public sealed class ScreenPresser(Func<string, Task<Result<string>>> readScreen,
                     await Task.Delay(PressSettle);
                     continue;
                 }
-                break;
+                // On the answer: read once more after ConfirmWait before Enter (review of task b3d41bb0's branch). A screen
+                // read that lags a key behind, steady for both of Settled's reads, would otherwise let one key too many go
+                // out and Enter land on the option after the one picked; the later read shows where the cursor really is,
+                // and the loop goes on from there.
+                await Task.Delay(ConfirmWait);
+                var confirm = await Settled(shortId, first);
+                if (confirm.IsFailure) return Result.Failure<string>(confirm.Error);
+                if (confirm.Value.Selected == pick.Target) break;
+                last = Maybe<int>.None;
             }
             terminal.Send(ScreenDialog.Enter);
             await Task.Delay(AfterEnter);
