@@ -41,7 +41,7 @@ Deskbar remembers the monitor itself, not its display number, so the setting hol
 
 ## Settings
 
-The only switch is per app: **Remember *app*'s workspace** on a window icon's menu decides whether that app goes back to its workspace when it opens. Manage does not list these. Placement memory is kept in `%APPDATA%\Deskbar\state.json`.
+The only switch is per app: **Remember *app*'s workspace** on a window icon's menu decides whether that app goes back to its workspace when it opens. Settings does not list these. Placement memory is kept in `%APPDATA%\Deskbar\state.json`.
 
 A screen kept clear is set from its strip's right-click menu, so it needs the window list on the screens. With the list elsewhere, use `keep-clear` below.
 

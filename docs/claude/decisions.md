@@ -67,14 +67,14 @@ This file holds the full text moved out of [CLAUDE.md](../../CLAUDE.md) on 2026-
   orphaned by a crash; a virtual desktop cannot lose one. This is also why the app is
   Windows-only by design rather than by omission.
 - **The floating bar is the main surface** and is always on. The tray switcher panel and
-  Manage's Windows tab were both deleted once the bar covered their jobs. Left-click the
-  tray opens Manage; right-click gives Manage, Check for updates (#110) and Exit, plus an
+  Settings' Windows tab were both deleted once the bar covered their jobs. Left-click the
+  tray opens Settings; right-click gives Settings, Check for updates (#110) and Exit, plus an
   update item while one is available.
 - **Two global hotkeys, each earned**: quick find's `Win+Alt+Space` (2.3.0, Petre: "i want a quick
   find for opening running apps"; spec `docs/superpowers/specs/2026-11-04-quick-find-design.md`) and
   the switcher's below. The two can never be set to one chord. Do not add a third without the same
   case being made.
-- **The switcher's hotkey**: `Win+Ctrl+Tab` (configurable on Manage → Shortcuts),
+- **The switcher's hotkey**: `Win+Ctrl+Tab` (configurable on Settings → Shortcuts),
   walking workspaces most-recently-used first, committing on modifier release. It was
   chosen by trying every `*+Tab` chord against `RegisterHotKey`: the only one with both
   its forward and reverse halves free, and it neighbours Windows' own `Win+Ctrl+←/→`.
@@ -163,7 +163,7 @@ This file holds the full text moved out of [CLAUDE.md](../../CLAUDE.md) on 2026-
     command is missing. Add a menu item, add its command there.
   - A move is all or nothing on its selectors (exit 3, nothing created), and `--wait` retries
     only that. Following the active window stays the default; `--no-follow` is the opt-out.
-  - `delete` never closes windows without `--close-windows`. The tray's Manage, updates and
+  - `delete` never closes windows without `--close-windows`. The tray's Settings, updates and
     Exit are deliberately not exposed.
   - To test it live, `deskbar.cmd help` against the running build. Move a throwaway window
     you opened yourself, by the hwnd that appeared, with `--no-follow`: a fresh window has
@@ -172,7 +172,7 @@ This file holds the full text moved out of [CLAUDE.md](../../CLAUDE.md) on 2026-
 - **`PackageIdentity.IsPackaged` (in `Deskbar.Windows.Packaging`) is the one switch for
   Store-build behaviour**, and every switch on it carries a one-line comment naming
   `docs/superpowers/specs/2026-10-24-deskbar-store-packaging-design.md`. What changes under
-  the package: Manage's box drives the startup task instead of the Run value; no Run value and
+  the package: Settings' box drives the startup task instead of the Run value; no Run value and
   no Start menu shortcut are written; `deskbar.cmd` points at the `deskbar` alias; updates come
   from the Store, not GitHub; child processes (`start`, `restart-app`, dock pins) break away
   from the package; and the first packaged start takes over from a direct copy by deleting its

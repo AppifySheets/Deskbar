@@ -252,7 +252,7 @@ public partial class FloatingBar
     // The language switcher sits just inside the clock, where Windows puts its own language indicator, on
     // either layout. It is collapsed with a single input language, and a collapsed child takes no room.
     //
-    // An item switched off in Manage > Settings (AppState.HiddenStripItems, see StripItem) is simply not added,
+    // An item switched off in Settings > The bar (AppState.HiddenStripItems, see StripItem) is simply not added,
     // so the rest close up and nothing of it takes room. Petre: "i don't want wifi there", "and i don't think i
     // want notifications either", "make it a setting, what to show". Left out of the strip rather than
     // collapsed, because the volume dial and the language switcher already set their own Visibility (no
@@ -300,7 +300,7 @@ public partial class FloatingBar
     {
         // ...and the header's second Start and search, which follow the same switch.
         LayOutHeader(AcrossSeam);
-        // ...and the strip again when the items shown in it were changed in Manage > Settings, since saving that
+        // ...and the strip again when the items shown in it were changed in Settings > The bar, since saving that
         // setting is what triggers this rebuild.
         if (stripAcrossSeam != AcrossSeam || !stripHidden.SetEquals(manager.State.HiddenStripItems)) LayOutStrip(AcrossSeam);
         FitPinsToSeam();
@@ -479,7 +479,7 @@ public partial class FloatingBar
     {
         var button = BareShellButton("Search", content);
         button.ToolTip = FindTip();
-        button.ToolTipOpening += (_, _) => button.ToolTip = FindTip(); // the chord can be rebound on Manage
+        button.ToolTipOpening += (_, _) => button.ToolTip = FindTip(); // the chord can be rebound on Settings
         button.Click += (_, _) =>
         {
             MarkPressConsumed(); // same as OnShellClick: the row it sits in must not treat the release as its own click

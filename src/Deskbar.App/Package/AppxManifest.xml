@@ -74,7 +74,7 @@
       <Extensions>
         <!-- Start with Windows, on by default: a package has a fixed path to start, unlike the
              portable direct build, whose box defaults to off for that reason alone. The person
-             turns it off in Manage or in Settings, Apps, Startup. -->
+             turns it off in Deskbar's Settings or in Windows Settings, Apps, Startup. -->
         <desktop:Extension Category="windows.startupTask" Executable="Deskbar.exe" EntryPoint="Windows.FullTrustApplication">
           <desktop:StartupTask TaskId="Deskbar" Enabled="true" DisplayName="Deskbar" />
         </desktop:Extension>

@@ -20,7 +20,7 @@ A titleless window that still wants a taskbar button is shown under its process 
 
 ## Settings
 
-Names persist across restarts. They are kept in `%APPDATA%\Deskbar\state.json`. Manage does not list them: the title-pattern renames are made with **Rename by title pattern…** and removed with **Restore title**, both on the icon's menu.
+Names persist across restarts. They are kept in `%APPDATA%\Deskbar\state.json`. Settings does not list them: the title-pattern renames are made with **Rename by title pattern…** and removed with **Restore title**, both on the icon's menu.
 
 ## From a script
 

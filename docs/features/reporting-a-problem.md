@@ -48,10 +48,10 @@ A session files a report with `deskbar.cmd report - --session <its id>`. Deskbar
 
 ## Settings
 
-There is nothing to set up. The debug dump box and the contact line are chosen per report, in the window itself. **Report a problem…** is also on the Deskbar Pro tab in Manage.
+There is nothing to set up. The debug dump box and the contact line are chosen per report, in the window itself. **Report a problem…** is also on the Deskbar Pro tab in Settings.
 
 ## Related
 
 - [Updates](updates.md) covers the app's only other network traffic.
-- [Manage](manage.md) has the Deskbar Pro tab.
+- [Settings](manage.md) has the Deskbar Pro tab.
 - The README on [Deskbar Pro](../../README.md#deskbar-pro).

@@ -102,7 +102,7 @@ Do not clone repos up front: the server finds or makes its own clone under the r
 start. It also trusts each folder in Claude Code before starting there.
 
 Check the endpoint is an address the CLIENT can reach. Deskbar prefers this PC's Tailscale address
-and otherwise picks a private one; change it in Manage, Servers tab, This PC as a server, Listen on
+and otherwise picks a private one; change it in Settings, Servers tab, This PC as a server, Listen on
 (there is no command for it). A Tailscale adapter showing only `169.254.x.x` is not connected (for
 example signed in under another Windows user); a LAN address reached through a subnet router works.
 

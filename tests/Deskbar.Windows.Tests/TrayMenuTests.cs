@@ -21,7 +21,7 @@ public class TrayMenuTests
     {
         var menu = TrayMenu.Build(compatibilityMode: false, () => { }, () => { }, () => { });
 
-        Assert.Equal(["Manage…", "Check for updates…", "Exit"], Headers(menu));
+        Assert.Equal(["Settings…", "Check for updates…", "Exit"], Headers(menu));
     });
 
     // Deskbar task 7dd83c89: a test build is marked first, the marking is a fact and not a command, and the item under
@@ -33,7 +33,7 @@ public class TrayMenuTests
         var menu = TrayMenu.Build(compatibilityMode: false, () => { }, () => { }, () => { },
             testBuild: new TestBuildItems("Test build 2.6.208 (topic), gets no updates", ("Restart into Deskbar 2.6.58", () => restarts++)));
 
-        Assert.Equal(["⚠ Test build 2.6.208 (topic), gets no updates", "⟳ Restart into Deskbar 2.6.58", "Manage…", "Check for updates…", "Exit"],
+        Assert.Equal(["⚠ Test build 2.6.208 (topic), gets no updates", "⟳ Restart into Deskbar 2.6.58", "Settings…", "Check for updates…", "Exit"],
             Headers(menu));
         Assert.False(menu.Items.OfType<MenuItem>().First().IsEnabled);
 
@@ -42,7 +42,7 @@ public class TrayMenuTests
 
         var alone = TrayMenu.Build(compatibilityMode: false, () => { }, () => { }, () => { },
             testBuild: new TestBuildItems("Test build 2.6.208, gets no updates", null));
-        Assert.Equal(["⚠ Test build 2.6.208, gets no updates", "Manage…", "Check for updates…", "Exit"], Headers(alone));
+        Assert.Equal(["⚠ Test build 2.6.208, gets no updates", "Settings…", "Check for updates…", "Exit"], Headers(alone));
     });
 
     // Clicking it has to actually reach the app, which is the half a header assertion cannot see.
@@ -67,7 +67,7 @@ public class TrayMenuTests
         var menu = TrayMenu.Build(compatibilityMode: false, () => { }, () => { }, () => { },
             update: ("Update to 9.9.9…", () => opened++));
 
-        Assert.Equal(["Update to 9.9.9…", "Manage…", "Check for updates…", "Exit"], Headers(menu));
+        Assert.Equal(["Update to 9.9.9…", "Settings…", "Check for updates…", "Exit"], Headers(menu));
 
         menu.Items.OfType<MenuItem>().First()
             .RaiseEvent(new System.Windows.RoutedEventArgs(MenuItem.ClickEvent));
@@ -94,12 +94,12 @@ public class TrayMenuTests
     {
         var minimize = TrayMenu.Build(compatibilityMode: false, () => { }, () => { }, () => { },
             update: null, bar: ("Minimize bar", () => { }));
-        Assert.Equal(["Manage…", "Minimize bar", "Check for updates…", "Exit"], Headers(minimize));
+        Assert.Equal(["Settings…", "Minimize bar", "Check for updates…", "Exit"], Headers(minimize));
 
         // The same item, the other way round, while the bar is standing behind its button.
         var show = TrayMenu.Build(compatibilityMode: false, () => { }, () => { }, () => { },
             update: null, bar: ("Show bar", () => { }));
-        Assert.Equal(["Manage…", "Show bar", "Check for updates…", "Exit"], Headers(show));
+        Assert.Equal(["Settings…", "Show bar", "Check for updates…", "Exit"], Headers(show));
     });
 
     // "let's add debug dump which will give me a file and open window": for a problem on a machine that is not
@@ -112,7 +112,7 @@ public class TrayMenuTests
         var menu = TrayMenu.Build(compatibilityMode: false, () => { }, () => { }, () => { },
             update: null, bar: null, report: () => reports++);
 
-        Assert.Equal(["Manage…", "Check for updates…", "Report a problem…", "Exit"], Headers(menu));
+        Assert.Equal(["Settings…", "Check for updates…", "Report a problem…", "Exit"], Headers(menu));
 
         menu.Items.OfType<MenuItem>().Single(item => (string)item.Header == "Report a problem…")
             .RaiseEvent(new System.Windows.RoutedEventArgs(MenuItem.ClickEvent));
@@ -129,7 +129,7 @@ public class TrayMenuTests
         var menu = TrayMenu.Build(compatibilityMode: false, () => { }, () => { }, () => { },
             update: null, bar: null, report: () => { }, restart: () => restarts++);
 
-        Assert.Equal(["Manage…", "Check for updates…", "Report a problem…", "Restart Deskbar", "Exit"], Headers(menu));
+        Assert.Equal(["Settings…", "Check for updates…", "Report a problem…", "Restart Deskbar", "Exit"], Headers(menu));
 
         menu.Items.OfType<MenuItem>().Single(item => (string)item.Header == "Restart Deskbar")
             .RaiseEvent(new System.Windows.RoutedEventArgs(MenuItem.ClickEvent));

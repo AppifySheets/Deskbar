@@ -34,7 +34,7 @@ public static class SshAttach
     /// </summary>
     public static Result<SshAttachTarget> Target(ServerLink server, string shortId) =>
         (server.Status.Endpoint is { Length: > 0 } endpoint ? LinkEndpoint.Parse(endpoint) : Result.Failure<LinkEndpoint>("no address"))
-            .MapError(_ => $"Deskbar does not know {server.Machine}'s address, so it cannot open an SSH terminal on it. Pair with it again in Manage.")
+            .MapError(_ => $"Deskbar does not know {server.Machine}'s address, so it cannot open an SSH terminal on it. Pair with it again in Settings.")
             .Map(link => new SshAttachTarget(
                 link.Host,
                 server.Host.Bind(h => Maybe.From(h.Login)).Where(l => !string.IsNullOrWhiteSpace(l)).Map(l => l!),

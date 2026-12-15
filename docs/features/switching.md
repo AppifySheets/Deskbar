@@ -21,7 +21,7 @@ You can also click a row on the bar to switch to that workspace, or click the **
 
 ## Settings
 
-Change the chord on Manage's **Shortcuts** tab. The new chord is checked as you type and takes effect at once. It can never be the same as quick find's.
+Change the chord on Settings' **Shortcuts** tab. The new chord is checked as you type and takes effect at once. It can never be the same as quick find's.
 
 Whatever you pick becomes exclusive while Deskbar runs, so avoid chords other apps need: `Ctrl+Tab` would stop reaching browsers, editors and Explorer. Deskbar detects the key release by polling while the list is up, not with a keyboard hook, so it never sits in the path of your keystrokes.
 
@@ -37,4 +37,4 @@ When a session's workspace flashes orange on the bar, click its row to go there,
 
 - [Quick find](quick-find.md) goes to a window or tab by name instead of by workspace.
 - [The bar](the-bar.md) shows the rings that tell you where a tap lands.
-- [Manage](manage.md) has the Shortcuts tab.
+- [Settings](manage.md) has the Shortcuts tab.

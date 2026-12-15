@@ -58,7 +58,7 @@ To put a floating window back in the tiles, drag it with the mouse. While you dr
 
 ## Settings
 
-The gap between tiled windows is on Manage's Windows page. It takes effect when you press Apply.
+The gap between tiled windows is on Settings' Windows page. It takes effect when you press Apply.
 
 ## From a script
 
@@ -68,4 +68,4 @@ The gap between tiled windows is on Manage's Windows page. It takes effect when 
 
 - [Where windows go](where-windows-go.md) covers which desktop a window lands on.
 - [The bar](the-bar.md) has the tile button and the row menu.
-- [Manage](manage.md) has the gap setting.
+- [Settings](manage.md) has the gap setting.

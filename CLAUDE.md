@@ -113,8 +113,8 @@ Each has its reasoning in [decisions](docs/claude/decisions.md) or the code comm
   `version.json`. Builds need the full git history.
 - **Built on Windows' virtual desktops**, never `ShowWindow(SW_HIDE)`: a crash can orphan hidden
   windows, a virtual desktop cannot lose one. Windows-only by design.
-- **The floating bar is the main surface**, always on. Tray: left-click opens Manage; right-click
-  gives Manage, Check for updates, Exit, plus an update item while one is available.
+- **The floating bar is the main surface**, always on. Tray: left-click opens Settings; right-click
+  gives Settings, Check for updates, Exit, plus an update item while one is available.
 - **Two global hotkeys, each earned**: quick find `Win+Alt+Space` and the switcher
   `Win+Ctrl+Tab` (most recent first, commits on modifier release). Never one chord for both, no
   third without the same case. A keyboard direct jump, if it returns, binds a NAMED chord to a

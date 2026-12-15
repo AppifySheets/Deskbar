@@ -63,7 +63,7 @@ public sealed record Captured(float[] Samples, byte[] Pcm16)
 // THE MICROPHONE FOR A VOICE NOTE. Design: docs/superpowers/specs/2026-12-12-voice-notes-design.md, "Pieces".
 //
 // NAudio's WasapiRecorder (NAudio 3; WasapiCapture is [Obsolete] there in its favour) captures in shared mode from the
-// microphone Manage names (AppState.VoiceMicrophone, Deskbar task 7387962b), or from the Windows default capture device
+// microphone Settings names (AppState.VoiceMicrophone, Deskbar task 7387962b), or from the Windows default capture device
 // when none is named. A named microphone that is unplugged or disabled is NOT swapped for the default: on a PC with two
 // inputs the default is the one that was recording silence, so the box says the picked one is missing instead. It is asked for 16 kHz, mono, 16-bit PCM, and in shared mode NAudio always initialises
 // the client with AUTOCONVERTPCM | SRC_DEFAULT_QUALITY (read in its source, WasapiRecorder.InitializeStandard), so
@@ -173,7 +173,7 @@ public sealed class Recorder : IDisposable
                 var opened = Microphones.Open(deviceId);
                 if (opened.HasNoValue)
                     return Result.Failure<Recorder, MicrophoneProblem>(new MicrophoneProblem(
-                        $"The microphone {deviceName ?? "picked in Manage"} is not connected. Plug it in, or pick another one: right-click the microphone.",
+                        $"The microphone {deviceName ?? "picked in Settings"} is not connected. Plug it in, or pick another one: right-click the microphone.",
                         PrivacySwitch: false));
                 // The device is the recorder's to dispose once built; a build that throws leaves it to us.
                 try

@@ -63,7 +63,7 @@ there**, so you arrive typing rather than hunting. Workspaces survive reboots.
 **Requirements:** Windows 11 (build 22000 or newer) on x64. The download from GitHub also runs
 on Windows Server 2022 (build 20348), for example a terminal server. Nothing else: the download
 bundles the .NET runtime. On Windows 10 (version 2004 or newer) it starts without virtual
-desktops: no bar and no switcher, only the tray, Manage, the tasks and the server role, so an old
+desktops: no bar and no switcher, only the tray, Settings, the tasks and the server role, so an old
 Windows 10 PC can still run Claude sessions for your main one. Older Windows is refused.
 
 <a href="https://apps.microsoft.com/detail/9PJX26NGFPNF"><img src="https://get.microsoft.com/images/en-us%20dark.svg" width="200" alt="Get it from Microsoft Store" /></a>
@@ -81,8 +81,8 @@ both. If you use it for work, Deskbar Pro is US$18.99 once, with priority suppor
 3. Double-click it. Deskbar opens no window at startup; it goes straight to the notification
    area (the tray) and puts the floating bar on screen.
 4. Right-click any empty part of the bar and choose **New workspace…** to create your first
-   workspace. Left-clicking the tray icon opens Manage, where the settings are.
-5. In Manage, tick **Start Deskbar with Windows** if you want it always running.
+   workspace. Left-clicking the tray icon opens Settings, where the settings are.
+5. In Settings, tick **Start Deskbar with Windows** if you want it always running.
 
 There is no installer and no admin rights are needed. Deskbar writes nothing outside your own
 user profile:
@@ -102,7 +102,7 @@ app starts clean rather than refusing to start.
 
 > **Making the bar bigger or smaller.** It draws at 90% by default. Set `"BarScale"` in
 > `state.json` to anything between `0.5` and `2.0` and restart Deskbar. There is no setting
-> in Manage for it yet.
+> in Settings for it yet.
 
 > **Why the file's location matters.** "Start with Windows" records the *path* of the exe you ran
 > it from. If you later move or delete that file, Windows keeps trying to launch it from the old
@@ -123,7 +123,7 @@ Store copy and the exe on GitHub are the same program with the same features; th
 how they install and update, and that Deskbar Pro is bought in the Store copy.
 
 The Store copy installs and updates through the Store, and it starts with Windows through a
-startup task that **Start Deskbar with Windows** in Manage turns on and off. It writes no Run
+startup task that **Start Deskbar with Windows** in Settings turns on and off. It writes no Run
 value and no Start menu shortcut of its own making. It also puts `deskbar` on your PATH, so
 `deskbar windows` and `deskbar help` work from PowerShell, cmd and Git Bash. The
 `deskbar.cmd` in `%APPDATA%\Deskbar` is still written and points at that command, so scripts
@@ -133,9 +133,9 @@ is the packaged Store copy.
 If the GitHub copy was already on the machine, the first start of the Store copy removes that
 copy's "Start with Windows" entry and its Start menu shortcut, once, so you do not get two bars
 at login. It does not delete the exe. To go back to the GitHub copy, untick the box in the
-Store copy's Manage (or remove the Store copy), then tick it in the GitHub copy's Manage.
+Store copy's Settings (or remove the Store copy), then tick it in the GitHub copy's Settings.
 Nothing turns autostart back on by itself. While the Store copy is installed, a note under the
-box in the GitHub copy's Manage says that ticking it starts both.
+box in the GitHub copy's Settings says that ticking it starts both.
 
 Only one copy runs at a time. Starting the other while one is running shows a dialog that says
 which one is running: the Store copy, or the copy at a folder. Both copies share
@@ -268,16 +268,16 @@ here would do: "move to Work, screen 2".
   goes too and you land back where you were. Rename it from its row to keep it.
 - **Right-click an icon** for the renaming items (below). **Right-click a row** for everything
   about that workspace. **Right-click empty bar** for the app-wide items: New workspace, docking,
-  the Window list submenu, Minimize bar, Manage, Check for updates, any waiting update, and Exit.
+  the Window list submenu, Minimize bar, Settings, Check for updates, any waiting update, and Exit.
 
 <p align="center">
-  <img src="docs/images/menu-background.png" alt="The menu from right-clicking empty bar: New workspace, Window list at the bottom of the bar, Undock from screen edge, Dock across both screens, Minimize bar, Manage, Check for updates, Exit." />
+  <img src="docs/images/menu-background.png" alt="The menu from right-clicking empty bar: New workspace, Window list at the bottom of the bar, Undock from screen edge, Dock across both screens, Minimize bar, Settings, Check for updates, Exit." />
 </p>
 
 The bar does not appear in `Alt+Tab` or on the taskbar. It stays bright while you hold the chord,
 drag an icon or have one of its menus open; otherwise it holds full strength for ten seconds after
 the pointer leaves and then dims over four seconds to 35%. All four of those numbers are sliders
-on Manage's The bar page. A fully opaque setting means it never dims.
+on Settings' The bar page. A fully opaque setting means it never dims.
 
 ### The workspace row menu
 
@@ -301,7 +301,7 @@ not; leave it and it folds again.
 
 **Tile windows** lays the workspace's windows out on each screen while you are on it,
 starting from a grid. Turn it on with the tile button at the top of the bar, beside Search, or from
-the row's menu; the gap between tiles is set on Manage. Drop a tile on the edge of another to put it
+the row's menu; the gap between tiles is set on Settings. Drop a tile on the edge of another to put it
 above, below or beside that one, which takes half of its room and leaves the rest alone, so two
 tiles can sit side by side over a third that spans the screen. Drop it close to the screen's own
 edge and it gets that whole side. Dropping on the middle of a tile swaps the two. Drag a separation
@@ -451,7 +451,7 @@ it does not exit. The state survives a restart.
 ### Docking
 
 By default the bar floats wherever you drop it. Two other modes exist, both off by default and
-both toggled from any bar menu, from the **Dock the bar to the edge of its screen** box in Manage,
+both toggled from any bar menu, from the **Dock the bar to the edge of its screen** box in Settings,
 or from the command line.
 
 **Dock to screen edge** turns the bar into an app bar on the left or right edge of its screen,
@@ -622,7 +622,7 @@ or reopens it with the task. By default that is every private repository of your
 off, organisations included, even ones you administer. An owner's switch covers that owner's private repositories; a
 public repository is on only when you switch the repository itself on, and its issues then go to a private companion
 repository named like it with "-tasks" on the end, which Deskbar creates when it is missing, so a task's notes never land
-in public. Deskbar opens one issue a minute for the open tasks in the repositories that are on. Manage has a
+in public. Deskbar opens one issue a minute for the open tasks in the repositories that are on. Settings has a
 "Task issues on GitHub" block with a three-state box per owner and per repository (on, off, or the default) and a note of
 what each is in effect; `deskbar.cmd task-issues on|off|clear <owner or owner/repo>` and `task-issues list` do the same
 from a script. A session's `task brief` text, its context and decisions, appears on the issue and on the task's page.
@@ -827,7 +827,7 @@ line per open task, and acts only through
 task that is waiting on you. When you tell it to, it closes tasks that are already done, but never a recurring one.
 It cannot delete or finish a task, or close one that is not done, and only what you say after "The user
 says:" counts as you. The next day a click ends yesterday's and starts a new one. Deskbar keeps the manager running so
-it stays in the Claude app on your phone: when Claude Code stops it, Deskbar resumes it, which spends no usage (Manage's
+it stays in the Claude app on your phone: when Claude Code stops it, Deskbar resumes it, which spends no usage (Settings'
 "Keep the manager running for the phone app").
 
 The manager can also read without asking: any file (a session's transcript, the trace log, a repo's code) and the
@@ -886,7 +886,7 @@ took it, then wakes the task that already has the thread or makes a new one, and
 task goes to the workspace whose folder is a clone of that repository, and when this PC has no clone it waits on your
 board for you. If you run Deskbar on two PCs with one login, the earliest claim comment wins and the other PC leaves
 the thread alone. A bot's assignment is ignored. The session answers on the thread from the code and the history, and
-asks you through the task before it changes code, pushes, closes or merges. In Manage, under Team intake, you can list
+asks you through the task before it changes code, pushes, closes or merges. In Settings, under Team intake, you can list
 repositories (`deskbar.cmd intake add owner/repo`) whose open issues with the label `claude` and no assignee are taken
 by whoever's Claude gets there first. To ask a colleague's Claude yourself, assign them the issue or pull request with
 the label `claude`; your own sessions know how, and the reply wakes them.
@@ -948,21 +948,21 @@ The axis it arranges on its own is which desktop a window belongs to, and that i
 
 More in [Where windows go](docs/features/where-windows-go.md).
 
-## Manage
+## Settings
 
-Left-click the tray icon. Manage lists its pages down the left and opens on **General**: General,
+Left-click the tray icon. Settings lists its pages down the left and opens on **General**: General,
 The bar, Windows and **Shortcuts**, then under Tasks the Claude Code, Usage, Servers, GitHub and
 Voice notes pages, then **Time** and **Deskbar Pro**. Every setting applies as you change it.
 Workspaces and rules are not managed here; the bar and its menus do that.
 
 <p align="center">
-  <img src="docs/images/manage-settings.png" alt="Manage on The bar page: the list of pages down the left (General, The bar, Windows, Shortcuts, then under Tasks Claude Code, Usage, GitHub and Voice notes, then Time and Deskbar Pro), and on the right the bar's three boxes, the bottom strip's items, the Dimming slider at 35 percent, the start of Before it starts dimming, Reset the bar's look to defaults, and a footer saying boxes and sliders apply at once." />
+  <img src="docs/images/manage-settings.png" alt="Settings on The bar page: the list of pages down the left (General, The bar, Windows, Shortcuts, then under Tasks Claude Code, Usage, GitHub and Voice notes, then Time and Deskbar Pro), and on the right the bar's three boxes, the bottom strip's items, the Dimming slider at 35 percent, the start of Before it starts dimming, Reset the bar's look to defaults, and a footer saying boxes and sliders apply at once." />
 </p>
 <p align="center">
-  <img src="docs/images/manage-shortcuts.png" alt="Manage on the Shortcuts tab: a paragraph on global shortcuts being exclusive, the Switch workspaces section with the chord box reading Win+Ctrl+Tab, Apply and Reset to default, and the hint hold Win+Ctrl, tap Tab to walk forwards, add Shift to walk backwards." />
+  <img src="docs/images/manage-shortcuts.png" alt="Settings on the Shortcuts tab: a paragraph on global shortcuts being exclusive, the Switch workspaces section with the chord box reading Win+Ctrl+Tab, Apply and Reset to default, and the hint hold Win+Ctrl, tap Tab to walk forwards, add Shift to walk backwards." />
 </p>
 
-More in [Manage](docs/features/manage.md).
+More in [Settings](docs/features/manage.md).
 
 ## Updates
 
@@ -1039,7 +1039,7 @@ assigned it, described it or commented on it). When the session of an open task 
 closed VS Code window, Deskbar resumes it in the background with `claude --bg --resume`, one session every
 five seconds and never more than ten working at once (the rest wait their turn, tasks waiting on you and
 important ones first; the minus and plus beside `3/10` on the bar's usage line, **Run at most ... task
-sessions at once** on Manage, or `deskbar.cmd claude-max-sessions 10` change the number), and says so in the task's thread. The same limit holds
+sessions at once** on Settings, or `deskbar.cmd claude-max-sessions 10` change the number), and says so in the task's thread. The same limit holds
 back a session Deskbar starts by itself (a recurring run, a subtask), whose status line says it waits to start,
 and the messages Deskbar itself sends a session; what you click or write goes at once. A session Claude Code
 brings back under a new id stays on its task. A session whose last turn was cut off is told to continue,
@@ -1096,7 +1096,7 @@ and clear the give-up. Marking a task done lets its session go: once a done or c
 session has sat idle for a minute, Deskbar stops it with `claude stop`, which keeps the conversation, and says so
 in the thread. A session asking for your answer, any open task's session, a VS Code session and one you have
 Deskbar's window open on all keep running. Double-click the task to bring the session back. When Claude Code's list cannot be read
-(`claude` missing from the PATH, say), Manage says why under the resume box. **Resume the sessions of open
+(`claude` missing from the PATH, say), Settings says why under the resume box. **Resume the sessions of open
 tasks after a restart or a crash**, under the tasks box, turns the resuming off and leaves the rest on
 (`deskbar.cmd claude-resume off`). Claude Code keeps sessions for 30 days; raise `cleanupPeriodDays` in
 `~/.claude/settings.json` to keep them longer.
@@ -1153,7 +1153,7 @@ those. One investigation is open at a time, with 30 minutes of quiet after it cl
 (even at 0), and it counts toward the day's four for later trips, and `memory processes` prints the snapshot now. `memory-investigator-model` picks the
 model.
 
-Deskbar paces its own work to that meter. **Pace sessions to the usage limit**, under the max sessions box in Manage
+Deskbar paces its own work to that meter. **Pace sessions to the usage limit**, under the max sessions box in Settings
 (on by default, `deskbar.cmd usage-pace on|off`), works out how many sessions the five-hour window can afford to keep
 busy until it resets, and lets Deskbar's own resumes, starts and messages go only that many at a time, never more
 than the max sessions box allows. Early in a window that is a few at a time, near its end more. The usage line then

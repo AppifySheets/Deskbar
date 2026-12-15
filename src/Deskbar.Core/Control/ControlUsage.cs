@@ -567,72 +567,72 @@ public static class ControlUsage
             new("full-screen", "step|top",
                 "Step aside for full-screen windows (the floating bar goes behind a video or game on its screen), or Stay on top of full-screen windows"),
             new("claude-skill", "on|off",
-                "Manage's \"Teach Claude Code\" setting: keep ~/.claude/skills/deskbar/SKILL.md written, or remove it"),
+                "Settings' \"Teach Claude Code\" setting: keep ~/.claude/skills/deskbar/SKILL.md written, or remove it"),
             new("claude-tasks", "on|off",
-                "Manage's \"Claude Code sessions keep their tasks in the task list\" setting: keep Deskbar's SessionStart,\n"
+                "Settings' \"Claude Code sessions keep their tasks in the task list\" setting: keep Deskbar's SessionStart,\n"
                 + "      UserPromptSubmit and SessionEnd hooks in ~/.claude/settings.json, or remove them (off while\n"
                 + "      claude-skill is off)"),
             new("claude-resume", "on|off",
-                "Manage's \"Resume the sessions of open tasks after a restart or a crash\" setting: wake an open task's Claude\n"
+                "Settings' \"Resume the sessions of open tasks after a restart or a crash\" setting: wake an open task's Claude\n"
                 + "      session with claude --bg --resume when claude agents no longer lists it, or leave it ended (off while\n"
                 + "      claude-tasks is off)"),
             new("claude-permissions", "on|off",
-                "Manage's \"Answer Claude's permission questions in Deskbar\" setting: put a background session's\n"
+                "Settings' \"Answer Claude's permission questions in Deskbar\" setting: put a background session's\n"
                 + "      permission questions on its task's page with Allow and Deny, beside the terminal's own dialog\n"
                 + "      (off by default; off while claude-tasks is off; shown only in the Inbox look)"),
             new("claude-plan-choice", "on|off",
-                "Manage's \"Let sessions choose how to carry out a plan\" setting: a session that writes a plan picks\n"
+                "Settings' \"Let sessions choose how to carry out a plan\" setting: a session that writes a plan picks\n"
                 + "      Subagent-driven or Native itself and says why, instead of asking you (on by default; off while\n"
                 + "      claude-tasks is off)"),
             new("claude-own-sessions-only", "on|off",
-                "Manage's \"Only sessions started from Deskbar get a task\" setting: a session you start yourself, in VS Code\n"
+                "Settings' \"Only sessions started from Deskbar get a task\" setting: a session you start yourself, in VS Code\n"
                 + "      or a terminal, is offered no task and not adopted, unless it joins one itself; a task it already has stays\n"
                 + "      until you close it (off by default; off while claude-tasks is off)"),
             new("claude-model", "[<model>]",
                 "the model every Claude session started on a task runs on, an alias (opus, sonnet, fable) or a model's\n"
                 + "      full name; opus until set. Without a name it says what is set. A running session keeps its own"),
             new("claude-max-sessions", "[<n>]",
-                "Manage's \"Run at most ... task sessions at once\" setting: how many Claude task sessions Deskbar lets run\n"
+                "Settings' \"Run at most ... task sessions at once\" setting: how many Claude task sessions Deskbar lets run\n"
                 + "      before its own resumes and starts wait their turn (your own clicks and comments are not held); 10\n"
                 + "      until set, at least 1. Without a number it says what is set"),
             new("keep-warm", "on|off|status",
-                "Manage's \"Keep waiting sessions' caches warm\" setting: about 50 minutes after the last call of a session whose\n"
+                "Settings' \"Keep waiting sessions' caches warm\" setting: about 50 minutes after the last call of a session whose\n"
                 + "      task asks you something, or whose work waits behind the cap, Deskbar sends it one tiny turn so its prompt\n"
                 + "      cache lives on and your answer does not reload the whole conversation (on by default; off while\n"
                 + "      claude-resume is off). status lists the sessions kept warm and what the rounds wrote this window"),
             new("question-sound", "[on|off|status]",
-                "Manage's \"Play a sound when a task asks you something\": Windows' notification sound, once, when a task\n"
+                "Settings' \"Play a sound when a task asks you something\": Windows' notification sound, once, when a task\n"
                 + "      starts waiting on you or a permission question comes up (off by default). A burst rings once.\n"
                 + "      status, or no word, says what is set"),
             new("voice-language", "[detect|english|georgian|status]",
-                "Manage's voice notes Language: which language a note spoken into a task box is in, or detect (the\n"
+                "Settings' voice notes Language: which language a note spoken into a task box is in, or detect (the\n"
                 + "      default) to let Whisper choose between English and Georgian for each note. status, or no word,\n"
                 + "      says what is set"),
             new("voice-keep", "[on|off|status]",
-                "Manage's \"Keep recordings with the task\": a voice note's recording is saved with the task or comment\n"
+                "Settings' \"Keep recordings with the task\": a voice note's recording is saved with the task or comment\n"
                 + "      and plays from a chip in the thread (on by default); off, it is deleted once its words are in the box.\n"
                 + "      status, or no word, says what is set"),
             new("voice-microphone", "[list|default|<name>|status]",
-                "Manage's voice notes Microphone: which microphone a note records from. default follows Windows'\n"
+                "Settings' voice notes Microphone: which microphone a note records from. default follows Windows'\n"
                 + "      default microphone (the setting until changed); a name picks that one, and any part of a name that\n"
                 + "      matches only one microphone will do. list shows the microphones Windows has; status, or no word,\n"
                 + "      says what is set"),
             new("voice-gemini", "[georgian|always|never|status]",
-                "Manage's voice notes Gemini setting: which notes Google's Gemini CLI writes down instead of Whisper.\n"
+                "Settings' voice notes Gemini setting: which notes Google's Gemini CLI writes down instead of Whisper.\n"
                 + "      georgian (the default) sends notes in Georgian, always every note, never none. The recording goes to\n"
                 + "      Google under your Google sign-in; a missing, failing or slow CLI hands the note to Whisper.\n"
                 + "      status, or no word, says what is set"),
             new("manager-keep", "[on|off|status]",
-                "Manage's \"Keep the manager running for the phone app\": once you have used the manager, Deskbar resumes\n"
+                "Settings' \"Keep the manager running for the phone app\": once you have used the manager, Deskbar resumes\n"
                 + "      it whenever Claude Code retires it, so it stays in the Claude phone app over remote control. The\n"
                 + "      resume takes no turn and spends no usage, and the next day's manager still starts only with your\n"
                 + "      click or message (on by default; off while claude-tasks is off). status, or no word, says what is set"),
             new("intake", "[list | add <owner/repo> | remove <owner/repo>]",
-                "Manage's \"Team intake\" box: the repositories whose open issues with the label claude and no assignee\n"
+                "Settings' \"Team intake\" box: the repositories whose open issues with the label claude and no assignee\n"
                 + "      this PC's Claude inbox takes, assigning each to your gh login, claiming it and starting a task on it.\n"
                 + "      list, or no word, shows them; add and remove change one (any case; a repository is kept once)"),
             new("main-pc", "[status | this]",
-                "Manage's \"Main PC\": the one PC of your gh login that takes GitHub issues and pull requests labelled claude\n"
+                "Settings' \"Main PC\": the one PC of your gh login that takes GitHub issues and pull requests labelled claude\n"
                 + "      (and the team intake); every other PC leaves them alone, and until you pick one, no PC takes them. this\n"
                 + "      makes this PC the main one (never a PC that runs Claude sessions for another). status, or no word, says\n"
                 + "      which PC this one last read as main"),
@@ -643,7 +643,7 @@ public static class ControlUsage
                 + "      list, or no word, shows both"),
             new("remote", "[status]",
                 "the link to another PC (docs/superpowers/specs/2026-12-07-remote-sessions-design.md): both sides' state, the\n"
-                + "      endpoint, the peer and its Deskbar version, when it was last seen, and the line Manage shows, as JSON.\n"
+                + "      endpoint, the peer and its Deskbar version, when it was last seen, and the line Settings shows, as JSON.\n"
                 + "      The client side is servers, one entry per paired server with its id and machine name, its host (os,\n"
                 + "      machine, Deskbar version, labels) and its last load report: cpu, memoryUsed and memoryTotal in bytes,\n"
                 + "      disk, claudeSessions, claudeWorking (in a turn, what the cap counts), claudeMemory, cap, busy (the\n"
@@ -651,8 +651,8 @@ public static class ControlUsage
                 + "      server also has placement: whether a start under auto could go to it now (candidate) and why not.\n"
                 + "      overflow gives the overflow line, as remote overflow status does"),
             new("remote", "server on|off",
-                "Manage's \"Run Claude sessions for another PC\": this PC listens, on the private address and port set in\n"
-                + "      Manage, for the other one to dial in. A setting; works without the link running"),
+                "Settings' \"Run Claude sessions for another PC\": this PC listens, on the private address and port set in\n"
+                + "      Settings, for the other one to dial in. A setting; works without the link running"),
             new("remote", "code",
                 "server: a one-use pairing code (valid ten minutes) and the endpoint the other PC dials, as JSON"),
             new("remote", "pair <endpoint> <code>",
@@ -667,9 +667,9 @@ public static class ControlUsage
                 + "      the client's name, the summary line, and per session its task id, title, status line, state, working,\n"
                 + "      short id, worktree, repo and memory (claude and every process it started). Read-only"),
             new("remote", "root <path>|clear",
-                "Manage's \"Root folder for remote work\": where the server puts the other PC's work. A full path, or clear"),
+                "Settings' \"Root folder for remote work\": where the server puts the other PC's work. A full path, or clear"),
             new("remote", "repos <path>|clear",
-                "Manage's \"Root folder for my repos\" (the folder the New workspace dialog offers). A full path, or clear"),
+                "Settings' \"Root folder for my repos\" (the folder the New workspace dialog offers). A full path, or clear"),
             new("remote", "run-on <folder> auto|here|server|<machine>",
                 "where the task sessions of the repo at <folder> start. auto, the default: the paired server with the most\n"
                 + "      free memory that has room, and this PC only as the overflow (see remote overflow); with no server\n"
@@ -705,7 +705,7 @@ public static class ControlUsage
                 + "      point it was reckoned at, and how fast the window is being spent. Then the pace: how many sessions\n"
                 + "      Deskbar's own work may keep busy now so the window lasts until it resets, and why"),
             new("usage-pace", "on|off",
-                "Manage's \"Pace sessions to the usage limit\": Deskbar's own resumes, starts and messages are held to what\n"
+                "Settings' \"Pace sessions to the usage limit\": Deskbar's own resumes, starts and messages are held to what\n"
                 + "      the five-hour window can afford until it resets, under claude-max-sessions (on by default). Off, they\n"
                 + "      go up to claude-max-sessions, but still wait while usage is inside the reserves. Your own clicks,\n"
                 + "      comments and messages to the manager are never held"),
@@ -717,7 +717,7 @@ public static class ControlUsage
                 "the share of the week Deskbar's own work never spends, kept for you; 10 until set, 0 to 90. Without a\n"
                 + "      percent it says what is set"),
             new("machine-busy", "[on|off|status]",
-                "Manage's \"Hold Deskbar's work while the machine is busy\": while the CPU or memory in use averages over its\n"
+                "Settings' \"Hold Deskbar's work while the machine is busy\": while the CPU or memory in use averages over its\n"
                 + "      threshold for the window, Deskbar's own starts, resumes and messages wait, and working background\n"
                 + "      sessions are asked once to finish their step and wait, then told to carry on one at a time once it\n"
                 + "      calms down (on by default). Your own clicks and comments are never held. status, or no word, gives\n"

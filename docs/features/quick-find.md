@@ -25,7 +25,7 @@ Workspace bookmarks are in the list as well: programs and apps under "*workspace
 
 ## Settings
 
-Change the chord on Manage's **Shortcuts** tab. It can never be the switcher's. These two chords are the only ones Deskbar registers. Windows' own search is still `Win+S`.
+Change the chord on Settings' **Shortcuts** tab. It can never be the switcher's. These two chords are the only ones Deskbar registers. Windows' own search is still `Win+S`.
 
 ## From a script
 
@@ -38,4 +38,4 @@ Every open Claude Code session is a VS Code editor tab named after the session, 
 ## Related
 
 - [Switching workspaces](switching.md) moves by workspace instead of by name.
-- [Manage](manage.md) has the Shortcuts tab.
+- [Settings](manage.md) has the Shortcuts tab.

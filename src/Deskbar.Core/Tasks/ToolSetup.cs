@@ -12,7 +12,7 @@ namespace Deskbar.Core.Tasks;
 // When they are installed is Petre's pick (A, 2026-12-03): the first time a Claude feature is used, never silently at
 // Deskbar's start. Deskbar is public and most people who install it never start a session, so a background install would
 // put Git and gh on machines that never asked for them; and gh and Claude Code both need a sign-in only the person can
-// finish, so a silent install would leave them half done anyway. Manage also lists the three, found or missing, with one
+// finish, so a silent install would leave them half done anyway. Settings also lists the three, found or missing, with one
 // button that installs what is missing (ManageWindow.Tools.cs).
 //
 // EVERYTHING HERE INSTALLS FOR THE WINDOWS ACCOUNT ONLY, never needing an administrator:
@@ -67,7 +67,7 @@ public static class ToolSetup
         _ => tool.ToString(),
     };
 
-    /// <summary>What the tool is for, in a few words, for Manage's list and the setup question.</summary>
+    /// <summary>What the tool is for, in a few words, for Settings' list and the setup question.</summary>
     public static string Purpose(SetupTool tool) => tool switch
     {
         SetupTool.Git => "sessions' own work, and Claude Code's shell",
@@ -91,7 +91,7 @@ public static class ToolSetup
     /// <paramref name="claude"/> is the claude.exe Deskbar found, or none when Claude Code is among the missing, and the
     /// installed one is run instead. <paramref name="firstMessage"/> makes that claude the task's own session
     /// (ClaudeStart.TerminalJoin). With Claude Code already present and no message, claude is not run at all: the setup
-    /// from Manage only installs.
+    /// from Settings only installs.
     /// </summary>
     // A message and a path go inside single-quoted PowerShell strings, which end at a quote: an ASCII quote is doubled,
     // PowerShell's own escape there. The typographic quotes PowerShell also ends such a string at are not escaped, so the
@@ -135,7 +135,7 @@ public static class ToolSetup
         "  $release = Invoke-RestMethod -Uri \"https://api.github.com/repos/$repo/releases/latest\" -UseBasicParsing",
         "  $asset = $release.assets | Where-Object { $_.name -match $pattern } | Select-Object -First 1",
         "  if (-not $asset) { throw \"The latest release of $repo has no download matching $pattern\" }",
-        // A name of its own per download, so two setup windows open at once (Manage's button clicked twice) never write
+        // A name of its own per download, so two setup windows open at once (Settings' button clicked twice) never write
         // or run the same file (review). The asset's own name stays at the end: Expand-Archive wants .zip.
         "  $file = Join-Path $env:TEMP ('deskbar-' + [guid]::NewGuid().ToString('N') + '-' + $asset.name)",
         "  Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $file -UseBasicParsing",
@@ -236,7 +236,7 @@ public static class ToolSetup
         [
             claude is null ? @"$claude = Join-Path $env:USERPROFILE '.local\bin\claude.exe'" : $"$claude = {Quoted(claude)}",
             "if (Test-Path $claude) {",
-            // Without a task (Manage's button) this window is only for the sign-in: the home folder needs no trust.
+            // Without a task (Settings' button) this window is only for the sign-in: the home folder needs no trust.
             join
                 ? $"  Write-Host '{ready}, and Claude then starts on your Deskbar task in this window.' -ForegroundColor Green"
                 : "  Write-Host 'Claude Code is installed. Sign in below, then close this window. If Claude asks whether to trust this folder, you can say no.' -ForegroundColor Green",
@@ -249,6 +249,6 @@ public static class ToolSetup
 
     static readonly IReadOnlyList<string> Finished =
     [
-        "Write-Host 'Done. Anything that failed is in red above; Manage in Deskbar shows what is still missing.' -ForegroundColor Cyan",
+        "Write-Host 'Done. Anything that failed is in red above; Settings in Deskbar shows what is still missing.' -ForegroundColor Cyan",
     ];
 }
