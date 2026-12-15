@@ -4126,6 +4126,9 @@ public partial class App : Application
                 SetSessionCap = manager.SetClaudeMaxSessions,
                 // ...and the manager's own question (task 61e4d143, ManagerQuestion): the violet line above every task line.
                 ManagerAsks = () => ManagerAskOf(manager.State.Manager, PermissionDesk.OfManager),
+                // ...and that line's ✕ on an answer (task 57c10842): the answer is read, as opening the manager makes it
+                // (ManagerQuestion.Seen); the saved state repaints the bar and the panel without it. A question's ✕ stays on the bar.
+                DismissManagerAnswer = () => Core.Tasks.ManagerQuestion.Seen(Maybe.From(manager.State.Manager)).Tap(manager.SetManagerSession),
                 // A task window whose task waits on the user glows as an asking VS Code window does (task 65ddc874,
                 // TasksBoard.WindowGlow.cs). Read through the field: the board is built later, with quick find; it asks
                 // for a rebuild when the set changes (GlowingWindowsChanged, wired where the board is made).

@@ -103,7 +103,7 @@ public partial class TasksWindow
             Margin = new Thickness(6, 3, 6, 0),
             Focusable = false,
             Cursor = System.Windows.Input.Cursors.Hand,
-            ToolTip = ask.Tip,
+            // No tooltip (task 57c10842): it only repeated a usage note, and the tile already shows the whole text.
         };
         AutomationProperties.SetName(button, $"Manager {ask.Verb}: {ask.Question}");
         // The panel's click guard (ClickIgnored): a redraw that just moved the lines distrusts a click for half a second.

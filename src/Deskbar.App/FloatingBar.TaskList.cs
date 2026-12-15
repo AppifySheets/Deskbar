@@ -1432,7 +1432,7 @@ public partial class FloatingBar
         // a count that rewraps the row onto a second line moves the buttons or the lines under the pointer. So does the
         // "running · pending" chip (task bb7c200c): the first add-box start can show the row with only the chip in it, a
         // second after the press, and every note line drops by a row; its words changing width can rewrap the row too.
-        var placesKey = string.Join('|', shownTaskLines.Select(l => $"{l.Id}{l.Closing}").Prepend($"{TextOffset}|{problem.HasValue}|{managerAsk is not null}|{fold.At}|{string.Join(',', shownKinds)}|{RunChipText}"));
+        var placesKey = string.Join('|', shownTaskLines.Select(l => $"{l.Id}{l.Closing}").Prepend($"{TextOffset}|{problem.HasValue}|{managerAsk is not null && managerAsk != dismissedManagerAsk}|{fold.At}|{string.Join(',', shownKinds)}|{RunChipText}"));
         if (placesKey != taskLinePlaces)
         {
             taskLinePlaces = placesKey;
