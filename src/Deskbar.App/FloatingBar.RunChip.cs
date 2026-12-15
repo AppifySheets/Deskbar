@@ -62,7 +62,9 @@ public partial class FloatingBar
         // The panel's own test for "Machine busy" (TasksBoard.Inbox's SplitOf), so the chip's pending half holds what the
         // Claude card's teal chip counts (task e543e92e).
         var machine = InboxMarks.WaitsForMachine(knows);
-        bool Replied(TaskItem t) => RepliedTasks.LastWordIsYours(t, service.PromptTimes, service.TurnsStarted, service.TurnsEnded);
+        // Read once per pass: ReplyTimes merges two maps on each read (Deskbar task 85207bf6).
+        var replyTimes = service.ReplyTimes;
+        bool Replied(TaskItem t) => RepliedTasks.LastWordIsYours(t, replyTimes, service.TurnsStarted, service.TurnsEnded);
         // The panel's own test for "Waiting for a slot" (InboxMarks.SlotWait, as TasksBoard.Inbox's SplitOf), so the list and
         // the panel agree; the mark gets it too (task 0a64f87a), as the panel's lines do.
         var slot = InboxMarks.SlotWait(knows, service.WaitsForSlot, busy, service.WakeWaitsForUsage);

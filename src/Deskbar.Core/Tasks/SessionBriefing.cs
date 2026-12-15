@@ -167,6 +167,13 @@ public static class SessionBriefing
     const string ReevaluateOpening = "Deskbar: the user asked you to reevaluate your task ";
 
     /// <summary>
+    /// Whether a prompt hands the session one of Petre's comments (Commented): by a resume it opens the prompt, by a waiter
+    /// it sits inside Claude Code's notice, so it is looked for anywhere. TaskService.CommentTaken records when (Deskbar
+    /// task 85207bf6), so a question the session put back before it read the comment gives way to the working mark.
+    /// </summary>
+    public static bool CarriesUserComment(string prompt) => prompt.Contains(UserCommentOpening, StringComparison.Ordinal);
+
+    /// <summary>
     /// Whether a prompt is one Deskbar itself put in the session (task 8bd18246, RepliedTasks): a comment delivered by a
     /// resume (Commented; Petre's own comment already counts as his reply through the task, and the manager's is not his),
     /// or the keeper's resume of a cut-off turn (SessionKeeper.ContinueMessage), or the Reevaluate button's request

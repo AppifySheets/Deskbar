@@ -109,7 +109,14 @@ public static class RepliedTasks
     /// Whether a task waiting on Petre has his reply as the last word since its question was asked: his comment or his
     /// prompt in one of its live sessions, with no comment from a session after it.
     /// </summary>
-    /// <param name="prompted">When each session last had a prompt submitted, by session id (TaskService.PromptTimes).</param>
+    /// <param name="prompted">When each session last got words of his, by session id: the app passes TaskService.ReplyTimes,
+    /// his typed prompts and the deliveries of his comments.</param>
+    // A DELIVERY OF HIS COMMENT IS HIS WORD TOO (Deskbar task 85207bf6). His comment counts at the time he wrote it, which is
+    // enough while the question stands as asked. But a session can put a set-aside question back (`task ask --again`)
+    // before it has read a comment he wrote meanwhile: the comment then predates the restored question (AskedAt) and the
+    // line went back to "?" while Claude, a second later, was busy on his words. The app's `prompted` therefore also holds
+    // when a prompt carrying his comment reached the session (TaskService.CommentTaken), so that delivery is his last word
+    // until the session's next one. SetAside reads TaskService.PromptTimes alone, so a delivery never sets a question aside.
     // THE SESSION'S WORD is its comment, and also a turn of its that ran after the question was asked and has ended: a
     // session answers in its reply, not with `task comment` (SessionBriefing.AnswerInReply), so "what does option B mean?"
     // answered in the terminal in fifteen seconds leaves no comment, is too short for SetAside, and would otherwise keep

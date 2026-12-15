@@ -84,7 +84,7 @@ public sealed partial class TasksBoard
     // answer, which puts it back. The prompt and turn times are read at each redraw.
     // A recheck he pressed counts as his word while Claude is at work on it (task d2ad43c0, RepliedTasks.RecheckUnderWay), so
     // the line shows the working mark then; takingMessage covers a cold resume that has not begun its turn yet.
-    bool Replied(TaskItem task) => RepliedTasks.LastWordIsYours(task, tasks.PromptTimes, tasks.TurnsStarted, tasks.TurnsEnded, takingMessage, now());
+    bool Replied(TaskItem task) => RepliedTasks.LastWordIsYours(task, tasks.ReplyTimes, tasks.TurnsStarted, tasks.TurnsEnded, takingMessage, now());
 
     // Claude is at work on a recheck he pressed (task d2ad43c0): a deploy wait wears the working mark meanwhile
     // (InboxTabs.MarkOf's `rechecking`). Asked only of a waiting task, as the deploy wait is one.

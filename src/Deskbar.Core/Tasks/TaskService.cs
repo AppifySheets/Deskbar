@@ -1916,6 +1916,39 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         CommitIfChanged(Board.RepliedInSession(sessionId, at));
     }
 
+    // WHEN A SESSION WAS HANDED ONE OF PETRE'S COMMENTS (Deskbar task 85207bf6, "this is clearly working, but not to me;
+    // chips don't follow progress immediately"). Measured on 2026-12-15 in the trace and the session's transcript: he
+    // replied to a question at 17:33:50, the session resumed and the question was set aside; he wrote a second comment at
+    // 17:34:02, which went into the running turn's mid-turn file; at 17:34:08 the session, nudged about the set-aside, put
+    // the question back with `task ask --again`, having read only the first comment; at 17:34:09 the second comment was
+    // handed to it and it worked on it until it asked anew at 17:34:21. For those twelve seconds the line wore the "?" of a
+    // question waiting on him while Claude was busy on his words: his comment was older than the restored question
+    // (RepliedTasks.AskedAt), and the prompt that carried it is Deskbar's delivery, which `prompted` leaves out on purpose
+    // (it must not set a question aside, RepliedTasks.SetAside). So the time a prompt carrying his comment is submitted is
+    // kept here, apart from `prompted`, and only the Inbox's "whose word is last" reads it (ReplyTimes,
+    // RepliedTasks.LastWordIsYours): a draw-only rule that can never lose a question, since the session's next word (an
+    // ask, a comment, the end of the turn that took the comment) makes the question the line's again. In memory only.
+    ImmutableDictionary<string, DateTimeOffset> commentsTaken = ImmutableDictionary<string, DateTimeOffset>.Empty;
+
+    /// <summary>
+    /// A prompt carrying one of Petre's comments was submitted in this session (RemoteControl.Prompted, from
+    /// SessionBriefing.CarriesUserComment): remembered for <see cref="ReplyTimes"/>.
+    /// </summary>
+    public void CommentTaken(string sessionId)
+    {
+        var at = now();
+        ImmutableInterlocked.Update(ref commentsTaken, map => map.SetItem(sessionId, at));
+    }
+
+    /// <summary>
+    /// When each session last got words of Petre's: a prompt he typed (<see cref="PromptTimes"/>) or the delivery of one of
+    /// his comments (<see cref="CommentTaken"/>), whichever is later. What the Inbox, the bar's kind buttons and its run chip
+    /// pass to RepliedTasks.LastWordIsYours (Deskbar task 85207bf6). RepliedTasks.SetAside keeps reading PromptTimes alone.
+    /// </summary>
+    public ImmutableDictionary<string, DateTimeOffset> ReplyTimes =>
+        commentsTaken.Aggregate(prompted, (map, taken) =>
+            map.TryGetValue(taken.Key, out var typed) && typed >= taken.Value ? map : map.SetItem(taken.Key, taken.Value));
+
     // When each session last had ANY prompt submitted, Deskbar's and Claude Code's own included (task 10b49554): a prompt
     // starts a turn, so the tasks panel shows the session working at once instead of waiting out the resume grace
     // (ClaudeActivity). In memory only, kept per session until Deskbar restarts, like `prompted` above.
