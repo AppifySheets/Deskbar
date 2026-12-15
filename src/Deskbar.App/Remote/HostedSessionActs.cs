@@ -80,6 +80,7 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
             HostedActKind.KeepWarm => Road(KeepWarmRound(request)),
             HostedActKind.KeepWarmEnd => KeepWarmEnd(request),
             HostedActKind.AnswerStart => Road(AnswerStart(request)),
+            HostedActKind.Screen => Road(Screen(request)),
             var other => Task.FromResult(Result.Failure<HostedActOutcome>($"unknown act {other}")),
         });
 
@@ -571,6 +572,20 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
 
     // The list's short id first (a resume can print a new one), then the record's, then the id's first eight characters,
     // which is what `claude --bg` prints.
+    // ---- the screen (Deskbar task 02a17107) ----
+
+    // A message for the session started no turn within ResumeLanding.Wait, as the client sees by the session's hooks, and
+    // the client asks what its screen waits on, to say it on the task (ClaudeSessions.Landing.cs on the client). Read here
+    // with `claude logs <short id>`, as the client reads a session of its own; the road is ResumeLanding.RoadOf, "unknown"
+    // when nothing is recognised or the screen could not be read. Read only: nothing on the session is touched.
+    async Task<Result<string>> Screen(HostedActRequest request)
+    {
+        var listed = await Listed();
+        var wait = await sessions.ReadScreen(ShortIdOf(request, listed));
+        trace($"hosted acts: screen of {request.SessionId} read: {wait}");
+        return ResumeLanding.RoadOf(wait);
+    }
+
     static string ShortIdOf(HostedActRequest request, IReadOnlyCollection<ClaudeAgent> listed) =>
         listed.TryFirst(agent => agent.SessionId == request.SessionId).Bind(agent => agent.ShortId)
             .Or(request.ShortId)
