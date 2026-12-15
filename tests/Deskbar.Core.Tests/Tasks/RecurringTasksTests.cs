@@ -169,7 +169,7 @@ public sealed class RecurringTasksTests : IDisposable
     {
         var (board, id) = Fresh();
         // A first run's session that merely ended, then the current run's session, handed back as unreachable.
-        board = board.Join(id, Session("s0"), Now - Hour).Value.SessionEnded("s0", Now - Hour)
+        board = board.Join(id, Session("s0") with { Joined = Now - Hour }, Now - Hour).Value.SessionEnded("s0", Now - Hour)
             .Join(id, Session(), Now).Value.SetRepeat(id, Repeat(), Now, Plus4).Value;
         board = new TaskBoard(board.Tasks.Select(t => t.Id == id
             ? t with { Assignee = Assignee.Me, HandedBack = Now, StatusLine = StalledTasks.UnreachedLine("checking") }
