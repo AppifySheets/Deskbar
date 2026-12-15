@@ -96,11 +96,20 @@ public static class TaskPickup
     // counts (review of the branch): one that has had a session, or one pickup would start but for its turn. An older
     // sibling that is his note, snoozed, held, recurring or left for a start by hand would otherwise hold every later one
     // back for as long as it stays so, with nothing saying why.
+    //
+    // A RECURRING sibling never counts, even one that has had sessions (Deskbar task a9e0a070). Before, only WouldRun
+    // left it out, and that is asked only of a sibling with no session yet; a recurring task's runs give it sessions
+    // from the first hour, so `IsClaudes` let it through. It is never Done or closed either (it goes back to the
+    // backlog between runs), so it held every later sibling back for good: the iam.ge "Hourly data check overseer"
+    // had its recurring "Hourly data check" as its oldest open subtask, and the "Voice message player is too narrow"
+    // subtask filed beside it sat as "Claude's. Not started yet" all day. A recurring task is not a phase the next
+    // subtask builds on: RecurringRunner runs it on its own clock.
     static bool EarlierSiblingOpen(TaskBoard board, TaskItem task) =>
         task.ParentId.HasValue && board.Tasks.Any(sibling => sibling.Id != task.Id
             && sibling.ParentId == task.ParentId
             && sibling.IsOpen
             && sibling.Status != TaskStatus.Done
+            && sibling.Repeat.HasNoValue
             && (sibling.IsClaudes || WouldRun(sibling))
             && (sibling.Created, sibling.Id).CompareTo((task.Created, task.Id)) < 0);
 
