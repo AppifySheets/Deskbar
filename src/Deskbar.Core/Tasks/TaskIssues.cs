@@ -247,12 +247,21 @@ public static class TaskIssues
     /// answers nothing (<see cref="IssueStep.Claims"/>). <paramref name="clicked"/> is <see cref="TaskIssue.Clicked"/>,
     /// which picks this side's marker (<see cref="OwnMarker(IssueSide, IssueKind, bool, bool)"/>), and so is
     /// <paramref name="reviews"/> (<see cref="TaskIssue.Reviews"/>). A comment carrying this side's own marker is still the
-    /// other side's when another login wrote it: this task's sessions post only as this machine's login.
+    /// other side's when another login wrote it: this task's sessions post only as this machine's login. A comment among
+    /// <paramref name="posted"/> is never the other side's, whatever its marker or login (Deskbar-reports #114).
     /// </summary>
     public static bool FromOtherSide(IssueComment comment, IssueSide side, string me, IssueKind kind = IssueKind.Issue, IReadOnlySet<long>? posted = null,
         bool clicked = false, bool reviews = false) =>
         // An untrusted comment (a stranger's or a bot's) is checked before anything else: no marker vouches for it.
         Trusted(comment) && InboxRules.ClaimOf(comment.Body).HasNoValue &&
+        // Deskbar-reports #114: what this task's own sessions posted (the PostToolUse hook read its id from gh's output)
+        // is theirs before any marker or login is weighed. A session that opened its own pull request and asked a
+        // colleague's Claude to merge it ended its comment with the ASKER marker, as the skill says, while its task holds
+        // the pull request as Author and writes the author marker; the marker rule below called that comment the other
+        // side's, and the session was woken a minute later with its own words "from the other side". The asker marker is
+        // right there and stays: the inbox takes a same-login question only with it (InboxRules.Asks), so a merge asked of
+        // one's own login on another PC needs it. The id is the one fact that cannot be mistaken, so it settles it first.
+        !(posted?.Contains(comment.Id) ?? false) &&
         // The marker line, first or last (MarkerOf, Deskbar-reports #60).
         (HasMarker(comment.Body)
             // Deskbar task 7e033766: a marker tells two sessions of ONE login apart, and nothing more. Two logins that
@@ -262,11 +271,11 @@ public static class TaskIssues
             // sessions posted stays theirs whatever login it shows (a `gh auth switch` or a repository's own GH_TOKEN after
             // `me` was learned), so a session never wakes on its own answer.
             ? !HasMarker(comment.Body, OwnMarker(side, kind, clicked, reviews))
-                || (!string.Equals(comment.Login, me, StringComparison.OrdinalIgnoreCase) && !(posted?.Contains(comment.Id) ?? false))
+                || !string.Equals(comment.Login, me, StringComparison.OrdinalIgnoreCase)
             : !string.Equals(comment.Login, me, StringComparison.OrdinalIgnoreCase)
                 // Task a0b3ec76: one's own login on another PC (another Claude, or the person on GitHub) is the other
                 // side too, unless this task's sessions posted it. Side Author keeps the login rule (see the top).
-                || (side != IssueSide.Author && !(posted?.Contains(comment.Id) ?? false)));
+                || side != IssueSide.Author);
 
     // The commands that post a comment, each as a command of its own anywhere in the line (the same rule as CommentCommand):
     // `gh issue comment`, `gh pr comment`, and `gh api` sending a body to a thread's comments, which is how some sessions
@@ -371,7 +380,7 @@ public static class TaskIssues
         var tells = issue.LastComment is not null || issue.Since is not null;
         var heldFrom = tells && now is { } at
             ? facts.Comments
-                .Where(c => c.Id > (issue.LastComment ?? 0) && c.Created > at - PostHold && MaybeOwnPost(c, issue.Side, me, posted))
+                .Where(c => c.Id > (issue.LastComment ?? 0) && c.Created > at - PostHold && MaybeOwnPost(c, issue, me, posted))
                 .Select(c => (long?)c.Id)
                 .Min()
             : null;
@@ -438,14 +447,15 @@ public static class TaskIssues
             ? !HasMarker(review.Body, ownMarker) || !string.Equals(review.Login, me, StringComparison.OrdinalIgnoreCase)
             : !string.Equals(review.Login, me, StringComparison.OrdinalIgnoreCase));
 
-    // A comment the other side's rule counts only because this task was not told it posted it: trusted, unmarked, under
-    // this machine's own login, on a side other than Author, and not among `posted` (review finding 1, Step's hold).
-    static bool MaybeOwnPost(IssueComment comment, IssueSide side, string me, IReadOnlySet<long>? posted) =>
-        side != IssueSide.Author
-        && Trusted(comment)
-        && !HasMarker(comment.Body)
-        && string.Equals(comment.Login, me, StringComparison.OrdinalIgnoreCase)
-        && !(posted?.Contains(comment.Id) ?? false);
+    // A comment the other side's rule counts only because this task may not have been told yet that it posted it: under
+    // this machine's own login and, without being among `posted`, the other side's (review finding 1, Step's hold). That
+    // covers the unmarked comment on any side but Author, as before, and since Deskbar-reports #114 also a comment under
+    // this login carrying a marker other than this side's: a session that wrote the wrong marker is told it posted the
+    // comment by the hook, and the hold gives the hook its time. Such a comment from a second session of this login is
+    // the other side's after all, and reaches its session one look later.
+    static bool MaybeOwnPost(IssueComment comment, TaskIssue issue, string me, IReadOnlySet<long>? posted) =>
+        string.Equals(comment.Login, me, StringComparison.OrdinalIgnoreCase)
+        && FromOtherSide(comment, issue.Side, me, issue.Link.Kind, posted, issue.Clicked, issue.Reviews);
 
     /// <summary>
     /// A comment's text as Deskbar shows and sends it: the marker line, first or last, taken off. A review with no text of
