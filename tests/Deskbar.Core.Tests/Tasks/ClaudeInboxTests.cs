@@ -162,7 +162,8 @@ public sealed class ClaudeInboxTests
         public TaskService Tasks { get; }
         public ClaudeInbox Poll { get; }
 
-        public Inbox(Func<TaskBoard, TaskBoard>? arrange = null, Action<Hub>? hub = null)
+        // `sole`: this PC is the login's main PC since MainSince, the only one that claims (Deskbar task ee1dd4d3).
+        public Inbox(Func<TaskBoard, TaskBoard>? arrange = null, Action<Hub>? hub = null, bool sole = false)
         {
             Clock.AdvanceTo(Made.UtcTicks);
             hub?.Invoke(GitHub);
@@ -177,7 +178,8 @@ public sealed class ClaudeInboxTests
                     return Place;
                 },
                 () => LeftAlone, key => LeftAlone.Add(key), (task, folder) => Starts.Add((task, folder)),
-                Clock, Scheduler.Immediate, trace: Traces.Add, read: GitHub.Read);
+                Clock, Scheduler.Immediate, trace: Traces.Add, read: GitHub.Read,
+                mainSince: () => sole ? Maybe.From(MainSince) : Maybe<DateTimeOffset>.None);
         }
 
         // The first tick runs at once; this lets it (and anything it scheduled) happen.
@@ -928,6 +930,140 @@ public sealed class ClaudeInboxTests
         Assert.True(inbox.Tasks.Board.Tasks.Single().Unclaimed);
         Assert.Empty(inbox.LeftAlone);
         Assert.Empty(inbox.Starts);
+    }
+
+    // MAIN PC AND CLAIMS LEFT OVER FROM BEFORE (Deskbar task ee1dd4d3, stock PR 754). Another PC of this login claimed the
+    // thread before this PC was made the main one; its author answered afterwards. The main PC takes it over: its own claim,
+    // a task, a session, and the comment watch starting at the old claim so the answer reaches the session.
+    static readonly DateTimeOffset OldClaim = Made - TimeSpan.FromDays(2);
+
+    // When the person made this PC the main one: after OldClaim, before the tests' questions.
+    static readonly DateTimeOffset MainSince = Made - TimeSpan.FromDays(1);
+
+    static IssueComment StaleClaim(Hub h, long id = 7) => h.Claim(OtherPc, id) with { Created = OldClaim };
+
+    // The other PC's session answered the question after it; the author said thanks after that, then asked again.
+    [Fact]
+    public void Main_pc_takes_over_only_what_was_asked_after_the_other_pcs_session_last_answered()
+    {
+        using var inbox = new Inbox(hub: h =>
+        {
+            h.Assigned = Threads(Thread(Pull5, Made));
+            h.On(Pull5).Add(StaleClaim(h));
+            h.On(Pull5).Add(new IssueComment(20, Colleague, "Please review.", "https://example.test/c20", OldClaim.AddMinutes(1), "MEMBER"));
+            h.On(Pull5).Add(new IssueComment(30, Me, "Reviewed: two findings.", "https://example.test/c30", OldClaim.AddMinutes(30), "MEMBER"));
+        }, sole: true);
+        inbox.First();
+        Assert.Empty(inbox.Tasks.Board.Tasks);
+        Assert.DoesNotContain(inbox.GitHub.Calls, c => c.StartsWith("post ", StringComparison.Ordinal));
+
+        inbox.GitHub.On(Pull5).Add(new IssueComment(40, Colleague, "Both fixed.", "https://example.test/c40", Made - TimeSpan.FromHours(1), "MEMBER"));
+        inbox.GitHub.Assigned = Threads(Thread(Pull5, Made + TimeSpan.FromMinutes(1)));
+        inbox.Next();
+        var task = Assert.Single(Taking(inbox, Pull5));
+        Assert.Equal(OldClaim.AddMinutes(30), Assert.Single(task.Issues, i => i.Side == IssueSide.Picked).Since);
+    }
+
+    // Another PC of this login claimed AFTER this PC became main (Start pressed there): that is its live work, a rival.
+    [Fact]
+    public void Main_pc_still_leaves_a_claim_another_pc_of_the_login_made_after_it_became_main()
+    {
+        using var inbox = new Inbox(hub: h =>
+        {
+            h.Assigned = Threads(Thread(Pull5, Made));
+            h.On(Pull5).Add(h.Claim(OtherPc, 7) with { Created = MainSince.AddHours(1) });
+            h.On(Pull5).Add(new IssueComment(60, Colleague, "Fixed, please look again.", "https://example.test/c60", Made - TimeSpan.FromHours(3), "MEMBER"));
+        }, sole: true);
+        inbox.First();
+        Assert.Empty(inbox.Tasks.Board.Tasks);
+        Assert.DoesNotContain(inbox.GitHub.Calls, c => c.StartsWith("post ", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Main_pc_takes_over_a_thread_another_pc_of_the_login_claimed_once_it_was_asked_since()
+    {
+        using var inbox = new Inbox(hub: h =>
+        {
+            h.Assigned = Threads(Thread(Pull5, Made));
+            h.On(Pull5).Add(StaleClaim(h));
+            h.On(Pull5).Add(new IssueComment(60, Colleague, "All three are addressed.", "https://example.test/c60", Made - TimeSpan.FromHours(3), "MEMBER"));
+        }, sole: true);
+        inbox.First();
+        var task = Assert.Single(Taking(inbox, Pull5));
+        Assert.Equal(OldClaim, Assert.Single(task.Issues, i => i.Side == IssueSide.Picked).Since);
+        Assert.Contains("All three are addressed.", task.Description);
+        Assert.Contains(inbox.GitHub.On(Pull5), c => InboxRules.ClaimOf(c.Body) == Maybe.From(ThisPc));
+        Assert.DoesNotContain(inbox.GitHub.Calls, c => c.StartsWith("delete ", StringComparison.Ordinal));
+        Assert.Single(inbox.Starts);
+    }
+
+    // The same leftover claim with nothing asked since: the other PC's board took it and may have finished it, so nothing is
+    // posted or made, and the same updated_at costs no call on the next tick.
+    [Fact]
+    public void Main_pc_leaves_a_leftover_claim_alone_while_nothing_was_asked_since()
+    {
+        using var inbox = new Inbox(hub: h =>
+        {
+            h.Assigned = Threads(Thread(Pull5, Made));
+            h.On(Pull5).Add(StaleClaim(h));
+        }, sole: true);
+        inbox.First();
+        Assert.Empty(inbox.Tasks.Board.Tasks);
+        Assert.DoesNotContain(inbox.GitHub.Calls, c => c.StartsWith("post ", StringComparison.Ordinal));
+        inbox.GitHub.Calls.Clear();
+        inbox.Next();
+        Assert.Equal(["assigned"], inbox.GitHub.Calls);
+    }
+
+    // A thread this PC lost before it was the main one sits in the left-alone memory. On the main PC that memory keeps it out
+    // no longer: the look finds the leftover claim and the question since, and the thread is taken.
+    [Fact]
+    public void Main_pc_looks_again_at_a_thread_it_left_alone_after_losing_to_another_pc_of_the_login()
+    {
+        using var inbox = new Inbox(hub: h =>
+        {
+            h.Assigned = Threads(Thread(Pull5, Made));
+            h.On(Pull5).Add(StaleClaim(h));
+            h.On(Pull5).Add(new IssueComment(60, Colleague, "Fixed, please look again.", "https://example.test/c60", Made - TimeSpan.FromHours(3), "MEMBER"));
+        }, sole: true);
+        inbox.LeftAlone.Add(Pull5.Key);
+        inbox.First();
+        Assert.Single(Taking(inbox, Pull5));
+    }
+
+    // Not the main PC: the left-alone memory and another PC's claim still count, as before.
+    [Fact]
+    public void A_pc_that_is_not_main_still_leaves_a_thread_it_lost()
+    {
+        using var inbox = new Inbox(hub: h =>
+        {
+            h.Assigned = Threads(Thread(Pull5, Made));
+            h.On(Pull5).Add(StaleClaim(h));
+            h.On(Pull5).Add(new IssueComment(60, Colleague, "Fixed, please look again.", "https://example.test/c60", Made - TimeSpan.FromHours(3), "MEMBER"));
+        });
+        inbox.First();
+        Assert.Empty(inbox.Tasks.Board.Tasks);
+        Assert.Contains(Pull5.Key, inbox.LeftAlone);
+    }
+
+    // A colleague's main PC is a real rival: its claim under another login still wins on the main PC, and the loss is
+    // remembered at the thread's updated_at, so the next tick makes no call for it although the memory keeps nothing out.
+    [Fact]
+    public void Main_pc_still_loses_to_another_logins_claim_and_does_not_look_every_minute()
+    {
+        using var inbox = new Inbox(hub: h =>
+        {
+            h.Assigned = Threads(Thread(Issue3, Made));
+            h.RivalLogin = Colleague;
+            h.On(Issue3).Add(h.Claim(OtherPc, 7));
+        }, sole: true);
+        inbox.First();
+        Assert.Empty(inbox.Tasks.Board.Tasks);
+        Assert.DoesNotContain(inbox.GitHub.Calls, c => c.StartsWith("post ", StringComparison.Ordinal));
+        Assert.Contains(Issue3.Key, inbox.LeftAlone);
+        inbox.GitHub.Calls.Clear();
+        inbox.Next();
+        Assert.Equal(["assigned"], inbox.GitHub.Calls);
     }
 
     [Fact]

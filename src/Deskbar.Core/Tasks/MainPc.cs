@@ -24,6 +24,12 @@ namespace Deskbar.Core.Tasks;
 // A PC that runs sessions for another one (AppState.RemoteServer) is never main, paired or not (the person, 2026-12-14:
 // "only one deskbar is primary and the remote pc is never it"): it cannot be picked, and should it be named by a gist a
 // PC wrote before its role was switched on, its inbox stays off all the same (AppState.ClaudeInboxInEffect).
+//
+// CLAIMS LEFT OVER FROM BEFORE (Deskbar task ee1dd4d3). Threads another PC of the login claimed before the person picked a
+// main PC stayed on that PC's board, and the main PC remembered them as lost for good (AppState.InboxLeftAlone): stock PR
+// 754's author answered on 2026-12-15 and only IT-PC094's board heard it. On the main PC another machine's claim under this
+// login therefore counts for nothing, and such a thread is taken over once something is asked on it after that claim
+// (ClaudeInbox's `sole`, InboxRules.EarliestClaim and StaleClaimAt).
 public sealed record MainPcMark(
     [property: JsonPropertyName("machineId")] Guid MachineId,
     [property: JsonPropertyName("name")] string Name,

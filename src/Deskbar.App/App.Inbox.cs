@@ -52,7 +52,15 @@ public partial class App
             // Start's claim on a click-made task reads the thread again first (labels, assignees), with the same gh read
             // the Start a Deskbar task button uses (task issue spec, "The button" step 4; ClaudeInbox.ClaimForStart).
             read: GitHubCli.Thread,
-            names: personNames);
+            names: personNames,
+            // While `enabled` holds, since when this PC is main (the gist's setAt): no other PC of this login claims after
+            // that, so another machine's claim under this login from before it is left over and no longer keeps a thread off
+            // this board (Deskbar task ee1dd4d3, stock PR 754). Start's claim reads it too: pressed on the main PC, such a
+            // claim does not count. Unknown (a state.json from before MainPcSetAt was kept), every claim counts as before.
+            mainSince: () => MainPcKnown && workspaces.State.ClaudeInboxInEffect(workspaces.MachineId())
+                && workspaces.State.MainPcSetAt is { } since
+                ? Maybe.From(since)
+                : Maybe<DateTimeOffset>.None);
 
     // Where a thread of a repository goes, for the inbox and for the "Start a Deskbar task" button alike (one helper, so the two
     // cannot drift): InboxPlacement over the workspaces as the misfiled-task offer sees them and the board's session folders.

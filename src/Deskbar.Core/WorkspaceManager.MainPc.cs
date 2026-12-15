@@ -18,9 +18,10 @@ public sealed partial class WorkspaceManager
         var id = mark.Map(m => (Guid?)m.MachineId).GetValueOrDefault();
         var name = mark.Map(m => (string?)m.Name).GetValueOrDefault();
         var gist = gistId.Map(g => (string?)g).GetValueOrDefault();
-        var same = State.MainPcId == id && State.MainPcName == name && State.MainPcGistId == gist;
+        var setAt = mark.Map(m => (DateTimeOffset?)m.SetAt).GetValueOrDefault();
+        var same = State.MainPcId == id && State.MainPcName == name && State.MainPcGistId == gist && State.MainPcSetAt == setAt;
         var fresh = State.MainPcReadAt is { } read && now - read < TimeSpan.FromHours(1);
         if (same && fresh) return;
-        Persist(State with { MainPcId = id, MainPcName = name, MainPcGistId = gist, MainPcReadAt = now });
+        Persist(State with { MainPcId = id, MainPcName = name, MainPcGistId = gist, MainPcReadAt = now, MainPcSetAt = setAt });
     }
 }

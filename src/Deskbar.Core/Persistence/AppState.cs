@@ -477,12 +477,16 @@ public sealed record AppState(
     //   MainPcName    its machine name, for Manage's line; null with the id.
     //   MainPcReadAt  when the gist was last read successfully; null before the first read, so Manage can tell "not read
     //                 yet" from "nobody picked".
+    //   MainPcSetAt   when the person made that PC main (MainPcMark.SetAt). The Claude inbox on the main PC counts another
+    //                 machine's claim under the login from before this as left over (Deskbar task ee1dd4d3); null in a
+    //                 state.json from before it was kept, until the next read fills it in, and then every claim counts.
     //   MainPcGistId  the gist's id once found or made, so a read is one call rather than a search of every gist; null
     //                 until then, and dropped when the gist is gone.
     // All null in every state.json that predates the main PC, which reads as "nobody picked": no inbox until the person picks.
     public Guid? MainPcId { get; init; }
     public string? MainPcName { get; init; }
     public DateTimeOffset? MainPcReadAt { get; init; }
+    public DateTimeOffset? MainPcSetAt { get; init; }
     public string? MainPcGistId { get; init; }
 
     // "Root folder for remote work": where the server puts the work the other PC sends. Null until set.
