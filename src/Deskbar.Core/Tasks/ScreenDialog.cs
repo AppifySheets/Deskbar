@@ -52,7 +52,8 @@ namespace Deskbar.Core.Tasks;
 // with two options or more AND a footer within a few lines under the run that names a key ("enter to ...", "esc to ...").
 // The footer is what keeps the idle prompt out: its input line also starts with "❯ ", but nothing under it says "esc to".
 // Its text is the lines above the options up to the rule the dialog is drawn under (a run of ▔, ─ or ━, which the first
-// line often shares with the headline, as above), at most TextLines of them.
+// line often shares with the headline, as above), at most TextLines of them, not counting the dashed rules (╌) a
+// permission dialog draws around its command, which are dropped (see TextAbove).
 //
 // THE CLICK. The answer is pressed through a hidden attach (the app's ClaudeAttach, as ModeSwitch does): arrow keys move
 // the cursor, and the screen is read again after every press rather than counting presses in advance, because a press
@@ -63,7 +64,7 @@ public sealed record ScreenDialog(IReadOnlyList<string> Text, IReadOnlyList<stri
     public const string Cursor = "❯";
 
     /// <summary>The most lines of the dialog's own text kept above its options.</summary>
-    public const int TextLines = 12;
+    public const int TextLines = 16;
 
     /// <summary>How many lines of the screen's end are looked at: a dialog is drawn at the bottom.</summary>
     const int Tail = 40;
@@ -119,19 +120,31 @@ public sealed record ScreenDialog(IReadOnlyList<string> Text, IReadOnlyList<stri
 
     // The dialog's own lines above its options: up to the rule it is drawn under (whose line may carry the headline after
     // the rule), at most TextLines, with runs of blank lines folded into one and none at either end.
+    //
+    // A Bash permission dialog draws its command between two dashed rules (runs of ╌) and puts a bar (│) in front of each
+    // line of the command and of a hook's message. Measured on IT-PC094 on 2026-12-15 (Deskbar task c13208cc), the card
+    // quoted both as they were: each dashed rule became a line of 200 dashes that wrapped three times, the bars came out as
+    // stray pipes, and the two rules used up the TextLines, so the "Bash command" headline above them was cut. The dashed
+    // rules are dropped here (they separate parts of the dialog, they are not the rule it is drawn under, so the text goes
+    // on past them and they do not count toward TextLines), and a leading bar is taken off its line.
     static IReadOnlyList<string> TextAbove(IReadOnlyList<string> lines, int optionsStart)
     {
-        var taken = Enumerable.Range(0, optionsStart).Reverse()
-            .Select(i => lines[i])
-            .TakeWhile(line => !IsRule(line.Trim()))
-            .Take(TextLines)
+        // Indexes, bottom up, of the lines up to the rule the dialog is drawn under, dashed rules included.
+        var reach = Enumerable.Range(0, optionsStart).Reverse()
+            .TakeWhile(i => !IsRule(lines[i].Trim()))
             .ToList();
-        // The rule's own line, when the headline shares it ("▔▔▔▔  This session belongs to another account").
-        var ruleAt = optionsStart - taken.Count - 1;
-        var headline = taken.Count < TextLines && ruleAt >= 0 && AfterRule(lines[ruleAt].Trim()) is { Length: > 0 } after
+        var taken = reach
+            .Where(i => !IsDashedRule(lines[i].Trim()))
+            .Take(TextLines)
+            .Select(i => lines[i])
+            .ToList();
+        // The rule's own line, when the headline shares it ("▔▔▔▔  This session belongs to another account"), and only when
+        // every line between it and the options was taken.
+        var ruleAt = optionsStart - reach.Count - 1;
+        var headline = taken.Count == reach.Count(i => !IsDashedRule(lines[i].Trim())) && ruleAt >= 0 && AfterRule(lines[ruleAt].Trim()) is { Length: > 0 } after
             ? new[] { after }
             : Array.Empty<string>();
-        var text = headline.Concat(taken.AsEnumerable().Reverse().Select(line => line.Trim())).ToList();
+        var text = headline.Concat(taken.AsEnumerable().Reverse().Select(line => Unbarred(line.Trim()))).ToList();
         return text
             .Where((line, i) => line.Length > 0 || (i > 0 && text[i - 1].Length > 0))
             .SkipWhile(line => line.Length == 0)
@@ -146,6 +159,15 @@ public sealed record ScreenDialog(IReadOnlyList<string> Text, IReadOnlyList<stri
         IsRule(line) && new string(line.SkipWhile(RuleChars.Contains).ToArray()).Trim() is var rest && rest.Any(char.IsLetterOrDigit) ? rest : "";
 
     static readonly HashSet<char> RuleChars = ['▔', '─', '━', '═', '▁', '-', '╭', '╰', '┌', '└'];
+
+    // A dashed rule inside a dialog, a line of nothing but dashes (╌ measured, its kin taken with it): it separates the
+    // command from the rest and is dropped from the text (see TextAbove).
+    static bool IsDashedRule(string line) => line.Length >= 3 && line.All(DashedChars.Contains);
+
+    static readonly HashSet<char> DashedChars = ['╌', '╍', '┄', '┅', '┈', '┉'];
+
+    // A line with the bar Claude Code draws in front of a quoted command or a hook's message ("│ cd ..."), without it.
+    static string Unbarred(string line) => line.StartsWith('│') ? line[1..].Trim() : line;
 
     /// <summary>
     /// The key that moves the cursor one step toward option <paramref name="target"/>, none once it is there. Asked again

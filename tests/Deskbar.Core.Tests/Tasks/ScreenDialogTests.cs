@@ -87,6 +87,42 @@ public class ScreenDialogTests
         Assert.Equal("Bash command", dialog.Text[0]);
     }
 
+    // Deskbar task c13208cc: a Bash permission dialog with a hook's confirmation, as the card quoted it on 2026-12-15 on
+    // IT-PC094. The command sits between two dashed rules (╌) and it and the hook's message carry a bar (│) in front. The
+    // card showed the rules as wrapped lines of dashes and the bars as pipes, and lost the "Bash command" headline to the
+    // line cap. The text keeps the headline and the words, without the rules or the bars.
+    [Fact]
+    public void A_permission_dialog_loses_its_dashed_rules_and_bars_but_keeps_its_headline()
+    {
+        var dashes = new string('╌', 200);
+        var screen =
+            new string('─', 200) + "\n" +
+            " Bash command\n\n" +
+            "   List production databases\n\n" +
+            "   " + dashes + "\n" +
+            "   │ cd \"D:/repo\" && dotnet script .claude/scripts/prod-sql-read.csx -- --db master \"select name from\n" +
+            "   │  sys.databases order by name\" 2>&1 | tail -30\n" +
+            "   " + dashes + "\n\n" +
+            "   │ Hook PreToolUse:Bash requires confirmation for this command:\n" +
+            "   │ prod-sql-read.csx must be run as: dotnet script .claude/scripts/prod-sql-read.csx -- <options> <sql>\n" +
+            "   settings.json to update hooks\n\n" +
+            " Do you want to proceed?\n" +
+            " ❯ 1. Yes\n" +
+            "   2. No\n\n" +
+            " tab to amend · ctrl+x r to report unwanted prompt · esc to cancel";
+        var dialog = ScreenDialog.Of(screen).Value;
+        Assert.Equal(new[]
+        {
+            "Bash command", "", "List production databases", "",
+            "cd \"D:/repo\" && dotnet script .claude/scripts/prod-sql-read.csx -- --db master \"select name from",
+            "sys.databases order by name\" 2>&1 | tail -30", "",
+            "Hook PreToolUse:Bash requires confirmation for this command:",
+            "prod-sql-read.csx must be run as: dotnet script .claude/scripts/prod-sql-read.csx -- <options> <sql>",
+            "settings.json to update hooks", "", "Do you want to proceed?",
+        }, dialog.Text);
+        Assert.Equal(new[] { "1. Yes", "2. No" }, dialog.Options);
+    }
+
     [Fact]
     public void A_step_goes_toward_the_option_picked_and_stops_on_it()
     {
