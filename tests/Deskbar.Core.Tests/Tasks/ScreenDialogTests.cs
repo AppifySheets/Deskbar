@@ -39,21 +39,19 @@ public class ScreenDialogTests
     [Fact]
     public void The_account_picker_is_read_with_its_headline_lines_and_four_options()
     {
+        // Arrays apart from the tuple: a tuple compares the arrays it holds by reference.
         var dialog = ScreenDialog.Of(AccountPicker).Value;
-        Assert.Equal(
-            (new[] { "This session belongs to another account", "", "Started as    a@example.com", "Logged in as  b@example.com (Org)" },
-             new[] { "Exit Claude Code", "Change login", "Copy to b@example.com (Org) and continue", "Continue, and don't ask again for a@example.com → b@example.com (Org)" },
-             0, true),
-            (dialog.Text.ToArray(), dialog.Options.ToArray(), dialog.Selected, dialog.OtherAccount));
+        Assert.Equal(new[] { "This session belongs to another account", "", "Started as    a@example.com", "Logged in as  b@example.com (Org)" }, dialog.Text);
+        Assert.Equal(new[] { "Exit Claude Code", "Change login", "Copy to b@example.com (Org) and continue", "Continue, and don't ask again for a@example.com → b@example.com (Org)" }, dialog.Options);
+        Assert.Equal((0, true), (dialog.Selected, dialog.OtherAccount));
     }
 
     [Fact]
     public void The_confirm_is_read_with_the_cursor_on_its_second_option()
     {
         var dialog = ScreenDialog.Of(Confirm).Value;
-        Assert.Equal(
-            ("Continue this session as b@example.com (Org)?", new[] { "Continue", "Go Back" }, 1, false),
-            (dialog.Text[0], dialog.Options.ToArray(), dialog.Selected, dialog.OtherAccount));
+        Assert.Equal(new[] { "Continue", "Go Back" }, dialog.Options);
+        Assert.Equal(("Continue this session as b@example.com (Org)?", 1, false), (dialog.Text[0], dialog.Selected, dialog.OtherAccount));
     }
 
     [Fact]
@@ -84,9 +82,8 @@ public class ScreenDialogTests
             "   3. No, and tell Claude what to do differently (esc)\n\n" +
             " Esc to cancel";
         var dialog = ScreenDialog.Of(screen).Value;
-        Assert.Equal(
-            (new[] { "1. Yes", "2. Yes, and don't ask again for git push commands in E:\\repo", "3. No, and tell Claude what to do differently (esc)" }, "Do you want to proceed?"),
-            (dialog.Options.ToArray(), dialog.Text[^1]));
+        Assert.Equal(new[] { "1. Yes", "2. Yes, and don't ask again for git push commands in E:\\repo", "3. No, and tell Claude what to do differently (esc)" }, dialog.Options);
+        Assert.Equal("Do you want to proceed?", dialog.Text[^1]);
         Assert.Equal("Bash command", dialog.Text[0]);
     }
 
