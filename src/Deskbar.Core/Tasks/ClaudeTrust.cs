@@ -79,6 +79,38 @@ public static class ClaudeTrust
             .GetValueOrDefault(false);
 
     /// <summary>
+    /// Whether Claude Code would start in a folder without asking, by <paramref name="json"/> (the text of .claude.json),
+    /// parsed once here and asked per folder: the folder or any folder above it has an entry with
+    /// <c>hasTrustDialogAccepted</c> true under any of its <see cref="Keys"/>. Looser than <see cref="IsAccepted"/>,
+    /// which asks for every spelling, because this predicts a start rather than checks Deskbar's own write.
+    /// </summary>
+    // WHY THE INBOX ASKS (Deskbar task 2ee391df): a thread with no known checkout now starts in a clone found beside the
+    // known ones, or in the folder that holds them (InboxPlacement steps 3 and 4). Deskbar never trusts such a folder
+    // itself (the policy above: it was guessed, not picked), and a background start in an untrusted folder fails with
+    // nobody to answer the prompt. So those steps only take a folder Claude Code already trusts, and otherwise the task
+    // stays the person's, as before.
+    public static Func<string, bool> TrustedBy(string? json)
+    {
+        var projects = Parse(json).Map(root => root["projects"] as JsonObject).GetValueOrDefault();
+        bool Accepted(string key) =>
+            projects is not null && projects.TryGetPropertyValue(key, out var entry) && entry is JsonObject found
+            && found["hasTrustDialogAccepted"] is JsonValue value && value.TryGetValue<bool>(out var accepted) && accepted;
+        return folder => Ancestors(Key(folder)).Any(at => Keys(at).Any(Accepted));
+    }
+
+    // A key and every key above it, the drive's root last ("E:/repos/x", "E:/repos", "E:/").
+    static IEnumerable<string> Ancestors(string key)
+    {
+        for (var at = key; at.Length > 0;)
+        {
+            yield return at;
+            var cut = at.TrimEnd('/').LastIndexOf('/');
+            if (cut < 0 || IsDrive(at.TrimEnd('/'))) yield break;
+            at = Key(at[..cut]);
+        }
+    }
+
+    /// <summary>
     /// The text of .claude.json with <paramref name="folder"/> trusted: under each of its <see cref="Keys"/>, the entry
     /// made when there is none and <c>hasTrustDialogAccepted</c> set to true on it, everything else as it was. A missing
     /// or empty text is a new file holding only that. Text that is not a JSON object is a failure, never overwritten: it
