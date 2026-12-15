@@ -158,6 +158,14 @@ public sealed class ManagerActions : IDisposable
     DateTimeOffset lastScan = DateTimeOffset.MinValue;
     // When the Inspect being handled began to wait for its fresh scan; null while none waits. `scheduler` only.
     DateTimeOffset? inspectSince;
+    // When the user last asked for an Inspect (UTC ticks, written from any thread): a request no tick could take for
+    // InspectStale (no manager listed, Claude sessions off) is dropped rather than delivered hours later.
+    long inspectAskedAt;
+    // The findings already handed to the manager by a sweep, by Finding.Key (TaskInspection.Unreported). `scheduler` only.
+    IReadOnlyDictionary<string, DateTimeOffset> reported = new Dictionary<string, DateTimeOffset>();
+
+    /// <summary>An Inspect no tick could deliver within this long is dropped: the user asked for it now, not later.</summary>
+    public static readonly TimeSpan InspectStale = TimeSpan.FromMinutes(10);
 
     /// <summary>How long an Inspect waits for its fresh GitHub snapshot before it goes with the last one it has.</summary>
     public static readonly TimeSpan InspectWait = TimeSpan.FromMinutes(2);
@@ -730,6 +738,7 @@ public sealed class ManagerActions : IDisposable
     {
         if (manager.State.Manager is not { } record || record.Day != today()) return Result.Failure("there is no manager session today; open it with the Manager button first");
         if (tasks is null || inbox is null) return Result.Failure("the task board is not loaded");
+        Interlocked.Exchange(ref inspectAskedAt, DateTimeOffset.UtcNow.UtcTicks);
         Interlocked.Exchange(ref inspectAsked, 1);
         trace?.Invoke($"manager: inspection queued for {record.SessionId}");
         return Result.Success();
@@ -741,9 +750,20 @@ public sealed class ManagerActions : IDisposable
     bool InspectionReady()
     {
         if (Volatile.Read(ref inspectAsked) == 0) return false;
-        inspectSince ??= scheduler.Now;
-        var fresh = Volatile.Read(ref issues) is { } snapshot && scheduler.Now - snapshot.At < SnapshotFresh;
-        if (!fresh && scheduler.Now - inspectSince.Value < InspectWait && (ScanIssuesIfDue(force: scheduler.Now == inspectSince.Value) || Volatile.Read(ref scanning) == 1))
+        // Read the clock once (review: two reads of a real clock never compare equal, so the first tick never forced
+        // the scan).
+        var now = scheduler.Now;
+        if (now - new DateTimeOffset(Interlocked.Read(ref inspectAskedAt), TimeSpan.Zero) > InspectStale + InspectWait)
+        {
+            trace?.Invoke("manager: an inspection nobody could deliver in time was dropped");
+            inspectSince = null;
+            Interlocked.Exchange(ref inspectAsked, 0);
+            return false;
+        }
+        var first = inspectSince is null;
+        inspectSince ??= now;
+        var fresh = Volatile.Read(ref issues) is { } snapshot && now - snapshot.At < SnapshotFresh;
+        if (!fresh && now - inspectSince.Value < InspectWait && (ScanIssuesIfDue(force: first) || Volatile.Read(ref scanning) == 1))
             return false;
         inspectSince = null;
         return Interlocked.Exchange(ref inspectAsked, 0) == 1;
@@ -827,6 +847,8 @@ public sealed class ManagerActions : IDisposable
             var slots = sessions.Slots();
             var (running, cap) = (slots.Running, slots.Cap);
             trace?.Invoke($"manager: inspection woke {record.SessionId} with {findings.Count} findings");
+            // An Inspect hands every finding, and they count as handed: the next sweep does not repeat them.
+            reported = TaskInspection.Unreported(findings, reported, scheduler.Now).Reported;
             Wake(record, TaskInspection.Message(findings, running, cap), record, listed, WakeReason.ManagerInspect);
             return;
         }
@@ -984,12 +1006,16 @@ public sealed class ManagerActions : IDisposable
         // not tried again on every fifteen second tick.
         nextSweepTry = scheduler.Now + SweepRetry;
         trace?.Invoke($"manager: timed sweep of {record.SessionId}, its conversation began {(record.Began ?? record.Since):O}");
-        // The inspector's findings ride the sweep (task 9a61011a): the fresh manager acts on them in its first turn.
-        var findings = Findings(listed);
+        // The inspector's findings ride the sweep (task 9a61011a): the fresh manager acts on them in its first turn. Only
+        // those not handed over within TaskInspection.RepeatAfter, so one the manager or the user chose to leave does not
+        // come back every three hours (review finding). Remembered only once the sweep started, so a failed one hands them
+        // over on its next try.
+        var (findings, next) = TaskInspection.Unreported(Findings(listed), reported, scheduler.Now);
         var slots = sessions.Slots();
         var (running, cap) = (slots.Running, slots.Cap);
         if (findings.Count > 0) trace?.Invoke($"manager: the sweep carries {findings.Count} inspector findings");
         return ClearWith(ManagerSweep.Message(tasks.Board, TaskInspection.Section(findings, running, cap)), Due)
+            .Tap(() => reported = next)
             .TapError(e => trace?.Invoke($"manager: the timed sweep did not start: {e}"))
             .IsSuccess;
     }

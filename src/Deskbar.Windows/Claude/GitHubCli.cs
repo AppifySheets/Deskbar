@@ -239,10 +239,15 @@ public static partial class GitHubCli
         var assigned = await Threads("inspect:assigned", "issues?filter=assigned&state=open&per_page=100")
             .Map(lines => InboxRules.ParseThreads(lines, false));
         if (assigned.IsFailure) return Result.Failure<IssueSnapshot>(assigned.Error);
+        // The assigned threads labelled claude are the Claude inbox's (IssueSnapshot.InboxOwns). Asked under a key of
+        // the inspector's own: the inbox's "assigned" ETag cache is never touched.
+        var inboxOwns = await Threads("inspect:assigned-claude", "issues?filter=assigned&state=open&labels=claude&per_page=100")
+            .Map(lines => InboxRules.ParseThreads(lines, false));
+        if (inboxOwns.IsFailure) return Result.Failure<IssueSnapshot>(inboxOwns.Error);
         var unassigned = new List<InboxThread>();
         foreach (var repo in repos.Select(r => r.Split('/')).Where(parts => parts.Length == 2))
             (await Intake(repo[0], repo[1])).Tap(unassigned.AddRange);
-        return new IssueSnapshot(DateTimeOffset.Now, assigned.Value, unassigned);
+        return new IssueSnapshot(DateTimeOffset.Now, assigned.Value, unassigned) { InboxOwns = inboxOwns.Value };
     }
 
     // One inbox question (a list of up to 100 threads per page): asked with the last answer's ETag (Conditional, Deskbar

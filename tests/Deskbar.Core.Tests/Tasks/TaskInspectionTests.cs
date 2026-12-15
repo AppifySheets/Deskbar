@@ -273,6 +273,37 @@ public sealed class TaskInspectionTests
         Assert.Contains("Team intake", section);
     }
 
+    // The assigned threads labelled claude are the Claude inbox's, also those it leaves alone on purpose.
+    [Fact]
+    public void TheInboxsOwnThreadsAreNot() =>
+        Assert.Empty(Find(Facts([], At(2)) with
+        {
+            Issues = new IssueSnapshot(At(2), [Thread(Issue, 2)], []) { InboxOwns = [Thread(Issue, 2)] },
+        }));
+
+    // A snapshot from a scan long ago (gh signed out since) is no evidence of anything now.
+    [Fact]
+    public void AStaleSnapshotGivesNoIssueFindings() =>
+        Assert.Empty(Find(Facts([], At(4)) with { Issues = new IssueSnapshot(At(2), [Thread(Issue, 2)], []) }));
+
+    // A finding handed to the manager is not handed again within a day; a new one is.
+    [Fact]
+    public void ASweepHandsEachFindingOnceADay()
+    {
+        var finding = new Finding(FindingKind.HeldWake, id1, "x");
+        var (first, reported) = TaskInspection.Unreported([finding], new Dictionary<string, DateTimeOffset>(), At(0));
+        Assert.Single(first);
+        var (again, kept) = TaskInspection.Unreported([finding, new Finding(FindingKind.Stuck, id1, "y")], reported, At(3));
+        Assert.Equal(FindingKind.Stuck, Assert.Single(again).Kind);
+        Assert.Single(TaskInspection.Unreported([finding], kept, At(25)).Fresh);
+    }
+
+    // Findings with no task are told apart by their repository or link.
+    [Fact]
+    public void AFindingWithNoTaskIsKeyedByItsSubject() =>
+        Assert.NotEqual(new Finding(FindingKind.RedMainUntaken, Maybe<Guid>.None, "a/b main red").Key,
+            new Finding(FindingKind.RedMainUntaken, Maybe<Guid>.None, "a/c main red").Key);
+
     // --- the messages ----------------------------------------------------------------------------------------------
 
     [Fact]
