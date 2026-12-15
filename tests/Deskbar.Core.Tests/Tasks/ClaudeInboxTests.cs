@@ -171,9 +171,9 @@ public sealed class ClaudeInboxTests
             Tasks.WatchNudges.Subscribe(Nudges.Add);
             Poll = new ClaudeInbox(Tasks, GitHub.AskAssigned, GitHub.AskIntake, GitHub.AskAssignedBy, GitHub.Look, GitHub.Post,
                 GitHub.Delete, GitHub.AssignSelf, GitHub.UnassignSelf, () => Task.FromResult(Result.Success(Me)), ThisPc, "THIS-PC",
-                () => IntakeRepos, repo =>
+                () => IntakeRepos, repos =>
                 {
-                    Placed.Add(repo);
+                    Placed.Add(repos[0]);
                     return Place;
                 },
                 () => LeftAlone, key => LeftAlone.Add(key), (task, folder) => Starts.Add((task, folder)),

@@ -237,6 +237,13 @@ public static class InboxRules
         $"{assigner} assigned [{link.Repo} #{link.Number}]({link.Url}) to your Claude.";
 
     /// <summary>
+    /// What the taken line adds when no clone of <paramref name="repo"/> was found and the session starts in the folder that
+    /// holds the user's clones instead (InboxPlacement step 4, Deskbar task 2ee391df): the session reads it on joining.
+    /// </summary>
+    public static string NoCloneLine(string repo, string folder) =>
+        $"No clone of {repo} was found on this PC, so the session starts in {folder}: clone it there if the work needs its code.";
+
+    /// <summary>
     /// The description of a task the inbox made: its <see cref="Heading"/> (the tracker key, the thread's number and
     /// link, who wrote it and who assigned it), then the question (the issue's body, or for a pull request the asker's
     /// newest comment, which the inbox hands in as the thread's body). An empty question leaves its paragraph out.

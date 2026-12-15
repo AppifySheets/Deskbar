@@ -57,8 +57,8 @@ public partial class App
     // Where a thread of a repository goes, for the inbox and for the "Start a Deskbar task" button alike (one helper, so the two
     // cannot drift): InboxPlacement over the workspaces as the misfiled-task offer sees them and the board's session folders.
     // Reachable first: a UNC path or a drive that is not ready is never touched on the UI thread.
-    InboxPlace PlaceThread(WorkspaceManager workspaces, TaskService taskService, string repo) =>
-        InboxPlacement.Place(repo, MoveOfferHomes(workspaces.State.Workspaces), taskService.Board,
+    InboxPlace PlaceThread(WorkspaceManager workspaces, TaskService taskService, IReadOnlyList<string> repos) =>
+        InboxPlacement.Place(repos, MoveOfferHomes(workspaces.State.Workspaces), taskService.Board,
             folder => InboxPlacement.Reachable(folder) ? GitOrigin.OfFolder(folder) : Maybe<string>.None,
             folder => InboxPlacement.Reachable(folder) && Directory.Exists(folder));
 

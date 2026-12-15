@@ -5,7 +5,9 @@ namespace Deskbar.Core.Tests.Tasks;
 
 // InboxPlacement (part 2 of the PR comment watch, spec "The flow" steps 8 and 9; plan Task 4): the workspace and local
 // clone a thread the Claude inbox takes goes to. A workspace whose own Folder is a clone of the repository comes first,
-// then the newest session folder on the board that is one, then nothing (the task waits for its person).
+// then the newest session folder on the board that is one, each for the thread's own repository before one its body links;
+// then a clone beside a known checkout, then the folder holding the newest checkout, and nothing only on a board where no
+// session ever ran (Deskbar task 2ee391df: a thread always gets a session).
 [Trait("Category", "WindowsOnly")]
 public class InboxPlacementTests
 {
@@ -58,7 +60,7 @@ public class InboxPlacementTests
     {
         Worked(Gph, CoreApisCheckout);
 
-        var place = InboxPlacement.Place("gepha-geo/ecom-briefs", Homes(EcomBriefsCheckout), tasks.Board, OriginOf, _ => true);
+        var place = InboxPlacement.Place(["gepha-geo/ecom-briefs"], Homes(EcomBriefsCheckout), tasks.Board, OriginOf, _ => true);
 
         Assert.Equal(EcomBriefs, place.Workspace);
         Assert.Equal(EcomBriefsCheckout, place.Folder);
@@ -67,7 +69,7 @@ public class InboxPlacementTests
     [Fact]
     public void A_workspace_folder_that_is_gone_still_gives_the_workspace_but_no_folder()
     {
-        var place = InboxPlacement.Place("gepha-geo/ecom-briefs", Homes(EcomBriefsCheckout), tasks.Board, OriginOf, _ => false);
+        var place = InboxPlacement.Place(["gepha-geo/ecom-briefs"], Homes(EcomBriefsCheckout), tasks.Board, OriginOf, _ => false);
 
         Assert.Equal(EcomBriefs, place.Workspace);
         Assert.False(place.Folder.HasValue);
@@ -81,7 +83,7 @@ public class InboxPlacementTests
         Worked(Gph, CoreApisCheckout + @"\.claude\worktrees\fix-login");
         Worked(Deskbar, @"E:\repos\TaskSpaces");
 
-        var place = InboxPlacement.Place("gepha-geo/core-apis", Homes(Maybe<string>.None), tasks.Board, OriginOf, _ => true);
+        var place = InboxPlacement.Place(["gepha-geo/core-apis"], Homes(Maybe<string>.None), tasks.Board, OriginOf, _ => true);
 
         Assert.Equal(Gph, place.Workspace);
         Assert.Equal(CoreApisCheckout, place.Folder);
@@ -93,7 +95,7 @@ public class InboxPlacementTests
         Worked(Deskbar, OldCoreApisCheckout);
         Worked(Gph, CoreApisCheckout);
 
-        var place = InboxPlacement.Place("gepha-geo/core-apis", Homes(Maybe<string>.None), tasks.Board, OriginOf,
+        var place = InboxPlacement.Place(["gepha-geo/core-apis"], Homes(Maybe<string>.None), tasks.Board, OriginOf,
             folder => !string.Equals(folder, CoreApisCheckout, StringComparison.OrdinalIgnoreCase));
 
         Assert.Equal(Deskbar, place.Workspace);
@@ -101,14 +103,88 @@ public class InboxPlacementTests
     }
 
     [Fact]
-    public void A_repository_this_PC_has_no_clone_of_places_nowhere()
+    public void A_repository_this_PC_has_no_clone_of_starts_in_the_folder_that_holds_the_newest_checkout()
     {
+        Worked(Gph, CoreApisCheckout);
         Worked(Deskbar, @"E:\repos\TaskSpaces");
 
-        var place = InboxPlacement.Place("someone/elsewhere", Homes(EcomBriefsCheckout), tasks.Board, OriginOf, _ => true);
+        var place = InboxPlacement.Place(["someone/elsewhere"], Homes(EcomBriefsCheckout), tasks.Board, OriginOf, _ => true);
+
+        Assert.False(place.Workspace.HasValue);
+        Assert.Equal(@"E:\repos", place.Folder);
+        Assert.Equal("someone/elsewhere", place.NoClone);
+    }
+
+    [Fact]
+    public void On_a_board_where_no_session_ever_ran_a_repository_with_no_clone_places_nowhere()
+    {
+        var place = InboxPlacement.Place(["someone/elsewhere"], Homes(Maybe<string>.None), tasks.Board, OriginOf, _ => true);
 
         Assert.False(place.Workspace.HasValue);
         Assert.False(place.Folder.HasValue);
+    }
+
+    // BackendAPITasks#4 (Deskbar task 2ee391df): a tracker repository whose clone no session ran in, linking the code
+    // repository whose sessions ran in the Services workspace.
+    const string TrackerClone = @"E:\repos\BackendAPITasks";
+    const string CrmCheckout = @"E:\repos\EuroCredit.CRM2Alta.API";
+    static readonly Guid Services = Guid.NewGuid();
+
+    static Maybe<string> TrackerOrigins(string folder) =>
+        string.Equals(folder, TrackerClone, StringComparison.OrdinalIgnoreCase) ? "EuroCredit/BackendAPITasks"
+        : string.Equals(folder, CrmCheckout, StringComparison.OrdinalIgnoreCase) ? "EuroCredit/EuroCredit.CRM2Alta.API"
+        : OriginOf(folder);
+
+    [Fact]
+    public void A_repository_the_body_links_places_the_thread_when_its_own_has_no_workspace_or_session()
+    {
+        Worked(Services, CrmCheckout + @"\.claude\worktrees\fix");
+        Worked(Deskbar, @"E:\repos\TaskSpaces");
+
+        var place = InboxPlacement.Place(["eurocredit/backendapitasks", "eurocredit/eurocredit.crm2alta.api"],
+            Homes(Maybe<string>.None), tasks.Board, TrackerOrigins, _ => true);
+
+        Assert.Equal(Services, place.Workspace);
+        Assert.Equal(CrmCheckout, place.Folder);
+        Assert.Null(place.NoClone);
+    }
+
+    [Fact]
+    public void The_thread_s_own_repository_outranks_one_its_body_links()
+    {
+        Worked(Services, CrmCheckout);
+        Worked(Gph, TrackerClone);
+
+        var place = InboxPlacement.Place(["eurocredit/backendapitasks", "eurocredit/eurocredit.crm2alta.api"],
+            Homes(Maybe<string>.None), tasks.Board, TrackerOrigins, _ => true);
+
+        Assert.Equal(Gph, place.Workspace);
+        Assert.Equal(TrackerClone, place.Folder);
+    }
+
+    [Fact]
+    public void A_clone_no_session_ran_in_is_found_beside_the_checkouts_sessions_did_run_in()
+    {
+        Worked(Deskbar, @"E:\repos\TaskSpaces\.claude\worktrees\a");
+
+        var place = InboxPlacement.Place(["eurocredit/backendapitasks"], Homes(Maybe<string>.None), tasks.Board, TrackerOrigins, _ => true);
+
+        Assert.False(place.Workspace.HasValue);
+        // The folder is spelt from the lower-case repository name; Windows paths ignore case, so it is the same folder.
+        Assert.Equal(TrackerClone, place.Folder.Value, ignoreCase: true);
+        Assert.Null(place.NoClone);
+    }
+
+    [Fact]
+    public void A_folder_beside_a_checkout_with_another_origin_is_not_taken_for_the_clone()
+    {
+        Worked(Deskbar, @"E:\repos\TaskSpaces");
+
+        // E:\repos\BackendAPITasks exists but its origin is someone else's: the thread starts in E:\repos instead.
+        var place = InboxPlacement.Place(["other/backendapitasks"], Homes(Maybe<string>.None), tasks.Board, TrackerOrigins, _ => true);
+
+        Assert.Equal(@"E:\repos", place.Folder);
+        Assert.Equal("other/backendapitasks", place.NoClone);
     }
 
     // Review of Task 4: a dead network drive must not stall the UI thread, so a UNC path and a drive that is not ready are
@@ -122,6 +198,18 @@ public class InboxPlacementTests
     }
 
     [Fact]
+    public void Each_folder_s_origin_is_read_once_however_many_repositories_are_tried()
+    {
+        Worked(Deskbar, @"E:\repos\TaskSpaces");
+        var reads = new List<string>();
+
+        InboxPlacement.Place(["someone/elsewhere", "someone/other", "someone/third"], Homes(Maybe<string>.None), tasks.Board,
+            folder => { reads.Add(folder); return OriginOf(folder); }, _ => true);
+
+        Assert.Equal(reads.Distinct(StringComparer.OrdinalIgnoreCase).Count(), reads.Count);
+    }
+
+    [Fact]
     public void Each_checkout_s_origin_is_read_once_however_many_sessions_ran_there()
     {
         Worked(Deskbar, @"E:\repos\TaskSpaces");
@@ -129,9 +217,9 @@ public class InboxPlacementTests
         Worked(Deskbar, @"E:\repos\TaskSpaces\.claude\worktrees\b");
         var reads = new List<string>();
 
-        InboxPlacement.Place("someone/elsewhere", Homes(Maybe<string>.None), tasks.Board,
+        InboxPlacement.Place(["someone/elsewhere"], Homes(Maybe<string>.None), tasks.Board,
             folder => { reads.Add(folder); return OriginOf(folder); }, _ => true);
 
-        Assert.Equal([@"E:\repos\TaskSpaces"], reads);
+        Assert.Single(reads, @"E:\repos\TaskSpaces");
     }
 }

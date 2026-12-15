@@ -336,6 +336,35 @@ public sealed class TaskIssueBodyTests
         Assert.Equal("o/site", TaskIssueBody.PlacementRepo(new IssueLink("o", "site-tasks", 1), "text\n<!-- deskbar:repo o/site -->\n"));
     }
 
+    // Deskbar task 2ee391df: a thread is placed by its own repository first, then by those its body links.
+    [Fact]
+    public void Placement_tries_the_marker_s_repository_then_the_thread_s_own_then_the_linked_ones()
+    {
+        var body = "See https://github.com/EuroCredit/EuroCredit.CRM2Alta.API/pull/12 and "
+                   + "[the clone](https://github.com/o/tool.git), again https://github.com/eurocredit/eurocredit.crm2alta.api.\n"
+                   + "<!-- deskbar:repo o/site -->\n";
+
+        Assert.Equal(["o/site", "o/site-tasks", "eurocredit/eurocredit.crm2alta.api", "o/tool"],
+            TaskIssueBody.PlacementRepos(new IssueLink("O", "site-tasks", 1), body));
+    }
+
+    [Fact]
+    public void GitHub_s_own_pages_and_uploads_are_not_linked_repositories()
+    {
+        var body = "![shot](https://github.com/user-attachments/assets/abc) https://github.com/orgs/o/projects/1 "
+                   + "https://github.com/settings/tokens https://github.com/o";
+
+        Assert.Empty(TaskIssueBody.LinkedRepos(body));
+    }
+
+    [Fact]
+    public void At_most_a_few_linked_repositories_are_tried()
+    {
+        var body = string.Join(" ", Enumerable.Range(1, 9).Select(i => $"https://github.com/o/r{i}"));
+
+        Assert.Equal(1 + TaskIssueBody.MostLinked, TaskIssueBody.PlacementRepos(new IssueLink("o", "r1", 1), body).Count);
+    }
+
     [Fact]
     public void The_task_id_comes_from_the_trailing_hidden_line()
     {
