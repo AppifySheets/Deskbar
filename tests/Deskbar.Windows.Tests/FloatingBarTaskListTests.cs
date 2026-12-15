@@ -118,7 +118,8 @@ public partial class FloatingBarTaskListTests
         Func<bool>? knowsActivity = null, Func<TaskItem, bool>? claudeBusy = null, Func<TaskItem, bool>? claudeStarting = null,
         Func<Maybe<Guid>>? lastAddStart = null, Action<Guid>? openTaskWindow = null,
         Action<Guid, Action>? startClaudeAndOpen = null, Func<Guid, Task<Result>>? startSortOut = null,
-        Func<bool>? sortOutAvailable = null, Func<Deskbar.Core.Remote.HostedView>? hosted = null, Action? openHosted = null)
+        Func<bool>? sortOutAvailable = null, Func<Deskbar.Core.Remote.HostedView>? hosted = null, Action? openHosted = null,
+        Action? dismissManagerAnswer = null)
     {
         var harness = Harness.Build();
         var minutes = 0;
@@ -145,6 +146,7 @@ public partial class FloatingBarTaskListTests
             SessionSlots = sessionSlots,
             SetSessionCap = setSessionCap,
             ManagerAsks = managerAsks,
+            DismissManagerAnswer = dismissManagerAnswer,
             OpenKind = openKind,
             // The session list (task f32b14d0): none unless a test hands one in, so the marks fall back to "a live session is at work".
             KnowsClaudeActivity = knowsActivity ?? (() => false),
@@ -3459,6 +3461,51 @@ public partial class FloatingBarTaskListTests
 
         Click(ButtonNamed(t.Bar, "Manager answered: No, nothing reached it."));
         Assert.Equal(1, opened);
+    });
+
+    // One row with a ✕ (task 57c10842): the text never wraps, and the tooltip is the text alone, no usage note.
+    [Fact]
+    public void Manager_line_is_one_row_and_its_tooltip_is_only_the_text() => StaThread.Run(() =>
+    {
+        using var t = Build(openManager: () => { }, managerAsks: () => new ManagerAsk("Which comes first?", Start));
+        t.Tasks.AddNote("A note", t.Gepha);
+
+        var line = Inside(t.Bar).OfType<Border>().Single(b => Equals(b.Tag, "manager-line"));
+        var text = Inside(line).OfType<TextBlock>().Single(b => Equals(b.Tag, "manager-line-text"));
+        Assert.Equal(TextWrapping.NoWrap, text.TextWrapping);
+        Assert.Equal("Which comes first?", (string)ButtonNamed(t.Bar, "Manager asks: Which comes first?").ToolTip);
+    });
+
+    // The ✕ on an answer marks it read through the App (ManagerQuestion.Seen there), not opening the manager.
+    [Fact]
+    public void Manager_line_cross_on_an_answer_marks_it_read() => StaThread.Run(() =>
+    {
+        var opened = 0;
+        var read = 0;
+        using var t = Build(openManager: () => opened++, managerAsks: () => new ManagerAsk("No, nothing reached it.", Start, Answered: true),
+            dismissManagerAnswer: () => read++);
+        t.Tasks.AddNote("A note", t.Gepha);
+
+        Click(ButtonNamed(t.Bar, "Dismiss the answer"));
+        Assert.Equal(1, read);
+        Assert.Equal(0, opened);
+    });
+
+    // The ✕ on a question hides it from this bar only (the reply still settles it); a different question shows again.
+    [Fact]
+    public void Manager_line_cross_on_a_question_hides_it_until_a_new_one() => StaThread.Run(() =>
+    {
+        var ask = new ManagerAsk("Which comes first?", Start);
+        using var t = Build(openManager: () => { }, managerAsks: () => ask);
+        t.Tasks.AddNote("A note", t.Gepha);
+
+        Click(ButtonNamed(t.Bar, "Hide from the bar"));
+        t.Tasks.AddNote("Another note", t.Gepha);
+        Assert.DoesNotContain(Inside(t.Bar).OfType<Border>(), b => Equals(b.Tag, "manager-line"));
+
+        ask = new ManagerAsk("And then?", Start.AddMinutes(1));
+        t.Tasks.AddNote("A third note", t.Gepha);
+        Assert.Contains(Inside(t.Bar).OfType<Border>(), b => Equals(b.Tag, "manager-line"));
     });
 
     [Fact]
