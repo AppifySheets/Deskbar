@@ -1360,7 +1360,12 @@ public partial class TasksWindow : Window
         line.Click += (_, _) =>
         {
             // A line just closed picks nothing; Undo is the one thing on it to press. A line being renamed neither.
-            if (ClickIgnored() || row.Closing || renaming == row.Id) return;
+            if (ClickIgnored() || row.Closing || renaming == row.Id)
+            {
+                // A dropped click is named in the trace (task 8284d764), so a lost one is not an absence.
+                if (ClickTrace.On) ClickTrace.Write($"tasks window: line click dropped {FloatingBar.FirstLine(row.Title)}");
+                return;
+            }
             // A single click picks the task and opens its thread; it goes nowhere (Ruling 54). A subtask's line in its
             // parent's thread opens or folds its thread in place instead (see inThreadOf above).
             // On an Inbox page a subtask opens a page of its own (TasksWindow.InboxPage.cs, task 740a2231).
