@@ -1414,9 +1414,11 @@ sealed class CommentWaker : IDisposable
                 // hidden `claude attach` presses Esc on the turn and types the words, as he would in a terminal: the process,
                 // its background jobs and its waiter live on, so nothing is retired. Not for a dialog (typing there would
                 // answer it; its road below closes it on purpose) and not for a typed command, which must be the whole
-                // prompt of a resume to run as a skill. The words the turn had not read are taken here, so a road below
-                // that runs after a failed typing carries them (escapedUnread) instead of finding the inbox empty.
-                var escapedUnread = Maybe<string>.None;
+                // prompt of a resume to run as a skill.
+                // NOTHING IS TAKEN FROM THE INBOX on this road (review of the branch, findings 1 and 2): the process lives,
+                // so a waiter or mail hook may be handing those words over right now (CommentInbox.TakeAfterStop is safe
+                // only once the process is gone), and the session's own hooks hand them over in the turn the typing
+                // starts. Only the comment is typed, so a failed typing loses nothing and the road below finds all as it was.
                 if (escapeForComment is not null && !underDialog && typed.HasNoValue)
                 {
                     Result<(IClaudeKeyboard Keys, bool StoppedTurn)> escaped;
@@ -1424,23 +1426,20 @@ sealed class CommentWaker : IDisposable
                     catch (Exception e) { escaped = Result.Failure<(IClaudeKeyboard, bool)>(e.Message); }
                     if (escaped.IsSuccess)
                     {
-                        using var keys = escaped.Value.Keys;
-                        escapedUnread = UnreadAfterStop(session.Id);
+                        Result<bool> typedIn;
                         var stoppedTurnByEsc = escaped.Value.StoppedTurn;
-                        var typedIn = await keys.Type(WithUnread(escapedUnread, message,
-                            stoppedTurnByEsc ? SessionBriefing.EscapedForComment : SessionBriefing.TypedForComment));
+                        // Disposed before the line below, so a window the hidden attach bumped is reopened only after it.
+                        using (var keys = escaped.Value.Keys)
+                            typedIn = await keys.Type(WithUnread(Maybe<string>.None, message,
+                                stoppedTurnByEsc ? SessionBriefing.EscapedForComment : SessionBriefing.TypedForComment));
                         if (typedIn.IsSuccess)
                         {
                             trace?.Invoke($"comment waker: typed a comment for {taskId} into {shortId} after {(stoppedTurnByEsc ? "an Esc" : "no turn")}");
+                            // Read as the typed turn starts, as a resume's prompt is (Resumed).
+                            MarkRead(taskId, delivery);
                             // As the stop road's line below: said once the words went in.
                             tasks.Note(taskId, !typedIn.Value ? TypedUnseenLine
-                                    : delivery.ResumedLine ?? (stoppedTurnByEsc, escapedUnread.HasValue) switch
-                                    {
-                                        (true, true) => StoppedWithUnreadLine,
-                                        (true, false) => StoppedLine,
-                                        (false, true) => TypedWithUnreadLine,
-                                        (false, false) => TypedLine,
-                                    });
+                                : delivery.ResumedLine ?? (stoppedTurnByEsc ? StoppedLine : TypedLine));
                             break;
                         }
                         trace?.Invoke($"comment waker: the comment for {taskId} could not be typed into {shortId}, `claude stop` instead: {typedIn.Error}");
@@ -1479,7 +1478,7 @@ sealed class CommentWaker : IDisposable
                 // A TYPED COMMENT (a skill Claude Code runs only when typed, Deskbar-reports #13) must stay the whole
                 // prompt, or the skill does not run (review, finding 1): it goes alone, and what the turn had not read
                 // stays where it is, for the resumed turn's mail hook or its Stop to hand over.
-                var unread = typed.HasValue ? Maybe<string>.None : escapedUnread.HasValue ? escapedUnread : UnreadAfterStop(session.Id);
+                var unread = typed.HasValue ? Maybe<string>.None : UnreadAfterStop(session.Id);
                 var words = typed.HasValue ? message : WithUnread(unread, message,
                     underDialog ? SessionBriefing.DialogStoppedForComment
                     : restarted ? SessionBriefing.RestartedForComment
@@ -1764,7 +1763,6 @@ sealed class CommentWaker : IDisposable
     // The same when the words were typed into the idle session by the real Esc's hidden attach (Deskbar task e139c2a4):
     // there was no turn to stop and nothing was restarted.
     internal const string TypedLine = "Sent your comment straight into the idle session. It reads it now.";
-    internal const string TypedWithUnreadLine = "Sent your comment straight into the idle session. It reads it now, with the earlier messages it had not read yet.";
     // Typed, but the screen never showed the turn it should have started: said, so he looks rather than sends it again.
     internal const string TypedUnseenLine = "Typed your comment into Claude's session, but Deskbar did not see its turn begin. Open the session to check it went in.";
 

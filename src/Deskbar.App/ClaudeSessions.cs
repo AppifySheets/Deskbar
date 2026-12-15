@@ -1615,16 +1615,34 @@ public sealed partial class ClaudeSessions : IDisposable
                 wakingNow = wakingNow.Remove(session.Id);
                 if (answer.Keys.IsFailure) return answer.Keys;
                 answer.Turn.Tap(turn => tasks.TurnStopped(session.Id, turn));
-                if (hadWindow) reopen = reopen.SetItem(session.Id, (taskId, scheduler.Now));
-                return answer.Keys;
+                // The window is reopened only once the caller has typed and closed the hidden attach (review of the
+                // branch, finding 4): the process never died, so a poll in between would reopen it at once, and its attach
+                // would bump the hidden one in the middle of the typing.
+                return hadWindow
+                    ? answer.Keys.Map(escaped => (Keys: (IClaudeKeyboard)new ThenAfter(escaped.Keys,
+                        () => reopen = reopen.SetItem(session.Id, (taskId, scheduler.Now))), escaped.StoppedTurn))
+                    : answer.Keys;
             })
             .TakeUntil(stopping)
             .DefaultIfEmpty(Result.Failure<(IClaudeKeyboard, bool)>("Deskbar closed before the session was stopped."))
             .ToTask();
     }
 
-    // EscapedKeys with whether its Esc stopped a turn (the screen showed one before the Esc).
-    async Task<Result<(IClaudeKeyboard Keys, bool StoppedTurn)>> EscapedKeysWithTurn(string shortId, string? folder)
+    // Keys that run something once they are disposed (EscapeForComment's reopen), on the disposing thread.
+    sealed class ThenAfter(IClaudeKeyboard keys, Action after) : IClaudeKeyboard
+    {
+        public bool InTurn => keys.InTurn;
+        public Task<Result> Escape() => keys.Escape();
+        public Task<Result<bool>> Type(string words) => keys.Type(words);
+        public void Dispose()
+        {
+            keys.Dispose();
+            after();
+        }
+    }
+
+    /// <summary><see cref="EscapedKeys"/> with whether its Esc stopped a turn (the screen showed one before the Esc).</summary>
+    public async Task<Result<(IClaudeKeyboard Keys, bool StoppedTurn)>> EscapedKeysWithTurn(string shortId, string? folder)
     {
         if (terminal is null) return Result.Failure<(IClaudeKeyboard, bool)>("no terminal to type into");
         Result<IClaudeKeyboard> attached;

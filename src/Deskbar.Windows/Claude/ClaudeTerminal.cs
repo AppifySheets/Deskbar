@@ -25,8 +25,10 @@ public sealed class ClaudeTerminal(Action<string>? trace = null) : IClaudeTermin
     // How long the attach may take to draw the session. Measured: about three seconds.
     static readonly TimeSpan DrawWithin = TimeSpan.FromSeconds(15);
 
-    // The screen counts as drawn once it has shown the prompt and then stayed quiet this long.
+    // The screen counts as drawn once it has shown the prompt and then stayed quiet this long, or, in a turn whose spinner
+    // redraws several times a second and is never quiet, once the prompt has been on it for Settled (review of the branch).
     static readonly TimeSpan Quiet = TimeSpan.FromMilliseconds(700);
+    static readonly TimeSpan Settled = TimeSpan.FromMilliseconds(1500);
 
     // How long the screen has to say the Esc took, or to show the turn the typed words started.
     static readonly TimeSpan AnswerWithin = TimeSpan.FromSeconds(10);
@@ -116,8 +118,9 @@ public sealed class ClaudeTerminal(Action<string>? trace = null) : IClaudeTermin
             }
             catch (Exception e)
             {
-                ClosePseudoConsole(console);
+                // The read end goes first: with nothing draining the output, closing the console could wait on it.
                 inputWrite.Dispose(); outputRead.Dispose();
+                ClosePseudoConsole(console);
                 return Result.Failure<Keyboard>($"Could not attach to the session: {e.Message}");
             }
             finally
@@ -195,12 +198,13 @@ public sealed class ClaudeTerminal(Action<string>? trace = null) : IClaudeTermin
         public async Task<Result> Drawn(TimeSpan within)
         {
             var until = DateTime.UtcNow + within;
+            DateTime? promptSince = null;
             while (DateTime.UtcNow < until)
             {
-                if (WaitForSingleObject(process, 0) == 0)
-                    return Result.Failure($"`claude attach {shortId}` exited: {Tail(300).Trim()}");
+                if (Exited) return Result.Failure($"`claude attach {shortId}` exited: {Tail(300).Trim()}");
                 var (length, last) = Now();
-                if (length > 0 && DateTime.UtcNow - last >= Quiet && Since(0).Contains('❯'))
+                if (promptSince is null && length > 0 && Since(0).Contains('❯')) promptSince = DateTime.UtcNow;
+                if (promptSince is not null && (DateTime.UtcNow - last >= Quiet || DateTime.UtcNow - promptSince >= Settled))
                 {
                     var tail = Tail(4000);
                     InTurn = tail.Contains("esc to interrupt", StringComparison.OrdinalIgnoreCase);
@@ -221,7 +225,7 @@ public sealed class ClaudeTerminal(Action<string>? trace = null) : IClaudeTermin
         {
             if (!InTurn) return Result.Success();
             var mark = Now().Length;
-            var sent = Send("\x1B");
+            var sent = await Send("\x1B");
             if (sent.IsFailure) return sent;
             var took = await Shows(mark, "Interrupted");
             trace?.Invoke($"claude terminal: Esc into {shortId} {(took ? "interrupted the turn" : "was not seen to take")}");
@@ -236,11 +240,15 @@ public sealed class ClaudeTerminal(Action<string>? trace = null) : IClaudeTermin
             var text = words.Replace("\x1B", "").Replace("\r\n", "\n").Replace('\r', '\n').Trim();
             if (text.Length == 0) return Result.Failure<bool>("there were no words to type");
             var mark = Now().Length;
-            var pasted = Send($"\x1B[200~{text}\x1B[201~");
+            // MEASURED: the pseudo console still takes writes after `claude attach` has exited (bumped by another attach,
+            // say), and they reach nobody. So an attach that is gone is a failure here, the words not sent.
+            if (Exited) return Result.Failure<bool>("the hidden attach exited before the words were typed");
+            var pasted = await Send($"\x1B[200~{text}\x1B[201~");
             if (pasted.IsFailure) return Result.Failure<bool>(pasted.Error);
             // A moment for the prompt to take the paste before Enter, as a person's Enter comes after the paste shows.
             await Task.Delay(500);
-            var entered = Send("\r");
+            if (Exited) return Result.Failure<bool>("the hidden attach exited before Enter, so the words were not sent");
+            var entered = await Send("\r");
             // The paste went in and Enter did not: the words sit in the prompt unsent. Said as typed, so nobody sends them
             // a second time by another road; the waker's line tells Petre.
             if (entered.IsFailure) return Result.Success(false);
@@ -260,7 +268,12 @@ public sealed class ClaudeTerminal(Action<string>? trace = null) : IClaudeTermin
             return false;
         }
 
-        Result Send(string keys)
+        bool Exited => WaitForSingleObject(process, 0) == 0;
+
+        // On the pool: a write into a pipe the attach is slow to read could otherwise hold the UI thread.
+        Task<Result> Send(string keys) => Task.Run(() => SendNow(keys));
+
+        Result SendNow(string keys)
         {
             try
             {
@@ -281,6 +294,12 @@ public sealed class ClaudeTerminal(Action<string>? trace = null) : IClaudeTermin
         public void Dispose()
         {
             if (Interlocked.Exchange(ref disposed, 1) == 1) return;
+            // On the pool: the wait and the close below must never hold the UI thread that disposes.
+            Task.Run(Close);
+        }
+
+        void Close()
+        {
             TerminateProcess(process, 0);
             WaitForSingleObject(process, 2000);
             CloseHandle(process);

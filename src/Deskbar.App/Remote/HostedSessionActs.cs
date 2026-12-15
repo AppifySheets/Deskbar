@@ -224,7 +224,7 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         // A REAL ESC FIRST (Deskbar task e139c2a4, ClaudeSessions.EscapedKeys): a hidden attach presses Esc on the turn and
         // types the words, so the process, its background jobs and its waiter live on and nothing is retired or resumed.
         // Not on a dialog, where typing would answer it. Only when it cannot be done does the `claude stop` road below run.
-        if (!row.WaitsOnPrompt && await TypedAfterEsc(request, listed) is { HasValue: true } typed) return typed;
+        if (!row.WaitsOnPrompt && await TypedAfterEsc(request, listed, SessionBriefing.EscapedForComment) is { HasValue: true } typed) return typed;
         // An idle session's waiter is alive and polling: retired BEFORE the stop, or it could claim something put in the
         // inbox while `claude stop` runs and hand it to the process being killed (CommentWaker's STOP AND SEND, task b237f02f).
         if (idle) inbox.Retire(id);
@@ -259,30 +259,31 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         return Maybe.From(Result.Success(new HostedActOutcome(resumed.Value, WithUnread: unread.HasValue)));
     }
 
-    // The Esc road of StopAndSend: none when the Esc could not be pressed or the words never went in, and then every word
-    // taken from the inbox here is put back for the stop road, which takes them again.
-    async Task<Maybe<Result<HostedActOutcome>>> TypedAfterEsc(HostedActRequest request, IReadOnlyCollection<ClaudeAgent> listed)
+    // The Esc road of StopAndSend, and of a comment right after a Stop's real Esc: none when the Esc could not be pressed
+    // or the words never went in, and the caller's `claude stop` road runs. NOTHING IS TAKEN FROM THE INBOX here (review of
+    // the branch, finding 2): the process lives, so its waiter or mail hook may be handing those words over right now
+    // (CommentInbox.TakeAfterStop is safe only once the process is gone); its own hooks hand them over in the typed turn.
+    async Task<Maybe<Result<HostedActOutcome>>> TypedAfterEsc(HostedActRequest request, IReadOnlyCollection<ClaudeAgent> listed, string closing)
     {
         var id = request.SessionId;
         var escaped = await sessions.EscapedKeys(ShortIdOf(request, listed), request.Folder);
         if (escaped.IsFailure) return Maybe<Result<HostedActOutcome>>.None;
-        using var keys = escaped.Value;
-        // From here a comment arriving within Settle goes into the inbox, which the waiter or the next turn reads.
-        MarkResumed(id);
-        inbox.TakeKeepWarm(id);
-        var unread = inbox.TakeAfterStop(id);
-        var words = unread.Map(text => text.TrimEnd() + "\n\n").GetValueOrDefault("") + request.Text.TrimEnd() + "\n\n"
-            + SessionBriefing.EscapedForComment;
-        var typed = await keys.Type(words);
-        if (typed.IsSuccess)
+        Result<bool> typed;
+        using (var keys = escaped.Value)
+            typed = await keys.Type(request.Text.TrimEnd() + "\n\n" + closing);
+        if (typed.IsFailure)
         {
-            trace($"hosted acts: comment for {id} typed in after an Esc{(unread.HasValue ? ", with unread messages" : "")}");
-            return Maybe.From(Result.Success(new HostedActOutcome(HostedActRoad.EscapedForComment, WithUnread: unread.HasValue)));
+            trace($"hosted acts: the comment for {id} could not be typed in, `claude stop` instead: {typed.Error}");
+            return Maybe<Result<HostedActOutcome>>.None;
         }
-        unread.Tap(text => inbox.Deliver(id, text));
-        trace($"hosted acts: the comment for {id} could not be typed in, `claude stop` instead: {typed.Error}");
-        return Maybe<Result<HostedActOutcome>>.None;
+        // From here a comment arriving within Settle goes into the inbox, which the typed turn reads at its Stop.
+        MarkResumed(id);
+        trace($"hosted acts: comment for {id} typed in{(typed.Value ? "" : ", its turn not seen")}");
+        return Maybe.From(Result.Success(new HostedActOutcome(HostedActRoad.EscapedForComment)));
     }
+
+    // When each session's Stop was done by a real Esc (Escape), for a comment right after it (CommentByRoad). UI thread only.
+    ImmutableDictionary<string, DateTimeOffset> keyEscaped = ImmutableDictionary<string, DateTimeOffset>.Empty;
 
     async Task<Result<string>> CommentByRoad(HostedActRequest request)
     {
@@ -346,6 +347,13 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         // PlanFor never stops a busy one: the comment would go into an inbox nobody reads. So within Settle of the Esc the
         // session is stopped and resumed with the comment, as one whose waiter lapsed. Not once a comment resumed it since
         // (settling): that turn reads the inbox at its Stop.
+        // AFTER A REAL ESC (Deskbar task e139c2a4, review of the branch, finding 5): the session is idle with its process,
+        // its jobs and no waiter from that turn (Esc ends a turn without its Stop hook). The comment is typed in, not sent
+        // by `claude stop` and a resume, which would kill what the Esc spared; only when typing fails does the plan go on.
+        if (!settling && keyEscaped.TryGetValue(request.SessionId, out var keyAt) && DateTimeOffset.UtcNow - keyAt < Settle
+            && row is { HasValue: true, Value: { Background: true, HasProcess: true, WaitsOnPrompt: false } }
+            && await TypedAfterEsc(request, listed, SessionBriefing.TypedForComment) is { HasValue: true } typedIn)
+            return typedIn.Value.Map(outcome => outcome.Road);
         var afterEscape = !settling && escaped
             && row is { HasValue: true, Value: { Background: true, HasProcess: true, WaitsOnPrompt: false, ShortId.HasValue: true } };
         var plan = settling || unbegun
@@ -502,13 +510,19 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         // A REAL ESC FIRST (Deskbar task e139c2a4, ClaudeSessions.EscapedKeys): the turn ends and the process, its jobs and
         // its waiter stay, so nothing is resumed or retired. The turn it ended is read as below, the process still running.
         var session = new TaskSession(request.SessionId, request.Folder, DateTimeOffset.MinValue, Maybe<DateTimeOffset>.None);
-        var keys = await sessions.EscapedKeys(ShortIdOf(request, listed), request.Folder);
+        // Not `escaped` (EscapedLately): that one sends a comment right after it through `claude stop` and a resume, which
+        // would kill what this Esc spared; `keyEscaped` types it in instead (CommentByRoad). The stopped turn is recorded
+        // only when there was one (review of the branch, finding 5): on an idle session no Esc is pressed.
+        var keys = await sessions.EscapedKeysWithTurn(ShortIdOf(request, listed), request.Folder);
         if (keys.IsSuccess)
         {
-            keys.Value.Dispose();
-            var ended = await Task.Run(() => sessions.LastTurnIdOf(session));
-            stoppedTurns = ended.HasValue ? stoppedTurns.SetItem(request.SessionId, ended.Value) : stoppedTurns.Remove(request.SessionId);
-            escaped = escaped.Where(pair => DateTimeOffset.UtcNow - pair.Value < Settle).ToImmutableDictionary().SetItem(request.SessionId, DateTimeOffset.UtcNow);
+            keys.Value.Keys.Dispose();
+            if (keys.Value.StoppedTurn)
+            {
+                var ended = await Task.Run(() => sessions.LastTurnIdOf(session));
+                stoppedTurns = ended.HasValue ? stoppedTurns.SetItem(request.SessionId, ended.Value) : stoppedTurns.Remove(request.SessionId);
+                keyEscaped = keyEscaped.Where(pair => DateTimeOffset.UtcNow - pair.Value < Settle).ToImmutableDictionary().SetItem(request.SessionId, DateTimeOffset.UtcNow);
+            }
             return Result.Success(HostedActRoad.Stopped);
         }
         var stopped = await StopFirst(ShortIdOf(request, listed));
