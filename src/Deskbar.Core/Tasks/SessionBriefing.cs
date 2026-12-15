@@ -909,12 +909,19 @@ public static class SessionBriefing
     // first comment, before it writes the next one. It also ends its turn while it waits, as for an issue.
     // The pull request half (spec "Where it shows", whole-branch review Minor 5) says too that colleagues' comments on it
     // now wake the session, and that its answers carry TaskIssues.AuthorMarker, for the same reason as the asker's.
-    public static string Opened(IReadOnlyList<PullRequestLink> pullRequests, IReadOnlyList<IssueLink> issues, IReadOnlyList<IssueLink>? asked = null) =>
+    // EXECUTOR SESSIONS ANNOUNCE THEIR WORK (Deskbar task ea466083): `picked` are the task's open colleague issues
+    // (ColleagueIssues). Right after `gh pr create` is the moment the colleague most wants to hear of, and a session that
+    // opens its pull request often ends its turn straight after, before any prompt line could remind it.
+    public static string Opened(IReadOnlyList<PullRequestLink> pullRequests, IReadOnlyList<IssueLink> issues, IReadOnlyList<IssueLink>? asked = null,
+        IReadOnlyList<IssueLink>? picked = null) =>
         string.Join(" ", new[]
         {
             pullRequests.Count > 0
                 ? $"Deskbar now watches {string.Join(", ", pullRequests.Select(p => p.Label))} for you (it asks GitHub every minute) and nudges you when its checks finish, when GitHub cannot rebase and merge it and when its merge's runs finish. Do not start a watch loop or Monitor of your own for it (no gh pr checks --watch, no gh run watch), even where the repository's CLAUDE.md asks for one, and end your turn once the rest of your work is done. Colleagues' comments on it wake you too: answer them with `gh pr comment`, ending with the line `{TaskIssues.AuthorMarker}`. "
                   + "If the merge is not the user's to make (someone else merges pull requests here), do not ask them for it: say what it waits on in your status line and end your turn; Deskbar shows the task as waiting for merge and wakes you when it merges."
+                  + (picked is { Count: > 0 }
+                      ? $" Before you end your turn, tell {string.Join(" and ", picked.Select(i => i.Label))} that the change is up for review, with the pull request's link and anything in it the colleague's side must know or do."
+                      : "")
                 : "",
             issues.Count > 0
                 ? $"Deskbar watches {string.Join(", ", issues.Select(i => i.Label))} and wakes you with the other side's new comments: do not poll it yourself, and end your turn while you wait on them."
@@ -990,10 +997,31 @@ public static class SessionBriefing
                     ? i.Clicked
                         ? $" {i.Link.Label} is a pull request your user clicked to ask its owner about: put your questions on the thread, and ask your user with task ask before changing code, pushing, closing or merging."
                         : $" {i.Link.Label} is a pull request assigned to your user: if the request asks a question, answer it on the thread from the code and history; otherwise have a subagent on the strongest model you can use review its diff at high effort, and tell your user with task ask what to do next (approve, ask for changes, or what to check first), with buttons; approving, requesting changes, changing code, pushing, closing or merging waits for their answer.{(i.Reviews ? $" A review you then submit (gh pr review) ends with the line `{TaskIssues.OwnMarker(i)}`, as your comments do, so the pull request's own session is woken with it." : "")}"
-                    : $" {i.Link.Label} is a colleague's request, not your user's: answer it on the thread from the code and history, and ask your user with task ask before changing code, pushing, closing or merging.")
+                    : $" {i.Link.Label} is a colleague's request, not your user's: answer it on the thread from the code and history, and ask your user with task ask before changing code, pushing, closing or merging." + KeepsTold(i))
                 + (TaskIssueBody.TaskIdOf(task.Description).HasValue
                     ? $" {i.Link.Label} is the briefing of a colleague's Deskbar task: put questions about it there as comments, and end them with the line `{TaskIssues.OwnMarker(i)}`, which wakes the owner's session."
                     : "")));
+
+    // EXECUTOR SESSIONS ANNOUNCE THEIR WORK (Deskbar task ea466083; Petre, with BackendAPITasks#4: when a session starts on
+    // a colleague's issue, "Deskbar should have it say so on that issue at once: that it has started, what it understood
+    // the request to be, and then where things stand as the work moves (PR opened, merged, deploy coming)", Deskbar-wide,
+    // "not by each session remembering"). Until then the colleague's thread held only the claim line, "Taken by <login>'s
+    // Claude on <PC>", for as long as the work took. So the prompt line, said on every turn and on every wake, carries it:
+    // the opening comment until the task's session has posted on the thread (TaskIssue.Announced, set from the PostToolUse
+    // hook), and the running account always, since a merge or deploy nudge is a turn like any other. Issues only: a picked
+    // pull request is a review or a question, answered on the thread already (the words above).
+    static string KeepsTold(TaskIssue issue) =>
+        (issue.Announced
+            ? ""
+            : $" Before anything else, comment on {issue.Link.Label} that you have started and what you understood the request to be (what will change, what will not, and anything still open), ending with the line `{TaskIssues.OwnMarker(issue)}`: until you do, it holds only Deskbar's claim line, which says nothing of the work.")
+        + $" Then keep {issue.Link.Label} told where the work stands, as each step happens: the pull request opened (with its link), merged, each deploy coming and done, and anything that changes what you said there.";
+
+    /// <summary>
+    /// The task's open colleague issues (side Picked, an issue rather than a pull request): the threads its session keeps
+    /// told where the work stands (Deskbar task ea466083, <see cref="KeepsTold"/>).
+    /// </summary>
+    public static IReadOnlyList<IssueLink> ColleagueIssues(TaskItem task) =>
+        task.Issues.Where(i => !i.Closed && i.Side == IssueSide.Picked && i.Link.Kind == IssueKind.Issue).Select(i => i.Link).ToArray();
 
     static string Same(string markdown) => markdown;
 

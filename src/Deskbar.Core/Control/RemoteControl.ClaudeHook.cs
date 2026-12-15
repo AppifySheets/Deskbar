@@ -532,7 +532,7 @@ public sealed partial class RemoteControl
         // asked before): the prompt line names it already.
         return links.Count == 0 && issues.Count == 0 && asked.Length == 0
             ? Maybe<string>.None
-            : own.Where(RepoWatch.Flying).Map(_ => SessionBriefing.Opened(links, issues, asked));
+            : own.Where(RepoWatch.Flying).Map(task => SessionBriefing.Opened(links, issues, asked, SessionBriefing.ColleagueIssues(task)));
     }
 
     // A pull request put on a task, and, when it is NEW there (not one the task already listed), the button's callback

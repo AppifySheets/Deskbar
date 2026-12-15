@@ -372,6 +372,15 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             : Replaced(task with { Issues = task.Issues.Select(i => i.Link.Key == issue.Link.Key ? issue : i).ToArray() }));
 
     /// <summary>
+    /// A session of the task posted on this thread (Deskbar task ea466083, <see cref="TaskIssue.Announced"/>). A thread
+    /// the task does not hold, or one already marked, returns this same board; UpdatedAt is left alone, as for a look.
+    /// </summary>
+    public Result<TaskBoard> IssueAnnounced(Guid id, IssueLink link) =>
+        Lookup(id).Map(task => task.Issues.Any(i => i.Link.Key == link.Key && !i.Announced)
+            ? Replaced(task with { Issues = task.Issues.Select(i => i.Link.Key == link.Key ? i with { Announced = true } : i).ToArray() })
+            : this);
+
+    /// <summary>
     /// What TaskIssueWriter last wrote to the task's own GitHub issue (TaskItem.BriefingSync, spec
     /// docs/superpowers/specs/2026-12-10-task-issue-design.md, "Keeping it current"). The same record returns this same
     /// board, and UpdatedAt is left alone: a write to GitHub is not a change of the task's own, and moving it would reorder

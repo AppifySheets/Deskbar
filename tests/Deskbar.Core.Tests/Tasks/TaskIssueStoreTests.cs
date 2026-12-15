@@ -286,6 +286,45 @@ public sealed class TaskIssueStoreTests : IDisposable
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(Path.Combine(dir, "tasks.json")), "\"reviews\""));
     }
 
+    // Deskbar task ea466083: a comment the task's session posts on its thread marks the thread announced (TaskIssue.Announced),
+    // which survives a save and a load and is written only when true; a thread the task does not hold changes nothing.
+    [Fact]
+    public void A_posted_comment_marks_the_thread_announced_and_it_round_trips()
+    {
+        var (board, task) = Made();
+        var other = new IssueLink("octo-org", "briefs", 4);
+        var store = new JsonTaskStore(dir);
+        var service = new TaskService(store, () => clock);
+        Assert.True(store.Save(board.AddIssue(task.Id, Issue3, IssueSide.Picked, clock).Value.AddIssue(task.Id, other, IssueSide.Picked, clock).Value).IsSuccess);
+        service.Load();
+
+        service.CommentsPosted(task.Id, [new PostedComment(Issue3, 11), new PostedComment(new IssueLink("octo-org", "briefs", 9), 12)]);
+
+        var issues = new JsonTaskStore(dir).Load().Value.Tasks.Single().Issues;
+        Assert.True(issues.Single(i => i.Link.Number == 3).Announced);
+        Assert.False(issues.Single(i => i.Link.Number == 4).Announced);
+        Assert.Equal(2, issues.Count);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(Path.Combine(dir, "tasks.json")), "\"announced\""));
+    }
+
+    // Deskbar task ea466083, review: a look that finds this login's own marked comment on the thread marks it announced,
+    // so a task in flight before the field existed is not asked for its opening comment again. Another login's comment,
+    // or one without this side's marker, does not.
+    [Fact]
+    public void A_look_that_finds_this_sides_comment_marks_the_thread_announced()
+    {
+        var (board, task) = Made();
+        var (service, id, _) = Service(board.AddIssue(task.Id, Issue3, IssueSide.Picked, clock).Value, task.Id);
+        IssueComment Said(long n, string login, string text) =>
+            new(n, login, text, $"https://github.com/octo-org/briefs/issues/3#issuecomment-{n}", null, "MEMBER");
+
+        service.IssueLooked(id, Issue3, new IssueFacts(false, "", [Said(1, "lika", $"please do it\n{TaskIssues.ExecutorMarker}"), Said(2, "jane", "unmarked")]), "jane");
+        Assert.False(service.Board.Tasks.Single().Issues.Single().Announced);
+
+        service.IssueLooked(id, Issue3, new IssueFacts(false, "", [Said(3, "jane", $"Started on this.\n\n{TaskIssues.ExecutorMarker}")]), "jane");
+        Assert.True(service.Board.Tasks.Single().Issues.Single().Announced);
+    }
+
     [Fact]
     public void Stored_issue_reads_unchanged()
     {

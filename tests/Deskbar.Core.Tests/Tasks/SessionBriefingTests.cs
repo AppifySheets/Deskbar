@@ -495,6 +495,39 @@ public sealed class SessionBriefingTests
     }
 
 
+    // Deskbar task ea466083: on a colleague's issue the session opens with a comment saying it has started and what it
+    // understood, until it has posted there (TaskIssue.Announced), and keeps the thread told where the work stands after.
+    // A picked pull request hears neither: it is a review or a question.
+    [Fact]
+    public void A_colleagues_issue_is_announced_once_and_kept_told()
+    {
+        var link = new IssueLink("octo-org", "briefs", 3);
+        var task = Task("Shop task");
+        var fresh = SessionBriefing.Prompt(Sid, task with { Issues = [new TaskIssue(link, IssueSide.Picked, 5, false)] }, Maybe<TaskItem>.None);
+        var announced = SessionBriefing.Prompt(Sid, task with { Issues = [new TaskIssue(link, IssueSide.Picked, 5, false, Announced: true)] }, Maybe<TaskItem>.None);
+        var pull = SessionBriefing.Prompt(Sid, task with { Issues = [new TaskIssue(link with { Kind = IssueKind.PullRequest }, IssueSide.Picked, 5, false)] }, Maybe<TaskItem>.None);
+
+        Assert.Contains($"Before anything else, comment on briefs#3 that you have started and what you understood the request to be", fresh);
+        Assert.Contains($"ending with the line `{TaskIssues.ExecutorMarker}`", fresh);
+        Assert.Contains("Then keep briefs#3 told where the work stands", fresh);
+        Assert.DoesNotContain("Before anything else", announced);
+        Assert.Contains("Then keep briefs#3 told where the work stands", announced);
+        Assert.DoesNotContain("told where the work stands", pull);
+        Assert.Single(fresh.Trim().Split('\n'));
+    }
+
+    // Deskbar task ea466083: right after `gh pr create`, a task with a colleague's issue is told to say so there.
+    [Fact]
+    public void An_opened_pull_request_is_told_on_the_colleagues_issue()
+    {
+        var issue = new IssueLink("octo-org", "briefs", 3);
+        var opened = new PullRequestLink("o", "r", 7);
+
+        Assert.Contains("tell briefs#3 that the change is up for review", SessionBriefing.Opened([opened], [], null, [issue]));
+        Assert.DoesNotContain("up for review", SessionBriefing.Opened([opened], []));
+        Assert.DoesNotContain("up for review", SessionBriefing.Opened([], [], [issue], [issue]));
+    }
+
     // Task 7720e58b: a pull request the inbox took (assigned to the user with the `claude` label) is there to be reviewed,
     // so the session is told to review the diff and give its user a verdict through task ask, with buttons, and that
     // approving, requesting changes or acting on the pull request waits for that answer.
