@@ -16,9 +16,11 @@ namespace Deskbar.App;
 //   once it ends    "Exit 0" (green) or "Exit 3" (amber) and that its output went to the session as your reply, or why it
 //                   did not finish; × takes the block away. A later Run here of the same command replaces an ended block.
 //
-// IN PLACE, NEVER A REDRAW. A redraw of the page builds a host for the task's runs (PageRunsFor) that reads PageRuns.Shared
-// and follows it from then on: a run starting or closing rebuilds the host's own children, and a run's output updates its
-// own box, sampled so a chatty command does not set the text a thousand times a second. Nothing here calls Draw, so the
+// ITS OUTPUT IN PLACE, NEVER A REDRAW. A run starting or closing is the user's own click (Run here, ×, or the end of a
+// run they started), so it redraws the page as any click does: the page's signature counts the task's runs
+// (PageRunsSignature), and WatchPageRuns presents the view again, which waits for the press's release (MustWait). The
+// draw builds a host for the runs (PageRunsFor), only while there are any, so a page with none has nothing more in its
+// docked area. From then on a run's output updates its own box, sampled so a chatty command does not set the text a thousand times a second. Nothing here calls Draw, so the
 // chat, the scroll place, the draft and the keyboard are left alone (the Inbox page's rules in CLAUDE.md). The window
 // holds the subscriptions of the host on show (pageRunsWatch) and lets the previous ones go when a redraw makes a new host.
 public partial class TasksWindow
@@ -38,10 +40,29 @@ public partial class TasksWindow
     // The subscriptions of the host of runs on show; a redraw replaces it.
     readonly SerialDisposable pageRunsWatch = new();
 
-    // The host of the task's runs, for DockBottom: always there, empty while there are none, so a run started after this
-    // draw shows without one.
-    StackPanel PageRunsFor(Guid task)
+    // The window's watch of runs starting and closing (WatchPageRuns); for as long as the window lives.
+    readonly IDisposable pageRunsStarted;
+
+    // The runs of the page on show, as the signature reads them: which task, and which runs it has.
+    string PageRunsSignature =>
+        inboxPage is { } page ? $"{page}:{string.Join(",", PageRuns.Shared.Of(page).Select(r => r.GetHashCode()))}" : "";
+
+    // Wired once, in the constructor: a run starting or closing on the page on show presents the view again, which draws
+    // it, since PageRunsSignature changed, once any press has been released.
+    IDisposable WatchPageRuns() =>
+        PageRuns.Shared.Changed.Where(task => task == inboxPage).Subscribe(_ =>
+        {
+            if (latest is not null) Present(latest);
+        });
+
+    // The host of the task's runs, for DockBottom; null while it has none.
+    StackPanel? PageRunsFor(Guid task)
     {
+        if (PageRuns.Shared.Of(task).Count == 0)
+        {
+            pageRunsWatch.Disposable = null;
+            return null;
+        }
         var host = new StackPanel { Tag = PageRunsTag };
         var watching = new CompositeDisposable();
         pageRunsWatch.Disposable = watching;
@@ -55,7 +76,6 @@ public partial class TasksWindow
             PageRuns.Shared.Of(task).ToList().ForEach(run => host.Children.Add(PageRunBlock(run, each)));
         }
         Fill();
-        watching.Add(PageRuns.Shared.Changed.Where(changed => changed == task).Subscribe(_ => Fill()));
         return host;
     }
 

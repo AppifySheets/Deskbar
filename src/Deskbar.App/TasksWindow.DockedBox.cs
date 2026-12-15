@@ -91,9 +91,9 @@ public partial class TasksWindow
             dock.SizeChanged += (_, _) => Cap();
             area.Children.Add(room);
         }
-        // The commands run with "Run here" (Deskbar task 385a564c, TasksWindow.PageRuns.cs), just above the box. Always
-        // there, empty while none runs, so a run started after this draw shows without another.
-        area.Children.Add(PageRunsFor(row.Id));
+        // The commands run with "Run here" (Deskbar task 385a564c, TasksWindow.PageRuns.cs), just above the box, while
+        // the task has any; a run starting or closing redraws the page (PageRunsSignature).
+        if (PageRunsFor(row.Id) is { } pageRuns) area.Children.Add(pageRuns);
         TextBox? text = null;
         if (dockedBox is { } box && dockedBoxFor == row.Id)
         {
