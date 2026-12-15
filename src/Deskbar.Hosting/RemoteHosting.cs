@@ -48,7 +48,9 @@ public sealed record HostedActRequest(string Kind, string SessionId, Maybe<strin
 // WithUnread: a stop and send that carried messages the session had not read yet (HostedActDone.WithUnread).
 // A leave act that carried its work (Deskbar task 203b7362): what was packed, for the client to fetch (WorkWant).
 // StoppedTurn: for a Stop, the id of the turn it ended (HostedActDone.StoppedTurn, task 1d876eae); null when unknown.
-public sealed record HostedActOutcome(string Road, UsageCall? Reply = null, bool WithUnread = false, CarriedWork? Carried = null, string? StoppedTurn = null);
+// Screen: the session's screen, for a Screen act or after a ScreenPress (HostedActDone.Screen, Deskbar task a1580e20).
+public sealed record HostedActOutcome(string Road, UsageCall? Reply = null, bool WithUnread = false, CarriedWork? Carried = null, string? StoppedTurn = null,
+    string? Screen = null);
 
 // A question's Run button for a hosted session (server-first placement PR 3b), as RemoteHosting hands it to the app that
 // runs it: the shell's name (a CommandShell), the command as written, and the session's folder on this PC.
@@ -584,7 +586,7 @@ public sealed class RemoteHosting : IDisposable
                 ? await Leave(new HostedActRequest(HostedActKind.End, known.Value.SessionId ?? request.SessionId,
                     known.Value.ShortId.AsMaybe(), known.Value.Folder, ""), carry: request.Text == HostedActKind.CarryWork).ConfigureAwait(false)
             : request.Kind is HostedActKind.Comment or HostedActKind.Stop or HostedActKind.End or HostedActKind.KeepWarm or HostedActKind.KeepWarmEnd
-                    or HostedActKind.AnswerStart or HostedActKind.Screen
+                    or HostedActKind.AnswerStart or HostedActKind.Screen or HostedActKind.ScreenPress
                 ? await Carry(new HostedActRequest(request.Kind, known.Value.SessionId ?? request.SessionId,
                     known.Value.ShortId.AsMaybe(), known.Value.Folder, request.Text, request.TurnAgeMs,
                     request.IntoTurnOnly, request.StopsTurn,
@@ -605,7 +607,7 @@ public sealed class RemoteHosting : IDisposable
                 await RemoveFresh(request.TaskId, known.Value.Folder, "its session left for another machine").ConfigureAwait(false);
             });
         var reply = done.IsSuccess
-            ? new HostedActDone(request.Id, done.Value.Road, null) { Reply = done.Value.Reply, WithUnread = done.Value.WithUnread, Carried = done.Value.Carried, StoppedTurn = done.Value.StoppedTurn }
+            ? new HostedActDone(request.Id, done.Value.Road, null) { Reply = done.Value.Reply, WithUnread = done.Value.WithUnread, Carried = done.Value.Carried, StoppedTurn = done.Value.StoppedTurn, Screen = done.Value.Screen }
             : new HostedActDone(request.Id, HostedActRoad.None, done.Error);
         acts.Finish(reply);
         await Answer(reply).ConfigureAwait(false);
@@ -1449,6 +1451,9 @@ public sealed class RemoteHosting : IDisposable
             .Select(x => x.Row!.SessionId)
             .ToHashSet();
         lastWaiting = waiting;
+        // Which sessions the list shows waiting on a dialog or a permission prompt mid-turn (Deskbar task a1580e20,
+        // HostedRow.Waiting), for the client's waiting watch.
+        lastDialogWaiting = read.Agents.Where(a => a is { Waiting: true, HasProcess: true }).Select(a => a.SessionId).ToHashSet(StringComparer.Ordinal);
         lock (gate)
         {
             // Judged as of when the list was read, not now (Deskbar task 38c80a1e, HostedBook.Seen): it can arrive minutes late.
@@ -1474,6 +1479,10 @@ public sealed class RemoteHosting : IDisposable
     // deeb36dd): the same test the rows carry, so a comment is kept only for a session that really waits, never for one
     // that is listed without a process because it ended. Replaced whole on each poll; read from the act's pool thread.
     volatile IReadOnlySet<string> lastWaiting = new HashSet<string>();
+
+    // The sessions the last poll listed with status "waiting" (ClaudeAgent.Waiting: a dialog or a permission prompt
+    // mid-turn), sent on their running rows as HostedRow.Waiting (Deskbar task a1580e20). Replaced whole on each poll.
+    volatile IReadOnlySet<string> lastDialogWaiting = new HashSet<string>();
 
     // The files' half of HostedBook.Seen's waiting test, for a record whose session is listed with no process: no
     // transcript written by this job where Claude Code writes it for the record's folder (none, or a moved session's copy
@@ -1559,6 +1568,11 @@ public sealed class RemoteHosting : IDisposable
                     && sessions.FirstOrDefault(s => s.TaskId == row.TaskId) is { } waiting
                     && Result.Try(() => McpApprovalFile.Pending(waiting.Folder)) is { IsSuccess: true, Value.Count: > 0 } pending
                     ? row with { McpPending = pending.Value.ToValueList() }
+                    : row)
+                // Each running row says whether its session waits on a dialog or a permission prompt mid-turn (Deskbar task
+                // a1580e20, HostedRow.Waiting), so the client's waiting watch can read its screen and ask the dialog on the task.
+                .Select(row => row.State == HostedState.Running && row.SessionId is { Length: > 0 } listedId
+                    ? row with { Waiting = lastDialogWaiting.Contains(listedId) }
                     : row)
                 .ToValueList(),
         };

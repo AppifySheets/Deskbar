@@ -187,6 +187,12 @@ public sealed record HostedRow(Guid TaskId, string State, string? ShortId, strin
     // ValueList is written as [] and read back empty (ValueListConverter), so a row without names would not come back
     // equal to itself off the wire (the Release run of Deskbar #1311 failed on exactly that).
     public ValueList<string> McpPending { get; init; } = [];
+
+    // Deskbar task a1580e20: for a running session, whether `claude agents` lists it with status "waiting" (a dialog or a
+    // permission prompt mid-turn, ClaudeAgent.Waiting), so the client's waiting watch can read the screen of a hosted
+    // session that waits on a dialog no hook heard (ClaudeSessions.CheckWaiting there, ScreenQuestions). Sent by a server
+    // that lists LinkFeatures.ScreenPress; null from an older one, or for any other row, which the client reads as not waiting.
+    public bool? Waiting { get; init; }
 }
 
 // Server to client after every poll of `claude agents`: every hosted session the server has a record
@@ -359,6 +365,12 @@ public sealed record HostedActDone(Guid Id, string Road, string? Error) : LinkMe
     // Stop button does, so the task's page ends that turn: the transcript never does, and the page went on saying
     // "Working · running ..." under an idle session. Null from an older server, or when the transcript had no such entry.
     public string? StoppedTurn { get; init; }
+
+    // Deskbar task a1580e20: the session's screen as `claude logs` shows it on the server, its last lines with the escape
+    // codes taken out (ScreenDialog.ForWire). On a Screen act, the screen read; on a ScreenPress act that went through, the
+    // screen after the press, so the client asks at once about a dialog that followed (the account picker's confirm). Only
+    // from a server that lists LinkFeatures.ScreenPress; null otherwise.
+    public string? Screen { get; init; }
 }
 
 public static class HostedActKind
@@ -400,6 +412,12 @@ public static class HostedActKind
     // picker, or nothing recognised). The answer's Road is ResumeLanding.RoadOf(ScreenWait). Sent only to a server that
     // lists LinkFeatures.ReadScreen; for an older one the client says the general line without asking.
     public const string Screen = "screen";
+    // Deskbar task a1580e20: press an answer in the dialog on the session's screen (ScreenQuestions on the client, the
+    // person's click on the task's answer button). Text is ScreenPick.ActText: the option picked and the dialog's options,
+    // so the server presses only while the same dialog is up (ScreenPresser there). Done: the road is Pressed and Screen
+    // the screen after it; refused with the reason, ScreenQuestion.Gone when the dialog had changed and nothing was
+    // pressed. Sent only to a server that lists LinkFeatures.ScreenPress.
+    public const string ScreenPress = "screen-press";
 }
 
 public static class HostedActRoad
@@ -421,6 +439,8 @@ public static class HostedActRoad
     public const string Restarted = "restarted";
     // Part B: a keep-warm round ended (HostedActDone.Reply carries the reply's call, if found).
     public const string RoundEnded = "round-ended";
+    // Deskbar task a1580e20: the answer picked was pressed in the dialog, and the dialog went away (HostedActKind.ScreenPress).
+    public const string Pressed = "pressed";
     // Refused: the server did nothing (Error says why).
     public const string None = "none";
 }
@@ -649,6 +669,12 @@ public static class LinkFeatures
     // Deskbar task 02a17107: the server answers HostedActKind.Screen with what the session's screen waits on. Listed by the
     // server; the client asks only a server that listed it, and for an older one says the general "started no turn" line.
     public const string ReadScreen = "read-screen";
+
+    // Deskbar task a1580e20: a dialog only the screen shows is asked on the task of a hosted session too, and answered from
+    // it. The server answers the Screen act with the screen's text (HostedActDone.Screen), carries out
+    // HostedActKind.ScreenPress, and says on its rows which sessions wait on a dialog (HostedRow.Waiting). Listed by the
+    // server; for an older one the client says the one line about the screen it said before, and asks nothing.
+    public const string ScreenPress = "screen-press";
 }
 
 // JSON in and out. Read never throws: a bad frame from the other PC is an expected situation.

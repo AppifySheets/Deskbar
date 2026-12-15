@@ -149,6 +149,44 @@ public sealed record ScreenDialog(IReadOnlyList<string> Text, IReadOnlyList<stri
 
     /// <summary>Whether <paramref name="other"/> is the same question: the same options in the same order (the cursor aside).</summary>
     public bool SameAs(ScreenDialog other) => Options.SequenceEqual(other.Options, StringComparer.Ordinal);
+
+    /// <summary>How many lines of a screen cross the link to the client (ForWire): more than Of and ResumeLanding look at.</summary>
+    public const int WireLines = 60;
+
+    /// <summary>
+    /// The end of `claude logs` output as a server sends it to the client (HostedActDone.Screen, Deskbar task a1580e20): the
+    /// escape codes taken out and only the last WireLines lines kept, which is all Of and ResumeLanding.ScreenQuestion read.
+    /// </summary>
+    public static string ForWire(string screen)
+    {
+        var lines = ResumeLanding.StripEscapes(screen).Split('\n').Select(line => line.TrimEnd('\r', ' ')).ToList();
+        return string.Join("\n", lines.Skip(Math.Max(0, lines.Count - WireLines)));
+    }
+}
+
+/// <summary>
+/// The answer a person picked for a hosted session's dialog, as the ScreenPress act carries it to the server (Deskbar task
+/// a1580e20): the option's place, and the dialog's options as the client read them, so the server presses only while the
+/// same dialog is up (ScreenDialog.SameAs). In the act's Text: the place on the first line, then one option per line (an
+/// option is one line of the screen, so it holds no line break).
+/// </summary>
+public sealed record ScreenPick(int Target, IReadOnlyList<string> Options)
+{
+    public string ActText() => string.Join("\n", Options.Prepend(Target.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+
+    /// <summary>The pick in an act's Text; none when the text is not one (a place that is no number, or out of range).</summary>
+    public static Maybe<ScreenPick> FromActText(string text)
+    {
+        var lines = text.Split('\n');
+        return lines.Length >= 3
+               && int.TryParse(lines[0], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var target)
+               && target < lines.Length - 1
+            ? new ScreenPick(target, lines.Skip(1).ToList())
+            : Maybe<ScreenPick>.None;
+    }
+
+    /// <summary>Whether <paramref name="dialog"/> is the dialog this pick was made on (the same options, the cursor aside).</summary>
+    public bool On(ScreenDialog dialog) => Options.SequenceEqual(dialog.Options, StringComparer.Ordinal);
 }
 
 /// <summary>

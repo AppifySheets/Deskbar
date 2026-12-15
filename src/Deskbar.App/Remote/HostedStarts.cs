@@ -967,6 +967,18 @@ public sealed class HostedStarts : IDisposable
         && rows.Rows.FirstOrDefault(r => r.SessionId == session.Id) is { } row
         && ResumeLanding.HostedStuck(row.State == HostedState.Running, row.Busy, HostedBook.Waits(row.Problem));
 
+    /// <summary>
+    /// Whether the server's latest rows say this session is running and waits on a dialog or a permission prompt mid-turn
+    /// (HostedRow.Waiting, Deskbar task a1580e20): what the waiting watch reads a hosted session's screen for
+    /// (ClaudeSessions.CheckWaiting). False while its server is not connected, and from an older server, whose rows say
+    /// nothing about it.
+    /// </summary>
+    public bool WaitsOnDialog(TaskSession session) =>
+        session.Host.HasValue
+        && link.Servers.FirstOrDefault(s => s.Id == session.Host.Value) is { Status.State: LinkState.Connected }
+        && latest.TryGetValue(session.Host.Value, out var rows)
+        && rows.Rows.FirstOrDefault(r => r.SessionId == session.Id) is { State: HostedState.Running, Waiting: true };
+
     /// <summary>The machine name of the server a hosted session runs on, "the other PC" when it is not known.</summary>
     public string MachineOf(TaskSession session) =>
         session.Host.HasValue ? MachineOf(session.Host.Value, "the other PC") : "the other PC";

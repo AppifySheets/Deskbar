@@ -1,0 +1,107 @@
+using CSharpFunctionalExtensions;
+using Deskbar.Core.Tasks;
+
+namespace Deskbar.App;
+
+// PRESSES AN ANSWER IN A DIALOG ONLY THE SCREEN SHOWS, in a background session of this PC (Deskbar task bf518019; what a
+// dialog looks like on the screen is in Core's ScreenDialog). Taken out of ScreenQuestions for Deskbar task a1580e20, so
+// the same press serves two callers:
+//   * ScreenQuestions on this PC, for a session of its own (a person's click on the task's answer button), and
+//   * HostedSessionActs on a server, for the ScreenPress act a client sends when its person clicks for a session the
+//     server hosts. The server has no task for it; the client asked the question and settles it with the answer.
+//
+// The steps, all off the UI thread:
+//   1. the screen is read again; a dialog with other options, or none, means it was answered or changed meanwhile: nothing
+//      is pressed, and the failure is ScreenQuestion.Gone;
+//   2. a hidden `claude attach` is opened and given AttachSettle (it replays the chat first, and a key sent before the
+//      session takes input is lost, as ModeSwitch measured);
+//   3. one arrow key at a time toward the option picked, the screen read after each (ScreenDialog.StepToward), at most
+//      MaxPresses; then Enter, only once two reads PressSettle apart agree the cursor rests on the option (Settled);
+//   4. after AfterEnter the attach is closed and the screen read once more: the same dialog still up means the press did
+//      not take (a failure); anything else is a success carrying that screen, where the caller looks for a dialog that
+//      followed (the account picker's confirm).
+public sealed class ScreenPresser(Func<string, Task<Result<string>>> readScreen, Func<string, string?, Result<IAttachedTerminal>> attach)
+{
+    /// <summary>How long after the attach before the first key: the chat's replay, then the session's input (ModeSwitch).</summary>
+    public static readonly TimeSpan AttachSettle = TimeSpan.FromSeconds(4);
+
+    /// <summary>How long after a key before the screen is read again.</summary>
+    public static readonly TimeSpan PressSettle = TimeSpan.FromMilliseconds(800);
+
+    /// <summary>How long after Enter before the attach is closed and the screen read: a confirm takes a moment to draw.</summary>
+    public static readonly TimeSpan AfterEnter = TimeSpan.FromSeconds(3);
+
+    /// <summary>
+    /// The longest a press can take: the attach, every key with the reads that settle it, Enter and the read after it. A
+    /// client waits this long and a margin for the server's answer (HostedActSender.Press).
+    /// </summary>
+    public static TimeSpan Longest => AttachSettle + AfterEnter + PressSettle * (MaxPresses + 1) * (MaxPresses + 1) + TimeSpan.FromSeconds(30);
+
+    /// <summary>The most arrow keys one answer may take: options plus a few lost presses.</summary>
+    const int MaxPresses = 8;
+
+    /// <summary>
+    /// Presses <paramref name="pick"/> in the dialog on the screen of the session <paramref name="shortId"/> (the steps of the
+    /// header). Success: the dialog is gone, with the screen as it is after the press; failure: why not, ScreenQuestion.Gone
+    /// when the dialog had changed before anything was pressed. Run it off the UI thread.
+    /// </summary>
+    public async Task<Result<string>> Press(string shortId, string folder, ScreenPick pick)
+    {
+        var before = await Dialog(shortId);
+        if (!before.TryGetValue(out var first) || !pick.On(first)) return Result.Failure<string>(ScreenQuestion.Gone);
+        var opened = attach(shortId, folder.Length > 0 ? folder : null);
+        if (opened.IsFailure) return Result.Failure<string>($"the session could not be attached to ({opened.Error}).");
+        using (var terminal = opened.Value)
+        {
+            await Task.Delay(AttachSettle);
+            // Every decision below is taken on a screen read AFTER the attach (review of task bf518019's branch): the cursor
+            // may have moved since the click (another client), and Enter must never go out on a cursor read before it.
+            var presses = 0;
+            while (true)
+            {
+                var read = await Settled(shortId, first);
+                if (read.IsFailure) return Result.Failure<string>(read.Error);
+                if (read.Value.StepToward(pick.Target).TryGetValue(out var key))
+                {
+                    if (presses++ >= MaxPresses) return Result.Failure<string>("the cursor did not reach the answer.");
+                    terminal.Send(key);
+                    await Task.Delay(PressSettle);
+                    continue;
+                }
+                break;
+            }
+            terminal.Send(ScreenDialog.Enter);
+            await Task.Delay(AfterEnter);
+        }
+        // A screen that cannot be read after Enter counts as one with no dialog on it, as it did before the press moved here:
+        // the press went out, and the waiting watch reads the screen again if the session still waits.
+        var after = (await readScreen(shortId)).GetValueOrDefault("");
+        return ScreenDialog.Of(after).TryGetValue(out var shown) && shown.SameAs(first)
+            ? Result.Failure<string>("Enter was pressed, but the question is still on the screen.")
+            : Result.Success(after);
+    }
+
+    // The dialog where its cursor has come to rest: two reads PressSettle apart that agree on the cursor (review of task
+    // bf518019's branch: a key slower than PressSettle would otherwise look lost and be pressed twice, and a cursor still
+    // moving would take Enter onto the next option). A failure when the question is not the one asked any more, or never
+    // settles.
+    async Task<Result<ScreenDialog>> Settled(string shortId, ScreenDialog asked)
+    {
+        var last = Maybe<ScreenDialog>.None;
+        for (var reads = 0; reads < MaxPresses; reads++)
+        {
+            if (!(await Dialog(shortId)).TryGetValue(out var now) || !now.SameAs(asked))
+                return Result.Failure<ScreenDialog>("the question changed on the screen while the cursor moved.");
+            if (last.TryGetValue(out var before) && before.Selected == now.Selected) return now;
+            last = now;
+            await Task.Delay(PressSettle);
+        }
+        return Result.Failure<ScreenDialog>("the cursor did not come to rest.");
+    }
+
+    async Task<Maybe<ScreenDialog>> Dialog(string shortId)
+    {
+        var screen = await readScreen(shortId);
+        return screen.IsSuccess ? ScreenDialog.Of(screen.Value) : Maybe<ScreenDialog>.None;
+    }
+}

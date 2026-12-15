@@ -215,6 +215,9 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
                 LinkFeatures.WorkCarry,
                 // Task 02a17107: a hosted session's screen is read here on the client's asking (HostedActKind.Screen).
                 LinkFeatures.ReadScreen,
+                // Task a1580e20: the Screen act answers the screen's text, the ScreenPress act presses an answer in a
+                // dialog, and the rows say which sessions wait on one (HostedRow.Waiting).
+                LinkFeatures.ScreenPress,
             ],
             Host = new HostInfo(HostOs.Current, Environment.MachineName, appVersion, []),
         };

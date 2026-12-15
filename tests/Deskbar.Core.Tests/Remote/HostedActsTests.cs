@@ -14,6 +14,20 @@ public sealed class HostedActsTests
     static PendingAct Act(string kind = HostedActKind.Comment, Guid? server = null, DateTimeOffset? queued = null) =>
         new(new HostedAct(Guid.NewGuid(), TaskId, "session-1", kind, "hello"), server ?? Server, [], queued ?? At, queued ?? At);
 
+    // Deskbar task a1580e20: the screen on an act's answer and a row's dialog wait cross the link, and an older server's
+    // frames, which have neither, read as none.
+    [Fact]
+    public void The_screen_and_the_dialog_wait_survive_a_round_trip()
+    {
+        var done = new HostedActDone(Guid.NewGuid(), HostedActRoad.Pressed, null) { Screen = "  ❯ Continue\n    Go Back\n  enter to confirm" };
+        var rows = new HostedRows([new HostedRow(TaskId, HostedState.Running, "abcd1234", "session-1", false, null, At) { Waiting = true }]);
+        Assert.Equal((done.Screen, (bool?)true),
+            (((HostedActDone)LinkJson.Read(LinkJson.Write(done)).Value).Screen, ((HostedRows)LinkJson.Read(LinkJson.Write(rows)).Value).Rows[0].Waiting));
+        Assert.Equal(((string?)null, (bool?)null),
+            (((HostedActDone)LinkJson.Read(LinkJson.Write(new HostedActDone(Guid.NewGuid(), HostedActRoad.Inbox, null))).Value).Screen,
+             ((HostedRows)LinkJson.Read(LinkJson.Write(new HostedRows([new HostedRow(TaskId, HostedState.Running, "abcd1234", "session-1", false, null, At)]))).Value).Rows[0].Waiting));
+    }
+
     [Fact]
     public void Both_messages_survive_a_round_trip()
     {
