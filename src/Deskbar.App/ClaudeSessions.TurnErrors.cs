@@ -15,7 +15,10 @@ namespace Deskbar.App;
 //          which already resumes a cut-off turn (SessionKeeper.StepFor), and a VS Code or terminal one cannot be woken
 //          from outside, so StepFor asks instead.
 //   Clear  a thread note saying why, then the session line's Clear (ClaudeTaskActions.ClearSession, through the seam
-//          ClearForTurnError the App sets): every session of the task stopped and a fresh one started in its folder.
+//          ClearForTurnError the App sets): every session of the task stopped and a fresh one started in its folder,
+//          under the cap like any start Deskbar chose, and counted against the free slots here. A Clear refused at once
+//          (the list still holds the session working) is tried again on the next polls, MaxClearRefusals times; a
+//          refusal after that, or a failure of the stop or the start later on, is put to Petre as a question.
 //   Ask    a question on the task quoting Claude's line, unless the task already waits on a question.
 // Retries and clears are Deskbar's own work, so they wait while the usage pace stops it, as the keeper's resumes do.
 // SessionKeeper's plain cut-off resume leaves ContextFull and Other errors alone (KeeperCutOff): resuming those with
@@ -26,16 +29,20 @@ public sealed partial class ClaudeSessions
     /// The session line's Clear (ClaudeTaskActions.ClearSession), set by the App once the actions exist: how a session whose
     /// conversation no longer fits is replaced by a fresh one (task c4e6d782). Null until then, and nothing is cleared.
     /// </summary>
-    public Func<TaskItem, string, Result>? ClearForTurnError { get; set; }
+    /// The third argument is called when the clear fails after it was accepted (the stop, or the fresh start).
+    public Func<TaskItem, string, Action<string>, Result>? ClearForTurnError { get; set; }
 
     // The error entries already acted on, by session and the entry's timestamp (see the header). In memory: after a
     // Deskbar restart an error still standing is acted on once more, which for a question asked already is a no-op
     // (the task waits on it) and for a retry is one more try.
     ImmutableHashSet<(string SessionId, DateTimeOffset At)> turnErrorsActed = ImmutableHashSet<(string SessionId, DateTimeOffset At)>.Empty;
 
-    // How many times in a row each session was resumed past a transient error. Dropped once its last turn no longer ends
-    // on an error, so the next failure starts counting again.
-    ImmutableDictionary<string, int> turnErrorRetries = ImmutableDictionary<string, int>.Empty;
+    // When each session was resumed past a transient error, kept for TurnErrorKinds.RetryWindow: the retries counted
+    // against MaxRetries are those within the window (see RetryWindow for why not "since the last good turn").
+    ImmutableDictionary<string, ImmutableList<DateTimeOffset>> turnErrorRetries = ImmutableDictionary<string, ImmutableList<DateTimeOffset>>.Empty;
+
+    // How many times a Clear was refused at once for an error entry, by session and the entry's timestamp.
+    ImmutableDictionary<(string SessionId, DateTimeOffset At), int> clearRefusals = ImmutableDictionary<(string SessionId, DateTimeOffset At), int>.Empty;
 
     // The keeper's cut-off rule with the errors acted on here taken out (see the header).
     bool KeeperCutOff(TaskSession session) =>
@@ -54,16 +61,18 @@ public sealed partial class ClaudeSessions
             .Where(item => item.Error is { HasValue: true, Value.At.HasValue: true })
             .Select(item => (item.Task, item.Session, Error: item.Error.Value))
             .ToList();
-        // A session whose last turn no longer ends on an error starts its retry count afresh.
-        var erring = errors.Select(item => item.Session.Id).ToHashSet();
-        turnErrorRetries = turnErrorRetries.Where(pair => erring.Contains(pair.Key)).ToImmutableDictionary();
+        // Retries older than the window no longer count.
+        turnErrorRetries = turnErrorRetries
+            .Select(pair => (pair.Key, Kept: pair.Value.Where(at => now - at < TurnErrorKinds.RetryWindow).ToImmutableList()))
+            .Where(pair => pair.Kept.Count > 0)
+            .ToImmutableDictionary(pair => pair.Key, pair => pair.Kept);
         var free = FreeSlots();
         errors
             .Where(item => !turnErrorsActed.Contains((item.Session.Id, item.Error.At.Value)))
             .Select(item =>
             {
                 var agent = listed.TryFirst(a => a.SessionId == item.Session.Id);
-                var retries = turnErrorRetries.GetValueOrDefault(item.Session.Id);
+                var retries = turnErrorRetries.GetValueOrDefault(item.Session.Id)?.Count ?? 0;
                 // Unlisted: the keeper's (see the header), except for the errors it now leaves alone.
                 var background = agent.Map(a => a.Background).GetValueOrDefault(true);
                 return (item.Task, item.Session, item.Error, Listed: agent.HasValue, retries,
@@ -81,19 +90,36 @@ public sealed partial class ClaudeSessions
                         if (stopped || free <= 0) return;
                         free--;
                         turnErrorsActed = turnErrorsActed.Add(key);
-                        turnErrorRetries = turnErrorRetries.SetItem(item.Session.Id, item.retries + 1);
+                        turnErrorRetries = turnErrorRetries.SetItem(item.Session.Id,
+                            turnErrorRetries.GetValueOrDefault(item.Session.Id, ImmutableList<DateTimeOffset>.Empty).Add(now));
                         Woke(item.Session.Id);
                         trace?.Invoke($"claude sessions: {item.Session.Id} stopped on a transient API error ({item.Error.Code}/{item.Error.ApiError}) at {item.Error.At.Value:O}, retry {item.retries + 1}");
                         Say(item.Task.Id, $"It stopped on an API error, so Deskbar told it to carry on (retry {item.retries + 1} of {TurnErrorKinds.MaxRetries}).");
                         tasks.SendWatchNudge(new WatchNudge(item.Task.Id, TurnErrorKinds.RetryMessage(item.Error, item.retries + 1)) { Reason = WakeReason.KeeperResume, SlotTaken = true });
                         return;
                     case TurnErrorStep.Clear:
-                        if (stopped || ClearForTurnError is not { } clear) return;
+                        if (stopped || free <= 0 || ClearForTurnError is not { } clear) return;
+                        var task = item.Task;
+                        var error = item.Error;
+                        var cleared = clear(task, item.Session.Id, e => AskAboutTurnError(task, error, 0, background: true, why: e));
+                        if (cleared.IsFailure)
+                        {
+                            // Refused at once, so nothing started: tried again next poll (the list may still hold the
+                            // session working), and put to Petre once that has not helped MaxClearRefusals times.
+                            var refusals = clearRefusals.GetValueOrDefault(key) + 1;
+                            clearRefusals = clearRefusals.SetItem(key, refusals);
+                            trace?.Invoke($"claude sessions: the full-context clear of {item.Session.Id} was refused ({refusals}): {cleared.Error}");
+                            if (refusals < TurnErrorKinds.MaxClearRefusals) return;
+                            turnErrorsActed = turnErrorsActed.Add(key);
+                            clearRefusals = clearRefusals.Remove(key);
+                            AskAboutTurnError(task, error, 0, background: true, why: cleared.Error);
+                            return;
+                        }
+                        free--;
                         turnErrorsActed = turnErrorsActed.Add(key);
-                        trace?.Invoke($"claude sessions: {item.Session.Id} stopped on a full context ({item.Error.Code}/{item.Error.ApiError}) at {item.Error.At.Value:O}, cleared");
-                        Say(item.Task.Id, TurnErrorKinds.ClearNote(item.Error));
-                        // A refused Clear (a turn in flight, the folder gone) is put to Petre: nothing else would act on it.
-                        clear(item.Task, item.Session.Id).TapError(e => AskAboutTurnError(item.Task, item.Error, item.retries, background: true, why: e));
+                        clearRefusals = clearRefusals.Remove(key);
+                        trace?.Invoke($"claude sessions: {item.Session.Id} stopped on a full context ({error.Code}/{error.ApiError}) at {error.At.Value:O}, cleared");
+                        Say(task.Id, TurnErrorKinds.ClearNote(error));
                         return;
                     default:
                         turnErrorsActed = turnErrorsActed.Add(key);

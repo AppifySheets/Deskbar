@@ -72,8 +72,10 @@ public class TurnErrorKindsTests
     [Fact]
     public void A_window_session_is_asked_about_what_Deskbar_cannot_do_from_outside()
     {
-        var full = new TurnError(Maybe<DateTimeOffset>.None) { At = Now, ApiError = "autocompact_thrashing" };
+        var full = new TurnError(Maybe<DateTimeOffset>.None) { At = Now.AddMinutes(-2), ApiError = "autocompact_thrashing" };
         Assert.Equal(TurnErrorStep.Clear, TurnErrorKinds.StepFor(full, 0, background: true, Now));
+        // A fresh one waits: the list still holds the session working for a poll or two, and Clear refuses that.
+        Assert.Equal(TurnErrorStep.Wait, TurnErrorKinds.StepFor(full with { At = Now.AddSeconds(-10) }, 0, background: true, Now));
         Assert.Equal(TurnErrorStep.Ask, TurnErrorKinds.StepFor(full, 0, background: false, Now));
         Assert.Equal(TurnErrorStep.Ask, TurnErrorKinds.StepFor(Transient(Now.AddMinutes(-2)), 0, background: false, Now));
     }

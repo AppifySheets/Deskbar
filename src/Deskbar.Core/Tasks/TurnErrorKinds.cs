@@ -51,8 +51,18 @@ public static class TurnErrorKinds
     /// <summary>How old a transient error must be before the session is resumed past it.</summary>
     public static readonly TimeSpan RetryAfter = TimeSpan.FromMinutes(1);
 
-    /// <summary>How many resumes in a row a transient error gets before it is put to the user.</summary>
+    /// <summary>How many resumes a transient error gets within RetryWindow before it is put to the user.</summary>
     public const int MaxRetries = 3;
+
+    /// <summary>
+    /// The window the retries are counted in. Not "since the last good turn": the retry's own resume writes a user entry,
+    /// so the transcript stops ending on the error while Claude Code retries the request, and a count dropped then
+    /// would never reach MaxRetries (review of task c4e6d782).
+    /// </summary>
+    public static readonly TimeSpan RetryWindow = TimeSpan.FromMinutes(30);
+
+    /// <summary>How many times in a row a Clear refused on a session that still looks busy is tried again before asking.</summary>
+    public const int MaxClearRefusals = 3;
 
     // "error" codes a retry gets past. "api_error" and "overloaded_error" are the API's own names for a 500 and a 529,
     // listed in case Claude Code passes them through; "timeout" was seen five times in the Deskbar usage probe's output.
@@ -91,6 +101,9 @@ public static class TurnErrorKinds
             TurnErrorKind.Transient when error.At.HasValue && now - error.At.Value < RetryAfter => TurnErrorStep.Wait,
             TurnErrorKind.Transient => TurnErrorStep.Retry,
             TurnErrorKind.ContextFull when !background => TurnErrorStep.Ask,
+            // The list holds a session "working" for two quiet polls after its last turn (ClaudeActivity), and the Clear
+            // refuses a working session, so a fresh error waits RetryAfter first (review of task c4e6d782).
+            TurnErrorKind.ContextFull when error.At.HasValue && now - error.At.Value < RetryAfter => TurnErrorStep.Wait,
             TurnErrorKind.ContextFull => TurnErrorStep.Clear,
             TurnErrorKind.Other => TurnErrorStep.Ask,
             _ => TurnErrorStep.None,
@@ -108,7 +121,7 @@ public static class TurnErrorKinds
         error.Kind switch
         {
             TurnErrorKind.Transient when background =>
-                $"Claude stopped on an API error {retries} times in a row after Deskbar resumed it. Comment here to try again, or open Claude on this task to look at its terminal.",
+                $"Claude stopped on an API error again after Deskbar resumed it {retries} times. Comment here to try again, or open Claude on this task to look at its terminal.",
             TurnErrorKind.Transient =>
                 "Claude stopped on an API error in its VS Code or terminal window. Type continue there to carry on.",
             // Only asked for a background session when Deskbar's own Clear was refused; the reason follows the question.
