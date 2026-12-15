@@ -414,6 +414,9 @@ public static class HostedActRoad
     // the session was in was stopped, or the idle session restarted, and resumed with the comment at once.
     public const string StoppedForComment = "stopped-for-comment";
     public const string RestartedForComment = "restarted-for-comment";
+    // Esc pressed in a hidden attach and the comment typed in (Deskbar task e139c2a4): the session was neither stopped nor
+    // resumed, and its terminal and background jobs live on.
+    public const string EscapedForComment = "escaped-for-comment";
     // A stop or an end went through.
     public const string Stopped = "stopped";
     public const string Ended = "ended";

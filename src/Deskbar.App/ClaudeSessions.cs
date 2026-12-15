@@ -151,6 +151,7 @@ public sealed partial class ClaudeSessions : IDisposable
     readonly TaskService tasks;
     readonly WorkspaceManager manager;
     readonly IClaudeCli cli;
+    readonly IClaudeTerminal? terminal;
     // The wait after a `claude stop` that a resume follows (StopBeforeResume, task 07603ada). The app waits
     // ClaudeStart.ResumeAfterStop; the tests pass one that returns at once and records that it ran.
     readonly Func<Task> settleAfterStop;
@@ -498,8 +499,10 @@ public sealed partial class ClaudeSessions : IDisposable
         Func<TaskItem, string, Maybe<string>, bool, Func<Task<Result<string>>>, Maybe<Task<Result<string>>>>? toServer = null,
         KeepWarmDesk? keepWarm = null, CommentInbox? inbox = null, string? keepWarmFile = null,
         Func<Guid, bool>? leaveAlone = null, bool triageNewTasks = false, Action<string>? repoClosed = null,
-        string? waitingStartsFile = null, Func<Task>? settleAfterStop = null)
+        string? waitingStartsFile = null, Func<Task>? settleAfterStop = null, IClaudeTerminal? terminal = null)
     {
+        // The hidden attach that presses Esc and types (task e139c2a4, EscapedKeys); none keeps every stop on `claude stop`.
+        this.terminal = terminal;
         this.settleAfterStop = settleAfterStop ?? (() => Task.Delay(ClaudeStart.ResumeAfterStop));
         // Where the waiting starts' folders are kept across a restart (WaitingStartsSaved, task 6ea4e6fb); none keeps them
         // in memory only, as before. Read once here: RequeueStart needs them at the first poll after the restart.
@@ -1572,6 +1575,76 @@ public sealed partial class ClaudeSessions : IDisposable
     }
 
     /// <summary>
+    /// A REAL ESC (task e139c2a4, IClaudeTerminal has the measurement): a hidden `claude attach` presses Esc on the turn,
+    /// if one is under way, and is handed back at the prompt for the caller to type into and then dispose. The process,
+    /// its conversation and its background jobs all go on, as after Esc in a terminal. Failure when there is no terminal,
+    /// the attach did not draw, the screen shows a dialog (typing there would answer it), or the Esc was not seen to take;
+    /// the caller then takes its `claude stop` road. Runs on the pool; reads no state of this class but the trace.
+    /// </summary>
+    public async Task<Result<IClaudeKeyboard>> EscapedKeys(string shortId, string? folder) =>
+        (await EscapedKeysWithTurn(shortId, folder)).Map(escaped => escaped.Keys);
+
+    /// <summary>
+    /// <see cref="EscapedKeys"/> for the user's ticked comment or "Stop and send" press (CommentWaker's STOP AND SEND), with
+    /// what <see cref="StopForComment"/> does around its stop: refused while Deskbar wakes the session, held out of the
+    /// queue while it runs, the stopped turn saved (TaskService.TurnStopped) and a Deskbar window on the task, which the
+    /// hidden attach bumps (a session takes one attach at a time), opened again. Success hands the keys back at the prompt
+    /// together with whether a turn was stopped; the caller types the words and disposes them.
+    /// </summary>
+    public Task<Result<(IClaudeKeyboard Keys, bool StoppedTurn)>> EscapeForComment(Guid taskId, TaskSession session, string shortId)
+    {
+        if (terminal is null) return Task.FromResult(Result.Failure<(IClaudeKeyboard, bool)>("no terminal to type into"));
+        if (BeingWoken(shortId) || Waking(session.Id)) return Task.FromResult(Result.Failure<(IClaudeKeyboard, bool)>("Deskbar is waking this session already."));
+        queue = ImmutableQueue.CreateRange(queue.Where(r => r.Session.Id != session.Id));
+        wakingNow = wakingNow.Add(session.Id);
+        Woke(session.Id);
+        var hadWindow = WindowOpenOn(taskId);
+        trace?.Invoke($"claude sessions: pressing Esc on {session.Id} ({shortId}) for task {taskId}, for the user's comment");
+        return EndRoundFor(session.Id)
+            .SelectMany(_ => OffThread(async () =>
+            {
+                // Whether a turn was under way is asked before the Esc ends it (InTurn turns false once it took).
+                var attached = await EscapedKeysWithTurn(shortId, session.Folder);
+                return attached.IsSuccess && attached.Value.StoppedTurn
+                    ? (Keys: attached, Turn: LastTurnIdOf(session))
+                    : (Keys: attached, Turn: Maybe<string>.None);
+            }))
+            .Catch((Exception e) => Observable.Return((Keys: Result.Failure<(IClaudeKeyboard Keys, bool StoppedTurn)>(e.Message), Turn: Maybe<string>.None)))
+            .Select(answer =>
+            {
+                wakingNow = wakingNow.Remove(session.Id);
+                if (answer.Keys.IsFailure) return answer.Keys;
+                answer.Turn.Tap(turn => tasks.TurnStopped(session.Id, turn));
+                if (hadWindow) reopen = reopen.SetItem(session.Id, (taskId, scheduler.Now));
+                return answer.Keys;
+            })
+            .TakeUntil(stopping)
+            .DefaultIfEmpty(Result.Failure<(IClaudeKeyboard, bool)>("Deskbar closed before the session was stopped."))
+            .ToTask();
+    }
+
+    // EscapedKeys with whether its Esc stopped a turn (the screen showed one before the Esc).
+    async Task<Result<(IClaudeKeyboard Keys, bool StoppedTurn)>> EscapedKeysWithTurn(string shortId, string? folder)
+    {
+        if (terminal is null) return Result.Failure<(IClaudeKeyboard, bool)>("no terminal to type into");
+        Result<IClaudeKeyboard> attached;
+        try { attached = await terminal.Attach(shortId, folder); }
+        catch (Exception e) { attached = Result.Failure<IClaudeKeyboard>(e.Message); }
+        if (attached.IsFailure)
+        {
+            trace?.Invoke($"claude sessions: no hidden attach to {shortId}, `claude stop` instead: {attached.Error}");
+            return Result.Failure<(IClaudeKeyboard, bool)>(attached.Error);
+        }
+        var keys = attached.Value;
+        var inTurn = keys.InTurn;
+        var escaped = await keys.Escape();
+        if (escaped.IsSuccess) return Result.Success((keys, inTurn));
+        keys.Dispose();
+        trace?.Invoke($"claude sessions: the Esc into {shortId} failed, `claude stop` instead: {escaped.Error}");
+        return Result.Failure<(IClaudeKeyboard, bool)>(escaped.Error);
+    }
+
+    /// <summary>
     /// THE STOP BUTTON (task e58a63c4; Petre: "add a stop button to the task which will stop the session, similar to what
     /// esc does in terminal"). Ends the turn a background session is working on and leaves the session idle, its
     /// conversation kept, waiting for the next comment, which is what Esc does in a terminal. Called on the UI thread; the
@@ -1604,6 +1677,9 @@ public sealed partial class ClaudeSessions : IDisposable
         return await StopTurnNow(taskId, session, shortId);
     }
 
+    // What StopTurnNow's road answers in place of a resume's output when the Esc did it (EscapedKeys): nothing was resumed.
+    const string Escaped = "escaped";
+
     Task<Result> StopTurnNow(Guid taskId, TaskSession session, string shortId)
     {
         if (Waking(session.Id))
@@ -1619,6 +1695,16 @@ public sealed partial class ClaudeSessions : IDisposable
         trace?.Invoke($"claude sessions: stopping the turn of {session.Id} ({shortId}) for task {taskId}, the Stop button");
         return OffThread(async () =>
             {
+                // A REAL ESC FIRST (task e139c2a4, EscapedKeys): the turn ends, the process and its background jobs stay,
+                // and there is nothing to resume. The hidden attach is closed at once. Only when it cannot be done does the
+                // road below stop the process and resume it bare.
+                var escaped = await EscapedKeysWithTurn(shortId, session.Folder);
+                if (escaped.IsSuccess)
+                {
+                    escaped.Value.Keys.Dispose();
+                    return (Stop: Result.Success(), Turn: escaped.Value.StoppedTurn ? LastTurnIdOf(session) : Maybe<string>.None,
+                        Resume: Result.Success(Escaped));
+                }
                 // Waits before the bare resume below, or the resume forks a copy (StopBeforeResume, task 07603ada).
                 var stopped = await StopBeforeResume(shortId);
                 if (stopped.IsFailure)
@@ -1650,9 +1736,14 @@ public sealed partial class ClaudeSessions : IDisposable
                     return Result.Failure($"Claude's turn was stopped, but the session could not be resumed: {answer.Resume.Error}");
                 }
                 failedWith = failedWith.Remove(session.Id);
-                Chromed(session.Id, false);
-                // A bare resume with no prompt starts no turn, so the wake ledger has nothing to record (ResumeRecorded).
-                NoteCopy(taskId, session, answer.Resume, Maybe<(DateTimeOffset At, WakeReason Reason)>.None);
+                // The Esc resumed nothing, so there is no copy to note and the session's Chrome stays as it was. Its hidden
+                // attach bumped a Deskbar window on the task all the same (IClaudeTerminal), which is opened again below.
+                if (answer.Resume.Value != Escaped)
+                {
+                    Chromed(session.Id, false);
+                    // A bare resume with no prompt starts no turn, so the wake ledger has nothing to record (ResumeRecorded).
+                    NoteCopy(taskId, session, answer.Resume, Maybe<(DateTimeOffset At, WakeReason Reason)>.None);
+                }
                 if (hadWindow) reopen = reopen.SetItem(session.Id, (taskId, now));
                 return Result.Success();
             })

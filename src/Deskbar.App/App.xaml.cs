@@ -3172,7 +3172,10 @@ public partial class App : Application
             // Task d425527d: each new task is sorted into the open ones by a cheap triage call (ClaudeSessions.Triage.cs).
             triageNewTasks: true,
             // Task f3a15645: a Closed task's repos are swept for worktrees it left behind (worktreeCleanup is built just below).
-            repoClosed: repo => worktreeCleanup?.Trigger(repo))
+            repoClosed: repo => worktreeCleanup?.Trigger(repo),
+            // Task e139c2a4: Stop and "Stop and send" press a real Esc through a hidden `claude attach` (ClaudeTerminal),
+            // and fall back to `claude stop` and a resume only when that cannot be done.
+            terminal: new Deskbar.Windows.Claude.ClaudeTerminal(ClickTrace.On ? ClickTrace.Write : null))
         {
             // End and End all sessions (Deskbar-reports #32, ClaudeSessions.End.cs): the Claude processes still running a
             // session the user ended are killed, found by their command lines when the list gives no process id.
@@ -3506,7 +3509,9 @@ public partial class App : Application
             coldWakeHeld: claudeSessions.ColdWakeHeld,
             // Deskbar task a70d8864: what holds Deskbar's messages now, so a wake the usage holds is filed under Usage
             // limit, not under "Waiting for a slot" (CommentWaker.ReportHeld, TaskService.WakeHeldByUsage).
-            messagesHeldByUsage: claudeSessions.MessagesHeldByUsage)
+            messagesHeldByUsage: claudeSessions.MessagesHeldByUsage,
+            // Task e139c2a4: a ticked comment or a "Stop and send" press first presses Esc and types, keeping the session.
+            escapeForComment: claudeSessions.EscapeForComment)
         {
             // Deskbar-reports #32: while a session of the task waits on a question at its start (the project's MCP servers to
             // approve, say), a comment starts and resumes nothing there and the thread says so once (WakePlan.WaitsAtStart).

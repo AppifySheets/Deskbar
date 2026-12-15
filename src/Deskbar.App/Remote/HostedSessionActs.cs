@@ -221,6 +221,10 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         // session's waiter is alive, so it must be retired before the stop.
         // Or brought back by an Esc moments ago (EscapedLately): idle with no waiter, though listed busy for a while.
         var idle = row is { TurnOver: true, WaitsOnPrompt: false } || EscapedLately(id);
+        // A REAL ESC FIRST (Deskbar task e139c2a4, ClaudeSessions.EscapedKeys): a hidden attach presses Esc on the turn and
+        // types the words, so the process, its background jobs and its waiter live on and nothing is retired or resumed.
+        // Not on a dialog, where typing would answer it. Only when it cannot be done does the `claude stop` road below run.
+        if (!row.WaitsOnPrompt && await TypedAfterEsc(request, listed) is { HasValue: true } typed) return typed;
         // An idle session's waiter is alive and polling: retired BEFORE the stop, or it could claim something put in the
         // inbox while `claude stop` runs and hand it to the process being killed (CommentWaker's STOP AND SEND, task b237f02f).
         if (idle) inbox.Retire(id);
@@ -253,6 +257,31 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
                 : $"its turn was stopped, but {resumed.Error}, and your comment could not be kept there ({kept.Error})."));
         }
         return Maybe.From(Result.Success(new HostedActOutcome(resumed.Value, WithUnread: unread.HasValue)));
+    }
+
+    // The Esc road of StopAndSend: none when the Esc could not be pressed or the words never went in, and then every word
+    // taken from the inbox here is put back for the stop road, which takes them again.
+    async Task<Maybe<Result<HostedActOutcome>>> TypedAfterEsc(HostedActRequest request, IReadOnlyCollection<ClaudeAgent> listed)
+    {
+        var id = request.SessionId;
+        var escaped = await sessions.EscapedKeys(ShortIdOf(request, listed), request.Folder);
+        if (escaped.IsFailure) return Maybe<Result<HostedActOutcome>>.None;
+        using var keys = escaped.Value;
+        // From here a comment arriving within Settle goes into the inbox, which the waiter or the next turn reads.
+        MarkResumed(id);
+        inbox.TakeKeepWarm(id);
+        var unread = inbox.TakeAfterStop(id);
+        var words = unread.Map(text => text.TrimEnd() + "\n\n").GetValueOrDefault("") + request.Text.TrimEnd() + "\n\n"
+            + SessionBriefing.EscapedForComment;
+        var typed = await keys.Type(words);
+        if (typed.IsSuccess)
+        {
+            trace($"hosted acts: comment for {id} typed in after an Esc{(unread.HasValue ? ", with unread messages" : "")}");
+            return Maybe.From(Result.Success(new HostedActOutcome(HostedActRoad.EscapedForComment, WithUnread: unread.HasValue)));
+        }
+        unread.Tap(text => inbox.Deliver(id, text));
+        trace($"hosted acts: the comment for {id} could not be typed in, `claude stop` instead: {typed.Error}");
+        return Maybe<Result<HostedActOutcome>>.None;
     }
 
     async Task<Result<string>> CommentByRoad(HostedActRequest request)
@@ -470,10 +499,21 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
             return Result.Failure<string>("Deskbar is handing the session a comment right now. Try again in a moment.");
         var listed = await Listed();
         if (!Runs(listed, request.SessionId)) return Result.Failure<string>("Claude is not running on the other PC for this task.");
+        // A REAL ESC FIRST (Deskbar task e139c2a4, ClaudeSessions.EscapedKeys): the turn ends and the process, its jobs and
+        // its waiter stay, so nothing is resumed or retired. The turn it ended is read as below, the process still running.
+        var session = new TaskSession(request.SessionId, request.Folder, DateTimeOffset.MinValue, Maybe<DateTimeOffset>.None);
+        var keys = await sessions.EscapedKeys(ShortIdOf(request, listed), request.Folder);
+        if (keys.IsSuccess)
+        {
+            keys.Value.Dispose();
+            var ended = await Task.Run(() => sessions.LastTurnIdOf(session));
+            stoppedTurns = ended.HasValue ? stoppedTurns.SetItem(request.SessionId, ended.Value) : stoppedTurns.Remove(request.SessionId);
+            escaped = escaped.Where(pair => DateTimeOffset.UtcNow - pair.Value < Settle).ToImmutableDictionary().SetItem(request.SessionId, DateTimeOffset.UtcNow);
+            return Result.Success(HostedActRoad.Stopped);
+        }
         var stopped = await StopFirst(ShortIdOf(request, listed));
         if (stopped.IsFailure) return Result.Failure<string>($"Claude's turn could not be stopped: {stopped.Error}");
         // The process is gone, so the transcript's last turn is the one stopped. Read on the pool: it reads the whole file.
-        var session = new TaskSession(request.SessionId, request.Folder, DateTimeOffset.MinValue, Maybe<DateTimeOffset>.None);
         var turn = await Task.Run(() => sessions.LastTurnIdOf(session));
         stoppedTurns = turn.HasValue ? stoppedTurns.SetItem(request.SessionId, turn.Value) : stoppedTurns.Remove(request.SessionId);
         inbox.Retire(request.SessionId);
