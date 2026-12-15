@@ -147,4 +147,56 @@ public class ClaudeTranscriptTests
         Assert.False(ClaudeTranscript.LastTurnError([Prompt, ToolUse]).HasValue);
         Assert.False(ClaudeTranscript.LastTurnError([]).HasValue);
     }
+
+    // WHEN THE LAST TURN ENDED, BY THE TRANSCRIPT (Deskbar task d9e8af73, ClaudeTranscript.TurnEndedAt). The shapes are the
+    // tails of the six iam.ge sessions measured on 2026-12-15: each ended its turn with a Monitor still watching, so
+    // `claude agents` listed it working, and the file ended on stop_hook_summary then turn_duration.
+    const string TimedPrompt = """{"type":"user","timestamp":"2026-12-15T06:20:18.234Z","message":{"role":"user","content":[{"tool_use_id":"t","type":"tool_result","content":"Monitor started"}]}}""";
+    const string ApiRequest = """{"type":"api-request","timestamp":"2026-12-15T06:20:18.261Z"}""";
+    const string Reply = """{"type":"assistant","timestamp":"2026-12-15T06:20:20.340Z","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Watching."}]}}""";
+    const string StopHooks = """{"type":"system","subtype":"stop_hook_summary","timestamp":"2026-12-15T06:20:22.237Z"}""";
+    const string Ended = """{"type":"system","subtype":"turn_duration","timestamp":"2026-12-15T06:20:22.238Z","durationMs":13068}""";
+
+    [Fact]
+    public void A_transcript_that_ends_on_turn_duration_ended_its_turn_then()
+    {
+        var at = ClaudeTranscript.TurnEndedAt([TimedPrompt, ApiRequest, Reply, StopHooks, Ended, Cost]);
+        Assert.Equal(DateTimeOffset.Parse("2026-12-15T06:20:22.238Z"), at.GetValueOrDefault());
+    }
+
+    [Fact]
+    public void A_turn_under_way_after_the_last_end_has_no_end()
+    {
+        // A new prompt, a model call in flight, or a reply being written: the turn runs.
+        Assert.True(ClaudeTranscript.TurnEndedAt([Reply, Ended, TimedPrompt]).HasNoValue);
+        Assert.True(ClaudeTranscript.TurnEndedAt([Reply, Ended, TimedPrompt, ApiRequest]).HasNoValue);
+        Assert.True(ClaudeTranscript.TurnEndedAt([Reply, Ended, Reply]).HasNoValue);
+        // A /compact typed after the turn: a model call that writes no user line until it is done.
+        const string compact = """{"type":"queue-operation","operation":"enqueue","timestamp":"2026-12-15T06:21:00Z","content":"/compact"}""";
+        Assert.True(ClaudeTranscript.TurnEndedAt([Reply, Ended, compact]).HasNoValue);
+        // Other queue lines after the end are metadata.
+        const string queued = """{"type":"queue-operation","operation":"enqueue","timestamp":"2026-12-15T06:21:00Z","content":"<task-notification>"}""";
+        Assert.True(ClaudeTranscript.TurnEndedAt([Reply, Ended, queued]).HasValue);
+        // Mid-turn with no end in the tail at all (the measured working session's tail was metadata only after its calls).
+        Assert.True(ClaudeTranscript.TurnEndedAt([TimedPrompt, ApiRequest]).HasNoValue);
+        Assert.True(ClaudeTranscript.TurnEndedAt([]).HasNoValue);
+    }
+
+    [Fact]
+    public void A_turn_end_with_subagents_still_out_is_no_end()
+    {
+        const string withAgents = """{"type":"system","subtype":"turn_duration","timestamp":"2026-12-15T06:20:22.238Z","pendingBackgroundAgentCount":2}""";
+        Assert.True(ClaudeTranscript.TurnEndedAt([Reply, StopHooks, withAgents]).HasNoValue);
+        // Once a later turn ends with none out, that end counts.
+        Assert.True(ClaudeTranscript.TurnEndedAt([Reply, withAgents, TimedPrompt, Reply, Ended]).HasValue);
+    }
+
+    [Fact]
+    public void Sidechain_lines_broken_lines_and_an_undated_end_give_no_false_verdict()
+    {
+        const string sidechain = """{"type":"assistant","isSidechain":true,"timestamp":"2026-12-15T06:21:00Z","message":{"role":"assistant","content":[]}}""";
+        Assert.True(ClaudeTranscript.TurnEndedAt([Reply, Ended, sidechain, "{\"type\":\"user\""]).HasValue);
+        // turn_duration with no timestamp cannot date the end: no mark.
+        Assert.True(ClaudeTranscript.TurnEndedAt([Reply, Duration]).HasNoValue);
+    }
 }

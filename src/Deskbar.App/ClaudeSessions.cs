@@ -557,6 +557,7 @@ public sealed partial class ClaudeSessions : IDisposable
             .Subscribe(_ => Read()));
         subscriptions.Add(readCall);
         subscriptions.Add(backgroundRead);
+        subscriptions.Add(turnSeedReading);
         subscriptions.Add(resumeCall);
         subscriptions.Add(drainTimer);
         // Task c7626c04: keep-warm's rounds and measurements come back, and a round cut by the restart is ended.
@@ -2429,6 +2430,9 @@ public sealed partial class ClaudeSessions : IDisposable
         // What the waiting sessions still have running (Deskbar task a4094a85, ClaudeSessions.Background.cs), read off the
         // thread for the next list's working marks.
         ReadBackground(listed, now);
+        // A session listed working that no hook has spoken for since Deskbar started gets its turn's end from its
+        // transcript (Deskbar task d9e8af73, ClaudeSessions.TurnSeed.cs), so a restart does not count it as running.
+        SeedTurnEnds(listed);
         // A resume with a prompt that has not started its turn in time is said on its task (Deskbar task 9a55bc0f,
         // ClaudeSessions.Landing.cs).
         CheckLanding(listed, askedAt);

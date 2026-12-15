@@ -113,6 +113,83 @@ public static class ClaudeTranscript
     public static Maybe<TurnError> LastTurnError(IEnumerable<string> jsonLines) =>
         LastEntry(jsonLines) is { Error: { } error } ? error : Maybe<TurnError>.None;
 
+    // WHEN THE SESSION'S LAST TURN ENDED, BY ITS TRANSCRIPT (Deskbar task d9e8af73, "every slot is free"). The cap on running
+    // sessions trusts a session's Stop hook over `claude agents` (ClaudeRunning's header): a session that ended its turn
+    // with a Monitor or a background command still running stays listed busy/working, and only the Stop hook Deskbar
+    // heard says it is idle. Those marks live in memory (TaskService.TurnsEnded), so a Deskbar restart forgets them.
+    // Measured on 2026-12-15: Deskbar restarted at 10:31 to install v2.6.246, and six iam.ge sessions that had each ended
+    // their turn at 10:15 to 10:20 with a Monitor on the portal's redeploy were counted as running again, 9 of a cap of 8.
+    // CommentWaker then held six release-run nudges "for a free slot" for over an hour, under "Waiting for a slot",
+    // while no session called the model.
+    //
+    // So for a session the hooks have not spoken for since Deskbar started, the transcript says it instead. Every turn
+    // Claude Code finishes ends with a system "turn_duration" line, written after the Stop hooks ran (stop_hook_summary just
+    // before it; measured on seven such sessions that day, the pair is always the transcript's last two lines while the
+    // session idles). A turn that runs writes user, assistant or api-request lines after it. So the turn is over when the
+    // last turn_duration line comes after every such line, and this answers that line's timestamp; otherwise None.
+    // Kept on the safe side, as the cap's own tie is (a session not known to be idle is counted as running):
+    //   * a turn_duration that names subagents still out (pendingBackgroundAgentCount above 0, see ClaudeChat's background
+    //     reader) is no end: those subagents still call the model, as a Stop the hooks heard then is not marked either;
+    //   * any user, assistant or api-request line after it, of whatever kind (a local command, a task notification taken
+    //     as a prompt), reads as a turn under way, and so does a queued /compact (a model call with no user line);
+    //   * sidechain lines (a subagent's, in older versions' files) are skipped, they are not the session's own turn;
+    //   * lines that do not parse are skipped, so a half-written last line is no verdict either way.
+    // Keep-warm rounds need no special case: each is a whole turn of its own, ending in its own turn_duration.
+    public static Maybe<DateTimeOffset> TurnEndedAt(IEnumerable<string> jsonLines) =>
+        jsonLines.Aggregate(Maybe<DateTimeOffset>.None, (ended, line) => TurnMarkOf(line) switch
+        {
+            TurnMark.Ended { At: var at } => at,
+            TurnMark.Running => Maybe<DateTimeOffset>.None,
+            _ => ended,
+        });
+
+    // What one transcript line says about the session's turn, for TurnEndedAt.
+    abstract record TurnMark
+    {
+        public sealed record Ended(DateTimeOffset At) : TurnMark;
+        public sealed record Running : TurnMark;
+        public sealed record Nothing : TurnMark;
+    }
+
+    static readonly TurnMark NoMark = new TurnMark.Nothing();
+    static readonly TurnMark RunningMark = new TurnMark.Running();
+
+    static TurnMark TurnMarkOf(string line)
+    {
+        if (string.IsNullOrWhiteSpace(line)) return NoMark;
+        try
+        {
+            using var document = JsonDocument.Parse(line);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("type", out var type) || IsTrue(root, "isSidechain"))
+                return NoMark;
+            return type.GetString() switch
+            {
+                // A turn_duration with no timestamp cannot date the end; it is read as no verdict, so nothing is seeded.
+                "system" when Str(root, "subtype") == "turn_duration" => TimestampOf(root).HasValue && !SubagentsOut(root)
+                    ? new TurnMark.Ended(TimestampOf(root).Value)
+                    : RunningMark,
+                "user" or "assistant" or "api-request" => RunningMark,
+                // A /compact typed after the turn ended is a model call of 20 to 60 s that writes only queue-operation lines
+                // until its compact_boundary (review of the branch, 130 such gaps measured): read as running, the safe side.
+                "queue-operation" when Str(root, "content")?.TrimStart().StartsWith("/compact", StringComparison.Ordinal) == true => RunningMark,
+                _ => NoMark,
+            };
+        }
+        catch (JsonException)
+        {
+            return NoMark;
+        }
+    }
+
+    static string? Str(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    // pendingBackgroundAgentCount above 0: Claude Code's own count of subagents still out when the turn ended.
+    static bool SubagentsOut(JsonElement root) =>
+        root.TryGetProperty("pendingBackgroundAgentCount", out var count) && count.ValueKind == JsonValueKind.Number
+        && count.TryGetInt32(out var n) && n > 0;
+
     // Keep-warm rounds are left out (task c7626c04, KeepWarm.WithoutRounds): a round's "OK" is not the session's last turn,
     // so it neither hides a cut-off turn or an API error nor makes one.
     static Turn? LastEntry(IEnumerable<string> jsonLines) =>
