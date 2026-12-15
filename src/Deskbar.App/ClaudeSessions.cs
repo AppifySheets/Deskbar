@@ -2325,7 +2325,8 @@ public sealed partial class ClaudeSessions : IDisposable
                 // Read here from the transcript's TAIL, cached until the file changes (LastTurnCutOff), as LimitError is.
                 // The continue message itself is still decided on the whole file when the resume is ISSUED, off the UI
                 // thread (Issue): a transcript can run to tens of MB and this runs on every poll.
-                resuming ? LastTurnCutOff : _ => true,
+                // Task c4e6d782: less the errors ActOnTurnErrors deals with (KeeperCutOff, ClaudeSessions.TurnErrors.cs).
+                resuming ? KeeperCutOff : _ => true,
                 scheduler.Now,
                 // Ruling 18: no step for a session missing less than SessionKeeper.Settle.
                 AbsentSince,
@@ -2363,6 +2364,9 @@ public sealed partial class ClaudeSessions : IDisposable
         NoteLimits(listed, now, resuming);
         // Task f106a9d2: the same for sessions stopped on a dead Claude login (ClaudeSessions.Login.cs).
         NoteLogins(listed, resuming);
+        // Task c4e6d782: every other red line Claude Code wrote (a server error, a full context, anything only Petre can
+        // fix) is retried, cleared into a fresh session or put to him (ClaudeSessions.TurnErrors.cs).
+        ActOnTurnErrors(listed, now, resuming);
         // Task 777a8519: a resume the cap holds says so on its task, and the line goes once it is no longer queued. After
         // NoteLimits, which takes back a "Stopped on the usage limit" line at the reset, so the poll that clears that line
         // writes this one at once instead of one poll later.

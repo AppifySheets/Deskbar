@@ -165,10 +165,16 @@ public static class ClaudeTranscript
                 _ => new Turn(false),
             },
             // A dead login (task f106a9d2) is one such error, told apart by its "error" (ClaudeLogin's header).
+            // Task c4e6d782: the entry's "error" and "apiError" codes and its text are kept too, so every other red line
+            // (a server error, "Autocompact is thrashing", an organization that turned subscriptions off) can be told
+            // apart and acted on (TurnErrorKinds).
             "assistant" when IsTrue(root, "isApiErrorMessage") => new Turn(false, new TurnError(ResetsAtOf(root))
             {
                 At = TimestampOf(root),
-                Login = root.TryGetProperty("error", out var code) && code.ValueKind == JsonValueKind.String && code.GetString() == ClaudeLogin.ErrorCode,
+                Login = StringOf(root, "error") == ClaudeLogin.ErrorCode,
+                Code = StringOf(root, "error") ?? "",
+                ApiError = StringOf(root, "apiError") ?? "",
+                Text = TextOfAssistant(root) ?? "",
             }),
             "assistant" => new Turn(root.TryGetProperty("message", out var message)
                 && message.ValueKind == JsonValueKind.Object
@@ -205,6 +211,19 @@ public static class ClaudeTranscript
     internal static JsonElement? At(JsonElement root, params string[] names) =>
         names.Aggregate((JsonElement?)root, (at, name) =>
             at is { ValueKind: JsonValueKind.Object } o && o.TryGetProperty(name, out var next) ? next : null);
+
+    // A top-level string property, or null when it is missing or not a string.
+    static string? StringOf(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    // An assistant entry's first text block: for an API error entry, the red line Claude Code printed.
+    static string? TextOfAssistant(JsonElement root) =>
+        At(root, "message", "content") is { ValueKind: JsonValueKind.Array } content
+            ? content.EnumerateArray()
+                .Where(b => b.ValueKind == JsonValueKind.Object && StringOf(b, "type") == "text")
+                .Select(b => StringOf(b, "text"))
+                .FirstOrDefault(text => text is not null)
+            : null;
 
     internal static bool IsTrue(JsonElement root, string name) =>
         root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;
@@ -249,4 +268,16 @@ public sealed record TurnError(Maybe<DateTimeOffset> ResetsAt)
     /// the login to work again, which only the usage probe's next good answer proves (ClaudeLogin).
     /// </summary>
     public bool Login { get; init; }
+
+    /// <summary>The entry's "error" code (rate_limit, server_error, invalid_request, ...), empty when it has none.</summary>
+    public string Code { get; init; } = "";
+
+    /// <summary>The entry's "apiError" code (connection_failed, autocompact_thrashing, ...), empty when it has none.</summary>
+    public string ApiError { get; init; } = "";
+
+    /// <summary>The red line Claude Code printed for the error, empty when the entry has no text.</summary>
+    public string Text { get; init; } = "";
+
+    /// <summary>What kind of error this is, and so what Deskbar does about it (TurnErrorKinds).</summary>
+    public TurnErrorKind Kind => TurnErrorKinds.Of(this);
 }

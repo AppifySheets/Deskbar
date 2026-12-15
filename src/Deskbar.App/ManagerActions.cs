@@ -707,6 +707,11 @@ public sealed class ManagerActions : IDisposable
             manager.SetManagerSession(settled.Value);
             record = settled.Value;
         }
+        // A MANAGER WHOSE CONVERSATION NO LONGER FITS (task c4e6d782, Core's TurnErrorKinds): its last turn ended on
+        // "Autocompact is thrashing" or a prompt too long. Waking it, or handing its inbox over (below), only fills it up
+        // again, so it is cleared into a fresh manager as the page's Clear does, once per error entry. Not while its
+        // window is open: Petre is in it, and the clear would close it under him.
+        if (ClearIfFull(record)) return;
         // An inbox nobody claims comes before any new wake (RestartIfUnclaimed, task 348947a6): one more wake into it
         // would only wait with the rest, and the restart hands all of them over at once.
         if (RestartIfUnclaimed(record, listed)) return;
@@ -1061,6 +1066,24 @@ public sealed class ManagerActions : IDisposable
 
     /// <summary>The manager page's Clear (see above). Answers at once; a failure later is told.</summary>
     public Result Clear() => ClearWith(Maybe<string>.None, _ => true);
+
+    // The error entry ClearIfFull last cleared the manager for (task c4e6d782), so the same entry is not cleared twice.
+    DateTimeOffset? fullClearedFor;
+
+    // Tick's full-context check (see there): true when a clear started, so the tick does nothing else.
+    bool ClearIfFull(ManagerRecord record)
+    {
+        if (record.Day != today()) return false;
+        var session = new TaskSession(record.SessionId, folder, DateTimeOffset.MinValue, Maybe<DateTimeOffset>.None);
+        if (sessions.LastTurnError(session) is not { HasValue: true, Value: { Kind: TurnErrorKind.ContextFull, At.HasValue: true } error }) return false;
+        if (fullClearedFor == error.At.Value) return false;
+        if (manager.KnownWindows.Any(w => ManagerSession.IsWindow(w.ProcessPath, w.Title))) return false;
+        fullClearedFor = error.At.Value;
+        trace?.Invoke($"manager: {record.SessionId} stopped on a full context ({error.Code}/{error.ApiError}) at {error.At.Value:O}, cleared into a fresh manager");
+        return ClearWith(Maybe<string>.None, _ => true)
+            .TapError(e => trace?.Invoke($"manager: the full-context clear did not start: {e}"))
+            .IsSuccess;
+    }
 
     // The page's Clear, or the timed sweep's (task 636e2394, SweepIfDue): `sweep` is the sweep's message, the cleared
     // conversation's first turn in place of the plain overview. A sweep nobody clicked for fails quietly, into the trace:
