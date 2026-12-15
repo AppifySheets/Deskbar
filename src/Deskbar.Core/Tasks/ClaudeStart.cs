@@ -104,46 +104,28 @@ public static class ClaudeStart
         $"Join this task (deskbar task join {id}{ShimWhere}) and start on it. It has comments from before it started: "
         + "read them in the thread of the join's reply first, and start with what they ask.";
 
-    // A TITLE LONGER THAN THIS IS ASKED TO BE SHORTENED (task e487e2e6; the user picked "short titles at the source" for a page head that a dictated title made nine lines tall). He starts a session
-    // by typing his whole request, often two or three dictated sentences, as the task's title, and it would stay the title
-    // in the list and on the page. 60 is the length the briefing calls a phrase ("under about 60 characters", the status
-    // line): a title past it is a request, not a name.
-    const int LongTitle = 60;
-
-    // The sentence that asks for it, after the join line and part of the line that is kept whole, so it counts in the
-    // 1000 characters and the title is what gets cut. After the join, not before: Deskbar records the session on the task
-    // a moment after the start (JoinStarted), the session's own join at once, and TaskBoard.Rename keeps the user's words
-    // (TaskItem.FirstWords) only on a task a session has joined. The title goes on stdin, as `rename` takes any text with
-    // `-` (and as SessionBriefing.StandInTitle already tells a session to do for a picture's title). Not said for a
-    // skill's title (WithSkill: the skill needs its own text) nor for a scheduled run (its title names its job).
-    static string ShortenTitle(Guid id) =>
-        $" Once joined, first give it a title of a few words: deskbar task rename {id} - (the title on stdin). "
-        + "Deskbar keeps the user's words as the chat's first message.";
-
-    // THE TITLE ASK, IF ANY, THAT ENDS THE JOIN LINE: a long title is asked to be shortened (above), and a task of
-    // pictures alone, still titled "Picture" or "Pictures" (TaskImages.HasStandInTitle), is asked to be named.
+    // A TITLE THE USER TYPED IS NEVER ASKED TO BE REPLACED (Deskbar task 07485e7f; the user: "i don't like automatic
+    // naming of tasks; if i gave it a title, keep it so i recognize the task"). Task e487e2e6 asked the first session of
+    // a task whose title ran past 60 characters to give it a few words of its own (ShortenTitle, with LongTitle and
+    // ShortAtTheSource, all gone now), because a dictated title filled nine lines of the page head. It cost more than it
+    // saved: within seconds of adding a task its title changed to words he never typed, and the line moved in the list
+    // (task 517b54c2, "New task vanishes after adding"), so he could not find what he had just added. The page head's
+    // height is the page's job, and it does it already: PageTitleBlock shows two lines at most and unfolds on a click.
+    // So the only title a session is asked to give is the one Deskbar made up itself, "Picture" for a task of pictures
+    // alone (NameStandIn below). SessionBriefing's "lean" line says the same to every session, so a session not started
+    // by Deskbar leaves a typed title alone too. TaskItem.FirstWords stays: a session the user asks in so many words to
+    // rename his task still goes through TaskBoard.Rename, which keeps his words as the chat's first message.
     static string TitleAsk(TaskItem task) =>
-        TaskImages.HasStandInTitle(task.Title, task.Description) ? NameStandIn(task.Id)
-        : task.Title.Length > LongTitle && !ShortAtTheSource(task) ? ShortenTitle(task.Id)
-        : "";
-
-    // A TITLE A SESSION ALREADY KEPT SHORT IS NOT ASKED AGAIN (Deskbar task b329f56a). `task new`, `later`, `subtask` and
-    // `add --session` take the first line of a session's text as the title (at most TaskText.SessionTitleLimit, 80) and
-    // the brief below it as the description. Such a task's title is a name, not a request, even past LongTitle's 60, and
-    // ShortenTitle's "Deskbar keeps the user's words" would be wrong for words a session wrote. A task with a
-    // description and a title within the session limit is taken as that; a dictated request typed whole as the title,
-    // the case LongTitle is for, has no description.
-    static bool ShortAtTheSource(TaskItem task) =>
-        !string.IsNullOrWhiteSpace(task.Description) && task.Title.Length <= TaskText.SessionTitleLimit;
+        TaskImages.HasStandInTitle(task.Title, task.Description) ? NameStandIn(task.Id) : "";
 
     // A TASK OF PICTURES ALONE IS ASKED TO BE NAMED IN ITS FIRST MESSAGE (task 5d4aa972, the user: "why didn't it rename
     // the task from the screenshot?"). Task a662f8c3 put that ask only in the hook's briefing (SessionBriefing.StandInTitle),
     // as the last clause of the long "Your task is ..." line, and a session on the team server read the picture, drafted a
     // brief from it and asked the user to correct it, all under "Picture": the instruction it followed was its repository's
     // CLAUDE.md and the first message, not a trailing clause of hook context. The first message is the session's own
-    // prompt, the place a long title's ask (ShortenTitle) already sits, so the picture's ask goes there too, and "first",
-    // so the bar and the list show what the work is from the first turn on, not after the user's first answer. No
-    // "Deskbar keeps the user's words" here: "Picture" is Deskbar's stand-in, not the user's words, and TaskBoard keeps
+    // prompt, where a long title's ask sat then (ShortenTitle, gone since task 07485e7f), so the picture's ask goes
+    // there too, and "first", so the bar and the list show what the work is from the first turn on, not after the
+    // user's first answer. No "Deskbar keeps the user's words" here: "Picture" is Deskbar's stand-in, not the user's words, and TaskBoard keeps
     // none for it (TaskBoard.Rename, FirstWords).
     static string NameStandIn(Guid id) =>
         $" Its title only stands in for its pictures, so once joined, read them and first give the task a title of a few words naming the work: deskbar task rename {id} - (the title on stdin).";

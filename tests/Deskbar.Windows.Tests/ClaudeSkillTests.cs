@@ -1048,7 +1048,9 @@ public sealed class ClaudeSkillTests : IDisposable
         ClaudeSkill.Sync(true, true, home, Deskbar);
         var on = File.ReadAllText(Skill);
         Assert.Contains("say what needs the user, and nothing else", on);
-        Assert.Contains("title is a few words", on);
+        Assert.Contains("A task you make gets a title of a few words", on);
+        // Task 07485e7f: a title the user typed is kept, never shortened by the session.
+        Assert.Contains("a title the user typed stays as typed", on);
         Assert.Contains("under about 60 characters", on);
         Assert.Contains("comments are rare", on);
         Assert.Contains("progress logs, measurements, spike notes or findings dumps", on);

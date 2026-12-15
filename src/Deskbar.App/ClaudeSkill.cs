@@ -700,9 +700,10 @@ static class ClaudeSkill
         Never put free text with quotes or & | < > on the command line: deskbar.cmd hands it to cmd, which can run part
         of it as a command.
 
-        - Keep the task lean: say what needs the user, and nothing else. The title is a few words naming the work, in
-          plain words with no slash command in front, the status line one short phrase under about 60 characters saying
-          where it stands, and comments are rare.
+        - Keep the task lean: say what needs the user, and nothing else. A task you make gets a title of a few words
+          naming the work, in plain words with no slash command in front; a title the user typed stays as typed, so
+          they recognize the task (rename it only when they ask). The status line is one short phrase
+          under about 60 characters saying where it stands, and comments are rare.
         - A task you make (`task new`, `task later`, `task subtask`, `task add`) takes its text on stdin: the title on
           the first line, at most 80 characters (a longer one is refused), then a blank line, then the brief, which
           becomes the task's description. Never put the brief on the title line.
