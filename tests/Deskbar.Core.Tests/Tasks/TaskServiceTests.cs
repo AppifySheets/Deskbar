@@ -893,6 +893,35 @@ public sealed class TaskServiceTests
         Assert.Equal(clock, store.Stored.Tasks.Single().AnsweredInReply.GetValueOrDefault());
     }
 
+    // Deskbar task d9e8af73: the transcript's word on a turn's end (ClaudeSessions.TurnSeed) seeds the cap's mark only for a
+    // session no hook has spoken for since the start, and does none of TurnEnded's other work.
+    [Fact]
+    public void A_turn_end_read_from_the_transcript_marks_only_a_session_no_hook_spoke_for()
+    {
+        var s = NewService();
+        _ = s.Create("Watch the redeploy", ws, Session("s1", clock)).Value;
+        var saves = store.Saves;
+        var before = clock.AddMinutes(-12);
+
+        Assert.True(s.TurnEndedBeforeStart("s1", before));
+        Assert.Equal(before, s.TurnsEnded["s1"]);
+        Assert.True(ClaudeRunning.TurnEndedByHook("s1", s.TurnsStarted, s.TurnsEnded));
+        Assert.Equal(saves, store.Saves);
+
+        // A prompt heard afterwards starts a turn as usual: the session runs again.
+        s.TurnStarted("s1");
+        Assert.False(ClaudeRunning.TurnEndedByHook("s1", s.TurnsStarted, s.TurnsEnded));
+
+        // A session a hook has spoken for is left alone, whichever hook it was.
+        s.TurnStarted("s2");
+        Assert.False(s.TurnEndedBeforeStart("s2", before));
+        Assert.False(s.TurnsEnded.ContainsKey("s2"));
+        s.TurnEnded("s3");
+        var heard = s.TurnsEnded["s3"];
+        Assert.False(s.TurnEndedBeforeStart("s3", before));
+        Assert.Equal(heard, s.TurnsEnded["s3"]);
+    }
+
     [Fact]
     public void A_turn_in_a_task_that_does_not_wait_stores_nothing()
     {

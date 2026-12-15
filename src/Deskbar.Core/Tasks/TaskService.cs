@@ -2051,6 +2051,29 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// <summary>When each session's turn last ended (TurnEnded), for ClaudeRunning.</summary>
     public IReadOnlyDictionary<string, DateTimeOffset> TurnsEnded => turnsEnded;
 
+    /// <summary>
+    /// A session's transcript says its last turn ended at <paramref name="at"/> (ClaudeTranscript.TurnEndedAt), for a
+    /// session whose hooks Deskbar has not heard since it started (Deskbar task d9e8af73): ClaudeSessions reads it once for
+    /// each session `claude agents` lists working, so a restart does not count a session idling behind its own Monitor as
+    /// running (ClaudeTranscript.TurnEndedAt has the measurement). Returns whether the mark was taken.
+    /// </summary>
+    /// <remarks>
+    /// Only the mark: none of TurnEnded's own work (the answered-in-reply note, FinishedTurn), since that turn ended before
+    /// this Deskbar ran and was dealt with, or not, then. Every reader of TurnsEnded still sees it, as it saw a Stop heard
+    /// before a restart: "Close when finished"'s tick (ClaudeSessions.ReserveStop, FinishedCloseTick) may then settle a task
+    /// still marked, after checking the pause and the waiting comment again, which is what a heard Stop would have done.
+    /// Never over a hook's word: a session either map
+    /// already knows is left alone, because a hook heard since the start is at least as fresh as the file, and the file
+    /// was read off the UI thread, so a prompt may have come in meanwhile.
+    /// </remarks>
+    public bool TurnEndedBeforeStart(string sessionId, DateTimeOffset at)
+    {
+        if (turnsStarted.ContainsKey(sessionId) || turnsEnded.ContainsKey(sessionId)) return false;
+        ImmutableInterlocked.Update(ref turnsEnded, map => map.ContainsKey(sessionId) ? map : map.SetItem(sessionId, at));
+        turns.OnNext(sessionId);
+        return true;
+    }
+
     // The quiet clock of StalledTasks: when each watched Claude task last had a session working on it. In memory only;
     // after a restart StalledTasks measures from the task's UpdatedAt instead (see its header).
     ImmutableDictionary<Guid, DateTimeOffset> lastBusy = ImmutableDictionary<Guid, DateTimeOffset>.Empty;
