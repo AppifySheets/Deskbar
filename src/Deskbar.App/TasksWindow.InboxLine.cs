@@ -27,7 +27,7 @@ namespace Deskbar.App;
 //   the cost     under the time, what the task's sessions spent on it ("$25.69", task b6afd4f1), when any is recorded.
 //   small marks  important, urgent, a pull request, the subtasks' count, a related or duplicate link, the comments' count.
 //   buttons      while the pointer is on the line, and while it is the selected one: Open Claude or Start Claude on this,
-//                Reevaluate, Open in window, Snooze, Close, and "⋯" for the line's whole menu (OpenMenuFor), which a
+//                Reevaluate, Open in window, Pin (or Unpin), Snooze, Close, and "⋯" for the line's whole menu (OpenMenuFor), which a
 //                right-click anywhere on the line opens too.
 //
 // The line's own wiring is the List line's (TasksWindow.Line), calling the same methods: a click opens the task's page
@@ -565,6 +565,16 @@ public partial class TasksWindow
         // Open in a new workspace (Deskbar task fdbc8832) right after its sibling, as on a List line's strip.
         if (open && Actions?.OpenInNewWorkspace is { } inNewWorkspace)
             Add("newWorkspace", OpenInNewWorkspaceText, _ => inNewWorkspace(row.Id), OpenInNewWorkspaceTip);
+        // Pin to top, or Unpin on a pinned task (task d1c64e12, Petre on a screenshot of these buttons: "add pin button
+        // here"). It was only in the "⋯" menu and on the page's header (TasksWindow.PageButtons.cs), so pinning a task from
+        // the list took the menu. Same rule as the header: a closed task keeps Unpin so a pin left from before it closed
+        // can come off, but is not offered Pin; a line in its undo window has neither. It stands right before Snooze, so
+        // the line ends Pin, Snooze, Close, "⋯", the order the page's header has them in.
+        if (Actions?.PinOnTop is { } pin && !row.Closing && (row.PinnedOnTop || open))
+            Add(row.PinnedOnTop ? "unpin" : "pin",
+                row.PinnedOnTop ? UnpinText : PinToTopText,
+                _ => pin(row.Id, !row.PinnedOnTop),
+                row.PinnedOnTop ? "Unpin: take it out of the Pinned section" : "Pin to top: keep it above every Inbox tab's lines");
         if (open && Actions?.Snooze is not null) Add("snooze", "Snooze", b => OpenSnoozeMenu(row.Id, b), "Hide it for a while");
         // No Close while a subtask is open (task d73038e1): the board would refuse it, so the button is not offered.
         if (open && row.CloseHeldBy == 0) Add("checked", CloseTaskText, _ => Actions?.Close(row.Id), TaskViews.TickTip(row.Claudes, row.CloseHeldBy, row.ClaudeWorking, carriesDone: row.SubtaskCount > 0));
