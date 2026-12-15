@@ -451,6 +451,7 @@ public partial class ManageWindow : Window
         ShowRemote();
         ShowClaudePlanChoice();
         ShowClaudeOwnSessionsOnly();
+        ShowClaudeShortensTitles();
     }
 
     // "Only sessions started from Deskbar get a task" (AppState.ClaudeOwnSessionsOnly, task 00cf2ab1) follows the tasks box as
@@ -469,6 +470,23 @@ public partial class ManageWindow : Window
     {
         if (!ClaudeOwnSessionsOnly.IsEnabled) return;
         manager.SetClaudeOwnSessionsOnly(ClaudeOwnSessionsOnly.IsChecked == true).TapError(Complain);
+    }
+
+    // "Let Claude shorten a long title you typed" (AppState.ClaudeShortensTitles, Deskbar task 07485e7f) follows the tasks box
+    // like the box above: usable and showing the stored choice while sessions keep tasks, greyed and unticked while they do not
+    // (AppState.ClaudeShortensTitlesInEffect). Greyed first, so the untick is not taken as a choice.
+    void ShowClaudeShortensTitles()
+    {
+        ClaudeShortensTitles.IsEnabled = manager.State.ClaudeTasksInEffect;
+        ClaudeShortensTitles.IsChecked = manager.State.ClaudeShortensTitlesInEffect;
+    }
+
+    // ClaudeSessions and HostedStarts read the setting each time they start a session, so nothing else needs telling.
+    // SetClaudeShortensTitles ignores an unchanged value, so ShowClaudeShortensTitles ticking the box writes nothing.
+    void OnClaudeShortensTitlesToggled(object s, RoutedEventArgs e)
+    {
+        if (!ClaudeShortensTitles.IsEnabled) return;
+        manager.SetClaudeShortensTitles(ClaudeShortensTitles.IsChecked == true).TapError(Complain);
     }
 
     // "Keep the manager running for the phone app" (AppState.KeepManagerRunning, task 21fa2d8a) follows the tasks box as

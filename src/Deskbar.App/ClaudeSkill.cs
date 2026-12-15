@@ -702,8 +702,8 @@ static class ClaudeSkill
 
         - Keep the task lean: say what needs the user, and nothing else. A task you make gets a title of a few words
           naming the work, in plain words with no slash command in front; a title the user typed stays as typed, so
-          they recognize the task (rename it only when they ask). The status line is one short phrase
-          under about 60 characters saying where it stands, and comments are rare.
+          they recognize the task (rename it only when they or Deskbar's first message ask). The status line is
+          one short phrase under about 60 characters saying where it stands, and comments are rare.
         - A task you make (`task new`, `task later`, `task subtask`, `task add`) takes its text on stdin: the title on
           the first line, at most 80 characters (a longer one is refused), then a blank line, then the brief, which
           becomes the task's description. Never put the brief on the title line.

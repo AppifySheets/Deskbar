@@ -336,6 +336,18 @@ public sealed record AppState(
     // their tasks. The choice above is kept, so turning the tasks back on brings it back as it was.
     [JsonIgnore] public bool ClaudeOwnSessionsOnlyInEffect => ClaudeTasksInEffect && ClaudeOwnSessionsOnly;
 
+    // Whether a task's first session may be asked to shorten a long title the user typed (Deskbar task 07485e7f; the user:
+    // "make keeping titles an option"). OFF by default: a title he typed stays as he typed it, and Deskbar's first message
+    // never asks the session to rename it (ClaudeStart.TitleAsk). ON restores task e487e2e6's behaviour: a title past 60
+    // characters (and not short at the source) is asked to become a few words, his own words kept as the chat's first
+    // message. Stored as it reads, so every existing state.json, which lacks the key, is off. Manage's box and
+    // `claude-shorten-titles on|off`.
+    public bool ClaudeShortensTitles { get; init; }
+
+    // What actually happens: the ask is part of the first message of a session on a task, so it needs the tasks on. The
+    // choice above is kept, so turning the tasks back on brings it back as it was.
+    [JsonIgnore] public bool ClaudeShortensTitlesInEffect => ClaudeTasksInEffect && ClaudeShortensTitles;
+
     // Whether Deskbar resumes the Claude Code sessions of open tasks that are no longer running (ClaudeSessions in the
     // app; design docs/superpowers/specs/2026-11-23-tasks-open-claude-sessions-design.md, "Keeping open tasks running"
     // and "The setting"): after a reboot, a crash or a closed VS Code window, `claude --bg --resume` brings each back.
