@@ -1,5 +1,6 @@
 using CSharpFunctionalExtensions;
 using System.IO;
+using System.IO.MemoryMappedFiles;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -175,11 +176,13 @@ public static class ControlClient
                 .Map(claude => (IReadOnlyList<string>)["--claude", claude.Text])
                 .GetValueOrDefault([])];
         var deadline = DateTime.UtcNow + patience;
-        var reply = await SendAsync(pipeName, Stamped(forwarded), ConnectTimeout, ReplyTimeout).ConfigureAwait(false);
+        // Through Answered like any command: a registration that waits on a stalled UI thread past PipeHold is answered
+        // Pending, and its answer is polled for (Deskbar-reports #110, #111).
+        var reply = await Answered(pipeName, false, await SendAsync(pipeName, Stamped(forwarded), ConnectTimeout, ReplyTimeout).ConfigureAwait(false)).ConfigureAwait(false);
         while (reply.ExitCode == ControlReply.NotRunning && DateTime.UtcNow + WaiterRetryInterval < deadline)
         {
             await Task.Delay(WaiterRetryInterval).ConfigureAwait(false);
-            reply = await SendAsync(pipeName, Stamped(forwarded), ConnectTimeout, ReplyTimeout).ConfigureAwait(false);
+            reply = await Answered(pipeName, false, await SendAsync(pipeName, Stamped(forwarded), ConnectTimeout, ReplyTimeout).ConfigureAwait(false)).ConfigureAwait(false);
         }
         return reply;
     }
@@ -200,9 +203,33 @@ public static class ControlClient
     static readonly ControlReply NotRunning = new(ControlReply.NotRunning,
         "Deskbar is not running (nothing answered on its control pipe). Start it and try again.");
 
-    static ControlReply Busy(TimeSpan waited) => new(ControlReply.NotRunning,
-        $"Deskbar is running, but its control pipe stayed busy for {Wording(waited)} (another command held it, or Deskbar is stuck). "
-        + "Nothing was sent; try again in a moment.");
+    // WHAT HELD IT, when the server says (PipeHolder, Deskbar-reports #110 and #111): the command at the front and since
+    // when, or that the server's loop is stuck with no command at all. Without a note (an older Deskbar, off Windows) the
+    // sentence is the one it always was.
+    static ControlReply Busy(string pipeName, TimeSpan waited) => new(ControlReply.NotRunning,
+        $"Deskbar is running, but its control pipe stayed busy for {Wording(waited)}. "
+        + HolderOf(pipeName).Map(note => PipeHolder.Describe(note, DateTimeOffset.Now)).GetValueOrDefault("Another command held it, or Deskbar is stuck.")
+        + " Nothing was sent; try again in a moment.");
+
+    // The server's note on what holds its pipe, read from the shared-memory block it keeps (ControlPipeServer.Note). None
+    // when there is no block or it does not read: the note is a diagnostic, and its absence changes nothing else.
+    static Maybe<PipeHolder.Note> HolderOf(string pipeName)
+    {
+        if (!OperatingSystem.IsWindows()) return Maybe<PipeHolder.Note>.None;
+        try
+        {
+            using var map = MemoryMappedFile.OpenExisting(PipeHolder.MapName(pipeName), MemoryMappedFileRights.Read);
+            using var view = map.CreateViewAccessor(0, PipeHolder.Size, MemoryMappedFileAccess.Read);
+            var bytes = new byte[PipeHolder.Size];
+            view.ReadArray(0, bytes, 0, bytes.Length);
+            var end = Array.IndexOf(bytes, (byte)0);
+            return PipeHolder.Decode(Encoding.UTF8.GetString(bytes, 0, end < 0 ? bytes.Length : end));
+        }
+        catch (Exception e) when (e is FileNotFoundException or IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return Maybe<PipeHolder.Note>.None;
+        }
+    }
 
     static readonly ControlReply ClosedWithoutReply = ControlReply.Fail(
         "Deskbar took the command but closed the connection without an answer, so it may have gone through: check with `task show` "
@@ -239,7 +266,7 @@ public static class ControlClient
         // code stays NotRunning, because the hooks' silence and the comment waiter's retry key off it.
         catch (TimeoutException)
         {
-            return Busy(connectTimeout);
+            return Busy(pipeName, connectTimeout);
         }
         // An unexpected answer about the pipe is a refusal with a reason, never an unhandled exception: a hook's client
         // that threw died with exit 127 under Git Bash and said nothing in the session. Access denied is what a
