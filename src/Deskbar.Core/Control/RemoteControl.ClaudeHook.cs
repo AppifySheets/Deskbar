@@ -1343,6 +1343,10 @@ public sealed partial class RemoteControl
         // A hook a SUBAGENT fired (it carries agent_id) is never the user replying either (Deskbar-reports #34): whatever
         // reaches a subagent comes from the session that runs it, under that session's id (TheUserTyped).
         if (TheUserTyped(hook)) service.Prompted(sessionId);
+        // A prompt that hands the session one of his comments is his word reaching it (Deskbar task 85207bf6): kept apart,
+        // for the Inbox's "whose word is last" only (TaskService.CommentTaken, ReplyTimes), never as a typed reply.
+        if (!hook.FromSubagent && hook.Prompt.Map(SessionBriefing.CarriesUserComment).GetValueOrDefault(false))
+            service.CommentTaken(sessionId);
         // The user's own words are kept for a hand-over (Deskbar task dc117467, TaskService.SaidIn): if this session goes
         // on to join a task another live session holds, they go to that session instead. Only while the session has no
         // task: words given to a session already on one are about that task, and must not reach another's holder (review

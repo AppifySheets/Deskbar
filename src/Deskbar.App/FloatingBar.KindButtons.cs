@@ -119,7 +119,9 @@ public partial class FloatingBar
         if (taskService is not { } service) return [];
         var byId = service.Board.Tasks.GroupBy(t => t.Id).ToDictionary(g => g.Key, g => g.First());
         var busy = ClaudeBusyTest;
-        bool Replied(TaskItem t) => RepliedTasks.LastWordIsYours(t, service.PromptTimes, service.TurnsStarted, service.TurnsEnded);
+        // Read once per pass: ReplyTimes merges two maps on each read (Deskbar task 85207bf6).
+        var replyTimes = service.ReplyTimes;
+        bool Replied(TaskItem t) => RepliedTasks.LastWordIsYours(t, replyTimes, service.TurnsStarted, service.TurnsEnded);
         KindFate FateOf(TaskLine line, TaskItem task) =>
             KindMarkOf(task, line, Replied, busy) is var mark && !NeedsYou(line)
                 // Another assignee's line is never on the bar: it only counts, while its turn is in flight.
