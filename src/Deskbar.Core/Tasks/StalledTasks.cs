@@ -335,6 +335,11 @@ public static class StalledTasks
             // A snoozed task (Deskbar task ac886ef1, report #75): its session or the user put it off until a time, and the
             // snooze's end wakes it (the header). A snooze already past its end counts as over, timer or not.
             .Union(board.Tasks.Where(t => t.SnoozedUntil.HasValue && t.SnoozedUntil.Value > now).Select(t => t.Id))
+            // A Done task the user's message reopened, before its session has picked it up (TaskItem.ReopenedByReply,
+            // Deskbar task f1168835): nothing has begun that could go quiet. Its session may be on an offline server or
+            // held for the usage limits, and an ask there would only hand the task straight back. For TaskItem.PickUpFor
+            // at most: a task nothing picks up in that time is asked and handed back like any other, so it is seen again.
+            .Union(board.Tasks.Where(t => t.AwaitsPickUpAt(now)).Select(t => t.Id))
             .ToHashSet();
         var said = heard ?? ImmutableDictionary<Guid, DateTimeOffset>.Empty;
         // Not a helper (Deskbar task 2cac9192, TaskItem.IsHelper): its starter answers for it, so it is never asked or

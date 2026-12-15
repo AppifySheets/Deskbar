@@ -686,6 +686,27 @@ public sealed record TaskItem(
     public bool CloseWhenFinished { get; init; }
 
     /// <summary>
+    /// When the user's own message took this task from Done back to In progress (TaskBoard.ResumedByReply, Deskbar task
+    /// f1168835), while no session has started a turn on it since; none otherwise. Read only while the task is In progress
+    /// (<see cref="AwaitsPickUp"/>). While it holds, the comment's briefing tells the session the task had been done
+    /// (SessionBriefing.Commented), the stall rule leaves the task alone (StalledTasks: the session may sit on an offline
+    /// server or wait for the usage limits, and nothing is quiet that has not begun; for at most <see cref="PickUpFor"/>,
+    /// so a task nothing ever picks up is asked and handed back as any other), and no deploy notice wakes it. Cleared by
+    /// the session's next turn (TaskBoard.TurnStartedOn), by Done, by a close and by a status set by hand. Stored as an
+    /// optional `reopenedByReply` time, written only when set.
+    /// </summary>
+    public Maybe<DateTimeOffset> ReopenedByReply { get; init; }
+
+    /// <summary>In progress again on the user's message and waiting for its session to pick it up (<see cref="ReopenedByReply"/>).</summary>
+    public bool AwaitsPickUp => ReopenedByReply.HasValue && Status == TaskStatus.InProgress;
+
+    /// <summary>How long the stall rule leaves a task alone that waits for its session to pick it up (<see cref="AwaitsPickUp"/>).</summary>
+    public static readonly TimeSpan PickUpFor = TimeSpan.FromHours(4);
+
+    /// <summary>Waiting for its session to pick it up (<see cref="AwaitsPickUp"/>), and reopened less than <see cref="PickUpFor"/> ago.</summary>
+    public bool AwaitsPickUpAt(DateTimeOffset now) => AwaitsPickUp && now - ReopenedByReply.Value < PickUpFor;
+
+    /// <summary>
     /// Whether the task is out of view waiting for its finished-turn close (<see cref="CloseWhenFinished"/>): marked, still
     /// open, and not asking Petre anything. A task that asks while marked shows again at once, before its turn even ends,
     /// because a question is exactly the "doesn't close for some reason" he wants to see.

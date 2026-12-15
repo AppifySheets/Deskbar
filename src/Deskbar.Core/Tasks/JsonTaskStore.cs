@@ -319,6 +319,11 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
         // the task back in view as an ordinary open task, and never costs a task.
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantFlagConverter))]
         bool? CloseWhenFinished = null,
+        // TaskItem.ReopenedByReply (Deskbar task f1168835): when his message reopened a Done task. Written only when set
+        // and read tolerantly like SnoozedUntil. Still version 2: an older build drops it on its next save, which only
+        // lets the stall rule see the task sooner, and never costs a task.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantTimeConverter))]
+        DateTimeOffset? ReopenedByReply = null,
         // TaskItem.DeployNoticed (Deskbar task c5629563): the keys of the merged pull requests whose deploy the task was
         // told about. Left out of the file while empty and read tolerantly like DeployPullRequestsEnded. Still version 2:
         // an older build drops it on its next save, which costs at most one more deploy notice per pull request, never a task.
@@ -580,6 +585,7 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             t.FiledBySession ? true : null,
             t.Priority ? true : null,
             t.CloseWhenFinished ? true : null,
+            t.ReopenedByReply.HasValue ? t.ReopenedByReply.Value.ToUniversalTime() : null,
             t.DeployNoticed.Count > 0 ? t.DeployNoticed : null,
             t.Brief.HasValue ? new BriefDto(t.Brief.Value.Text, t.Brief.Value.At.ToUniversalTime()) : null,
             t.BriefingSync.TryGetValue(out var sync)
@@ -734,6 +740,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             Priority = d.Priority == true,
             // Deskbar task 4283d685: absent, or anything but true, reads as a task that stays in view.
             CloseWhenFinished = d.CloseWhenFinished == true,
+            // Deskbar task f1168835: absent, or unreadable, reads as a task no message of his reopened.
+            ReopenedByReply = d.ReopenedByReply is { } reopened ? reopened.ToUniversalTime() : Maybe<DateTimeOffset>.None,
             // The told keys kept as written, lower case, like DeployPullRequestsEnded (Deskbar task c5629563).
             DeployNoticed = (d.DeployNoticed ?? []).Where(k => !string.IsNullOrWhiteSpace(k)).Select(k => k.ToLowerInvariant()).Distinct().ToArray(),
             // Task-issue design spec: a brief with no text reads as none.

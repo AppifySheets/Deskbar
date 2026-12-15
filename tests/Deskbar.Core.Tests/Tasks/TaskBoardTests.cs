@@ -547,7 +547,7 @@ public class TaskBoardTests
         Later();
 
         board = board.SetStatusLine(id1, "merged", clock).Value
-            .Comment(id1, Maybe<string>.None, "Thanks", clock, id3).Value
+            .Comment(id1, Maybe<string>.From("s1"), "Thanks", clock, id3).Value
             .SessionEnded("s1", clock);
 
         Assert.Equal([id2, id1], board.Pile().Select(t => t.Id));

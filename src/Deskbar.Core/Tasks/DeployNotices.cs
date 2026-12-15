@@ -248,7 +248,10 @@ public static class DeployNotices
     // A task with a live deploy recipe is Deskbar's to check, never its session's (see the header).
     static bool Waits(TaskItem task) =>
         task.Sessions.Count > 0 && task.Status is not (TaskStatus.Done or TaskStatus.Closed) && !task.IsSnoozed && !task.IsBetweenRuns
-        && !task.HasLiveRecipe;
+        && !task.HasLiveRecipe
+        // Reopened by his message and not picked up yet (TaskItem.ReopenedByReply, Deskbar task f1168835): the work was
+        // done, and the comment, not a deploy, is what wakes it.
+        && !task.AwaitsPickUp;
 
     /// <summary>"owner/repo" from a PullRequestLink.Key ("owner/repo#12"), lower case like the key.</summary>
     public static string RepositoryOf(string key) => key.LastIndexOf('#') is var hash and > 0 ? key[..hash] : key;

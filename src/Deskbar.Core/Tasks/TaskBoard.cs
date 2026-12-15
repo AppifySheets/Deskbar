@@ -1279,7 +1279,12 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
                     ? Result.Failure<TaskBoard>(TaskViews.UnfinishedRefusal)
                     // Its Done subtasks close with it, in the same change (task a718f630, CarriedSubtasks).
                     // Closing drops the priority mark (Deskbar task 861bbb5a, TaskItem.Priority); an Undo does not put it back.
-                    : ChangeOpen(id, t => t with { Status = TaskStatus.Closed, Question = Maybe<string>.None, UpdatedAt = now, Priority = false })
+                    : ChangeOpen(id, t => t with
+                    {
+                        Status = TaskStatus.Closed, Question = Maybe<string>.None, UpdatedAt = now, Priority = false,
+                        // A close ends whatever his message reopened (TaskItem.ReopenedByReply), so a later reopen starts clean.
+                        ReopenedByReply = Maybe<DateTimeOffset>.None,
+                    })
                         .Bind(board => board.WithCarriedClosed(CarriedSubtasks(id), now));
 
     /// <summary>
@@ -1422,6 +1427,9 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
                 // Joining a part of the pinned block (the questions, or the Done tasks) puts it on top of that part, as
                 // an ask or Claude's finish does (task f41d7857); a task already there keeps its place.
                 Pin = status.IsPinned() && t.Status != status ? TopPin(status, id) : t.Pin,
+                // A status set by hand is his say over the task, so the mark of his reopening message goes
+                // (TaskItem.ReopenedByReply, Deskbar task f1168835).
+                ReopenedByReply = Maybe<DateTimeOffset>.None,
                 Adopted = false,
                 UpdatedAt = now,
             }, now, zone))
@@ -1976,7 +1984,60 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             // His own comment means he wants the work to go on (Deskbar task 4283d685): "Close when finished" is taken
             // back, and the task is in view again. A session's line, Deskbar's or the manager's leaves it.
             CloseWhenFinished = t.CloseWhenFinished && !(sessionId.HasNoValue && reply),
+            // His message on a Done task of Claude's takes it back to work AT ONCE (ResumedByReply, Deskbar task f1168835).
+            Status = ResumedByReply(t, sessionId, reply) ? TaskStatus.InProgress : t.Status,
+            Assignee = ResumedByReply(t, sessionId, reply) ? Assignee.Claude : t.Assignee,
+            StatusLine = ResumedByReply(t, sessionId, reply) ? ReopenedLine : t.StatusLine,
+            ReopenedByReply = ResumedByReply(t, sessionId, reply) ? now : t.ReopenedByReply,
         }));
+
+    // HIS MESSAGE ON A FINISHED TASK PUTS IT BACK TO WORK AT ONCE (Deskbar task f1168835, the user: "status should
+    // immediately change to something other than closed when i message the task", with a screenshot of a Done task whose
+    // two messages sat under "Finished. Check it and close" because its session ran on another PC that was offline, so the
+    // comment was queued for it). Until now only the session moved a Done task back: its `task answered` (Answered) or a
+    // join on resume. A hosted session on a sleeping server, a session held at the usage reserve, or one still starting
+    // left the task looking finished for as long as that took, sometimes hours, though his message says it is not.
+    // So his own waking comment (no session, `reply`: not the --from-claude form) on a Done task that a session has worked
+    // on makes it In progress and Claude's, off the "Waiting on you" block, and marks it TaskItem.ReopenedByReply until the
+    // session's next turn starts (TurnStartedOn). The mark is what keeps the rest honest (review of the branch):
+    //   * the comment's briefing is composed from the saved task, so it would no longer see Done and the session would not
+    //     hear that a "thanks" or an "is it out?" leaves the work finished; SessionBriefing.Commented says so by the mark;
+    //   * the stall rule would watch an In progress task nobody has begun, ask a session that cannot be reached and hand it
+    //     back; StalledTasks leaves a marked task alone, and once the session's turn starts the usual rules apply again;
+    //   * the status line says what is true, that his message reopened it and Claude has not picked it up, not Deskbar's
+    //     working line, which only a session's end would clear.
+    // A note of his own he marked Done stays Done: no session ever worked on it (a session that only handed it on, Moved,
+    // does not count), so no Claude takes the message. A recurring task between runs stays Done too: its comment starts a
+    // fresh run (CommentWake.Plan, IsBetweenRuns), which In progress would turn into a resume of the last run's session. A
+    // Closed task is left alone, as before: a comment there is a note on a closed thread, and a session that resumes for it
+    // reopens the task itself when it joins (ReopenedForItsSession).
+    static bool ResumedByReply(TaskItem task, Maybe<string> sessionId, bool reply) =>
+        sessionId.HasNoValue && reply && task.Status == TaskStatus.Done && task.Repeat.HasNoValue && task.Sessions.Any(s => !s.Moved);
+
+    /// <summary>The status line of a Done task his message reopened (<see cref="ResumedByReply"/>), until its session writes its own.</summary>
+    public const string ReopenedLine = "Your message reopened it; Claude picks it up next.";
+
+    /// <summary>
+    /// A turn started in session <paramref name="sessionId"/> (its hooks, TaskService.TurnStarted): every task it is on that
+    /// his message reopened (<see cref="TaskItem.ReopenedByReply"/>) loses the mark, since the session has picked it up,
+    /// and <see cref="ReopenedLine"/>, if it still stands, becomes Deskbar's working line, which the session's own line or
+    /// its end replaces (WorkingLine, SessionEnded). Returns this same board when no task carries the mark for it, so the
+    /// caller saves nothing on every other turn.
+    /// </summary>
+    public TaskBoard TurnStartedOn(string sessionId, DateTimeOffset now) =>
+        Tasks.Any(t => PickedUp(t, sessionId))
+            ? new TaskBoard(Tasks.Select(t => PickedUp(t, sessionId)
+                ? t with
+                {
+                    ReopenedByReply = Maybe<DateTimeOffset>.None,
+                    StatusLine = t.StatusLine == ReopenedLine ? WorkingLine.Line : t.StatusLine,
+                    UpdatedAt = now,
+                }
+                : t).ToArray())
+            : this;
+
+    static bool PickedUp(TaskItem task, string sessionId) =>
+        task.ReopenedByReply.HasValue && task.Sessions.Any(s => s.Id == sessionId);
 
     // HIS REPLY TAKES A QUESTION OFF THE TOP (task e7c8fe57, 2026-11-28, Petre: "when i answer a session and come back to
     // the list, that session should not be the top of the list anymore", with a screenshot of the Needs you list whose
@@ -2791,7 +2852,8 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     /// </summary>
     TaskItem BecameDone(TaskItem task, DateTimeOffset now) =>
         task.Status == TaskStatus.Done ? task
-        : task with { Status = TaskStatus.Done, Raised = now, Pin = TopPin(TaskStatus.Done, task.Id) };
+        // Done again: whatever his message reopened is finished (TaskItem.ReopenedByReply).
+        : task with { Status = TaskStatus.Done, Raised = now, Pin = TopPin(TaskStatus.Done, task.Id), ReopenedByReply = Maybe<DateTimeOffset>.None };
 
     Result<TaskItem> Lookup(Guid id) =>
         Tasks.TryFirst(t => t.Id == id).ToResult(NoTask(id.ToString()));
