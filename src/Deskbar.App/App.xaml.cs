@@ -3510,7 +3510,9 @@ public partial class App : Application
             // read when a comment arrives. PR comment watch (whole-branch review, Important 2): a colleague's reply on
             // GitHub (a watch nudge that may start one, byUser false) starts the session CAPPED through StartForReply, so
             // a hold or a session already on the task stops it and the wake ledger does not record it as his click.
-            startNew: (task, byUser) => (byUser ? claudeActions?.StartForComment(task) : claudeActions?.StartForReply(task))
+            // A reply's start that fails after it was accepted calls failedLater (Deskbar task 1a2af3a6): CommentWaker then
+            // hands a task the other side finished to its user. His comment's start keeps its failure line alone.
+            startNew: (task, byUser, failedLater) => (byUser ? claudeActions?.StartForComment(task) : claudeActions?.StartForReply(task, failedLater))
                 ?? Result.Failure("Deskbar is still starting up"),
             // A comment posted with "Stop Claude's turn and send now" ticked (task 060f6502) stops the turn this way: the
             // stopped turn is recorded and an attached window reopens, as after the Stop button.
