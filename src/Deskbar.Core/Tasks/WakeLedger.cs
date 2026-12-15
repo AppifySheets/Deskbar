@@ -117,6 +117,11 @@ public enum WakeReason
     /// Claude process had gone, delivered by resuming the session with them (CommentWaker.Orphaned).
     /// </summary>
     LeftInInbox,
+    /// <summary>
+    /// Added for Deskbar task 636e2394: the timed sweep cleared the manager into a fresh conversation whose first turn looks
+    /// over the whole board (ManagerSweep).
+    /// </summary>
+    ManagerSweep,
 }
 
 /// <summary>One wake: when it was issued, the session, its task (none for the manager) and why.</summary>
@@ -172,6 +177,7 @@ public static class WakeLedger
         [WakeReason.SubtasksFinished] = "subtasks-finished",
         [WakeReason.ClosingQuestion] = "closing-question",
         [WakeReason.LeftInInbox] = "left-in-inbox",
+        [WakeReason.ManagerSweep] = "manager-sweep",
     }.ToImmutableDictionary();
 
     static readonly ImmutableDictionary<string, WakeReason> ByName =

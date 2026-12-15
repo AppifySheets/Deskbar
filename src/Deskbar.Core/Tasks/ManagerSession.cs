@@ -59,6 +59,12 @@ namespace Deskbar.Core.Tasks;
 /// settles the manager line too; null for a question about no one task, which only a reply to the manager or its own
 /// `task answered` clears.</item>
 /// </list>
+/// And when the conversation began (task 636e2394, ManagerSweep), optional for the same reason:
+/// <list type="bullet">
+/// <item><paramref name="Began"/>: when Deskbar started, claimed or cleared into this conversation. Since starts there
+/// too but moves with every wake, so the timed sweep counts from this; null for a record from before it (the sweep then
+/// counts from Since).</item>
+/// </list>
 /// A new day's record is a new record, so it starts without yesterday's question (or messages: a cleared or new session is
 /// a new chat), whether its manager is new (StartNew, Claim) or yesterday's job cleared (Reuse).
 /// </summary>
@@ -67,7 +73,7 @@ public sealed record ManagerRecord(string SessionId, DateOnly Day, DateTimeOffse
     bool Replying = false, string? Answer = null, DateTimeOffset? AnsweredAt = null,
     IReadOnlyList<ManagerMessage>? Messages = null, DateTimeOffset? RelayedThrough = null,
     IReadOnlyList<string>? RelayedQuestions = null, string? ResumeId = null, string? StartedWith = null,
-    Guid? QuestionTask = null)
+    Guid? QuestionTask = null, DateTimeOffset? Began = null)
 {
     /// <summary>
     /// The id every resume, stop and find of the manager's background job goes by: ResumeId, else SessionId. The
@@ -98,12 +104,14 @@ public sealed record ManagerRecord(string SessionId, DateOnly Day, DateTimeOffse
         // Task b0a3537d: the job a new day reuses, so a cleared manager's record is saved.
         && ResumeId == other.ResumeId && StartedWith == other.StartedWith
         // Task 189617bf: the task the question is about, so a question tied to one (or untied) is saved.
-        && QuestionTask == other.QuestionTask;
+        && QuestionTask == other.QuestionTask
+        // Task 636e2394: when this conversation began, so a sweep's fresh record is saved.
+        && Began == other.Began;
 
     public override int GetHashCode() =>
         HashCode.Combine(HashCode.Combine(SessionId, Day, Since, Unread, (HandedBack ?? []).Count, Question, AskedAt),
             Replying, Answer, AnsweredAt, (Messages ?? []).Count, RelayedThrough, (RelayedQuestions ?? []).Count,
-            HashCode.Combine(ResumeId, StartedWith, QuestionTask));
+            HashCode.Combine(ResumeId, StartedWith, QuestionTask, Began));
 }
 
 /// <summary>

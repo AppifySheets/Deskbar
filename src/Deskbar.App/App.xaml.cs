@@ -3746,7 +3746,10 @@ public partial class App : Application
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
             trace: ClickTrace.On ? ClickTrace.Write : null, tasks: tasks, inbox: commentInbox,
             // The manager's event wakes and page messages, in the wake ledger (WakeLog above).
-            recordWake: wakes!.Record);
+            recordWake: wakes!.Record,
+            // The timed sweep's away reading (task 636e2394, ManagerSweep.Due): no sweep while the user has been away
+            // longer than the sweep's interval. Not `sinceLastInput`, which would switch the relay back on.
+            idleFor: new InputActivity().SinceLastInput);
 
         // ...and the usage investigator (UsageInvestigationActions): its sessions start through the same ClaudeSessions, in
         // the state folder's usage-investigator folder, naming the same shim the manager names; each call in its digest

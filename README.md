@@ -868,6 +868,13 @@ with a comment. It does not repeat what the bar already shows, such as a task's 
 it tells you only what no single task shows, like two sessions doing the same work or one decision holding up several
 tasks. A dot on the Manager button means a session stopped again after its nudge; opening the manager clears it.
 
+Every three hours Deskbar also gives that day's manager a fresh look at the whole board. It clears the manager's
+conversation, as the page's Clear does, and its first turn reads the board for stuck or silent sessions, sessions that
+collide, and tasks that wait on another task's pull request without a link between them, which it links. Two tasks that
+look like one job are put to you as one question; the sweep never closes a task. It waits while you are talking to the
+manager (its question or unread answer is up, or you wrote to it in the last hour), while its window is open, while you
+have been away from the computer for three hours or more, and while the usage pace holds Deskbar's own work.
+
 A reported deploy reaches the other sessions without the manager. When a session reports its change deployed (`task
 deployed`, or you use Mark deployed), other tasks whose pull request in the same repository has merged but is not
 reported deployed may be in that deploy as well. Deskbar writes a line in each one's thread and tells its Claude

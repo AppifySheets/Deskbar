@@ -175,6 +175,15 @@ public sealed class ManagerActions : IDisposable
     Maybe<DateTimeOffset> keepTried;
     readonly SerialDisposable keepingUp = new();
 
+    // THE TIMED SWEEP'S AWAY READING (task 636e2394, ManagerSweep.Due): how long since the user last touched the keyboard
+    // or mouse. Apart from `sinceLastInput`, which also switches the relay on (it is off, App.xaml.cs). Without it (tests
+    // of the click) no sweep runs.
+    readonly Func<TimeSpan>? idleFor;
+    DateTimeOffset nextSweepTry = DateTimeOffset.MinValue;
+
+    /// <summary>The least time between two tries of the timed sweep, so a failing one is not retried on every tick.</summary>
+    public static readonly TimeSpan SweepRetry = TimeSpan.FromMinutes(10);
+
     /// <summary>How often a tick looks at whether the manager is worth compacting.</summary>
     public static readonly TimeSpan CompactCheckEvery = TimeSpan.FromMinutes(5);
 
@@ -187,8 +196,10 @@ public sealed class ManagerActions : IDisposable
     public ManagerActions(WorkspaceManager manager, ClaudeSessions sessions, ClaudeTaskActions actions, string stateDir, string shimPath,
         IScheduler scheduler, Func<DateOnly>? today = null, Action<string>? trace = null, Func<string, string>? longPath = null,
         Func<string, string>? shortPath = null, TaskService? tasks = null, CommentInbox? inbox = null,
-        Action<WakeEntry>? recordWake = null, Func<TimeSpan>? sinceLastInput = null, Func<bool>? locked = null)
+        Action<WakeEntry>? recordWake = null, Func<TimeSpan>? sinceLastInput = null, Func<bool>? locked = null,
+        Func<TimeSpan>? idleFor = null)
     {
+        this.idleFor = idleFor;
         this.recordWake = recordWake ?? (_ => { });
         this.sinceLastInput = sinceLastInput;
         this.locked = locked ?? (() => false);
@@ -494,6 +505,8 @@ public sealed class ManagerActions : IDisposable
                 // Since = now: the manager's first turn reads the board, so events are counted from its start (ManagerWakes).
                 .Select(found => found.Tap(agent => manager.SetManagerSession(new ManagerRecord(agent.SessionId, day, scheduler.Now)
                 {
+                    // When this conversation began, for the timed sweep (task 636e2394, ManagerSweep).
+                    Began = scheduler.Now,
                     // A new day's start takes the messages written TODAY off the day before's record (Deskbar task
                     // 76925d6c: Send puts them there until this record exists), so a second message sent while the start
                     // ran stays on the page instead of dropping off until its own delivery stores it again.
@@ -525,8 +538,8 @@ public sealed class ManagerActions : IDisposable
     // so a later resume still goes by the job and a new day may still reuse it.
     ManagerRecord Claimed(ClaudeAgent agent, DateOnly day) =>
         manager.State.Manager is { } before && agent.ShortId.GetValueOrDefault("") == before.JobShortId
-            ? new ManagerRecord(agent.SessionId, day, scheduler.Now) { ResumeId = before.JobId, StartedWith = before.StartedWith }
-            : new ManagerRecord(agent.SessionId, day, scheduler.Now);
+            ? new ManagerRecord(agent.SessionId, day, scheduler.Now) { ResumeId = before.JobId, StartedWith = before.StartedWith, Began = scheduler.Now }
+            : new ManagerRecord(agent.SessionId, day, scheduler.Now) { Began = scheduler.Now };
 
     // --- a new day's manager from yesterday's job (task b0a3537d, ManagerStep.Reuse) ---------------------------------
     //
@@ -603,7 +616,7 @@ public sealed class ManagerActions : IDisposable
         Observable.Defer(() =>
         {
             var jobId = reuse.JobId;
-            manager.SetManagerSession(new ManagerRecord(conversation, day, scheduler.Now) { ResumeId = jobId, StartedWith = reuse.StartedWith });
+            manager.SetManagerSession(new ManagerRecord(conversation, day, scheduler.Now) { ResumeId = jobId, StartedWith = reuse.StartedWith, Began = scheduler.Now });
             trace?.Invoke($"manager: job {jobId} cleared into conversation {conversation}");
             // Resumed with the first message right after, so the stop waits first (StopForResume, task 07603ada).
             return OnScheduler(() => sessions.StopForResume(ShortOf(jobId)));
@@ -743,9 +756,12 @@ public sealed class ManagerActions : IDisposable
                 Wake(record, message, after, listed);
                 break;
             default:
-                // No wake this tick: a quiet moment to compact a manager gone cold (task a9ca4329), and, when that started
-                // nothing, to bring back a manager the daemon retired (task 21fa2d8a). The compaction goes first: a cold
+                // No wake this tick: a quiet moment for the timed sweep (task 636e2394), which clears the manager into a
+                // fresh conversation; when it is not due, to compact a manager gone cold (task a9ca4329), and, when that
+                // started nothing, to bring back a manager the daemon retired (task 21fa2d8a). The sweep goes first: it
+                // replaces the conversation a compaction would shrink. The compaction goes before the keeper: a cold
                 // manager that is down is compacted without a stop, and the keeper resumes it on a later tick.
+                if (SweepIfDue(record, listed)) break;
                 CompactIfCold(record, listed);
                 KeepRunning(record, listed);
                 break;
@@ -821,6 +837,29 @@ public sealed class ManagerActions : IDisposable
                 else trace?.Invoke($"manager: its unclaimed inbox was not handed over: {sent.Error}");
                 Settled();
             });
+    }
+
+    // THE TIMED SWEEP (task 636e2394; when and why in Core's ManagerSweep): today's manager, idle and not in a conversation
+    // with the user, is cleared into a fresh conversation every ManagerSweep.Every, and its first turn looks over the whole
+    // board. It takes the page's Clear road (ClearWith), so it reuses the one job with /clear (the phone keeps its one
+    // entry), holds `pending` like a click, and a click or page message meanwhile waits and runs after it (Settled).
+    // Whether it is due is checked on a fresh list first, as the compaction does: the tick's list can be fifteen seconds
+    // old, and a phone message over remote control makes the manager busy without Deskbar knowing. A refusal (Claude
+    // sessions off, `pending`) or a failure is traced and the next tick tries again. Answers whether it started.
+    bool SweepIfDue(ManagerRecord record, IReadOnlyCollection<ClaudeAgent> listed)
+    {
+        if (idleFor is null || tasks is null || scheduler.Now < nextSweepTry) return false;
+        var windowOpen = manager.KnownWindows.Any(w => ManagerSession.IsWindow(w.ProcessPath, w.Title));
+        bool Due(IReadOnlyCollection<ClaudeAgent> list) =>
+            ManagerSweep.Due(record, list, today(), scheduler.Now, windowOpen, idleFor(), sessions.StopsAutomaticWork());
+        if (!Due(listed)) return false;
+        // One try per SweepRetry: a sweep that fails (a stop that did not take, a fresh list showing the manager busy) is
+        // not tried again on every fifteen second tick.
+        nextSweepTry = scheduler.Now + SweepRetry;
+        trace?.Invoke($"manager: timed sweep of {record.SessionId}, its conversation began {(record.Began ?? record.Since):O}");
+        return ClearWith(ManagerSweep.Message(tasks.Board), Due)
+            .TapError(e => trace?.Invoke($"manager: the timed sweep did not start: {e}"))
+            .IsSuccess;
     }
 
     // COMPACTING THE MANAGER ONCE IT HAS GONE COLD (task a9ca4329; why cold and not warm, and the arithmetic, are in Core's
@@ -1005,27 +1044,36 @@ public sealed class ManagerActions : IDisposable
     }
 
     /// <summary>The manager page's Clear (see above). Answers at once; a failure later is told.</summary>
-    public Result Clear()
+    public Result Clear() => ClearWith(Maybe<string>.None, _ => true);
+
+    // The page's Clear, or the timed sweep's (task 636e2394, SweepIfDue): `sweep` is the sweep's message, the cleared
+    // conversation's first turn in place of the plain overview. A sweep nobody clicked for fails quietly, into the trace:
+    // a dialog out of nowhere every few hours would be worse than a sweep that waits for the next tick.
+    // `stillDue` is asked again on the fresh list the clear reads anyway: for the sweep, the manager may have turned busy
+    // (a phone message) since the tick's list, and clearing would stop that turn.
+    Result ClearWith(Maybe<string> sweep, Func<IReadOnlyCollection<ClaudeAgent>, bool> stillDue)
     {
         if (!manager.State.ClaudeTasksInEffect) return Result.Failure(ClaudeTaskActions.FeatureOff);
         if (pending) return Result.Failure(ManagerOccupied);
         pending = clearing = true;
         var day = today();
         var old = manager.State.Manager?.SessionId;
-        trace?.Invoke($"manager: clearing {old ?? "(none)"}, the page's Clear button");
+        trace?.Invoke($"manager: clearing {old ?? "(none)"}, {(sweep.HasValue ? "the timed sweep" : "the page's Clear button")}");
         clearingDown.Disposable = OnScheduler(sessions.ListNow)
             .SelectMany(listed => listed.Match(
-                list => Cleared(list.Where(agent => agent.SessionId == old || ManagerSession.IsManager(agent.Folder, folder, longPath)).ToList(), old, day,
+                list => !stillDue(list) ? Observable.Return(Result.Failure("a fresh list shows the manager busy")) : Cleared(list.Where(agent => agent.SessionId == old || ManagerSession.IsManager(agent.Folder, folder, longPath)).ToList(), old, day,
                     // The job to clear in place of a new start (task b0a3537d), when the record's flags are today's and it is still listed.
                     Maybe.From(manager.State.Manager).Bind(record => ManagerSession.Reusable(record, list,
                             agent => ManagerSession.IsManager(agent.Folder, folder, longPath), StartFlagsNow)
-                        .Map(row => new ManagerStep.Reuse(record.JobId, row.SessionId, Maybe<ClaudeAgent>.None, record.StartedWith!)))),
+                        .Map(row => new ManagerStep.Reuse(record.JobId, row.SessionId, Maybe<ClaudeAgent>.None, record.StartedWith!))),
+                    sweep),
                 error => Observable.Return(Result.Failure($"Claude Code's list of sessions could not be read, so the manager was not cleared:\n\n{error}"))))
             .Catch((Exception e) => Observable.Return(Result.Failure(e.Message)))
             .Subscribe(done =>
             {
                 pending = clearing = false;
-                done.TapError(Failed);
+                if (sweep.HasValue) done.TapError(e => trace?.Invoke($"manager: the timed sweep did not run: {e}"));
+                else done.TapError(Failed);
                 Settled();
             });
         return Result.Success();
@@ -1038,7 +1086,10 @@ public sealed class ManagerActions : IDisposable
     // THE JOB CLEARED IN PLACE (task b0a3537d): with `reuse`, the new manager is the same job resumed with /clear (Reused),
     // so the phone app keeps its one entry; the olds are already stopped, so it stops nothing itself. Without it (flags
     // changed, the job gone, a record from before this), a new start as before.
-    IObservable<Result> Cleared(IReadOnlyList<ClaudeAgent> olds, string? old, DateOnly day, Maybe<ManagerStep.Reuse> reuse) =>
+    // `sweep`: the timed sweep's message (task 636e2394), the first turn of the cleared conversation, recorded in the wake
+    // ledger as the sweep and not as the user's start.
+    IObservable<Result> Cleared(IReadOnlyList<ClaudeAgent> olds, string? old, DateOnly day, Maybe<ManagerStep.Reuse> reuse,
+        Maybe<string> sweep) =>
         // Reused, the same job is resumed with /clear next, so its stop waits first (thenResumed, task 07603ada).
         olds.Select(agent => StopFirst(Maybe.From(agent), "today's", thenResumed: reuse.HasValue))
             .Concat()
@@ -1048,10 +1099,11 @@ public sealed class ManagerActions : IDisposable
             .SelectMany(allGone => !allGone
                 ? Observable.Return(Result.Failure("The old manager is still running after its stop, so no new one was started. Try again in a moment."))
                 // The new manager runs the overview as its first turn: recorded in the wake ledger as the click's start is.
-                : Issued(WakeReason.UserStart, () => Observable.Defer(() =>
+                : Issued(sweep.HasValue ? WakeReason.ManagerSweep : WakeReason.UserStart, () => Observable.Defer(() =>
                     {
                         if (old is not null) inbox?.Retire(old);
-                        return reuse.HasValue ? Reused(reuse.Value, day) : Started(day, keepMessages: false);
+                        var first = sweep.GetValueOrDefault();
+                        return reuse.HasValue ? Reused(reuse.Value, day, first) : Started(day, first, keepMessages: false);
                     }))
                     .Select(found => found.IsSuccess ? Result.Success() : Result.Failure(found.Error)));
 
