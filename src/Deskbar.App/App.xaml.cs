@@ -3293,6 +3293,8 @@ public partial class App : Application
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)));
         // The busy hold leaves a task alone while its session moves (Deskbar task 06a12c6c).
         claudeSessions.MovingTask = sessionMover.Moving;
+        // A comment for a session whose PC has been out of reach a few minutes continues it here (Deskbar task b7135fd2).
+        hostedActs.ContinueHere = sessionMover.ContinueHere;
         // And runs a question's command on the server its session runs on (the Run button, PR 3b).
         remoteRuns = new Remote.RemoteRunSender(tasks!, remoteLink!,
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),

@@ -177,4 +177,65 @@ public sealed class HostedActsTests
         Assert.False(((HostedAct)LinkJson.Read(LinkJson.Write(new HostedAct(Guid.NewGuid(), TaskId, "s", HostedActKind.Comment, "x"))).Value).StopsTurn);
         Assert.False(((HostedActDone)LinkJson.Read(LinkJson.Write(new HostedActDone(Guid.NewGuid(), HostedActRoad.Inbox, null))).Value).WithUnread);
     }
+
+    // ---- Deskbar task b7135fd2: a comment for a PC that stays away continues on this one ----
+
+    static PendingAct Comment(DateTimeOffset queued, bool sent = false) =>
+        new(new HostedAct(Guid.NewGuid(), TaskId, "session-1", HostedActKind.Comment, "hello"), Server, [Guid.NewGuid()], queued,
+            sent ? queued + HostedActQueue.Resend : queued);
+
+    [Fact]
+    public void A_comment_continues_here_once_its_server_was_last_heard_long_enough_ago()
+    {
+        var comment = Comment(At);
+        var queue = HostedActQueue.Empty.With(comment);
+        var heard = At - TimeSpan.FromMinutes(1);
+
+        // Heard a minute before it was queued: a dropped link may still come back.
+        Assert.Empty(queue.AwayTooLong(At + TimeSpan.FromMinutes(1), _ => false, _ => heard));
+        Assert.Equal(new[] { comment }, queue.AwayTooLong(heard + HostedActQueue.AwayBeforeHere, _ => false, _ => heard));
+        // Last heard hours ago: it goes at once.
+        Assert.Single(queue.AwayTooLong(At, _ => false, _ => At - TimeSpan.FromHours(3)));
+    }
+
+    [Fact]
+    public void A_server_never_heard_since_this_pc_started_counts_from_when_the_comment_was_queued()
+    {
+        var queue = HostedActQueue.Empty.With(Comment(At));
+
+        Assert.Empty(queue.AwayTooLong(At + TimeSpan.FromMinutes(2), _ => false, _ => null));
+        Assert.Single(queue.AwayTooLong(At + HostedActQueue.AwayBeforeHere, _ => false, _ => null));
+    }
+
+    [Fact]
+    public void Only_the_users_comments_never_sent_and_for_a_server_not_connected_continue_here()
+    {
+        var late = At + TimeSpan.FromHours(1);
+        var deskbarsOwn = Act(queued: At);
+        var stop = Act(HostedActKind.Stop, queued: At);
+        var sentOnce = Comment(At, sent: true);
+        var queue = HostedActQueue.Empty.With(deskbarsOwn).With(stop).With(sentOnce);
+
+        Assert.Empty(queue.AwayTooLong(late, _ => false, _ => null));
+        Assert.Empty(HostedActQueue.Empty.With(Comment(At)).AwayTooLong(late, _ => true, _ => null));
+    }
+
+    [Fact]
+    public void Without_takes_the_handed_over_acts_out_and_keeps_the_rest()
+    {
+        var (one, two) = (Comment(At), Comment(At));
+        var queue = HostedActQueue.Empty.With(one).With(two);
+
+        Assert.Equal(new[] { two }, queue.Without([one.Act.Id]).Pending);
+    }
+
+    [Fact]
+    public void The_continued_message_names_the_away_pc_the_task_and_carries_the_comments()
+    {
+        var message = SessionMove.ContinuedHereMessage(TaskId, "IT-PC094", "You commented: check the task");
+
+        Assert.Contains("IT-PC094", message);
+        Assert.Contains(TaskId.ToString(), message);
+        Assert.EndsWith("You commented: check the task", message);
+    }
 }

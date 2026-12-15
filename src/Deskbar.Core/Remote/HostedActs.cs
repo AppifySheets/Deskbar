@@ -63,6 +63,36 @@ public sealed record HostedActQueue(ValueList<PendingAct> Pending)
     // Whether an act of this kind for this session is already waiting: a second Stop pressed while the first waits for a
     // sleeping server need not queue a second stop.
     public bool Waits(string sessionId, string kind) => Pending.Any(p => p.Act.SessionId == sessionId && p.Act.Kind == kind);
+
+    // ---- a comment for a PC that stays away continues on this one (Deskbar task b7135fd2) ----
+    //
+    // Petre, 2026-12-15, under "the other PC is not connected; the comment goes as soon as it is": "other pc not connected
+    // means that the session should start or continue on this pc". A comment used to wait up to GiveUp (two days) for a
+    // server that was asleep or switched off, and the task with it. Now a comment of HIS whose server has been away
+    // AwayBeforeHere is handed to this PC instead: the session resumes here from its mirrored conversation
+    // (SessionMover.ContinueHere) with the comment as its prompt.
+
+    // How long a server must have been out of reach before its comments continue here. A dropped link redials within a
+    // minute (LinkTimings: silence limit 60 s, redial ceiling 60 s), so three minutes tells a blip from a PC that is gone.
+    public static readonly TimeSpan AwayBeforeHere = TimeSpan.FromMinutes(3);
+
+    /// <summary>
+    /// The comments to continue on this PC (see above), oldest first. Only:
+    ///   * comments that carry the user's own comments (Deskbar's own messages, stops and ends keep waiting for the server);
+    ///   * acts never sent (NextSend still at Queued): one sent once may have reached the server before the link dropped,
+    ///     and handing it over too would deliver it twice;
+    ///   * for a server not connected now (<paramref name="connected"/> no) and away AwayBeforeHere: counted from when it was
+    ///     last heard (<paramref name="lastSeen"/>, kept across a dropped link), or from when the act was queued when this
+    ///     PC has not heard it since it started.
+    /// </summary>
+    public IReadOnlyList<PendingAct> AwayTooLong(DateTimeOffset now, Func<Guid, bool> connected, Func<Guid, DateTimeOffset?> lastSeen) =>
+        Pending.Where(p => p.Act.Kind == HostedActKind.Comment && p.Comments.Count > 0 && p.NextSend <= p.Queued
+                           && !connected(p.Server) && now - (lastSeen(p.Server) ?? p.Queued) >= AwayBeforeHere)
+            .OrderBy(p => p.Queued)
+            .ToList();
+
+    // The queue without these acts: the ones handed to this PC.
+    public HostedActQueue Without(IReadOnlyCollection<Guid> ids) => new(Pending.Where(p => !ids.Contains(p.Act.Id)).ToValueList());
 }
 
 // What the server knows of an act id (HostedActLedger.Begin).
