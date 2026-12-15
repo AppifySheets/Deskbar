@@ -439,12 +439,11 @@ internal static class InboxLook
 
     // A TASK OTHER PEOPLE ARE INVOLVED IN (Deskbar task f196b3b9, Petre: "give tasks that have been initiated from github a
     // distinct look, not a question, so that i know to prioritize them; they're from real people waiting on me", then "where
-    // there are other people or their deskbars involved, i want those tasks different colored"). Its line
-    // wears a ring in this rose (TaskRowView.WithOthers), its mark tile a rose edge, and while it asks, the person mark in
-    // rose instead of the amber "?" bubble. Rose because every nearer colour already says something: amber is "your step"
-    // on any line, red the usage limit, cyan a server, blue Claude at work, violet and green the dialog's tags. The ring is
-    // the same 1 DIP as the server's and outranks it (the server chip still says where it runs); fully opaque, unlike the
-    // server's 60%, since this one is meant to be noticed first.
+    // there are other people or their deskbars involved, i want those tasks different colored"). Its mark tile
+    // wears a rose edge (TaskRowView.WithOthers), and while it asks, the person mark in rose instead of the amber "?" bubble.
+    // Its whole line wore a rose ring too, until Petre said "don't like that ring" (Deskbar task 479d40e9); the line now
+    // keeps only the server's cyan ring when it runs on one. Rose because every nearer colour already says something: amber
+    // is "your step" on any line, red the usage limit, cyan a server, blue Claude at work, violet and green the dialog's tags.
     internal static readonly Brush OthersRose = Frozen(0xFF, 0x86, 0xB4);
 
     internal static readonly Brush Violet = Frozen(0xB9, 0xA2, 0xFF);

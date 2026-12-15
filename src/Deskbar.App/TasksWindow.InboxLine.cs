@@ -138,11 +138,12 @@ public partial class TasksWindow
             Content = new Border
             {
                 // Compact since task 74062a9a: 5 DIP above and below, 8 at the sides, each 1 less under a server's ring.
-                // A task other people are involved in (Deskbar task f196b3b9, InboxLook.OthersRose) wears the rose ring instead:
-                // a person waits on it, which is what the user must see first; its server chip still says where it runs.
+                // A task other people are involved in (Deskbar task f196b3b9) wore a rose ring here for a day; Petre did not
+                // like it (Deskbar task 479d40e9, "don't like that ring"), so the line has none of its own now. The rose edge
+                // on its mark tile, the person mark and the "With others" section on top still set it apart.
                 Padding = Ringed(row) ? new Thickness(7, 4, 7, 4) : new Thickness(8, 5, 8, 5), Child = grid, CornerRadius = new CornerRadius(12),
                 BorderThickness = new Thickness(Ringed(row) ? 1 : 0),
-                BorderBrush = row.WithOthers ? InboxLook.OthersRose : row.Host.HasValue ? InboxLook.ServerRing : null,
+                BorderBrush = row.Host.HasValue ? InboxLook.ServerRing : null,
             },
             Template = (ControlTemplate)FindResource("InboxLineButton"),
             Background = Brushes.Transparent,
@@ -219,13 +220,14 @@ public partial class TasksWindow
     static bool HeldFromClose(TaskRowView row, InboxLine line) =>
         row.CloseHeldBy > 0 && (line.Mark is InboxMark.Note or InboxMark.NotStarted or InboxMark.Finished or InboxMark.FinishedNotRunning or InboxMark.DeployUnchecked || QueuedUnstarted(row, line));
 
-    // Whether a line wears a 1 DIP ring: the server's cyan (task 01a5a5b8) or the others rose (Deskbar task f196b3b9).
-    static bool Ringed(TaskRowView row) => row.WithOthers || row.Host.HasValue;
+    // Whether a line wears a 1 DIP ring: only the server's cyan (task 01a5a5b8). A with-others task's rose ring is gone
+    // (Deskbar task 479d40e9); its mark tile keeps the rose edge.
+    static bool Ringed(TaskRowView row) => row.Host.HasValue;
 
     // A QUESTION FROM A PERSON (Deskbar task f196b3b9, "a distinct look, not a question"): a task other people are involved in
     // that asks wears the rose person mark instead of the amber "?" bubble, and says why on hover. Every other state keeps
-    // its own mark (working, finished, to merge...), since the state is still worth seeing; the line's ring and the tile's
-    // rose edge say "a person waits" in every state.
+    // its own mark (working, finished, to merge...), since the state is still worth seeing; the tile's rose edge says
+    // "a person waits" in every state (the line's rose ring was taken off, Deskbar task 479d40e9).
     static bool PersonAsks(TaskRowView row, InboxLine line) => row.WithOthers && line.Mark == InboxMark.Asks;
 
     // The room inside a mark tile: a with-others task's tile spends 1 DIP a side on its rose edge, so a button filling the tile

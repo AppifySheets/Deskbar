@@ -3619,7 +3619,7 @@ internal sealed record TaskRowView(Guid Id, string Title, string Detail, TaskSta
 
     /// <summary>
     /// Whether other people or their Deskbars are involved in the task (Deskbar task f196b3b9, TaskItem.WithOthers):
-    /// its Inbox line wears the others rose ring and, while it asks, the person mark instead of the "?" bubble.
+    /// its Inbox mark tile wears the others rose edge and, while it asks, the person mark instead of the "?" bubble.
     /// </summary>
     public bool WithOthers { get; init; }
 

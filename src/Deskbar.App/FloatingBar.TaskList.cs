@@ -719,7 +719,7 @@ public partial class FloatingBar
             // The paired server a live session of the task runs on, and its machine name, for the line's server chip
             // (Deskbar task 5602b339, HostFilter.HostOf). None for a task whose live sessions all run on this PC.
             Host = HostFilter.HostOf(t),
-            // Other people or their Deskbars involved (Deskbar task f196b3b9): the line wears the rose ring.
+            // Other people or their Deskbars involved (Deskbar task f196b3b9); the rose ring it once gave the line is gone (task 479d40e9).
             WithOthers = t.WithOthers,
             HostMachine = HostFilter.HostOf(t).Map(h => machineOf?.Invoke(h).GetValueOrDefault("the server") ?? "the server").GetValueOrDefault(),
             // The repeat mark's facts (task 0b78269e, Task 9): the schedule in words, when it next runs and its model.
@@ -1601,7 +1601,7 @@ public partial class FloatingBar
         // The server chip (Deskbar task 5602b339): a session going to or leaving a paired server, or the server's name
         // being learnt once the link connects, changes nothing else on the line.
         $"{line.Host}|{line.HostMachine}|" +
-        // The others rose ring (Deskbar task f196b3b9): a filed issue or `task issue` can bring others onto a task already drawn.
+        // Others involved (Deskbar task f196b3b9): a filed issue or `task issue` can bring others onto a task already drawn.
         $"{line.WithOthers}|" +
         // Subtasks: the parent's title (the arrow's tooltip), the count, and where the line is drawn. A count can change
         // with no line of the bar changing (a subtask assigned to Claude is not on the bar), so it must be in the shape.
@@ -3255,7 +3255,7 @@ internal sealed record TaskLine(Guid Id, string Title, string Detail, TaskStatus
     /// </summary>
     public Maybe<Guid> Host { get; init; }
 
-    /// <summary>Whether other people or their Deskbars are involved (Deskbar task f196b3b9, TaskItem.WithOthers): the rose ring.</summary>
+    /// <summary>Whether other people or their Deskbars are involved (Deskbar task f196b3b9, TaskItem.WithOthers). Its line no longer wears a rose ring (Deskbar task 479d40e9).</summary>
     public bool WithOthers { get; init; }
 
     /// <summary>The machine name of <see cref="Host"/> ("the server" while unknown); null with no host.</summary>
