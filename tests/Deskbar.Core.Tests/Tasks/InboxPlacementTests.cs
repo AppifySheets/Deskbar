@@ -60,7 +60,7 @@ public class InboxPlacementTests
     {
         Worked(Gph, CoreApisCheckout);
 
-        var place = InboxPlacement.Place(["gepha-geo/ecom-briefs"], Homes(EcomBriefsCheckout), tasks.Board, OriginOf, _ => true);
+        var place = InboxPlacement.Place(["gepha-geo/ecom-briefs"], Homes(EcomBriefsCheckout), tasks.Board, OriginOf, _ => true, _ => true);
 
         Assert.Equal(EcomBriefs, place.Workspace);
         Assert.Equal(EcomBriefsCheckout, place.Folder);
@@ -69,7 +69,7 @@ public class InboxPlacementTests
     [Fact]
     public void A_workspace_folder_that_is_gone_still_gives_the_workspace_but_no_folder()
     {
-        var place = InboxPlacement.Place(["gepha-geo/ecom-briefs"], Homes(EcomBriefsCheckout), tasks.Board, OriginOf, _ => false);
+        var place = InboxPlacement.Place(["gepha-geo/ecom-briefs"], Homes(EcomBriefsCheckout), tasks.Board, OriginOf, _ => false, _ => true);
 
         Assert.Equal(EcomBriefs, place.Workspace);
         Assert.False(place.Folder.HasValue);
@@ -83,7 +83,7 @@ public class InboxPlacementTests
         Worked(Gph, CoreApisCheckout + @"\.claude\worktrees\fix-login");
         Worked(Deskbar, @"E:\repos\TaskSpaces");
 
-        var place = InboxPlacement.Place(["gepha-geo/core-apis"], Homes(Maybe<string>.None), tasks.Board, OriginOf, _ => true);
+        var place = InboxPlacement.Place(["gepha-geo/core-apis"], Homes(Maybe<string>.None), tasks.Board, OriginOf, _ => true, _ => true);
 
         Assert.Equal(Gph, place.Workspace);
         Assert.Equal(CoreApisCheckout, place.Folder);
@@ -96,7 +96,7 @@ public class InboxPlacementTests
         Worked(Gph, CoreApisCheckout);
 
         var place = InboxPlacement.Place(["gepha-geo/core-apis"], Homes(Maybe<string>.None), tasks.Board, OriginOf,
-            folder => !string.Equals(folder, CoreApisCheckout, StringComparison.OrdinalIgnoreCase));
+            folder => !string.Equals(folder, CoreApisCheckout, StringComparison.OrdinalIgnoreCase), _ => true);
 
         Assert.Equal(Deskbar, place.Workspace);
         Assert.Equal(OldCoreApisCheckout, place.Folder);
@@ -108,7 +108,7 @@ public class InboxPlacementTests
         Worked(Gph, CoreApisCheckout);
         Worked(Deskbar, @"E:\repos\TaskSpaces");
 
-        var place = InboxPlacement.Place(["someone/elsewhere"], Homes(EcomBriefsCheckout), tasks.Board, OriginOf, _ => true);
+        var place = InboxPlacement.Place(["someone/elsewhere"], Homes(EcomBriefsCheckout), tasks.Board, OriginOf, _ => true, _ => true);
 
         Assert.False(place.Workspace.HasValue);
         Assert.Equal(@"E:\repos", place.Folder);
@@ -118,7 +118,7 @@ public class InboxPlacementTests
     [Fact]
     public void On_a_board_where_no_session_ever_ran_a_repository_with_no_clone_places_nowhere()
     {
-        var place = InboxPlacement.Place(["someone/elsewhere"], Homes(Maybe<string>.None), tasks.Board, OriginOf, _ => true);
+        var place = InboxPlacement.Place(["someone/elsewhere"], Homes(Maybe<string>.None), tasks.Board, OriginOf, _ => true, _ => true);
 
         Assert.False(place.Workspace.HasValue);
         Assert.False(place.Folder.HasValue);
@@ -142,7 +142,7 @@ public class InboxPlacementTests
         Worked(Deskbar, @"E:\repos\TaskSpaces");
 
         var place = InboxPlacement.Place(["eurocredit/backendapitasks", "eurocredit/eurocredit.crm2alta.api"],
-            Homes(Maybe<string>.None), tasks.Board, TrackerOrigins, _ => true);
+            Homes(Maybe<string>.None), tasks.Board, TrackerOrigins, _ => true, _ => true);
 
         Assert.Equal(Services, place.Workspace);
         Assert.Equal(CrmCheckout, place.Folder);
@@ -156,7 +156,7 @@ public class InboxPlacementTests
         Worked(Gph, TrackerClone);
 
         var place = InboxPlacement.Place(["eurocredit/backendapitasks", "eurocredit/eurocredit.crm2alta.api"],
-            Homes(Maybe<string>.None), tasks.Board, TrackerOrigins, _ => true);
+            Homes(Maybe<string>.None), tasks.Board, TrackerOrigins, _ => true, _ => true);
 
         Assert.Equal(Gph, place.Workspace);
         Assert.Equal(TrackerClone, place.Folder);
@@ -167,7 +167,7 @@ public class InboxPlacementTests
     {
         Worked(Deskbar, @"E:\repos\TaskSpaces\.claude\worktrees\a");
 
-        var place = InboxPlacement.Place(["eurocredit/backendapitasks"], Homes(Maybe<string>.None), tasks.Board, TrackerOrigins, _ => true);
+        var place = InboxPlacement.Place(["eurocredit/backendapitasks"], Homes(Maybe<string>.None), tasks.Board, TrackerOrigins, _ => true, _ => true);
 
         Assert.False(place.Workspace.HasValue);
         // The folder is spelt from the lower-case repository name; Windows paths ignore case, so it is the same folder.
@@ -181,10 +181,45 @@ public class InboxPlacementTests
         Worked(Deskbar, @"E:\repos\TaskSpaces");
 
         // E:\repos\BackendAPITasks exists but its origin is someone else's: the thread starts in E:\repos instead.
-        var place = InboxPlacement.Place(["other/backendapitasks"], Homes(Maybe<string>.None), tasks.Board, TrackerOrigins, _ => true);
+        var place = InboxPlacement.Place(["other/backendapitasks"], Homes(Maybe<string>.None), tasks.Board, TrackerOrigins, _ => true, _ => true);
 
         Assert.Equal(@"E:\repos", place.Folder);
         Assert.Equal("other/backendapitasks", place.NoClone);
+    }
+
+    [Fact]
+    public void A_guessed_folder_Claude_Code_does_not_trust_is_passed_over_and_the_task_stays_the_person_s()
+    {
+        Worked(Deskbar, @"E:\repos\TaskSpaces");
+
+        var place = InboxPlacement.Place(["eurocredit/backendapitasks"], Homes(Maybe<string>.None), tasks.Board, TrackerOrigins,
+            _ => true, _ => false);
+
+        Assert.False(place.Folder.HasValue);
+    }
+
+    [Fact]
+    public void A_session_run_in_the_repos_folder_itself_does_not_move_the_next_thread_up_to_the_drive()
+    {
+        Worked(Deskbar, @"E:\repos\TaskSpaces");
+        Worked(Maybe<Guid>.None, @"E:\repos");
+
+        var place = InboxPlacement.Place(["someone/elsewhere"], Homes(Maybe<string>.None), tasks.Board, OriginOf, _ => true, _ => true);
+
+        Assert.Equal(@"E:\repos", place.Folder);
+    }
+
+    [Fact]
+    public void A_workspace_whose_folder_is_gone_keeps_the_workspace_and_takes_the_folder_from_a_session()
+    {
+        Worked(Gph, OldCoreApisCheckout);
+
+        var place = InboxPlacement.Place(["gepha-geo/ecom-briefs"], Homes(EcomBriefsCheckout), tasks.Board, OriginOf,
+            folder => !string.Equals(folder, EcomBriefsCheckout, StringComparison.OrdinalIgnoreCase), _ => true);
+
+        Assert.Equal(EcomBriefs, place.Workspace);
+        Assert.Equal(@"D:\old", place.Folder);
+        Assert.Equal("gepha-geo/ecom-briefs", place.NoClone);
     }
 
     // Review of Task 4: a dead network drive must not stall the UI thread, so a UNC path and a drive that is not ready are
@@ -204,7 +239,7 @@ public class InboxPlacementTests
         var reads = new List<string>();
 
         InboxPlacement.Place(["someone/elsewhere", "someone/other", "someone/third"], Homes(Maybe<string>.None), tasks.Board,
-            folder => { reads.Add(folder); return OriginOf(folder); }, _ => true);
+            folder => { reads.Add(folder); return OriginOf(folder); }, _ => true, _ => true);
 
         Assert.Equal(reads.Distinct(StringComparer.OrdinalIgnoreCase).Count(), reads.Count);
     }
@@ -218,7 +253,7 @@ public class InboxPlacementTests
         var reads = new List<string>();
 
         InboxPlacement.Place(["someone/elsewhere"], Homes(Maybe<string>.None), tasks.Board,
-            folder => { reads.Add(folder); return OriginOf(folder); }, _ => true);
+            folder => { reads.Add(folder); return OriginOf(folder); }, _ => true, _ => true);
 
         Assert.Single(reads, @"E:\repos\TaskSpaces");
     }

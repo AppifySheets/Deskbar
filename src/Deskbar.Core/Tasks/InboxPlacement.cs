@@ -22,14 +22,24 @@ namespace Deskbar.Core.Tasks;
 //      session in a worktree counts as its main clone: the worktree is one topic's and may be gone) still exists and has
 //      the repository as its origin. It gives that checkout as the folder and that session's task's workspace.
 //   Steps 1 and 2 run for the first repository, then both for the second, and so on: the thread's own repository outranks
-//   a repository its body only links, whichever of the two steps finds it.
-//   3. A clone no session ran in, found BESIDE the checkouts sessions did run in: for each folder that holds a session's
-//      checkout or a workspace's folder (E:\repos for E:\repos\Deskbar), that folder\<repository name>, when it exists and
-//      its origin is the repository. No workspace: none is known to hold it, and making one (a real virtual desktop) for a
-//      thread is not this code's call. This is how BackendAPITasks#4 finds E:\repos\BackendAPITasks.
-//   4. Failing all, the folder that holds the newest session's checkout (the user's repos folder, typically), with no
-//      workspace and NoClone set, so the session still starts, reads the thread, and clones the repository there or asks.
-//   5. Only when no session ever ran on this board and no workspace has a folder: neither, and the task is the person's,
+//   a repository its body only links, whichever of the two steps finds it. A linked repository found here still outranks
+//   the thread's own clone that only step 3 finds, the order the task asked for: a known checkout, with its workspace and
+//   the sessions that ran there, is a better home than a folder nobody worked in.
+//   A workspace that matches while its folder is gone (or its drive not ready) keeps the workspace, and the folder comes
+//   from the steps below, so it does not stop the session either.
+//   3. A clone no session ran in, found BESIDE the clones sessions or workspaces use: for each folder that holds a session's
+//      checkout or a workspace's folder that is a git clone (E:\repos for E:\repos\Deskbar), that folder\<repository name>,
+//      when it exists and its origin is the repository. No workspace: none is known to hold it, and making one (a real
+//      virtual desktop) for a thread is not this code's call. A tracker issue that links no known repository, the way
+//      BackendAPITasks#4 would without its link to EuroCredit.CRM2Alta.API, finds E:\repos\BackendAPITasks this way.
+//   4. Failing all, the folder that holds the newest such clone (the user's repos folder, typically), with no workspace and
+//      NoClone set, so the session still starts, reads the thread, and clones the repository there or asks. Only a clone's
+//      parent counts, never a drive's root: a session run in E:\repos by this very step is not a clone, so it does not
+//      move the next thread up to E:\.
+//   Steps 3 and 4 take a folder only when Claude Code already trusts it (`trusted`, ClaudeTrust.TrustedBy over its
+//   .claude.json): Deskbar never trusts a folder it guessed, and a background start in an untrusted one fails with nobody
+//   to answer the prompt (review of this change). An untrusted folder is passed over.
+//   5. When none of that finds a folder: the workspace step 1 found, if any, and no folder, so the task is the person's,
 //      with nothing started, as before.
 // Repositories compare case-insensitively: GitHub treats "Owner/Repo" and "owner/repo" as one, and the inbox hands in
 // lower case while a git remote keeps whatever case it was cloned with.
@@ -48,6 +58,7 @@ public static class InboxPlacement
     /// <param name="board">The task board, for its sessions' folders and their tasks' workspaces.</param>
     /// <param name="originOf">The GitHub "owner/repo" a folder's git origin names (GitOrigin.OfFolder), or None.</param>
     /// <param name="exists">Whether a folder exists on this PC (Directory.Exists).</param>
+    /// <param name="trusted">Whether Claude Code trusts a folder (ClaudeTrust.TrustedBy), asked of steps 3 and 4 only.</param>
     // A DEAD NETWORK DRIVE MUST NOT STALL THE UI THREAD (review of Task 4): the inbox places a thread on the UI thread, and
     // Directory.Exists or a git config read on a mapped drive whose server is gone can block for tens of seconds. So a
     // candidate folder is first checked cheaply: a UNC path (\\server\share) is skipped outright, as it is not a place a
@@ -61,22 +72,30 @@ public static class InboxPlacement
             .GetValueOrDefault(false);
 
     public static InboxPlace Place(IReadOnlyList<string> repos, IReadOnlyList<WorkspaceHome> homes, TaskBoard board,
-        Func<string, Maybe<string>> originOf, Func<string, bool> exists)
+        Func<string, Maybe<string>> originOf, Func<string, bool> exists, Func<string, bool> trusted)
     {
-        // One read of each folder's origin per call, however many repositories and steps ask about it.
+        // One read of each folder's origin, and one look at whether it exists, per call, however many repositories and
+        // steps ask about it: both can touch the disk, and this runs on the UI thread.
         var origins = new Dictionary<string, Maybe<string>>(StringComparer.OrdinalIgnoreCase);
+        var there = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        bool Exists(string folder) => there.TryGetValue(folder, out var known) ? known : there[folder] = exists(folder);
         Maybe<string> Origin(string folder) =>
-            origins.TryGetValue(folder, out var known) ? known : origins[folder] = originOf(folder);
-        bool CloneOf(string folder, string repo) =>
-            exists(folder) && Origin(folder).Map(r => Same(r, repo)).GetValueOrDefault(false);
+            origins.TryGetValue(folder, out var known) ? known : origins[folder] = Exists(folder) ? originOf(folder) : Maybe<string>.None;
+        bool CloneOf(string folder, string repo) => Origin(folder).Map(r => Same(r, repo)).GetValueOrDefault(false);
 
         var checkouts = Checkouts(board);
-        return repos
-                   .Select(repo => FromWorkspaces(repo, homes, exists).Or(() => FromSessions(repo, checkouts, CloneOf)))
-                   .FirstOrDefault(found => found.HasValue)
-                   .Or(() => Beside(repos, homes, checkouts, CloneOf))
-                   .Or(() => InReposFolder(repos, checkouts, exists))
-                   .GetValueOrDefault(new InboxPlace(Maybe<Guid>.None, Maybe<string>.None));
+        var known = repos
+            .Select(repo => FromWorkspaces(repo, homes, Exists).Or(() => FromSessions(repo, checkouts, CloneOf)))
+            .FirstOrDefault(found => found.HasValue);
+        // A place with a folder is final. A workspace whose folder is gone keeps its workspace, and the folder is looked
+        // for below; nothing found leaves it the person's task in that workspace, as before.
+        if (known.HasValue && known.Value.Folder.HasValue) return known.Value;
+        var workspace = known.Bind(found => found.Workspace);
+        var parents = Parents(homes, checkouts, Origin);
+        return Beside(repos, parents, CloneOf, trusted)
+            .Or(() => InReposFolder(repos, parents, trusted))
+            .Map(found => workspace.HasValue ? found with { Workspace = workspace } : found)
+            .GetValueOrDefault(new InboxPlace(workspace, Maybe<string>.None));
     }
 
     // Step 1: the first workspace whose own folder is a clone of the repository.
@@ -102,30 +121,33 @@ public static class InboxPlacement
             ? new InboxPlace(found.Task.WorkspaceId, found.Root)
             : Maybe<InboxPlace>.None;
 
-    // The folders that hold the known checkouts and workspace folders, newest session's first, each once. A drive root has
-    // no parent and is skipped.
-    static IReadOnlyList<string> Parents(IReadOnlyList<WorkspaceHome> homes, IReadOnlyList<(TaskItem Task, string Root)> checkouts) =>
+    // The folders that hold a git clone a session ran in or a workspace uses, the newest session's first, each once. A
+    // folder with no GitHub origin (a session run in E:\repos itself, the home folder) is not a clone and gives no parent,
+    // and neither does a drive's root, so the answer never climbs to E:\ or C:\Users.
+    static IReadOnlyList<string> Parents(IReadOnlyList<WorkspaceHome> homes, IReadOnlyList<(TaskItem Task, string Root)> checkouts,
+        Func<string, Maybe<string>> origin) =>
         checkouts.Select(s => s.Root)
             .Concat(homes.SelectMany(home => home.FolderRoot.ToList()))
+            .Where(folder => origin(folder).HasValue)
             .Select(folder => Path.GetDirectoryName(folder.TrimEnd('\\', '/')))
             .OfType<string>()
-            .Where(parent => parent.Length > 0)
+            .Where(parent => parent.Length > 0 && !ClaudeTrust.IsDriveRoot(parent))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
 
-    // Step 3: a clone of one of the repositories (in the list's order) under the name GitHub gives it, beside a known checkout.
-    static Maybe<InboxPlace> Beside(IReadOnlyList<string> repos, IReadOnlyList<WorkspaceHome> homes,
-        IReadOnlyList<(TaskItem Task, string Root)> checkouts, Func<string, string, bool> cloneOf) =>
-        repos.SelectMany(repo => Parents(homes, checkouts).Select(parent => (Repo: repo, Folder: Path.Combine(parent, NameOf(repo)))))
-            .FirstOrDefault(c => NameOf(c.Repo).Length > 0 && cloneOf(c.Folder, c.Repo)) is { Folder: not null } found
+    // Step 3: a clone of one of the repositories (in the list's order) under the name GitHub gives it, beside a known clone.
+    static Maybe<InboxPlace> Beside(IReadOnlyList<string> repos, IReadOnlyList<string> parents, Func<string, string, bool> cloneOf,
+        Func<string, bool> trusted) =>
+        repos.Where(repo => NameOf(repo).Length > 0)
+            .SelectMany(repo => parents.Select(parent => (Repo: repo, Folder: Path.Combine(parent, NameOf(repo)))))
+            .FirstOrDefault(c => cloneOf(c.Folder, c.Repo) && trusted(c.Folder)) is { Folder: not null } found
             ? new InboxPlace(Maybe<Guid>.None, found.Folder)
             : Maybe<InboxPlace>.None;
 
-    // Step 4: the folder that holds the newest session's checkout, where the session can clone what it needs. NoClone
-    // names the first repository, the one the thread is placed by.
-    static Maybe<InboxPlace> InReposFolder(IReadOnlyList<string> repos, IReadOnlyList<(TaskItem Task, string Root)> checkouts,
-        Func<string, bool> exists) =>
-        Parents([], checkouts).FirstOrDefault(exists) is { } folder
+    // Step 4: the folder that holds the newest clone, where the session can clone what it needs. NoClone names the first
+    // repository, the one the thread is placed by. The parents came from clones that exist, so a parent exists too.
+    static Maybe<InboxPlace> InReposFolder(IReadOnlyList<string> repos, IReadOnlyList<string> parents, Func<string, bool> trusted) =>
+        parents.FirstOrDefault(trusted) is { } folder
             ? new InboxPlace(Maybe<Guid>.None, folder, repos.FirstOrDefault())
             : Maybe<InboxPlace>.None;
 

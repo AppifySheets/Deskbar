@@ -60,7 +60,23 @@ public partial class App
     InboxPlace PlaceThread(WorkspaceManager workspaces, TaskService taskService, IReadOnlyList<string> repos) =>
         InboxPlacement.Place(repos, MoveOfferHomes(workspaces.State.Workspaces), taskService.Board,
             folder => InboxPlacement.Reachable(folder) ? GitOrigin.OfFolder(folder) : Maybe<string>.None,
-            folder => InboxPlacement.Reachable(folder) && Directory.Exists(folder));
+            folder => InboxPlacement.Reachable(folder) && Directory.Exists(folder),
+            // Claude Code's trust, read once per placement (steps 3 and 4 take only a folder it already trusts).
+            ClaudeTrust.TrustedBy(ReadClaudeJson()));
+
+    // The text of Claude Code's .claude.json, or none when it cannot be read: then no guessed folder counts as trusted.
+    static string? ReadClaudeJson()
+    {
+        try
+        {
+            var path = Deskbar.Hosting.ClaudeTrustFile.DefaultPath;
+            return File.Exists(path) ? File.ReadAllText(path) : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
 
     // The capped, quiet start of a task the inbox made (see above). A refusal (the feature off since, the task closed in
     // the meantime, a batch subtask) or a missing claudeActions is traced, never shown: nobody clicked anything.

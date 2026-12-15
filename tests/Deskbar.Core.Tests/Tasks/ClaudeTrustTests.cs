@@ -127,4 +127,20 @@ public class ClaudeTrustTests
             @"claude exited with code 1." + "\n" + @"Workspace not trusted. Run `claude` in D:\repos\X once and accept the trust prompt, then retry."));
         Assert.False(ClaudeTrust.RefusedAsUntrusted("claude exited with code 1.\nNot logged in."));
     }
+
+    // Deskbar task 2ee391df: the inbox's guessed folders start only where Claude Code already trusts them, the folder or one above.
+    [Fact]
+    public void A_folder_is_trusted_through_itself_or_any_folder_above_it_under_either_drive_spelling()
+    {
+        var trusted = ClaudeTrust.TrustedBy("""
+            {"projects": {"e:/repos": {"hasTrustDialogAccepted": true}, "E:/other": {"hasTrustDialogAccepted": false}}}
+            """);
+
+        Assert.True(trusted(@"E:\repos"));
+        Assert.True(trusted(@"E:\repos\BackendAPITasks"));
+        Assert.False(trusted(@"E:\other\x"));
+        Assert.False(trusted(@"E:\"));
+        Assert.False(ClaudeTrust.TrustedBy(null)(@"E:\repos"));
+        Assert.False(ClaudeTrust.TrustedBy("not json")(@"E:\repos"));
+    }
 }
