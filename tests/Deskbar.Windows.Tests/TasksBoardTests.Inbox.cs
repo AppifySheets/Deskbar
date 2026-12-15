@@ -627,6 +627,26 @@ public partial class TasksBoardTests
         t.Window.OpenedMenu!.IsOpen = false;
     });
 
+    // Task d1c64e12 ("add pin button here", on a screenshot of a line's buttons): the line's buttons pin a task to the top
+    // and, once it is pinned, unpin it, without going through "⋯".
+    [Fact]
+    public void A_lines_pin_button_pins_and_unpins_the_task() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var k = InboxTasks(t);
+        t.Controller.Show();
+        ChooseInbox(t);
+        t.Window.ChooseInboxTab(InboxTab.All);
+
+        Click(ButtonNamed(LineOf(t.Window, k.Note), TasksWindow.PinToTopText));
+        Assert.True(t.Tasks.Board.Tasks.Single(x => x.Id == k.Note).PinnedOnTop);
+        Assert.False(HasButtonNamed(LineOf(t.Window, k.Note), TasksWindow.PinToTopText));
+
+        Click(ButtonNamed(LineOf(t.Window, k.Note), TasksWindow.UnpinText));
+        Assert.False(t.Tasks.Board.Tasks.Single(x => x.Id == k.Note).PinnedOnTop);
+        Assert.True(HasButtonNamed(LineOf(t.Window, k.Note), TasksWindow.PinToTopText));
+    });
+
     // A finished task's tick is its tick box too: one click closes it, with Undo, and does not open its page.
     [Fact]
     public void A_finished_tasks_tick_closes_it_with_undo() => StaThread.Run(() =>
