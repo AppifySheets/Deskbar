@@ -487,6 +487,53 @@ public sealed class TaskIssuesTests
         Assert.False(TaskIssues.FromOtherSide(petre, IssueSide.Picked, "p2", IssueKind.PullRequest, posted: new HashSet<long> { 2 }));
     }
 
+    // Deskbar-reports #114 (stock #779): the session that opened its own pull request asked a colleague's Claude to merge
+    // it and ended the comment with the ASKER marker, while its task holds the pull request as Author and writes the
+    // author marker. The hook had recorded the comment as posted, but the marker rule called it the other side's and the
+    // session was woken with its own words. What this task's sessions posted is theirs whatever marker it carries.
+    [Fact]
+    public void A_posted_comment_with_another_sides_marker_is_still_this_tasks_own()
+    {
+        var own = Comment(5, "maiko", "Please merge this.\n" + TaskIssues.AskerMarker);
+
+        Assert.False(TaskIssues.FromOtherSide(own, IssueSide.Author, "maiko", IssueKind.PullRequest, posted: new HashSet<long> { 5 }));
+        // Not posted by this task: a second session of the same login writing the asker marker is the other side, as before.
+        Assert.True(TaskIssues.FromOtherSide(own, IssueSide.Author, "maiko", IssueKind.PullRequest));
+        Assert.True(TaskIssues.FromOtherSide(own, IssueSide.Author, "maiko", IssueKind.PullRequest, posted: new HashSet<long> { 9 }));
+    }
+
+    // Deskbar-reports #114: the look that lands before the post's hook holds such a comment back as it holds an unmarked
+    // one, so the hook has its time; once claimed it is never told, and unclaimed it is told one look later.
+    [Fact]
+    public void A_young_own_login_comment_with_another_sides_marker_is_held_for_the_hook()
+    {
+        var now = new DateTimeOffset(2026, 12, 14, 10, 0, 30, TimeSpan.Zero);
+        IssueComment At(long id, string login, string body, DateTimeOffset at) =>
+            new(id, login, body, $"https://github.com/o/r/pull/7#issuecomment-{id}", at, "MEMBER");
+        var issue = new TaskIssue(Pr7, IssueSide.Author, 10, false);
+        var facts = new IssueFacts(false, "", [
+            At(11, "bob", "a review remark", now.AddMinutes(-1)),
+            At(12, "maiko", "Please merge this.\n" + TaskIssues.AskerMarker, now.AddSeconds(-2)),
+        ]);
+
+        var held = TaskIssues.Step(issue, facts, "maiko", null, now);
+        Assert.Equal([11L], held.NewComments.Select(c => c.Id));
+        Assert.Equal(11, held.Issue.LastComment);
+
+        var claimed = TaskIssues.Step(held.Issue, facts, "maiko", new HashSet<long> { 12 }, now.AddMinutes(1));
+        Assert.Empty(claimed.NewComments);
+        Assert.Equal(12, claimed.Issue.LastComment);
+
+        var unclaimed = TaskIssues.Step(held.Issue, facts, "maiko", null, now.AddMinutes(1));
+        Assert.Equal([12L], unclaimed.NewComments.Select(c => c.Id));
+
+        // This side's own marker under this login is never held: it is this side's, posted or not.
+        var ownMarker = new IssueFacts(false, "", [At(13, "maiko", "Rebased.\n" + TaskIssues.AuthorMarker, now.AddSeconds(-1))]);
+        var notHeld = TaskIssues.Step(new TaskIssue(Pr7, IssueSide.Author, 12, false), ownMarker, "maiko", null, now);
+        Assert.Equal(13, notHeld.Issue.LastComment);
+        Assert.Empty(notHeld.NewComments);
+    }
+
     // Deskbar task 7e033766: another login's pull request the inbox took for review asks its owner, with the asker marker;
     // under one login it then hears the author's answer and not its own question.
     [Fact]
