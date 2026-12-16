@@ -139,6 +139,9 @@ public sealed class RepoWatchPollTests
 
         mergeable = Mergeable.Conflicting;
         poll.Clock.AdvanceBy(RepoWatchPoll.Every.Ticks);
+        // Deskbar-reports #124: one look at a block is not enough, the next poll must see it too.
+        Assert.Empty(poll.Nudges);
+        poll.Clock.AdvanceBy(RepoWatchPoll.Every.Ticks);
 
         Assert.Single(poll.Nudges);
         Assert.Contains("conflicts with main", poll.Nudges[0].Text);

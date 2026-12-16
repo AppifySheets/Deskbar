@@ -39,6 +39,11 @@ public sealed class RepoWatchTests
     static RepoWatchStep Poll(RepoWatchState state, TaskBoard board, params PullFacts[] facts) =>
         RepoWatch.Poll(state, board, Repository, facts, Now);
 
+    // Deskbar-reports #124: a block is told only once a second poll sees it at the same base head, so a test that wants
+    // the rebase nudge polls the same answer twice and reads the second step.
+    static RepoWatchStep Twice(RepoWatchState state, TaskBoard board, params PullFacts[] facts) =>
+        Poll(Poll(state, board, facts).State, board, facts);
+
     // Deskbar task cf33474c (the user: "only do rebases if pr is still open AND it can't be rebase and merged from within
     // gh"): a base that merely moves asks for nothing. GitHub's "Rebase and merge" rebases a pull request that is only
     // behind by itself, and GitHub says MERGEABLE, canBeRebased true however far behind it is.
@@ -52,6 +57,39 @@ public sealed class RepoWatchTests
         Assert.Empty(Poll(first.State, board, Open(Pr1, "h2"), Open(Pr2, "h2")).Nudges);
     }
 
+    // Deskbar-reports #124: personalized-health #1246 got the rebase nudge twice in one day while GitHub, asked right after
+    // each, said MERGEABLE, CLEAN, canBeRebased true. A block one poll sees and the next does not is GitHub recomputing
+    // after a move of the base, so it reaches nobody, and neither does one the base moved away from before it was seen twice.
+    [Fact]
+    public void ABlockSeenOnceIsToldToNobody()
+    {
+        var (board, _) = Board(Pr1);
+        var blip = Poll(RepoWatchState.Empty, board, Open(Pr1, "h1") with { CanBeRebased = false });
+        Assert.Empty(blip.Nudges);
+
+        var clear = Poll(blip.State, board, Open(Pr1, "h1"));
+        Assert.Empty(clear.Nudges);
+        Assert.Empty(clear.State.BlockSeen);
+        Assert.False(RepoWatch.RebaseStillDue(clear.State, [Pr1.Key]));
+
+        // Blocked again on the next move of the base, then on the move after: each base head seen only once.
+        var next = Poll(clear.State, board, Open(Pr1, "h2") with { CanBeRebased = false });
+        Assert.Empty(next.Nudges);
+        Assert.Empty(Poll(next.State, board, Open(Pr1, "h3") with { CanBeRebased = false }).Nudges);
+    }
+
+    // GitHub still computing between the two looks (UNKNOWN) neither confirms nor forgets the block.
+    [Fact]
+    public void AnUnknownBetweenTwoBlockedPollsStillConfirms()
+    {
+        var (board, _) = Board(Pr1);
+        var first = Poll(RepoWatchState.Empty, board, Open(Pr1, "h1", Mergeable.Conflicting));
+        var unknown = Poll(first.State, board, Open(Pr1, "h1", Mergeable.Unknown));
+        Assert.Empty(unknown.Nudges);
+
+        Assert.Single(Poll(unknown.State, board, Open(Pr1, "h1", Mergeable.Conflicting)).Nudges);
+    }
+
     // Commits GitHub cannot replay onto the base one by one block "Rebase and merge" though the pull request is mergeable.
     [Fact]
     public void CommitsGitHubCannotRebaseNudgeOnce()
@@ -59,7 +97,7 @@ public sealed class RepoWatchTests
         var (board, _) = Board(Pr1);
         var blocked = Open(Pr1, "h1") with { CanBeRebased = false };
 
-        var first = Poll(RepoWatchState.Empty, board, blocked);
+        var first = Twice(RepoWatchState.Empty, board, blocked);
 
         var nudge = Assert.Single(first.Nudges);
         Assert.True(nudge.Rebase);
@@ -83,7 +121,7 @@ public sealed class RepoWatchTests
     {
         var (board, _) = Board(Pr1);
 
-        var step = Poll(RepoWatchState.Empty, board, Open(Pr1, "h1", Mergeable.Conflicting) with { CanBeRebased = false, RebaseMergeAllowed = false });
+        var step = Twice(RepoWatchState.Empty, board, Open(Pr1, "h1", Mergeable.Conflicting) with { CanBeRebased = false, RebaseMergeAllowed = false });
 
         Assert.Contains("conflicts with main", Assert.Single(step.Nudges).Text);
     }
@@ -95,7 +133,7 @@ public sealed class RepoWatchTests
     {
         var (board, _) = Board(Pr1);
 
-        Assert.Empty(Poll(RepoWatchState.Empty, board, Open(Pr1, "h1", Mergeable.Conflicting) with { ViewerDidAuthor = false }).Nudges);
+        Assert.Empty(Twice(RepoWatchState.Empty, board, Open(Pr1, "h1", Mergeable.Conflicting) with { ViewerDidAuthor = false }).Nudges);
     }
 
     // A repository that requires branches to be up to date reports BEHIND, and there GitHub will not merge it as it is.
@@ -104,7 +142,7 @@ public sealed class RepoWatchTests
     {
         var (board, _) = Board(Pr1);
 
-        var step = Poll(RepoWatchState.Empty, board, Open(Pr1, "h1") with { Behind = true });
+        var step = Twice(RepoWatchState.Empty, board, Open(Pr1, "h1") with { Behind = true });
 
         Assert.Contains("requires it to be up to date", Assert.Single(step.Nudges).Text);
     }
@@ -115,7 +153,7 @@ public sealed class RepoWatchTests
     {
         var (board, _) = Board(Pr1);
 
-        Assert.Empty(Poll(RepoWatchState.Empty, board, Open(Pr1, "h1", Mergeable.Unknown) with { CanBeRebased = false }).Nudges);
+        Assert.Empty(Twice(RepoWatchState.Empty, board, Open(Pr1, "h1", Mergeable.Unknown) with { CanBeRebased = false }).Nudges);
     }
 
     // The nudge sends the session to the pull request's own state right before the rebase and the push: the user may merge
@@ -125,7 +163,7 @@ public sealed class RepoWatchTests
     {
         var (board, _) = Board(Pr1);
 
-        var text = Assert.Single(Poll(RepoWatchState.Empty, board, Open(Pr1, "h1", Mergeable.Conflicting)).Nudges).Text;
+        var text = Assert.Single(Twice(RepoWatchState.Empty, board, Open(Pr1, "h1", Mergeable.Conflicting)).Nudges).Text;
 
         // Review finding: the check is GraphQL with canBeRebased, which gh pr view cannot show.
         Assert.Contains("pullRequest(number: 1) { state mergeable mergeStateStatus canBeRebased }", text);
@@ -141,8 +179,8 @@ public sealed class RepoWatchTests
         var (board, ids) = Board(Pr1);
         board = board.Snooze(ids[0], Now.AddDays(1), Now).Value;
 
-        Assert.Empty(Poll(RepoWatchState.Empty, board, Open(Pr1, "h1") with { Behind = true }).Nudges);
-        Assert.Single(Poll(RepoWatchState.Empty, board, Open(Pr1, "h1", Mergeable.Conflicting) with { Behind = true }).Nudges);
+        Assert.Empty(Twice(RepoWatchState.Empty, board, Open(Pr1, "h1") with { Behind = true }).Nudges);
+        Assert.Single(Twice(RepoWatchState.Empty, board, Open(Pr1, "h1", Mergeable.Conflicting) with { Behind = true }).Nudges);
     }
 
     // A rebase nudge waiting for delivery is due only while one of its pull requests is still open and still blocked.
@@ -150,7 +188,7 @@ public sealed class RepoWatchTests
     public void RebaseStillDueOnlyWhileOpenAndBlocked()
     {
         var (board, _) = Board(Pr1);
-        var blocked = Poll(RepoWatchState.Empty, board, Open(Pr1, "h1", Mergeable.Conflicting)).State;
+        var blocked = Twice(RepoWatchState.Empty, board, Open(Pr1, "h1", Mergeable.Conflicting)).State;
         Assert.True(RepoWatch.RebaseStillDue(blocked, [Pr1.Key]));
 
         // Merged meanwhile (the user resolved it on GitHub), or GitHub now says it can land it.
@@ -168,7 +206,7 @@ public sealed class RepoWatchTests
         var (board, ids) = Board(Pr1);
         board = board.Snooze(ids[0], Now.AddDays(1), Now).Value;
 
-        var step = Poll(RepoWatchState.Empty, board, Open(Pr1, "h1", Mergeable.Conflicting));
+        var step = Twice(RepoWatchState.Empty, board, Open(Pr1, "h1", Mergeable.Conflicting));
 
         Assert.Equal(ids[0], step.Nudges.Single().TaskId);
         Assert.Contains("conflicts with main", step.Nudges.Single().Text);
@@ -178,12 +216,13 @@ public sealed class RepoWatchTests
     public void ConflictNudgesOncePerBaseHead()
     {
         var (board, _) = Board(Pr1);
-        var first = Poll(RepoWatchState.Empty, board, Open(Pr1, "h1", Mergeable.Conflicting));
+        var first = Twice(RepoWatchState.Empty, board, Open(Pr1, "h1", Mergeable.Conflicting));
         Assert.Single(first.Nudges);
 
         Assert.Empty(Poll(first.State, board, Open(Pr1, "h1", Mergeable.Conflicting)).Nudges);
-        // The base moved and it still conflicts: a new head, a new nudge.
-        var moved = Poll(first.State, board, Open(Pr1, "h2", Mergeable.Conflicting));
+        // The base moved and it still conflicts: a new head, a new nudge, once a second poll sees it there too.
+        Assert.Empty(Poll(first.State, board, Open(Pr1, "h2", Mergeable.Conflicting)).Nudges);
+        var moved = Twice(first.State, board, Open(Pr1, "h2", Mergeable.Conflicting));
         Assert.Single(moved.Nudges);
         Assert.Contains("conflicts with main", moved.Nudges[0].Text);
     }
@@ -194,19 +233,19 @@ public sealed class RepoWatchTests
     public void ConflictRepeatWaitsWhileTheTaskAsks()
     {
         var (board, ids) = Board(Pr1);
-        var first = Poll(RepoWatchState.Empty, board, Open(Pr1, "h1", Mergeable.Conflicting) with { HeadCommit = "c1" });
+        var first = Twice(RepoWatchState.Empty, board, Open(Pr1, "h1", Mergeable.Conflicting) with { HeadCommit = "c1" });
         Assert.Single(first.Nudges);
 
         var asking = board.Ask(ids[0], "Resolve the conflict by dropping main's new code?", Now).Value;
-        var moved = Poll(first.State, asking, Open(Pr1, "h2", Mergeable.Conflicting) with { HeadCommit = "c1" });
+        var moved = Twice(first.State, asking, Open(Pr1, "h2", Mergeable.Conflicting) with { HeadCommit = "c1" });
         Assert.Empty(moved.Nudges);
 
         // A push the session made (a new head) that still conflicts is told again, question or not.
-        var pushed = Poll(moved.State, asking, Open(Pr1, "h3", Mergeable.Conflicting) with { HeadCommit = "c2" });
+        var pushed = Twice(moved.State, asking, Open(Pr1, "h3", Mergeable.Conflicting) with { HeadCommit = "c2" });
         Assert.Single(pushed.Nudges);
 
         // Once the question is answered, the next move of the base nudges as before.
-        var answered = Poll(pushed.State, board, Open(Pr1, "h4", Mergeable.Conflicting) with { HeadCommit = "c2" });
+        var answered = Twice(pushed.State, board, Open(Pr1, "h4", Mergeable.Conflicting) with { HeadCommit = "c2" });
         Assert.Single(answered.Nudges);
     }
 
@@ -216,10 +255,10 @@ public sealed class RepoWatchTests
     public void EmptyHeadNeverHoldsTheRepeat()
     {
         var (board, ids) = Board(Pr1);
-        var first = Poll(RepoWatchState.Empty, board, Open(Pr1, "h1", Mergeable.Conflicting));
+        var first = Twice(RepoWatchState.Empty, board, Open(Pr1, "h1", Mergeable.Conflicting));
         var asking = board.Ask(ids[0], "Drop main's new code?", Now).Value;
 
-        Assert.Single(Poll(first.State, asking, Open(Pr1, "h2", Mergeable.Conflicting)).Nudges);
+        Assert.Single(Twice(first.State, asking, Open(Pr1, "h2", Mergeable.Conflicting)).Nudges);
     }
 
     // A question asked before the conflict (say, "merge it") never holds the first nudge of a blocked spell, and a clear
@@ -230,13 +269,13 @@ public sealed class RepoWatchTests
         var (board, ids) = Board(Pr1);
         var asking = board.Ask(ids[0], "Merge it?", Now).Value;
 
-        var first = Poll(RepoWatchState.Empty, asking, Open(Pr1, "h1", Mergeable.Conflicting) with { HeadCommit = "c1" });
+        var first = Twice(RepoWatchState.Empty, asking, Open(Pr1, "h1", Mergeable.Conflicting) with { HeadCommit = "c1" });
         Assert.Single(first.Nudges);
 
         var clear = Poll(first.State, asking, Open(Pr1, "h2") with { HeadCommit = "c1" });
         Assert.Empty(clear.Nudges);
         Assert.Empty(clear.State.RebaseAsked);
-        Assert.Single(Poll(clear.State, asking, Open(Pr1, "h3", Mergeable.Conflicting) with { HeadCommit = "c1" }).Nudges);
+        Assert.Single(Twice(clear.State, asking, Open(Pr1, "h3", Mergeable.Conflicting) with { HeadCommit = "c1" }).Nudges);
     }
 
     // Review focus 5: GitHub still computing the flag is neither a conflict nor a clear.
@@ -244,7 +283,7 @@ public sealed class RepoWatchTests
     public void UnknownMergeableNudgesNothing()
     {
         var (board, _) = Board(Pr1);
-        var conflicted = Poll(RepoWatchState.Empty, board, Open(Pr1, "h1", Mergeable.Conflicting)).State;
+        var conflicted = Twice(RepoWatchState.Empty, board, Open(Pr1, "h1", Mergeable.Conflicting)).State;
 
         var step = Poll(conflicted, board, Open(Pr1, "h1", Mergeable.Unknown));
 
@@ -260,7 +299,7 @@ public sealed class RepoWatchTests
         var (board, _) = Board(Pr1);
         var first = Poll(RepoWatchState.Empty, board, Open(Pr1, "h1")).State;
 
-        Assert.True(Assert.Single(Poll(RepoWatchState.Empty, board, Open(Pr1, "h1", Mergeable.Conflicting)).Nudges).Rebase);
+        Assert.True(Assert.Single(Twice(RepoWatchState.Empty, board, Open(Pr1, "h1", Mergeable.Conflicting)).Nudges).Rebase);
         Assert.False(Assert.Single(Poll(first, board, Merged(Pr1)).Nudges).Rebase);
     }
 
@@ -271,7 +310,7 @@ public sealed class RepoWatchTests
     {
         var made = TaskBoard.Empty.Create("Two pull requests", Maybe<Guid>.None, Session, Now, Guid.NewGuid()).Value;
         var board = made.Board.AddPullRequest(made.Task.Id, Pr1, Now).Value.AddPullRequest(made.Task.Id, Pr2, Now).Value;
-        var first = Poll(RepoWatchState.Empty, board, Open(Pr1, "h1"), Open(Pr2, "h1")).State;
+        var first = Poll(RepoWatchState.Empty, board, Open(Pr1, "h1"), Open(Pr2, "h2", Mergeable.Conflicting)).State;
 
         var step = Poll(first, board, Merged(Pr1), Open(Pr2, "h2", Mergeable.Conflicting));
 
@@ -496,7 +535,8 @@ public sealed class RepoWatchTests
     public void ChecksNudgeTravelsApartFromTheRebaseNudge()
     {
         var (board, _) = Board(Pr1);
-        var running = Poll(RepoWatchState.Empty, board, Checked(Pr1, "abc", HeadChecks.Pending));
+        // Already conflicting while the checks ran, so this poll is the second to see the block (Deskbar-reports #124).
+        var running = Poll(RepoWatchState.Empty, board, Checked(Pr1, "abc", HeadChecks.Pending) with { Mergeable = Mergeable.Conflicting });
 
         var step = Poll(running.State, board, Checked(Pr1, "abc", HeadChecks.Success) with { Mergeable = Mergeable.Conflicting });
 
