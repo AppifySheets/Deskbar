@@ -71,6 +71,24 @@ public static class TaskLink
             ? match.Groups["id"].Value.ToLowerInvariant()
             : Maybe<string>.None;
 
+    // A whole task id written as a web task link anywhere in a text, the form `task link` prints and every session puts
+    // atop its pull requests and issues: https://deskbar.app/task#<guid> (or /task/#, /task/, www.). Only a WHOLE id
+    // counts here, never an eight-character start: a start names a task only on a board that can complete it, and the
+    // caller (FirstFullIdIn, Deskbar task 5af45e5c) wants an id it can give a new task as it stands.
+    static readonly Regex FullWebLink = new(
+        @"https?://(?:www\.)?deskbar\.app/task(?:/?#|/)(?<id>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?![0-9a-f-])",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// The id of the first whole web task link in <paramref name="text"/> (a pull request's or issue's body), in reading
+    /// order; None when it carries none. Sessions put their own task's link atop what they open, so in a colleague's
+    /// thread the first one is the colleague's task for it (TaskIssueBody.LinkedTaskOf, Deskbar task 5af45e5c).
+    /// </summary>
+    public static Maybe<Guid> FirstFullIdIn(string? text) =>
+        text is { Length: > 0 } && FullWebLink.Match(text) is { Success: true } match && Guid.TryParse(match.Groups["id"].Value, out var id)
+            ? id
+            : Maybe<Guid>.None;
+
     // What a click on a link says when this PC's board has no task with its id (task df176d67). Every Deskbar keeps its
     // own board, and its sessions put their task's link atop each pull request and issue they open, so a colleague's
     // pull request carries a link to a task on THEIR PC. Petre merged one (gepha-geo/stock #730), clicked its link, and

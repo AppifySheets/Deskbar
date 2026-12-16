@@ -135,16 +135,19 @@ public sealed class TaskFromThread(TaskService tasks, Func<IssueLink, Task<Resul
         // the take; both run on the UI thread, so nothing can slip in between this check and TakeClicked.
         if (Holder(thread) is { HasValue: true } taken) return Result.Success(taken.Value);
 
-        // Step 3: the take. A companion issue is placed by the code repository its body names (PlacementRepo), and is related
-        // to the task its body names when that task is on this board.
-        var related = TaskIssueBody.TaskIdOf(f.Body).Bind(id => tasks.Board.Tasks.Any(t => t.Id == id) ? Maybe.From(id) : Maybe<Guid>.None);
+        // Step 3: the take. A companion issue is placed by the code repository its body names (PlacementRepo). The task the
+        // body comes from (its companion marker, or the first task link atop it) is related when it is on this board, and
+        // otherwise lends the new task its id (Deskbar task 5af45e5c): it is the colleague's task on their PC, and the same
+        // id makes the link in the thread open this PC's task too.
+        var related = TaskIssueBody.RelatedOnBoard(f.Body, tasks.Board);
+        var shared = TaskIssueBody.SharedIdFor(f.Body, tasks.Board);
         // Deskbar task 6fa3e0a8: a thread free for Claude is one the inbox would have taken, so the take marks it as the
         // inbox does (TaskService.TakeClicked's comment), Reviews included: another login's pull request is handed over for
         // review. With no login known, no pull request is free (FreeForClaude: only an intake issue is), and Reviews is false.
         var asThread = new InboxThread(thread, f.Title, f.Body, f.Author, f.Association, tasks.CurrentTime(), Intake: false);
         var reviews = login().Match(me => InboxRules.Reviews(asThread, me), () => false);
         return tasks.TakeClicked(asThread, place(TaskIssueBody.PlacementRepos(thread, f.Body)), related, Unclaimed(thread, f),
-                names is null ? null : names.Of, reviews)
+                names is null ? null : names.Of, reviews, shared)
             .Map(t => t.Id);
     }
 
