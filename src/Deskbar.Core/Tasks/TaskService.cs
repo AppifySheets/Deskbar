@@ -1726,7 +1726,16 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         Board.Tasks.TryFirst(t => t.Id == id).ToResult("no such task")
             .Ensure(t => t.IsClaudes, "no Claude session has worked on this task, so there is no one to reevaluate it")
             .Ensure(t => t.Status != TaskStatus.Closed, "the task is closed; reopen it first")
-            .Bind(t => fold && RecheckPending(t) ? Result.Success() : Note(t.Id, ReevaluateNote).Tap(() => reevaluations.OnNext(t.Id)));
+            .Bind(t => fold && RecheckPending(t) ? Result.Success() : Note(t.Id, ReevaluateNote).Tap(() => Pressed(t.Id)));
+
+    // Remembers the press this Deskbar made (RecheckPending), then announces it for CommentWaker.
+    void Pressed(Guid id)
+    {
+        Board.Tasks.TryFirst(t => t.Id == id)
+            .Bind(t => t.Comments.TryLast(c => c.ByDeskbar && c.Markdown == ReevaluateNote))
+            .Tap(note => ImmutableInterlocked.Update(ref pressedThisRun, map => map.SetItem(id, note.Id)));
+        reevaluations.OnNext(id);
+    }
 
     // Whether the task's latest recheck press (its ReevaluateNote) is still pending: on its way, or its turn still running
     // (RepliedTasks.RecheckUnderWay, the same rule that shows the working mark on its line). "On its way" is told from the
@@ -1736,15 +1745,16 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // for five minutes at most.
     // Review of the branch: a press from before this Deskbar started is never pending. The turn maps are in memory only and
     // CommentWaker does not keep a reevaluate request across a restart, so such a press would look "on its way" with
-    // nothing queued. Deskbar's lines after the press are told by their place in the thread, not by time, since the "not
+    // nothing queued. Told by the press's thread line, remembered per task as it is written (pressedThisRun), not by the
+    // clock: reading the clock at construction would shift every test clock that moves on each read. Deskbar's lines after the press are told by their place in the thread, not by time, since the "not
     // asked" line can carry the press's own time. Only live sessions count: one that moved to another task works there.
-    readonly DateTimeOffset startedAt = now();
+    ImmutableDictionary<Guid, Guid> pressedThisRun = ImmutableDictionary<Guid, Guid>.Empty;
 
     bool RecheckPending(TaskItem task)
     {
         var press = task.Comments.Select((c, i) => (Comment: c, Index: i))
             .LastOrDefault(x => x.Comment.ByDeskbar && x.Comment.Markdown == ReevaluateNote);
-        if (press.Comment is null || press.Comment.At < startedAt) return false;
+        if (press.Comment is null || !(pressedThisRun.TryGetValue(task.Id, out var made) && made == press.Comment.Id)) return false;
         var pressed = press.Comment.At;
         var live = task with { Sessions = task.Sessions.Where(s => s.IsLive).ToArray() };
         bool OnItsWay(TaskItem t) =>
