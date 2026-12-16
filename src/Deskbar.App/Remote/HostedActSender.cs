@@ -282,7 +282,10 @@ public sealed class HostedActSender : IDisposable
     public ScreenSeat ScreenSeat(Guid taskId, TaskSession session) =>
         new(session.Id[..Math.Min(8, session.Id.Length)], Maybe.From(session.Host.HasValue ? MachineOf(session.Host.Value) : "the other PC"),
             async pick => (await Ask(taskId, session, HostedActKind.ScreenPress, pick.ActText(), ScreenPresser.Longest + ScreenWithin))
-                .Map(done => done.Screen ?? ""));
+                .Map(done => done.Screen ?? ""),
+            // The server's hidden attach pushes off the SSH window Open Claude opened here, as a Stop's does (Deskbar task
+            // e326bbe7): ReopenHosted opens it again once the old one has gone.
+            id => ReopenWindow?.Invoke(id, session.Id));
 
     /// <summary>The Stop button for a hosted session: its turn stopped on the server, the session kept idle.</summary>
     public Result Stop(Guid taskId, TaskSession session) => Once(taskId, session, HostedActKind.Stop);
