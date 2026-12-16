@@ -300,7 +300,21 @@ public static class TaskIssueBody
     // TaskFromThread) now make the new task with this id when this board has no task with it (<see cref="SharedIdFor"/>),
     // so the one link in the thread opens the task on both PCs. When the id IS on this board the thread came from this
     // board's own work (or a task already took that id), and the new task is related to it instead.
-    public static Maybe<Guid> LinkedTaskOf(string body) => TaskIdOf(body).Or(() => TaskLink.FirstFullIdIn(body));
+    // WHICH LINK (review of this change): "near the top" is all the briefing asks of a session's own link, and the same
+    // briefing has it write "Fixes [task ...]" lines naming OTHER tasks, often above it. So, in order: the companion
+    // marker; the link on the head Deskbar writes atop a pull request (PullRequestButtons, the marker line and the line
+    // after it, which carries the task's own link unless the body already had it); then the first link anywhere that no
+    // Fixes line claims (FixLinks.InBody). A related-task line above the author's own link can still win the last step;
+    // that only costs this PC the shared id, never a wrong close (FixLinks acts only on pull requests this board recorded).
+    public static Maybe<Guid> LinkedTaskOf(string body)
+    {
+        var fixes = FixLinks.InBody(body);
+        var rest = PullRequestButtons.WithoutHead(body);
+        var head = rest.Length < body.Length ? body[..(body.Length - rest.Length)] : "";
+        return TaskIdOf(body)
+            .Or(() => TaskLink.FirstFullIdIn(head, fixes))
+            .Or(() => TaskLink.FirstFullIdIn(body, fixes));
+    }
 
     /// <summary>
     /// The id a task taken from a thread with <paramref name="body"/> is made with: the task the body comes from

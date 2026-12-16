@@ -528,4 +528,24 @@ public sealed class TaskFromThreadTests
 
         Assert.Equal(Colleagues, TaskIssueBody.LinkedTaskOf(body).Value);
     }
+
+    // Review of this change: a "Fixes [task ...]" line above the author's own link names another task, never the source.
+    [Fact]
+    public void A_fixes_line_above_the_authors_link_is_passed_over()
+    {
+        var body = "Fixes [task 00000000](https://deskbar.app/task#00000000-0000-0000-0000-000000000001)\n\n"
+            + $"[Deskbar task 5af45e5c](https://deskbar.app/task#{Colleagues})\n\nThe change.";
+
+        Assert.Equal(Colleagues, TaskIssueBody.LinkedTaskOf(body).Value);
+    }
+
+    // The head Deskbar writes atop a pull request carries the author's own link; it outranks a task link anywhere below it.
+    [Fact]
+    public void The_pull_request_head_link_outranks_links_in_the_text()
+    {
+        var body = $"<!-- deskbar:start -->\n[Deskbar task 5af45e5c](https://deskbar.app/task#{Colleagues}) · [Start](https://deskbar.app/new#x)\n\n"
+            + "Follows [task 00000000](https://deskbar.app/task#00000000-0000-0000-0000-000000000001).";
+
+        Assert.Equal(Colleagues, TaskIssueBody.LinkedTaskOf(body).Value);
+    }
 }
