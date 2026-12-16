@@ -156,7 +156,8 @@ sealed record Admit(TaskWorkspaceFilter Workspace, TaskAssigneeFilter Assignee, 
     // Whether the open view draws the task: one out of view (snoozed, or waiting for its finished-turn close) is left
     // out, unless it is kept. A PINNED TASK STAYS ON TOP WHILE SNOOZED (Deskbar task 074a1efc, Petre: "i want the pinned
     // items to not be hidden when they're snoozed"): the Inbox's keep (TasksBoard.View's KeptPinned) takes in a snoozed
-    // pinned task, so it keeps its line in the Pinned section with the moon mark. KeptPinned still leaves out a task
+    // pinned task, so it keeps its line in the Pinned section with the moon mark. Not one with others (Deskbar task
+    // a5dbeef0, InboxTabs.KeepsPinAsleep): that one goes to All's Snoozed section. KeptPinned still leaves out a task
     // awaiting its finished-turn close, which is on its way out, not put away.
     public bool Shows(TaskItem task) => !task.IsOutOfView || Keeps(task);
 }
@@ -568,7 +569,10 @@ public static class TaskViews
         IReadOnlySet<Guid>? snoozedFamily = null, Maybe<Guid> page = default, bool pins = false)
     {
         var finished = FinishedIds(groups.SelectMany(g => g.Tasks));
-        var pinned = pins ? PinnedIds(groups.SelectMany(g => g.Tasks)) : new HashSet<Guid>();
+        // A pinned task in the Snoozed group (All's Snoozed section) keeps no subtask in view (Deskbar task a5dbeef0): only a
+        // snoozed task with others gets there pinned (InboxTabs.KeepsPinAsleep), and it went out of view with its family,
+        // so its awake subtasks fold as any snoozed parent's do (task 4c01747c).
+        var pinned = pins ? PinnedIds(groups.Where(g => g.Kind != TaskGroupKind.Snoozed).SelectMany(g => g.Tasks)) : new HashSet<Guid>();
         return groups.Select(g => g with
             {
                 // A task pinned to the top never folds for a snoozed ancestor (Deskbar task 074a1efc): a pin is never hidden.
