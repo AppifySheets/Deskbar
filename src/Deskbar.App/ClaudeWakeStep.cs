@@ -17,4 +17,14 @@ public sealed record ClaudeWakeStep(string Words, Maybe<DateTimeOffset> Since)
 
     /// <summary>The words while Deskbar wakes the session otherwise: the resume itself, until the session runs.</summary>
     public const string WakingWords = "waking the session";
+
+    /// <summary>
+    /// The server a hosted session is at work on while this PC's copy of its transcript shows no turn yet (Deskbar task
+    /// ec5f971a); None for Deskbar's own wake steps above. Petre answered a hosted task's question and the page's session
+    /// line said "Working" at once (the server's rows, HostedStarts.Busy), while the foot of the chat showed nothing: the
+    /// transcript reaches this PC later than the server's word, and the working line went by the transcript alone. A step
+    /// with a server shows even for a live session, and gives way as soon as the transcript has the turn
+    /// (ChatProgressPanel.Show). The words are "on" and the server's name, set by the board (TasksBoard, MachineName).
+    /// </summary>
+    public Maybe<Guid> Server { get; init; }
 }

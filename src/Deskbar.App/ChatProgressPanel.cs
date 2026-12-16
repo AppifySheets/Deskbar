@@ -151,7 +151,10 @@ internal sealed class ChatProgressPanel : StackPanel
         // only seen at the next session list (up to a poll later), and a message's resume keeps counting as taken for two
         // polls after it went (ClaudeSessions.MessageTail), so a live session's idle page would say "waking" under a reply
         // already written (review of the branch).
-        var wake = live ? null : waking;
+        // A hosted session's step (ClaudeWakeStep.Server, Deskbar task ec5f971a) is the exception: the server says it works
+        // before this PC's copy of the transcript shows the turn, so it shows live too, and the transcript's own words take
+        // over once its turn is there (Words, by Turn).
+        var wake = live && waking is not { Server.HasValue: true } ? null : waking;
         var on = live && (p.Working || Running(p.Background, now()).Any()) || wake is not null;
         Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         if (!on)

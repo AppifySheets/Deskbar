@@ -3154,7 +3154,10 @@ public sealed partial class TasksBoard : IDisposable
         WaitsInBackground = task.Status != TaskStatus.Closed ? waitsInBackground(task) : null,
         // What Deskbar is doing to a session that cannot run yet (Deskbar task 05ff383d): the page's working line says it.
         // Only an open task's page shows it, and it reads dictionaries in memory, so every line can ask.
-        WakeStep = task.Status != TaskStatus.Closed ? wakeStepOf(task).GetValueOrDefault() : null,
+        // A hosted session at work (Deskbar task ec5f971a, ClaudeWakeStep.Server) is named by its server: "on IT-PC094".
+        WakeStep = task.Status != TaskStatus.Closed
+            ? wakeStepOf(task).Map(step => step.Server.HasValue ? step with { Words = "on " + MachineName(step.Server.Value) } : step).GetValueOrDefault()
+            : null,
         // A start of the task in flight (task ef2b68c9): its Start Claude on this stays out until the session is found.
         // Reads a dictionary in memory, so every line can ask.
         Starting = task.Status != TaskStatus.Closed && starting(task),
