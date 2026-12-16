@@ -313,6 +313,14 @@ public partial class TasksWindow
         new("\u2191 ") { Foreground = PriorityInk, FontWeight = FontWeights.Bold, FontStyle = FontStyles.Normal };
 
     // The title: two rows at most, ending in "…" when it needs more (the task's page, a click away, shows it whole).
+    /// <summary>
+    /// The names of a task's other people as its line's title opens with them (Deskbar task 6808d744, TaskPeople.Label):
+    /// in the others rose (InboxMarks.OthersRose, the colour the with-others mark tile wears), semi-bold and upright, then
+    /// a dot before the title. The panel's line and the floating bar's both use it.
+    /// </summary>
+    internal static Run PeopleRun(string label) =>
+        new($"{label} · ") { Foreground = InboxLook.OthersRose, FontWeight = FontWeights.SemiBold, FontStyle = FontStyles.Normal };
+
     TextBlock InboxTitle(TaskRowView row, bool needsYou)
     {
         var title = new TextBlock
@@ -336,6 +344,8 @@ public partial class TasksWindow
         if (row.Priority) title.Inlines.Add(PriorityArrow());
         if (row.Nested || row.ParentTitle is not null)
             title.Inlines.Add(new Run(row.Nested ? "↳ " : $"↳ {row.ParentTitle} › ") { Foreground = InboxLook.Ink3, FontWeight = FontWeights.Normal, FontStyle = FontStyles.Normal });
+        // Who the other people are (Deskbar task 6808d744): their names in rose, the with-others colour, before the title.
+        if (row.PeopleLabel.Length > 0) title.Inlines.Add(PeopleRun(row.PeopleLabel));
         title.Inlines.Add(new Run(row.Title.ReplaceLineEndings(" ")));
         return title;
     }

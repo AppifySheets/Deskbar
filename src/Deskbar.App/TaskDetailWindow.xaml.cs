@@ -411,7 +411,7 @@ public partial class TaskDetailWindow : Window
     {
         var r = view.Row;
         return string.Join('\u001f',
-            r.Id, r.Title, r.Detail, r.Status, r.Claudes, r.Place.Name, r.Place.Colour?.ToString() ?? "", r.Closing, r.Assignee.Id,
+            r.Id, r.Title, r.Detail, r.Status, r.Claudes, string.Join(",", r.People.Select(p => p.Full)), r.Place.Name, r.Place.Colour?.ToString() ?? "", r.Closing, r.Assignee.Id,
             r.Description, r.Brief?.Text ?? "", r.Brief?.At.ToString("O") ?? "", r.Important, r.Urgent, r.SnoozedUntil?.ToString("O") ?? "", r.RepeatText ?? "", r.NextRun?.ToString("O") ?? "", r.Goal?.Title ?? "", r.ParentTitle ?? "",
             // The parent's id too (task 54b39c4c): the Parent button opens it, so a move to a namesake parent redraws.
             r.ParentId?.ToString() ?? "",
@@ -917,6 +917,8 @@ public partial class TaskDetailWindow : Window
             ("Workspace", row.Place.Name),
             ("Assigned", row.Assignee.Name),
         };
+        // Who the other people are (Deskbar task 6808d744), each in full: "Full Name (login)".
+        if (row.People.Count > 0) pairs.Add(("With", string.Join(", ", row.People.Select(p => p.Full))));
         if (row.Goal is { } goal) pairs.Add(("Goal", $"{goal.Title} ({goal.Period})"));
         pairs.Add(("Added", row.Created.ToLocalTime().ToString("d MMM yyyy HH:mm")));
         pairs.Add(("Id", row.Id.ToString()[..8]));

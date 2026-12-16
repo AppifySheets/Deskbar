@@ -3094,6 +3094,7 @@ public sealed partial class TasksBoard : IDisposable
         SnoozedUntil = task.SnoozedUntil.Map(until => (DateTimeOffset?)until).GetValueOrDefault(),
         PinnedOnTop = task.PinnedOnTop,
         WithOthers = task.WithOthers,
+        People = task.People,
         Priority = task.Priority,
         CloseWhenFinished = task.CloseWhenFinished,
         // The repeat (task 0b78269e): the schedule's text (the menu's tick) and words (the line's mark, Task 9), and when
@@ -3649,6 +3650,15 @@ internal sealed record TaskRowView(Guid Id, string Title, string Detail, TaskSta
     /// its Inbox mark tile wears the others rose edge and, while it asks, the person mark instead of the "?" bubble.
     /// </summary>
     public bool WithOthers { get; init; }
+
+    /// <summary>
+    /// The other people on the task (Deskbar task 6808d744, TaskItem.People): the inbox line opens its title with them
+    /// (<see cref="PeopleLabel"/>), the task window's Details lists each as "Full Name (login)".
+    /// </summary>
+    public IReadOnlyList<TaskPerson> People { get; init; } = [];
+
+    /// <summary>The names the inbox line puts before the title (TaskPeople.Label); empty for a task with nobody else.</summary>
+    public string PeopleLabel => TaskPeople.Label(People);
 
     /// <summary>
     /// Whether the task is a priority task (Deskbar task 861bbb5a, TaskItem.Priority): the page's "Priority" checkbox, the

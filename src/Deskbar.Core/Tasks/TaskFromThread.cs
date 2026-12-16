@@ -147,7 +147,7 @@ public sealed class TaskFromThread(TaskService tasks, Func<IssueLink, Task<Resul
         var asThread = new InboxThread(thread, f.Title, f.Body, f.Author, f.Association, tasks.CurrentTime(), Intake: false);
         var reviews = login().Match(me => InboxRules.Reviews(asThread, me), () => false);
         return tasks.TakeClicked(asThread, place(TaskIssueBody.PlacementRepos(thread, f.Body)), related, Unclaimed(thread, f),
-                names is null ? null : names.Of, reviews, shared)
+                names is null ? null : names.Of, reviews, shared, login())
             .Map(t => t.Id);
     }
 

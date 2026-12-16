@@ -24,6 +24,9 @@ public partial class App
 {
     Core.Tasks.ClaudeInbox? claudeInbox;
 
+    // Fills in the profile names of the people on tasks (Deskbar task 6808d744), started beside the inbox (App.xaml.cs).
+    Core.Tasks.TaskPeopleNamer? peopleNamer;
+
     // People's GitHub profile names (Deskbar task a9ade916), one cache for the inbox's takes and the Start a Deskbar task
     // button's (App.TaskIssues.cs), so a colleague's name is asked for once per run of the app.
     readonly Core.Tasks.PersonNames personNames = new(GitHubCli.NameOf);
