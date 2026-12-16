@@ -155,7 +155,7 @@ public static class TaskIssues
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     // `gh issue create` as a command of its own anywhere in the line, the same rule as TaskPullRequests' CreateCommand.
-    static readonly Regex CreateCommand = new(@"(^|[;&|(){}\n]\s*)gh\s+issue\s+create\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    static readonly Regex CreateCommand = new(TaskPullRequests.CommandStart + @"gh\s+issue\s+create\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     // A GitHub issue OR pull request link anywhere in a text (PR comment watch). GitHub numbers issues and pull requests from
     // one sequence, so the number alone names the thread; the kind only decides which URL form is written back.
@@ -204,8 +204,8 @@ public static class TaskIssues
     // step 3), the same rule as CreateCommand: `echo gh pr comment` or a word inside another command's argument is no comment.
     // The issue form (spec docs/superpowers/specs/2026-12-10-task-issue-design.md, "With the comment watch and the inbox")
     // is how a session asks on ANOTHER task's Briefing issue: it is recorded as Asked, like a question on a pull request.
-    static readonly Regex CommentCommand = new(@"(^|[;&|(){}\n]\s*)gh\s+pr\s+comment\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-    static readonly Regex IssueCommentCommand = new(@"(^|[;&|(){}\n]\s*)gh\s+issue\s+comment\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    static readonly Regex CommentCommand = new(TaskPullRequests.CommandStart + @"gh\s+pr\s+comment\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    static readonly Regex IssueCommentCommand = new(TaskPullRequests.CommandStart + @"gh\s+issue\s+comment\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     // The link `gh pr comment` / `gh issue comment` prints for the comment it wrote: a thread link followed by
     // #issuecomment-<id>. Review fix 1: only this form counts. A bare /pull/N in the same output is another command's (a

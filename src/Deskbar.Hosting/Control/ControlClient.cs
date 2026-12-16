@@ -78,6 +78,28 @@ public static class ControlClient
     static readonly TimeSpan WaiterPatience = TimeSpan.FromSeconds(60);
     static readonly TimeSpan WaiterRetryInterval = TimeSpan.FromSeconds(2);
 
+    // THE HOOK AFTER A TOOL CALL GETS MORE PATIENCE TOO (Deskbar-reports #117, ControlArguments.IsToolRanHook).
+    //
+    // A session ran `gh pr create`, gh printed the new pull request's link, and the task never got it. Measured on
+    // 2026-12-16 from the session's transcript and this machine's trace: Claude Code's filter fires for that command (a
+    // headless replay of the exact text on the same 2.1.347 reached a logging hook every time), Deskbar's parsing reads
+    // it (the same JSON piped to `claude-hook` put the pull request on a task), and the session was on its task. But the
+    // trace has no `claude-hook PostToolUse` line for that session within seconds of the call, while it has one for its
+    // calls just before and after, and other sessions' hooks and a stalled UI thread kept the one pipe instance busy
+    // in that second. Across this machine's transcripts from 2026-12-10 to 12-16, about ten of some five hundred pull
+    // requests sessions created left no PostToolUse line within 5 seconds: the hook's half-second connect wait (HookConnectTimeout) ran
+    // out, the client said "not running", the hook printed nothing, and nothing anywhere said the call was lost. The
+    // same thing that once left a session with no comment waiter.
+    //
+    // So a PostToolUse `claude-hook` connects with the ordinary 2 s and, while the pipe stays BUSY, asks again every
+    // ToolHookRetryInterval for up to ToolHookPatience. Only busy is asked again: a Deskbar that is not running at all
+    // (no pipe) is answered at once, as before, so a session without Deskbar loses no time on its tool calls. Asking
+    // again cannot double the call: a busy connect sent nothing. What it costs: while Deskbar is stuck, the tool call
+    // that matched a filter waits up to about ten seconds longer before its result goes on, which happens to a few calls
+    // a day at most and is the price of the pull request reaching its task.
+    static readonly TimeSpan ToolHookPatience = TimeSpan.FromSeconds(10);
+    static readonly TimeSpan ToolHookRetryInterval = TimeSpan.FromMilliseconds(250);
+
     // The whole `ctl` command: strip --wait, then ask, re-asking on "nothing matched" until the wait runs
     // out. The last answer is the one returned, so a wait that expires reports what still did not match.
     // `tree` reads the machine's processes, for claude-wait's --claude (RegisterWaiterAsync): ProcessTree in Deskbar.Windows on
@@ -85,13 +107,16 @@ public static class ControlClient
     public static Task<ControlReply> RunAsync(string pipeName, IReadOnlyList<string> args, IProcessTree tree) => RunAsync(pipeName, args, tree, WaiterPatience);
 
     // `waiterPatience` is a seam for the tests: how long claude-wait keeps asking a Deskbar that does not answer.
-    public static async Task<ControlReply> RunAsync(string pipeName, IReadOnlyList<string> args, IProcessTree tree, TimeSpan waiterPatience)
+    // `toolHookPatience` the same for a PostToolUse hook and a busy pipe (ToolHookPatience when left out).
+    public static async Task<ControlReply> RunAsync(string pipeName, IReadOnlyList<string> args, IProcessTree tree, TimeSpan waiterPatience,
+        TimeSpan? toolHookPatience = null)
     {
         var split = ControlArguments.SplitWait(args);
         if (split.IsFailure) return ControlReply.Fail(split.Error);
 
         var (forwarded, wait) = split.Value;
         if (ControlArguments.IsClaudeWait(forwarded)) return await RegisterWaiterAsync(pipeName, forwarded, tree, waiterPatience).ConfigureAwait(false);
+        if (ControlArguments.IsToolRanHook(forwarded)) return await ToolRanHookAsync(pipeName, forwarded, toolHookPatience ?? ToolHookPatience).ConfigureAwait(false);
 
         var deadline = DateTime.UtcNow + wait;
         var hook = ControlArguments.IsClaudeHook(forwarded);
@@ -186,6 +211,25 @@ public static class ControlClient
         }
         return reply;
     }
+
+    // A PostToolUse hook's road (see ToolHookPatience): the ordinary connect wait and the hooks' reply wait, asked again
+    // while the pipe is busy until `patience` runs out. A hook that still gets no answer ends as any hook does: "not
+    // running", which ControlArguments.HookReply turns into an empty answer for the session.
+    static async Task<ControlReply> ToolRanHookAsync(string pipeName, IReadOnlyList<string> args, TimeSpan patience)
+    {
+        var deadline = DateTime.UtcNow + patience;
+        var reply = await Answered(pipeName, true, await SendAsync(pipeName, args, ConnectTimeout, HookReplyTimeout).ConfigureAwait(false)).ConfigureAwait(false);
+        while (IsBusy(reply) && DateTime.UtcNow + ToolHookRetryInterval < deadline)
+        {
+            await Task.Delay(ToolHookRetryInterval).ConfigureAwait(false);
+            reply = await Answered(pipeName, true, await SendAsync(pipeName, args, ConnectTimeout, HookReplyTimeout).ConfigureAwait(false)).ConfigureAwait(false);
+        }
+        return reply;
+    }
+
+    // The pipe was there but not free in time (Busy), as opposed to no pipe at all (NotRunning): both carry the exit code
+    // NotRunning, and only the words tell them apart, NotRunning's being always the same.
+    static bool IsBusy(ControlReply reply) => reply.ExitCode == ControlReply.NotRunning && reply != NotRunning;
 
     // EACH ATTEMPT SAYS WHEN IT WAS SENT (`--sent`, Deskbar task 2a40fdf5). This client stops listening ReplyTimeout after
     // it connects and exits with no waiter, but a Deskbar whose UI thread is stuck still handles the ask later and used to

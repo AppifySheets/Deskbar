@@ -24,12 +24,21 @@ namespace Deskbar.Core.Tasks;
 // too, which a search can afford: it shows one task too many, never one too few.
 public static class TaskPullRequests
 {
-    // `gh pr create` as a command of its own anywhere in the line: at the start, or after a separator (; & | && ||, a
-    // newline, an opening parenthesis or brace). "echo gh pr create" and "gh pr view" do not count.
-    static readonly Regex CreateCommand = new(@"(^|[;&|(){}\n]\s*)gh\s+pr\s+create\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    // Where a command of its own starts in a shell line, for the `gh` commands the PostToolUse hook reads (here and in
+    // TaskIssues): at the start, or after a separator (; & | && ||, a newline, an opening parenthesis or brace), then any
+    // number of `NAME=value` assignments that set the command's environment, as in `GH_PROMPT_DISABLED=1 gh pr create`
+    // (Deskbar-reports #117: Claude Code's `Bash(gh pr create*)` filter fires for that line, measured on 2.1.348, but this
+    // check used to refuse it, so the pull request never reached the task). A value with spaces in quotes is not read
+    // as an assignment; sessions do not write those before gh. A const, so the regexes below can use it while the
+    // class's static fields are still being set.
+    public const string CommandStart = @"(^|[;&|(){}\n]\s*)(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*";
+
+    // `gh pr create` as a command of its own anywhere in the line (CommandStart). "echo gh pr create" and "gh pr view" do
+    // not count.
+    static readonly Regex CreateCommand = new(TaskPullRequests.CommandStart + @"gh\s+pr\s+create\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     // `gh pr edit` as a command of its own, found the same way (THE BUTTON SURVIVES A REWRITE, see Edited).
-    static readonly Regex EditCommand = new(@"(^|[;&|(){}\n]\s*)gh\s+pr\s+edit\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    static readonly Regex EditCommand = new(TaskPullRequests.CommandStart + @"gh\s+pr\s+edit\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     // What the search box reads as a pull request (see Query), nothing else on the line: "pr" or "pull" (glued to the
     // number or not), or a repository word starting with a letter followed by a space or a '#', then an optional '#' and

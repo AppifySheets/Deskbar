@@ -295,6 +295,34 @@ public static class ControlArguments
             || args[0].Equals(ClaudePermissionVerb, StringComparison.OrdinalIgnoreCase) || args[0].Equals(ClaudeMailVerb, StringComparison.OrdinalIgnoreCase)
             || args[0].Equals(ClaudeRetryVerb, StringComparison.OrdinalIgnoreCase));
 
+    // THE HOOK AFTER A TOOL CALL (Deskbar-reports #117): a `claude-hook` whose JSON is a PostToolUse event. That is the
+    // call that puts a pull request a session just opened on its task, files a `gh issue create` and notes a `gh pr
+    // comment`, so the client gives it more patience than the other hooks (ControlClient.ToolHookPatience): dropped, the
+    // pull request never reaches the task and nothing says so. The event is read from the JSON the client already holds
+    // (WithHookInput put it after --json); JSON that does not read, or no --json at all, is no such hook.
+    public static bool IsToolRanHook(IReadOnlyList<string> args) =>
+        args.Count > 0 && args[0].Equals(ClaudeHookVerb, StringComparison.OrdinalIgnoreCase)
+        && args.ToList().IndexOf("--json") is var at and >= 0 && at + 1 < args.Count
+        && HookEventOf(args[at + 1]) == "PostToolUse";
+
+    // The hook's hook_event_name, or "" when the JSON does not read or carries none.
+    static string HookEventOf(string json)
+    {
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(json);
+            return document.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
+                && document.RootElement.TryGetProperty("hook_event_name", out var name)
+                && name.ValueKind == System.Text.Json.JsonValueKind.String
+                ? name.GetString() ?? ""
+                : "";
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return "";
+        }
+    }
+
     // An explicit --json (a person trying the verb by hand) is left as it is.
     public static IReadOnlyList<string> WithHookInput(IReadOnlyList<string> args, Func<string> readInput) =>
         IsClaudeHook(args) && !args.Contains("--json") ? [.. args, "--json", readInput()] : args;

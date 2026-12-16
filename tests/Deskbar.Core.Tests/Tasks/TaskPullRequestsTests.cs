@@ -38,6 +38,11 @@ public sealed class TaskPullRequestsTests : IDisposable
     [InlineData("cd E:/repos/x && gh pr create --fill")]
     [InlineData("git push -u origin b; gh pr create --draft")]
     [InlineData("$body | gh pr create --body-file -")]
+    // Deskbar-reports #117: the environment set for the one command, as Claude Code's own filter already reads it.
+    [InlineData("GH_PROMPT_DISABLED=1 gh pr create --repo AppifySheets/Deskbar --head b --body x")]
+    [InlineData("git push -q origin b && GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0 gh pr create --fill")]
+    // The shape of the #117 call itself: a commit on a heredoc, a push, then gh pr create on a later line of the same call.
+    [InlineData("B=b; git checkout -q -b $B && git commit -q -F - <<'EOF'\nfeat: x\nEOF\ngit push -q -u origin $B 2>&1 | tail -2\ngh pr create --repo AppifySheets/Deskbar --head $B --title \"Manage's list\" --body-file - <<'EOF'\nbody\nEOF")]
     public void A_gh_pr_create_yields_the_link_it_printed(string command) =>
         Assert.Equal([Pr(523)], TaskPullRequests.Created(command, $"Creating pull request for b into main\n\n{Url523}\n"));
 
@@ -46,6 +51,8 @@ public sealed class TaskPullRequestsTests : IDisposable
     [InlineData("gh pr view 523 --json url")]
     [InlineData("echo gh pr create")]
     [InlineData("gh pr list")]
+    // An assignment is only the start of a command: one inside an argument does not make `gh pr create` a command.
+    [InlineData("echo X=1 gh pr create")]
     public void Any_other_command_yields_nothing(string command) =>
         Assert.Empty(TaskPullRequests.Created(command, Url523));
 
