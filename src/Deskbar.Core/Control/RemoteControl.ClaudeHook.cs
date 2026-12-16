@@ -523,8 +523,6 @@ public sealed partial class RemoteControl
                 edited.Where(edit => task.PullRequests.Any(p => p.Key == edit.Key)).ToList()
                     .ForEach(edit => pullRequestRecorded?.Invoke(new IssueLink(edit.Owner, edit.Repo, edit.Number, IssueKind.PullRequest), task.Id));
                 issues.ToList().ForEach(issue => service.AddIssue(task.Id, issue, IssueSide.Filed));
-                // Deskbar task 6808d744: the colleague the issue was filed for (`--assignee`) is one of the task's people.
-                if (issues.Count > 0) service.AddPeople(task.Id, hook.ToolCommand.Map(TaskPeople.FiledFor).GetValueOrDefault([]));
                 asked.ToList().ForEach(link => service.AddIssue(task.Id, link, IssueSide.Asked));
                 // After the threads went on, so a comment that just made its pull request an asked thread is kept too
                 // (CommentsPosted keeps only comments on threads the task watches).

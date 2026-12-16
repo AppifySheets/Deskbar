@@ -746,6 +746,19 @@ public static class TaskIssues
                 && by.TryGetProperty("login", out var login) && login.ValueKind == JsonValueKind.String
                 ? login.GetString()!
                 : "";
+            // Who opened it and who it is assigned to (Deskbar task 6808d744, IssueFacts.Author and Assignees): the people
+            // a task is with, read from the same answer. A bot author reads as none.
+            var author = root.TryGetProperty("user", out var user) && user.ValueKind == JsonValueKind.Object
+                && user.TryGetProperty("login", out var userLogin) && userLogin.ValueKind == JsonValueKind.String
+                && !(user.TryGetProperty("type", out var userType) && userType.ValueKind == JsonValueKind.String && userType.GetString() == "Bot")
+                ? userLogin.GetString()!
+                : "";
+            var assignees = root.TryGetProperty("assignees", out var assigned) && assigned.ValueKind == JsonValueKind.Array
+                ? assigned.EnumerateArray()
+                    .Where(a => a.ValueKind == JsonValueKind.Object && a.TryGetProperty("login", out var l) && l.ValueKind == JsonValueKind.String)
+                    .Select(a => a.GetProperty("login").GetString()!)
+                    .ToArray()
+                : [];
             return new IssueFacts(closed, reason, Lines(commentLines), merged,
                 // A COMMENTED review with no text of its own is only the wrapper GitHub makes around line comments (and
                 // each reply in a thread on a line): told through those comments, never on its own (ReviewsJq).
@@ -754,6 +767,8 @@ public static class TaskIssues
                 lineCommentLines is null || reviews is null ? null : LineCommentLines(lineCommentLines, reviews))
             {
                 ClosedBy = closedBy,
+                Author = author,
+                Assignees = assignees,
             };
         }
         catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
@@ -1014,6 +1029,18 @@ public sealed record IssueFacts(bool Closed, string StateReason, IReadOnlyList<I
     /// count as the other side finishing (Deskbar task f1539add).
     /// </summary>
     public string ClosedBy { get; init; } = "";
+
+    /// <summary>
+    /// Who opened the thread (the issues API's user.login), "" for a bot or when GitHub did not say (Deskbar task
+    /// 6808d744): a colleague's pull request the task asked on is with its author even before they answer.
+    /// </summary>
+    public string Author { get; init; } = "";
+
+    /// <summary>
+    /// The thread's assignees' logins, empty when none or not read (Deskbar task 6808d744): an issue filed for a colleague
+    /// is with its assignee.
+    /// </summary>
+    public IReadOnlyList<string> Assignees { get; init; } = [];
 }
 
 /// <summary>One look's outcome: the issue to remember, the other side's new comments, and the close reason when it just closed.</summary>

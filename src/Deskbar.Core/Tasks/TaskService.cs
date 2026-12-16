@@ -599,9 +599,10 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         var step = TaskIssues.Step(issue, facts, me, posted.TryGetValue(key, out var ids) ? ids : null, now(), unclaimed, machine);
         ForgetPosted(key, TaskIssues.Passed(step.Issue, facts));
         ApplyIfChanged(Board.RememberIssue(taskId, step.Issue));
-        // Deskbar task 6808d744: everyone who wrote on a thread with someone at its other end is one of the task's people
-        // (TaskItem.People). Every look reads all the comments, so the first look after a start fills in older tasks too.
-        if (TaskItem.IsWithOthers(issue.Side)) ApplyIfChanged(Board.AddPeople(taskId, TaskPeople.Commenters(facts, me)));
+        // Deskbar task 6808d744: the author, the assignees and everyone who wrote on a thread with someone at its other end
+        // are the task's people (TaskItem.People), this login taken off. Every look reads the whole thread, so the first
+        // look after a start fills in older tasks too.
+        if (TaskItem.IsWithOthers(issue.Side)) ApplyIfChanged(Board.AddPeople(taskId, TaskPeople.OfLook(facts, me), me));
         // Deskbar task ea466083, review: the thread itself also says whether this side has written there. A comment under
         // this login ending with this side's marker counts as announced, which covers a task already in flight when this
         // shipped and a post the PostToolUse hook missed (output thrown away, a subtask's session), so the session is

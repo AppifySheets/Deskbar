@@ -1954,8 +1954,10 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     /// name takes the name it comes with (TaskPeople.With). The same board when nothing changed, so a look that only saw
     /// the same people again saves nothing.
     /// </summary>
-    public Result<TaskBoard> AddPeople(Guid id, IEnumerable<TaskPerson> people) =>
-        Lookup(id).Map(task => TaskPeople.With(task.People, people) is var merged && ReferenceEquals(merged, task.People)
+    /// <paramref name="me"/>, when given, is this machine's own login: it is taken off the task's people too.
+    public Result<TaskBoard> AddPeople(Guid id, IEnumerable<TaskPerson> people, string? me = null) =>
+        Lookup(id).Map(task => TaskPeople.With(me is null ? task.People : TaskPeople.Without(task.People, me), people) is var merged
+            && ReferenceEquals(merged, task.People)
             ? this
             : Replaced(task with { People = merged }));
 

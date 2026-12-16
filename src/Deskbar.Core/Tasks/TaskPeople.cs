@@ -11,16 +11,15 @@ namespace Deskbar.Core.Tasks;
 //
 // WHERE THE PEOPLE COME FROM, each a GitHub login with its profile name when known:
 // - The take of a thread (TaskService.TakeThread, TakeClicked): its author and whoever assigned it to Claude.
-// - An issue the task's session filed (the PostToolUse hook, `gh issue create --assignee <login>`): the assignee, the
-//   colleague whose Claude picks it up (FiledFor).
-// - Every look at a thread with someone at its other end (TaskService.IssueLooked, sides Picked, Filed and Asked): each
-//   person who wrote on it (Commenters). This is also how a task from before this field fills in: the issue watch looks at
-//   every watched thread once after each start, and reads all of its comments.
-// This machine's own login is never one of them (the take and the look know it; `@me` on a filing is dropped). A bot is
-// not a person. Logins are case-insensitive on GitHub, and so is every comparison here.
+// - Every look at a thread with someone at its other end (TaskService.IssueLooked, sides Picked, Filed and Asked, OfLook):
+//   who opened it, who it is assigned to (an issue filed for a colleague names them as assignee) and each person who
+//   wrote on it. This is also how a task from before this field fills in: the issue watch looks at every watched thread
+//   once after each start. The filing command itself is not parsed: a title or body saying "-a" read as an assignee.
+// This machine's own login is never one of them: the take and the look leave it out, and a look also takes it off a
+// task that stored it before the login was known (Without). A bot is not a person. Logins are case-insensitive on GitHub, and so is every comparison here.
 //
 // NAMES: a person is added with a name when the adder has one (a take learns them first, PersonNames); otherwise by login,
-// and the App's namer (App.TaskPeople.cs) asks GitHub for the profile name and fills it in on every task (NameOf). A
+// and the namer (TaskPeopleNamer, started in App.xaml.cs) asks GitHub for the profile name and fills it in on every task (NameOf). A
 // person never loses a name once known, and a later name replaces none, never an earlier one.
 
 /// <summary>One other person on a task: a GitHub login, and its profile name when known.</summary>
@@ -107,33 +106,25 @@ public static class TaskPeople
             .ToArray();
 
     /// <summary>
-    /// Everyone who wrote on a thread in one look: its comments, reviews and line comments, by login, leaving out bots and
-    /// this machine's own login (<paramref name="me"/>). Their names are not known here; the App's namer fills them in.
+    /// The people one look at a thread shows: who opened it, who it is assigned to, then everyone who wrote on it
+    /// (comments, reviews, line comments), by login, leaving out bots and this machine's own login (<paramref name="me"/>).
+    /// Their names are not known here; the App's namer fills them in.
     /// </summary>
-    public static IReadOnlyList<TaskPerson> Commenters(IssueFacts facts, string me) =>
-        facts.Comments.Concat(facts.Reviews ?? []).Concat(facts.LineComments ?? [])
-            .Where(c => !c.Bot && c.Login.Length > 0 && !Same(c.Login, me) && !c.Login.EndsWith("[bot]", StringComparison.OrdinalIgnoreCase))
-            .Select(c => c.Login)
+    public static IReadOnlyList<TaskPerson> OfLook(IssueFacts facts, string me) =>
+        new[] { facts.Author }.Concat(facts.Assignees)
+            .Concat(facts.Comments.Concat(facts.Reviews ?? []).Concat(facts.LineComments ?? []).Where(c => !c.Bot).Select(c => c.Login))
+            .Select(login => login.Trim())
+            .Where(login => login.Length > 0 && !Same(login, me) && !login.EndsWith("[bot]", StringComparison.OrdinalIgnoreCase))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Select(login => new TaskPerson(login, Maybe<string>.None))
             .ToArray();
 
-    // `--assignee x`, `--assignee=x`, `-a x`, quoted or not, a comma list allowed ("a,b"), as gh accepts them.
-    static readonly Regex Assignee = new("""(?:^|\s)(?:--assignee|-a)(?:\s+|=)["']?(?<who>[^\s"']+)""", RegexOptions.CultureInvariant);
-
     /// <summary>
-    /// The people a `gh issue create` command filed its issue for: its assignees, `@me` left out. Empty for any other
-    /// command, or one with no assignee.
+    /// <paramref name="people"/> without this machine's own login (<paramref name="me"/>); the same list when it was not
+    /// there. A take made before the login was known (TaskFromThread's click) may have stored it; a look takes it out.
     /// </summary>
-    public static IReadOnlyList<TaskPerson> FiledFor(string command) =>
-        command.Contains("issue create", StringComparison.Ordinal)
-            ? Assignee.Matches(command)
-                .SelectMany(m => m.Groups["who"].Value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                .Where(login => login != "@me" && IsLogin(login))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .Select(login => new TaskPerson(login, Maybe<string>.None))
-                .ToArray()
-            : [];
+    public static IReadOnlyList<TaskPerson> Without(IReadOnlyList<TaskPerson> people, string me) =>
+        people.Any(p => Same(p.Login, me)) ? people.Where(p => !Same(p.Login, me)).ToArray() : people;
 
     /// <summary>
     /// What an inbox line puts before a task's title: one person by their whole name ("Lika Sagharadze"), two by first
