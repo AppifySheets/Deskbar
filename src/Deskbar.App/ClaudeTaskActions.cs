@@ -2486,8 +2486,21 @@ public sealed class ClaudeTaskActions : IDisposable
                 .Where(step => step.HasValue)
                 .Select(step => step.Value)
                 .OrderBy(step => step.Words == ClaudeWakeStep.CompactingWords ? 0 : 1)
-                .TryFirst()
+                .TryFirst() is { HasValue: true } own
+                ? own
+                : HostedTurn(task)
             : Maybe<ClaudeWakeStep>.None;
+
+    // A session on the paired server at work by the same rule as the page's session line and the header (WorkingCount):
+    // the server's latest rows say busy, or its hooks saw a turn begin. A message being taken to it counts too, so the
+    // line shows the moment his comment goes, not a poll later (Deskbar task ec5f971a: "if it's working, say so at the
+    // bottom, without delaying"). The words are the board's to set, since only it knows the server's name.
+    Maybe<ClaudeWakeStep> HostedTurn(TaskItem task) =>
+        task.Sessions
+            .Where(s => s is { IsLive: true, Hosted: true, Moved: false }
+                && (seams.HostedBusy(s.Id) || TurnBegan(s.Id) || seams.TakingMessage(s.Id)))
+            .Select(s => new ClaudeWakeStep("", Maybe<DateTimeOffset>.None) { Server = s.Host })
+            .TryFirst();
 
     /// <summary>
     /// Whether a start of the task is in flight (task ef2b68c9, ClaudeSessions.Starting): asked for, its session not yet

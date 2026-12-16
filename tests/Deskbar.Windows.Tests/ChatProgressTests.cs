@@ -208,6 +208,27 @@ public class ChatProgressTests
         Assert.Equal(Visibility.Collapsed, line.Visibility);
     });
 
+    // Deskbar task ec5f971a: a session on the paired server is live and at work by the server's word before this PC's copy
+    // of its transcript shows the turn. The line says so at once, and the transcript's own words take over once it has it.
+    [Fact]
+    public void A_hosted_session_at_work_shows_the_line_before_its_transcript_has_the_turn() => StaThread.Run(() =>
+    {
+        var line = new ChatProgressPanel(() => Now);
+        var hosted = new ClaudeWakeStep("on IT-PC094", Maybe<DateTimeOffset>.None) { Server = Guid.NewGuid() };
+        line.Show(ChatProgress.None, [Run("r1", Step("a", "git fetch"))], live: true, waking: hosted);
+        Assert.Equal(Visibility.Visible, line.Visibility);
+        Assert.True(line.WorkingShown);
+        Assert.Equal(" · on IT-PC094", line.WorkingWords);
+
+        // The transcript has the turn now: its words win.
+        line.Show(Working(since: -5), [Run("r1", Step("a", "git fetch"))], live: true, waking: hosted);
+        Assert.StartsWith(" · thinking", line.WorkingWords);
+
+        // The server says idle and the transcript has no turn: the line hides.
+        line.Show(ChatProgress.None, [], live: true);
+        Assert.Equal(Visibility.Collapsed, line.Visibility);
+    });
+
     [Fact]
     public void The_card_needs_a_live_session_and_a_job_still_running() => StaThread.Run(() =>
     {
