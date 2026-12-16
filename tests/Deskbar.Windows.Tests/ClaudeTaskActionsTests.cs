@@ -937,16 +937,125 @@ public class ClaudeTaskActionsTests
         Assert.Equal("Merge PR 512", rig.TaskOf(asked.Id).Question.GetValueOrDefault());
     }
 
-    // Review Focus 4: an untrusted folder. Claude's own words go into the thread, and Petre is offered a terminal there
-    // to accept the trust prompt himself; no second start, no retry. Since task f77ad68c the claude in that terminal is
-    // the task's own session (`wt -w new -d <folder> claude "<join line>"`), so what he types there after the trust is
-    // about the task.
+    // Deskbar task 9b507251: an untrusted folder is asked on the task (TrustQuestion), as Deskbar, with Claude's words in
+    // the question and the two buttons; no message box, no terminal, no "Could not start" line besides the question.
     [Fact]
-    public void An_untrusted_folder_comments_and_offers_a_terminal_running_the_tasks_session()
+    public void An_untrusted_folder_asks_the_trust_question_on_the_task()
     {
         using var rig = new Rig { TrustsTerminal = true };
         var task = rig.ClaudeTask();
         rig.Listed();
+        rig.StartAnswer = folder => Result.Failure<string>($"Workspace not trusted. Run `claude` in {folder} once and accept the trust prompt, then retry.");
+
+        Assert.True(rig.Actions.Start(task, Folder).IsSuccess);
+        rig.Settle();
+
+        var asked = rig.TaskOf(task.Id);
+        Assert.True(TrustQuestion.Asks(asked));
+        Assert.Contains("Workspace not trusted", asked.Question.Value, StringComparison.Ordinal);
+        Assert.Equal(Folder, TrustQuestion.FolderOf(asked).GetValueOrDefault());
+        Assert.DoesNotContain(asked.Comments, c => c.Markdown.StartsWith("Could not start", StringComparison.Ordinal));
+        Assert.Empty(rig.Asked);
+        Assert.Empty(rig.Told);
+        Assert.Empty(rig.Launches);
+    }
+
+    // Deskbar task 9b507251: Yes settles the question and starts the task again in the question's folder, writing its
+    // trust first (the button is Petre's pick of that folder).
+    [Fact]
+    public void Yes_to_the_trust_question_trusts_the_folder_and_starts_again()
+    {
+        using var rig = new Rig();
+        var task = rig.ClaudeTask();
+        rig.Listed();
+        var refused = true;
+        rig.StartAnswer = folder =>
+        {
+            rig.Order.Add($"start {folder}");
+            return refused
+                ? Result.Failure<string>($"Workspace not trusted. Run `claude` in {folder} once and accept the trust prompt, then retry.")
+                : Result.Success(SessionId);
+        };
+        rig.Actions.Start(task, Folder);
+        rig.Settle();
+        refused = false;
+        rig.Order.Clear();
+
+        var answered = rig.Actions.AnswerTrust(task.Id, TrustQuestion.TrustOption);
+        rig.Settle();
+
+        Assert.True(answered.HasValue);
+        Assert.True(answered.Value.IsSuccess);
+        Assert.Equal([$"trust {Folder}", $"start {Folder}"], rig.Order);
+        Assert.False(rig.TaskOf(task.Id).Question.HasValue);
+        Assert.Contains(rig.TaskOf(task.Id).Comments, c => c.Markdown == TrustQuestion.Trusted(Folder));
+        // No clicked start attaches a terminal (task 4bbdcaf7), this one included.
+        Assert.Empty(rig.Launches);
+    }
+
+    // Review of Deskbar task 9b507251: Yes whose trust did not reach Claude's file is refused again. Asking the same
+    // question again would loop on every click, so the terminal's offer comes instead, and the task, which has no session,
+    // goes back to the backlog and to Petre.
+    [Fact]
+    public void Yes_refused_again_offers_the_terminal_instead_of_the_same_question()
+    {
+        using var rig = new Rig { TrustsTerminal = true };
+        var task = rig.ClaudeTask();
+        rig.Listed();
+        rig.StartAnswer = folder => Result.Failure<string>($"Workspace not trusted. Run `claude` in {folder} once and accept the trust prompt, then retry.");
+        rig.Actions.Start(task, Folder);
+        rig.Settle();
+
+        rig.Actions.AnswerTrust(task.Id, TrustQuestion.TrustOption);
+        rig.Settle();
+
+        var after = rig.TaskOf(task.Id);
+        Assert.False(TrustQuestion.Asks(after));
+        Assert.Contains(rig.Asked, a => a.EndsWith(ClaudeTaskActions.TaskTrustQuestion, StringComparison.Ordinal));
+        Assert.Equal(Deskbar.Core.Tasks.TaskStatus.Backlog, after.Status);
+        Assert.Equal(Assignee.Me, after.Assignee);
+    }
+
+    // Deskbar task 9b507251: No settles the question, writes no trust and starts nothing; any other words are a comment.
+    [Fact]
+    public void No_to_the_trust_question_starts_nothing()
+    {
+        using var rig = new Rig();
+        var task = rig.ClaudeTask();
+        rig.Listed();
+        rig.StartAnswer = folder => Result.Failure<string>($"Workspace not trusted. Run `claude` in {folder} once and accept the trust prompt, then retry.");
+        rig.Actions.Start(task, Folder);
+        rig.Settle();
+        rig.Order.Clear();
+        var starts = rig.Starts.Count;
+
+        Assert.False(rig.Actions.AnswerTrust(task.Id, "maybe later").HasValue);
+        var answered = rig.Actions.AnswerTrust(task.Id, TrustQuestion.NoOption);
+        rig.Settle();
+
+        Assert.True(answered.HasValue);
+        Assert.Empty(rig.Order);
+        Assert.Equal(starts, rig.Starts.Count);
+        Assert.False(rig.TaskOf(task.Id).Question.HasValue);
+        Assert.Contains(rig.TaskOf(task.Id).Comments, c => c.Markdown == TrustQuestion.Declined);
+        // Not handed to Claude in progress, as settling a question does: there is no session.
+        Assert.Equal(Deskbar.Core.Tasks.TaskStatus.Backlog, rig.TaskOf(task.Id).Status);
+        Assert.Equal(Assignee.Me, rig.TaskOf(task.Id).Assignee);
+        Assert.False(rig.Actions.AnswerTrust(task.Id, TrustQuestion.TrustOption).HasValue);
+    }
+
+    // Review Focus 4: an untrusted folder for a task that already waits on another question, which the trust question must
+    // not replace (Deskbar task 9b507251). Claude's own words go into the thread, and Petre is offered a terminal there
+    // to accept the trust prompt himself; no second start, no retry. Since task f77ad68c the claude in that terminal is
+    // the task's own session (`wt -w new -d <folder> claude "<join line>"`), so what he types there after the trust is
+    // about the task.
+    [Fact]
+    public void An_untrusted_folder_of_a_task_asking_something_else_offers_a_terminal_running_the_tasks_session()
+    {
+        using var rig = new Rig { TrustsTerminal = true };
+        var task = rig.ClaudeTask();
+        rig.Listed();
+        Assert.True(rig.Tasks.Ask(task.Id, "Merge PR 512").IsSuccess);
         rig.StartAnswer = folder => Result.Failure<string>($"Workspace not trusted. Run `claude` in {folder} once and accept the trust prompt, then retry.");
 
         Assert.True(rig.Actions.Start(task, Folder).IsSuccess);
@@ -1092,6 +1201,8 @@ public class ClaudeTaskActionsTests
         using var rig = new Rig { TrustsTerminal = true, HasTerminal = false };
         var task = rig.ClaudeTask();
         rig.Listed();
+        // Waiting on another question, so the refusal still offers the terminal (Deskbar task 9b507251).
+        Assert.True(rig.Tasks.Ask(task.Id, "Merge PR 512").IsSuccess);
         rig.StartAnswer = folder => Result.Failure<string>($"Workspace not trusted. Run `claude` in {folder} once and accept the trust prompt, then retry.");
 
         rig.Actions.Start(task, Folder);

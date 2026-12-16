@@ -4700,6 +4700,8 @@ public partial class App : Application
                         ? hosted.AnswerStartAgain(id, option, actions.StartForComment)
                         : Maybe<Result>.None)
                     .Or(() => mcpQuestions?.Answer(id, option) ?? Maybe<Result>.None)
+                    // The folder trust question a refused start asks (Deskbar task 9b507251, TrustQuestion): trust and start again, or not.
+                    .Or(() => claudeActions?.AnswerTrust(id, option) ?? Maybe<Result>.None)
                     // A dialog read off a session's screen (Deskbar task bf518019, ScreenQuestions).
                     .Or(() => screenQuestions?.Answer(id, option) ?? Maybe<Result>.None),
                 // Its checkbox card (Deskbar task 8495fd3e): the servers to tick, and the ticked ones carried out.
