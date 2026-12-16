@@ -334,10 +334,24 @@ public class HostedTests
         // The poll right after lists it with no process (its new process is still coming up): it stays running.
         ListedSession noProcess = new("abcd1234", "abcd1234-full", false, false);
         Assert.Equal(HostedState.Running, again.Seen([noProcess], at.AddSeconds(15)).Sessions[0].State);
-        // A list read before the hook does not speak for it either.
-        Assert.Equal(HostedState.Running, again.Seen([noProcess], at.AddSeconds(15), readAt: at.AddSeconds(-5)).Sessions[0].State);
+        // A list read before the hook does not speak for it either, even one handled past the grace.
+        Assert.Equal(HostedState.Running,
+            again.Seen([noProcess], at + HostedBook.ResumeGrace + TimeSpan.FromSeconds(1), readAt: at.AddSeconds(-5)).Sessions[0].State);
         // Still no process past the grace: it ended after all.
         Assert.Equal(HostedState.Ended, again.Seen([noProcess], at + HostedBook.ResumeGrace + TimeSpan.FromSeconds(1)).Sessions[0].State);
+    }
+
+    // An End or Leave act killed the session a moment ago: a SessionStart now is the killed process's, already on its way,
+    // and must not hold the task's record running for ResumeGrace (review of the fix). After ActSettle it revives as any.
+    [Fact]
+    public void A_session_start_just_after_an_end_act_leaves_the_record_ended()
+    {
+        var a = Guid.NewGuid();
+        var running = Session(a, HostedState.Running, shortId: "abcd1234", sessionId: "abcd1234-full");
+        var ended = HostedBook.Empty.With(running).EndedByAct(a, running, T0);
+
+        Assert.Equal(ended, ended.StartedAgain("abcd1234-full", T0.AddSeconds(5)));
+        Assert.Equal(HostedState.Running, ended.StartedAgain("abcd1234-full", T0 + HostedBook.ActSettle + TimeSpan.FromSeconds(1)).Sessions[0].State);
     }
 
     // Only an ended record of that very session changes; its short id names it too, as a hook carries the full id.

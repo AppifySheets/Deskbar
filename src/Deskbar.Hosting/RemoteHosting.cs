@@ -401,7 +401,11 @@ public sealed class RemoteHosting : IDisposable
                 // its record does too, before the next poll can send the client an "ended" row for the session this very
                 // hook puts back on its task (HostedBook.StartedAgain, Deskbar-reports #121). Whether the client is there
                 // or away: the record is this PC's own view of the session.
-                if (caller.Hook && HostedAway.IsSessionStart(caller.Args)) StartedAgain(caller.SessionId);
+                // The book is asked first, which is cheap; the hook's JSON is parsed only when an ended record of this
+                // session is at stake, not for every hook (a PostToolUse payload can be large; review of the fix).
+                if (caller.Hook && book.StartedAgain(caller.SessionId, DateTimeOffset.Now) is var next && next != book
+                    && HostedAway.IsSessionStart(caller.Args))
+                    StartedAgain(next, caller.SessionId);
             }
             // Only a hook is held on its folder (PR B): a task command comes after the session's first turn began, when the
             // launch has long printed its id, so one from a launching folder is the person's own session's and runs here.
@@ -642,16 +646,16 @@ public sealed class RemoteHosting : IDisposable
         }
     }
 
-    // Under gate (Hosted takes it): the session's ended record runs again from now, saved and traced; nothing when the book
-    // holds no ended record of it (HostedBook.StartedAgain). No rows are sent here: the next poll's go out as ever, and they
-    // now say running, which is all the client needs (its own SessionStart has already put the session back on its task).
-    void StartedAgain(string sessionId)
+    // Under gate (Hosted takes it): the book with the session's ended record running again (HostedBook.StartedAgain),
+    // saved and traced. Rows go out at once as well (review of the fix): rows a poll built just before this hook, still
+    // on their way, say ended and would end the entry the hook's SessionStart rejoins on the client; the fresh rows follow
+    // them and say running, so the client's next pass joins it again at once rather than a poll later.
+    void StartedAgain(HostedBook next, string sessionId)
     {
-        var next = book.StartedAgain(sessionId, DateTimeOffset.Now);
-        if (next == book) return;
         book = next;
         Save();
         trace($"remote hosting: {sessionId} sent its SessionStart while its record was ended; running again");
+        _ = Task.Run(SendRows);
     }
 
     // THE LEAVE ACT (PR 3b): refused with the reason while the folder holds work origin does not have, else the session ends.
