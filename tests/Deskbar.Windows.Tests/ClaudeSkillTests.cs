@@ -1016,6 +1016,30 @@ public sealed class ClaudeSkillTests : IDisposable
         Assert.True(Directory.Exists(Path.Combine(home, ".claude", "skills")));
     }
 
+    // The merge-commands skill (ClaudeSkill.MergeCommandsText; the Merge commands button it replaced on a project's line)
+    // is there while sessions keep their tasks, since it reads the task list, and goes with that setting or with the
+    // whole switch, its folder too.
+    string MergeSkill => Path.Combine(home, ".claude", "skills", "merge-commands", "SKILL.md");
+
+    [Fact]
+    public void The_merge_commands_skill_comes_and_goes_with_the_task_setting()
+    {
+        Directory.CreateDirectory(Path.Combine(home, ".claude"));
+
+        ClaudeSkill.Sync(true, true, home, Deskbar);
+        var text = File.ReadAllText(MergeSkill).ReplaceLineEndings("\n");
+        Assert.StartsWith("---\nname: merge-commands\n", text);
+        Assert.Contains("task merge-commands --repo", text);
+        Assert.Contains("Never run the commands yourself", text);
+
+        ClaudeSkill.Sync(true, false, home, Deskbar);
+        Assert.False(Directory.Exists(Path.GetDirectoryName(MergeSkill)));
+
+        ClaudeSkill.Sync(true, true, home, Deskbar);
+        ClaudeSkill.Sync(false, true, home, Deskbar);
+        Assert.False(Directory.Exists(Path.GetDirectoryName(MergeSkill)));
+    }
+
     // A file Deskbar did not write is never deleted, even at its path.
     [Fact]
     public void A_skill_someone_else_wrote_is_left_alone()

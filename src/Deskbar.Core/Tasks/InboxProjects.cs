@@ -26,8 +26,10 @@ namespace Deskbar.Core.Tasks;
 // "existing per-task pins still work". The Recent tab keeps its own flat list (InboxRecent).
 //
 // THE ACTIONS ROW ("it should also have frequently used actions accessible all the time - generate merge commands"): a
-// list of ProjectAction, drawn as buttons on the project's line. Step 1 has one, Merge commands; step 2 adds the
-// assistant's. Each action is always on the row (a count of 0 draws it quiet), so the row does not jump around.
+// list of ProjectAction, drawn as buttons on the project's line: the assistant's two (step 2). Each action is always on
+// the row, so the row does not jump around. Step 1's Merge commands button left the row on 2026-12-16 (Petre: "make this
+// a skill, userlevel, for each repo, instead of this button"): Deskbar writes it as the user's merge-commands skill
+// (ClaudeSkill.MergeCommandsText), which prints the same list for the repo a session works in (`task merge-commands`).
 public static class InboxProjects
 {
     /// <summary>How many waiting tasks a project's line names as its do-next list.</summary>
@@ -108,18 +110,14 @@ public static class InboxProjects
         {
             // In the Inbox's section order; inside a section the lines' own order (OrderBy is stable).
             var mine = waiting.Where(x => x.Project.Value == project.Id).OrderBy(x => x.Section).ToArray();
-            var merges = mine.Where(x => x.Section is InboxSection.Merges or InboxSection.FixesRedMain).Select(x => x.Task).ToArray();
-            var ready = MergeCommands.Ready(merges);
             return new InboxProjectSummary(project.Id, project.Name,
                 mine.Count(x => x.Section is InboxSection.Permissions or InboxSection.Questions or InboxSection.WentQuiet),
-                merges.Length,
+                mine.Count(x => x.Section is InboxSection.Merges or InboxSection.FixesRedMain),
                 mine.Count(x => x.Section == InboxSection.Deploys),
                 mine.Take(doNext).Select(x => x.Line).ToArray(),
-                ready,
                 // Step 2's two: the project's assistant (its page) and "What else do I need to do here" (asks it, its
                 // answer comes back on the line). Neither has a count; 0 draws no number (TasksWindow.ProjectActions).
                 [
-                    new ProjectAction(ProjectActionKind.MergeCommands, "Merge commands", ready.Count),
                     new ProjectAction(ProjectActionKind.Assistant, "Assistant", 0),
                     new ProjectAction(ProjectActionKind.WhatElse, "What else do I need to do here", 0),
                 ],
@@ -139,11 +137,11 @@ public static class InboxProjects
 /// <summary>
 /// A project's line in the Inbox (InboxProjects.Summaries): the project, its name, how many of its tasks wait on him for an
 /// answer (permission questions, questions, quiet sessions), for a merge, and for a deploy; the first of those as its
-/// do-next list, in the Inbox's section order; the pull requests ready to merge; and the actions on its row.
+/// do-next list, in the Inbox's section order; and the actions on its row.
 /// </summary>
 /// <para>Step 2: <paramref name="Next"/>, the do-next list the project's assistant wrote today, drawn in place of DoNext.</para>
 public sealed record InboxProjectSummary(Guid Project, string Name, int Questions, int Merges, int Deploys,
-    IReadOnlyList<InboxLine> DoNext, IReadOnlyList<ReadyPullRequest> ReadyToMerge, IReadOnlyList<ProjectAction> Actions,
+    IReadOnlyList<InboxLine> DoNext, IReadOnlyList<ProjectAction> Actions,
     Maybe<ProjectNext> Next = default)
 {
     /// <summary>
@@ -168,8 +166,6 @@ public sealed record InboxProjectSummary(Guid Project, string Name, int Question
 /// </summary>
 public enum ProjectActionKind
 {
-    MergeCommands,
-
     /// <summary>Step 2: opens the project's assistant on the manager page.</summary>
     Assistant,
 
@@ -183,8 +179,11 @@ public sealed record ProjectAction(ProjectActionKind Kind, string Label, int Cou
 /// <summary>A pull request ready to merge, and the task that asked for its merge.</summary>
 public sealed record ReadyPullRequest(PullRequestLink Link, Guid Task, string TaskTitle);
 
-// THE MERGE COMMANDS ACTION (Petre on the design: "it should also have frequently used actions accessible all the time -
-// generate merge commands"). WHICH PULL REQUESTS: those a project's task asks him to merge, and only those (AskedPullRequests
+// MERGE COMMANDS (Petre on the design: "it should also have frequently used actions accessible all the time - generate
+// merge commands"). A button on a project's line at first; since 2026-12-16 the user's merge-commands skill, which Deskbar
+// writes into ~/.claude/skills (ClaudeSkill.MergeCommandsText) so a session in any repo can print the list for that repo,
+// read through `task merge-commands [--repo owner/name]` (RemoteControl.Tasks). WHICH PULL REQUESTS: those a task asks
+// him to merge, and only those (AskedPullRequests
 // .AsksMerge: a question that only asks for a merge, with the pull request's link). A session asks that once its pull
 // request is open and its checks are green (the task prompt's rule: "Merge [PR 512](...): CI is green"), and the ask is
 // taken back once the pull request is merged or closed (AskedPullRequests.Settlements), so "asked to merge" is the green,
@@ -201,17 +200,26 @@ public static class MergeCommands
             .DistinctBy(p => p.Link.Key)
             .ToArray();
 
+    /// <summary>
+    /// The pull requests in one repository, "owner/name" as gh names it, any case (GitHub's own names ignore case); an
+    /// empty name keeps them all.
+    /// </summary>
+    public static IReadOnlyList<ReadyPullRequest> In(IReadOnlyList<ReadyPullRequest> ready, string repository) =>
+        string.IsNullOrWhiteSpace(repository)
+            ? ready
+            : ready.Where(p => p.Link.Repository == repository.Trim().ToLowerInvariant()).ToArray();
+
     /// <summary>The gh command that merges one pull request, with Rebase and merge.</summary>
     public static string Command(PullRequestLink link) => $"gh pr merge {link.Number} --repo {link.Owner}/{link.Repo} --rebase";
 
     /// <summary>
-    /// The text the action shows and copies: a heading, each pull request with its task and link, then every command, one
-    /// per line, so the block can be pasted into a shell as it is.
+    /// The text the skill prints: a heading naming the scope (a repository, or "Every repository"), each pull request with
+    /// its task and link, then every command, one per line, so the block can be pasted into a shell as it is.
     /// </summary>
-    public static string Text(string project, IReadOnlyList<ReadyPullRequest> ready) =>
+    public static string Text(string scope, IReadOnlyList<ReadyPullRequest> ready) =>
         ready.Count == 0
-            ? $"{project}: nothing is ready to merge."
-            : string.Join("\n", new[] { $"{project}: {ready.Count} pull request{(ready.Count == 1 ? "" : "s")} ready to merge", "" }
+            ? $"{scope}: nothing is ready to merge."
+            : string.Join("\n", new[] { $"{scope}: {ready.Count} pull request{(ready.Count == 1 ? "" : "s")} ready to merge", "" }
                 .Concat(ready.SelectMany(p => new[] { $"{p.Link.Label}: {p.TaskTitle}", p.Link.Url, "" }))
                 .Concat(ready.Select(p => Command(p.Link))));
 }

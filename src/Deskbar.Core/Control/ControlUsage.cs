@@ -80,6 +80,11 @@ public static class ControlUsage
                 + "      Only a click in Deskbar answers; no command does"),
         ]),
         new("Tasks", [
+            // The user's merge-commands skill reads this (ClaudeSkill.MergeCommandsText); it was a button on a project's
+            // line until 2026-12-16.
+            new("task", "merge-commands [--repo <owner/name>]",
+                "the pull requests your tasks ask you to merge, with links, and the gh commands that merge them\n"
+                + "      (Rebase and merge), as text; --repo keeps one repository's. Prints them; merges nothing"),
             new("task", "list [--closed|--waiting] [--brief]",
                 "the open tasks in the bar's order (waiting on you, then done, then quadrants I to IV, each in its\n"
                 + "      own order), as JSON: id, title, workspace, status, statusLine, waitsToStart (why its start or\n"
@@ -458,9 +463,6 @@ public static class ControlUsage
                 + "      \"Add the suggested projects\")"),
             new("project", "open <name>", "show a project's tasks under its line in the Inbox (a click on the line)"),
             new("project", "fold <name>", "fold a project's tasks behind its line again"),
-            new("project", "merge-commands <name>",
-                "the line's \"Merge commands\": the project's pull requests waiting on your merge, with links, and the\n"
-                + "      gh commands that merge them. Prints them; merges nothing"),
         ]),
         new("Goals", [
             new("goal", "list [--week [<date>] | --month [<date>] | --all]",

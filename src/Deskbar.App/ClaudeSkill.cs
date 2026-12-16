@@ -115,6 +115,10 @@ static class ClaudeSkill
 
             var folder = Path.Combine(claude, "skills", "deskbar");
             var file = Path.Combine(folder, "SKILL.md");
+            // The merge-commands skill (MergeCommandsText), beside it: written while sessions keep tasks, since it reads
+            // the task list, and taken away by the same rules as the deskbar skill.
+            var mergeFolder = Path.Combine(claude, "skills", MergeCommandsSkill);
+            var mergeFile = Path.Combine(mergeFolder, "SKILL.md");
             var scripts = new HookScripts(Path.Combine(deskbarFolder, HookScriptName), Path.Combine(deskbarFolder, TaskHookScriptName),
                 Path.Combine(deskbarFolder, WaitHookScriptName), Path.Combine(deskbarFolder, PermissionHookScriptName),
                 Path.Combine(deskbarFolder, MailHookScriptName), Path.Combine(deskbarFolder, RetryHookScriptName));
@@ -126,10 +130,13 @@ static class ClaudeSkill
                 // Deskbar's own, finds its command differs, and replaces it with this one.
                 var hooksInstalled = InstallHooks(scripts, settings, tasks, ClaudeHooks.ImagesRule(deskbarFolder), waiter, permissions, startWaiter);
                 Write(folder, file, hooksInstalled, tasks);
+                if (tasks) WriteText(mergeFolder, mergeFile, MergeCommandsText(UpdateService.DisplayVersion));
+                else Remove(mergeFolder, mergeFile);
             }
             else
             {
                 Remove(folder, file);
+                Remove(mergeFolder, mergeFile);
                 // The script goes only once no entry points at it (a settings file left alone keeps its entries).
                 if (ClaudeHooks.Sync(false, tasks, settings, HookCommand(scripts.Ask), HookCommand(scripts.Task), ClaudeHooks.ImagesRule(deskbarFolder),
                         HookCommand(scripts.Wait), mailCommand: HookCommand(scripts.Mail), retryCommand: HookCommand(scripts.Retry)))
@@ -620,9 +627,12 @@ static class ClaudeSkill
         File.WriteAllText(path, text);
     }
 
-    static void Write(string folder, string file, bool hooksInstalled, bool tasks)
+    static void Write(string folder, string file, bool hooksInstalled, bool tasks) =>
+        WriteText(folder, file, Text(UpdateService.DisplayVersion, hooksInstalled, tasks));
+
+    // Any of Deskbar's skill files: rewritten only when its text differs (each version's text names it).
+    static void WriteText(string folder, string file, string text)
     {
-        var text = Text(UpdateService.DisplayVersion, hooksInstalled, tasks);
         if (File.Exists(file) && File.ReadAllText(file) == text) return;
         Directory.CreateDirectory(folder);
         File.WriteAllText(file, text, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
@@ -898,6 +908,52 @@ static class ClaudeSkill
         var newLine = section.Contains('\r') ? "\r\n" : "\n";
         return section + newLine + newLine;
     }
+
+    // THE MERGE-COMMANDS SKILL (Petre, 2026-12-16, of the Merge commands button on a project's line in the Inbox: "make this
+    // a skill, userlevel, for each repo, instead of this button"). The button listed the pull requests a project's tasks
+    // asked him to merge and the gh command for each (Core's MergeCommands); as a skill in ~/.claude/skills it is there in
+    // every repo's sessions, typed as /merge-commands or picked up when he asks what waits on his merge, and it narrows the
+    // list to the repo the session works in. The list still comes from Deskbar (`task merge-commands`), since only the task
+    // list knows which pull requests were ASKED to be merged, which a session on a server reaches too (the command is
+    // carried to the PC that keeps the list). Without Deskbar it falls back to GitHub's own view of green pull requests,
+    // and says so. It never merges: the rule every repository here keeps is that only he does.
+    internal const string MergeCommandsSkill = "merge-commands";
+
+    internal static string MergeCommandsText(string version) =>
+        $$"""
+        ---
+        name: {{MergeCommandsSkill}}
+        description: Use when the user asks for merge commands, asks which pull requests wait on their merge or are ready to merge, or wants the gh commands that merge them, in this repo or in every repo. Deskbar's task list knows which pull requests the user's Claude sessions asked them to merge.
+        ---
+
+        # Merge commands
+
+        {{Marker}} {{version}}. It rewrites this file when it updates, so edits here are lost. It is there while
+        Claude Code sessions keep their tasks in Deskbar's task list.
+
+        Deskbar knows which pull requests the user's sessions asked them to merge: a session asks once its pull request
+        is open and its checks are green, and the ask goes away once the pull request is merged or closed. This skill
+        shows those, with the gh command that merges each with "Rebase and merge".
+
+        Never run the commands yourself, and never merge a pull request in any other way: merging is the user's.
+
+        1. Find the repository you are in: `gh repo view --json nameWithOwner --jq .nameWithOwner`. Leave it out when
+           the user asks for every repo, or when you are not in a GitHub repository.
+        2. Run `deskbar.cmd task merge-commands --repo <owner/name>` (or without `--repo` for every repo):
+           - PowerShell: `& "$env:APPDATA\Deskbar\deskbar.cmd" task merge-commands --repo <owner/name>`
+           - Git Bash: `"$APPDATA/Deskbar/deskbar.cmd" task merge-commands --repo <owner/name>`
+        3. Show the user what it prints: each pull request as a link they can click, `[<repo> #<n>](<url>)`, with its
+           task's title, then every command together in one fenced `bash` block, so they can copy it whole.
+        4. When nothing in this repo waits on their merge, say so in one line, then run it once without `--repo` and
+           say how many wait elsewhere, if any.
+
+        If Deskbar is not running (the file is missing or the exit code is 2), ask GitHub instead:
+        `gh pr list --state open --json number,title,url,isDraft,mergeable,statusCheckRollup`, and keep the pull
+        requests that are not drafts, are MERGEABLE, and whose every check concluded SUCCESS, NEUTRAL or SKIPPED. Say
+        that these are the green ones, not necessarily the ones a session asked the user to merge. The command for
+        each is `gh pr merge <n> --repo <owner/name> --rebase`.
+
+        """;
 
     // The skill. Written for a Claude session, not for a person: what Deskbar is in two sentences, then the three
     // commands a session needs, each with the one mistake that has cost time here (a move without --no-follow took
