@@ -141,6 +141,9 @@ public static partial class RepoWatch
         IReadOnlyList<PullFacts> facts) =>
         facts
             .Where(f => f.State == PullRequestState.Merged && f.BaseRef == red.Branch && f.ViewerDidAuthor && f.MergedAt is { } at && at > red.At
+                // Opened after main went red too (review finding), as FixOpen dates its pull request: a feature the
+                // owner opened before is no fix. Merges the owner already heard about as its own are in Landed (below).
+                && f.CreatedAt is { } opened && opened > red.At
                 && !red.Landed.Contains(f.Link.Key)
                 && flying.Any(x => x.Task.Id == owner && x.Link.Key == f.Link.Key && !IsDeployOf(x.Task, f.Link)))
             .DistinctBy(f => f.Link.Key)
@@ -173,6 +176,10 @@ public static partial class RepoWatch
     static (Maybe<RedMain> Red, IReadOnlyList<WatchNudge> Nudges) ReleaseBlocked(RepoWatchState state, TaskBoard board, string repository,
         RedMain red, IReadOnlyList<(TaskItem Task, PullRequestLink Link)> flying, IReadOnlyList<PullFacts> facts, IReadOnlySet<Guid> nudgedNow)
     {
+        // NOBODY OWNS THE FIX YET (review finding): "leave it to the owner" would name nobody, and a merged waiter on the
+        // list could then be handed the fix by the heir rule though its merge came after the red (task 3a29edc2). Told
+        // once an owner or an awaited culprit exists, since this runs every poll.
+        if (red.Owner.HasNoValue && red.Awaits.HasNoValue) return (red, []);
         var followed = state.Following
             .Where(m => RepositoryOf(m.Link) == repository && m.Base == red.Branch)
             .Select(m => (m.TaskId, m.Link.Key))
@@ -187,6 +194,10 @@ public static partial class RepoWatch
                 && !red.Told.Any(t => t.TaskId == s.TaskId && t.Link.Key == s.Link.Key))
             .DistinctBy(s => (s.TaskId, s.Link.Key))
             .ToArray();
+        // A waiter told about its open pull request, which merged since (review finding): it already waits, so it hears
+        // nothing now, but at green it is told to carry on after its merge, not to rerun a merged pull request's checks.
+        var mergedKeys = facts.Where(f => f.State == PullRequestState.Merged && f.BaseRef == red.Branch).Select(f => f.Link.Key).ToHashSet();
+        red = red with { Told = red.Told.Select(t => !t.Merged && mergedKeys.Contains(t.Link.Key) ? t with { Merged = true } : t).Distinct().ToValueList() };
         if (blocked.Length == 0) return (red, []);
         var nudges = blocked
             .Where(s => !nudgedNow.Contains(s.TaskId) && board.Tasks.FirstOrDefault(t => t.Id == s.TaskId) is { IsSnoozed: false })
@@ -290,6 +301,8 @@ public static partial class RepoWatch
             var inherited = carried with
             {
                 Owner = next, Awaits = Maybe<Guid>.None, Held = Maybe<string>.None, Told = carried.Told.Where(s => s.TaskId != next).ToValueList(),
+                // Its merges it waited with were never a fix (review finding): FixLanded must not call them "your fix".
+                Landed = carried.Landed.Concat(carried.Told.Where(s => s.TaskId == next && s.Merged).Select(s => s.Link.Key)).Distinct().ToValueList(),
             };
             var heirText = culprit.HasValue
                 ? $"Main is still red: {RedWords(inherited)}, and {BrokeWords(culprit.Value.Merge)}, so you own its fix. {OwnerDuty(head.Branch)}"
@@ -519,7 +532,12 @@ public static partial class RepoWatch
         {
             // Review finding: a snoozed or closed task cannot own the fix; it waits like any other, and an heir is found later.
             if (red.Owner.HasNoValue && (board is null || CanOwn(board, merge.TaskId)) || red.Owner.HasValue && red.Owner.Value == merge.TaskId)
-                return (state with { RedMains = Updated(state.RedMains, [KeyValuePair.Create(repository, red with { Owner = merge.TaskId, Awaits = Maybe<Guid>.None })]) },
+                return (state with { RedMains = Updated(state.RedMains, [KeyValuePair.Create(repository, red with
+                    {
+                        Owner = merge.TaskId, Awaits = Maybe<Guid>.None,
+                        // The merge that made it the owner is not its fix (review finding), so FixLanded skips it.
+                        Landed = red.Landed.Append(merge.Link.Key).Distinct().ToValueList(),
+                    })]) },
                     $" Main is red with it ({RedWords(red)}) and you own its fix. {OwnerDuty(red.Branch)}");
             // Merged (task 53e2e06b): its green nudge says to carry on after the merge, not to rerun a pull request's checks.
             var stood = new StoodDown(merge.TaskId, merge.Link) { Merged = true };

@@ -736,8 +736,13 @@ public sealed class RepoWatchRedMainTests
             [Open(Pr2, HeadChecks.Pending, RedMain), Merged(Pr3, Now.AddMinutes(10), "3333333aaa", ("build", CheckState.Failed))], later);
 
         Assert.True(step.State.RedMains[Repository].Owner.HasNoValue);
-        // It is not made the owner; it hears only that its release waits on the red main (report #123, ReleaseBlocked).
-        Assert.DoesNotContain(step.Nudges, n => n.TaskId == ids[1] && n.Text.Contains("you own"));
+        Assert.DoesNotContain(step.Nudges, n => n.TaskId == ids[1]);
+        // Nor a poll later (review finding): with nobody owning the fix, its merge is not put on the waiting list, from
+        // which the heir rule would hand it the fix.
+        var next = RepoWatch.Poll(step.State, board, Repository,
+            [Open(Pr2, HeadChecks.Pending, RedMain), Merged(Pr3, Now.AddMinutes(10), "3333333aaa", ("build", CheckState.Failed))], later.AddMinutes(1));
+        Assert.True(next.State.RedMains[Repository].Owner.HasNoValue);
+        Assert.DoesNotContain(next.Nudges, n => n.TaskId == ids[1]);
     }
 
     // A red main restored with its owner, as on personalized-health on 2026-12-15 (red since 10:45Z, owned by one task).
@@ -762,7 +767,7 @@ public sealed class RepoWatchRedMainTests
     public void TheOwnerHearsOnceThatMainIsStillRedAfterItsFix()
     {
         var (board, ids) = Board(Pr1);
-        var fix = Merged(Pr1, Now.AddMinutes(-30), "fix0000001", ("build", CheckState.Other)) with { Main = StillRed };
+        var fix = Merged(Pr1, Now.AddMinutes(-30), "fix0000001", ("build", CheckState.Other)) with { Main = StillRed, CreatedAt = Now.AddHours(-1) };
 
         var step = Poll(OwnedRed(ids[0]), board, fix);
 
@@ -782,6 +787,7 @@ public sealed class RepoWatchRedMainTests
     [InlineData("before")]
     [InlineData("colleague")]
     [InlineData("running")]
+    [InlineData("opened before")]
     public void OnlyTheOwnersOwnMergeAfterTheRedOnARedHeadIsAFixThatLanded(string why)
     {
         var (board, ids) = Board(Pr1);
@@ -790,6 +796,7 @@ public sealed class RepoWatchRedMainTests
         {
             Main = why == "running" ? running : StillRed,
             ViewerDidAuthor = why != "colleague",
+            CreatedAt = why == "opened before" ? Now.AddHours(-8) : Now.AddHours(-1),
         };
 
         var step = Poll(OwnedRed(ids[0]), board, fix);
@@ -804,7 +811,7 @@ public sealed class RepoWatchRedMainTests
     {
         var (board, ids) = Board(Pr1);
         var asking = board.Ask(ids[0], "Merge it?", Now).Value;
-        var fix = Merged(Pr1, Now.AddMinutes(-30), "fix0000001") with { Main = StillRed };
+        var fix = Merged(Pr1, Now.AddMinutes(-30), "fix0000001") with { Main = StillRed, CreatedAt = Now.AddHours(-1) };
 
         var held = Poll(OwnedRed(ids[0]), asking, fix);
         Assert.Empty(held.Nudges);
@@ -851,5 +858,38 @@ public sealed class RepoWatchRedMainTests
         var step = Poll(state, board, merge);
 
         Assert.Equal(followed, step.Nudges.Any(n => n.TaskId == ids[1] && n.Text.Contains("its release waits")));
+    }
+
+    // Review finding: a waiter told about its open pull request, which then merges onto the red main, hears nothing more
+    // now, and at green is told to carry on after its merge rather than to rerun a merged pull request's checks.
+    [Fact]
+    public void AnOpenWaiterWhoseMergeLandsIsToldToCarryOnAtGreen()
+    {
+        var (board, ids) = Board(Pr1, Pr2);
+        var merge = Merged(Pr2, Now.AddMinutes(-5), "merge00002") with { Main = StillRed };
+
+        var red = Poll(OwnedRed(ids[0], new StoodDown(ids[1], Pr2)), board, merge);
+        Assert.DoesNotContain(red.Nudges, n => n.TaskId == ids[1]);
+        Assert.Equal([new StoodDown(ids[1], Pr2) { Merged = true }], red.State.RedMains[Repository].Told);
+
+        var green = Poll(red.State, board, merge with { Main = GreenMain });
+        Assert.Contains("Deskbar #2 is merged, so the green main carries it", Assert.Single(green.Nudges, n => n.TaskId == ids[1]).Text);
+    }
+
+    // Review finding: an heir whose own merge waited on the red main is not told that merge was its fix.
+    [Fact]
+    public void AnHeirsWaitingMergeIsNotItsFix()
+    {
+        var (board, ids) = Board(Pr1, Pr2);
+        var merge = Merged(Pr2, Now.AddMinutes(-30), "merge00002") with { Main = StillRed, CreatedAt = Now.AddHours(-1) };
+        var told = Poll(OwnedRed(ids[0]), board, merge);
+        Assert.Contains("its release waits", Assert.Single(told.Nudges, n => n.TaskId == ids[1]).Text);
+        var ownerGone = board.SetStatus(ids[0], TaskStatus.Done, Now).Value;
+
+        var heir = Poll(told.State, ownerGone, merge);
+
+        var text = Assert.Single(heir.Nudges, n => n.TaskId == ids[1]).Text;
+        Assert.Contains("so you do now", text);
+        Assert.Empty(Poll(heir.State, ownerGone, merge).Nudges);
     }
 }
