@@ -84,9 +84,15 @@ public static class TaskLink
     /// order; None when it carries none. Sessions put their own task's link atop what they open, so in a colleague's
     /// thread the first one is the colleague's task for it (TaskIssueBody.LinkedTaskOf, Deskbar task 5af45e5c).
     /// </summary>
-    public static Maybe<Guid> FirstFullIdIn(string? text) =>
-        text is { Length: > 0 } && FullWebLink.Match(text) is { Success: true } match && Guid.TryParse(match.Groups["id"].Value, out var id)
-            ? id
+    // `except`: ids to pass over (review of Deskbar task 5af45e5c: the tasks a "Fixes [task ...]" line names, FixLinks.InBody,
+    // which the briefing has sessions write in a pull request's body, often above their own link).
+    public static Maybe<Guid> FirstFullIdIn(string? text, IReadOnlyCollection<Guid>? except = null) =>
+        text is { Length: > 0 }
+        && FullWebLink.Matches(text)
+            .Select(m => Guid.TryParse(m.Groups["id"].Value, out var id) ? id : Guid.Empty)
+            .FirstOrDefault(id => id != Guid.Empty && except?.Contains(id) != true) is var first
+        && first != Guid.Empty
+            ? first
             : Maybe<Guid>.None;
 
     // What a click on a link says when this PC's board has no task with its id (task df176d67). Every Deskbar keeps its
