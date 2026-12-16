@@ -435,6 +435,23 @@ public static class ControlUsage
                 "hand a task's deploy check to Deskbar: it reads each page's commit every 5 minutes and reports the\n"
                 + "      deploy once the commit holds the task's merged pull requests (the session's form, by the task's id)"),
         ]),
+        // Settings' Projects block and the project line in the Inbox (RemoteControl.Projects.cs, Tasks/TaskProjects.cs).
+        new("Projects", [
+            new("project", "list", "every project as JSON: name, its workspaces, whether it is open in the Inbox"),
+            new("project", "set <name> <workspace>...",
+                "make a project hold exactly these workspaces, each taken out of any other project (a project groups\n"
+                + "      the Inbox's tasks of its workspaces under one line at the top)"),
+            new("project", "remove <name>", "remove a project; its workspaces' tasks show in the Inbox as before"),
+            new("project", "rename <name> <new name>", "rename a project"),
+            new("project", "suggest [--apply]",
+                "the suggested projects resolved against the bar's workspaces; --apply adds those it can (Settings'\n"
+                + "      \"Add the suggested projects\")"),
+            new("project", "open <name>", "show a project's tasks under its line in the Inbox (a click on the line)"),
+            new("project", "fold <name>", "fold a project's tasks behind its line again"),
+            new("project", "merge-commands <name>",
+                "the line's \"Merge commands\": the project's pull requests waiting on your merge, with links, and the\n"
+                + "      gh commands that merge them. Prints them; merges nothing"),
+        ]),
         new("Goals", [
             new("goal", "list [--week [<date>] | --month [<date>] | --all]",
                 "this month's then this week's goals as JSON: id, title, kind (week or month), period (its first day),\n"

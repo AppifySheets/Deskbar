@@ -766,6 +766,15 @@
                                  VerticalScrollBarVisibility="Auto" LostFocus="OnTeamIntakeLostFocus"/>
                         <TextBlock TextWrapping="Wrap" Margin="0,2,0,0" Opacity="0.75"
                                    Text="Deskbar takes new issues labelled claude with no assignee in these repositories: it assigns them to your GitHub login, says so on the issue, and starts a task on them. Issues and pull requests assigned to you with the label are taken in any repository."/>
+                        <!-- PROJECTS (step 1 of the project assistant design, 2026-12-16; ManageWindow.Projects.cs; Core's
+                             TaskProjects and InboxProjects; AppState.Projects). A project is a name and a set of workspaces;
+                             the Inbox folds each project's tasks under one line at the top. The rows are built in code: one per
+                             project (name, workspaces, Save, Remove), a blank one to add, and the suggested projects' button,
+                             which only ever adds what it is asked to. `deskbar.cmd project` is its twin. -->
+                        <TextBlock Text="Projects" FontWeight="SemiBold" Margin="0,14,0,0"/>
+                        <TextBlock TextWrapping="Wrap" Margin="0,2,0,0" Opacity="0.75"
+                                   Text="A project groups workspaces. The Inbox shows one line per project at the top, with what waits on you there and the first things to do, and folds the project's tasks under it until you click it. A workspace can be in one project; one in none shows in the Inbox as before. Type the workspaces' names separated by commas."/>
+                        <StackPanel x:Name="ProjectsPanel" Margin="0,6,0,0"/>
                         <!-- TASK ISSUES ON GITHUB (spec docs/superpowers/specs/2026-12-10-task-issue-design.md, "Which repository,
                              and when the issue is opened"; ManageWindow.TaskIssues.cs; AppState.TaskIssueSwitches). The rows are
                              built in code: one three-state checkbox per owner and per repository (checked on, unchecked off,

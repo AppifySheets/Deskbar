@@ -234,6 +234,8 @@ public partial class TasksWindow
           + $"{string.Join(',', view.HeldTasks.Select(t => $"{t.Id}{t.Mark}{t.Title}"))}|"
           // The folded workspaces (task 3bec9b6d): a caption's click moves no line in the view, only what is drawn.
           + $"{string.Join(',', FoldedFor(view).Folded.Order())}|"
+          // The projects' lines (InboxProjects): a rename, or a waiting task moving to another tab, changes a line's words.
+          + $"{string.Join(',', view.Projects.Select(ProjectSignature))}|"
           + string.Join(',', inbox.Lines.Select(l => $"{l.Id}{l.Tab}{l.Section}{l.Mark}{l.Since:O}{l.Nested}{l.Linked}{l.Group}"))
           // The Recent tab's lines (task 21476d41): midnight moves a line from "Today" to "Yesterday" with no other
           // line changing, so their sections are part of the signature too. Since task 2a38121c a copy's time is its
@@ -281,6 +283,9 @@ public partial class TasksWindow
         // member's caption and lines, so "hidden" reads the workspace's fold and its group's.
         var groupOf = GroupOfFor(view);
         bool Hidden(InboxLine l) => InboxWorkspaceGroups.Folded(l, folded, groupOf);
+        // A project's line is drawn even when its project is the only one in the tab (InboxProjects): it is the only way
+        // to fold the project again, and it carries the counts, the do-next list and the actions.
+        bool IsProject(Guid group) => view.Projects.Any(p => p.Project == group);
         Maybe<Guid> GroupOfLine(InboxLine l) => l.Group is { HasValue: true, Value: var ws } ? groupOf(ws) : Maybe<Guid>.None;
         var drawnBelow = lines.Where(l => !Hidden(l) && Drawn(l).Nested).Select(l => l.Id).ToHashSet();
         var underWorkspace = false;
@@ -294,12 +299,15 @@ public partial class TasksWindow
         var afterGroupCaption = false;
         foreach (var (line, index) in lines.Select((l, i) => (l, i)))
         {
-            if (inbox.Tabbed && InboxWorkspaceGroups.GroupCaptionAt(lines, index, groupOf, folded) is { HasValue: true, Value: var groupRun })
+            if (inbox.Tabbed && InboxWorkspaceGroups.GroupCaptionAt(lines, index, groupOf, folded, IsProject) is { HasValue: true, Value: var groupRun })
             {
                 var foldedGroup = folded.Contains(groupRun.Group);
                 rails.EndAll(Rows.Children.Count);
                 groupCaptions.Add(Rows.Children.Count);
-                Rows.Children.Add(GroupCaption(view, groupRun, foldedGroup, Rows.Children.Count > 0));
+                // A project's line (Core's InboxProjects) in a group caption's place, with its counts, do-next and actions.
+                Rows.Children.Add(view.Projects.TryFirst(p => p.Project == groupRun.Group) is { HasValue: true, Value: var project }
+                    ? ProjectCaption(view, project, groupRun, foldedGroup, Rows.Children.Count > 0)
+                    : GroupCaption(view, groupRun, foldedGroup, Rows.Children.Count > 0));
                 // The group's line runs beside its members' blocks, under its caption; a folded group has none to run by.
                 if (!foldedGroup) rails.StartGroup(Rows.Children.Count, groupRun.Group, GroupPlace(view, groupRun.Group).Map(p => p.Colour).GetValueOrDefault(null));
                 // Only an open group is followed by its first member's caption; after a folded one comes the next block,
@@ -990,7 +998,17 @@ public partial class TasksWindow
     IReadOnlySet<Guid> FoldedNow(TasksView view)
     {
         var (folded, unfold) = FoldedFor(view);
-        if (unfold.Count > 0 && Actions?.FoldWorkspace is { } fold) Dispatcher.BeginInvoke(() => unfold.ToList().ForEach(key => fold(key, false)));
+        // A project (Core's InboxProjects) is opened for the draw only, not saved open, when the line it hides is the open
+        // page's: opening a task from its do-next list shows the task's line while its page is open, and the project folds
+        // again once the page closes, so the Inbox stays one line per project. A task just added (the glow) opens its
+        // project for good (review finding: the glow is cleared after one draw, and the new line would fold away under the
+        // selection on the next pulse). A workspace or bar group is unfolded for good, as before.
+        var groupOf = GroupOfFor(view);
+        var glowKeys = view.Inbox is { } inbox && inboxGlowPending is Guid glowing
+            ? inbox.Lines.Where(l => l.Id == glowing).SelectMany(l => InboxWorkspaceGroups.FoldsHiding(l, view.FoldedWorkspaces, groupOf)).ToHashSet()
+            : [];
+        var saved = unfold.Where(key => !view.Projects.Any(p => p.Project == key) || glowKeys.Contains(key)).ToArray();
+        if (saved.Length > 0 && Actions?.FoldWorkspace is { } fold) Dispatcher.BeginInvoke(() => saved.ToList().ForEach(key => fold(key, false)));
         return folded;
     }
 

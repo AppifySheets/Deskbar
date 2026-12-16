@@ -1,0 +1,81 @@
+using CSharpFunctionalExtensions;
+using Deskbar.Core.Tasks;
+
+namespace Deskbar.Core.Control;
+
+// `deskbar.cmd project ...`: the remote twin of Settings' Projects block and of the project line in the Inbox (step 1 of
+// the project assistant design, 2026-12-16; Tasks/TaskProjects.cs has the model, Tasks/InboxProjects.cs the Inbox side).
+// Projects take workspace NAMES here and are kept by id, so a workspace renamed later stays in its project.
+//   list                          every project as JSON: name, workspaces, open
+//   set <name> <workspace>...     make the project hold exactly these workspaces (taken out of any other project)
+//   remove <name>                 remove a project; its workspaces go back to the Inbox as before
+//   rename <name> <new name>      rename a project
+//   suggest [--apply]             the first guess from the design (TaskProjects.Suggested), resolved against the bar;
+//                                 --apply adds the ones it can. Nothing is ever seeded without this or Settings' button
+//   open|fold <name>              the click on a project's line in the Inbox: show or hide its tasks
+//   merge-commands <name>         the line's Merge commands action: the pull requests waiting on his merge, and the
+//                                 gh commands that merge them. Prints them; never merges anything
+public sealed partial class RemoteControl
+{
+    ControlReply Project(string[] rest) => rest switch
+    {
+        ["list"] => Success(ProjectsAsJson()),
+        ["set", var name, .. var workspaces] when workspaces.Length > 0 => ProjectSet(name, workspaces),
+        ["remove", var name] => SaveProjects(TaskProjects.Remove(manager.State.Projects, name)),
+        ["rename", var name, var newName] => SaveProjects(TaskProjects.Rename(manager.State.Projects, name, newName)),
+        ["suggest"] => Success(Suggestions()),
+        ["suggest", "--apply"] => SaveProjects(Result.Success(TaskProjects.WithSuggested(manager.State.Projects,
+            TaskProjects.Suggest(manager.State.Projects, name => FindWorkspace(name).Map(w => w.Id)), Guid.NewGuid))),
+        ["open", var name] => ProjectOpen(name, true),
+        ["fold", var name] => ProjectOpen(name, false),
+        ["merge-commands", var name] => ProjectMergeCommands(name),
+        _ => ControlReply.Fail($"Wrong arguments for project.\n{ProjectUsage()}"),
+    };
+
+    // Every workspace must exist, or nothing changes (as `move` refuses when one selector does not match).
+    ControlReply ProjectSet(string name, string[] workspaces) =>
+        workspaces.Select(WorkspaceNamed).Combine("\n")
+            .Bind(found => TaskProjects.Set(manager.State.Projects, name, found.Select(w => w.Id).ToArray(), Guid.NewGuid))
+            .Match(projects => SaveProjects(Result.Success(projects)), ControlReply.Fail);
+
+    ControlReply SaveProjects(Result<IReadOnlyList<TaskProject>> projects) =>
+        projects.Bind(list => manager.SaveProjects(list)).Match(() => Success(ProjectsAsJson()), ControlReply.Fail);
+
+    ControlReply ProjectOpen(string name, bool open) =>
+        TaskProjects.Named(manager.State.Projects, name).ToResult($"There is no project named '{name}'. `project list` lists them.")
+            .Bind(project => manager.SaveInboxOpenProjects(open
+                ? [.. manager.State.InboxOpenProjects, project.Id]
+                : manager.State.InboxOpenProjects.Where(id => id != project.Id).ToArray()))
+            .Match(() => Success(ProjectsAsJson()), ControlReply.Fail);
+
+    // The same pull requests the Inbox's action lists (MergeCommands.Ready over the project's tasks), read off the board.
+    ControlReply ProjectMergeCommands(string name)
+    {
+        if (tasks is not { } service) return ControlReply.Fail("Tasks are not available");
+        return TaskProjects.Named(manager.State.Projects, name).ToResult($"There is no project named '{name}'. `project list` lists them.")
+            .Map(project => MergeCommands.Text(project.Name, MergeCommands.Ready(service.Board.Tasks
+                .Where(t => t.WorkspaceId.Map(project.Workspaces.Contains).GetValueOrDefault(false)))))
+            .Match(text => new ControlReply(ControlReply.Ok, text), ControlReply.Fail);
+    }
+
+    // One project per entry, its workspaces by name (an id the bar no longer has is left out), and whether it is open in
+    // the Inbox.
+    object ProjectsAsJson() => manager.State.Projects.Select(p => new
+    {
+        name = p.Name,
+        workspaces = p.Workspaces.Select(id => manager.State.Workspaces.TryFirst(w => w.Id == id).Map(w => w.Name))
+            .Where(n => n.HasValue).Select(n => n.Value).ToArray(),
+        open = manager.State.InboxOpenProjects.Contains(p.Id),
+    }).ToArray();
+
+    object Suggestions() => TaskProjects.Suggest(manager.State.Projects, name => FindWorkspace(name).Map(w => w.Id)).Select(s => new
+    {
+        name = s.Name,
+        adds = s.Adds,
+        workspaces = s.Workspaces.Select(id => manager.State.Workspaces.First(w => w.Id == id).Name).ToArray(),
+        skipped = s.Skipped,
+    }).ToArray();
+
+    static string ProjectUsage() => string.Join("\n", ControlUsage.Sections.SelectMany(s => s.Commands)
+        .Where(c => c.Verb == "project").Select(c => $"usage: deskbar.cmd project {c.Arguments}"));
+}

@@ -46,7 +46,10 @@ public partial class TasksWindow
     {
         var groups = view.Places.Where(p => !p.IsGroup && !p.Recent && p.Workspace.HasValue && p.Group is not null)
             .GroupBy(p => p.Workspace.Value).ToDictionary(g => g.Key, g => g.First().Group!.Value);
-        return workspace => groups.TryGetValue(workspace, out var group) ? group : Maybe<Guid>.None;
+        // A workspace in a project answers its project (Core's InboxProjects): the project's line is drawn where a group's
+        // caption would be, and a bar group's caption is never drawn inside a project.
+        return workspace => view.ProjectOfWorkspace.TryGetValue(workspace, out var project) ? project
+            : groups.TryGetValue(workspace, out var group) ? group : Maybe<Guid>.None;
     }
 
     // The group's entry in the bar's order: its name and colour.

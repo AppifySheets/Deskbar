@@ -895,7 +895,11 @@ public sealed partial class TasksBoard : IDisposable
         // to the front change only Answer and AnsweredAt.
         + $"|{manager.State.Manager?.Answer}|{manager.State.Manager?.AnsweredAt}"
         // The user's messages on the manager's page (task 6c4c067f): a send changes only Messages, and the page must draw it.
-        + $"|{manager.State.Manager?.Messages?.Count}|{manager.State.Manager?.Messages?.LastOrDefault()?.Id}";
+        + $"|{manager.State.Manager?.Messages?.Count}|{manager.State.Manager?.Messages?.LastOrDefault()?.Id}"
+        // The projects and which are open (InboxProjects): `deskbar.cmd project` and Settings change only these, and the
+        // Inbox's project lines must follow (review finding).
+        + "|" + string.Join('|', manager.State.Projects.Select(p => $"{p.Id}{p.Name}{string.Join(';', p.Workspaces)}"))
+        + "|" + string.Join(',', manager.State.InboxOpenProjects);
 
     /// <summary>
     /// The window's handle, created if it is not yet: what the App pins to every desktop, opts out of the window list
@@ -1738,6 +1742,15 @@ public sealed partial class TasksBoard : IDisposable
     /// </summary>
     public void FoldWorkspace(Guid key, bool fold)
     {
+        // A project's line (InboxProjects) folds the other way round: projects start folded, so the OPEN ones are kept.
+        if (manager.State.Projects.Any(p => p.Id == key))
+        {
+            var open = manager.State.InboxOpenProjects;
+            if (open.Contains(key) != fold) return;
+            _ = manager.SaveInboxOpenProjects(fold ? open.Where(k => k != key).ToArray() : [.. open, key]);
+            Refresh();
+            return;
+        }
         var folded = manager.State.InboxFoldedWorkspaces;
         if (folded.Contains(key) == fold) return;
         _ = manager.SaveInboxFoldedWorkspaces(fold ? [.. folded, key] : folded.Where(k => k != key).ToArray());

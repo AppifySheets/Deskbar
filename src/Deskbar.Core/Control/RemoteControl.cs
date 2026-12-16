@@ -260,6 +260,7 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
         ("tasks-window", ["sort", var how]) => TasksWindowSort(how),
         ("tasks-window", [var state]) => TasksWindow(state),
         ("goal", _) => Goal(rest),
+        ("project", _) => Project(rest),
         // Bookmarks (RemoteControl.Bookmarks.cs); BookmarkArguments prints the usage lines for a malformed one.
         ("bookmark", _) => BookmarkCommand(rest),
         // A bare `tasks-window` (or one with too many words) gets its own usage line, not the whole usage.

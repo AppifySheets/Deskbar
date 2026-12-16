@@ -902,6 +902,17 @@ public sealed record AppState(
     // so a reload would never equal what was saved. An empty default, so an older file loads with nothing folded.
     public IReadOnlyList<Guid> InboxFoldedWorkspaces { get; init; } = [];
 
+    // The projects (step 1 of the project assistant design, 2026-12-16; Tasks/TaskProjects.cs has the model): each a name
+    // and a set of the bar's workspaces by id, in the order their lines are drawn at the top of the Inbox
+    // (InboxProjects). Set from Settings or `deskbar.cmd project set`; nothing is seeded, so an older file loads with none
+    // and the Inbox is drawn as before.
+    public IReadOnlyList<TaskProject> Projects { get; init; } = [];
+
+    // The projects open in the Inbox (InboxProjects): a project's tasks are folded under its line by default, and a click
+    // on the line opens it until the next click. The OPEN ones are kept, not the folded ones, so a project starts folded.
+    // A project that is gone leaves an id nothing reads, as a gone workspace does in InboxFoldedWorkspaces.
+    public IReadOnlyList<Guid> InboxOpenProjects { get; init; } = [];
+
     // Whether the manager's docked panel makes room (task 4c4a78ce, the owner: "manager should have a checkbox for whether
     // it's on top of other windows or has other windows readjust their sizes; it should be off by default, meaning it should
     // cover the windows, not have them resize"). Off, the panel sits over the windows on the edge, topmost, and reserves
