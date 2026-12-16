@@ -668,6 +668,8 @@ static class ClaudeSkill
     // gets the Run button (Deskbar task 5b367f87, CommandRun) and sends its output back as the answer. Sessions were not
     // told the button existed, so an iam.ge session still opened the migrations folder in Explorer and waited for a
     // screenshot (Deskbar task 0debea79); the bullet and the briefing's ask line (SessionBriefing.Commands) now say so.
+    // A hosted session's block runs on its server, headless, in its folder there (Deskbar task 54972e42: a session on a
+    // server wrote a cd to the user's PC's folder); the bullet says so, as SessionBriefing.HostedRunLine does.
     // Questions with a few short answers carry answer buttons (--options), because the user would rather click than type
     // (task bd2642d9; AnswerOptions.Lettered is the fallback for lettered choices asked as prose).
     // Deskbar's own bugs are reported unasked with `report --session` (Deskbar task 97354d8c; the reasoning is above the
@@ -741,6 +743,10 @@ static class ClaudeSkill
           in a terminal on the task's workspace, where they answer its prompts (a Y/N, a sign-in), and when it ends
           its output, with the exit code when it failed, comes back to you as their answer. Nothing runs without that
           click. Do not open the folder in Explorer and ask for a screenshot instead.
+          A session that runs on a server (the hook says so) is different: Run executes the block there, on the
+          server, in the session's working folder, with no window, so nothing can answer a prompt. Its `cd` goes to
+          a folder on that server, never one from `task show` that only the user's PC has, and the block must run
+          unattended to the end.
           A command whose output holds a secret (it makes a key or a password, or prints a token) gets the word
           `private` after its shell word, ```pwsh private: the user still sees the output in the terminal, but only
           the exit code comes back to you, so the secret stays out of the task's comments and its GitHub issue.

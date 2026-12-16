@@ -322,6 +322,43 @@ public static class HostedCallArgs
         return result;
     }
 
+    /// <summary>The server's folder a call came from: the value of its last `--from` (`task` puts the caller's there, last), or "".</summary>
+    public static string ServerFolder(IReadOnlyList<string> args) =>
+        Enumerable.Range(0, Math.Max(0, args.Count - 1)).Where(i => args[i] == "--from").Select(i => args[i + 1]).LastOrDefault() ?? "";
+
+    // THE ANSWER'S FOLDER, MADE THE SERVER'S AGAIN (Deskbar task 54972e42). The arguments go one way (Translate above); the
+    // answer to `task show` or `task join` comes back with every session's folder as this PC knows it. A session on a server
+    // read its own entry there, E:\repos\TaskSpaces on the PC that keeps the task list, and handed the user a block starting
+    // `cd /e/repos/TaskSpaces` for the Run button. But Run on a hosted session's ask executes on the server (RemoteRuns,
+    // HostedCommandRuns), where the clone was on D: and there was no E: drive at all. So in the answer the CALLING session's
+    // own entry names its folder on the machine it runs on, the `--from` its call carried. Only its own: the other sessions'
+    // entries stay as this PC knows them, since the caller cannot tell where on some other machine they ran.
+    /// <summary>
+    /// <paramref name="output"/> with the folder of <paramref name="sessionId"/>'s entries in its `sessions` replaced by
+    /// <paramref name="serverFolder"/>; the output unchanged when it is no JSON object with such an entry, or the folder is empty.
+    /// </summary>
+    public static string ReplyForServer(string output, string sessionId, string serverFolder)
+    {
+        if (serverFolder.Length == 0 || !output.TrimStart().StartsWith('{')) return output;
+        try
+        {
+            if (JsonNode.Parse(output) is not JsonObject reply || reply["sessions"] is not JsonArray sessions) return output;
+            var own = sessions.OfType<JsonObject>()
+                .Where(s => s["id"] is JsonValue id && id.TryGetValue<string>(out var value) && value == sessionId && s.ContainsKey("folder"))
+                .ToList();
+            if (own.Count == 0) return output;
+            own.ForEach(s => s["folder"] = serverFolder);
+            // Written back as RemoteControl writes it, indented, with the line end the answer had.
+            return reply.ToJsonString(Indented) + (output.EndsWith('\n') ? "\n" : "");
+        }
+        catch (JsonException)
+        {
+            return output;
+        }
+    }
+
+    static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
+
     static string HookJson(string json, string folder)
     {
         try

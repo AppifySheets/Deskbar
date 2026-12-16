@@ -275,6 +275,42 @@ public class HostedCallsTests
         Assert.Equal(["task", "show"], args);
     }
 
+    // Deskbar task 54972e42: the answer to `task show` gives the calling session its folder on the server, the one a
+    // command handed to the Run button runs in; another session's entry keeps this PC's folder.
+    [Fact]
+    public void The_answer_gives_the_caller_its_folder_on_the_server()
+    {
+        var output = $$"""
+            {
+              "id": "t",
+              "sessions": [
+                { "id": "{{Session}}", "folder": "E:\\repos\\Deskbar", "live": true, "hosted": true },
+                { "id": "other", "folder": "E:\\repos\\Deskbar", "live": false, "hosted": false }
+              ]
+            }
+
+            """;
+        var server = HostedCallArgs.ServerFolder(["task", "show", "--from", @"C:\typed", "--from", @"D:\repos\Deskbar"]);
+
+        var reply = HostedCallArgs.ReplyForServer(output, Session, server);
+
+        var sessions = JsonNode.Parse(reply)!["sessions"]!.AsArray();
+        Assert.Equal(@"D:\repos\Deskbar", (string?)sessions[0]!["folder"]);
+        Assert.Equal(@"E:\repos\Deskbar", (string?)sessions[1]!["folder"]);
+        Assert.EndsWith("\n", reply);
+    }
+
+    [Theory]
+    [InlineData("Joined.")]
+    [InlineData("""{"sessions":[{"id":"other","folder":"E:\\x"}]}""")]
+    [InlineData("{ not json")]
+    public void An_answer_without_the_callers_entry_is_left_alone(string output) =>
+        Assert.Equal(output, HostedCallArgs.ReplyForServer(output, Session, @"D:\repos\Deskbar"));
+
+    [Fact]
+    public void A_call_without_a_folder_leaves_the_answer_alone() =>
+        Assert.Equal("", HostedCallArgs.ServerFolder(["task", "show"]));
+
     // ---- the wire ----
 
     [Fact]

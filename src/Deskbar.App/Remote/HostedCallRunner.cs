@@ -134,10 +134,12 @@ public sealed class HostedCallRunner : IDisposable
         try
         {
             var prepared = await Observable.Start(() => Prepare(server, call, arrived, replay: false), ui);
+            // A run's answer names the calling session's folder as the server knows it (HostedCallArgs.ReplyForServer,
+            // Deskbar task 54972e42): its `task show` must not send it to a folder only this PC has.
             var reply = prepared.Answer.HasValue
                 ? prepared.Answer
                 : prepared.Args.HasValue
-                    ? Maybe.From(await run(prepared.Args.Value).ConfigureAwait(false))
+                    ? Maybe.From(ForServer(await run(prepared.Args.Value).ConfigureAwait(false), call))
                     : Maybe<ControlReply>.None;
             if (reply.HasNoValue) return;
             // The id goes on disk only for a call answered late (review of PR B, finding 5): one the server may have given
@@ -203,6 +205,10 @@ public sealed class HostedCallRunner : IDisposable
             return new(Maybe<IReadOnlyList<string>>.None, ControlReply.Fail($"The PC that owns this task refused the call: {why}."));
         }
     }
+
+    // The answer with the caller's own session entry naming its folder on the server the call came from (see Handle).
+    static ControlReply ForServer(ControlReply reply, ProxyCall call) =>
+        reply with { Output = HostedCallArgs.ReplyForServer(reply.Output, call.SessionId, HostedCallArgs.ServerFolder(call.Args)) };
 
     // A call this PC ran: its reply for repeats within the hour, and, when it was late, its id on disk for replays (V6).
     void Ran(Guid id, ControlReply reply, bool durable)
