@@ -134,7 +134,7 @@ public class UnreadUnderWorkingTests
     {
         var comment = Mine(10, CommentMark.Read, 40);
 
-        Assert.Equal(Now.AddSeconds(40), TasksWindow.StreamAt(comment, [Took(-600), Took(50), Took(20, "other words")]));
+        Assert.Equal(Now.AddSeconds(40), TasksWindow.StreamAt(comment, [Took(-600), Took(50), Took(20, "something else")]));
         Assert.Equal(Now.AddSeconds(40), TasksWindow.StreamAt(comment, []));
         Assert.Equal(Now.AddSeconds(10), TasksWindow.StreamAt(Mine(10, CommentMark.Sent, 40), [Took(12)]));
     }
