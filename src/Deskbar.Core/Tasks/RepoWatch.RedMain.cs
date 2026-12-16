@@ -121,6 +121,87 @@ public static partial class RepoWatch
             && f.CreatedAt > brokeAt
             && flying.Any(x => x.Task.Id == owner && x.Link.Key == f.Link.Key && !IsDeployOf(x.Task, f.Link)));
 
+    // THE OWNER'S FIX MERGED AND MAIN IS STILL RED (Deskbar-reports #122, task 66341b34, 2026-12-16). personalized-health's
+    // main went red at 10:45Z on 2026-12-15; task dbbac091 owned the fix, and its fix, PR 1370, merged at 16:54Z. The Build
+    // that carried it (run 49601799826 on 13f83627) was red again, on four other L6.2 tests. Nothing told the owner: the
+    // red main was simply carried to the newer red head (the same check name, "Build"), the owner was still in flight, and
+    // the merge follow never saw red either, because that Build aborts itself (a cancelled run with a failed step, task
+    // 3a29edc2) and the follow skips cancelled runs while it looks for the run that took over. So dbbac091's line kept
+    // saying "Red-main fix merged; waiting for main's Build", while every other session's briefing told it to leave main
+    // to dbbac091. Main stayed red until another merge happened to fix it at 17:53Z.
+    //
+    // Now a poll that sees main red, with a pull request of the owner's merged on the red branch AFTER main went red,
+    // tells the owner once per such merge that main is still red after it. Main's head at any poll after a merge contains
+    // that merge (main's history only grows), so a failed check on it means the fix did not make main green. Comparing the
+    // failing tests with what the fix fixed needs the run's logs, which only the owner's session reads, so the text asks
+    // it to: the owner keeps the fix (it has the context, and is in flight to be woken), and fixes what still fails in
+    // another pull request. A fix the owner did not open (ViewerDidAuthor) is not its fix; a merge before main went red
+    // cannot be one.
+    static IReadOnlyList<PullFacts> FixLanded(RedMain red, Guid owner, IReadOnlyList<(TaskItem Task, PullRequestLink Link)> flying,
+        IReadOnlyList<PullFacts> facts) =>
+        facts
+            .Where(f => f.State == PullRequestState.Merged && f.BaseRef == red.Branch && f.ViewerDidAuthor && f.MergedAt is { } at && at > red.At
+                && !red.Landed.Contains(f.Link.Key)
+                && flying.Any(x => x.Task.Id == owner && x.Link.Key == f.Link.Key && !IsDeployOf(x.Task, f.Link)))
+            .DistinctBy(f => f.Link.Key)
+            .OrderBy(f => f.Link.Key, StringComparer.Ordinal)
+            .ToArray();
+
+    // What the owner hears when its fix merged and main is still red (report #122). The status line is named because it
+    // was the visible symptom: "waiting for main's Build" for a Build that had already failed.
+    static string StillRedText(RedMain red, IReadOnlyList<PullFacts> landed) =>
+        $"Main is still red after your fix: {Joined(landed.Select(f => f.Link.Label).ToArray())} merged into {red.Branch}, and the run "
+        + $"on {Short(red.Head)}, which carries it, failed: {RedWords(red)}. Compare these failures with what your fix fixed "
+        + "(gh run view <run id> --log-failed). You still own main's fix, and the other tasks still leave it to you: fix what "
+        + $"fails now in another pull request of its own off {red.Branch}, even when another merge caused it. Update your task's "
+        + "status line, which no longer waits for main's build.";
+
+    // A TASK WHOSE MERGE WAITS ON THE RED MAIN (Deskbar-reports #123, task 66341b34). The user: Deskbar should be
+    // "reporting to all tasks that depend on those releases". While personalized-health's main was red for seven hours on
+    // 2026-12-15, more than ten merges landed on it and none of them released; the tasks that merged them were never told
+    // so, since the red main only spoke to tasks whose own checks failed (FailureRoles) or whose merge's run the follow
+    // saw fail (RedRunOnMain), and that Build aborts itself, so the follow saw "cancelled" and kept looking for the run that
+    // took over, for up to three hours.
+    //
+    // So every poll with a red main also looks for the merged pull requests of tasks in flight that wait on it: merged on
+    // the red branch at or after main went red (their change sits on a red main), or still followed by the watch (merged
+    // just before, its runs not finished). Each is told once that main is red, who owns the fix, and that its release
+    // waits for the green, and goes on the waiting list as a merged waiter (StoodDown.Merged), so the green nudge tells it
+    // to carry on after its merge (GreenNudges). Not the owner or the awaited culprit (the fix is theirs), not a pull
+    // request someone else opened, not a deploy pull request (a deploy is not released from main). A snoozed task goes on
+    // the list without the red nudge, so it hears the green; a task already nudged in this poll hears no second message.
+    static (Maybe<RedMain> Red, IReadOnlyList<WatchNudge> Nudges) ReleaseBlocked(RepoWatchState state, TaskBoard board, string repository,
+        RedMain red, IReadOnlyList<(TaskItem Task, PullRequestLink Link)> flying, IReadOnlyList<PullFacts> facts, IReadOnlySet<Guid> nudgedNow)
+    {
+        var followed = state.Following
+            .Where(m => RepositoryOf(m.Link) == repository && m.Base == red.Branch)
+            .Select(m => (m.TaskId, m.Link.Key))
+            .ToHashSet();
+        var blocked = facts
+            .Where(f => f.State == PullRequestState.Merged && f.BaseRef == red.Branch && f.ViewerDidAuthor)
+            .SelectMany(f => flying
+                .Where(x => x.Link.Key == f.Link.Key && !IsDeployOf(x.Task, f.Link)
+                    && (f.MergedAt is { } at && at >= red.At || followed.Contains((x.Task.Id, f.Link.Key))))
+                .Select(x => new StoodDown(x.Task.Id, x.Link) { Merged = true }))
+            .Where(s => s.TaskId != red.Owner.GetValueOrDefault() && s.TaskId != red.Awaits.GetValueOrDefault()
+                && !red.Told.Any(t => t.TaskId == s.TaskId && t.Link.Key == s.Link.Key))
+            .DistinctBy(s => (s.TaskId, s.Link.Key))
+            .ToArray();
+        if (blocked.Length == 0) return (red, []);
+        var nudges = blocked
+            .Where(s => !nudgedNow.Contains(s.TaskId) && board.Tasks.FirstOrDefault(t => t.Id == s.TaskId) is { IsSnoozed: false })
+            .GroupBy(s => s.TaskId)
+            .Select(g => new WatchNudge(g.Key,
+                $"Main is red: {RedWords(red)}, and {OwnerWords(board, red)} owns its fix. {Joined(g.Select(s => s.Link.Label).Distinct().ToArray())} "
+                + $"merged onto that red {red.Branch}, so its release waits until main is green again. Leave main's failure to that task "
+                + "and say on your task's status line that it waits for the red main; Deskbar tells you when main is green again.")
+            {
+                PullRequests = g.Select(s => s.Link.Key).Distinct().Order(StringComparer.Ordinal).ToValueList(),
+            })
+            .ToArray();
+        return (red with { Told = red.Told.Concat(blocked).ToValueList() }, nudges);
+    }
+
     /// <summary>
     /// What one poll does to the repository's red main (Deskbar task fdf06e82): starts one when main's head has a failed
     /// check (the owner a breaker from the merge follow, if one is waiting), carries it to a newer red head, ends it when
@@ -128,6 +209,17 @@ public static partial class RepoWatch
     /// whose checks had already failed when main went red, and (at green) everyone who was told to wait.
     /// </summary>
     static RedMainStep MainStep(RepoWatchState state, TaskBoard board, string repository, Maybe<MainFacts> main,
+        IReadOnlyList<(TaskItem Task, PullRequestLink Link)> flying, IReadOnlyList<PullFacts> facts, Func<PullFacts, bool> toldNow, DateTimeOffset now)
+    {
+        // The red main's own step, then the merged work it holds back (report #123, ReleaseBlocked): a red main still there
+        // after this poll tells each task whose merge waits on it, once, and puts it on the waiting list for the green.
+        var step = RedStep(state, board, repository, main, flying, facts, toldNow, now);
+        if (step.Red.HasNoValue) return step;
+        var (red, blocked) = ReleaseBlocked(state, board, repository, step.Red.Value, flying, facts, step.Nudges.Select(n => n.TaskId).ToHashSet());
+        return new(red, [.. step.Nudges, .. blocked], step.Breakers);
+    }
+
+    static RedMainStep RedStep(RepoWatchState state, TaskBoard board, string repository, Maybe<MainFacts> main,
         IReadOnlyList<(TaskItem Task, PullRequestLink Link)> flying, IReadOnlyList<PullFacts> facts, Func<PullFacts, bool> toldNow, DateTimeOffset now)
     {
         var known = state.RedMains.TryGetValue(repository, out var saved) ? Maybe.From(saved) : Maybe<RedMain>.None;
@@ -172,9 +264,18 @@ public static partial class RepoWatch
                 Checks = red.Checks.Concat(failed.Select(c => c.Name)).Distinct().ToValueList(),
             };
             if (carried.Owner.HasValue && IsFlying(board, carried.Owner.Value))
-                return carried.Held.HasValue && !Asking(board, carried.Owner.Value)
-                    ? new(carried with { Held = Maybe<string>.None }, [new WatchNudge(carried.Owner.Value, carried.Held.Value)], breakers)
-                    : new(carried, [], breakers);
+            {
+                var ownerId = carried.Owner.Value;
+                // THE OWNER'S FIX LANDED AND MAIN IS STILL RED (report #122): told once per fix; the newer news replaces a
+                // held nudge, since it says everything the older one did. Nothing landed: a held nudge goes out as before.
+                var landed = failed.Count > 0 ? FixLanded(carried, ownerId, flying, facts) : [];
+                var marked = carried with { Landed = carried.Landed.Concat(landed.Select(f => f.Link.Key)).Distinct().ToValueList() };
+                var text = landed.Count > 0 ? Maybe.From(StillRedText(marked, landed)) : carried.Held;
+                return text.HasNoValue ? new(marked, [], breakers)
+                    // An owner asking the user hears it once the question is answered (HeldWhileAsking).
+                    : Asking(board, ownerId) ? new(marked with { Held = text }, [], breakers)
+                    : new(marked with { Held = Maybe<string>.None }, [new WatchNudge(ownerId, text.Value)], breakers);
+            }
             // The owner left flight (closed, Done, between runs), or nobody owned it: the task whose merge broke main takes
             // the fix if one can be found now (report #70: its task may have been snoozed when main went red), or else a
             // task already told to wait (review finding: the waiting ones were told to push nothing, so no fresh failure
@@ -546,6 +647,12 @@ public sealed record RedMain(string Branch, string Since, ValueList<string> Chec
     public Maybe<string> Held { get; init; }
 
     public ValueList<StoodDown> Told { get; init; } = [];
+
+    /// <summary>
+    /// The owner's merged pull requests (by key) it was already told did not turn main green (report #122, FixLanded): one
+    /// "main is still red after your fix" per fix, however many polls see main red afterwards.
+    /// </summary>
+    public ValueList<string> Landed { get; init; } = [];
 }
 
 /// <summary>
