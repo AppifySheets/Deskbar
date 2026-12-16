@@ -195,6 +195,48 @@ public class ControlPipeTests
         Assert.True(waited >= TimeSpan.FromMilliseconds(300), $"waited only {waited.TotalMilliseconds:0} ms");
     }
 
+    // Deskbar-reports #117: the hook after a tool call is the one that puts a pull request a session just opened on its
+    // task. With the half second above it was dropped while the pipe was busy, and nothing said so. A PostToolUse
+    // claude-hook outlasts a Deskbar busy for 2.5 s (longer than one 2 s connect, so the ask is also repeated) and gets
+    // its answer.
+    [Fact]
+    public async Task A_tool_hook_outlasts_a_busy_deskbar()
+    {
+        var pipe = UniquePipe();
+        using var release = new ManualResetEventSlim();
+        IReadOnlyList<string>? heard = null;
+        using var server = TestPipes.Serving(pipe, async args =>
+        {
+            if (args is ["stuck"]) await Task.Run(() => release.Wait(TimeSpan.FromSeconds(10)));
+            else heard = args;
+            return new ControlReply(ControlReply.Ok, "watched");
+        });
+        var stuck = ControlClient.SendAsync(pipe, ["stuck"], Patience);
+        await Task.Delay(200);
+        _ = Task.Delay(2500).ContinueWith(_ => release.Set());
+        const string json = """{"hook_event_name":"PostToolUse","tool_name":"Bash"}""";
+
+        var hook = await ControlClient.RunAsync(pipe, ["claude-hook", "--json", json], new ProcessTree(), TimeSpan.FromSeconds(60), toolHookPatience: TimeSpan.FromSeconds(10));
+        await stuck;
+
+        Assert.Equal(new ControlReply(ControlReply.Ok, "watched"), hook);
+        Assert.Equal(["claude-hook", "--json", json], heard);
+    }
+
+    // ...but a Deskbar that is not running at all costs the tool call nothing: no pipe is answered at once, never asked
+    // again, and the hook stays quiet as before.
+    [Fact]
+    public async Task A_tool_hook_does_not_wait_for_a_deskbar_that_is_not_running()
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+
+        var hook = await ControlClient.RunAsync(UniquePipe(), ["claude-hook", "--json", """{"hook_event_name":"PostToolUse"}"""], new ProcessTree(),
+            TimeSpan.FromSeconds(60), toolHookPatience: TimeSpan.FromSeconds(10));
+
+        Assert.Equal(ControlReply.NotRunning, hook.ExitCode);
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(1), $"took {clock.ElapsedMilliseconds} ms");
+    }
+
     // Task 40820b17: the comment waiter's claude-wait runs in the background (an asyncRewake hook), so the half second
     // above is not its wait. A Deskbar busy for well over that (here 2.5 s, longer than one 2 s connect wait, so the ask
     // must also be repeated) still gets the waiter registered: on 2026-11-29 a waiter that gave up after 500 ms left a

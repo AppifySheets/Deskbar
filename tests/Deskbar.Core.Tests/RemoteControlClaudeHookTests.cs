@@ -192,6 +192,21 @@ public class RemoteControlClaudeHookTests
             ControlArguments.WithHookInput(["claude-hook", "--json", "{}"], () => throw new InvalidOperationException("stdin read twice")));
     }
 
+    // Deskbar-reports #117: the client knows a PostToolUse hook from its JSON, and gives only that one the longer patience
+    // with a busy pipe (ControlClient.ToolHookPatience). Any other event, any other verb, or JSON that does not read, is not it.
+    [Fact]
+    public void Only_a_claude_hook_carrying_a_PostToolUse_event_is_the_tool_hook()
+    {
+        Assert.True(ControlArguments.IsToolRanHook(["claude-hook", "--from", @"C:\x", "--json", """{"hook_event_name":"PostToolUse","tool_name":"Bash"}"""]));
+        Assert.False(ControlArguments.IsToolRanHook(["claude-hook", "--json", """{"hook_event_name":"UserPromptSubmit"}"""]));
+        Assert.False(ControlArguments.IsToolRanHook(["claude-hook", "--json", "{}"]));
+        Assert.False(ControlArguments.IsToolRanHook(["claude-hook", "--json", "not json"]));
+        Assert.False(ControlArguments.IsToolRanHook(["claude-hook", "--json"]));
+        Assert.False(ControlArguments.IsToolRanHook(["claude-hook"]));
+        // claude-mail runs after a tool call too, but only with a message waiting; it keeps the hooks' short waits.
+        Assert.False(ControlArguments.IsToolRanHook(["claude-mail", "--json", """{"hook_event_name":"PostToolUse"}"""]));
+    }
+
     // Deskbar not running is not the session's business: the hook prints nothing and exits 0. Every other command keeps
     // its exit 2.
     [Fact]
