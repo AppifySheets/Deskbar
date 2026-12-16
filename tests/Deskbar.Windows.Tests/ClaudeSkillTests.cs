@@ -1031,6 +1031,8 @@ public sealed class ClaudeSkillTests : IDisposable
         Assert.StartsWith("---\nname: merge-commands\n", text);
         Assert.Contains("task merge-commands --repo", text);
         Assert.Contains("Never run the commands yourself", text);
+        // In the task's question, where Run runs them, not only in the reply.
+        Assert.Contains("task ask - --session", text);
 
         ClaudeSkill.Sync(true, false, home, Deskbar);
         Assert.False(Directory.Exists(Path.GetDirectoryName(MergeSkill)));

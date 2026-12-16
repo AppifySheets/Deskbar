@@ -463,6 +463,9 @@ public static class ControlUsage
                 + "      \"Add the suggested projects\")"),
             new("project", "open <name>", "show a project's tasks under its line in the Inbox (a click on the line)"),
             new("project", "fold <name>", "fold a project's tasks behind its line again"),
+            new("project", "merge-commands <name>",
+                "the project's pull requests waiting on your merge, with links, and the gh commands that merge them.\n"
+                + "      Prints them; merges nothing (task merge-commands gives one repository's)"),
         ]),
         new("Goals", [
             new("goal", "list [--week [<date>] | --month [<date>] | --all]",
