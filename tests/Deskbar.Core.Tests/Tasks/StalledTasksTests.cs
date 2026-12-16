@@ -603,6 +603,19 @@ public sealed class StalledTasksTests
         Assert.Equal([id1], StalledTasks.Step(snoozed, Nobody, Nobody, NoneBusy, At(30)).Nudge);
     }
 
+    // Report #120 (Deskbar task 8514ef26): a task snoozed for hours was asked within a minute of its snooze's end, because
+    // the poll ran before TaskBoard.WakeDue stamped UpdatedAt and saw the task quiet since before the snooze. The end
+    // itself counts as the last word, so the session gets its full 15 minutes from then even before WakeDue runs.
+    [Fact]
+    public void A_snooze_that_just_ended_gives_a_full_wait_before_the_ask()
+    {
+        var snoozed = Claudes(TaskBoard.Empty, id1).Snooze(id1, At(180), At(1)).Value;
+
+        Assert.Empty(StalledTasks.Step(snoozed, Nobody, Nobody, NoneBusy, At(181)).Nudge);
+        Assert.Empty(StalledTasks.Step(snoozed, Nobody, Nobody, NoneBusy, At(194)).Nudge);
+        Assert.Equal([id1], StalledTasks.Step(snoozed, Nobody, Nobody, NoneBusy, At(195)).Nudge);
+    }
+
     [Fact]
     public void The_same_status_line_set_again_after_the_ask_answers_it()
     {

@@ -1407,6 +1407,58 @@ public class RemoteControlTaskTests
         Assert.Equal([claudes], heard);
     }
 
+    // Report #119 (Deskbar task 8514ef26): presses made while a recheck is still on its way, or while its turn runs, are
+    // folded into it, so the session no longer reads "reevaluate your task" once per Stop. A press after that turn ended
+    // goes as before.
+    [Fact]
+    public void Reevaluate_while_a_recheck_is_pending_is_folded_into_it()
+    {
+        var manager = Started();
+        var claudes = tasks.Create("Claude's one", WorkspaceId(manager, "Deskbar"),
+            new TaskSession("s1", @"C:\repos\TaskSpaces", clock, Maybe<DateTimeOffset>.None)).Value.Id;
+        var heard = new List<Guid>();
+        using var _ = tasks.Reevaluations.Subscribe(heard.Add);
+        var prefix = claudes.ToString()[..6];
+        int Notes() => tasks.Board.Tasks.Single(t => t.Id == claudes).Comments.Count(c => c.Markdown == TaskService.ReevaluateNote);
+
+        Assert.Equal(ControlReply.Ok, Run(manager, "task", "reevaluate", prefix).ExitCode);
+        // Still on its way: no turn has begun since the press.
+        clock = clock.AddSeconds(10);
+        Assert.Equal(ControlReply.Ok, Run(manager, "task", "reevaluate", prefix).ExitCode);
+        // Its turn runs.
+        clock = clock.AddSeconds(10);
+        tasks.TurnStarted("s1");
+        clock = clock.AddSeconds(10);
+        Assert.Equal(ControlReply.Ok, Run(manager, "task", "reevaluate", prefix).ExitCode);
+        Assert.Equal([claudes], heard);
+        Assert.Equal(1, Notes());
+
+        // The turn ended: the next press asks again.
+        clock = clock.AddSeconds(10);
+        tasks.TurnEnded("s1");
+        clock = clock.AddSeconds(10);
+        Assert.Equal(ControlReply.Ok, Run(manager, "task", "reevaluate", prefix).ExitCode);
+        Assert.Equal([claudes, claudes], heard);
+        Assert.Equal(2, Notes());
+    }
+
+    // Report #120 (Deskbar task 8514ef26): `task snooze <id> <length>` with a --session added, as sessions add it to every
+    // command, snoozes the task instead of printing the usage lines.
+    [Fact]
+    public void Snooze_with_a_session_flag_snoozes_by_id()
+    {
+        var manager = Started();
+        var claudes = tasks.Create("Claude's one", WorkspaceId(manager, "Deskbar"),
+            new TaskSession("s1", @"C:\repos\TaskSpaces", clock, Maybe<DateTimeOffset>.None)).Value.Id;
+
+        var reply = Run(manager, "task", "snooze", claudes.ToString()[..6], "3h", "--session", "s1");
+
+        Assert.Equal(ControlReply.Ok, reply.ExitCode);
+        Assert.True(tasks.Board.Tasks.Single(t => t.Id == claudes).IsSnoozed);
+        Assert.Equal(ControlReply.Ok, Run(manager, "task", "wake", claudes.ToString()[..6], "--session", "s1").ExitCode);
+        Assert.False(tasks.Board.Tasks.Single(t => t.Id == claudes).IsSnoozed);
+    }
+
     // The manager session's cheap look (TaskOverview): the reply is text, not JSON, one line per open task.
     [Fact]
     public void Overview_prints_the_text()

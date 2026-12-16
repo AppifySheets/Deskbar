@@ -858,7 +858,10 @@ public partial class TasksBoardTests
         Assert.Equal(k.Asking, t.Window.InboxPageShown);
         var onPage = Rechecks(t.Window.InboxPageContent!).ToList();
         Assert.Equal(2, onPage.Count);
-        onPage.ForEach(Click);
+        // One recheck at a time (Deskbar task 8514ef26, TaskService.Reevaluate): a press while the last one is still on
+        // its way is folded into it, so each press here comes after the session's turn for the one before has run.
+        void RecheckTurnRan() { t.Tasks.TurnStarted("s3"); t.Tasks.TurnEnded("s3"); }
+        onPage.ForEach(button => { RecheckTurnRan(); Click(button); });
         Assert.Equal([k.Asking, k.Asking, k.Asking], heard);
     });
 
