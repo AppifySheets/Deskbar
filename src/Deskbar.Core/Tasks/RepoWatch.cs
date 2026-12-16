@@ -171,7 +171,12 @@ public static partial class RepoWatch
             // holds the repeat while the task has an open question and the pull request's head is the one the last rebase
             // nudge was about. A push (a new head), a clear, or the question answered lifts the hold. The first nudge of a
             // blocked spell is never held, so a task that asked "merge it" before the conflict still hears of it.
+            // SEEN TWICE (Deskbar-reports #124): the block must have been there on the previous poll too, at the same base
+            // head (Confirmed). GitHub's flags lag a move of the base: personalized-health #1246 got this nudge twice in one
+            // day while every check right after it read MERGEABLE, CLEAN, canBeRebased true, so a single poll had caught
+            // GitHub mid-recompute. A real block outlives the minute between polls; a passing one does not.
             if (f.ViewerDidAuthor
+                && Confirmed(f)
                 && CannotLand(f) is { HasValue: true } why
                 && !(task.IsSnoozed && OnlyBehind(f))
                 && state.ConflictNudged.GetValueOrDefault(f.Link.Key) != f.BaseHead
@@ -198,6 +203,11 @@ public static partial class RepoWatch
         bool HeldForAnswer(PullFacts f, TaskItem task) =>
             task.Question.HasValue && f.HeadCommit.Length > 0
             && state.RebaseAsked.TryGetValue(RebaseAskedKey(task.Id, f.Link.Key), out var askedAt) && askedAt == f.HeadCommit;
+
+        // A block this poll sees that the previous poll saw too, at the same base head (BlockSeen). After a restart the
+        // memory is empty, so a pull request GitHub cannot land is told a minute later than before, never not at all.
+        bool Confirmed(PullFacts f) =>
+            CannotLand(f).HasValue && state.BlockSeen.TryGetValue(f.Link.Key, out var seenAt) && seenAt == f.BaseHead;
 
         bool IsNewMerge(PullFacts f) =>
             f.State == PullRequestState.Merged && f.MergeCommit.HasValue
@@ -253,7 +263,15 @@ public static partial class RepoWatch
         var nextState = state with
         {
             Seen = Updated(state.Seen, facts.Select(f => KeyValuePair.Create(f.Link.Key, f.State))),
+            // Only a confirmed block is written (Deskbar-reports #124): an unconfirmed one written here would make the next
+            // poll, the one that confirms it, take it for already told at this base head and say nothing.
             ConflictNudged = Updated(state.ConflictNudged.Where(kv => !cleared.Contains(kv.Key)).ToDictionary(),
+                open.Where(Confirmed).Select(f => KeyValuePair.Create(f.Link.Key, f.BaseHead))),
+            // Deskbar-reports #124: the blocks this poll saw, for the next poll's Confirmed. Each pull request this poll had
+            // an answer for is rewritten (a clear or its end drops it); one whose mergeable is still UNKNOWN keeps what it
+            // had, since GitHub has not answered; other repositories' entries stay, as one poll covers one repository.
+            BlockSeen = Updated(
+                state.BlockSeen.Where(kv => !facts.Any(f => f.Link.Key == kv.Key && !(f.State == PullRequestState.Open && f.Mergeable == Mergeable.Unknown))).ToDictionary(),
                 open.Where(f => CannotLand(f).HasValue).Select(f => KeyValuePair.Create(f.Link.Key, f.BaseHead))),
             // Deskbar-reports #91: the head each rebase nudge of this poll was about, for HeldForAnswer. A clear forgets it
             // with ConflictNudged, and so does the pull request's end (it is no longer open, so it is never asked about).
@@ -983,6 +1001,14 @@ public sealed record RepoWatchState(
     /// nudge (RepoWatch.HeldForAnswer). An entry leaves when GitHub can land the pull request, or when it ends.
     /// </summary>
     public IReadOnlyDictionary<string, string> RebaseAsked { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>
+    /// Per open pull request (link key), the base head at which the last poll with GitHub's answer saw it blocked
+    /// (RepoWatch.CannotLand), told or not (Deskbar-reports #124). The rebase nudge fires only when the next poll sees the
+    /// block again at the same base head, so a flag GitHub briefly reports while it recomputes after a move of the base
+    /// never reaches a session. An entry leaves when a poll sees the pull request clear, merged or closed.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> BlockSeen { get; init; } = new Dictionary<string, string>();
 
     public static readonly RepoWatchState Empty = new(
         new Dictionary<string, PullRequestState>(), new Dictionary<string, string>(), [], new Dictionary<string, DateTimeOffset>());
