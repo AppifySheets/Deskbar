@@ -1732,6 +1732,8 @@ public partial class RemoteControlTaskTests
              // Task 57d6d241: what each session spent in the limit window, or since a time.
              "costs --window | --since <time>",
              "overview", "overview --project <name>", "project-next <text>|- [--project <name>]", "show <id>",
+             // Deskbar task 093f597f: the merge-commands skill's read, once a button on a project's line.
+             "merge-commands [--repo <owner/name>]",
              "add <title>|- [--workspace <name>|none] [--important] [--urgent] [--parent <id>] [--sort-out] [--on <where>] [--session <session>]", "close <id> [--stop-claude|--anyway]",
              // Task e58a63c4: the Stop button's twin.
              "stop-claude <id>",

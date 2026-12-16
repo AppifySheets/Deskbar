@@ -80,11 +80,6 @@ public static class ControlUsage
                 + "      Only a click in Deskbar answers; no command does"),
         ]),
         new("Tasks", [
-            // The user's merge-commands skill reads this (ClaudeSkill.MergeCommandsText); it was a button on a project's
-            // line until 2026-12-16.
-            new("task", "merge-commands [--repo <owner/name>]",
-                "the pull requests your tasks ask you to merge, with links, and the gh commands that merge them\n"
-                + "      (Rebase and merge), as text; --repo keeps one repository's. Prints them; merges nothing"),
             new("task", "list [--closed|--waiting] [--brief]",
                 "the open tasks in the bar's order (waiting on you, then done, then quadrants I to IV, each in its\n"
                 + "      own order), as JSON: id, title, workspace, status, statusLine, waitsToStart (why its start or\n"
@@ -125,6 +120,11 @@ public static class ControlUsage
                 + "      short and ordered, e.g. \"Merge stock#792, then answer the WEB-583 question\"; - reads it from stdin,\n"
                 + "      an empty text clears it. A project's assistant writes its own project's and gives no --project"),
             new("task", "show <id>", "one task in full, its thread included (the JSON of list, for one task)"),
+            // The user's merge-commands skill reads this (ClaudeSkill.MergeCommandsText); it was a button on a project's
+            // line until 2026-12-16.
+            new("task", "merge-commands [--repo <owner/name>]",
+                "the pull requests your tasks ask you to merge, with links, and the gh commands that merge them\n"
+                + "      (Rebase and merge), as text; --repo keeps one repository's. Prints them; merges nothing"),
             new("task", "add <title>|- [--workspace <name>|none] [--important] [--urgent] [--parent <id>] [--sort-out] [--on <where>] [--session <session>]",
                 "add a note to the backlog (with --session, linked as related to that session's own task);\n"
                 + "      --on pins where its sessions start, as task start --on does;\n"
