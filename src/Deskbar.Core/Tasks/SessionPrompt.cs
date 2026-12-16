@@ -94,6 +94,19 @@ public static class SessionPrompt
                 ? d.Summary.Length > 0 ? $"Allow {d.Tool} in the session: {d.Summary}" : $"Allow {d.Tool} in the session"
             : Maybe<string>.None);
 
+    /// <summary>
+    /// Whether a task question is one this class words for a dialog that stops the session until the user answers it in
+    /// the session (Deskbar task d696b5fd, InboxTabs.IsStuck): Claude Code's own words after <see cref="Lead"/> (a
+    /// permission, an MCP request or a teammate's permission with no detail), "Allow &lt;tool&gt; in the session" (a tool
+    /// permission) and "Answer &lt;server&gt; in the session: ..." (an MCP request). Not a plan's question
+    /// (<see cref="PlanLead"/>, <see cref="PlanOnCardLead"/>): approving a plan is a decision Claude asked for, so it stays
+    /// among the questions. Matched by the words <see cref="Text"/> and <see cref="Named"/> start them with; keep the two in step.
+    /// </summary>
+    public static bool IsStuckQuestion(string question) =>
+        question.StartsWith(Lead + " ", StringComparison.Ordinal)
+        || question.StartsWith("Allow ", StringComparison.Ordinal) && question.Contains(" in the session", StringComparison.Ordinal)
+        || question.StartsWith("Answer ", StringComparison.Ordinal) && question.Contains(" in the session: ", StringComparison.Ordinal);
+
     /// <summary>The text as one line: line breaks become spaces, runs of spaces one, the ends trimmed.</summary>
     public static string OneLine(string text) =>
         string.Join(' ', text.Split((char[])['\r', '\n', '\t', ' '], StringSplitOptions.RemoveEmptyEntries));

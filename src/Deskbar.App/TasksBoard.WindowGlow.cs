@@ -11,7 +11,10 @@ namespace Deskbar.App;
 // (TaskDetailWindow), so that window glows instead, with the same orange pulse (FloatingBar.Glows).
 //
 // WHEN. While the task's own Inbox mark is one of the marks that wait on him (ClaudeRuns.WaitsOnYou): a question, a
-// permission, a merge or a deploy to do, a session that went quiet, a finished task to try. The mark is the one the panel
+// permission, a merge or a deploy to do, a session that went quiet, a finished task to try.
+// Since Deskbar task d696b5fd (pick A, "i want to be alerted to things i need to attend to, but not all questions") only
+// those of them that alert (ClaudeRuns.Alerts): a session stuck on a permission or a dialog, or a task with other people
+// in it that waits on him. The rest of the paragraph still holds for those. The mark is the one the panel
 // draws (InboxMarkOf), so a question he has already replied to, which the panel moves to the Claude tab, does not glow.
 //
 // UNTIL. As VS Code's did: until he looks at the window (it is activated), or the task stops waiting on him. Looking marks
@@ -46,7 +49,9 @@ public sealed partial class TasksBoard
     // What the task asks of Petre now, or none while it waits on nothing from him: its mark and when its question began to
     // stand (RepliedTasks.AskedAt: a restored question counts from its restore), so a fresh ask is a new key.
     Maybe<string> AskKeyOf(TaskItem task) =>
-        InboxMarkOf(task) is var mark && ClaudeRuns.WaitsOnYou(mark)
+        // Only what alerts (Deskbar task d696b5fd, ClaudeRuns.Alerts): a stuck session, or others waiting on him. A plain
+        // question, merge, deploy or finished task waits in the Inbox without blinking.
+        InboxMarkOf(task) is var mark && ClaudeRuns.Alerts(task, mark)
             ? $"{mark}|{RepliedTasks.AskedAt(task):O}"
             : Maybe<string>.None;
 

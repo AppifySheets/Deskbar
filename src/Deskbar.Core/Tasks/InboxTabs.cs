@@ -168,7 +168,17 @@ public enum InboxFilter { Status, Claude, Workspace, Assignee, Goal, WaitingForM
 // (InboxRecent). Grouped by workspace, each workspace ends with its own Snoozed section (Petre: "at the bottom of each
 // workspace, not at the bottom of the inbox"): InboxWorkspaceGroups.Arrange keeps Split's section order inside a
 // workspace, so being declared last is enough. Ungrouped, it is the bottom of All.
-public enum InboxSection { WithOthers, Pinned, Starting, WorkingNow, WaitingForSlot, Permissions, Questions, WentQuiet, FixesRedMain, Merges, Deploys, Finished, Replied, WaitingForMerge, Idle, MachineBusy, UsageLimit, HeldByYou, NotStarted, DoFirst, Plan, QuickOnes, Someday, Snoozed, AddedToday, AddedYesterday, AddedEarlier, Matches }
+// STUCK (Deskbar task d696b5fd, Petre: "stuck sessions should get priority, get into my priority section, pinned section
+// ... sessions that claude has questions for should be where they are. i want only permission requests to bubble up", then
+// pick A of "how should the Inbox and the bar alert you"): a task whose session has stopped mid-step on a permission or a
+// dialog only a click of his clears (IsStuck: the Allow / Deny card, a dialog read off the session's screen, a permission or
+// MCP dialog placed from Claude Code's Notification hook, the MCP servers question that holds a start). Drawn above every
+// other section, With others and Pinned included, and on every tab, as a pinned line is (IsPinned): nothing else the Inbox
+// shows has stopped a session that was in the middle of its work. Its line counts in the tab its state gives it (Needs you),
+// as a pinned line does. A question Claude asks with `task ask` is not stuck: it stays in Questions, where it was.
+// The Permissions section stays for that tab bookkeeping (a permission card's own section, so its own tab), but a tabbed
+// line never shows under it now: Split draws it under Stuck.
+public enum InboxSection { Stuck, WithOthers, Pinned, Starting, WorkingNow, WaitingForSlot, Permissions, Questions, WentQuiet, FixesRedMain, Merges, Deploys, Finished, Replied, WaitingForMerge, Idle, MachineBusy, UsageLimit, HeldByYou, NotStarted, DoFirst, Plan, QuickOnes, Someday, Snoozed, AddedToday, AddedYesterday, AddedEarlier, Matches }
 
 /// <summary>
 /// A line's state mark: one shape per state, so the marks are told apart without their colours (spec, "A line").
@@ -297,6 +307,7 @@ public static class InboxTabs
     /// </summary>
     public static (string Caption, string Words) CaptionOf(InboxSection section) => section switch
     {
+        InboxSection.Stuck => ("Stuck", "a session stopped until you click"),
         InboxSection.WithOthers => ("With others", "a person or their Deskbar waits on it"),
         InboxSection.Pinned => ("Pinned", "kept on top"),
         InboxSection.Permissions => ("Asks permission", "a yes or a no"),
@@ -411,7 +422,7 @@ public static class InboxTabs
                 if (!under)
                 {
                     own = Place(group.Kind, task, mark);
-                    section = PinnedOnTop(task, own) ? task.WithOthers ? InboxSection.WithOthers : InboxSection.Pinned : own;
+                    section = TopOf(task, own, mark);
                 }
                 // A snoozed task on show in the Pinned section (Deskbar task 074a1efc, TasksBoard.View's KeptPinned) is
                 // put away, so it counts in no tab but All: a snoozed pinned question must not make Needs you say 1.
@@ -462,12 +473,44 @@ public static class InboxTabs
     // it out of the Snoozed group, so its one line is in Pinned on top, with the moon mark and All for its tab.
     static bool PinnedOnTop(TaskItem task, InboxSection own) => task.PinnedOnTop && own is not (InboxSection.Matches or InboxSection.Snoozed);
 
+    // Where a block is drawn, from the section its state gives it (own) and its mark (Deskbar task d696b5fd):
+    //   * Stuck, when its session stopped mid-step on a click of his (IsStuck), pinned or not, with others or not;
+    //   * With others, only while it waits on him (ClaudeRuns.WaitsOnYou: a question, a merge, a deploy, ...). Petre: "when
+    //     interacting with others, let tasks popup to the top when others are waiting on me". The first thread with someone
+    //     pins the task (TaskBoard.AddIssue), and that pin used to keep it on top the whole time, waiting on him or not; now
+    //     the pin only says "lift it while they wait on you", and the rest of the time it sits where its state puts it, its
+    //     rose edge still telling it apart (TasksWindow.InboxLine);
+    //   * Pinned, for any other pinned task, as before;
+    //   * else its own section.
+    // Not for a line among the matches or in All's Snoozed section: no section applies there (PinnedOnTop's rule).
+    static InboxSection TopOf(TaskItem task, InboxSection own, InboxMark mark) =>
+        own is InboxSection.Matches or InboxSection.Snoozed ? own
+        : IsStuck(task, mark) ? InboxSection.Stuck
+        : !PinnedOnTop(task, own) ? own
+        : !task.WithOthers ? InboxSection.Pinned
+        : ClaudeRuns.WaitsOnYou(mark) ? InboxSection.WithOthers
+        : own;
+
     /// <summary>
-    /// Whether a section is one of the two drawn on top of every tab: Pinned (task be98c892) and With others (Deskbar task
+    /// Whether the task's session has stopped mid-step until the user clicks (Deskbar task d696b5fd, see the Stuck
+    /// section): a permission card on show (<paramref name="mark"/> is <see cref="InboxMark.AsksPermission"/>), a dialog
+    /// read off the session's screen (ScreenQuestion), a permission or MCP dialog the Notification hook put on the task
+    /// (SessionPrompt.IsStuckQuestion), or the MCP servers question a start waits on (McpQuestion). A question Claude asked
+    /// itself (`task ask`, AskUserQuestion, a plan to approve) is not: it is a decision, and stays among the questions.
+    /// The bar and the task windows alert the user for these (ClaudeRuns.Alerts), not for every question.
+    /// </summary>
+    public static bool IsStuck(TaskItem task, InboxMark mark) =>
+        task.IsOpen && !task.IsSnoozed
+        && (mark == InboxMark.AsksPermission || ScreenQuestion.Asks(task) || McpQuestion.Asks(task)
+            || task.Status == TaskStatus.WaitingOnYou && task.Question.Map(SessionPrompt.IsStuckQuestion).GetValueOrDefault(false));
+
+    /// <summary>
+    /// Whether a section is one of those drawn on top of every tab: Stuck (Deskbar task d696b5fd), Pinned (task be98c892) and With others (Deskbar task
     /// f196b3b9), which is Pinned for a task other people or their Deskbars are involved in. Every rule that holds for the pinned lines (every
     /// tab holds them, they count in their own tab, the workspace groups leave them first and ungrouped) asks this.
     /// </summary>
-    public static bool IsPinned(InboxSection section) => section is InboxSection.WithOthers or InboxSection.Pinned;
+    // Stuck (Deskbar task d696b5fd) is the third: drawn on top of every tab for the same reasons, though nobody pinned it.
+    public static bool IsPinned(InboxSection section) => section is InboxSection.Stuck or InboxSection.WithOthers or InboxSection.Pinned;
 
     // A question whose mark says it only waits for his deploy moves from Questions to Deploys (task 1f6ae26e, see the
     // section's comment). Asked of the mark, so the section can never disagree with the ring the line shows: a merged task asking

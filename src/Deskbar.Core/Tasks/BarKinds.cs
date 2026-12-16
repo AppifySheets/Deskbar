@@ -123,7 +123,8 @@ public static class BarKinds
     {
         // With others first (Deskbar task f196b3b9): its pinned questions sit above the Questions caption, and the press
         // scrolls to the first of these captions on show, so a person's question is never scrolled out of view by it.
-        BarKind.Questions => [InboxSection.WithOthers, InboxSection.Permissions, InboxSection.Questions, InboxSection.WentQuiet],
+        // Stuck before it (Deskbar task d696b5fd): the permissions and dialogs that stopped a session sit above both.
+        BarKind.Questions => [InboxSection.Stuck, InboxSection.WithOthers, InboxSection.Permissions, InboxSection.Questions, InboxSection.WentQuiet],
         BarKind.ToMerge => [InboxSection.FixesRedMain, InboxSection.Merges],
         BarKind.ToDeploy => [InboxSection.Deploys],
         BarKind.Finished => [InboxSection.Finished],
