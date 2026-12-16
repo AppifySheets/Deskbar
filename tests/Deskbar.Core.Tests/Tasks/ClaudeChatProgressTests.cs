@@ -710,4 +710,32 @@ public class ClaudeChatProgressTests
         Assert.Equal("agent1", job.Id);
         Assert.Equal("in the background", StepOf(lines, "t1").Result);
     }
+    // ---- when the session took Deskbar's words (Deskbar task d62800e6) -------------------------------------------------
+
+    // A comment waiter's wake as Claude Code writes it: a task-notification user line whose summary is the waiter's label.
+    static string Wake(string at, string label = WakeEcho.Label, string words = "Deskbar: the user commented on your task.") =>
+        $$$"""{"type":"user","uuid":{{{J("w-" + at)}}},"timestamp":{{{J(at)}}},"origin":{"kind":"task-notification"},"message":{"role":"user","content":{{{J($"<task-notification>\n<summary>{label}</summary>\n</task-notification>\n<system-reminder>\nStop hook blocking error from command \"Stop\": {words}\n</system-reminder>")}}}}}""";
+
+    [Fact]
+    public void Each_wake_by_a_comment_waiter_is_an_intake_at_its_own_time()
+    {
+        var progress = ProgressOf(
+            Human("start", "2026-01-02T03:00:00Z"),
+            Wake("2026-01-02T03:05:00Z"),
+            Wake("2026-01-02T03:05:00Z"),
+            Wake("2026-01-02T03:07:00Z", WakeEcho.OldLabel));
+
+        Assert.Equal([DateTimeOffset.Parse("2026-01-02T03:05:00Z"), DateTimeOffset.Parse("2026-01-02T03:07:00Z")], progress.Intakes);
+    }
+
+    // The owner's prompt, a background job's report and a subagent's lines are not Deskbar handing words over.
+    [Fact]
+    public void A_prompt_or_a_background_report_is_no_intake() =>
+        Assert.Empty(ProgressOf(Human("start"), Notification("job1", "completed", "2026-01-02T03:06:00Z")).Intakes);
+    // A keep-warm round's wake carried the round alone, never a comment, so it is no intake.
+    [Fact]
+    public void A_keep_warm_round_wake_is_no_intake() =>
+        Assert.Empty(ProgressOf(
+            Human("start", "2026-01-02T03:00:00Z"),
+            Wake("2026-01-02T03:05:00Z", words: SessionBriefing.KeepWarm(Guid.Parse("2c3b4c5c-0000-0000-0000-000000000000")))).Intakes);
 }

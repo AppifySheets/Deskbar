@@ -80,6 +80,7 @@ public partial class TasksWindow
         stream = null;
         streamTask = null;
         pageTurnDrawn = null;
+        placesDrawn = null;
         progressPanel?.Show(null, [], false);
         modeLineTask = null;
         ShowModeLine();
@@ -189,6 +190,9 @@ public partial class TasksWindow
             if (UnreadChangedOnPage())
                 Dispatcher.BeginInvoke(new Action(() => { if (UnreadChangedOnPage()) RedrawInbox(); }), DispatcherPriority.Background);
         }
+        // A read comment's place moved with the transcript's intakes (PLACES, above): drawn again, posted as above.
+        if (PlacesChangedOnPage())
+            Dispatcher.BeginInvoke(new Action(() => { if (PlacesChangedOnPage()) RedrawInbox(); }), DispatcherPriority.Background);
         if (scroller is not null && pinned)
         {
             scroller.UpdateLayout();
@@ -270,8 +274,11 @@ public partial class TasksWindow
         var unreadIds = unread.Select(c => c.Id).ToHashSet();
         unreadDock = (ChatThread.Grouped(unread).Select(DrawnInTime).ToList(), row.Id);
         unreadDrawn = new UnreadDrawn(row.Id, row.Comments, open, UnreadKey(row.Id, row.Comments, open));
-        var comments = GroupedInStream(shown.Where(c => !unreadIds.Contains(c.Id)).ToList(), poll.Latest?.Items ?? [], earlierFolded)
-            .Select(c => ("comment:" + c.Id, StreamAt(c), DrawnInTime(c))).ToList();
+        // When the session took Deskbar's words, from its own transcript (Deskbar task d62800e6, StreamAt).
+        var intakes = poll.Latest?.Progress.Intakes ?? [];
+        placesDrawn = new PlacesDrawn(row.Id, row.Comments, PlacesKey(row.Comments, intakes));
+        var comments = GroupedInStream(shown.Where(c => !unreadIds.Contains(c.Id)).ToList(), poll.Latest?.Items ?? [], earlierFolded, intakes)
+            .Select(c => ("comment:" + c.Id, StreamAt(c, intakes), DrawnInTime(c))).ToList();
         if (stream is null || streamTask != row.Id)
         {
             stream = new ChatStreamPanel(new ChatStreamDeps((ControlTemplate)FindResource("BareRichTextBox"), LinkOpener(row.Id),
@@ -302,10 +309,10 @@ public partial class TasksWindow
     // (ChatStreamPanel.Signs). Decided when the page is drawn: a session item that a later poll slips between two
     // comments leaves the upper one without its name until the page is drawn again.
     internal static IReadOnlyList<TaskCommentView> GroupedInStream(IReadOnlyList<TaskCommentView> shown, IReadOnlyList<ChatItem> items,
-        bool earlierFolded)
+        bool earlierFolded, IReadOnlyList<DateTimeOffset>? intakes = null)
     {
         var byKey = shown.GroupBy(c => "comment:" + c.Id).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
-        var entries = ClaudeChatStream.Build(items, byKey.Select(p => new StreamComment(p.Key, StreamAt(p.Value))).ToList(), earlierFolded).Entries;
+        var entries = ClaudeChatStream.Build(items, byKey.Select(p => new StreamComment(p.Key, StreamAt(p.Value, intakes))).ToList(), earlierFolded).Entries;
         var grouped = new Dictionary<Guid, TaskCommentView>();
         var stretch = new List<TaskCommentView>();
         void Close()
@@ -363,6 +370,31 @@ public partial class TasksWindow
     // The signature's part for a row (InboxPageSignature).
     string UnreadKey(TaskRowView row) => UnreadKey(row.Id, row.Comments, row.Status != TaskStatus.Closed);
 
+    // A READ COMMENT'S PLACE CAN MOVE AFTER THE PAGE IS DRAWN (Deskbar task d62800e6, review of the branch): its place comes
+    // from the transcript's intakes (StreamAt), and a page drawn before its first read came back, after a restart say, or
+    // before the server's mirror carried the wake line, put it at its Read mark. The stream's Apply keeps the places it
+    // was given, so a poll that moves one draws the page again, as UnreadChangedOnPage does. Only comments read later than
+    // posted can move, so the key holds only those, and a page with none never redraws for it.
+    sealed record PlacesDrawn(Guid Task, IReadOnlyList<TaskCommentView> Comments, string Key);
+    PlacesDrawn? placesDrawn;
+
+    static string PlacesKey(IReadOnlyList<TaskCommentView> comments, IReadOnlyList<DateTimeOffset> intakes) =>
+        string.Join(',', comments
+            .Where(c => c.Mark is { Mark: CommentMark.Read } read && read.At > c.At)
+            .Select(c => c.Id.ToString("N") + ":" + StreamAt(c, intakes).UtcTicks.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+
+    // The page's own task, followed: its read comments' places as the chat stands now.
+    string PlacesKey(Guid task, IReadOnlyList<TaskCommentView> comments) =>
+        transcript is { Task: { } followed } poll && followed == task && poll.Source.Kind != ChatSourceKind.None
+            ? PlacesKey(comments, poll.Latest?.Progress.Intakes ?? [])
+            : "";
+
+    // The signature's part for a row (InboxPageSignature), so the redraw below is not skipped as unchanged.
+    string PlacesKey(TaskRowView row) => PlacesKey(row.Id, row.Comments);
+
+    bool PlacesChangedOnPage() =>
+        !managerPage && placesDrawn is { } drawn && inboxPage == drawn.Task && PlacesKey(drawn.Task, drawn.Comments) != drawn.Key;
+
     // The turn moved an unmarked comment in or out since the page was drawn.
     bool UnreadChangedOnPage() =>
         !managerPage && unreadDrawn is { } drawn && inboxPage == drawn.Task && UnreadKey(drawn.Task, drawn.Comments, drawn.Open) != drawn.Key;
@@ -400,6 +432,18 @@ public partial class TasksWindow
     /// he posted it (one that waited under the working line, then went in at the moment Claude took it); else when it was
     /// posted. The bubble still shows the time he posted it, and its mark says when it was read.
     /// </summary>
-    internal static DateTimeOffset StreamAt(TaskCommentView comment) =>
-        comment.Mark is { Mark: CommentMark.Read } read && read.At > comment.At ? read.At : comment.At;
+    /// <remarks>
+    /// THE SESSION'S OWN RECORD OF THE READ COMES FIRST (Deskbar task d62800e6, "my message was before claude's"). The Read
+    /// mark is when THIS PC learned of the read, and for a session on a paired server that is a poll of the server's rows at
+    /// least 15 s after the send (HostedStarts.ReadOnServer's ReadGrace): long enough for Claude to have answered already,
+    /// and the comment was drawn under its own answer. <paramref name="intakes"/> are the moments the transcript shows the
+    /// session taking Deskbar's words (ChatProgress.Intakes, its comment waiter's wake lines), so the first of them between
+    /// the post and the Read mark is when Claude actually took it. None there (a resume's prompt, a mid-turn hand-over, the
+    /// two PCs' clocks apart by more than the gap) leaves the Read mark, as before. A wake for other words in that window
+    /// (a nudge) while the comment already waited in the inbox took the comment too, since a wake hands over the whole inbox.
+    /// </remarks>
+    internal static DateTimeOffset StreamAt(TaskCommentView comment, IReadOnlyList<DateTimeOffset>? intakes = null) =>
+        comment.Mark is { Mark: CommentMark.Read } read && read.At > comment.At
+            ? (intakes ?? []).Where(at => at >= comment.At && at <= read.At).Select(at => (DateTimeOffset?)at).Min() ?? read.At
+            : comment.At;
 }

@@ -315,7 +315,10 @@ public static class ClaudeChat
                 switch (type.GetString())
                 {
                     case "assistant": AddAssistant(lane, root); break;
-                    case "user": AddUser(lane, root); break;
+                    case "user":
+                        if (ReferenceEquals(lane, main)) NoteIntake(root);
+                        AddUser(lane, root);
+                        break;
                     case "attachment": AddQueued(lane, root); AddSessionStart(lane, root); break;
                     case "system" when Str(root, "subtype") == "compact_boundary":
                         lane.EndRound();
@@ -352,7 +355,36 @@ public static class ClaudeChat
         public IReadOnlyList<ChatItem> Snapshot() => Shown.Snapshot();
 
         /// <summary>Whether Claude is in a turn, since when, its tokens and its to-do list (ChatProgress), from the lane Snapshot shows.</summary>
-        public ChatProgress Progress() => Shown.Progress() with { Mode = mode, LastTurn = lastTurn ?? Maybe<string>.None };
+        public ChatProgress Progress() => Shown.Progress() with
+        {
+            Mode = mode, LastTurn = lastTurn ?? Maybe<string>.None, Intakes = intakes.ToList(),
+        };
+
+        // WHEN THE SESSION TOOK DESKBAR'S WORDS (Deskbar task d62800e6, "my message was before claude's"): the timestamp of
+        // each wake line, the task-notification a comment waiter writes when it hands the inbox to an idle session
+        // (WakeEcho.IsWakeSummary), main conversation only. The task's page places a comment of his that was read later
+        // than he posted it at the moment it was read (TasksWindow.StreamAt), and for a session on a paired server that
+        // moment is only when THIS PC noticed the server's inbox empty (HostedStarts.ReadOnServer, a poll at least
+        // ReadGrace, 15 s, after the send). Measured 2026-12-16 on IT-PC094: comment posted 10:45:25.7, wake line
+        // 10:45:27.0, Claude's answer 10:45:33.7, read mark later still, so the comment was drawn under its own answer.
+        // The wake line is the session's own record of the hand-over, so StreamAt prefers it. The newest MaxIntakes are kept.
+        const int MaxIntakes = 64;
+        readonly List<DateTimeOffset> intakes = [];
+
+        void NoteIntake(JsonElement root)
+        {
+            if (!root.TryGetProperty("message", out var message) || message.ValueKind != JsonValueKind.Object) return;
+            if (!message.TryGetProperty("content", out var content)) return;
+            if (PromptText(content) is not { } text || !text.TrimStart().StartsWith("<task-notification>", StringComparison.Ordinal)) return;
+            if (!WakeEcho.IsWakeSummary(text) || !ClaudeTranscript.TimestampOf(root).TryGetValue(out var at)) return;
+            // A keep-warm round's wake carried the round alone (IsRound requires OnlyKeepWarm), never a comment: a comment
+            // still on its way to the server when a round woke the session must not be placed at that round.
+            if (IsRound(root, root.TryGetProperty("origin", out var origin) ? origin : default, content)) return;
+            // A line written again (see Lane.Seen) is the same wake, not a second one.
+            if (intakes.Contains(at)) return;
+            intakes.Add(at);
+            if (intakes.Count > MaxIntakes) intakes.RemoveAt(0);
+        }
 
         // The id of the main conversation's last user or assistant entry, as ClaudeTranscript.LastTurnId names it (see
         // ChatProgress.LastTurn); null before one.
@@ -1328,10 +1360,18 @@ public sealed record ChatProgress(bool Working, Maybe<DateTimeOffset> Since, lon
     /// </summary>
     public Maybe<string> LastTurn { get; init; }
 
+    /// <summary>
+    /// When the session took words Deskbar's comment waiter handed it, oldest first (Deskbar task d62800e6,
+    /// ClaudeChat.ChatBuilder's NoteIntake): the page places a comment read later than it was posted at the first of these
+    /// after it (TasksWindow.StreamAt), rather than at the moment this PC noticed it read.
+    /// </summary>
+    public IReadOnlyList<DateTimeOffset> Intakes { get; init; } = [];
+
     // By value, the plan and the background included: the page compares two polls' progress to know whether to draw again.
     public bool Equals(ChatProgress? other) =>
         other is not null && Working == other.Working && Since == other.Since && OutputTokens == other.OutputTokens && Plan.SequenceEqual(other.Plan)
-        && StepCount == other.StepCount && Background.SequenceEqual(other.Background) && Mode == other.Mode && LastTurn == other.LastTurn;
+        && StepCount == other.StepCount && Background.SequenceEqual(other.Background) && Mode == other.Mode && LastTurn == other.LastTurn
+        && Intakes.SequenceEqual(other.Intakes);
 
     public override int GetHashCode() => HashCode.Combine(Working, Since, OutputTokens, Plan.Count, Background.Count);
 }
