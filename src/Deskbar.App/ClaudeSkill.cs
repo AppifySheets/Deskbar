@@ -919,7 +919,9 @@ static class ClaudeSkill
     // list to the repo the session works in. The list still comes from Deskbar (`task merge-commands`), since only the task
     // list knows which pull requests were ASKED to be merged, which a session on a server reaches too (the command is
     // carried to the PC that keeps the list). Without Deskbar it falls back to GitHub's own view of green pull requests,
-    // and says so. It never merges: the rule every repository here keeps is that only he does.
+    // and says so. It never merges: the rule every repository here keeps is that only he does. The commands go in the
+    // session's task question, whose bash block has a Run button (Deskbar task daf85d2a: "always generate it inside the
+    // task so i can run it here"; SessionBriefing's ask line says the same), and in the reply only without a task.
     internal const string MergeCommandsSkill = "merge-commands";
 
     internal static string MergeCommandsText(string version) =>
@@ -945,8 +947,14 @@ static class ClaudeSkill
         2. Run `deskbar.cmd task merge-commands --repo <owner/name>` (or without `--repo` for every repo):
            - PowerShell: `& "$env:APPDATA\Deskbar\deskbar.cmd" task merge-commands --repo <owner/name>`
            - Git Bash: `"$APPDATA/Deskbar/deskbar.cmd" task merge-commands --repo <owner/name>`
-        3. Show the user what it prints: each pull request as a link they can click, `[<repo> #<n>](<url>)`, with its
-           task's title, then every command together in one fenced `bash` block, so they can copy it whole.
+        3. Put the commands where the user can run them, never only in your reply, where nothing runs them (the
+           user: "always generate it inside the task so i can run it here"). If your briefing gave you a Deskbar task
+           (a `--session` id), ask with them: `deskbar.cmd task ask - --session <id>`, the text on stdin, starting
+           "Run these to merge", then each pull request as a link `[<repo> #<n>](<url>)` with its task's title, then
+           one fenced `bash` block whose first line is `cd` to your working folder, followed by every command. Its
+           Run button runs the block and sends you the output; then run `task answered`. If your task already has an
+           open question, put the block under it in the same ask. Without a Deskbar task, show the same text in your
+           reply.
         4. When nothing in this repo waits on their merge, say so in one line, then run it once without `--repo` and
            say how many wait elsewhere, if any.
 
