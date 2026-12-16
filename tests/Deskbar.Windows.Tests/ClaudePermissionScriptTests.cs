@@ -82,6 +82,28 @@ public sealed class ClaudePermissionScriptTests : IDisposable
         File.Move(temporary, Path.Combine(slot, PermissionDesk.AnswerFile));
     }
 
+    // Deletes a slot the way PermissionDesk does: tried again until it goes. A waiting script reopens its alive file every
+    // beat, so a delete landing in that instant meets a sharing violation ("The process cannot access the file 'alive'",
+    // report Deskbar-reports#125), or the file made again between the file delete and the folder's removal ("The
+    // directory is not empty"). Deskbar retries such a slot on every Expire (PermissionDesk.RetryUndeleted); the test does
+    // the same on a short beat, bounded by Limit, so what it checks stays the script's answer to a slot that went.
+    static void DeletedAsDeskbarDoes(string slot)
+    {
+        var until = DateTime.UtcNow + Limit;
+        while (true)
+        {
+            try
+            {
+                if (Directory.Exists(slot)) Directory.Delete(slot, recursive: true);
+                return;
+            }
+            catch (Exception e) when ((e is IOException or UnauthorizedAccessException) && DateTime.UtcNow < until)
+            {
+                Thread.Sleep(20);
+            }
+        }
+    }
+
     static (int ExitCode, string Stdout) Finished(Process process)
     {
         var stdout = process.StandardOutput.ReadToEndAsync();
@@ -205,7 +227,7 @@ public sealed class ClaudePermissionScriptTests : IDisposable
         using var process = Started(script);
         var slot = Slot(script, process);
         var clock = Stopwatch.StartNew();
-        Directory.Delete(slot, true);
+        DeletedAsDeskbarDoes(slot);
         var (exitCode, stdout) = Finished(process);
 
         Assert.Equal(0, exitCode);
