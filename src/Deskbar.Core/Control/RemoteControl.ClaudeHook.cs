@@ -317,7 +317,9 @@ public sealed partial class RemoteControl
             : SetAside(hook) is { HasValue: true } setAside ? Nudge(hook, SessionBriefing.SetAsideNudge(setAside.Value,
                 tasks?.Board.TaskOf(hook.SessionId).Map(t => t.QuestionIsDeploy).GetValueOrDefault(false) ?? false), blinked, WakeReason.SetAside)
             : AskedInChat(hook) ? Nudge(hook, SessionBriefing.QuestionNudge, blinked, WakeReason.ClosingQuestion)
-            : Parked(hook) ? Nudge(hook, SessionBriefing.ParkedNudge, blinked, WakeReason.Parked) : blinked),
+            // The parked nudge names the deploy step, so a task in a merge-is-enough repository hears it is skipped there
+            // (Deskbar#1409); the line is empty for every other task.
+            : Parked(hook) ? Nudge(hook, ParkedNudgeFor(hook), blinked, WakeReason.Parked) : blinked),
         // An interrupted turn ends here, as a Stop's would (TurnInterrupted). Claude Code ignores this hook's output.
         "Interrupt" => TurnInterrupted(hook),
         _ => tasks is { } service && !hook.Headless && manager.State.ClaudeTasksInEffect
@@ -752,6 +754,14 @@ public sealed partial class RemoteControl
     // started, which Deskbar never writes into.
     bool IsHelper(ClaudeHookEvent hook) =>
         tasks?.Board.TaskOf(hook.SessionId).Map(task => task.IsHelper).GetValueOrDefault(false) ?? false;
+
+    // The Stop hook's parked nudge, with the merge-is-enough line for the session's task (Deskbar#1409, MergeIsEnough).
+    string ParkedNudgeFor(ClaudeHookEvent hook) =>
+        tasks is { } service
+        && service.Board.TaskOf(hook.SessionId) is { HasValue: true } own
+        && MergeIsEnough.Line(service.MergeIsEnoughOf(own.Value, GitOrigin.OfFolder(hook.Folder))) is { Length: > 0 } line
+            ? $"{SessionBriefing.ParkedNudge} {line}"
+            : SessionBriefing.ParkedNudge;
 
     bool Parked(ClaudeHookEvent hook) =>
         tasks is { } service
@@ -1223,7 +1233,9 @@ public sealed partial class RemoteControl
         var held = own.HasValue && !reopened && hook.Source.Map(s => s == "resume").GetValueOrDefault(false)
             && BriefingInTranscript.StillHeld(hook.Transcript.GetValueOrDefault(), hook.SessionId);
         // The own task's description images are listed with absolute paths (images in tasks, TaskService.ExpandImages).
-        return SessionBriefing.Start(hook, own, offered, service.ExpandImages, family, reopened, continued, held);
+        return SessionBriefing.Start(hook, own, offered, service.ExpandImages, family, reopened, continued, held,
+            // The task's merge-is-enough repositories (Deskbar#1409): those of its pull requests and of the folder it starts in.
+            own.Map(t => service.MergeIsEnoughOf(t, GitOrigin.OfFolder(hook.Folder))).GetValueOrDefault([]));
     }
 
     // A session coming back puts itself back on its task: a resume of a session whose task was closed reopens that task
@@ -2030,6 +2042,19 @@ public sealed partial class RemoteControl
         owners = manager.State.TaskIssueSwitches.Owners.OrderBy(p => p.Key).Select(p => $"{p.Key} {(p.Value ? "on" : "off")}").ToArray(),
         repositories = manager.State.TaskIssueSwitches.Repos.OrderBy(p => p.Key).Select(p => $"{p.Key} {(p.Value ? "on" : "off")}").ToArray(),
     };
+
+    // `repo [list] | set <owner/name> --merge-is-enough|--no-merge-is-enough` (Deskbar#1409, Tasks/MergeIsEnough.cs): the
+    // repositories whose merged pull request ends the change with no deploy step. list, or no word, shows them; set takes
+    // exactly one switch word, so a typo is refused by the usage line rather than read as "on".
+    ControlReply RepoCommand(string[] words) => words switch
+    {
+        [] or ["list"] => Success(DescribeRepos()),
+        ["set", var repo, "--merge-is-enough"] => Reply(manager.SetMergeIsEnough(repo, true), DescribeRepos),
+        ["set", var repo, "--no-merge-is-enough"] => Reply(manager.SetMergeIsEnough(repo, false), DescribeRepos),
+        _ => ControlReply.Fail(ControlUsage.LineFor("repo")),
+    };
+
+    object DescribeRepos() => new { mergeIsEnough = manager.State.MergeIsEnoughRepos };
 
     // `manager-keep on|off|status` (task 21fa2d8a): Manage's "Keep the manager running for the phone app" box
     // (AppState.KeepManagerRunning). status, or no word, says what is set and whether it is in effect (it follows

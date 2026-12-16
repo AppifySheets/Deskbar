@@ -21,3 +21,20 @@ public sealed partial class WorkspaceManager
                 if (!ReferenceEquals(next, State.TaskIssueSwitches)) Persist(State with { TaskIssueSwitches = next });
             });
 }
+
+// The merge-is-enough repositories of state.json (AppState.MergeIsEnoughRepos, Deskbar#1409, Tasks/MergeIsEnough.cs), set by
+// `repo set <owner/name> --merge-is-enough|--no-merge-is-enough`. Through Persist like the switches above.
+public sealed partial class WorkspaceManager
+{
+    /// <summary>
+    /// Switches "merge is enough" on or off for one "owner/name" (any case, stored lower case). A name that is not one is
+    /// refused and changes nothing; a switch already as asked writes nothing.
+    /// </summary>
+    public Result SetMergeIsEnough(string repo, bool on) =>
+        MergeIsEnough.Key(repo)
+            .Tap(key =>
+            {
+                var next = MergeIsEnough.With(State.MergeIsEnoughRepos, key, on);
+                if (!ReferenceEquals(next, State.MergeIsEnoughRepos)) Persist(State with { MergeIsEnoughRepos = next });
+            });
+}

@@ -440,6 +440,12 @@ public sealed record AppState(
     // TaskIssueRepos.IsOn reads them. None in every state.json that predates it, as the property is simply absent there.
     public IssueRepoSwitches TaskIssueSwitches { get; init; } = IssueRepoSwitches.None;
 
+    // MERGE IS ENOUGH (Deskbar#1409, Tasks/MergeIsEnough.cs): the repositories, "owner/name" in lower case, whose merged pull
+    // request ends the change with no deploy step: no hollow ring, no deploy reminder, `task done` right after the merge.
+    // `repo set <owner/name> --merge-is-enough|--no-merge-is-enough` sets it (WorkspaceManager.SetMergeIsEnough); TaskService
+    // reads it fresh through its MergeIsEnoughRepos delegate. Empty in every state.json that predates it.
+    public IReadOnlyList<string> MergeIsEnoughRepos { get; init; } = [];
+
     // The model Deskbar names when it starts a Claude Code session on a task (ClaudeStart.Arguments; design
     // docs/superpowers/specs/2026-11-25-session-model-pick-design.md), what `claude-model <name>` sets. Null in every
     // state.json that predates it, and null or blank means ClaudeStart.DefaultModel: a start always names a model, so

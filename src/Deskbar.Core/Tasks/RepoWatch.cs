@@ -482,7 +482,7 @@ public static partial class RepoWatch
     /// The board, for the red main's owner by name in a red text (task fdf06e82). Without it the text says "another task".
     /// </param>
     public static FollowStep Follow(RepoWatchState state, FollowedMerge merge, IReadOnlyList<RunFacts> runs, DateTimeOffset now,
-        IReadOnlyList<string>? usedBefore = null, IReadOnlyList<RunFacts>? later = null, TaskBoard? board = null)
+        IReadOnlyList<string>? usedBefore = null, IReadOnlyList<RunFacts>? later = null, TaskBoard? board = null, bool mergeIsEnough = false)
     {
         var label = merge.Link.Label;
         var repository = $"{merge.Link.Owner}/{merge.Link.Repo}";
@@ -514,8 +514,11 @@ public static partial class RepoWatch
                 + "."
                 + string.Concat(carriers.Select(c => c.Value).DistinctBy(c => c.Url).Select(c =>
                     $" The {c.Name} run that took over carries this merge's commit and finished: {c.Conclusion}, {c.Url}."))
-                + " Carry on in the briefing's order: released, deployed, done."
-                + (usedBefore is { Count: > 0 } pages
+                // Merge is enough in this repository (Deskbar#1409, MergeIsEnough): no deployed step, and no deploy page to offer.
+                + (mergeIsEnough
+                    ? $" Merge is enough in {repository.ToLowerInvariant()}: no deploy step, so once released (if it has a release step) run task done, unless the task has pull requests in other repositories still to deploy."
+                    : " Carry on in the briefing's order: released, deployed, done.")
+                + (!mergeIsEnough && usedBefore is { Count: > 0 } pages
                     ? $" Used before in this repository: {string.Join(", ", pages)} (hand one to Deskbar with task deploy-check -, the URL on stdin)."
                     : ""));
         // No runs after ten minutes: a repository without workflows on its main branch is normal, so this is information.

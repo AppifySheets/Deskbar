@@ -2434,6 +2434,9 @@ public partial class App : Application
             zone: TimeZoneInfo.Local);
         // A status the user's own click or key moves is stamped as his (Deskbar task 7cbffc3d, TaskInputCause).
         tasks.UserActing = TaskInputCause.Watch();
+        // The merge-is-enough repositories (Deskbar#1409, Core.Tasks.MergeIsEnough), read fresh from state.json each time,
+        // so `repo set` takes effect on the next look with nothing to resubscribe.
+        tasks.MergeIsEnoughRepos = () => manager?.State.MergeIsEnoughRepos ?? [];
         // "Close when finished" waits past a turn Deskbar itself paused (Deskbar task 4283d685, TaskBoard.FinishedTurn): the
         // machine-busy pause and the usage reserve live in ClaudeSessions, made later, so it is read at each turn end.
         tasks.TurnPaused = sessionId => claudeSessions?.PausedByDeskbar(sessionId) ?? false;

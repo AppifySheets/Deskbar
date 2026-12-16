@@ -771,7 +771,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         // its recipe is looked at on the watch's next tick instead, which wakes nobody (task 30a1e404).
         if (DeployNotices.Deployed(before, Board, id, facts, SelfChecked) is { Count: > 0 } deployed)
             deployReported.OnNext(new DeployReport(id, deployed));
-        DeployNotices.NotToldRecently(DeployNotices.For(before, Board, id, facts, SelfChecked), deployTold, at).ToList().ForEach(notice =>
+        DeployNotices.NotToldRecently(DeployNotices.For(before, Board, id, facts, NeedsNoDeployReport), deployTold, at).ToList().ForEach(notice =>
         {
             deployTold = notice.Repositories.Aggregate(deployTold, (told, repository) => told.SetItem((notice.TaskId, repository), at));
             // The pull requests this deploy held are kept on the task, so no later report tells it about them again
@@ -791,6 +791,22 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // A pull request of the repository this build comes from: decided by the running build, never by a report.
     bool SelfChecked(PullRequestLink link) => runningBuild.HasValue && runningBuild.Value.Builds(link);
 
+    // A pull request no session owes a deploy report for (Deskbar#1409): this build's own, decided by the running build, or
+    // one in a merge-is-enough repository, whose merge ends the change (MergeIsEnough). What the deploy waits, notices and
+    // a recipe's "still to deploy" leave out. The deploy report's own reach (DeployNotices.Deployed, in Announce) keeps
+    // SelfChecked alone, so a report that does name such a pull request still hints the recipe watch as before.
+    bool NeedsNoDeployReport(PullRequestLink link) => SelfChecked(link) || MergeIsEnough.Covers(MergeIsEnoughRepos(), link);
+
+    /// <summary>
+    /// The merge-is-enough repositories (AppState.MergeIsEnoughRepos, Deskbar#1409), read fresh on every use. The app sets
+    /// it once at start to read state.json's setting; tests and a copy with no settings leave it empty.
+    /// </summary>
+    public Func<IReadOnlyList<string>> MergeIsEnoughRepos { get; set; } = () => [];
+
+    /// <summary>The merge-is-enough repositories the task works in (MergeIsEnough.Of), for the texts that tell its session.</summary>
+    public IReadOnlyList<string> MergeIsEnoughOf(TaskItem task, Maybe<string> folderRepo = default) =>
+        MergeIsEnough.Of(task, MergeIsEnoughRepos(), folderRepo);
+
     readonly Subject<DeployNotice> deployNoticed = new();
 
     /// <summary>A waiting task told about a deploy another task reported (MarkDeployed), after its thread line is saved.</summary>
@@ -802,7 +818,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// </summary>
     public bool StillWaitsOnDeploy(DeployNotice notice) =>
         Board.Tasks.FirstOrDefault(t => t.Id == notice.TaskId) is { } task
-        && DeployNotices.WaitingOn(task, notice.Repositories, arrivals, SelfChecked).Count > 0;
+        && DeployNotices.WaitingOn(task, notice.Repositories, arrivals, NeedsNoDeployReport).Count > 0;
 
     /// <summary>The note "Mark deployed" on a line's menu records (TaskService.MarkDeployed).</summary>
     public const string MarkedByHand = "Marked deployed by hand";
@@ -853,7 +869,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         // GitHub's answers with the look's own: a confirmed pull request is merged, whatever the minute watch has heard.
         var facts = arrivals.ToImmutableDictionary().SetItems(confirmed.Select(key => KeyValuePair.Create(key, new PullRequestArrival(PullRequestState.Merged, false))));
         var stamped = Board.RecipeDeployed(id, confirmed, evidence, settle: false, at);
-        var waiting = DeployRecipes.Unreported(stamped.Tasks.Single(t => t.Id == id), facts, SelfChecked);
+        var waiting = DeployRecipes.Unreported(stamped.Tasks.Single(t => t.Id == id), facts, NeedsNoDeployReport);
         var finish = DeployRecipes.FinishesOnMatch(task) && waiting.Count == 0;
         trace?.Invoke($"deploy recipes: {Line(Board, id)} matched: {evidence}");
         var recorded = Board.RecipeDeployed(id, confirmed, evidence, finish, at)
@@ -1136,7 +1152,10 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
 
     /// <summary>Where a task's change stands against the running build (RunningChanges.Of); None until the watch has spoken.</summary>
     public TaskDelivery DeliveryOf(TaskItem task) =>
-        runningBuild.Map(build => RunningChanges.Of(task, build, arrivals, unreachable, blind)).GetValueOrDefault(TaskDelivery.None);
+        runningBuild.Map(build => RunningChanges.Of(task, build, arrivals, unreachable, blind,
+            // A merged pull request of a merge-is-enough repository runs as far as the ring cares (Deskbar#1409).
+            MergeIsEnoughRepos() is { Count: > 0 } enough ? link => MergeIsEnough.Covers(enough, link) : null))
+            .GetValueOrDefault(TaskDelivery.None);
 
     /// <summary>
     /// What Deskbar's GitHub watch last heard about one pull request (arrivals), or none when it has not heard of it
@@ -1171,7 +1190,8 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         runningBuild.HasValue
         // Unchecked too (task 485ba96b): the session could not tell, so the user's "Mark deployed" is how it gets known.
         && DeliveryOf(task).Stage is DeliveryStage.Merged or DeliveryStage.Unchecked
-        && task.PullRequests.Any(p => !runningBuild.Value.Builds(p) && task.Deployed.All(d => d.Key != p.Key)
+        // Not one in a merge-is-enough repository (Deskbar#1409): its merge already counts, so a report would change nothing.
+        && task.PullRequests.Any(p => !NeedsNoDeployReport(p) && task.Deployed.All(d => d.Key != p.Key)
             // Merged by GitHub's word: an unreported one closed without a merge would be stamped and change nothing.
             && arrivals.TryGetValue(p.Key, out var arrival) && arrival.State == PullRequestState.Merged);
 
@@ -2362,7 +2382,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// before delivery, so a check that waited behind another delivery is dropped once the question was answered.
     /// </summary>
     public bool StillWaitsOnDeployCheck(Guid id) =>
-        Board.Tasks.FirstOrDefault(t => t.Id == id) is { } task && DeployWaits.WaitsOnDeploy(task, arrivals, SelfChecked);
+        Board.Tasks.FirstOrDefault(t => t.Id == id) is { } task && DeployWaits.WaitsOnDeploy(task, arrivals, NeedsNoDeployReport);
 
     // DESKBAR WATCHES THE PULL REQUESTS (Deskbar task c8e6967d, spec docs/superpowers/specs/2026-11-27-repo-watcher-design.md,
     // rules in RepoWatch). The watch's memory lives here, IN MEMORY ONLY and never saved: a restart starts from
@@ -2658,7 +2678,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         firstPoll ??= now();
         // Held at the cap and on a usage limit like the stalled ask above (DeployWaits' A SLOT IS HELD): a check now could
         // only wait unread in a session nothing resumes.
-        var checks = DeployWaits.Step(step.Board, busy, arrivals, SelfChecked, now(), firstPoll.Value, deployChecked, limitHeld, holdDeployChecks ?? holdAsks);
+        var checks = DeployWaits.Step(step.Board, busy, arrivals, NeedsNoDeployReport, now(), firstPoll.Value, deployChecked, limitHeld, holdDeployChecks ?? holdAsks);
         deployChecked = checks.Nudged;
         checks.Nudge.ToList().ForEach(id =>
         {
