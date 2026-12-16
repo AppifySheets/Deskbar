@@ -1731,7 +1731,7 @@ public partial class RemoteControlTaskTests
              "cost <id>", "costs [--csv]",
              // Task 57d6d241: what each session spent in the limit window, or since a time.
              "costs --window | --since <time>",
-             "overview", "show <id>",
+             "overview", "overview --project <name>", "project-next <text>|- [--project <name>]", "show <id>",
              "add <title>|- [--workspace <name>|none] [--important] [--urgent] [--parent <id>] [--sort-out] [--on <where>] [--session <session>]", "close <id> [--stop-claude|--anyway]",
              // Task e58a63c4: the Stop button's twin.
              "stop-claude <id>",
