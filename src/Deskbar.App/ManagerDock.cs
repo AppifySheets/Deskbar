@@ -147,7 +147,10 @@ internal sealed class ManagerDock : IDisposable
         // queued the pin was raised, which can be over a second earlier: a second tab shown meanwhile has started the
         // retitle grace (Retitled), and the stale pin would otherwise stop it below and hold the strip for a window that is
         // not the manager's. Refused here, the running grace gives the strip back as it should. The live title, read now.
-        if (Deskbar.Windows.Monitoring.WindowInfoFactory.TitleOf(window.Value) != ManagerSession.WindowTitle)
+        // Any project assistant's title counts too (step 2 of the project assistant design, review finding): an assistant's
+        // window is titled with its project's name and short id (ManagerSession.AssistantWindowTitle).
+        if (Deskbar.Windows.Monitoring.WindowInfoFactory.TitleOf(window.Value) is var live
+            && live != ManagerSession.WindowTitle && ManagerSession.AssistantMarkOf(live).HasNoValue)
         {
             ClickTrace.Write($"manager dock: 0x{window.Value:X} is no longer titled as the manager's, not followed");
             return;

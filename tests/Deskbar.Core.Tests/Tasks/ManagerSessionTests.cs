@@ -338,7 +338,8 @@ public class ManagerSessionTests
         var allowed = args.Skip(from).Take(args.IndexOf("--disallowedTools") - from).ToList();
 
         Assert.Equal(
-            [$"Bash({Shim} task:*)", $"Bash({Shim} report:*)", .. ManagerSession.ReadVerbs.Select(verb => $"Bash({Shim} {verb})"), "Read", "Grep", "Glob"],
+            // `gh issue create` (step 2 of the project assistant design): an assistant files a colleague's step as an issue.
+            [$"Bash({Shim} task:*)", $"Bash({Shim} report:*)", "Bash(gh issue create:*)", .. ManagerSession.ReadVerbs.Select(verb => $"Bash({Shim} {verb})"), "Read", "Grep", "Glob"],
             allowed);
         Assert.Contains($"Bash({Shim} usage)", allowed);
         Assert.Contains($"Bash({Shim} usage log:*)", allowed);

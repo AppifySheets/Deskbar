@@ -116,7 +116,13 @@ public static class InboxProjects
                 mine.Count(x => x.Section == InboxSection.Deploys),
                 mine.Take(doNext).Select(x => x.Line).ToArray(),
                 ready,
-                [new ProjectAction(ProjectActionKind.MergeCommands, "Merge commands", ready.Count)],
+                // Step 2's two: the project's assistant (its page) and "What else do I need to do here" (asks it, its
+                // answer comes back on the line). Neither has a count; 0 draws no number (TasksWindow.ProjectActions).
+                [
+                    new ProjectAction(ProjectActionKind.MergeCommands, "Merge commands", ready.Count),
+                    new ProjectAction(ProjectActionKind.Assistant, "Assistant", 0),
+                    new ProjectAction(ProjectActionKind.WhatElse, "What else do I need to do here", 0),
+                ],
                 (nextOf ?? (_ => Maybe<ProjectNext>.None))(project.Id));
         }).ToArray();
     }
@@ -140,6 +146,18 @@ public sealed record InboxProjectSummary(Guid Project, string Name, int Question
     IReadOnlyList<InboxLine> DoNext, IReadOnlyList<ReadyPullRequest> ReadyToMerge, IReadOnlyList<ProjectAction> Actions,
     Maybe<ProjectNext> Next = default)
 {
+    /// <summary>
+    /// Step 2: what the project's assistant says to the user, its open question or its unread answer's first line, drawn on
+    /// the line; none when it has nothing open. The app fills it from the assistant's record (TasksBoard.Inbox).
+    /// </summary>
+    public Maybe<string> AssistantSays { get; init; }
+
+    /// <summary>Step 2: whether that is a question (it waits on him) rather than an answer to read.</summary>
+    public bool AssistantAsks { get; init; }
+
+    /// <summary>Step 2: the assistant was woken and he has not opened it since (ManagerRecord.Unread).</summary>
+    public bool AssistantUnread { get; init; }
+
     /// <summary>Everything that waits on him in the project.</summary>
     public int Waiting => Questions + Merges + Deploys;
 }
@@ -148,7 +166,16 @@ public sealed record InboxProjectSummary(Guid Project, string Name, int Question
 /// What an action on a project's line does. The app maps each kind to its handler; step 2 of the design adds the assistant's
 /// actions here.
 /// </summary>
-public enum ProjectActionKind { MergeCommands }
+public enum ProjectActionKind
+{
+    MergeCommands,
+
+    /// <summary>Step 2: opens the project's assistant on the manager page.</summary>
+    Assistant,
+
+    /// <summary>Step 2: asks the project's assistant what else the user needs to do; its answer shows on the line.</summary>
+    WhatElse,
+}
 
 /// <summary>An action on a project's line: what it does, its label, and the count shown beside it (0 draws it quiet).</summary>
 public sealed record ProjectAction(ProjectActionKind Kind, string Label, int Count);

@@ -90,7 +90,7 @@ public partial class TasksWindow
     internal const string ManagerPageTag = "manager-page";
     internal const string ManagerPlaceholder = "Message the manager…";
     internal const string ManagerClaudeTip = "Go to the manager's Claude session in its own window, starting it first if none runs today";
-    internal const string NoManagerYetText = "No manager yet today: send a message to start it.";
+    internal const string NoManagerYetText = "No assistant yet today: send a message to start it.";
 
     internal const string ManagerCompactTip =
         "Compact: summarise the manager's conversation and go on from the summary, as /compact does, so its next wake reads far fewer tokens";
@@ -182,7 +182,9 @@ public partial class TasksWindow
     // The manager's permission questions are part of it (task 1e8c8b98), so a card comes and goes with its question.
     string ManagerPageSignature() =>
         !managerPage ? ""
-        : $"|manager|{managerFrom}|{transcript?.Source.Kind}|{transcript?.Source.SessionId}|"
+        // The shown assistant's name too (step 2, review finding): two assistants with no record today read alike otherwise,
+        // and the page would keep the first one's title while sends go to the second.
+        : $"|manager|{Actions?.ManagerName?.Invoke()}|{managerFrom}|{transcript?.Source.Kind}|{transcript?.Source.SessionId}|"
           + (Actions?.ManagerMessages?.Invoke() is { } messages ? $"{messages.Count}{messages.LastOrDefault()?.Id}" : "")
           + PermissionSignature(ManagerSession.PageId)
           + $"|room:{Actions?.ManagerMakesRoom?.Invoke()}";
@@ -270,7 +272,8 @@ public partial class TasksWindow
         first.Children.Add(new TextBlock
         {
             Tag = TitleTag,
-            Text = "Manager",
+            // The shown project's assistant by name (step 2 of the project assistant design), "Manager" in a rig without one.
+            Text = Actions?.ManagerName?.Invoke() ?? "Manager",
             FontSize = 16,
             FontWeight = FontWeights.SemiBold,
             Foreground = ManagerLook.TitleInk,
@@ -333,10 +336,10 @@ public partial class TasksWindow
     // started or ended since is told at the next redraw).
     string ManagerStateWords() => transcript?.Source.Kind switch
     {
-        ChatSourceKind.Live => "Today's manager is running",
-        ChatSourceKind.Ended => "Today's manager is asleep: a message wakes it",
-        ChatSourceKind.Expired => "Today's manager's record has expired",
-        _ => (Actions?.ManagerMessages?.Invoke().Count ?? 0) == 0 ? NoManagerYetText : "Starting the manager…",
+        ChatSourceKind.Live => "Today's assistant is running",
+        ChatSourceKind.Ended => "Today's assistant is asleep: a message wakes it",
+        ChatSourceKind.Expired => "Today's assistant's record has expired",
+        _ => (Actions?.ManagerMessages?.Invoke().Count ?? 0) == 0 ? NoManagerYetText : "Starting the assistant…",
     };
 
     // THE MANAGER'S CLAUDE BUTTON (task d04cf9f0): the button a task's page has left of its box, same picture, same words,

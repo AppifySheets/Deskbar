@@ -20,6 +20,20 @@ namespace Deskbar.App;
 // Every other click of the Inbox calls what the List calls.
 public sealed partial class TasksBoard
 {
+    // A project line's assistant words (step 2 of the project assistant design): its open question, else its answer not
+    // yet read, from its day record (AppState.Assistants), today's only, as the manager line read the manager's.
+    InboxProjectSummary WithAssistant(InboxProjectSummary summary)
+    {
+        var record = manager.State.Assistants?.GetValueOrDefault(summary.Project);
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        if (record is null || record.Day != today) return summary;
+        // A permission question the assistant waits on comes first (review finding): it is paused until he answers on its page.
+        var permission = permissions?.OfManager.Any(p => p.Request.SessionId == record.SessionId) == true;
+        var says = permission ? Maybe.From("asks for a permission: open its page to answer")
+            : record.Question is { } question ? Maybe.From(question) : record.Answer is { } answer ? Maybe.From(answer) : Maybe<string>.None;
+        return summary with { AssistantSays = says, AssistantAsks = permission || record.Question is not null, AssistantUnread = record.Unread };
+    }
+
     // The Inbox is on show: chosen, and Stats is not over it.
     bool InboxShown => PanelState.Inbox && !statsShown;
 
@@ -292,6 +306,7 @@ public sealed partial class TasksBoard
                 ? InboxProjects.Summaries(inbox.Lines, id => byId.TryGetValue(id, out var task) ? task : Maybe<TaskItem>.None, projects,
                     // The assistants' own do-next lists (step 2, `task project-next`), only today's.
                     nextOf: id => InboxProjects.CurrentNext(manager.State.ProjectNext?.GetValueOrDefault(id), DateOnly.FromDateTime(DateTime.Now)))
+                    .Select(WithAssistant).ToArray()
                 : [],
             ProjectOfWorkspace = byProject
                 ? projects.SelectMany(p => p.Workspaces.Select(w => (w, p.Id))).DistinctBy(x => x.w).ToDictionary(x => x.w, x => x.Id)

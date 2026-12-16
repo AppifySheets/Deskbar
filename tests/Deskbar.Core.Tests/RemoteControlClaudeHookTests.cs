@@ -1793,7 +1793,7 @@ public class RemoteControlClaudeHookTests
                 taskSessions: new TaskSessionCommands(_ => Result.Success(), _ => [], (_, _, _) => Result.Success(), (_, _) => Result.Success())
                 {
                     ManagerFolder = ManagerDir,
-                    ManagerInFront = () => inFront,
+                    ManagerInFront = _ => inFront,
                     InboxPage = () => inboxPage is { } id ? id : Maybe<Guid>.None,
                 })
             .Execute(["claude-hook", "--entry", "claude-vscode", "--attended", "1", "--from", ManagerDir,

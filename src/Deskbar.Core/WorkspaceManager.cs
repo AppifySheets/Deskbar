@@ -4934,6 +4934,7 @@ public sealed partial class WorkspaceManager(
                 Projects = projects.ToArray(),
                 Assistants = KeptFor(State.Assistants, projects),
                 ProjectNext = KeptFor(State.ProjectNext, projects),
+                AssistantWatches = KeptFor(State.AssistantWatches, projects),
             }));
 
     // The entries of a per-project map whose project is still in the list; null stays null.
@@ -4947,6 +4948,14 @@ public sealed partial class WorkspaceManager(
         var all = State.Assistants ?? new Dictionary<Guid, Tasks.ManagerRecord>();
         if (all.TryGetValue(project, out var before) && before.Equals(record)) return;
         Persist(State with { Assistants = new Dictionary<Guid, Tasks.ManagerRecord>(all) { [project] = record } });
+    }
+
+    // A project's wake memory (AppState.AssistantWatches, AssistantWakes); a no-op when it is the same.
+    public void SetAssistantWatch(Guid project, Tasks.AssistantWatch watch)
+    {
+        var all = State.AssistantWatches ?? new Dictionary<Guid, Tasks.AssistantWatch>();
+        if (all.TryGetValue(project, out var before) && before.Equals(watch)) return;
+        Persist(State with { AssistantWatches = new Dictionary<Guid, Tasks.AssistantWatch>(all) { [project] = watch } });
     }
 
     // A project's do-next list as its assistant wrote it (AppState.ProjectNext, `task project-next -`); an empty text
@@ -5059,16 +5068,8 @@ public sealed partial class WorkspaceManager(
             ? Result.Success()
             : Result.Success().Tap(() => Persist(State with { QuestionSound = on }));
 
-    // Whether the manager is kept running (AppState.KeepManagerRunning, task 21fa2d8a): Manage's box and
-    // `manager-keep on|off`. A no-op when unchanged; ManagerActions reads the setting on every tick. Turning it off stops
-    // nothing: a manager already running runs on until the daemon retires it.
-    public Result SetKeepManagerRunning(bool on) =>
-        State.KeepManagerRunning == on
-            ? Result.Success()
-            : Result.Success().Tap(() => Persist(State with { NoKeepManagerRunning = !on }));
-
     // THE REMOTE LINK'S SETTINGS (AppState.Remote*, plan docs/superpowers/plans/2026-12-07-remote-sessions-link.md task 6):
-    // Manage's boxes and the `remote` commands. Each is a no-op when unchanged, like SetKeepManagerRunning.
+    // Manage's boxes and the `remote` commands. Each is a no-op when unchanged.
     public Result SetRemoteServer(bool on) =>
         State.RemoteServer == on
             ? Result.Success()

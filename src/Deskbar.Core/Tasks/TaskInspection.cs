@@ -307,6 +307,35 @@ public static class TaskInspection
 
     static DateTimeOffset Later(DateTimeOffset a, DateTimeOffset b) => a > b ? a : b;
 
+    /// <summary>
+    /// THE FINDINGS OF ONE PROJECT (step 2 of the project assistant design: "Task inspector findings route to the owning
+    /// project's assistant"). The inspector runs once over the whole board (one GitHub snapshot for every project), and
+    /// each project's assistant gets its share: a finding about a task goes to that task's project; one about a repository
+    /// (a red main, an issue nobody holds) to the project whose open tasks work in it (their pull requests and issues),
+    /// read from the finding's first word, which is the repository or the issue's link (Finding.Key says the same). A
+    /// finding no project owns goes to none.
+    /// </summary>
+    public static IReadOnlyList<Finding> Route(IReadOnlyList<Finding> findings, TaskBoard board, TaskProject project)
+    {
+        var mine = TaskProjects.Scope(board, project).Tasks;
+        var ids = mine.Select(t => t.Id).ToHashSet();
+        var repos = mine.Where(t => t.IsOpen)
+            .SelectMany(t => t.PullRequests.Select(p => p.Repository)
+                .Concat(t.Issues.Where(i => i.Side != IssueSide.Briefing).Select(i => $"{i.Link.Owner}/{i.Link.Repo}")))
+            .Select(r => r.ToLowerInvariant())
+            .ToHashSet();
+        return findings.Where(f => f.TaskId.HasValue ? ids.Contains(f.TaskId.Value) : RepoOf(f).Map(repos.Contains).GetValueOrDefault(false)).ToList();
+    }
+
+    /// <summary>The repository a finding with no task is about, owner/name in lower case, from its first word.</summary>
+    public static Maybe<string> RepoOf(Finding finding)
+    {
+        var first = finding.Line.Split(' ', 2)[0];
+        var path = first.StartsWith("https://github.com/", StringComparison.OrdinalIgnoreCase) ? first["https://github.com/".Length..] : first;
+        var parts = path.Split('/');
+        return parts.Length >= 2 && parts[0].Length > 0 && parts[1].Length > 0 ? $"{parts[0]}/{parts[1]}".ToLowerInvariant() : Maybe<string>.None;
+    }
+
     static string Name(TaskItem task) => $"{task.Id.ToString()[..8]} \"{task.Title}\"";
 
     /// <summary>A duration as the manager reads it: "45 minutes", "3 hours", "2 days".</summary>

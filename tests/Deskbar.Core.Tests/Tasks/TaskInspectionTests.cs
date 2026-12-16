@@ -330,14 +330,6 @@ public sealed class TaskInspectionTests
         Assert.Contains("task add -", TaskInspection.Message(findings, 2, 8));
     }
 
-    // The sweep carries the section after its own instructions, before the closing rules.
-    [Fact]
-    public void TheSweepCarriesTheSection()
-    {
-        var message = ManagerSweep.Message(new TaskBoard([]), "INSPECTOR SECTION\n");
-        Assert.True(message.IndexOf("INSPECTOR SECTION", StringComparison.Ordinal) < message.IndexOf("Never close a task", StringComparison.Ordinal));
-    }
-
     // At most PerKind lines of a kind.
     [Fact]
     public void ABadHourStaysReadable()

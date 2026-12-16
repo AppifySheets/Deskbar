@@ -1795,7 +1795,9 @@ public sealed record TaskSessionCommands(
     /// watched being written in that window needs no line asking them to come and read it. An init property for the same
     /// reason as Transcript; the default says no, so every reply to the user gets its line.
     /// </summary>
-    public Func<bool> ManagerInFront { get; init; } = () => false;
+    // Step 2 of the project assistant design: asked for one assistant, by its project (none for the single manager), so
+    // one assistant's window or page in front does not mark another's answer read (review finding).
+    public Func<Maybe<Guid>, bool> ManagerInFront { get; init; } = _ => false;
 
     /// <summary>
     /// The task whose page is open in the tasks panel's Inbox right now (TasksBoard.OpenInboxPage in the app), none while

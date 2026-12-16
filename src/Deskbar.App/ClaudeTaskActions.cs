@@ -634,7 +634,9 @@ public sealed class ClaudeTaskActions : IDisposable
 
     // The same, with the rule that tells the window already open: a task's window is found by the task's id in its title
     // (OnTask), the manager's by its fixed title (Titled). The title is the one a new window gets.
-    void AttachTo(string title, Func<WindowInfo, bool> isOpen, Maybe<Guid> workspace, ClaudeAgent agent, Action<string> failed)
+    // Internal for the project assistants (ManagerActions.Open): an assistant's window is found by its project's short id,
+    // not the exact title, so a project renamed since the window opened does not get a second window (review finding).
+    internal void AttachTo(string title, Func<WindowInfo, bool> isOpen, Maybe<Guid> workspace, ClaudeAgent agent, Action<string> failed)
     {
         if (manager.KnownWindows.FirstOrDefault(isOpen) is { } open)
         {

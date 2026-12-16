@@ -926,6 +926,11 @@ public sealed record AppState(
     // the project's line until the new day's assistant writes its own. Null in every older state.json: none written.
     public IReadOnlyDictionary<Guid, Tasks.ProjectNext>? ProjectNext { get; init; }
 
+    // Each project's wake memory (Tasks/AssistantWakes.cs): the things already seen waiting and when its assistant was last
+    // woken. Apart from the day's record so a new day does not make yesterday's questions news again. Null in every older
+    // state.json: each project is seeded silently the first time it is looked at.
+    public IReadOnlyDictionary<Guid, Tasks.AssistantWatch>? AssistantWatches { get; init; }
+
     // Whether the manager's docked panel makes room (task 4c4a78ce, the owner: "manager should have a checkbox for whether
     // it's on top of other windows or has other windows readjust their sizes; it should be off by default, meaning it should
     // cover the windows, not have them resize"). Off, the panel sits over the windows on the edge, topmost, and reserves

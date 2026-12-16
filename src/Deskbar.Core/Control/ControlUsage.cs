@@ -654,11 +654,6 @@ public static class ControlUsage
                 + "      georgian (the default) sends notes in Georgian, always every note, never none. The recording goes to\n"
                 + "      Google under your Google sign-in; a missing, failing or slow CLI hands the note to Whisper.\n"
                 + "      status, or no word, says what is set"),
-            new("manager-keep", "[on|off|status]",
-                "Settings' \"Keep the manager running for the phone app\": once you have used the manager, Deskbar resumes\n"
-                + "      it whenever Claude Code retires it, so it stays in the Claude phone app over remote control. The\n"
-                + "      resume takes no turn and spends no usage, and the next day's manager still starts only with your\n"
-                + "      click or message (on by default; off while claude-tasks is off). status, or no word, says what is set"),
             new("intake", "[list | add <owner/repo> | remove <owner/repo>]",
                 "Settings' \"Team intake\" box: the repositories whose open issues with the label claude and no assignee\n"
                 + "      this PC's Claude inbox takes, assigning each to your gh login, claiming it and starting a task on it.\n"
