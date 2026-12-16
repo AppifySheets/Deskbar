@@ -894,4 +894,23 @@ public sealed class SessionBriefingTests
         Assert.NotEqual(seal, KeepWarmSeal.Of(Guid.NewGuid()));
         Assert.Contains($"carry the seal {seal}", SessionBriefing.Start(Start("resume"), task, [], held: true));
     }
+
+    // Deskbar task 54972e42: a session on a server hears, beside its task and in a held briefing too, that its Run blocks
+    // run on the server, headless, in its folder there; a session on this PC hears none of it.
+    [Fact]
+    public void A_session_on_a_server_hears_where_its_Run_blocks_run()
+    {
+        var task = Task("Fix the bar");
+
+        var hosted = SessionBriefing.Start(Start(), task, [], hostedFor: "DESKTOP-OWNER");
+        var held = SessionBriefing.Start(Start("resume"), task, [], held: true, hostedFor: "DESKTOP-OWNER");
+        var local = SessionBriefing.Start(Start(), task, []);
+
+        Assert.Contains("runs here, on this server, when the user presses Run", hosted);
+        Assert.Contains("never one on DESKTOP-OWNER", hosted);
+        Assert.Contains("never one on DESKTOP-OWNER", held);
+        Assert.DoesNotContain("on this server", local);
+        Assert.DoesNotContain("\u2014", hosted);
+        Assert.DoesNotContain("\u2014", SessionBriefing.HostedRunLine("X"));
+    }
 }
