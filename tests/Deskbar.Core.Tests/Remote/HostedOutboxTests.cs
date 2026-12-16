@@ -192,6 +192,8 @@ public sealed class HostedOutboxTests : IDisposable
         var context = (string?)JsonNode.Parse(reply.Output)!["hookSpecificOutput"]!["additionalContext"];
         Assert.Contains("LAPTOP", context);
         Assert.Contains("the record", context);
+        // Deskbar task 54972e42: it says where the session's Run blocks run, as the client's briefing does.
+        Assert.Contains("never one on LAPTOP", context);
     }
 
     [Fact]

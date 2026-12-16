@@ -345,14 +345,19 @@ public static class HostedCallArgs
             if (JsonNode.Parse(output) is not JsonObject reply || reply["sessions"] is not JsonArray sessions) return output;
             var own = sessions.OfType<JsonObject>()
                 .Where(s => s["id"] is JsonValue id && id.TryGetValue<string>(out var value) && value == sessionId && s.ContainsKey("folder"))
+                // Only its hosted entries: a session moved here from the client with `task restart --on` keeps its older
+                // entry of the client under the same id, and that one did run in the client's folder.
+                .Where(s => s["hosted"] is not JsonValue hosted || !hosted.TryGetValue<bool>(out var onServer) || onServer)
                 .ToList();
             if (own.Count == 0) return output;
             own.ForEach(s => s["folder"] = serverFolder);
             // Written back as RemoteControl writes it, indented, with the line end the answer had.
             return reply.ToJsonString(Indented) + (output.EndsWith('\n') ? "\n" : "");
         }
-        catch (JsonException)
+        catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException)
         {
+            // Every hosted answer passes through here, hooks included: one this cannot read goes back as it was, never
+            // lost (an exception would leave the session waiting out its budget for a command that did run).
             return output;
         }
     }

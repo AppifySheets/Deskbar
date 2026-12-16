@@ -744,7 +744,7 @@ static class ClaudeSkill
           its output, with the exit code when it failed, comes back to you as their answer. Nothing runs without that
           click. Do not open the folder in Explorer and ask for a screenshot instead.
           A session that runs on a server (the hook says so) is different: Run executes the block there, on the
-          server, in the session's working folder, with no window, so nothing can answer a prompt. Its `cd` goes to
+          server, in the session's working folder, headless, so nothing can answer a prompt. Its `cd` goes to
           a folder on that server, never one from `task show` that only the user's PC has, and the block must run
           unattended to the end.
           A command whose output holds a secret (it makes a key or a password, or prints a token) gets the word

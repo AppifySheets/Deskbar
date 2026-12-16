@@ -285,7 +285,8 @@ public class HostedCallsTests
               "id": "t",
               "sessions": [
                 { "id": "{{Session}}", "folder": "E:\\repos\\Deskbar", "live": true, "hosted": true },
-                { "id": "other", "folder": "E:\\repos\\Deskbar", "live": false, "hosted": false }
+                { "id": "other", "folder": "E:\\repos\\Deskbar", "live": false, "hosted": false },
+                { "id": "{{Session}}", "folder": "E:\\repos\\Deskbar", "live": false, "hosted": false }
               ]
             }
 
@@ -297,6 +298,8 @@ public class HostedCallsTests
         var sessions = JsonNode.Parse(reply)!["sessions"]!.AsArray();
         Assert.Equal(@"D:\repos\Deskbar", (string?)sessions[0]!["folder"]);
         Assert.Equal(@"E:\repos\Deskbar", (string?)sessions[1]!["folder"]);
+        // Its older entry from before it moved to the server ran on this PC, and keeps this PC's folder.
+        Assert.Equal(@"E:\repos\Deskbar", (string?)sessions[2]!["folder"]);
         Assert.EndsWith("\n", reply);
     }
 
