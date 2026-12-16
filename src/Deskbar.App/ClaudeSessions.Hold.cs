@@ -267,7 +267,8 @@ public sealed partial class ClaudeSessions
         // waiting to resume): the session is coming back and writes its own. Not "Told to carry on" (CarryOnLine): its
         // carry-on is already on its way through CommentWaker, and the session's turn takes that line back. A session's
         // own line is left alone.
-        return tasks.Reevaluate(taskId)
+        // Never folded into a pending recheck (TaskService.Reevaluate's fold): the queue entry is already gone above.
+        return tasks.Reevaluate(taskId, fold: false)
             .Tap(() =>
             {
                 if (Current(taskId) is { HasValue: true } now

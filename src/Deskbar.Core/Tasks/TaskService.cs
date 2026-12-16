@@ -1720,11 +1720,13 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // ending its turn with nothing changed (presses repeat because a waiting task's line used to look the same while
     // rechecked, task d2ad43c0, which measured four presses in ten seconds). Succeeds, so the button and `task reevaluate`
     // report nothing wrong: the recheck the user asked for is under way. A press after that turn ended goes as before.
-    public Result Reevaluate(Guid id) =>
+    // `fold` false always asks (review of the branch): ClaudeSessions.StartAnyway takes the task out of the keeper's resume
+    // queue and clears its held line before asking, so a folded press there would leave a held task with nothing on its way.
+    public Result Reevaluate(Guid id, bool fold = true) =>
         Board.Tasks.TryFirst(t => t.Id == id).ToResult("no such task")
             .Ensure(t => t.IsClaudes, "no Claude session has worked on this task, so there is no one to reevaluate it")
             .Ensure(t => t.Status != TaskStatus.Closed, "the task is closed; reopen it first")
-            .Bind(t => RecheckPending(t) ? Result.Success() : Note(t.Id, ReevaluateNote).Tap(() => reevaluations.OnNext(t.Id)));
+            .Bind(t => fold && RecheckPending(t) ? Result.Success() : Note(t.Id, ReevaluateNote).Tap(() => reevaluations.OnNext(t.Id)));
 
     // Whether the task's latest recheck press (its ReevaluateNote) is still pending: on its way, or its turn still running
     // (RepliedTasks.RecheckUnderWay, the same rule that shows the working mark on its line). "On its way" is told from the
@@ -1732,15 +1734,23 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // Deskbar wrote no line after it (CommentWaker's "not asked" line for a press that reached no session). RecheckUnderWay
     // counts that only within RecheckWindow of the press, so a press whose delivery was lost unseen holds the next one back
     // for five minutes at most.
+    // Review of the branch: a press from before this Deskbar started is never pending. The turn maps are in memory only and
+    // CommentWaker does not keep a reevaluate request across a restart, so such a press would look "on its way" with
+    // nothing queued. Deskbar's lines after the press are told by their place in the thread, not by time, since the "not
+    // asked" line can carry the press's own time. Only live sessions count: one that moved to another task works there.
+    readonly DateTimeOffset startedAt = now();
+
     bool RecheckPending(TaskItem task)
     {
-        var pressed = task.Comments.Where(c => c.ByDeskbar && c.Markdown == ReevaluateNote).Select(c => c.At)
-            .DefaultIfEmpty(DateTimeOffset.MinValue).Max();
+        var press = task.Comments.Select((c, i) => (Comment: c, Index: i))
+            .LastOrDefault(x => x.Comment.ByDeskbar && x.Comment.Markdown == ReevaluateNote);
+        if (press.Comment is null || press.Comment.At < startedAt) return false;
+        var pressed = press.Comment.At;
+        var live = task with { Sessions = task.Sessions.Where(s => s.IsLive).ToArray() };
         bool OnItsWay(TaskItem t) =>
             !t.Sessions.Any(s => turnsStarted.TryGetValue(s.Id, out var started) && started >= pressed)
-            && !t.Comments.Any(c => c.ByDeskbar && c.At > pressed);
-        return pressed != DateTimeOffset.MinValue
-            && RepliedTasks.RecheckUnderWay(task, turnsStarted, turnsEnded, OnItsWay, now()).HasValue;
+            && !task.Comments.Skip(press.Index + 1).Any(c => c.ByDeskbar);
+        return RepliedTasks.RecheckUnderWay(live, turnsStarted, turnsEnded, OnItsWay, now()).HasValue;
     }
 
     /// <summary>The thread's line for a press of Reevaluate (Reevaluate).</summary>
