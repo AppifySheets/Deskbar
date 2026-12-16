@@ -313,11 +313,12 @@ public static class TaskIssues
 
     // The commands that post a comment, each as a command of its own anywhere in the line (the same rule as CommentCommand):
     // `gh issue comment`, `gh pr comment`, and `gh api` sending a body to a thread's comments, which is how some sessions
-    // post. Review finding 2: a post the hook never sees now wakes its own session a minute later, so the `gh api` form
+    // post. The start is TaskPullRequests.CommandStart, as for CommentCommand: were the two to differ, an env-prefixed
+    // comment would be heard as asked but not as the task's own, and would wake its session. Review finding 2: a post the hook never sees now wakes its own session a minute later, so the `gh api` form
     // is heard too. Two posts it still cannot learn: `gh issue close --comment` (gh prints no comment link) and a child
     // `claude -p` with no task of its own. Both are rare, and the session's marker line still keeps them its own.
     static readonly Regex PostingCommand = new(
-        @"(^|[;&|(){}\n]\s*)gh\s+((issue|pr)\s+comment\b|api\b[^;&|\n]*/(issues|pulls)/\d+/comments\b[^;&|\n]*(\s-[fF]\s*['""]?body=|--(raw-)?field\s+['""]?body=|--input\b))",
+        TaskPullRequests.CommandStart + @"gh\s+((issue|pr)\s+comment\b|api\b[^;&|\n]*/(issues|pulls)/\d+/comments\b[^;&|\n]*(\s-[fF]\s*['""]?body=|--(raw-)?field\s+['""]?body=|--input\b))",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     // The link a post leaves in the output: an issue or pull request link, then #issuecomment-<id>, or #discussion_r<id>

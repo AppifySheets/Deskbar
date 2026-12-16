@@ -204,6 +204,8 @@ public sealed class TaskIssuesTests
         Assert.Equal(["o/r#7 99"], pr.Select(c => $"{c.Link.Key} {c.Id}"));
         // Another command, or no comment link, posts nothing.
         Assert.Empty(TaskIssues.Posted("gh issue view 3 --comments", "https://github.com/octo-org/briefs/issues/3#issuecomment-77"));
+        // Deskbar-reports #117: with the environment set for the one command, as CommentCommand reads it too.
+        Assert.NotEmpty(TaskIssues.Posted("GH_PROMPT_DISABLED=1 gh issue comment 3 --body x", "https://github.com/octo-org/briefs/issues/3#issuecomment-77"));
         Assert.Empty(TaskIssues.Posted("echo gh issue comment 3", "https://github.com/octo-org/briefs/issues/3#issuecomment-77"));
         Assert.Empty(TaskIssues.Posted("gh issue comment 3 -b hi", "https://github.com/octo-org/briefs/issues/3"));
         Assert.Empty(TaskIssues.Posted(Maybe<string>.None, "https://github.com/octo-org/briefs/issues/3#issuecomment-77"));
