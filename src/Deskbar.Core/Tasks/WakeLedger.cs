@@ -127,6 +127,11 @@ public enum WakeReason
     /// inspect`, the manager page's Inspect button), and the manager was woken with its findings (TaskInspection).
     /// </summary>
     ManagerInspect,
+    /// <summary>
+    /// Added for Deskbar-reports #118 (Deskbar task 69f8d16e): a repeating subtask skipped a scheduled time because its last
+    /// run was still going, and its parent's session was told, once per run (RecurringRuns.OverrunNudge).
+    /// </summary>
+    RepeatSkipped,
 }
 
 /// <summary>One wake: when it was issued, the session, its task (none for the manager) and why.</summary>
@@ -184,6 +189,7 @@ public static class WakeLedger
         [WakeReason.LeftInInbox] = "left-in-inbox",
         [WakeReason.ManagerSweep] = "manager-sweep",
         [WakeReason.ManagerInspect] = "manager-inspect",
+        [WakeReason.RepeatSkipped] = "repeat-skipped",
     }.ToImmutableDictionary();
 
     static readonly ImmutableDictionary<string, WakeReason> ByName =

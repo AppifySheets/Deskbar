@@ -115,6 +115,36 @@ public sealed class RecurringRunnerTests : IDisposable
         Assert.True(Task(id).NextRun.Value > now);
     }
 
+    // Deskbar-reports #118: an hourly subtask whose run is still working at the next two hours. Each skipped time leaves a
+    // folded Deskbar line on its thread, and the parent's session hears of the first one only.
+    [Fact]
+    public void RunDue_says_a_skipped_time_on_the_thread_and_tells_the_parent_once()
+    {
+        var parent = tasks.AddNote("oversee the checks", Maybe<Guid>.None).Value.Id;
+        var id = Hourly();
+        Assert.True(tasks.SetParent(id, parent).IsSuccess);
+        Assert.True(tasks.Join(id, new TaskSession("s1", Folder, now, Maybe<DateTimeOffset>.None)).IsSuccess);
+        listed.Add(id);
+        var nudges = new List<WatchNudge>();
+        using var watching = tasks.WatchNudges.Subscribe(nudges.Add);
+        var runner = Runner();
+
+        Pass(PastTheHour);
+        runner.RunDue();
+        Pass(PastTheHour);
+        runner.RunDue();
+
+        Assert.Empty(starts);
+        var lines = Task(id).Comments.Where(c => c.ByDeskbar).ToList();
+        Assert.Equal(2, lines.Count);
+        Assert.All(lines, line => Assert.StartsWith(RecurringRuns.OverrunPrefix, line.Markdown));
+        Assert.All(lines, line => Assert.True(line.Settled.HasValue));
+        var nudge = Assert.Single(nudges);
+        Assert.Equal(parent, nudge.TaskId);
+        Assert.Equal(WakeReason.RepeatSkipped, nudge.Reason);
+        Assert.Contains(id.ToString(), nudge.Text);
+    }
+
     // A removed worktree: one note in the thread and the question, and the occurrences after it say nothing more while the
     // question waits.
     [Fact]

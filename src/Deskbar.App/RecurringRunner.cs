@@ -16,6 +16,10 @@ namespace Deskbar.App;
 //                 the task waits on Petre and the following occurrences skip until he sets the repeat again or wakes it.
 //   Skip       -> TaskService.Rescheduled (the next occurrence, worked out from now: no queue, no catch-up) and a trace
 //                 line saying why.
+//   Overrun    -> Rescheduled as Skip, and said out loud (Deskbar-reports #118): a folded Deskbar line on the thread naming
+//                 the time skipped and how long the run has gone on (RecurringRuns.OverrunNote), and, on the run's first
+//                 skip, a message to the open parent task's session (RecurringRuns.OverrunNudge), which goes through the
+//                 comment waker like the watch's nudges, so it waits its turn under the usage pace.
 //   FolderGone -> Rescheduled, a note naming the folder and FolderGoneQuestion. Once: the task then waits on the
 //                 question, and Plan skips a waiting task without a word.
 //   Schedule   -> Rescheduled (a repeat with no NextRun yet gets one).
@@ -105,6 +109,21 @@ sealed class RecurringRunner(
             case RunDecision.Skip(var id, var why):
                 Rescheduled(id);
                 trace?.Invoke($"recurring: {id} skipped this occurrence, {why}");
+                break;
+            case RunDecision.Overrun(var id, var due, var since, var parent):
+                Rescheduled(id);
+                trace?.Invoke($"recurring: {id} skipped the {due:u} occurrence, its last run is still going");
+                tasks.FoldedNote(id, RecurringRuns.OverrunNote(due, since, tasks.Now, tasks.Zone))
+                    .TapError(e => trace?.Invoke($"recurring: no comment on {id}: {e}"));
+                // The parent is named only on the run's first skip (RecurringRuns.Plan works that out from the thread).
+                parent.Tap(parentId => tasks.Board.Tasks.TryFirst(t => t.Id == id).Tap(task =>
+                {
+                    trace?.Invoke($"recurring: telling {parentId}'s session that its subtask {id} skipped a run");
+                    tasks.SendWatchNudge(new WatchNudge(parentId, RecurringRuns.OverrunNudge(task, due, since, tasks.Now, tasks.Zone))
+                    {
+                        Reason = WakeReason.RepeatSkipped,
+                    });
+                }));
                 break;
             case RunDecision.FolderGone(var id, var folder):
                 Rescheduled(id);
