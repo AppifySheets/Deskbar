@@ -338,6 +338,9 @@ public partial class TasksWindow
             // Which of his comments wait under the working line as the chat stands now (Deskbar task a34f181d,
             // TasksWindow.Transcript.cs UnreadKey): a turn that began or ended moves an unmarked one, and the page draws again.
             + "|unread" + string.Join(';', AllRows(view).Where(r => r.Id == id).Select(UnreadKey))
+            // Where his read comments stand in the chat (Deskbar task d62800e6, TasksWindow.Transcript.cs PlacesKey): a wake
+            // line the transcript shows only now moves one, and the page draws again.
+            + "|at" + string.Join(';', AllRows(view).Where(r => r.Id == id).Select(PlacesKey))
             // Working by its subagents alone or by a turn (Deskbar task a4094a85): the header's words differ, the mark not.
             + (AllRows(view).Any(r => r.Id == id && r.ThroughAgents) ? "|agents" : "")
             // What an idle session waits on (Deskbar task a4094a85): a command or a Monitor starting or ending changes the words.

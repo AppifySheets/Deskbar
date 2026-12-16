@@ -101,4 +101,29 @@ public class UnreadUnderWorkingTests
 
         Assert.Equal(["m0", "m60", "comment:" + comment.Id, "m120"], order);
     }
+    // A comment to a session on a paired server (Deskbar task d62800e6): this PC marks it read only on a poll some 15 s
+    // after the send, by when Claude may have answered. The session's own wake line says when it really took it, and the
+    // comment goes there, above the answer. Times as measured on 2026-12-16: posted, taken 1.3 s later, answered 8 s later,
+    // marked read 20 s later.
+    [Fact]
+    public void A_comment_read_late_on_a_server_goes_where_the_session_took_it_above_the_answer()
+    {
+        var comment = Mine(0, CommentMark.Read, 20);
+        var taken = Now.AddSeconds(1.3);
+        var items = new ChatItem[]
+        {
+            new ChatMessage("before", ChatRole.Claude, "the question", 0, false, Now.AddSeconds(-100)),
+            new ChatMessage("answer", ChatRole.Claude, "the answer", 0, false, Now.AddSeconds(8)),
+        };
+
+        Assert.Equal(taken, TasksWindow.StreamAt(comment, [Now.AddSeconds(-50), taken, Now.AddSeconds(15)]));
+        var order = ClaudeChatStream.Build(items, [new StreamComment("comment:" + comment.Id, TasksWindow.StreamAt(comment, [taken]))], false)
+            .Entries.Select(e => e.Key);
+        Assert.Equal(["before", "comment:" + comment.Id, "answer"], order);
+    }
+
+    // No wake between the post and the Read mark (a resume's prompt, a mid-turn hand-over): the Read mark stands, as before.
+    [Fact]
+    public void Without_a_wake_after_the_post_the_read_mark_stands() =>
+        Assert.Equal(Now.AddSeconds(90), TasksWindow.StreamAt(Mine(10, CommentMark.Read, 90), [Now.AddSeconds(5), Now.AddSeconds(95)]));
 }
