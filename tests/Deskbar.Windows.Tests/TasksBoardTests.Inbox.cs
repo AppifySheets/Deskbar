@@ -2462,23 +2462,6 @@ public partial class TasksBoardTests
         Assert.True(boxTop >= scroller.ViewportHeight - 1, $"box starts at {boxTop}, the view ends at {scroller.ViewportHeight}");
     });
 
-    // The manager's violet line stays in sight on a page too.
-    [Fact]
-    public void The_manager_line_stays_on_a_page() => StaThread.Run(() =>
-    {
-        using var t = Build(openManager: () => CSharpFunctionalExtensions.Result.Success());
-        t.Harness.Manager.SetManagerSession(new ManagerRecord("mgr", new DateOnly(2026, 11, 22), Question: "Which comes first?", AskedAt: Start));
-        var k = InboxTasks(t);
-        t.Controller.Show();
-        ChooseInbox(t);
-        var host = (Border)LogicalTreeHelper.FindLogicalNode(t.Window, "ManagerLineHost");
-        Assert.Equal(Visibility.Visible, host.Visibility);
-
-        Click(LineOf(t.Window, k.Asking));
-        Assert.NotNull(t.Window.InboxPageContent);
-        Assert.Equal(Visibility.Visible, host.Visibility);
-    });
-
     // The page's thread in the Inbox's colours; the List's thread keeps its own.
     [Fact]
     public void The_pages_bubbles_take_the_inbox_colours_and_the_lists_keep_theirs() => StaThread.Run(() =>

@@ -243,48 +243,8 @@ public partial class TasksBoardTests
         Assert.Equal([closed], t.Window.Keys);
     });
 
-    // The manager's open question (task 61e4d143): one tile above the list, shown only while the App wired OpenManager,
-    // and a click on it opens the manager.
-    [Fact]
-    public void The_manager_line_shows_its_question_and_opens_the_manager() => StaThread.Run(() =>
-    {
-        var opened = 0;
-        using var t = Build(openManager: () =>
-        {
-            opened++;
-            return Result.Success();
-        });
-        t.Harness.Manager.SetManagerSession(new ManagerRecord("mgr", new DateOnly(2026, 11, 22), Question: "Which comes first?", AskedAt: Start));
-        t.Controller.Show();
-
-        var host = (Border)LogicalTreeHelper.FindLogicalNode(t.Window, "ManagerLineHost");
-        Assert.Equal(Visibility.Visible, host.Visibility);
-        Assert.Equal("Which comes first?", Inside(host).OfType<TextBlock>().Single(b => Equals(b.Tag, "manager-question")).Text);
-
-        Click(Inside(host).OfType<Button>().Single());
-        Assert.Equal(1, opened);
-    });
-
-    // Pre-PR review, finding 1: `task ask`, `task answered` and the user's reply change only AppState.Manager, and the open
-    // panel redraws on a state pulse only when what it shows changed (TasksBoard.ShownStateKey). The question has to be
-    // part of that, or the line comes and goes only at the next unrelated redraw.
-    [Fact]
-    public void The_open_panel_shows_and_drops_the_manager_line_as_the_question_comes_and_goes() => StaThread.Run(() =>
-    {
-        using var t = Build(openManager: () => Result.Success());
-        t.Harness.Manager.SetManagerSession(new ManagerRecord("mgr", new DateOnly(2026, 11, 22)));
-        t.Controller.Show();
-        var host = (Border)LogicalTreeHelper.FindLogicalNode(t.Window, "ManagerLineHost");
-        Assert.Equal(Visibility.Collapsed, host.Visibility);
-
-        t.Harness.Manager.SetManagerSession(new ManagerRecord("mgr", new DateOnly(2026, 11, 22), Question: "Which comes first?", AskedAt: Start));
-        Assert.Equal(Visibility.Visible, host.Visibility);
-        Assert.Equal("Which comes first?", Inside(host).OfType<TextBlock>().Single(b => Equals(b.Tag, "manager-question")).Text);
-
-        t.Harness.Manager.SetManagerSession(new ManagerRecord("mgr", new DateOnly(2026, 11, 22)));
-        Assert.Equal(Visibility.Collapsed, host.Visibility);
-    });
-
+    // Since step 2 of the project assistant design the panel's manager line is never drawn: each project's line shows its
+    // assistant's question instead (TasksWindow.Projects). The tests of the line showing went with it.
     [Fact]
     public void The_manager_line_stays_hidden_without_the_open_action() => StaThread.Run(() =>
     {
