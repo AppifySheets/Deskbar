@@ -27,7 +27,7 @@ public static class RedMainsFile
     sealed record Waiter(Guid TaskId, string Owner, string Repo, int Number, bool Merged);
 
     sealed record Entry(string Repository, string Branch, string Since, string[] Checks, string Url, DateTimeOffset At, string Head,
-        Guid? Owner, Guid? Awaits, string? Held, Waiter[]? Told);
+        Guid? Owner, Guid? Awaits, string? Held, Waiter[]? Told, string[]? Landed = null);
 
     /// <summary>The red mains saved at <paramref name="path"/>, by "owner/repo" lower case; none when there is no file or it cannot be read.</summary>
     public static IReadOnlyDictionary<string, RedMain> Read(string path, Action<string>? trace = null) =>
@@ -43,7 +43,9 @@ public static class RedMainsFile
                 kv.Value.Owner.HasValue ? kv.Value.Owner.Value : null,
                 kv.Value.Awaits.HasValue ? kv.Value.Awaits.Value : null,
                 kv.Value.Held.GetValueOrDefault(),
-                [.. kv.Value.Told.Select(s => new Waiter(s.TaskId, s.Link.Owner, s.Link.Repo, s.Link.Number, s.Merged))]))
+                [.. kv.Value.Told.Select(s => new Waiter(s.TaskId, s.Link.Owner, s.Link.Repo, s.Link.Number, s.Merged))],
+                // The owner's fixes already told they left main red (report #122); absent in a file from before it.
+                [.. kv.Value.Landed]))
             .ToArray());
 
     public static IReadOnlyDictionary<string, RedMain> Parse(string json) =>
@@ -59,5 +61,6 @@ public static class RedMainsFile
                     Awaits = e.Awaits is { } awaits ? Maybe.From(awaits) : Maybe<Guid>.None,
                     Held = e.Held is { } held ? Maybe.From(held) : Maybe<string>.None,
                     Told = (e.Told ?? []).Select(w => new StoodDown(w.TaskId, new PullRequestLink(w.Owner, w.Repo, w.Number)) { Merged = w.Merged }).ToValueList(),
+                    Landed = (e.Landed ?? []).ToValueList(),
                 });
 }

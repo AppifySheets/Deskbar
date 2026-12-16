@@ -280,7 +280,7 @@ public sealed class RepoWatchRedMainTests
         {
             [Repository] = new RedMain("main", "bad0000001", ["build", "test"], "https://run/1", Now)
             {
-                Head = "bad0000002", Owner = owner, Held = "Main is red", Told = [new StoodDown(waiter, Pr2), new StoodDown(waiter, Pr3) { Merged = true }],
+                Head = "bad0000002", Owner = owner, Held = "Main is red", Told = [new StoodDown(waiter, Pr2), new StoodDown(waiter, Pr3) { Merged = true }], Landed = [Pr1.Key],
             },
         };
 
@@ -736,6 +736,120 @@ public sealed class RepoWatchRedMainTests
             [Open(Pr2, HeadChecks.Pending, RedMain), Merged(Pr3, Now.AddMinutes(10), "3333333aaa", ("build", CheckState.Failed))], later);
 
         Assert.True(step.State.RedMains[Repository].Owner.HasNoValue);
-        Assert.DoesNotContain(step.Nudges, n => n.TaskId == ids[1]);
+        // It is not made the owner; it hears only that its release waits on the red main (report #123, ReleaseBlocked).
+        Assert.DoesNotContain(step.Nudges, n => n.TaskId == ids[1] && n.Text.Contains("you own"));
+    }
+
+    // A red main restored with its owner, as on personalized-health on 2026-12-15 (red since 10:45Z, owned by one task).
+    static RepoWatchState OwnedRed(Guid owner, params StoodDown[] told) =>
+        RepoWatchState.Empty with
+        {
+            LastSuccess = new Dictionary<string, DateTimeOffset> { [Repository] = Now.AddMinutes(-1) },
+            RedMains = new Dictionary<string, RedMain>
+            {
+                [Repository] = new RedMain("main", "bad0000001", ["build"], "https://run/1", Now.AddHours(-6))
+                {
+                    Head = "bad0000001", Owner = owner, Told = [.. told],
+                },
+            },
+        };
+
+    static readonly MainFacts StillRed = MainAt("bad0000009", ("plan", CheckState.Passed), ("build", CheckState.Failed));
+
+    // Report #122: the owner's fix merged, and the build that carries it is red again on other tests. The owner hears it
+    // once (not every poll after), keeps the fix, and is asked to compare the failures and fix what still fails.
+    [Fact]
+    public void TheOwnerHearsOnceThatMainIsStillRedAfterItsFix()
+    {
+        var (board, ids) = Board(Pr1);
+        var fix = Merged(Pr1, Now.AddMinutes(-30), "fix0000001", ("build", CheckState.Other)) with { Main = StillRed };
+
+        var step = Poll(OwnedRed(ids[0]), board, fix);
+
+        var text = Assert.Single(step.Nudges, n => n.TaskId == ids[0]).Text;
+        Assert.Contains("Main is still red after your fix: Deskbar #1 merged into main, and the run on bad0000, which carries it, failed", text);
+        Assert.Contains("You still own main's fix", text);
+        Assert.Contains("status line", text);
+        var red = step.State.RedMains[Repository];
+        Assert.Equal(ids[0], red.Owner.Value);
+        Assert.Equal([Pr1.Key], red.Landed);
+        Assert.Empty(Poll(step.State, board, fix).Nudges);
+    }
+
+    // Not a fix: a merge from before main went red, or a pull request somebody else opened. And a fix whose run is still
+    // going (nothing failed on main's head yet) says nothing until it is red or green.
+    [Theory]
+    [InlineData("before")]
+    [InlineData("colleague")]
+    [InlineData("running")]
+    public void OnlyTheOwnersOwnMergeAfterTheRedOnARedHeadIsAFixThatLanded(string why)
+    {
+        var (board, ids) = Board(Pr1);
+        var running = MainAt("fix0000001", ("plan", CheckState.Passed), ("build", CheckState.Running));
+        var fix = Merged(Pr1, why == "before" ? Now.AddHours(-7) : Now.AddMinutes(-30), "fix0000001", ("build", CheckState.Other)) with
+        {
+            Main = why == "running" ? running : StillRed,
+            ViewerDidAuthor = why != "colleague",
+        };
+
+        var step = Poll(OwnedRed(ids[0]), board, fix);
+
+        Assert.DoesNotContain(step.Nudges, n => n.TaskId == ids[0]);
+        Assert.Empty(step.State.RedMains[Repository].Landed);
+    }
+
+    // An owner asking the user keeps the news until the question is answered (task 78a8fdf9's rule, kept).
+    [Fact]
+    public void AnAskingOwnerHearsItsFixLandedOnceTheQuestionIsAnswered()
+    {
+        var (board, ids) = Board(Pr1);
+        var asking = board.Ask(ids[0], "Merge it?", Now).Value;
+        var fix = Merged(Pr1, Now.AddMinutes(-30), "fix0000001") with { Main = StillRed };
+
+        var held = Poll(OwnedRed(ids[0]), asking, fix);
+        Assert.Empty(held.Nudges);
+
+        var answered = Poll(held.State, board, fix);
+        Assert.Contains("Main is still red after your fix", Assert.Single(answered.Nudges).Text);
+        Assert.Empty(Poll(answered.State, board, fix).Nudges);
+    }
+
+    // Report #123: a task whose merge landed on the red main is told its release waits for the green, once, and goes on the
+    // waiting list as a merged waiter, so the green tells it to carry on after its merge.
+    [Fact]
+    public void AMergeOnTheRedMainHearsItsReleaseWaitsAndThenTheGreen()
+    {
+        var (board, ids) = Board(Pr1, Pr2);
+        var merge = Merged(Pr2, Now.AddHours(-2), "merge00002", ("build", CheckState.Other)) with { Main = StillRed };
+
+        var red = Poll(OwnedRed(ids[0]), board, merge);
+
+        var text = Assert.Single(red.Nudges, n => n.TaskId == ids[1]).Text;
+        Assert.Contains($"task {ids[0].ToString()[..8]} \"Task for 1\" owns its fix", text);
+        Assert.Contains("Deskbar #2 merged onto that red main, so its release waits until main is green again", text);
+        Assert.Contains(new StoodDown(ids[1], Pr2) { Merged = true }, red.State.RedMains[Repository].Told);
+        Assert.Empty(Poll(red.State, board, merge).Nudges);
+
+        var green = Poll(red.State, board, merge with { Main = GreenMain });
+        Assert.Contains("Deskbar #2 is merged, so the green main carries it", Assert.Single(green.Nudges, n => n.TaskId == ids[1]).Text);
+    }
+
+    // A merge from before main went red whose runs the watch still follows waits too; one it no longer follows does not
+    // (its runs finished before main went red, so its release did not wait on this red).
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AFollowedMergeFromBeforeTheRedWaitsToo(bool followed)
+    {
+        var (board, ids) = Board(Pr1, Pr3);
+        var merge = Merged(Pr3, Now.AddHours(-7), "merge00003") with { Main = StillRed };
+        var state = OwnedRed(ids[0]) with
+        {
+            Following = followed ? [new FollowedMerge(ids[1], Pr3, "merge00003", Now.AddHours(-7)) { Base = "main" }] : [],
+        };
+
+        var step = Poll(state, board, merge);
+
+        Assert.Equal(followed, step.Nudges.Any(n => n.TaskId == ids[1] && n.Text.Contains("its release waits")));
     }
 }
