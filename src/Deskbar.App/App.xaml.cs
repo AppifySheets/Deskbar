@@ -3119,7 +3119,12 @@ public partial class App : Application
         var claudeHome = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") is { Length: > 0 } configured
             ? configured
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude");
-        claudeSessions = new ClaudeSessions(tasks!, manager, new Deskbar.Windows.Claude.ClaudeCli(),
+        // Every resume these sessions run (the keeper's, a comment's wake, a move back to this PC) that Claude Code refuses
+        // as untrusted writes the folder's yes again and retries once (TrustRetryingCli, task 528da72f); starts pass through.
+        claudeSessions = new ClaudeSessions(tasks!, manager,
+            new TrustRetryingCli(new Deskbar.Windows.Claude.ClaudeCli(),
+                folder => Deskbar.Hosting.ClaudeTrustFile.Accept(Deskbar.Hosting.ClaudeTrustFile.DefaultPath, folder),
+                ClickTrace.On ? ClickTrace.Write : null),
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
             folder => (EditorFolder.Best(folder, manager.KnownWindows
                     .Where(EditorFolder.IsEditor)
