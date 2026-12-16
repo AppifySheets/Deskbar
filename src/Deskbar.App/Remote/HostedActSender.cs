@@ -566,19 +566,21 @@ public sealed class HostedActSender : IDisposable
         switch (pending.Act.Kind)
         {
             case HostedActKind.Comment:
-                // Into the inbox: sent, its waiter hands it over. By a resume: read, it was the resume's prompt.
-                tasks.MarkComments(pending.Comments, done.Road == HostedActRoad.Inbox ? CommentMark.Sent : CommentMark.Read);
-                StoppedForComment(taskId, pending, done, machine);
-                if (Enum.TryParse<WakeReason>(pending.Reason, out var reason))
-                    recordWake(new WakeEntry(ui.Now, pending.Act.SessionId, Maybe.From(taskId), reason, IntoTurn: pending.Act.TurnAgeMs.HasValue));
                 // A MESSAGE FOR THE NEXT TURN IS WATCHED UNTIL THAT TURN STARTS (Deskbar task 02a17107): on 2026-12-14 four
                 // red-main nudges went into the inboxes of four sessions on IT-PC094 whose screens sat on Claude Code's
                 // account picker, and nothing said so for 26 minutes. A hand-over to the inbox or a resume with the message
                 // is handed to ClaudeSessions' landing check (the session's hooks reach this PC), which asks the server for
                 // the screen when no turn follows. Since the act was QUEUED: the turn can begin on the server before its
                 // answer gets here. A message into a running turn (TurnAgeMs) starts nothing of its own and is not watched.
+                // Before the comments are marked (Deskbar task ec5f971a): marking them redraws the task's page, and that draw
+                // reads the watch (ClaudeSessions.AwaitsTurn) for the chat's working line.
                 if (pending.Act.TurnAgeMs is null && LandingRoadOf(done.Road).TryGetValue(out var road))
                     Landing?.Invoke(taskId, pending.Act.SessionId, pending.Queued, road);
+                // Into the inbox: sent, its waiter hands it over. By a resume: read, it was the resume's prompt.
+                tasks.MarkComments(pending.Comments, done.Road == HostedActRoad.Inbox ? CommentMark.Sent : CommentMark.Read);
+                StoppedForComment(taskId, pending, done, machine);
+                if (Enum.TryParse<WakeReason>(pending.Reason, out var reason))
+                    recordWake(new WakeEntry(ui.Now, pending.Act.SessionId, Maybe.From(taskId), reason, IntoTurn: pending.Act.TurnAgeMs.HasValue));
                 break;
             // The server saved the answer for these servers and respawned the session (HostedSessionActs.AnswerStart).
             case HostedActKind.AnswerStart:

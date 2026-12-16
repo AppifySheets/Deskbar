@@ -3676,6 +3676,8 @@ public partial class App : Application
                 TakingMessageChanged = claudeSessions.TakingMessageChanged,
                 // And what Deskbar is doing to it meanwhile, for the chat's working line (Deskbar task 05ff383d).
                 WakeStep = claudeSessions.WakeStepOf,
+                // And a message the server just took for a hosted session counts it at work at once (Deskbar task ec5f971a).
+                AwaitsTurn = claudeSessions.AwaitsTurn,
                 // A start in flight hides the task window's Start button until its session is found (task ef2b68c9).
                 Starting = claudeSessions.Starting,
                 // Deskbar-reports #32: Open on a session waiting on a question at its start attaches a window to it, where the
