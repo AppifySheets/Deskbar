@@ -1148,6 +1148,7 @@ public sealed class ClaudeTaskActions : IDisposable
     /// </summary>
     public Result StopTurn(TaskItem task)
     {
+        TraceStopCaller(task);
         // A hosted session working on the task (by the server's rows, seams.HostedBusy) is stopped on the server (step 5,
         // part A). Held for StopHold as a local stop is, so the button does not offer it again before the rows catch up.
         var hosted = HostedStoppable(task).ToList();
@@ -1170,6 +1171,27 @@ public sealed class ClaudeTaskActions : IDisposable
                     : "Claude is not working on this task right now.");
         working.ForEach(pair => StopTurnOf(task.Id, pair.Session, pair.Agent));
         return Result.Success();
+    }
+
+    // WHO ASKED FOR THE STOP (Deskbar task 6ce166f1). On 2026-12-15 two hosted turns were stopped (12:01:34 and 12:04:00,
+    // "hosted acts: stop ... queued") and the owner is sure he pressed nothing. The trace could not say why: no `task
+    // stop-claude` came through the pipe and neither task was in a batch, so it had to be one of the Stop controls (the
+    // page's disc beside send, a list or Inbox line's Stop, the line menu's Stop Claude) or a path nobody knows about,
+    // and none of them writes a line. So every stop writes its caller here, one line, as the Deskbar frames of the call
+    // stack: a click's lambda carries the name of the method that built the control (`<LineButtonsOf>b__…` is the Inbox
+    // line, `StopInBox` the page's disc, a menu's builder for Stop Claude), and the pipe and the batch show as
+    // RemoteControl frames. Built only while the trace is on (trace is null otherwise) and stops are rare, so walking
+    // the stack costs nothing that matters. Leave it in until a stop nobody pressed has been explained.
+    void TraceStopCaller(TaskItem task)
+    {
+        if (trace is null) return;
+        var frames = new System.Diagnostics.StackTrace(1, false).GetFrames()
+            .Select(f => f.GetMethod())
+            .Where(m => m?.DeclaringType is { } type && type != typeof(ClaudeTaskActions)
+                && (type.Namespace ?? "").StartsWith("Deskbar", StringComparison.Ordinal))
+            .Take(6)
+            .Select(m => $"{m!.DeclaringType!.Name}.{m.Name}");
+        trace($"claude actions: stop asked for task {task.Id} from {string.Join(" < ", frames)}");
     }
 
     /// <summary>
