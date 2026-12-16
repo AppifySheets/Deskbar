@@ -809,7 +809,23 @@ public static class ManagerSession
         // its own question, pull request and status line on the bar and in the tasks panel, so a manager that lists them
         // again only adds a second copy to read. It reports what no single task can show: how tasks bear on each other.
         "The bar already shows every task's question, pull request to merge and status line. Never repeat them to the user:",
-        "  no list of what waits on the user unless they ask for one, no merge reminders, no \"needs you now\".",
+        // Deskbar task daf85d2a (the user, after the iam.ge assistant printed a gh pr merge loop in its reply: "always
+        // generate it inside the task so i can run it here", "make it a deskbar task that when asked for merge commands, it
+        // always generates inside the task so i can run it"). Nothing on the manager's page runs a command
+        // (TasksWindow.RunnerOf leaves ManagerSession.PageId out), while a ```bash block in a task's question gets Run and
+        // Run here (MarkdownBlocks.RunButtons). So the loop goes in a task's question, never in the reply: one task per
+        // workspace holds it, titled as the one the manager made that day ("iam.ge PRs: merge loop", 3b34a7d4) and as the
+        // earlier "iam.ge PRs" (4878e080) the user ran loops from, and asking again refreshes that task rather than making
+        // a second. One per PROJECT, not workspace (review): the project line's Merge commands and the shim's
+        // `project merge-commands <name>` (InboxProjects.MergeCommands) count per project, and the description names that
+        // verb so the session starts from the same list the button shows. Its session writes the loop and asks with it; SessionBriefing's ask line
+        // names the merge loop as a command only the user runs. Joined onto this line, under the 40 line cap.
+        "  no list of what waits on the user unless they ask for one, no merge reminders, no \"needs you now\". "
+            + "When they ask for merge commands (a merge loop), never write them in your reply, where nothing runs them: they go in a task's question, whose command block has a Run button. "
+            + $"If an open task titled \"{project ?? "<project>"} PRs: merge loop\" exists, comment there, quoting the user; "
+            + $"otherwise task add one with that title, describe it quoting the user and naming {shim} project merge-commands {project ?? "<project>"} (it prints the commands), and start it. "
+            + (project is null ? "The project is the one the user names, else the open task's; if neither, ask. " : "")
+            + "Its session writes the loop and asks with it. Nobody but the user merges.",
         "Report only what the bar cannot show: sessions that collide or do the same work, work stuck on another task or person,",
         "  one decision that blocks several tasks, a session that stopped twice. If there is none, say so in one line.",
         // Task 2c5de076: the user asked that the manager's answer ask for their attention in the Inbox. Deskbar does that

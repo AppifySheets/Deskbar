@@ -536,6 +536,25 @@ public class ManagerSessionTests
         Assert.True(text.Split('\n').Length < 40);
     }
 
+    // Deskbar task daf85d2a: "always generate it inside the task so i can run it here". Merge commands go in a task's
+    // question, where a command block has a Run button, never in the reply; asking again refreshes the workspace's one
+    // merge-loop task. Both the manager's and a project assistant's briefing say so, still under the 40 line cap.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("iam.ge")]
+    public void Briefing_puts_merge_commands_in_a_task_question(string? project)
+    {
+        var text = ManagerSession.Briefing(Shim, project);
+
+        Assert.Contains("When they ask for merge commands (a merge loop), never write them in your reply", text);
+        Assert.Contains("they go in a task's question, whose command block has a Run button.", text);
+        Assert.Contains($"titled \"{project ?? "<project>"} PRs: merge loop\" exists, comment there, quoting the user;", text);
+        Assert.Contains("otherwise task add one with that title", text);
+        Assert.Contains($"{Shim} project merge-commands {project ?? "<project>"}", text);
+        Assert.Contains("Nobody but the user merges.", text);
+        Assert.True(text.Split('\n').Length < 40);
+    }
+
     // Task fcdf47f1: "current is the task open in the inbox". The briefing says what the per-message line means and what
     // its absence means, still under the 40 line cap; the line itself names the task by short id and one-line title.
     [Fact]
