@@ -289,7 +289,9 @@ public sealed partial class TasksBoard
                 : manager.State.InboxFoldedWorkspaces.ToHashSet(),
             // Each project's line: its waiting counts, do-next list and actions, over every tab's lines (InboxProjects).
             Projects = byProject
-                ? InboxProjects.Summaries(inbox.Lines, id => byId.TryGetValue(id, out var task) ? task : Maybe<TaskItem>.None, projects)
+                ? InboxProjects.Summaries(inbox.Lines, id => byId.TryGetValue(id, out var task) ? task : Maybe<TaskItem>.None, projects,
+                    // The assistants' own do-next lists (step 2, `task project-next`), only today's.
+                    nextOf: id => InboxProjects.CurrentNext(manager.State.ProjectNext?.GetValueOrDefault(id), DateOnly.FromDateTime(DateTime.Now)))
                 : [],
             ProjectOfWorkspace = byProject
                 ? projects.SelectMany(p => p.Workspaces.Select(w => (w, p.Id))).DistinctBy(x => x.w).ToDictionary(x => x.w, x => x.Id)

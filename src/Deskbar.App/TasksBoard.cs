@@ -901,7 +901,10 @@ public sealed partial class TasksBoard : IDisposable
         // The projects and which are open (InboxProjects): `deskbar.cmd project` and Settings change only these, and the
         // Inbox's project lines must follow (review finding).
         + "|" + string.Join('|', manager.State.Projects.Select(p => $"{p.Id}{p.Name}{string.Join(';', p.Workspaces)}"))
-        + "|" + string.Join(',', manager.State.InboxOpenProjects);
+        + "|" + string.Join(',', manager.State.InboxOpenProjects)
+        // The assistants' do-next lists (step 2, `task project-next`) change only AppState.ProjectNext, and the project's
+        // line must draw the new one at once (review finding).
+        + "|" + string.Join(',', (manager.State.ProjectNext ?? new Dictionary<Guid, ProjectNext>()).Select(kv => $"{kv.Key}{kv.Value.At:O}{kv.Value.Text}"));
 
     /// <summary>
     /// The window's handle, created if it is not yet: what the App pins to every desktop, opts out of the window list
