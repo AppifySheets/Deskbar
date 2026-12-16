@@ -102,6 +102,48 @@ public sealed class RecurringRunsTests
         Assert.False(decide(task with { Comments = [note(Now.AddHours(-1))] }).TellParent.HasValue);
     }
 
+    // Review of the branch: with no known start (In progress by hand with no session, a listed row of a session the board
+    // already ended) there is no "this run" to count skips in, so the parent is never woken: it would be, every hour.
+    [Fact]
+    public void An_overrun_with_no_known_start_tells_no_task()
+    {
+        var parent = TaskBoard.Empty.AddNote("oversee the checks", Ws, Now.AddDays(-1), Guid.NewGuid()).Value.Board.Tasks.Single();
+        var byHand = Repeating(TimeSpan.Zero, TaskStatus.InProgress) with { ParentId = parent.Id };
+        var staleRow = Repeating(TimeSpan.Zero) with
+        {
+            ParentId = parent.Id,
+            Sessions = [new TaskSession("s1", Hourly.Folder, Now.AddHours(-3), Now.AddHours(-2))],
+        };
+
+        Assert.All(RecurringRuns.Plan(new TaskBoard([parent, byHand, staleRow]), Now, t => t.Id == staleRow.Id, _ => true),
+            decision =>
+            {
+                var overrun = Assert.IsType<RunDecision.Overrun>(decision);
+                Assert.False(overrun.Since.HasValue);
+                Assert.False(overrun.TellParent.HasValue);
+            });
+    }
+
+    // Review of the branch: a parent that repeats itself and sleeps between its own runs is written to, not woken, since a
+    // message to it would start it an unscheduled run.
+    [Fact]
+    public void A_parent_between_its_own_runs_is_marked_to_be_written_to()
+    {
+        var parent = Repeating(TimeSpan.FromMinutes(-30));
+        var task = Repeating(TimeSpan.Zero, TaskStatus.InProgress) with
+        {
+            ParentId = parent.Id,
+            Sessions = [new TaskSession("s1", Hourly.Folder, Now.AddHours(-2), Maybe<DateTimeOffset>.None)],
+        };
+
+        var overrun = Assert.IsType<RunDecision.Overrun>(Assert.Single(
+            RecurringRuns.Plan(new TaskBoard([parent, task]), Now, t => t.Id == task.Id, _ => true)));
+
+        Assert.True(parent.IsBetweenRuns);
+        Assert.Equal(parent.Id, overrun.TellParent.Value);
+        Assert.True(overrun.ParentBetweenRuns);
+    }
+
     // No parent, or a closed one: the thread line is all there is.
     [Fact]
     public void An_overrun_without_an_open_parent_tells_no_task()
@@ -110,8 +152,9 @@ public sealed class RecurringRunsTests
         {
             Status = TaskStatus.Closed,
         };
-        var orphan = Repeating(TimeSpan.Zero);
-        var underClosed = Repeating(TimeSpan.Zero) with { ParentId = closed.Id };
+        var live = new TaskSession("s1", Hourly.Folder, Now.AddHours(-2), Maybe<DateTimeOffset>.None);
+        var orphan = Repeating(TimeSpan.Zero) with { Sessions = [live] };
+        var underClosed = Repeating(TimeSpan.Zero) with { ParentId = closed.Id, Sessions = [live with { Id = "s2" }] };
 
         Assert.All(RecurringRuns.Plan(new TaskBoard([closed, orphan, underClosed]), Now, _ => true, _ => true),
             decision => Assert.False(Assert.IsType<RunDecision.Overrun>(decision).TellParent.HasValue));
@@ -130,7 +173,7 @@ public sealed class RecurringRunsTests
             RecurringRuns.OverrunNote(Now, Maybe.From(Now.AddMinutes(-45)), Now, tbilisi));
         Assert.Equal("Scheduled run of 12:00 skipped: the run that began at Wed 22:00 is still going, 14h 00m so far.",
             RecurringRuns.OverrunNote(Now, Maybe.From(Now.AddHours(-14)), Now, Utc));
-        Assert.Equal("Scheduled run of 12:00 skipped: the last run is still starting.",
+        Assert.Equal("Scheduled run of 12:00 skipped: the last run still counts as going (a session of it is listed, or it is In progress).",
             RecurringRuns.OverrunNote(Now, Maybe<DateTimeOffset>.None, Now, Utc));
     }
 
