@@ -157,7 +157,7 @@ public partial class ManageSettingsTabTests
         var items = ((TabControl)window.FindName("Pages")!).Items.OfType<TabItem>().ToList();
 
         Assert.Equal(
-            ["General", "The bar", "Windows", "Shortcuts", "Claude Code", "Usage", "Servers", "GitHub", "Voice notes", "Time", "Deskbar Pro"],
+            ["General", "The bar", "Windows", "Shortcuts", "Projects", "Claude Code", "Usage", "Servers", "GitHub", "Voice notes", "Time", "Deskbar Pro"],
             items.Where(item => item.IsEnabled).Select(item => (string)item.Header));
         Assert.Equal(2, items.Count(item => !item.IsEnabled));
         Assert.Equal("General", (string)items.Single(item => item.IsSelected).Header);
