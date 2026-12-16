@@ -209,6 +209,14 @@ public sealed partial class ClaudeSessions : IDisposable
     /// <summary>How long after a restart its closed window may still be opened again (see <c>reopen</c>).</summary>
     public static readonly TimeSpan ReopenWithin = TimeSpan.FromMinutes(2);
 
+    /// <summary>
+    /// Opens the Deskbar window on the session again once it has gone (the <c>reopen</c> bookkeeping, as after a limit
+    /// restart): a screen answer pressed through a hidden attach while that window was open pushed it off (Deskbar task
+    /// e326bbe7, ScreenQuestions). A window that stays, because the press never attached, is left alone, and the entry lapses
+    /// after ReopenWithin. UI thread only.
+    /// </summary>
+    public void ReopenWindowOf(Guid taskId, string sessionId) => reopen = reopen.SetItem(sessionId, (taskId, scheduler.Now));
+
     // CommentInbox.Retire in the app: called right before every resume, so a comment waiter orphaned by the session's
     // ended process exits instead of claiming the next comment meant for the woken session (task daeaa26c).
     readonly Action<string> retireWaiter;

@@ -3590,7 +3590,10 @@ public partial class App : Application
         // on a dialog that no permission card of Deskbar's explains.
         screenQuestions = new ScreenQuestions(tasks!,
             new ScreenPresser(claudeSessions.ReadScreenText, (shortId, folder) => Deskbar.Windows.Claude.ClaudeAttach.Open(shortId, folder)),
-            task => ClaudeTaskActions.HasWindow(manager, task), ClickTrace.Write);
+            task => ClaudeTaskActions.HasWindow(manager, task), ClickTrace.Write,
+            // Deskbar task e326bbe7: a click with a Deskbar window open on the session is pressed, and that window, which the
+            // hidden attach pushed off, is opened again.
+            claudeSessions.ReopenWindowOf);
         // Deskbar task a1580e20: the same for a session a paired server hosts; the server reads its screen and presses the
         // answer there (HostedActSender.ScreenSeat, the ScreenPress act). Only for a server that does both.
         claudeSessions.HostedScreenAsk = (taskId, session, dialog) =>
