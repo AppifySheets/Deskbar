@@ -64,6 +64,9 @@ public sealed class StuckOnTopTests
     [InlineData("Answer github in the session: pick a repo", true)]
     [InlineData(SessionPrompt.PlanOnCardLead + ": rename the bar", false)]
     [InlineData("Which field should the number go in?", false)]
+    [InlineData("Allow Bash in the session", true)]
+    [InlineData("Allow the migration to run in the session?", false)]
+    [InlineData(SessionPrompt.Lead + " " + SessionPrompt.PlanText, false)]
     public void A_dialog_question_is_stuck_and_Claudes_own_question_is_not(string question, bool stuck)
     {
         var id = Claudes("Some work", "s1");
@@ -89,5 +92,19 @@ public sealed class StuckOnTopTests
         var asking = Inbox().Lines.Single();
         Assert.Equal(InboxSection.WithOthers, asking.Section);
         Assert.True(ClaudeRuns.Alerts(Task(id), asking.Mark));
+    }
+
+    [Fact]
+    public void A_stuck_question_he_replied_to_leaves_Stuck_and_stops_alerting()
+    {
+        var id = Claudes("Some work", "s1");
+        Change(b => b.Ask(id, "Allow Bash in the session: git push", clock));
+        var grouped = TaskViews.Grouped(board, TaskFilter.Open, TaskWorkspaceFilter.All);
+        var (listed, nested) = TaskViews.UnderParents(grouped, pins: true);
+
+        var line = InboxTabs.Split(listed, nested, board, _ => false, replied: _ => true).Lines.Single();
+
+        Assert.NotEqual(InboxSection.Stuck, line.Section);
+        Assert.False(ClaudeRuns.Alerts(Task(id), line.Mark));
     }
 }

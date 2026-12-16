@@ -406,6 +406,9 @@ public static class InboxTabs
             IsPinned(section) && ownKinds is not null && ownKinds.TryGetValue(task.Id, out var kind)
                 ? TabOf(Place(kind, task, mark))
                 : TabOf(own);
+        // Whether a block's first line has subtasks drawn under it (TaskViews.UnderParents): a pinned parent takes every one
+        // of them, asking ones included, so it keeps its pinned place (TopOf).
+        bool CarriesSubtasks(TaskItem parent) => board.Tasks.Any(c => c.ParentId.HasValue && c.ParentId.Value == parent.Id && nested.Contains(c.Id));
         var lines = new List<InboxLine>();
         foreach (var group in listed)
         {
@@ -422,7 +425,7 @@ public static class InboxTabs
                 if (!under)
                 {
                     own = Place(group.Kind, task, mark);
-                    section = TopOf(task, own, mark);
+                    section = TopOf(task, own, mark, CarriesSubtasks(task));
                 }
                 // A snoozed task on show in the Pinned section (Deskbar task 074a1efc, TasksBoard.View's KeptPinned) is
                 // put away, so it counts in no tab but All: a snoozed pinned question must not make Needs you say 1.
@@ -480,15 +483,20 @@ public static class InboxTabs
     //     pins the task (TaskBoard.AddIssue), and that pin used to keep it on top the whole time, waiting on him or not; now
     //     the pin only says "lift it while they wait on you", and the rest of the time it sits where its state puts it, its
     //     rose edge still telling it apart (TasksWindow.InboxLine);
+    //     Two exceptions keep it on top in With others as before, because leaving would break a rule the pin keeps: a SNOOZED
+    //     one (Deskbar task 074a1efc: the panel keeps a snoozed pinned task in its open group, so only the pinned section
+    //     sends it to All; elsewhere it would count as a question again), and one that CARRIES SUBTASKS (a pinned parent
+    //     takes every subtask under it, a subtask's question included, TaskViews.NestsUnder; outside a pinned section that
+    //     question would count in the parent's tab, not Needs you);
     //   * Pinned, for any other pinned task, as before;
     //   * else its own section.
     // Not for a line among the matches or in All's Snoozed section: no section applies there (PinnedOnTop's rule).
-    static InboxSection TopOf(TaskItem task, InboxSection own, InboxMark mark) =>
+    static InboxSection TopOf(TaskItem task, InboxSection own, InboxMark mark, bool carriesSubtasks) =>
         own is InboxSection.Matches or InboxSection.Snoozed ? own
         : IsStuck(task, mark) ? InboxSection.Stuck
         : !PinnedOnTop(task, own) ? own
         : !task.WithOthers ? InboxSection.Pinned
-        : ClaudeRuns.WaitsOnYou(mark) ? InboxSection.WithOthers
+        : ClaudeRuns.WaitsOnYou(mark) || task.IsSnoozed || carriesSubtasks ? InboxSection.WithOthers
         : own;
 
     /// <summary>
@@ -499,10 +507,13 @@ public static class InboxTabs
     /// itself (`task ask`, AskUserQuestion, a plan to approve) is not: it is a decision, and stays among the questions.
     /// The bar and the task windows alert the user for these (ClaudeRuns.Alerts), not for every question.
     /// </summary>
+    // The question branches need the "?" mark: once he has replied (MarkOf turns the mark to Claude's turn, the line goes
+    // to Replied) the session is no longer waiting on him, so the line must not stay in Stuck or glow again.
     public static bool IsStuck(TaskItem task, InboxMark mark) =>
         task.IsOpen && !task.IsSnoozed
-        && (mark == InboxMark.AsksPermission || ScreenQuestion.Asks(task) || McpQuestion.Asks(task)
-            || task.Status == TaskStatus.WaitingOnYou && task.Question.Map(SessionPrompt.IsStuckQuestion).GetValueOrDefault(false));
+        && (mark == InboxMark.AsksPermission
+            || mark == InboxMark.Asks && (ScreenQuestion.Asks(task) || McpQuestion.Asks(task)
+                || task.Status == TaskStatus.WaitingOnYou && task.Question.Map(SessionPrompt.IsStuckQuestion).GetValueOrDefault(false)));
 
     /// <summary>
     /// Whether a section is one of those drawn on top of every tab: Stuck (Deskbar task d696b5fd), Pinned (task be98c892) and With others (Deskbar task

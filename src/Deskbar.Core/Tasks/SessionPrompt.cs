@@ -102,10 +102,15 @@ public static class SessionPrompt
     /// (<see cref="PlanLead"/>, <see cref="PlanOnCardLead"/>): approving a plan is a decision Claude asked for, so it stays
     /// among the questions. Matched by the words <see cref="Text"/> and <see cref="Named"/> start them with; keep the two in step.
     /// </summary>
+    // The shapes are exact on purpose, so a free-text `task ask` ("Allow the migration to run in the session?") is not
+    // taken for one: the tool and the server are one word each, as Named writes them. Claude Code's plan dialogs reach
+    // the Lead fallback too when the plan's detail is missing (a restart), and stay questions.
     public static bool IsStuckQuestion(string question) =>
-        question.StartsWith(Lead + " ", StringComparison.Ordinal)
-        || question.StartsWith("Allow ", StringComparison.Ordinal) && question.Contains(" in the session", StringComparison.Ordinal)
-        || question.StartsWith("Answer ", StringComparison.Ordinal) && question.Contains(" in the session: ", StringComparison.Ordinal);
+        question.StartsWith(Lead + " ", StringComparison.Ordinal) && !question.Contains("plan", StringComparison.OrdinalIgnoreCase)
+        || StuckShape.IsMatch(question);
+
+    static readonly System.Text.RegularExpressions.Regex StuckShape =
+        new(@"^(Allow \S+ in the session(: |$)|Answer \S+ in the session: )", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     /// <summary>The text as one line: line breaks become spaces, runs of spaces one, the ends trimmed.</summary>
     public static string OneLine(string text) =>
