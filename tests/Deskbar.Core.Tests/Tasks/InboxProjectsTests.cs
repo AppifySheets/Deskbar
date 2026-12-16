@@ -214,7 +214,8 @@ public class InboxProjectsTests
         Assert.Equal(0, summary.Waiting);
         Assert.Empty(summary.DoNext);
         // The assistant's two actions; Merge commands left the row for the user's merge-commands skill.
-        Assert.Equal([            new ProjectAction(ProjectActionKind.Assistant, "Assistant", 0),
+        Assert.Equal([
+            new ProjectAction(ProjectActionKind.Assistant, "Assistant", 0),
             new ProjectAction(ProjectActionKind.WhatElse, "What else do I need to do here", 0),
         ], summary.Actions);
     }

@@ -425,7 +425,7 @@
                         <CheckBox x:Name="ClaudeSkill" Margin="0,6,0,0" Content="Teach Claude Code about Deskbar"
                                   Checked="OnClaudeSkillToggled" Unchecked="OnClaudeSkillToggled"/>
                         <TextBlock TextWrapping="Wrap" Margin="20,2,0,0" Opacity="0.75"
-                                   Text="Writes a skill to ~/.claude/skills/deskbar and two hooks to ~/.claude/settings.json, so Claude Code sessions open windows in their own workspace and make it blink when they need you."/>
+                                   Text="Writes skills to ~/.claude/skills (deskbar, and merge-commands while sessions keep tasks) and two hooks to ~/.claude/settings.json, so Claude Code sessions open windows in their own workspace and make it blink when they need you."/>
                         <!-- Claude Code sessions in the task list (AppState.ClaudeTasks; design
                              docs/superpowers/specs/2026-11-22-tasks-board-design.md, "Who gets it"). A setting of its own,
                              on by default, indented under the box above because it writes into the same files and only

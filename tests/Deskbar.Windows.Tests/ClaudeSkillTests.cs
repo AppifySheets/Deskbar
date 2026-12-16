@@ -1040,6 +1040,20 @@ public sealed class ClaudeSkillTests : IDisposable
         Assert.False(Directory.Exists(Path.GetDirectoryName(MergeSkill)));
     }
 
+    // A merge-commands skill the user wrote is theirs: never overwritten, never removed.
+    [Fact]
+    public void A_merge_commands_skill_the_user_wrote_is_left_alone()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(MergeSkill)!);
+        File.WriteAllText(MergeSkill, "my own merge skill");
+
+        ClaudeSkill.Sync(true, true, home, Deskbar);
+        Assert.Equal("my own merge skill", File.ReadAllText(MergeSkill));
+
+        ClaudeSkill.Sync(false, true, home, Deskbar);
+        Assert.Equal("my own merge skill", File.ReadAllText(MergeSkill));
+    }
+
     // A file Deskbar did not write is never deleted, even at its path.
     [Fact]
     public void A_skill_someone_else_wrote_is_left_alone()
