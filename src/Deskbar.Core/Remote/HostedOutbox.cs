@@ -226,6 +226,13 @@ public static class HostedAway
         return Road.Queue;
     }
 
+    /// <summary>
+    /// Whether the call is a session's SessionStart hook: what tells the server that an ended hosted session runs again
+    /// (HostedBook.StartedAgain, Deskbar-reports #121).
+    /// </summary>
+    public static bool IsSessionStart(IReadOnlyList<string> args) =>
+        args.Count > 0 && args[0] == ControlArguments.ClaudeHookVerb && (string?)HookJson(args)?["hook_event_name"] == "SessionStart";
+
     /// <summary>The answer for a queued call: quiet for a hook, a plain "queued" for a command.</summary>
     public static ControlReply Queued(bool hook, string machine) =>
         hook ? HostedCallFallback.Quiet : new ControlReply(ControlReply.Ok,

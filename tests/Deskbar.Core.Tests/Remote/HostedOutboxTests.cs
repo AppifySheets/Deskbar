@@ -151,6 +151,18 @@ public sealed class HostedOutboxTests : IDisposable
         Assert.Equal(HostedAway.Road.Quiet, HostedAway.RoadOf(["claude-hook", "--json", Hook("UserPromptSubmit")]));
     }
 
+    // Deskbar-reports #121: the server brings an ended record back on the session's SessionStart, and on nothing else.
+    [Fact]
+    public void Only_a_session_start_hook_is_a_session_start()
+    {
+        Assert.True(HostedAway.IsSessionStart(["claude-hook", "--json", Hook("SessionStart")]));
+        Assert.False(HostedAway.IsSessionStart(["claude-hook", "--json", Hook("SessionEnd")]));
+        Assert.False(HostedAway.IsSessionStart(["claude-hook", "--json", Hook("UserPromptSubmit")]));
+        Assert.False(HostedAway.IsSessionStart(["task", "show", "SessionStart"]));
+        Assert.False(HostedAway.IsSessionStart(["claude-hook", "--json", "not json"]));
+        Assert.False(HostedAway.IsSessionStart([]));
+    }
+
     [Fact]
     public void A_read_answers_from_the_last_record_and_only_for_the_sessions_task()
     {

@@ -311,6 +311,52 @@ public class HostedTests
         Assert.Equal(HostedState.Ended, ran.Seen([noProcess], T0.AddSeconds(45)).Sessions[0].State);
     }
 
+    // Deskbar-reports #121 (IT-PC094, 2026-12-15): a comment resumed an ended hosted session, its SessionStart put it back on
+    // its task on the client, and the next poll, which listed the resumed session with no process yet, kept the record
+    // ended, so the client ended the entry again and the session's task commands were refused. The SessionStart itself
+    // now brings the record back as a resume coming up, which the rows then report as running.
+    [Fact]
+    public void A_session_start_of_an_ended_record_runs_it_again_as_a_resume()
+    {
+        var a = Guid.NewGuid();
+        var ended = HostedBook.Empty.With(Session(a, HostedState.Ended, shortId: "abcd1234", sessionId: "abcd1234-full")
+            with { LastListed = T0.AddMinutes(-5), EndedByAct = T0.AddMinutes(-1) });
+        var at = T0.AddSeconds(10);
+
+        var again = ended.StartedAgain("abcd1234-full", at);
+        var record = again.Sessions[0];
+        Assert.Equal(HostedState.Running, record.State);
+        Assert.True(record.Resumed);
+        Assert.Null(record.LastListed);
+        Assert.Null(record.EndedByAct);
+        Assert.Equal(at, record.Since);
+
+        // The poll right after lists it with no process (its new process is still coming up): it stays running.
+        ListedSession noProcess = new("abcd1234", "abcd1234-full", false, false);
+        Assert.Equal(HostedState.Running, again.Seen([noProcess], at.AddSeconds(15)).Sessions[0].State);
+        // A list read before the hook does not speak for it either.
+        Assert.Equal(HostedState.Running, again.Seen([noProcess], at.AddSeconds(15), readAt: at.AddSeconds(-5)).Sessions[0].State);
+        // Still no process past the grace: it ended after all.
+        Assert.Equal(HostedState.Ended, again.Seen([noProcess], at + HostedBook.ResumeGrace + TimeSpan.FromSeconds(1)).Sessions[0].State);
+    }
+
+    // Only an ended record of that very session changes; its short id names it too, as a hook carries the full id.
+    [Fact]
+    public void A_session_start_leaves_running_and_other_records_alone()
+    {
+        var a = Guid.NewGuid();
+        var b = Guid.NewGuid();
+        var running = HostedBook.Empty.With(Session(a, HostedState.Running, shortId: "abcd1234", sessionId: "abcd1234-full"));
+        Assert.Equal(running, running.StartedAgain("abcd1234-full", T0.AddSeconds(10)));
+
+        var other = HostedBook.Empty.With(Session(b, HostedState.Ended, shortId: "ffff0000"));
+        Assert.Equal(other, other.StartedAgain("abcd1234-full", T0.AddSeconds(10)));
+
+        var byShortId = HostedBook.Empty.With(Session(a, HostedState.Ended, shortId: "abcd1234")).StartedAgain("abcd1234-full", T0.AddSeconds(10));
+        Assert.Equal(HostedState.Running, byShortId.Sessions[0].State);
+        Assert.Equal("abcd1234-full", byShortId.Sessions[0].SessionId);
+    }
+
     // Deskbar task 38c80a1e (IT-PC094, 2026-12-13): a list read just before a start finished reached the book only after
     // a two-minute jam of the UI thread. The session is not in it, and past ListLag by the clock, yet the record must not
     // end: the list is older than the record. A list read after the start still ends it as before.

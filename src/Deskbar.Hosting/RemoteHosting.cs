@@ -395,7 +395,14 @@ public sealed class RemoteHosting : IDisposable
         lock (gate)
         {
             if (book.TaskOf(caller.SessionId) is { HasValue: true } byId)
+            {
                 taskId = byId.Value;
+                // A SessionStart of a session the book has as ended: it runs again (a comment or the keeper resumed it), so
+                // its record does too, before the next poll can send the client an "ended" row for the session this very
+                // hook puts back on its task (HostedBook.StartedAgain, Deskbar-reports #121). Whether the client is there
+                // or away: the record is this PC's own view of the session.
+                if (caller.Hook && HostedAway.IsSessionStart(caller.Args)) StartedAgain(caller.SessionId);
+            }
             // Only a hook is held on its folder (PR B): a task command comes after the session's first turn began, when the
             // launch has long printed its id, so one from a launching folder is the person's own session's and runs here.
             else if (caller.Hook && caller.Folder is { } folder
@@ -633,6 +640,18 @@ public sealed class RemoteHosting : IDisposable
             Save();
             return true;
         }
+    }
+
+    // Under gate (Hosted takes it): the session's ended record runs again from now, saved and traced; nothing when the book
+    // holds no ended record of it (HostedBook.StartedAgain). No rows are sent here: the next poll's go out as ever, and they
+    // now say running, which is all the client needs (its own SessionStart has already put the session back on its task).
+    void StartedAgain(string sessionId)
+    {
+        var next = book.StartedAgain(sessionId, DateTimeOffset.Now);
+        if (next == book) return;
+        book = next;
+        Save();
+        trace($"remote hosting: {sessionId} sent its SessionStart while its record was ended; running again");
     }
 
     // THE LEAVE ACT (PR 3b): refused with the reason while the folder holds work origin does not have, else the session ends.
