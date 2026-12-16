@@ -895,6 +895,9 @@ public sealed partial class RemoteControl
                 asks = c.Asks ? true : (bool?)null,
             }).ToArray(),
         quadrant = task.Quadrant.Numeral(),
+        // The other people on the task (Deskbar task 6808d744, TaskItem.People), each "Full Name (login)", or null for none,
+        // so a session can tell whom the task is with.
+        people = task.People.Count > 0 ? task.People.Select(p => p.Full).ToArray() : null,
         order = tasks is { } service && task.IsOpen ? service.Board.PositionOf(task.Id).Map(n => (int?)n).GetValueOrDefault() : null,
         // The goal it counts toward (goals plan, Task 5), as {id, title}, or null: no link, no goal service, or a link
         // to a goal that no longer exists (which reads as no goal everywhere).

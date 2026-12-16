@@ -1949,6 +1949,24 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     public Result<TaskBoard> SetUnclaimed(Guid id, bool on) =>
         Lookup(id).Map(task => task.Unclaimed == on ? this : Replaced(task with { Unclaimed = on }));
 
+    /// <summary>
+    /// Other people go on the task (TaskItem.People, Deskbar task 6808d744): a new login is appended, a known one without a
+    /// name takes the name it comes with (TaskPeople.With). The same board when nothing changed, so a look that only saw
+    /// the same people again saves nothing.
+    /// </summary>
+    public Result<TaskBoard> AddPeople(Guid id, IEnumerable<TaskPerson> people) =>
+        Lookup(id).Map(task => TaskPeople.With(task.People, people) is var merged && ReferenceEquals(merged, task.People)
+            ? this
+            : Replaced(task with { People = merged }));
+
+    /// <summary>
+    /// A login's profile name, learnt by the App's namer, goes on every task that has the login without a name
+    /// (TaskPeople.Named). The same board when no task needed it.
+    /// </summary>
+    public TaskBoard NamePerson(string login, string name) =>
+        Tasks.Where(t => !ReferenceEquals(TaskPeople.Named(t.People, login, name), t.People))
+            .Aggregate(this, (board, task) => board.Replaced(task with { People = TaskPeople.Named(task.People, login, name) }));
+
     // --- recurring tasks (spec docs/superpowers/specs/2026-11-26-recurring-tasks-design.md, task 0b78269e, Task 3) ----------
     // A repeating task sleeps (snoozed) between runs and wakes by the same WakeDue timer as any snooze; NextRun is the
     // occurrence it sleeps until. Every NextRun is worked out from NOW, never caught up. Each rule that moves the status

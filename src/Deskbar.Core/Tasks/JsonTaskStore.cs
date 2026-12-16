@@ -355,7 +355,13 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
         // when set. Still version 2: an older build drops it on its next save, which turns the helper into an ordinary
         // subtask (Deskbar writes into it again), never costs a task.
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        string? StartedBy = null);
+        string? StartedBy = null,
+        // TaskItem.People (Deskbar task 6808d744): the other people on the task, each "login" or "login=Full Name"
+        // (TaskPerson.Stored). Written only when there is one; read tolerantly, an entry that is no login dropped. Still
+        // version 2: an older build drops it on its next save, which only costs the names on the line until the issue
+        // watch's next look writes them back.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantStringListConverter))]
+        IReadOnlyList<string>? People = null);
 
     // TaskItem.Brief as stored.
     sealed record BriefDto(string? Text, DateTimeOffset At);
@@ -601,7 +607,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             t.SortingOut ? true : null,
             t.Unclaimed ? true : null,
             t.StartOn.GetValueOrDefault(),
-            t.StartedBy.HasValue ? t.StartedBy.Value : null);
+            t.StartedBy.HasValue ? t.StartedBy.Value : null,
+            t.People.Count > 0 ? t.People.Select(p => p.Stored).ToArray() : null);
 
     // A recipe as stored: its state by name, with the time and note of a match or a drop.
     static DeployRecipeDto RecipeDtoOf(DeployRecipe r) =>
@@ -769,6 +776,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             StartOn = string.IsNullOrWhiteSpace(d.StartOn) ? Maybe<string>.None : d.StartOn.Trim(),
             // Deskbar task 2cac9192: absent or blank reads as an ordinary task, no helper.
             StartedBy = string.IsNullOrWhiteSpace(d.StartedBy) ? Maybe<string>.None : d.StartedBy,
+            // Deskbar task 6808d744: a damaged entry is dropped, a login twice is kept once (TaskPeople.With).
+            People = TaskPeople.With([], (d.People ?? []).Select(TaskPerson.FromStored).Where(p => p.HasValue).Select(p => p.Value)),
         };
 
     // A stored repeat as a TaskRepeat, or none (task 0b78269e). It needs a schedule that parses (so a minute-level hand edit

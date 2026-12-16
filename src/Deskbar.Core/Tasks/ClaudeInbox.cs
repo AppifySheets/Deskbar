@@ -682,7 +682,7 @@ public sealed class ClaudeInbox : IDisposable
         // to the task the body names when it is this board's own.
         var related = again.Map(a => a.ClosedTaskId).Or(() => TaskIssueBody.RelatedOnBoard(thread.Body, tasks.Board));
         tasks.TakeThread(thread with { Body = question }, assigner, where, related, since,
-                InboxRules.Reviews(thread, who), names is null ? null : names.Of, TaskIssueBody.SharedIdFor(thread.Body, tasks.Board))
+                InboxRules.Reviews(thread, who), names is null ? null : names.Of, TaskIssueBody.SharedIdFor(thread.Body, tasks.Board), Maybe.From(who))
             .Tap(task => trace?.Invoke($"claude inbox: took {key} as task {task.Id:N}" + (where.Folder.HasValue ? "" : " (no local clone: it waits for its person)")))
             .Tap(task => where.Folder.Tap(folder => start(task, folder)))
             .TapError(error => trace?.Invoke($"claude inbox: claimed {key} but could not make its task: {error}"));

@@ -3443,6 +3443,11 @@ public partial class App : Application
         // task and starts a capped session where this PC has a clone. Silent while ClaudeTasksInEffect is off, as above.
         StartClaudeInbox(manager, tasks!,
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)));
+        // The people on tasks get their GitHub profile names (Deskbar task 6808d744, TaskPeopleNamer): the issue watch and
+        // the filing hook add people by login, and the inbox line shows them by name. The same cache as the inbox's takes.
+        peopleNamer = new Core.Tasks.TaskPeopleNamer(tasks!, personNames,
+            new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
+            ClickTrace.On ? ClickTrace.Write : null);
         // The main PC (App.MainPc.cs, Deskbar task 8875a256): which PC of this gh login takes labelled threads, read from the
         // login's gist once a minute. The inbox above runs only on that PC (AppState.ClaudeInboxInEffect).
         StartMainPcWatch(manager,
@@ -5079,6 +5084,7 @@ public partial class App : Application
             repoWatchPoll?.Dispose();
             issueWatchPoll?.Dispose();
             claudeInbox?.Dispose();
+            peopleNamer?.Dispose();
             taskIssueWriter?.Dispose();
             pullRequestButtons?.Dispose();
             worktreeCleanup?.Dispose();
@@ -5663,6 +5669,7 @@ public partial class App : Application
         repoWatchPoll?.Dispose();
         issueWatchPoll?.Dispose();
         claudeInbox?.Dispose();
+        peopleNamer?.Dispose();
         taskIssueWriter?.Dispose();
         pullRequestButtons?.Dispose();
         claudeSessions?.Dispose();

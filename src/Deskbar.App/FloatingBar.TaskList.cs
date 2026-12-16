@@ -721,6 +721,8 @@ public partial class FloatingBar
             Host = HostFilter.HostOf(t),
             // Other people or their Deskbars involved (Deskbar task f196b3b9); the rose ring it once gave the line is gone (task 479d40e9).
             WithOthers = t.WithOthers,
+            // Who the other people are (Deskbar task 6808d744), the names the title opens with.
+            PeopleLabel = TaskPeople.Label(t.People),
             HostMachine = HostFilter.HostOf(t).Map(h => machineOf?.Invoke(h).GetValueOrDefault("the server") ?? "the server").GetValueOrDefault(),
             // The repeat mark's facts (task 0b78269e, Task 9): the schedule in words, when it next runs and its model.
             RepeatLabel = t.Repeat.Map(r => r.Schedule.Label).GetValueOrDefault(),
@@ -1605,7 +1607,7 @@ public partial class FloatingBar
         $"{line.SortingOut}|{line.SortOutMenuText}|" +
         // The server chip (Deskbar task 5602b339): a session going to or leaving a paired server, or the server's name
         // being learnt once the link connects, changes nothing else on the line.
-        $"{line.Host}|{line.HostMachine}|" +
+        $"{line.Host}|{line.HostMachine}|{line.PeopleLabel}|" +
         // Others involved (Deskbar task f196b3b9): a filed issue or `task issue` can bring others onto a task already drawn.
         $"{line.WithOthers}|" +
         // Subtasks: the parent's title (the arrow's tooltip), the count, and where the line is drawn. A count can change
@@ -3284,6 +3286,9 @@ internal sealed record TaskLine(Guid Id, string Title, string Detail, TaskStatus
 
     /// <summary>Whether other people or their Deskbars are involved (Deskbar task f196b3b9, TaskItem.WithOthers). Its line no longer wears a rose ring (Deskbar task 479d40e9).</summary>
     public bool WithOthers { get; init; }
+
+    /// <summary>The names of the task's other people the title opens with (Deskbar task 6808d744, TaskPeople.Label); empty for none.</summary>
+    public string PeopleLabel { get; init; } = "";
 
     /// <summary>The machine name of <see cref="Host"/> ("the server" while unknown); null with no host.</summary>
     public string? HostMachine { get; init; }

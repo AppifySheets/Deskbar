@@ -684,6 +684,16 @@ public sealed record TaskItem(
     public static bool IsWithOthers(IssueSide side) => side is IssueSide.Picked or IssueSide.Filed or IssueSide.Asked;
 
     /// <summary>
+    /// Who the other people on the task are (Deskbar task 6808d744, Petre: "with tasks coming in from other people, add a
+    /// field for who those people are so that i can clearly see it in the title or elsewhere, in the inbox"), in the order
+    /// they came, each once: the GitHub logins and profile names of a take's author and assigner, of the colleague an issue
+    /// was filed for, and of everyone who wrote on a thread with someone at its other end. TaskPeople.cs has where each
+    /// comes from and why this machine's own login is never one of them. The inbox line opens the title with them
+    /// (TaskPeople.Label), the task window lists them in full. Stored as an optional `people` list; absent means none.
+    /// </summary>
+    public IReadOnlyList<TaskPerson> People { get; init; } = [];
+
+    /// <summary>
     /// Where this task's sessions start (server-first placement PR 3, SessionPlacement in Core): a server's machine name, a
     /// server label, or "here", set by `task start <id> --on <where>`; none for the repo's `remote run-on` word. It
     /// outranks the repo's word, and a click on Start does not override it, since it is the person's own pin for this task.

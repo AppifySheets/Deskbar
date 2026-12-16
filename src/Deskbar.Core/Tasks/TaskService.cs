@@ -435,6 +435,15 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // unlooked-at from that moment, so comments written before it wake nobody.
     public Result AddIssue(Guid id, IssueLink link, IssueSide side, DateTimeOffset? since = null) => ApplyIfChanged(Board.AddIssue(id, link, side, now(), since));
 
+    /// <summary>Other people go on the task (TaskItem.People, Deskbar task 6808d744); saved only when one is new or newly named.</summary>
+    public Result AddPeople(Guid id, IEnumerable<TaskPerson> people) => ApplyIfChanged(Board.AddPeople(id, people));
+
+    /// <summary>
+    /// A login's profile name goes on every task that names the login without one (the App's namer, App.TaskPeople.cs);
+    /// saved only when a task took it.
+    /// </summary>
+    public void NamePerson(string login, string name) => CommitIfChanged(Board.NamePerson(login, name));
+
     // TaskIssueWriter (final review F4): a thread an older build recorded as Filed turned out to be the task's own
     // briefing, so it becomes Briefing (TaskBoard.ResideIssue). The side it has already saves and pulses nothing.
     public Result ResideIssue(Guid id, IssueLink link, IssueSide side) => ApplyIfChanged(Board.ResideIssue(id, link, side));
@@ -463,12 +472,14 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// body comes from, on the colleague's PC, which the new task is made with so one task link opens it on both PCs; none
     /// makes a fresh id, as before. An id this board already holds is refused, never shared (see <see cref="Take"/>).
     public Result<TaskItem> TakeThread(InboxThread thread, string assigner, InboxPlace place, Maybe<Guid> relatedTo, Maybe<DateTimeOffset> since = default,
-        bool reviews = false, Func<string, Maybe<string>>? nameOf = null, Maybe<Guid> sharedId = default) =>
+        bool reviews = false, Func<string, Maybe<string>>? nameOf = null, Maybe<Guid> sharedId = default, Maybe<string> me = default) =>
         Take(thread, InboxRules.TakenDescription(thread, assigner, nameOf), place.Workspace, place.Folder.HasValue ? Assignee.Claude : Assignee.Me,
             relatedTo, since, unclaimed: false, clicked: false,
             InboxRules.TakenLine(thread.Link, InboxRules.Person(assigner, nameOf?.Invoke(assigner) ?? Maybe<string>.None))
                 + (place.NoClone is { } repo && place.Folder.HasValue ? " " + InboxRules.NoCloneLine(repo, place.Folder.Value) : ""),
-            reviews, sharedId);
+            reviews, sharedId,
+            // Deskbar task 6808d744: the author and the assigner are the task's people (TaskItem.People), this login left out.
+            TaskPeople.OfTake(thread.Author, Maybe.From(assigner), me, nameOf));
 
     /// <summary>
     /// A click on the "Start a Deskbar task" button made this task (TaskFromThread, spec
@@ -497,10 +508,12 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // click on anything else (someone else's pull request, nobody's request) is still the user asking its owner.
     // `sharedId`: as TakeThread's (Deskbar task 5af45e5c), the colleague's task id the new one is made with.
     public Result<TaskItem> TakeClicked(InboxThread thread, InboxPlace place, Maybe<Guid> relatedTo, bool unclaimed,
-        Func<string, Maybe<string>>? nameOf = null, bool reviews = false, Maybe<Guid> sharedId = default) =>
+        Func<string, Maybe<string>>? nameOf = null, bool reviews = false, Maybe<Guid> sharedId = default, Maybe<string> me = default) =>
         Take(thread, InboxRules.ClickedDescription(thread, nameOf), place.Workspace, Assignee.Me,
             relatedTo, Maybe<DateTimeOffset>.None, unclaimed, clicked: !unclaimed,
-            $"Made from a click on [{thread.Link.Repo} #{thread.Link.Number}]({thread.Link.Url}); press Start to start Claude on it.", reviews: unclaimed && reviews, sharedId);
+            $"Made from a click on [{thread.Link.Repo} #{thread.Link.Number}]({thread.Link.Url}); press Start to start Claude on it.", reviews: unclaimed && reviews, sharedId,
+            // Deskbar task 6808d744: the thread's author is the task's person (TaskItem.People), unless it is this login.
+            TaskPeople.OfTake(thread.Author, Maybe<string>.None, me, nameOf));
 
     /// <summary>The service's clock, for callers that stamp what they hand in (TaskFromThread's thread) as the board is stamped.</summary>
     public DateTimeOffset CurrentTime() => now();
@@ -543,7 +556,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // both PCs; a fresh one when none is given or when this board already holds that id (the callers check, through
     // TaskIssueBody.SharedIdFor, but the board may have changed since, and two tasks with one id would break every lookup).
     Result<TaskItem> Take(InboxThread thread, string description, Maybe<Guid> workspace, Assignee assignee, Maybe<Guid> relatedTo,
-        Maybe<DateTimeOffset> since, bool unclaimed, bool clicked, string line, bool reviews, Maybe<Guid> sharedId)
+        Maybe<DateTimeOffset> since, bool unclaimed, bool clicked, string line, bool reviews, Maybe<Guid> sharedId, IReadOnlyList<TaskPerson> people)
     {
         var at = now();
         var id = sharedId.Where(shared => Board.Tasks.All(t => t.Id != shared)).GetValueOrDefault(makeId);
@@ -560,6 +573,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
             .Bind(x => x.Board.Assign(x.Id, assignee, at).Map(board => x with { Board = board }))
             .Bind(x => relatedTo.HasValue ? x.Board.Relate(x.Id, relatedTo.Value, at).Map(board => x with { Board = board }) : Result.Success(x))
             .Bind(x => unclaimed ? x.Board.SetUnclaimed(x.Id, on: true).Map(board => x with { Board = board }) : Result.Success(x))
+            .Bind(x => x.Board.AddPeople(x.Id, people).Map(board => x with { Board = board }))
             .Tap(x => Commit(x.Board))
             .Tap(x => Note(x.Id, line))
             .Map(x => Board.Tasks.Single(t => t.Id == x.Id));
@@ -585,6 +599,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         var step = TaskIssues.Step(issue, facts, me, posted.TryGetValue(key, out var ids) ? ids : null, now(), unclaimed, machine);
         ForgetPosted(key, TaskIssues.Passed(step.Issue, facts));
         ApplyIfChanged(Board.RememberIssue(taskId, step.Issue));
+        // Deskbar task 6808d744: everyone who wrote on a thread with someone at its other end is one of the task's people
+        // (TaskItem.People). Every look reads all the comments, so the first look after a start fills in older tasks too.
+        if (TaskItem.IsWithOthers(issue.Side)) ApplyIfChanged(Board.AddPeople(taskId, TaskPeople.Commenters(facts, me)));
         // Deskbar task ea466083, review: the thread itself also says whether this side has written there. A comment under
         // this login ending with this side's marker counts as announced, which covers a task already in flight when this
         // shipped and a post the PostToolUse hook missed (output thrown away, a subtask's session), so the session is

@@ -244,6 +244,8 @@ public partial class FloatingBar
         if (line.Priority) title.Inlines.Add(TasksWindow.PriorityArrow());
         if (line.ParentTitle is not null)
             title.Inlines.Add(new Run(TaskViews.Breadcrumb(line.ParentTitle, full: false)) { Foreground = InboxLook.Ink2, FontWeight = FontWeights.Normal, FontStyle = FontStyles.Normal });
+        // Who the other people are (Deskbar task 6808d744), as on the panel's line (TasksWindow.PeopleRun).
+        if (line.PeopleLabel.Length > 0) title.Inlines.Add(TasksWindow.PeopleRun(line.PeopleLabel));
         title.Inlines.Add(new Run(FirstLine(line.Title)));
         if (line.SubtaskCount > 0)
             title.Inlines.Add(new Run(TaskViews.SubtaskCountSeparator + TaskViews.SubtaskCountText(line.SubtaskCount))
