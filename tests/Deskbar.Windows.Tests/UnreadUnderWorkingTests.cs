@@ -126,4 +126,55 @@ public class UnreadUnderWorkingTests
     [Fact]
     public void Without_a_wake_after_the_post_the_read_mark_stands() =>
         Assert.Equal(Now.AddSeconds(90), TasksWindow.StreamAt(Mine(10, CommentMark.Read, 90), [Now.AddSeconds(5), Now.AddSeconds(95)]));
+    // A comment that woke a session on a paired server (Deskbar task 4851f294, "my message woke it"): this PC still marks it
+    // sent until a poll some 15 s later, but the session's wake line 1 s after the post took it. It counts as read at the
+    // wake, so it leaves the dock under the working line and stands above the turn it started.
+    [Fact]
+    public void A_sent_comment_a_later_wake_took_is_read_at_the_wake_and_goes_above_its_answer()
+    {
+        var comment = Mine(0, CommentMark.Sent);
+        var taken = Now.AddSeconds(1);
+        var intakes = new[] { Now.AddSeconds(-50), taken, Now.AddSeconds(30) };
+
+        var shown = TasksWindow.Taken([comment], intakes);
+
+        Assert.Equal(new CommentDelivery(CommentMark.Read, taken), shown[0].Mark);
+        Assert.Empty(TasksWindow.UnreadUnderWorking(shown, Turn(since: 1), live: true, open: true));
+        var items = new ChatItem[] { new ChatMessage("answer", ChatRole.Claude, "the answer", 0, false, Now.AddSeconds(8)) };
+        var order = ClaudeChatStream.Build(items, [new StreamComment("comment:" + comment.Id, TasksWindow.StreamAt(shown[0], intakes))], false)
+            .Entries.Select(e => e.Key);
+        Assert.Equal(["comment:" + comment.Id, "answer"], order);
+    }
+
+    // No wake after the post (the session is mid-turn, or the server's clock behind), or a held comment: nothing changes.
+    [Fact]
+    public void A_sent_comment_without_a_later_wake_and_a_held_one_stay_unread()
+    {
+        var sent = Mine(10, CommentMark.Sent);
+        var held = Mine(0, CommentMark.Held);
+
+        var shown = TasksWindow.Taken([sent, held], [Now.AddSeconds(5)]);
+
+        Assert.Equal([sent.Mark, held.Mark], shown.Select(c => c.Mark));
+        Assert.Equal([sent.Id, held.Id], TasksWindow.UnreadUnderWorking(shown, Idle, live: true, open: true).Select(c => c.Id));
+    }
+
+    // A comment held, then sent after a wake for something else: that wake did not take it (review of the branch).
+    [Fact]
+    public void A_wake_before_the_comment_was_sent_did_not_take_it() =>
+        Assert.Equal(CommentMark.Sent, TasksWindow.Taken([Mine(0, CommentMark.Sent, 40)], [Now.AddSeconds(30)])[0].Mark?.Mark);
+
+    // The server says its session works while this PC's copy of the transcript shows no turn yet ("Working · on IT-PC094"):
+    // his sent comment took part in that turn and stands above the line; a held one still waits; once the copy shows the
+    // turn, the usual rule holds.
+    [Fact]
+    public void A_sent_comment_stands_above_a_hosted_turn_the_transcript_has_not_shown_yet()
+    {
+        var sent = Mine(0, CommentMark.Sent);
+        var held = Mine(0, CommentMark.Held);
+
+        Assert.Equal([held.Id], TasksWindow.UnreadUnderWorking([sent, held], Idle, live: true, open: true, hostedTaking: true).Select(c => c.Id));
+        Assert.Equal([sent.Id, held.Id],
+            TasksWindow.UnreadUnderWorking([sent, held], Turn(since: -10), live: true, open: true, hostedTaking: true).Select(c => c.Id));
+    }
 }
