@@ -270,12 +270,14 @@ public partial class TasksWindow
         // His comments Claude has not read yet leave the stream for the docked area under the working line (UNREAD COMMENTS
         // WAIT UNDER THE WORKING LINE, below); the rest stay, each at its place in time (StreamAt).
         var open = row.Status != TaskStatus.Closed;
-        var unread = UnreadUnderWorking(shown, poll.Latest?.Progress, poll.Source.Kind == ChatSourceKind.Live, open);
+        // When the session took Deskbar's words, from its own transcript (Deskbar task d62800e6, StreamAt). A comment still
+        // marked sent that such a wake already took counts as read from then (Deskbar task 4851f294, Taken).
+        var intakes = poll.Latest?.Progress.Intakes ?? [];
+        shown = Taken(shown, intakes);
+        var unread = UnreadUnderWorking(shown, poll.Latest?.Progress, poll.Source.Kind == ChatSourceKind.Live, open, HostedAtWork(row.WakeStep));
         var unreadIds = unread.Select(c => c.Id).ToHashSet();
         unreadDock = (ChatThread.Grouped(unread).Select(DrawnInTime).ToList(), row.Id);
         unreadDrawn = new UnreadDrawn(row.Id, row.Comments, open, UnreadKey(row.Id, row.Comments, open));
-        // When the session took Deskbar's words, from its own transcript (Deskbar task d62800e6, StreamAt).
-        var intakes = poll.Latest?.Progress.Intakes ?? [];
         placesDrawn = new PlacesDrawn(row.Id, row.Comments, PlacesKey(row.Comments, intakes));
         var comments = GroupedInStream(shown.Where(c => !unreadIds.Contains(c.Id)).ToList(), poll.Latest?.Items ?? [], earlierFolded, intakes)
             .Select(c => ("comment:" + c.Id, StreamAt(c, intakes), DrawnInTime(c))).ToList();
@@ -364,7 +366,8 @@ public partial class TasksWindow
     // the next poll asks for nothing.
     string UnreadKey(Guid task, IReadOnlyList<TaskCommentView> comments, bool open) =>
         transcript is { Task: { } followed } poll && followed == task && poll.Source.Kind != ChatSourceKind.None
-            ? string.Join(',', UnreadUnderWorking(comments, poll.Latest?.Progress, poll.Source.Kind == ChatSourceKind.Live, open).Select(c => c.Id))
+            ? string.Join(',', UnreadUnderWorking(Taken(comments, poll.Latest?.Progress.Intakes ?? []), poll.Latest?.Progress, poll.Source.Kind == ChatSourceKind.Live, open,
+                HostedAtWork(RowFor(task)?.WakeStep)).Select(c => c.Id))
             : "";
 
     // The signature's part for a row (InboxPageSignature).
@@ -379,7 +382,7 @@ public partial class TasksWindow
     PlacesDrawn? placesDrawn;
 
     static string PlacesKey(IReadOnlyList<TaskCommentView> comments, IReadOnlyList<DateTimeOffset> intakes) =>
-        string.Join(',', comments
+        string.Join(',', Taken(comments, intakes)
             .Where(c => c.Mark is { Mark: CommentMark.Read } read && read.At > c.At)
             .Select(c => c.Id.ToString("N") + ":" + StreamAt(c, intakes).UtcTicks.ToString(System.Globalization.CultureInfo.InvariantCulture)));
 
@@ -414,16 +417,59 @@ public partial class TasksWindow
         return list;
     }
 
+    // A hosted session at work by the server's word, its turn not yet in this PC's copy of the transcript (ClaudeWakeStep.Server).
+    static bool HostedAtWork(ClaudeWakeStep? step) => step is { Server.HasValue: true };
+
+    /// <summary>
+    /// The comments with each of his still marked sent that a wake after its post already handed to the session marked read
+    /// at that wake (Deskbar task 4851f294, "i think the order is wrong, my message woke it"). Every other comment as it is.
+    /// </summary>
+    /// <remarks>
+    /// A SENT MARK CAN LAG THE TRANSCRIPT. For a session on a paired server this PC marks a comment read only when a poll sees
+    /// the server's inbox empty, at least 15 s after the send (HostedStarts.ReadOnServer's ReadGrace). Until then the comment
+    /// read "sent, not read yet" and waited under the working line (UnreadUnderWorking), below the very turn it had started:
+    /// the working line showed above the message that woke it. A comment waiter's wake hands the session the whole inbox, so
+    /// the first wake at or after the post (ChatProgress.Intakes, the session's own clock) took it. Marked read at that wake,
+    /// the comment leaves the dock, goes into the stream at the wake (StreamAt) and its tick reads read. The task's store is
+    /// not touched: the Read mark comes from the poll as before, and StreamAt then finds the same wake. A held comment was
+    /// never handed over, and with no wake after the post (the two clocks apart, a mid-turn hand-over) nothing changes.
+    /// A wake hands over only what is in the inbox at that moment, so the wake must also come after the comment was SENT,
+    /// not only posted (review of the branch): a comment held, then sent with Send now, or one that waited for pace or a
+    /// slot, went in after a wake that came in between, and that wake did not take it. The Sent mark is set when the send
+    /// completes, which on the hosted road (HostedActSender) can be a second or two after the server's wake line, hence
+    /// SentSlack. A second comment sent within that slack of a wake it missed can still be called read early; the read
+    /// mark the poll brings then puts it right.
+    /// </remarks>
+    internal static readonly TimeSpan SentSlack = TimeSpan.FromSeconds(5);
+
+    internal static IReadOnlyList<TaskCommentView> Taken(IReadOnlyList<TaskCommentView> comments, IReadOnlyList<DateTimeOffset> intakes) =>
+        intakes.Count == 0 ? comments
+        : comments.Select(c => c.Mark is { Mark: CommentMark.Sent } sent
+                && intakes.Where(at => at >= c.At && at >= sent.At - SentSlack).Select(at => (DateTimeOffset?)at).Min() is { } taken
+                ? c with { Mark = new CommentDelivery(CommentMark.Read, taken) }
+                : c)
+            .ToList();
+
     /// <summary>
     /// Which of the shown comments wait under the working line (see UNREAD COMMENTS WAIT UNDER THE WORKING LINE): his own,
     /// marked held or sent, or unmarked and posted after the live session's turn under way began. None on a closed task.
     /// In the order shown.
     /// </summary>
+    /// <remarks>
+    /// <paramref name="hostedTaking"/>: the server says its session is at work (HostedAtWork) while this PC's copy of the
+    /// transcript shows no turn yet (Deskbar task 4851f294, a second screenshot: "Working · on IT-PC094" above his message
+    /// still marked sent). An idle session's turn the server reports is the one its waiter's wake started, and a wake
+    /// hands over the whole inbox, so his sent comments took part in it and stand in the stream above the line, not under
+    /// it. Once the transcript has the turn, Taken marks them read at its wake; a held one still waits.
+    /// A turn the server reports that some other wake began (a scheduled wake-up) leaves a sent comment above the line
+    /// until this PC's copy shows that turn, seconds later; the comment then goes back under the line, as before.
+    /// </remarks>
     internal static IReadOnlyList<TaskCommentView> UnreadUnderWorking(IReadOnlyList<TaskCommentView> shown, ChatProgress? progress,
-        bool live, bool open) =>
+        bool live, bool open, bool hostedTaking = false) =>
         !open ? []
         : shown.Where(c => c.Who == CommentAuthor.You && !c.IsStatus && (
-                c.Mark is { Mark: CommentMark.Held or CommentMark.Sent }
+                c.Mark is { Mark: CommentMark.Held }
+                || c.Mark is { Mark: CommentMark.Sent } && !(hostedTaking && progress is not { Working: true })
                 || c.Mark is null && live && progress is { Working: true, Since.HasValue: true } turn && c.At > turn.Since.Value))
             .ToList();
 
