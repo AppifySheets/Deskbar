@@ -124,6 +124,20 @@ public static class InboxRecent
     /// </summary>
     public static bool AddedByYou(TaskItem task) => !task.FiledBySession;
 
+    /// <summary>
+    /// The task Petre filed last (Deskbar task 4755ed42, "add a button, near the bottom, that will open the last filed
+    /// task"): the newest by <see cref="TaskItem.Created"/> among the open tasks he added (<see cref="AddedByYou"/>). Closed
+    /// tasks are passed over: the panel cannot open one from the bar (TasksBoard.ShowTask's refresh drops a closed task from
+    /// the selection, TaskSelection.KeepOnly, so its page never opens), and a task he has just closed is not the one he is
+    /// looking for. A helper task (the one Deskbar makes for a session another session started, TaskItem.IsHelper) is no
+    /// task he filed, so it is passed over too. None while the board holds no such task. The bar's footer button
+    /// (FloatingBar.InboxFooter.cs) opens what this returns; it is painted on every scroll, hence one pass, not a sort.
+    /// </summary>
+    public static Maybe<TaskItem> LastFiled(IEnumerable<TaskItem> tasks) =>
+        tasks
+            .Where(task => task.IsOpen && AddedByYou(task) && !task.IsHelper)
+            .MaxBy(task => task.Created) is { } newest ? Maybe.From(newest) : Maybe<TaskItem>.None;
+
     // The lines that are in the tab whatever their age and whoever filed them (task 03b603f9): starting, working, or
     // waiting for a slot. Starting is asked of the task itself, never read from the line's drawn section: a subtask drawn
     // under its parent wears the parent's section, and a pinned one wears Pinned, while Recent flattens both (review of
