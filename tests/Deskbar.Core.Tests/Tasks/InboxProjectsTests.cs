@@ -207,21 +207,19 @@ public class InboxProjectsTests
     }
 
     [Fact]
-    public void A_project_with_nothing_waiting_still_has_its_line_and_its_merge_action()
+    public void A_project_with_nothing_waiting_still_has_its_line_and_its_actions()
     {
         var summary = InboxProjects.Summaries([Line(InboxSection.Idle, Gph)], TaskOf, Projects)[0];
 
         Assert.Equal(0, summary.Waiting);
         Assert.Empty(summary.DoNext);
-        // Step 2 adds the assistant's two actions after Merge commands; none counts anything.
-        Assert.Equal([
-            new ProjectAction(ProjectActionKind.MergeCommands, "Merge commands", 0),
-            new ProjectAction(ProjectActionKind.Assistant, "Assistant", 0),
+        // The assistant's two actions; Merge commands left the row for the user's merge-commands skill.
+        Assert.Equal([            new ProjectAction(ProjectActionKind.Assistant, "Assistant", 0),
             new ProjectAction(ProjectActionKind.WhatElse, "What else do I need to do here", 0),
         ], summary.Actions);
     }
 
-    // --- Merge commands ---------------------------------------------------------------------------------------------
+    // --- Merge commands (the merge-commands skill reads them through `task merge-commands`) ---------------------------
 
     static TaskItem AsksToMerge(Guid workspace, string question, string title = "Ship it") =>
         Task(workspace, title) with { Status = TaskStatus.WaitingOnYou, Question = question };
@@ -232,18 +230,30 @@ public class InboxProjectsTests
         var one = AsksToMerge(Gph, "Merge [PR 792](https://github.com/AppifySheets/stock/pull/792): CI is green", "Stock fix");
         var again = AsksToMerge(Ecom, "Merge https://github.com/AppifySheets/stock/pull/792 please");
         var decision = AsksToMerge(Gph, "Merge [PR 5](https://github.com/AppifySheets/stock/pull/5) or wait for the fix?");
-        var lines = new[] { one, again, decision }.Select(t => Line(InboxSection.Merges, t.WorkspaceId.Value, InboxMark.ReadyToMerge, t)).ToArray();
 
-        var summary = InboxProjects.Summaries(lines, TaskOf, Projects)[0];
+        var ready = MergeCommands.Ready([one, again, decision]);
 
-        Assert.Equal(["appifysheets/stock#792"], summary.ReadyToMerge.Select(p => p.Link.Key));
-        Assert.Equal(1, summary.Actions.Single(a => a.Kind == ProjectActionKind.MergeCommands).Count);
-        Assert.Equal("gh pr merge 792 --repo AppifySheets/stock --rebase", MergeCommands.Command(summary.ReadyToMerge[0].Link));
-        var text = MergeCommands.Text("Gepha", summary.ReadyToMerge);
-        Assert.StartsWith("Gepha: 1 pull request ready to merge", text);
+        Assert.Equal(["appifysheets/stock#792"], ready.Select(p => p.Link.Key));
+        Assert.Equal("gh pr merge 792 --repo AppifySheets/stock --rebase", MergeCommands.Command(ready[0].Link));
+        var text = MergeCommands.Text("AppifySheets/stock", ready);
+        Assert.StartsWith("AppifySheets/stock: 1 pull request ready to merge", text);
         Assert.Contains("stock #792: Stock fix", text);
         Assert.Contains("https://github.com/AppifySheets/stock/pull/792", text);
         Assert.EndsWith("gh pr merge 792 --repo AppifySheets/stock --rebase", text);
+    }
+
+    // The skill passes the repo its session is in, as gh prints it; GitHub's names ignore case. No repo keeps them all.
+    [Fact]
+    public void Merge_commands_keep_one_repositorys_pull_requests()
+    {
+        var ready = MergeCommands.Ready([
+            AsksToMerge(Gph, "Merge [PR 792](https://github.com/AppifySheets/stock/pull/792): CI is green"),
+            AsksToMerge(Gph, "Merge [Deskbar #10](https://github.com/AppifySheets/Deskbar/pull/10): CI is green"),
+        ]);
+
+        Assert.Equal(["appifysheets/stock#792"], MergeCommands.In(ready, " appifysheets/Stock ").Select(p => p.Link.Key));
+        Assert.Equal(2, MergeCommands.In(ready, "").Count);
+        Assert.Empty(MergeCommands.In(ready, "AppifySheets/other"));
     }
 
     [Fact]

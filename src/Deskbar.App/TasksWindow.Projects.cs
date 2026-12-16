@@ -16,8 +16,8 @@ namespace Deskbar.App;
 //     a chevron, the name, how many lines the project has in this tab, and what waits on him ("2 questions · 1 to merge");
 //   * the do-next list: the first tasks that wait on him, in the Inbox's section order, each a click away from its page
 //     (step 2's assistant writes this list; until then Core's fallback picks it);
-//   * the actions row, always there (a count of 0 draws an action quiet, so the row does not jump around): Merge commands
-//     in this step, the assistant's actions in step 2.
+//   * the actions row, always there so the row does not jump around: the assistant's actions (step 2). Step 1's Merge
+//     commands button became the user's merge-commands skill on 2026-12-16 (Core's MergeCommands says why).
 public partial class TasksWindow
 {
     UIElement ProjectCaption(TasksView view, InboxProjectSummary project, InboxGroupRun run, bool folded, bool afterAnother)
@@ -155,21 +155,18 @@ public partial class TasksWindow
         return button;
     }
 
-    // The actions row (Core's ProjectAction): a small outlined button per action, its count beside its label, quiet at 0.
+    // The actions row (Core's ProjectAction): a small outlined button per action. None counts anything since Merge commands
+    // left the row, so each draws in full ink.
     UIElement ProjectActions(InboxProjectSummary project)
     {
         var row = new WrapPanel { Margin = new Thickness(14, 3, 0, 0) };
         project.Actions.ToList().ForEach(action =>
         {
-            var ink = action.Count > 0 ? InboxLook.Ink : InboxLook.Ink3;
             var label = new StackPanel { Orientation = Orientation.Horizontal };
             // The Assistant action is never quiet (it always opens something), and carries the woken dot (step 2).
             if (action.Kind == ProjectActionKind.Assistant && project.AssistantUnread)
                 label.Children.Add(new System.Windows.Shapes.Ellipse { Width = 6, Height = 6, Fill = InboxLook.Amber, Margin = new Thickness(0, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center });
-            label.Children.Add(Text(action.Label, 11.5, action.Kind == ProjectActionKind.MergeCommands ? ink : InboxLook.Ink));
-            // Only Merge commands counts something; the assistant's actions draw no number.
-            if (action.Kind == ProjectActionKind.MergeCommands)
-                label.Children.Add(Text($"{action.Count}", 11.5, ink, FontWeights.SemiBold, new Thickness(5, 0, 0, 0)));
+            label.Children.Add(Text(action.Label, 11.5, InboxLook.Ink));
             var button = InboxButton(label, $"{project.Name}: {action.Label}", () => RunProjectAction(project, action),
                 new Thickness(8, 2, 8, 2), Brushes.Transparent, 8, InboxLook.StrongLine);
             button.Margin = new Thickness(0, 0, 6, 0);
@@ -182,9 +179,6 @@ public partial class TasksWindow
 
     static string ActionTip(InboxProjectSummary project, ProjectAction action) => action.Kind switch
     {
-        ProjectActionKind.MergeCommands => action.Count == 0
-            ? $"No pull request of {project.Name} waits on your merge"
-            : $"The gh commands that merge {project.Name}'s {action.Count} pull request{(action.Count == 1 ? "" : "s")} waiting on you",
         ProjectActionKind.Assistant => $"Open {project.Name}'s assistant: it coordinates {project.Name}'s tasks and writes its do-next list",
         ProjectActionKind.WhatElse => $"Ask {project.Name}'s assistant what else you need to do here; its answer shows on this line",
         _ => action.Label,
@@ -195,9 +189,6 @@ public partial class TasksWindow
     {
         switch (action.Kind)
         {
-            case ProjectActionKind.MergeCommands:
-                ShowMergeCommands(project);
-                break;
             case ProjectActionKind.Assistant:
                 Actions?.OpenAssistant?.Invoke(project.Project);
                 break;
@@ -207,58 +198,10 @@ public partial class TasksWindow
         }
     }
 
-    // MERGE COMMANDS (Core's MergeCommands): the pull requests the project's tasks ask him to merge, with their links, and
-    // the gh command for each, in a small window he can copy from. Deskbar merges nothing: the commands are his to run.
-    // `deskbar.cmd project merge-commands <name>` prints the same text.
-    void ShowMergeCommands(InboxProjectSummary project)
-    {
-        var text = MergeCommands.Text(project.Name, project.ReadyToMerge);
-        var box = new TextBox
-        {
-            Text = text, IsReadOnly = true, TextWrapping = TextWrapping.NoWrap, FontFamily = new FontFamily("Cascadia Mono, Consolas"),
-            FontSize = 12.5, Background = InboxLook.Surface, Foreground = InboxLook.Ink, BorderThickness = new Thickness(0),
-            Padding = new Thickness(10), HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-        };
-        // The links, clickable: a TextBox draws none, so each pull request gets a link under the text.
-        var links = new WrapPanel { Margin = new Thickness(10, 6, 10, 0) };
-        project.ReadyToMerge.ToList().ForEach(pull =>
-        {
-            var link = new TextBlock { Margin = new Thickness(0, 0, 14, 4) };
-            var hyperlink = new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run(pull.Link.Label)) { NavigateUri = new Uri(pull.Link.Url), Foreground = InboxLook.Blue };
-            // Opened as a link in that task's text opens (in the task's workspace, LinkOpener).
-            hyperlink.RequestNavigate += (_, e) => LinkOpener(pull.Task)?.Invoke(e.Uri);
-            link.Inlines.Add(hyperlink);
-            links.Children.Add(link);
-        });
-        var window = new Window
-        {
-            Title = $"{project.Name}: merge commands", Width = 720, Height = 360, Owner = this,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = InboxLook.Background,
-        };
-        var copy = new Button { Content = "Copy commands", Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(10), HorizontalAlignment = HorizontalAlignment.Right };
-        copy.Click += (_, _) =>
-        {
-            // Only the commands, one per line, ready to paste into a shell.
-            // Another program can hold the clipboard (CLIPBRD_E_CANT_OPEN), as every copy in the app allows for.
-            copy.Content = Result.Try(() => Clipboard.SetText(string.Join(Environment.NewLine, project.ReadyToMerge.Select(p => MergeCommands.Command(p.Link)))))
-                .IsSuccess ? "Copied" : "Could not copy; try again";
-        };
-        copy.IsEnabled = project.ReadyToMerge.Count > 0;
-        var dock = new DockPanel();
-        DockPanel.SetDock(copy, Dock.Bottom);
-        DockPanel.SetDock(links, Dock.Bottom);
-        dock.Children.Add(copy);
-        dock.Children.Add(links);
-        dock.Children.Add(box);
-        window.Content = dock;
-        window.Show();
-    }
-
     // What a project's line draws, for the Inbox's redraw signature.
     static string ProjectSignature(InboxProjectSummary project) =>
         $"{project.Project}{project.Name}{project.Questions}/{project.Merges}/{project.Deploys}"
         + $"[{string.Join(';', project.DoNext.Select(l => $"{l.Id}{l.Section}{l.Mark}"))}]"
         + project.Next.Map(n => $"[{n.At:O}{n.Text}]").GetValueOrDefault("")
-        + $"[{project.AssistantSays.GetValueOrDefault("")}{project.AssistantAsks}{project.AssistantUnread}]"
-        + $"[{string.Join(';', project.ReadyToMerge.Select(p => p.Link.Key))}]";
+        + $"[{project.AssistantSays.GetValueOrDefault("")}{project.AssistantAsks}{project.AssistantUnread}]";
 }

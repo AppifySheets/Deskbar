@@ -13,8 +13,8 @@ namespace Deskbar.Core.Control;
 //   suggest [--apply]             the first guess from the design (TaskProjects.Suggested), resolved against the bar;
 //                                 --apply adds the ones it can. Nothing is ever seeded without this or Settings' button
 //   open|fold <name>              the click on a project's line in the Inbox: show or hide its tasks
-//   merge-commands <name>         the line's Merge commands action: the pull requests waiting on his merge, and the
-//                                 gh commands that merge them. Prints them; never merges anything
+// The line's Merge commands button, and this twin of it, became the user's merge-commands skill on 2026-12-16, which
+// reads `task merge-commands [--repo owner/name]` (RemoteControl.Tasks) for the repo its session works in.
 public sealed partial class RemoteControl
 {
     ControlReply Project(string[] rest) => rest switch
@@ -28,7 +28,6 @@ public sealed partial class RemoteControl
             TaskProjects.Suggest(manager.State.Projects, name => FindWorkspace(name).Map(w => w.Id)), Guid.NewGuid))),
         ["open", var name] => ProjectOpen(name, true),
         ["fold", var name] => ProjectOpen(name, false),
-        ["merge-commands", var name] => ProjectMergeCommands(name),
         _ => ControlReply.Fail($"Wrong arguments for project.\n{ProjectUsage()}"),
     };
 
@@ -47,16 +46,6 @@ public sealed partial class RemoteControl
                 ? [.. manager.State.InboxOpenProjects, project.Id]
                 : manager.State.InboxOpenProjects.Where(id => id != project.Id).ToArray()))
             .Match(() => Success(ProjectsAsJson()), ControlReply.Fail);
-
-    // The same pull requests the Inbox's action lists (MergeCommands.Ready over the project's tasks), read off the board.
-    ControlReply ProjectMergeCommands(string name)
-    {
-        if (tasks is not { } service) return ControlReply.Fail("Tasks are not available");
-        return TaskProjects.Named(manager.State.Projects, name).ToResult($"There is no project named '{name}'. `project list` lists them.")
-            .Map(project => MergeCommands.Text(project.Name, MergeCommands.Ready(service.Board.Tasks
-                .Where(t => t.WorkspaceId.Map(project.Workspaces.Contains).GetValueOrDefault(false)))))
-            .Match(text => new ControlReply(ControlReply.Ok, text), ControlReply.Fail);
-    }
 
     // One project per entry, its workspaces by name (an id the bar no longer has is left out), and whether it is open in
     // the Inbox.

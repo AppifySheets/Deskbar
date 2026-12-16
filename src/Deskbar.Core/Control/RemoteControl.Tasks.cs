@@ -13,6 +13,7 @@ namespace Deskbar.Core.Control;
 // the pipe commands, and `task list` stays JSON).
 //
 //   task list [--closed|--waiting] [--brief]   (--brief: one plain line per task, for a duplicate check)
+//   task merge-commands [--repo <owner/name>]  (the user's merge-commands skill: what waits on his merge, MergeCommands)
 //   task overview                     (one line per open task, for the manager session: TaskOverview)
 //   task show <id>                    (one task as `list` prints it, thread text included)
 //   task add <title>|- [--workspace <name>|none] [--important] [--urgent] [--parent <id>] [--sort-out] [--session <sid>]
@@ -252,6 +253,9 @@ public sealed partial class RemoteControl
             ["project-next", var text, "--project", var name] => ProjectNextCommand(service, assistant, text, name),
             ["project-next", "--project", var name, var text] => ProjectNextCommand(service, assistant, text, name),
             ["show", var id] => service.Board.Find(id).Match(t => Success(Listed(t)), ControlReply.Fail),
+            // Read-only, so the manager and the assistants may run it too. Every open task's merge asks, then one repo's.
+            ["merge-commands"] => MergeCommandsReply(service, ""),
+            ["merge-commands", "--repo", var repository] => MergeCommandsReply(service, repository),
             ["add", .. var more] => TaskAdd(service, more, from),
             // A task Claude is still working on refuses a plain close (task 37cd7081, TaskBoard.Close), and the refusal
             // names the flag; `--stop-claude` is the menus' "Stop Claude and close", through the app (ClaudeTaskActions).
@@ -718,6 +722,14 @@ public sealed partial class RemoteControl
     // The plain `close <id>` is not here (task a2e7022d): the manager may close a task that is already Done, which only
     // the task can tell, so its arm in Task checks that (ManagerSession.MayClose). Past the guards (--anyway,
     // --stop-claude) a close ends work that is not done, and stays refused.
+    // `task merge-commands`: the pull requests the tasks ask him to merge (MergeCommands.Ready, the list the project line's
+    // button showed before it became the merge-commands skill), all of them or one repository's, as plain text the skill
+    // shows him. A hosted session's call is carried to the PC that keeps the task list, like every `task` command
+    // (HostedCommand), so the skill reads the same list on a server.
+    static ControlReply MergeCommandsReply(TaskService service, string repository) =>
+        new(ControlReply.Ok, MergeCommands.Text(string.IsNullOrWhiteSpace(repository) ? "Every repository" : repository.Trim(),
+            MergeCommands.In(MergeCommands.Ready(service.Board.Tasks), repository)));
+
     static bool FinishesATask(string[] args) => args switch
     {
         ["close", _, "--stop-claude"] or ["close", _, "--anyway"] or ["delete", _] => true,
