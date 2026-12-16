@@ -62,10 +62,12 @@ public static class SessionRemoteControl
     /// How long a caller waits for the whole of it: the settle, the typing, the wait for the link, and a server's link and
     /// `claude agents` read on top for a hosted session (HostedActSender).
     /// </summary>
-    public static readonly TimeSpan Longest = TimeSpan.FromSeconds(75);
+    public static readonly TimeSpan Longest = TimeSpan.FromSeconds(120);
 
     // A session's page on claude.ai, as the screen prints it. The id is letters and digits (measured: session_01AcAc...).
-    static readonly Regex Link = new(@"https://claude\.ai/code/session_[A-Za-z0-9]+", RegexOptions.Compiled);
+    // The id must be followed by something that is not part of it (review of the branch): the attach's output arrives in
+    // chunks, and a poll between two of them would otherwise take a link cut short for the whole one.
+    static readonly Regex Link = new(@"https://claude\.ai/code/session_[A-Za-z0-9]+(?=[^A-Za-z0-9])", RegexOptions.Compiled);
 
     /// <summary>The last claude.ai session link in <paramref name="screen"/>, escape codes ignored, or none.</summary>
     public static Maybe<string> LinkIn(string screen) =>
@@ -110,31 +112,80 @@ public static class SessionRemoteControl
     public static Maybe<string> BridgeLinkOf(string jobsRoot, string shortId)
     {
         if (shortId.Length == 0 || !shortId.All(char.IsAsciiLetterOrDigit)) return Maybe<string>.None;
+        var path = Path.Combine(jobsRoot, shortId, "state.json");
+        // Twice (review of the branch): Claude Code rewrites the file while the session runs, and a read that meets the
+        // rewrite would send /remote-control into a session that has it on already (its disconnect dialog).
+        var first = Read(path);
+        return (first.IsSuccess ? first : Read(path)).GetValueOrDefault(Maybe<string>.None);
+    }
+
+    // The bridge link of one read of the file; a failure only when it could not be read just now.
+    static Result<Maybe<string>> Read(string path)
+    {
         try
         {
-            var path = Path.Combine(jobsRoot, shortId, "state.json");
             return File.Exists(path) ? BridgeLink(File.ReadAllText(path)) : Maybe<string>.None;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            return Maybe<string>.None;
+            return Result.Failure<Maybe<string>>(e.Message);
         }
     }
 
     /// <summary>
+    /// Whether the end of <paramref name="output"/> shows one of Claude Code's dialogs: its key footer ("enter to confirm ·
+    /// esc to cancel" under Remote Control's question, "Esc to cancel" under a permission question) in the last
+    /// <see cref="FooterTail"/> characters with the escape codes out. An attach's output is a stream of redraws rather than
+    /// one screen, so this looks at what was drawn last instead of a screen's rows (ScreenDialog reads `claude logs`).
+    /// </summary>
+    public static bool DialogAtEnd(string output)
+    {
+        var plain = ResumeLanding.StripEscapes(output);
+        var tail = plain.Length > FooterTail ? plain[^FooterTail..] : plain;
+        return tail.Contains("esc to cancel", StringComparison.OrdinalIgnoreCase)
+               || tail.Contains("enter to confirm", StringComparison.OrdinalIgnoreCase);
+    }
+
+    // A dialog drawn AFTER the last link in the output: the disconnect dialog that prints the link above its options. The
+    // Enable dialog answered a moment before is drawn before the link, and must not draw an Esc.
+    static bool DialogAfterLink(string output)
+    {
+        var plain = ResumeLanding.StripEscapes(output);
+        var links = Link.Matches(plain);
+        return links.Count > 0 && DialogAtEnd(plain[(links[^1].Index + links[^1].Length)..]);
+    }
+
+    // How much of the output's end DialogAtEnd looks at: a dialog's footer is the last thing it draws, and a few redraws of
+    // the prompt and footer line after it fit well inside.
+    const int FooterTail = 1500;
+
+    /// <summary>The refusal when a question waits in the session: no key goes in, since a key would answer it.</summary>
+    public const string QuestionWaits = "a question waits in the session: answer it first";
+
+    /// <summary>
     /// Turns Remote Control on in the session <paramref name="terminal"/> is attached to (the steps of the header): the
-    /// command typed, the Enable option pressed if the dialog comes, then the link the screen prints. Fails, with the reason,
+    /// command typed, the Enable option pressed if that dialog comes, then the link the screen prints. Fails, with the reason,
     /// when no link came within <see cref="Within"/>. Run it off the UI thread; the caller disposes the terminal.
     /// </summary>
-    public static async Task<Result<string>> TurnOn(IAttachedTerminal terminal, Func<TimeSpan, Task> delay)
+    /// <param name="dialogUp">
+    /// Whether a dialog has opened in the session since the caller began (the hooks' word, TaskService.DialogOpenedSince),
+    /// as ModeSwitch has it: asked before every key, and true stops the typing at once. A key typed into a permission
+    /// question would answer it (Enter on its highlighted Yes approves a tool call nobody saw). The server, which hears no
+    /// such hook for a hosted session, passes one that is always false and relies on the screen checks.
+    /// </param>
+    public static async Task<Result<string>> TurnOn(IAttachedTerminal terminal, Func<TimeSpan, Task> delay, Func<bool> dialogUp)
     {
         await delay(AttachSettle);
+        // NEVER INTO A DIALOG (review of the branch): the attach's replay ends with what the session shows now. A question
+        // on it, or one the hooks heard open, means nothing is typed at all.
+        if (dialogUp() || DialogAtEnd(terminal.Output)) return Result.Failure<string>(QuestionWaits);
         // Only what the session draws from here on counts: the replay before it can hold an older link (Remote Control
         // that was on once and was disconnected) or the words of an older dialog.
         var mark = terminal.Output.Length;
         string Fresh() => terminal.Output is var all && all.Length > mark ? all[mark..] : "";
         terminal.Send(Command);
         await delay(TypeSettle);
+        if (dialogUp()) return Result.Failure<string>(QuestionWaits);
         terminal.Send(Enter);
         var pressed = false;
         var waited = TimeSpan.Zero;
@@ -143,16 +194,24 @@ public static class SessionRemoteControl
             await delay(Poll);
             waited += Poll;
             var fresh = Fresh();
-            if (LinkIn(fresh).TryGetValue(out var link)) return link;
+            if (LinkIn(fresh).TryGetValue(out var link))
+            {
+                // A session that had it on already (its state.json not readable a moment before) answers /remote-control
+                // with the disconnect dialog, which may print the link too. Esc closes it, so the session is not left on a
+                // question nobody sees; never while the hooks say a question of their own is up (Esc there means No).
+                if (DialogAfterLink(fresh) && !dialogUp()) terminal.Send(Escape);
+                return link;
+            }
             if (!pressed && ResumeLanding.StripEscapes(fresh).Contains(EnableOption, StringComparison.Ordinal))
             {
+                if (dialogUp()) return Result.Failure<string>(QuestionWaits);
                 terminal.Send(Enter);
                 pressed = true;
             }
         }
-        // Nothing came: close whatever the command may have opened (a disconnect dialog, the command menu), so the session
-        // is not left waiting on a question nobody sees.
-        terminal.Send(Escape);
+        // Nothing came. Esc only when a dialog is what the session shows last (a disconnect dialog, Enable unanswered) and
+        // the hooks heard no question: an Esc with no dialog up would stop the turn the session is in.
+        if (DialogAtEnd(Fresh()) && !dialogUp()) terminal.Send(Escape);
         return Result.Failure<string>(pressed
             ? "Claude Code was asked to turn it on, but printed no link"
             : "the session showed neither Remote Control's question nor its link");

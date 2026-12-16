@@ -660,6 +660,8 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         // One press per session at a time (review of task a1580e20's branch): a client that gave up waiting can see the
         // dialog still up mid-press and ask again, and a second hidden attach beside the first would fight it for the session.
         if (pressing.Contains(request.SessionId)) return Result.Failure<HostedActOutcome>("an answer is already being pressed in that session.");
+        // Nor beside Remote Control's hidden attach (task c1c2d155), which the press's attach would take the session from.
+        if (switching.Contains(request.SessionId)) return Result.Failure<HostedActOutcome>("Remote Control is being turned on in that session: try again in a moment.");
         pressing = pressing.Add(request.SessionId);
         try
         {
@@ -694,6 +696,8 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
     async Task<Result<HostedActOutcome>> RemoteControlOn(HostedActRequest request)
     {
         if (switching.Contains(request.SessionId)) return Result.Failure<HostedActOutcome>("Remote Control is already being turned on in that session.");
+        // One hidden attach per session (review of the branch): not beside a press of an answer, whose keys it would take.
+        if (pressing.Contains(request.SessionId)) return Result.Failure<HostedActOutcome>("an answer is being pressed in that session: try again in a moment.");
         switching = switching.Add(request.SessionId);
         try
         {
@@ -711,7 +715,8 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
                 var attached = attach(shortId, folder);
                 if (attached.IsFailure) return Result.Failure<string>($"the session could not be attached to ({attached.Error})");
                 using var terminal = attached.Value;
-                return await SessionRemoteControl.TurnOn(terminal, delay => Task.Delay(delay));
+                // No hook here tells of a dialog in a hosted session, so only the screen checks in TurnOn guard the keys.
+                return await SessionRemoteControl.TurnOn(terminal, delay => Task.Delay(delay), () => false);
             });
             trace($"hosted acts: Remote Control on {request.SessionId}: {(on.IsSuccess ? on.Value : on.Error)}");
             return on.Map(link => new HostedActOutcome(HostedActRoad.RemoteControlOn, Link: link));

@@ -1241,6 +1241,8 @@ public sealed class ClaudeTaskActions : IDisposable
     public Result SwitchMode(TaskItem task, string sessionId, SessionMode wanted)
     {
         if (modeSwitches.ContainsKey(sessionId)) return Result.Failure("A mode switch is already under way in this session.");
+        // Not beside Remote Control's hidden attach on the same session (task c1c2d155): the second attach would take it.
+        if (remoteControlSwitches.Contains(sessionId)) return Result.Failure("Remote Control is being turned on in this session: try again in a moment.");
         var found = ModeAgent(task, sessionId);
         if (found.IsFailure) return Result.Failure($"The mode cannot be changed from here: {found.Error}.");
         var agent = found.Value;
@@ -1314,6 +1316,13 @@ public sealed class ClaudeTaskActions : IDisposable
         var session = found.Value;
         if (!session.IsLive) return Result.Failure("This session has ended: Remote Control can only be turned on in a running one.");
         if (remoteControlSwitches.Contains(sessionId)) return Result.Failure("Remote Control is already being turned on in this session.");
+        // One hidden attach per session (review of the branch): a second takes the session from the first, whose keys then
+        // go nowhere. The mode switch refuses the other way round.
+        if (modeSwitches.ContainsKey(sessionId)) return Result.Failure("A mode switch is under way in this session: try again in a moment.");
+        // A terminal window open on the task, this PC's or an SSH one on a hosted session's server: Petre types it there.
+        // The hidden attach would take the session from that window (one attach at a time), and the server's would close
+        // his SSH terminal for good.
+        if (HasWindow(manager, task)) return Result.Failure("A terminal window is open on this session: type /remote-control there.");
         var shortId = ShortOf(sessionId);
         Task<Result<string>> work;
         if (session.Host.HasValue)
@@ -1329,8 +1338,8 @@ public sealed class ClaudeTaskActions : IDisposable
                 return Result.Failure("Remote Control cannot be turned on from here: the session is not running in the background now. "
                     + "Comment on the task to wake it, or type /remote-control in its terminal.");
             if (listed.Value.WaitsOnPrompt) return Result.Failure($"Remote Control cannot be turned on from here: {ModeQuestionWaits}.");
-            if (HasWindow(manager, task)) return Result.Failure("A terminal window is open on this session: type /remote-control there.");
             var agentShort = ShortIdOf(listed.Value);
+            var began = tasks.Now;
             var folder = listed.Value.Folder.Length > 0 ? listed.Value.Folder : null;
             work = Task.Run(async () =>
             {
@@ -1340,7 +1349,9 @@ public sealed class ClaudeTaskActions : IDisposable
                 var attached = seams.Attach(agentShort, folder);
                 if (attached.IsFailure) return Result.Failure<string>($"the session could not be attached to ({attached.Error})");
                 using var terminal = attached.Value;
-                return await SessionRemoteControl.TurnOn(terminal, delay => Task.Delay(delay));
+                // A dialog the hooks hear open from now on stops the typing (SessionRemoteControl.TurnOn), as ModeSwitch's
+                // presses stop; TaskService keeps the mark in an immutable map, so the pool may read it.
+                return await SessionRemoteControl.TurnOn(terminal, delay => Task.Delay(delay), () => tasks.DialogOpenedSince(sessionId, began));
             });
         }
         remoteControlSwitches = remoteControlSwitches.Add(sessionId);
