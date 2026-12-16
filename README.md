@@ -592,7 +592,8 @@ there is not. Click the same button, or the x in the panel's toolbar, to close
 it. A task's page in the Inbox has the same x at the end of its top row, right after the ..., so the panel closes
 without going back to the list first. Drag its inner edge to change the width (460 to start, 360 at the least, half the screen at the most);
 Deskbar remembers the width and whether the panel was open. A search box (Ctrl+F; Esc or its x clears it) finds
-tasks by every word you type, in titles, status lines, questions, descriptions and comments. Type a task's id, or a
+tasks by every word you type, in their titles; tick Text beside it to look in status lines, questions, descriptions
+and comments too (Deskbar remembers the tick). Type a task's id, or a
 pull request's number (`523`, `#523`, `PR 523`, `Deskbar #523` or its link), and it finds that task in every
 section, closed ones included, along with the tasks the filters show whose text has it. A Claude session's `gh pr create` puts the new pull request on its task by itself, and the task
 window lists them under "Pull requests". GitHub issues work the same way: a session's `gh issue create` puts the

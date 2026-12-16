@@ -805,7 +805,8 @@ public partial class TasksBoardTests
     // Spec 2026-11-23-tasks-panel-design.md, "The new filters". Both narrow the board BEFORE it is grouped and counted,
     // as the goal filter does, so every chip's count agrees with what is shown.
 
-    // The box narrows as Petre types: every word must match, ignoring case, in the title, the status line or the question.
+    // The box narrows as Petre types: every word must match, ignoring case, in the title, or with the "Text" tick on (task
+    // b1db5946) also in the status line, the question or another text.
     // The status chips count only what the search admits.
     [Fact]
     public void Searching_narrows_the_groups_and_the_chip_counts_alike() => StaThread.Run(() =>
@@ -824,8 +825,10 @@ public partial class TasksBoardTests
         Assert.Contains("Open 2", t.Window.FilterLabels);
         Assert.Contains("Waiting on you 1", t.Window.FilterLabels);
 
-        // Two words, both must match: "tier" is only in the question.
+        // Two words, both must match: "tier" is only in the question, so only the "Text" tick finds it.
         t.Window.SearchBox.Text = "store  tier";
+        Assert.Empty(t.Window.Keys);
+        t.Controller.SearchInText(true);
         Assert.Equal([screenshots], t.Window.Keys);
         Assert.Contains("Open 1", t.Window.FilterLabels);
         Assert.Equal("Claude 1", t.Window.ClaudeLabels[0]);

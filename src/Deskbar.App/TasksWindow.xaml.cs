@@ -466,6 +466,10 @@ public partial class TasksWindow : Window
     {
         Presents++;
         latest = view;
+        // The search row's "Text" tick (task b1db5946) is outside the rows, so it follows every view, drawn, held or not:
+        // a tick with the box empty moves no line and must still show, and one clicked while a redraw is held (a rename,
+        // an open menu) must not look dead, or a second click would send the same value again. In place, no draw.
+        ShowSearchInText(view.SearchesText);
         // The mode pill on a page's box foot follows every view, drawn or not (task 423db406): a hook's mode, or a switch
         // starting or ending, pulses the board without changing anything the page's signature holds. In place, no draw.
         ShowModeLine();
@@ -541,9 +545,6 @@ public partial class TasksWindow : Window
         // Where a new note would go (AddTarget) is not part of the signature (whole-PR review, I-1): it changes with every
         // workspace switch, a line's click included, and redrawing every row for it reset the Matrix's scrolls. Nothing in
         // the panel shows it; the new-task window reads it when it opens (TasksBoard.OpenAddTask).
-        // The search row's "Text" tick (task b1db5946) is outside the rows, so it is set on every view, before the
-        // signature says whether the rows redraw: a tick with the box empty moves no line and must still show.
-        ShowSearchInText(view.SearchesText);
         if (signature == drawn || drawing) return;
         drawn = signature;
         Rebuilds++;
