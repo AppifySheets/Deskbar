@@ -108,6 +108,9 @@ public sealed partial class UsageInvestigationActions
             .GroupBy(s => s.Id, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => (g.Last().Label, g.Last().TaskId), StringComparer.OrdinalIgnoreCase);
         if (manager.State.Manager is { } record) byTask[record.SessionId] = (UsageAudit.ManagerLabel, Maybe<Guid>.None);
+        // Each project's assistant (step 2 of the project assistant design) counts as the manager did.
+        (manager.State.Assistants ?? new Dictionary<Guid, Core.Tasks.ManagerRecord>()).Values.ToList()
+            .ForEach(record => byTask[record.SessionId] = (UsageAudit.ManagerLabel, Maybe<Guid>.None));
         return byTask;
     }
 

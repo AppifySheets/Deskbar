@@ -24,6 +24,9 @@ public partial class TasksWindow
     {
         var body = new StackPanel();
         body.Children.Add(ProjectHead(project, run, folded));
+        // What the project's assistant says (step 2): its question (amber, it waits on him) or its answer to read; a click
+        // opens its page, where he answers or reads the rest.
+        if (project.AssistantSays.HasValue) body.Children.Add(AssistantSays(project));
         var rows = view.Groups.SelectMany(g => g.Rows).DistinctBy(r => r.Id).ToDictionary(r => r.Id);
         // The assistant's own list when it wrote one today (step 2, `task project-next`), else the one Core picks.
         if (project.Next.HasValue) body.Children.Add(AssistantNext(project.Next.Value));
@@ -126,6 +129,32 @@ public partial class TasksWindow
         ToolTip = $"The assistant's list, written at {next.At.LocalDateTime:HH:mm}",
     };
 
+    // THE ASSISTANT'S WORDS ON THE LINE (step 2 of the design; the manager line it replaces was TasksWindow.Manager.cs):
+    // one line, cut with an ellipsis, a click opens the assistant's page.
+    Button AssistantSays(InboxProjectSummary project)
+    {
+        var words = project.AssistantSays.Value;
+        var lead = Text(project.AssistantAsks ? "Asks" : "Says", 11.5, project.AssistantAsks ? InboxLook.Amber : InboxLook.Blue, FontWeights.SemiBold);
+        lead.Width = 58;
+        var content = new DockPanel { LastChildFill = true };
+        DockPanel.SetDock(lead, Dock.Left);
+        content.Children.Add(lead);
+        content.Children.Add(new TextBlock
+        {
+            Text = ManagerSession.OneLine(words, 200), FontSize = 11.5, Foreground = InboxLook.Ink2, TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        var button = InboxButton(content, $"{project.Name} assistant: {words}", () => Actions?.OpenAssistant?.Invoke(project.Project),
+            new Thickness(4, 1, 6, 1), Brushes.Transparent, 5);
+        button.Template = (ControlTemplate)FindResource("LinkButton");
+        button.HorizontalAlignment = HorizontalAlignment.Stretch;
+        button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        button.Margin = new Thickness(14, 0, 0, 0);
+        button.Tag = "task-group";
+        button.ToolTip = words;
+        return button;
+    }
+
     // The actions row (Core's ProjectAction): a small outlined button per action, its count beside its label, quiet at 0.
     UIElement ProjectActions(InboxProjectSummary project)
     {
@@ -134,8 +163,13 @@ public partial class TasksWindow
         {
             var ink = action.Count > 0 ? InboxLook.Ink : InboxLook.Ink3;
             var label = new StackPanel { Orientation = Orientation.Horizontal };
-            label.Children.Add(Text(action.Label, 11.5, ink));
-            label.Children.Add(Text($"{action.Count}", 11.5, ink, FontWeights.SemiBold, new Thickness(5, 0, 0, 0)));
+            // The Assistant action is never quiet (it always opens something), and carries the woken dot (step 2).
+            if (action.Kind == ProjectActionKind.Assistant && project.AssistantUnread)
+                label.Children.Add(new System.Windows.Shapes.Ellipse { Width = 6, Height = 6, Fill = InboxLook.Amber, Margin = new Thickness(0, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center });
+            label.Children.Add(Text(action.Label, 11.5, action.Kind == ProjectActionKind.MergeCommands ? ink : InboxLook.Ink));
+            // Only Merge commands counts something; the assistant's actions draw no number.
+            if (action.Kind == ProjectActionKind.MergeCommands)
+                label.Children.Add(Text($"{action.Count}", 11.5, ink, FontWeights.SemiBold, new Thickness(5, 0, 0, 0)));
             var button = InboxButton(label, $"{project.Name}: {action.Label}", () => RunProjectAction(project, action),
                 new Thickness(8, 2, 8, 2), Brushes.Transparent, 8, InboxLook.StrongLine);
             button.Margin = new Thickness(0, 0, 6, 0);
@@ -151,6 +185,8 @@ public partial class TasksWindow
         ProjectActionKind.MergeCommands => action.Count == 0
             ? $"No pull request of {project.Name} waits on your merge"
             : $"The gh commands that merge {project.Name}'s {action.Count} pull request{(action.Count == 1 ? "" : "s")} waiting on you",
+        ProjectActionKind.Assistant => $"Open {project.Name}'s assistant: it coordinates {project.Name}'s tasks and writes its do-next list",
+        ProjectActionKind.WhatElse => $"Ask {project.Name}'s assistant what else you need to do here; its answer shows on this line",
         _ => action.Label,
     };
 
@@ -161,6 +197,12 @@ public partial class TasksWindow
         {
             case ProjectActionKind.MergeCommands:
                 ShowMergeCommands(project);
+                break;
+            case ProjectActionKind.Assistant:
+                Actions?.OpenAssistant?.Invoke(project.Project);
+                break;
+            case ProjectActionKind.WhatElse:
+                Actions?.AskAssistant?.Invoke(project.Project);
                 break;
         }
     }
@@ -217,5 +259,6 @@ public partial class TasksWindow
         $"{project.Project}{project.Name}{project.Questions}/{project.Merges}/{project.Deploys}"
         + $"[{string.Join(';', project.DoNext.Select(l => $"{l.Id}{l.Section}{l.Mark}"))}]"
         + project.Next.Map(n => $"[{n.At:O}{n.Text}]").GetValueOrDefault("")
+        + $"[{project.AssistantSays.GetValueOrDefault("")}{project.AssistantAsks}{project.AssistantUnread}]"
         + $"[{string.Join(';', project.ReadyToMerge.Select(p => p.Link.Key))}]";
 }

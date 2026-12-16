@@ -341,6 +341,19 @@ public sealed partial class TasksBoard : IDisposable
     /// </summary>
     internal Func<Result>? OpenManager { get; init; }
 
+    // THE ASSISTANT SHOWN ON THE MANAGER PAGE (step 2 of the project assistant design; App.Assistants.cs): its day record,
+    // for the page's messages and the redraw key. None while no assistant has been opened.
+    internal Func<ManagerRecord?>? ShownManager { get; init; }
+    ManagerRecord? ShownRecord => ShownManager?.Invoke();
+
+    // A project's assistant opened from its line (the Assistant action), and "What else do I need to do here" asked of it
+    // (App.OpenAssistant, App.AskAssistant). A refusal is said in a message box, as the Manager button said its own.
+    internal Func<Guid, Result>? OpenAssistant { get; init; }
+    internal Func<Guid, Result>? AskAssistant { get; init; }
+
+    // The shown assistant's name for the page's title ("Gepha assistant"); none before one is opened.
+    internal Func<string?>? ShownName { get; init; }
+
     // THE MANAGER'S PAGE (task 6c4c067f; spec docs/superpowers/specs/2026-11-28-manager-inbox-page-design.md). Set by the
     // App beside OpenManager; none (the tests of other things, a copy without Claude sessions) and the page has no box, no
     // terminal item and no chat.
@@ -640,7 +653,7 @@ public sealed partial class TasksBoard : IDisposable
             OpenManagerTerminal = () => ReportManager(OpenManagerTerminal?.Invoke() ?? Result.Failure("The manager is not available."))
                 .Tap(HideManager),
             // Today's only (Deskbar task 76925d6c, ManagerSession.TodaysMessages): the day before's record must not fill a new day's page.
-            ManagerMessages = () => ManagerSession.TodaysMessages(Maybe.From(manager.State.Manager),
+            ManagerMessages = () => ManagerSession.TodaysMessages(Maybe.From(ShownRecord),
                 DateOnly.FromDateTime(this.now().LocalDateTime), TimeZoneInfo.Local),
             // The two menus a close can open in its place. A menu that a task window's close opened comes back here, and
             // closes that window too once the task is closed (AfterWindowMenu, see CLOSE IN A TASK WINDOW).
@@ -701,6 +714,11 @@ public sealed partial class TasksBoard : IDisposable
             GroupByWorkspace = GroupByWorkspace,
             // A workspace caption's click in the Inbox (task 3bec9b6d; FoldWorkspace).
             FoldWorkspace = FoldWorkspace,
+            // The page's title: the shown assistant's project (step 2).
+            ManagerName = () => ShownName?.Invoke(),
+            // A project line's assistant actions (step 2 of the project assistant design; App.OpenAssistant, AskAssistant).
+            OpenAssistant = id => Report(OpenAssistant?.Invoke(id) ?? Result.Failure("The assistant is not available.")),
+            AskAssistant = id => Report(AskAssistant?.Invoke(id) ?? Result.Failure("The assistant is not available.")),
             // The Inbox's "Open in windows" checkbox (task 2d8215a1; OpenTasksInWindows).
             OpenTasksInWindows = OpenTasksInWindows,
             // The Inbox's "Claude lines on the bar" checkbox (task a0dabf4c; ShowClaudeLinesOnBar).
@@ -892,12 +910,15 @@ public sealed partial class TasksBoard : IDisposable
         + $"|{manager.CurrentWorkspaceId}|{manager.State.TasksMatrix}|{manager.State.TasksInbox}"
         // The manager's question (task 61e4d143): `task ask`, `task answered` and the user's reply change only
         // AppState.Manager, so without this the open panel would drop their pulse and show the line late.
-        + $"|{manager.State.Manager?.Question}|{manager.State.Manager?.AskedAt}"
+        + $"|{ShownRecord?.Question}|{ShownRecord?.AskedAt}"
         // The manager's answer (task 2c5de076) the same way: the turn's end, opening the manager and its window coming
         // to the front change only Answer and AnsweredAt.
-        + $"|{manager.State.Manager?.Answer}|{manager.State.Manager?.AnsweredAt}"
+        + $"|{ShownRecord?.Answer}|{ShownRecord?.AnsweredAt}"
         // The user's messages on the manager's page (task 6c4c067f): a send changes only Messages, and the page must draw it.
-        + $"|{manager.State.Manager?.Messages?.Count}|{manager.State.Manager?.Messages?.LastOrDefault()?.Id}"
+        + $"|{ShownRecord?.Messages?.Count}|{ShownRecord?.Messages?.LastOrDefault()?.Id}"
+        // Every project assistant's question, answer and dot (step 2): each shows on its project's line in the Inbox.
+        + "|" + string.Join(',', (manager.State.Assistants ?? new Dictionary<Guid, ManagerRecord>())
+            .Select(kv => $"{kv.Key}{kv.Value.Question}{kv.Value.Answer}{kv.Value.Unread}{kv.Value.Replying}"))
         // The projects and which are open (InboxProjects): `deskbar.cmd project` and Settings change only these, and the
         // Inbox's project lines must follow (review finding).
         + "|" + string.Join('|', manager.State.Projects.Select(p => $"{p.Id}{p.Name}{string.Join(';', p.Workspaces)}"))
@@ -2897,7 +2918,9 @@ public sealed partial class TasksBoard : IDisposable
             // The manager's open question (task 61e4d143, ManagerQuestion), whatever the filters: it is not a task, and it
             // has priority. Only while there is a manager to open; the Stats view leaves it out (TasksWindow draws it).
             // A permission question of the manager's outranks it (task 1e8c8b98, App.ManagerAskOf).
-            ManagerAsks = OpenManager is null ? null : App.ManagerAskOf(manager.State.Manager, permissions?.OfManager),
+            // Since step 2 of the project assistant design an assistant's question and answer show on its project's line
+            // (InboxProjectSummary.AssistantSays), so the panel's manager line is not drawn.
+            ManagerAsks = null,
             // The setting is Petre's and the width never changes it: a panel too narrow for the Matrix shows the List and
             // leaves AppState.TasksMatrix as it is, so widening it again brings the Matrix back.
             // A search by id shows the List even under the Matrix setting: the Matrix has no Closed or Snoozed cell, and
@@ -4417,6 +4440,15 @@ internal sealed partial record TasksWindowActions(
 
     /// <summary>A workspace caption's click in the Inbox (task 3bec9b6d): the run's fold key, then true to fold it, false to show its lines. None, captions do not fold.</summary>
     public Action<Guid, bool>? FoldWorkspace { get; init; }
+
+    /// <summary>Step 2 of the project assistant design: the name the manager page shows, the shown assistant's ("Gepha assistant").</summary>
+    public Func<string?>? ManagerName { get; init; }
+
+    /// <summary>Step 2 of the project assistant design: a project line's Assistant action, by the project's id.</summary>
+    public Action<Guid>? OpenAssistant { get; init; }
+
+    /// <summary>Step 2: a project line's "What else do I need to do here", by the project's id.</summary>
+    public Action<Guid>? AskAssistant { get; init; }
 
     /// <summary>The Inbox's "Open in windows" checkbox (task 2d8215a1): true opens tasks in windows of their own, false as pages in the panel. None, no checkbox.</summary>
     public Action<bool>? OpenTasksInWindows { get; init; }

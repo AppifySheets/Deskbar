@@ -364,8 +364,6 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
         ("voice-gemini", []) => VoiceGeminiCommand("status"),
         ("voice-gemini", [var voiceGemini]) => VoiceGeminiCommand(voiceGemini),
         // Keeping the manager running for the phone app (task 21fa2d8a, RemoteControl.ClaudeHook.cs): the setting.
-        ("manager-keep", []) => ManagerKeepCommand("status"),
-        ("manager-keep", [var managerKeep]) => ManagerKeepCommand(managerKeep),
         // The team intake the Claude inbox takes labelled, unassigned issues from (PR comment watch part 2,
         // RemoteControl.ClaudeHook.cs): Manage's "Team intake" box.
         ("intake", var intakeWords) => IntakeCommand(intakeWords),

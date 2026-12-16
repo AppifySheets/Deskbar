@@ -213,7 +213,12 @@ public class InboxProjectsTests
 
         Assert.Equal(0, summary.Waiting);
         Assert.Empty(summary.DoNext);
-        Assert.Equal([new ProjectAction(ProjectActionKind.MergeCommands, "Merge commands", 0)], summary.Actions);
+        // Step 2 adds the assistant's two actions after Merge commands; none counts anything.
+        Assert.Equal([
+            new ProjectAction(ProjectActionKind.MergeCommands, "Merge commands", 0),
+            new ProjectAction(ProjectActionKind.Assistant, "Assistant", 0),
+            new ProjectAction(ProjectActionKind.WhatElse, "What else do I need to do here", 0),
+        ], summary.Actions);
     }
 
     // --- Merge commands ---------------------------------------------------------------------------------------------
@@ -232,7 +237,7 @@ public class InboxProjectsTests
         var summary = InboxProjects.Summaries(lines, TaskOf, Projects)[0];
 
         Assert.Equal(["appifysheets/stock#792"], summary.ReadyToMerge.Select(p => p.Link.Key));
-        Assert.Equal(1, summary.Actions.Single().Count);
+        Assert.Equal(1, summary.Actions.Single(a => a.Kind == ProjectActionKind.MergeCommands).Count);
         Assert.Equal("gh pr merge 792 --repo AppifySheets/stock --rebase", MergeCommands.Command(summary.ReadyToMerge[0].Link));
         var text = MergeCommands.Text("Gepha", summary.ReadyToMerge);
         Assert.StartsWith("Gepha: 1 pull request ready to merge", text);

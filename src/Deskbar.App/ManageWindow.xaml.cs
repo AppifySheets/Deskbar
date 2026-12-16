@@ -448,7 +448,6 @@ public partial class ManageWindow : Window
         ClaudeResume.IsChecked = manager.State.ClaudeResumeInEffect;
         ShowClaudeKeepWarm();
         ShowClaudePermissions();
-        ShowKeepManagerRunning();
         ShowRemote();
         ShowClaudePlanChoice();
         ShowClaudeOwnSessionsOnly();
@@ -490,22 +489,6 @@ public partial class ManageWindow : Window
         manager.SetClaudeShortensTitles(ClaudeShortensTitles.IsChecked == true).TapError(Complain);
     }
 
-    // "Keep the manager running for the phone app" (AppState.KeepManagerRunning, task 21fa2d8a) follows the tasks box as
-    // the resume box does: greyed and unticked while the tasks are off (AppState.KeepManagerRunningInEffect), greyed first
-    // so the untick is not taken as a choice.
-    void ShowKeepManagerRunning()
-    {
-        KeepManagerRunningBox.IsEnabled = manager.State.ClaudeTasksInEffect;
-        KeepManagerRunningBox.IsChecked = manager.State.KeepManagerRunningInEffect;
-    }
-
-    // ManagerActions reads the setting on every tick of the sessions poll. SetKeepManagerRunning ignores an unchanged
-    // value, so ShowKeepManagerRunning ticking the box writes nothing.
-    void OnKeepManagerRunningToggled(object s, RoutedEventArgs e)
-    {
-        if (!KeepManagerRunningBox.IsEnabled) return;
-        manager.SetKeepManagerRunning(KeepManagerRunningBox.IsChecked == true).TapError(Complain);
-    }
 
     // "Let sessions choose how to carry out a plan" (AppState.ClaudePlanChoice, task 1d9b2ce5) follows the tasks box as
     // the resume box does: usable and showing the stored choice while sessions keep tasks, greyed and unticked while they

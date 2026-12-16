@@ -232,6 +232,9 @@ public sealed partial class UsageInvestigationActions : IDisposable
             .GroupBy(s => s.Id, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.Last().Label, StringComparer.OrdinalIgnoreCase);
         if (manager.State.Manager is { } record) byTask[record.SessionId] = "manager";
+        // Each project's assistant (step 2 of the project assistant design), by its project's name.
+        (manager.State.Assistants ?? new Dictionary<Guid, Core.Tasks.ManagerRecord>()).ToList()
+            .ForEach(kv => byTask[kv.Value.SessionId] = $"assistant {manager.State.Projects.FirstOrDefault(p => p.Id == kv.Key)?.Name ?? kv.Key.ToString("N")[..8]}");
         return byTask;
     }
 

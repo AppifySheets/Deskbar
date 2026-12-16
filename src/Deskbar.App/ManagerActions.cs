@@ -76,8 +76,46 @@ namespace Deskbar.App;
 //   * A click clears Unread, which takes the dot off the Manager button.
 public sealed class ManagerActions : IDisposable
 {
-    /// <summary>The manager's window title, by which an open window is found again (ClaudeTaskActions.AttachTo).</summary>
-    public static string Title => ManagerSession.WindowTitle;
+    // ONE PER PROJECT (step 2 of the project assistant design, approved on 2026-12-16; plan
+    // docs/superpowers/plans/2026-12-16-project-assistants.md). The app builds one of these for each project
+    // (AppState.Projects), its assistant: everything below works for it as it did for the single manager, with its own
+    // record (AppState.Assistants), folder (ManagerSession.AssistantFolderIn), name and window title
+    // (ManagerSession.AssistantName), briefing (ManagerSession.Briefing with the project) and wakes (AssistantTick). Built
+    // without a project it is the single manager of before, reading AppState.Manager: the app no longer builds that one,
+    // the tests of the machinery both share still do. The timed sweep, the keeper and the relay went with the single
+    // manager ("it sleeps; no timer, no Monitor, no loop").
+    readonly Guid? project;
+
+    /// <summary>The project this assistant is for; none for the single manager of before.</summary>
+    public Maybe<Guid> Project => project.HasValue ? project.Value : Maybe<Guid>.None;
+
+    // The project's current name, for the assistant's name, title and briefing; the id when the project is gone.
+    string ProjectName => project is { } id ? manager.State.Projects.FirstOrDefault(p => p.Id == id)?.Name ?? id.ToString("N")[..8] : "";
+
+    // The day's record: the project's assistant's, or the single manager's.
+    ManagerRecord? Record => project is { } id ? manager.State.Assistants?.GetValueOrDefault(id) : manager.State.Manager;
+
+    void Store(ManagerRecord record)
+    {
+        if (project is { } id) manager.SetAssistant(id, record);
+        else manager.SetManagerSession(record);
+    }
+
+    // The name it is started under (-n, --remote-control): the assistant's own, or null for the manager's.
+    string? StartName => project is { } id ? ManagerSession.AssistantName(ProjectName, id) : null;
+
+    /// <summary>The window title, by which an open window is found again (ClaudeTaskActions.AttachTo).</summary>
+    public string Title => project is { } id ? ManagerSession.AssistantWindowTitle(ProjectName, id) : ManagerSession.WindowTitle;
+
+    // Whether THIS one's terminal window is open: by the project's short id in the title for an assistant (a rename
+    // since it opened keeps it), by the fixed title for the manager. Not any assistant's: one assistant's window open
+    // says nothing about another's (review of the plan).
+    bool OwnWindowOpen => manager.KnownWindows.Any(w => IsOwnWindow(w.ProcessPath, w.Title));
+
+    /// <summary>Whether a window is this one's terminal (see OwnWindowOpen).</summary>
+    public bool IsOwnWindow(string? processPath, string? title) =>
+        ManagerSession.IsWindow(processPath, title)
+        && (project is { } id ? ManagerSession.AssistantMarkOf(title) == Maybe.From(ManagerSession.AssistantMark(id)) : title == ManagerSession.WindowTitle);
 
     readonly WorkspaceManager manager;
     readonly ClaudeSessions sessions;
@@ -121,14 +159,6 @@ public sealed class ManagerActions : IDisposable
     // asked for: the terminal, or only the page).
     bool waking;
     bool openAfterWake;
-
-    // THE AWAY READING for the relay of tasks' questions (task 7290502b, ManagerWakes.Relay): how long since the last
-    // keyboard or mouse input (InputActivity in the app), and whether the screen is locked (ScreenLock). Without the first
-    // (tests of the click) nothing is relayed.
-    readonly Func<TimeSpan>? sinceLastInput;
-    readonly Func<bool> locked;
-    // A relay held by the usage pace was traced (Tick), once per hold.
-    bool relayHeldTraced;
 
     // A usage alert waiting for the next tick (Alert; usage watch step 2). Set from the pipe's thread, taken on `scheduler`,
     // so it is swapped with Interlocked rather than guarded by `pending`. One at a time: an investigation alerts once.
@@ -204,21 +234,8 @@ public sealed class ManagerActions : IDisposable
     bool clearing;
     readonly SerialDisposable clearingDown = new();
 
-    // THE KEEPER (task 21fa2d8a, the rule in Core's ManagerKeeper): holds `pending` from its resume until the manager is
-    // listed or the resume failed, so a click or a page message meanwhile waits and runs after it (Settled). `keepTried` is
-    // when it last resumed, for ManagerKeeper.Retry.
-    bool keeping;
-    Maybe<DateTimeOffset> keepTried;
-    readonly SerialDisposable keepingUp = new();
-
-    // THE TIMED SWEEP'S AWAY READING (task 636e2394, ManagerSweep.Due): how long since the user last touched the keyboard
-    // or mouse. Apart from `sinceLastInput`, which also switches the relay on (it is off, App.xaml.cs). Without it (tests
-    // of the click) no sweep runs.
-    readonly Func<TimeSpan>? idleFor;
-    DateTimeOffset nextSweepTry = DateTimeOffset.MinValue;
-
-    /// <summary>The least time between two tries of the timed sweep, so a failing one is not retried on every tick.</summary>
-    public static readonly TimeSpan SweepRetry = TimeSpan.FromMinutes(10);
+    /// <summary>How long a full-context clear that failed waits before it is tried again.</summary>
+    public static readonly TimeSpan FullClearRetry = TimeSpan.FromMinutes(10);
 
     /// <summary>How often a tick looks at whether the manager is worth compacting.</summary>
     public static readonly TimeSpan CompactCheckEvery = TimeSpan.FromMinutes(5);
@@ -232,17 +249,16 @@ public sealed class ManagerActions : IDisposable
     public ManagerActions(WorkspaceManager manager, ClaudeSessions sessions, ClaudeTaskActions actions, string stateDir, string shimPath,
         IScheduler scheduler, Func<DateOnly>? today = null, Action<string>? trace = null, Func<string, string>? longPath = null,
         Func<string, string>? shortPath = null, TaskService? tasks = null, CommentInbox? inbox = null,
-        Action<WakeEntry>? recordWake = null, Func<TimeSpan>? sinceLastInput = null, Func<bool>? locked = null,
-        Func<TimeSpan>? idleFor = null, Func<IReadOnlyList<HeldWake>>? heldWakes = null,
-        Func<IReadOnlyList<string>, Task<Result<IssueSnapshot>>>? scanIssues = null, Func<IReadOnlyCollection<string>>? intakeRepos = null)
+        Action<WakeEntry>? recordWake = null, Func<IReadOnlyList<HeldWake>>? heldWakes = null,
+        Func<IReadOnlyList<string>, Task<Result<IssueSnapshot>>>? scanIssues = null, Func<IReadOnlyCollection<string>>? intakeRepos = null,
+        Guid? project = null, Func<IReadOnlyCollection<Guid>>? permissionTasks = null)
     {
+        this.project = project;
+        this.permissionTasks = permissionTasks ?? (() => []);
         this.scanIssues = scanIssues;
         this.intakeRepos = intakeRepos ?? (() => []);
-        this.idleFor = idleFor;
         this.heldWakes = heldWakes;
         this.recordWake = recordWake ?? (_ => { });
-        this.sinceLastInput = sinceLastInput;
-        this.locked = locked ?? (() => false);
         this.tasks = tasks;
         this.inbox = inbox;
         // The event wakes' tick: every emission of the sessions poll, brought onto `scheduler` (Tick touches the state).
@@ -258,7 +274,7 @@ public sealed class ManagerActions : IDisposable
         this.today = today ?? (() => DateOnly.FromDateTime(DateTime.Now));
         this.trace = trace;
         this.stateDir = stateDir;
-        folder = ManagerSession.FolderIn(stateDir);
+        folder = project is { } id ? ManagerSession.AssistantFolderIn(stateDir, id) : ManagerSession.FolderIn(stateDir);
         shim = ShimCommand(shimPath, shortPath ?? Deskbar.Windows.Control.ShortPath.Of);
     }
 
@@ -294,7 +310,7 @@ public sealed class ManagerActions : IDisposable
         {
             // A wake is being delivered: the click runs right after it, so it never resumes the manager alongside it. A
             // terminal asked for wins over a page-only open asked for in the same wait.
-            if (waking || delivering || compacting || clearing || keeping || attach && !openingAttaches)
+            if (waking || delivering || compacting || clearing || attach && !openingAttaches)
             {
                 openAfterWake = true;
                 openAfterWakeAttaches |= attach;
@@ -305,13 +321,13 @@ public sealed class ManagerActions : IDisposable
         openingAttaches = attach;
         // The click is the user looking: whatever a wake brought is read from here on (the dot goes), and so is the
         // manager's answer to their message (task 2c5de076, ManagerQuestion.Seen: the line goes; a question stays).
-        if (manager.State.Manager is { Unread: true } unread) manager.SetManagerSession(unread with { Unread = false });
-        ManagerQuestion.Seen(Maybe.From(manager.State.Manager)).Tap(manager.SetManagerSession);
+        if (Record is { Unread: true } unread) Store(unread with { Unread = false });
+        ManagerQuestion.Seen(Maybe.From(Record)).Tap(Store);
         // The day is read once, at the click, so a click just before midnight stores the day it was decided on.
         var day = today();
         opening.Disposable = OnScheduler(sessions.ListNow)
             .SelectMany(listed => listed.Match(
-                list => Take(ManagerSession.Next(Maybe.From(manager.State.Manager), day, list, TranscriptExists,
+                list => Take(ManagerSession.Next(Maybe.From(Record), day, list, TranscriptExists,
                     agent => ManagerSession.IsManager(agent.Folder, folder, longPath), StartFlagsNow), day),
                 error => Observable.Return(Result.Failure<ClaudeAgent>(
                     $"Claude Code's list of sessions could not be read, so the manager was not opened:\n\n{error}"))))
@@ -319,7 +335,7 @@ public sealed class ManagerActions : IDisposable
                 opened =>
                 {
                     pending = false;
-                    opened.Match(agent => { if (attach) actions.AttachTo(Title, Maybe<Guid>.None, agent, actions.Tell); }, Failed);
+                    opened.Match(agent => { if (attach) actions.AttachTo(Title, w => IsOwnWindow(w.ProcessPath, w.Title), Maybe<Guid>.None, agent, actions.Tell); }, Failed);
                     Settled();
                 },
                 error =>
@@ -356,17 +372,17 @@ public sealed class ManagerActions : IDisposable
         var message = new ManagerMessage(Guid.NewGuid(), scheduler.Now, words);
         // Today's record takes it now. With none (the first message of the day, the page opened before midnight) the
         // record the start makes takes it (Started).
-        var writtenAtSend = manager.State.Manager is { } current && current.Day == today();
+        var writtenAtSend = Record is { } current && current.Day == today();
         if (writtenAtSend)
-            manager.SetManagerSession(Written(ManagerSession.WithMessage(manager.State.Manager!, message), delivered));
+            Store(Written(ManagerSession.WithMessage(Record!, message), delivered));
         // NO RECORD FOR TODAY YET (Deskbar task 76925d6c; the owner: "my message to manager is gone?"): the message went
         // only into the queue, so the page, still on the day before's record, drew nothing of it while today's manager
         // started (a minute or more), and nothing at all if the start failed. It goes on the stored record at once, the
         // message alone (the day before's question is not touched): the page draws today's messages wherever they sit
         // (ManagerSession.TodaysMessages), the record the start makes takes it once it exists (StoreOnNewRecord), and a busy
         // manager of yesterday's that the new day attaches to keeps it on its own record.
-        else if (manager.State.Manager is { } older)
-            manager.SetManagerSession(ManagerSession.WithMessage(older, message));
+        else if (Record is { } older)
+            Store(ManagerSession.WithMessage(older, message));
         queuedSends.Enqueue((delivered, message, writtenAtSend));
         if (!pending) Settled();
         return Result.Success();
@@ -401,7 +417,9 @@ public sealed class ManagerActions : IDisposable
     //   * running (Attach, Claim): the comment roads over its one session, as a wake (CommentWake.PlanFor): its inbox while
     //     it is busy (never a stop that would kill the turn; its turn's Stop starts a waiter that finds the message at once)
     //     or has a live waiter, else a stop and a resume with the message.
-    void Deliver(string delivered, ManagerMessage message, bool writtenAtSend)
+    // A project's assistant woken while it sleeps (AssistantTick) takes this road too, with no page message (null: no
+    // bubble is stored), its wake as the first prompt, and its own reason in the ledger. `done` runs when it ends.
+    void Deliver(string delivered, ManagerMessage? message, bool writtenAtSend, WakeReason reason = WakeReason.UserMessage, Action? done = null)
     {
         pending = delivering = true;
         var day = today();
@@ -409,7 +427,7 @@ public sealed class ManagerActions : IDisposable
         var issued = scheduler.Now;
         sending.Disposable = OnScheduler(sessions.ListNow)
             .SelectMany(listed => listed.Match(
-                list => Road(ManagerSession.Next(Maybe.From(manager.State.Manager), day, list, TranscriptExists,
+                list => Road(ManagerSession.Next(Maybe.From(Record), day, list, TranscriptExists,
                     agent => ManagerSession.IsManager(agent.Folder, folder, longPath), StartFlagsNow), list, day, delivered, message, writtenAtSend),
                 error => Observable.Return(Result.Failure(
                     $"Claude Code's list of sessions could not be read, so your message did not reach the manager:\n\n{error}"))))
@@ -419,14 +437,17 @@ public sealed class ManagerActions : IDisposable
                 pending = delivering = false;
                 // Recorded against today's manager as it stands now: for a new manager started with the message, the
                 // session that start made.
-                if (sent.IsSuccess && manager.State.Manager is { } reached)
-                    recordWake(new WakeEntry(issued, reached.SessionId, Maybe<Guid>.None, WakeReason.UserMessage));
-                sent.TapError(Failed);
+                if (sent.IsSuccess && Record is { } reached)
+                    recordWake(new WakeEntry(issued, reached.SessionId, Maybe<Guid>.None, reason));
+                done?.Invoke();
+                // A wake Deskbar sent by itself is traced, never told in a dialog nobody asked for (review finding).
+                if (reason == WakeReason.UserMessage) sent.TapError(Failed);
+                else sent.TapError(e => trace?.Invoke($"assistant {ProjectName}: the wake did not go out: {e}"));
                 Settled();
             });
     }
 
-    IObservable<Result> Road(ManagerStep step, IReadOnlyCollection<ClaudeAgent> listed, DateOnly day, string delivered, ManagerMessage message,
+    IObservable<Result> Road(ManagerStep step, IReadOnlyCollection<ClaudeAgent> listed, DateOnly day, string delivered, ManagerMessage? message,
         bool writtenAtSend) =>
         step switch
         {
@@ -443,7 +464,7 @@ public sealed class ManagerActions : IDisposable
                     // Cleared, but its first turn did not start (review of task b0a3537d): the message waits in the cleared
                     // conversation's inbox, where its next turn's waiter finds it, as a wake's failed resume leaves it.
                     return found.IsSuccess ? Result.Success()
-                        : manager.State.Manager is { } cleared && cleared.Day == day && cleared.JobId == reuse.JobId && cleared.SessionId != reuse.Conversation
+                        : Record is { } cleared && cleared.Day == day && cleared.JobId == reuse.JobId && cleared.SessionId != reuse.Conversation
                             ? Waits(cleared.SessionId, delivered, found.Error)
                             : Result.Failure(found.Error);
                 }),
@@ -461,7 +482,7 @@ public sealed class ManagerActions : IDisposable
             }),
             ManagerStep.Claim claim => Observable.Defer(() =>
             {
-                manager.SetManagerSession(Claimed(claim.Agent, day));
+                Store(Claimed(claim.Agent, day));
                 StoreOnNewRecord(delivered, message, writtenAtSend);
                 return ToRunning(claim.Agent.SessionId, listed, delivered);
             }),
@@ -476,11 +497,11 @@ public sealed class ManagerActions : IDisposable
     // the question cleared): it is marked here without being added twice. A message Send already marked on today's record
     // (writtenAtSend) is left alone, per message and not by the record's Replying flag, which a wake or an earlier
     // message's ended turn may have reset since: marking it again would clear a question or answer that came meanwhile.
-    void StoreOnNewRecord(string delivered, ManagerMessage message, bool writtenAtSend)
+    void StoreOnNewRecord(string delivered, ManagerMessage? message, bool writtenAtSend)
     {
-        if (writtenAtSend || manager.State.Manager is not { } record || record.Day != today()) return;
+        if (message is null || writtenAtSend || Record is not { } record || record.Day != today()) return;
         var present = record.Messages?.Any(m => m.Id == message.Id) == true;
-        manager.SetManagerSession(Written(present ? record : ManagerSession.WithMessage(record, message), delivered));
+        Store(Written(present ? record : ManagerSession.WithMessage(record, message), delivered));
     }
 
     // A running manager: the road a comment takes to a task's running session (CommentWake.PlanFor over its one session).
@@ -505,7 +526,7 @@ public sealed class ManagerActions : IDisposable
         ManagerStep.Attach attach => Observable.Return(Result.Success(attach.Agent)),
         // A manager in the folder whose id was never stored (its start was not listed in time): today's from now on.
         ManagerStep.Claim claim => Observable.Return(Result.Success(claim.Agent))
-            .Do(_ => manager.SetManagerSession(Claimed(claim.Agent, day))),
+            .Do(_ => Store(Claimed(claim.Agent, day))),
         // The click's resume carries a prompt (ClickResumeArguments' ResumedMessage), so it runs a turn: user-open.
         ManagerStep.Resume resume => Issued(WakeReason.UserOpen, () => Briefed(_ => OnScheduler(() =>
             ResumeRetiringWaiter(resume.SessionId, ManagerSession.ClickResumeArguments(JobOf(resume.SessionId)))))),
@@ -541,20 +562,20 @@ public sealed class ManagerActions : IDisposable
             // Read once, so the record stores the flags the start was really given, even if the setting changes before
             // the session is listed (review of task b0a3537d).
             var asks = Asks;
-            return OnScheduler(() => sessions.RunAndFind(ManagerSession.StartArguments(briefing, shim, firstMessage, asks: asks), folder))
+            return OnScheduler(() => sessions.RunAndFind(ManagerSession.StartArguments(briefing, shim, firstMessage, asks: asks, name: StartName), folder))
                 // Since = now: the manager's first turn reads the board, so events are counted from its start (ManagerWakes).
-                .Select(found => found.Tap(agent => manager.SetManagerSession(new ManagerRecord(agent.SessionId, day, scheduler.Now)
+                .Select(found => found.Tap(agent => Store(new ManagerRecord(agent.SessionId, day, scheduler.Now)
                 {
                     // When this conversation began, for the timed sweep (task 636e2394, ManagerSweep).
                     Began = scheduler.Now,
                     // A new day's start takes the messages written TODAY off the day before's record (Deskbar task
                     // 76925d6c: Send puts them there until this record exists), so a second message sent while the start
                     // ran stays on the page instead of dropping off until its own delivery stores it again.
-                    Messages = !keepMessages || manager.State.Manager is not { } before ? null
+                    Messages = !keepMessages || Record is not { } before ? null
                         : before.Day == day ? before.Messages
                         : ManagerSession.TodaysMessages(Maybe.From(before), day, TimeZoneInfo.Local) is { Count: > 0 } todays ? todays : null,
                     ResumeId = agent.SessionId,
-                    StartedWith = ManagerSession.StartFlags(briefing, shim, asks),
+                    StartedWith = ManagerSession.StartFlags(briefing, shim, asks, StartName),
                 })));
         });
 
@@ -563,13 +584,13 @@ public sealed class ManagerActions : IDisposable
 
     // The flags a start would use now (ManagerSession.StartFlags), for Next's reuse of yesterday's job (task b0a3537d). The
     // briefing's path is the one WriteBriefing writes, so it equals what a start passes.
-    string StartFlagsNow => ManagerSession.StartFlags(Path.Combine(folder, ManagerSession.BriefingFile), shim, Asks);
+    string StartFlagsNow => ManagerSession.StartFlags(Path.Combine(folder, ManagerSession.BriefingFile), shim, Asks, StartName);
 
     // The manager's job id for a conversation id the code holds (task b0a3537d): today's record's JobId when the id is its
     // conversation, else the id itself (a manager never cleared, whose job and conversation share one id). Every resume
     // goes through here, because a resume by a cleared conversation's own id starts a job without the manager's flags.
     string JobOf(string sessionId) =>
-        manager.State.Manager is { } record && record.SessionId == sessionId ? record.JobId : sessionId;
+        Record is { } record && record.SessionId == sessionId ? record.JobId : sessionId;
 
     static string ShortOf(string id) => id[..Math.Min(8, id.Length)];
 
@@ -577,7 +598,7 @@ public sealed class ManagerActions : IDisposable
     // seen under a conversation the record does not know (a /clear typed in its terminal), the job id and the flags stay,
     // so a later resume still goes by the job and a new day may still reuse it.
     ManagerRecord Claimed(ClaudeAgent agent, DateOnly day) =>
-        manager.State.Manager is { } before && agent.ShortId.GetValueOrDefault("") == before.JobShortId
+        Record is { } before && agent.ShortId.GetValueOrDefault("") == before.JobShortId
             ? new ManagerRecord(agent.SessionId, day, scheduler.Now) { ResumeId = before.JobId, StartedWith = before.StartedWith, Began = scheduler.Now }
             : new ManagerRecord(agent.SessionId, day, scheduler.Now) { Began = scheduler.Now };
 
@@ -663,7 +684,7 @@ public sealed class ManagerActions : IDisposable
         {
             var jobId = reuse.JobId;
             var fresh = new ManagerRecord(conversation, day, scheduler.Now) { ResumeId = jobId, StartedWith = reuse.StartedWith, Began = scheduler.Now };
-            manager.SetManagerSession(carry && manager.State.Manager is { } before && before.Day == day
+            Store(carry && Record is { } before && before.Day == day
                 ? fresh with { Since = before.Since, HandedBack = before.HandedBack, RelayedThrough = before.RelayedThrough, RelayedQuestions = before.RelayedQuestions }
                 : fresh);
             trace?.Invoke($"manager: job {jobId} cleared into conversation {conversation}");
@@ -704,7 +725,7 @@ public sealed class ManagerActions : IDisposable
         {
             Directory.CreateDirectory(folder);
             var path = Path.Combine(folder, ManagerSession.BriefingFile);
-            File.WriteAllText(path, ManagerSession.Briefing(shim));
+            File.WriteAllText(path, ManagerSession.Briefing(shim, project.HasValue ? ProjectName : null));
             return path;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -722,7 +743,7 @@ public sealed class ManagerActions : IDisposable
     /// </summary>
     public Result Alert(string message, WakeReason reason = WakeReason.UsageAlert)
     {
-        if (manager.State.Manager is not { } record || record.Day != today()) return Result.Failure("there is no manager session today");
+        if (Record is not { } record || record.Day != today()) return Result.Failure("there is no manager session today");
         Interlocked.Exchange(ref alert, new QueuedAlert(message, reason));
         trace?.Invoke($"manager: {WakeLedger.Name(reason)} queued for {record.SessionId}");
         return Result.Success();
@@ -736,7 +757,7 @@ public sealed class ManagerActions : IDisposable
     /// </summary>
     public Result Inspect()
     {
-        if (manager.State.Manager is not { } record || record.Day != today()) return Result.Failure("there is no manager session today; open it with the Manager button first");
+        if (Record is not { } record || record.Day != today()) return Result.Failure("there is no manager session today; open it with the Manager button first");
         if (tasks is null || inbox is null) return Result.Failure("the task board is not loaded");
         Interlocked.Exchange(ref inspectAskedAt, DateTimeOffset.UtcNow.UtcTicks);
         Interlocked.Exchange(ref inspectAsked, 1);
@@ -807,7 +828,11 @@ public sealed class ManagerActions : IDisposable
     /// </summary>
     public void Tick(IReadOnlyCollection<ClaudeAgent> listed)
     {
-        if (pending || tasks is null || inbox is null || !manager.State.ClaudeTasksInEffect || manager.State.Manager is not { } record) return;
+        if (pending || tasks is null || inbox is null || !manager.State.ClaudeTasksInEffect) return;
+        // A PROJECT'S ASSISTANT IS WOKEN BY ITS PROJECT (step 2, AssistantWakes): before anything that needs a record, since
+        // the wake is what starts a sleeping assistant's day. A wake sent ends the tick, as the manager's wakes do.
+        if (project is { } own && AssistantTick(own, listed)) return;
+        if (Record is not { } record) return;
         // THE QUESTION ANSWERED ON ITS TASK (task 189617bf, ManagerQuestion.SettledOnTask): a manager question asked with
         // --task, an alert's line sending the user to the investigation's task, goes once the user has answered on that
         // task or it closed. Stored first, so everything below works on the record with the line gone, and nothing wakes
@@ -816,7 +841,7 @@ public sealed class ManagerActions : IDisposable
         if (tasks.LoadProblem.HasNoValue && ManagerQuestion.SettledOnTask(record, tasks.Board) is { HasValue: true } settled)
         {
             trace?.Invoke($"manager: its question about task {record.QuestionTask.ToString()![..8]} was answered there, the line goes");
-            manager.SetManagerSession(settled.Value);
+            Store(settled.Value);
             record = settled.Value;
         }
         // A MANAGER WHOSE CONVERSATION NO LONGER FITS (task c4e6d782, Core's TurnErrorKinds): its last turn ended on
@@ -848,7 +873,8 @@ public sealed class ManagerActions : IDisposable
                 trace?.Invoke("manager: inspection dropped, the manager is yesterday's");
                 return;
             }
-            var findings = Findings(listed);
+            // An assistant inspects its own project's share (TaskInspection.Route).
+            var findings = Routed(Findings(listed));
             var slots = sessions.Slots();
             var (running, cap) = (slots.Running, slots.Cap);
             trace?.Invoke($"manager: inspection woke {record.SessionId} with {findings.Count} findings");
@@ -857,32 +883,16 @@ public sealed class ManagerActions : IDisposable
             Wake(record, TaskInspection.Message(findings, running, cap), record, listed, WakeReason.ManagerInspect);
             return;
         }
-        // THE RELAY WHILE AWAY (task 7290502b; the rule and its reasons in ManagerWakes.Relay): the questions tasks asked
-        // since the user left the PC, handed to the manager so it puts them to the user on the phone. Before the planned
-        // wakes and outside their 30 minute gap (it moves no Since), delivered by the same roads (a busy manager gets it in
-        // its inbox). Held like the event wakes while Deskbar's own work is stopped by the usage pace: nothing is stored,
-        // so the next tick plans it again. The user's own message to the manager is never held, so "what's waiting on
-        // me?" from the phone still works then.
-        if (sinceLastInput is not null
-            && ManagerWakes.Relay(record, tasks.Board, today(), scheduler.Now, sinceLastInput(), locked()) is ManagerWake.Wake(var relay, var relayed))
+        // The manager's own event wakes (ManagerWakes); an assistant's came above (AssistantTick), so it only compacts here.
+        if (project.HasValue)
         {
-            if (sessions.StopsAutomaticWork())
-            {
-                if (!relayHeldTraced) trace?.Invoke($"manager: a relay of tasks' questions to {record.SessionId} waits, Deskbar's own work is stopped by the usage pace");
-                relayHeldTraced = true;
-            }
-            else
-            {
-                relayHeldTraced = false;
-                trace?.Invoke($"manager: relaying tasks' questions to {record.SessionId}, the user is away");
-                Wake(record, relay, relayed, listed, WakeReason.QuestionRelay);
-                return;
-            }
+            CompactIfCold(record, listed);
+            return;
         }
         switch (ManagerWakes.Plan(record, tasks.Board, listed, today(), scheduler.Now, tasks.RedRuns, tasks.Triaged))
         {
             case ManagerWake.Nothing(var kept) when kept != record:
-                manager.SetManagerSession(kept);
+                Store(kept);
                 break;
             // THE RESERVE STOPS THE MANAGER'S EVENT WAKES (usage pacing step 3, section 4 of
             // docs/superpowers/specs/2026-11-29-usage-pacing-design.md). They are Deskbar's own, not Petre's, so while
@@ -893,27 +903,103 @@ public sealed class ManagerActions : IDisposable
             case ManagerWake.Wake when sessions.StopsAutomaticWork():
                 if (!wakeHeldTraced) trace?.Invoke($"manager: an event wake of {record.SessionId} waits, Deskbar's own work is stopped by the usage pace");
                 wakeHeldTraced = true;
-                // The keeper is not held with it (review of task 21fa2d8a): a held wake stays planned on every tick, so
-                // without this a reserve of hours would leave a retired manager off the phone exactly while Deskbar's own
-                // work is stopped, and its resume spends nothing.
-                KeepRunning(record, listed);
                 break;
             case ManagerWake.Wake(var message, var after):
                 wakeHeldTraced = false;
                 Wake(record, message, after, listed);
                 break;
             default:
-                // No wake this tick: a quiet moment for the timed sweep (task 636e2394), which clears the manager into a
-                // fresh conversation; when it is not due, to compact a manager gone cold (task a9ca4329), and, when that
-                // started nothing, to bring back a manager the daemon retired (task 21fa2d8a). The sweep goes first: it
-                // replaces the conversation a compaction would shrink. The compaction goes before the keeper: a cold
-                // manager that is down is compacted without a stop, and the keeper resumes it on a later tick.
-                if (SweepIfDue(record, listed)) break;
+                // No wake this tick: a quiet moment to compact a manager gone cold (task a9ca4329). The timed sweep (task
+                // 636e2394) and the keeper (task 21fa2d8a) that ran here went with step 2 of the project assistant design:
+                // "it sleeps; no timer, no loop".
                 CompactIfCold(record, listed);
-                KeepRunning(record, listed);
                 break;
         }
     }
+
+    // THE ASSISTANT'S WAKES (step 2 of the project assistant design; the rules in Core's AssistantWakes). On every tick:
+    // the project's board (TaskProjects.Scope), its pending permission questions and the inspector's stalls routed to it
+    // go through AssistantWakes.Plan against the project's watch (AppState.AssistantWatches). A wake:
+    //   * waits while Deskbar's own work is stopped by the usage pace, as the manager's event wakes did (nothing stored,
+    //     so the next tick plans it again);
+    //   * reaches today's running or resumable assistant by the comment roads (Wake), like the manager's wakes;
+    //   * STARTS a sleeping one, the day's fresh conversation, by the road a page message takes (Deliver: Next gives a new
+    //     start, or yesterday's job cleared), the wake its first prompt. One start at a time across every project
+    //     (startingAny), so a morning with news in five projects starts them one after another, not all at once.
+    // The watch is stored as the wake goes out, so a failed delivery is not retried every fifteen seconds; the things it
+    // named stay on the board and the next new one wakes it again. Answers whether a wake went out (the tick then ends).
+    bool AssistantTick(Guid own, IReadOnlyCollection<ClaudeAgent> listed)
+    {
+        // Not while tasks.json failed to load: the empty board would look like every task closed (review finding, as for
+        // SettledOnTask below).
+        if (tasks is null || tasks.LoadProblem.HasValue || manager.State.Projects.FirstOrDefault(p => p.Id == own) is not { } mine) return false;
+        var watch = manager.State.AssistantWatches?.GetValueOrDefault(own);
+        switch (AssistantWakes.Plan(watch, TaskProjects.Scope(tasks.Board, mine), permissionTasks(), StallFindings(listed, mine), scheduler.Now))
+        {
+            case AssistantWake.Nothing(var store):
+                store.Tap(kept => manager.SetAssistantWatch(own, kept));
+                return false;
+            case AssistantWake.Wake when sessions.StopsAutomaticWork():
+                if (!wakeHeldTraced) trace?.Invoke($"assistant {ProjectName}: a wake waits, Deskbar's own work is stopped by the usage pace");
+                wakeHeldTraced = true;
+                return false;
+            case AssistantWake.Wake(var message, var after):
+                wakeHeldTraced = false;
+                if (Record is { } current && current.Day == today())
+                {
+                    manager.SetAssistantWatch(own, after);
+                    trace?.Invoke($"assistant {ProjectName}: waking {current.SessionId}");
+                    // Woken and not yet opened: the Assistant action's dot (ManagerRecord.Unread, review finding).
+                    Wake(current, message, current with { Since = scheduler.Now, Unread = true }, listed);
+                    return true;
+                }
+                if (startingAny) return false;
+                manager.SetAssistantWatch(own, after);
+                startingAny = ownsStart = true;
+                trace?.Invoke($"assistant {ProjectName}: starting the day's conversation for a wake");
+                Deliver(message, null, writtenAtSend: true, WakeReason.ManagerWake, () =>
+                {
+                    startingAny = ownsStart = false;
+                    // Woken and not yet opened: the Assistant action's dot (ManagerRecord.Unread).
+                    if (Record is { } started && started.Day == today()) Store(started with { Unread = true });
+                });
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    // One assistant start at a time across every project (AssistantTick). Every instance runs on the UI thread.
+    // `ownsStart`: this instance holds it, so a Dispose mid-start (its project removed) gives it back (review finding).
+    static bool startingAny;
+    bool ownsStart;
+
+    // The pending permission questions by task (PermissionDesk, from the app); none in tests.
+    readonly Func<IReadOnlyCollection<Guid>> permissionTasks;
+
+    // The inspector's findings for the stall wakes, worked out at most once per StallEvery (they read the whole board and
+    // the watch), then routed to this project.
+    IReadOnlyList<Finding> stallFindings = [];
+    DateTimeOffset stallAt = DateTimeOffset.MinValue;
+
+    /// <summary>How often an assistant works out the inspector's findings for its stall wakes.</summary>
+    public static readonly TimeSpan StallEvery = TimeSpan.FromMinutes(5);
+
+    IReadOnlyList<Finding> StallFindings(IReadOnlyCollection<ClaudeAgent> listed, TaskProject mine)
+    {
+        if (scheduler.Now - stallAt >= StallEvery)
+        {
+            stallFindings = Findings(listed);
+            stallAt = scheduler.Now;
+        }
+        return tasks is null ? [] : TaskInspection.Route(stallFindings, tasks.Board, mine);
+    }
+
+    // The findings that are this assistant's (TaskInspection.Route); all of them for the single manager.
+    IReadOnlyList<Finding> Routed(IReadOnlyList<Finding> findings) =>
+        project is { } id && tasks is not null && manager.State.Projects.FirstOrDefault(p => p.Id == id) is { } mine
+            ? TaskInspection.Route(findings, tasks.Board, mine)
+            : findings;
 
     // AN INBOX NOBODY CLAIMS (Deskbar task 348947a6; the measurement and the rule are in Core's InboxPickup.Watch). On
     // 2026-12-15 the manager's turn ended on "Autocompact is thrashing", which runs no Stop hook, so no new waiter. The old
@@ -933,7 +1019,7 @@ public sealed class ManagerActions : IDisposable
         var row = listed.TryFirst(agent => agent.SessionId == id);
         var mayLook = record.Day == today()
             && !(lastResume is { } resumed && scheduler.Now - resumed < InboxPickup.Within)
-            && !manager.KnownWindows.Any(w => ManagerSession.IsWindow(w.ProcessPath, w.Title))
+            && !OwnWindowOpen
             && !sessions.HeldByLimit(new TaskSession(id, folder, DateTimeOffset.MinValue, Maybe<DateTimeOffset>.None));
         unclaimed = mayLook
             ? InboxPickup.Watch(unclaimed, inbox!.Unread(id), inbox.Generation(id), inbox.WrittenAt(id), row, scheduler.Now)
@@ -986,45 +1072,6 @@ public sealed class ManagerActions : IDisposable
             });
     }
 
-    // THE TIMED SWEEP (task 636e2394; when and why in Core's ManagerSweep): today's manager, idle and not in a conversation
-    // with the user, is cleared into a fresh conversation every ManagerSweep.Every, and its first turn looks over the whole
-    // board. It takes the page's Clear road (ClearWith), so it reuses the one job with /clear (the phone keeps its one
-    // entry), holds `pending` like a click, and a click or page message meanwhile waits and runs after it (Settled).
-    // Whether it is due is checked on a fresh list first, as the compaction does: the tick's list can be fifteen seconds
-    // old, and a phone message over remote control makes the manager busy without Deskbar knowing. A refusal (Claude
-    // sessions off, `pending`) or a failure is traced and the next tick tries again. Answers whether it started.
-    bool SweepIfDue(ManagerRecord record, IReadOnlyCollection<ClaudeAgent> listed)
-    {
-        if (idleFor is null || tasks is null || scheduler.Now < nextSweepTry) return false;
-        // Read afresh each time it is asked, the second time on the clear's fresh list (review of task 636e2394): a page
-        // message, a question, an answer or the window opened between the tick and that list would otherwise be cleared
-        // away with the conversation. Work queued behind `pending` (a page message, a click after a wake) refuses it too.
-        bool Due(IReadOnlyCollection<ClaudeAgent> list) =>
-            manager.State.Manager is { } now && now.SessionId == record.SessionId
-            && queuedSends.Count == 0 && !openAfterWake
-            // Wakes still unread in its inbox would go with the cleared conversation's waiter (Retire): they go first.
-            && !inbox!.Unread(record.SessionId)
-            && ManagerSweep.Due(now, list, today(), scheduler.Now,
-                manager.KnownWindows.Any(w => ManagerSession.IsWindow(w.ProcessPath, w.Title)), idleFor(), sessions.StopsAutomaticWork());
-        if (!Due(listed)) return false;
-        // One try per SweepRetry: a sweep that fails (a stop that did not take, a fresh list showing the manager busy) is
-        // not tried again on every fifteen second tick.
-        nextSweepTry = scheduler.Now + SweepRetry;
-        trace?.Invoke($"manager: timed sweep of {record.SessionId}, its conversation began {(record.Began ?? record.Since):O}");
-        // The inspector's findings ride the sweep (task 9a61011a): the fresh manager acts on them in its first turn. Only
-        // those not handed over within TaskInspection.RepeatAfter, so one the manager or the user chose to leave does not
-        // come back every three hours (review finding). Remembered only once the sweep started, so a failed one hands them
-        // over on its next try.
-        var (findings, next) = TaskInspection.Unreported(Findings(listed), reported, scheduler.Now);
-        var slots = sessions.Slots();
-        var (running, cap) = (slots.Running, slots.Cap);
-        if (findings.Count > 0) trace?.Invoke($"manager: the sweep carries {findings.Count} inspector findings");
-        return ClearWith(ManagerSweep.Message(tasks.Board, TaskInspection.Section(findings, running, cap)), Due)
-            .Tap(() => reported = next)
-            .TapError(e => trace?.Invoke($"manager: the timed sweep did not start: {e}"))
-            .IsSuccess;
-    }
-
     // COMPACTING THE MANAGER ONCE IT HAS GONE COLD (task a9ca4329; why cold and not warm, and the arithmetic, are in Core's
     // ManagerCompaction). The steps, all under `pending` so nothing else resumes the manager meanwhile:
     //   1. ManagerCompaction.Plan on the tick's list; at most once per CompactCheckEvery.
@@ -1046,7 +1093,7 @@ public sealed class ManagerActions : IDisposable
         if (scheduler.Now < nextCompactCheck) return;
         nextCompactCheck = scheduler.Now + CompactCheckEvery;
         var session = new TaskSession(record.SessionId, folder, DateTimeOffset.MinValue, Maybe<DateTimeOffset>.None);
-        var windowOpen = manager.KnownWindows.Any(w => ManagerSession.IsWindow(w.ProcessPath, w.Title));
+        var windowOpen = OwnWindowOpen;
         var planned = ManagerCompaction.Plan(record, sessions.TranscriptTail(session), listed, today(), scheduler.Now,
             windowOpen, sessions.HeldByLimit(session), lastResume, compactTried);
         if (planned.HasNoValue) return;
@@ -1077,7 +1124,7 @@ public sealed class ManagerActions : IDisposable
         Func<bool, IObservable<Result>>? then = null)
     {
         var after = then ?? (wasRunning => wasRunning ? Restored(record.SessionId) : Observable.Return(Result.Success()));
-        if (manager.State.Manager is not { } current || current.SessionId != record.SessionId)
+        if (Record is not { } current || current.SessionId != record.SessionId)
             return Observable.Return(Result.Failure("another manager is today's now"));
         var row = fresh.TryFirst(agent => agent.SessionId == record.SessionId);
         // A manager waiting on a permission question lists as not busy, and a stop would throw the question away (task 1e8c8b98).
@@ -1112,50 +1159,6 @@ public sealed class ManagerActions : IDisposable
                             compacted.IsSuccess ? Result.Success() : Result.Failure($"the compaction failed: {compacted.Error}"), restored))));
     }
 
-    // KEEPING THE MANAGER RUNNING FOR THE PHONE (task 21fa2d8a; why, what it costs and what holds it are in Core's
-    // ManagerKeeper). On a tick nothing else holds (`pending`), with the setting on (AppState.KeepManagerRunningInEffect),
-    // the STORED manager (today's or yesterday's) gets a BARE resume once a fresh list says nothing runs (resuming a
-    // session that is still listed forks a copy, and the poll's list can be fifteen seconds old), its comment waiter
-    // retired first as before every resume (ResumeRetiringWaiter). No prompt, so no turn: the next page message or wake
-    // finds no waiter and takes the stop-and-resume road (CommentWake.PlanFor), as after the cold compaction's restore.
-    // It is no wake: nothing runs a turn, so the wake ledger gets no entry. A failure is traced, never told: nobody asked
-    // for this, and ManagerKeeper.Retry spaces the next attempt.
-    void KeepRunning(ManagerRecord record, IReadOnlyCollection<ClaudeAgent> listed)
-    {
-        if (pending || !manager.State.KeepManagerRunningInEffect) return;
-        if (Kept(record, listed, keepTried) is not ManagerKeepStep.Resume resume) return;
-        keepTried = scheduler.Now;
-        pending = keeping = true;
-        trace?.Invoke($"manager: keeping {resume.SessionId} running, resuming it");
-        // The rule again on a FRESH list (review of task 21fa2d8a): the poll's can be fifteen seconds old, and a click's
-        // start that Claude Code had not listed in time runs on unrecorded in the manager folder; resuming the stored one
-        // beside it would leave two managers, and nothing would ever stop the unrecorded one. Anything running there, the
-        // stored one included, and nothing is resumed. The retry spacing is past already, so it is not asked again.
-        keepingUp.Disposable = OnScheduler(sessions.ListNow)
-            .SelectMany(fresh => fresh.IsFailure
-                ? Observable.Return(Result.Failure($"the list could not be read: {fresh.Error}"))
-                : Kept(record, fresh.Value, Maybe<DateTimeOffset>.None) is ManagerKeepStep.Nothing nothing
-                    ? Observable.Return(Result.Failure($"not resumed on a fresh list: {nothing.Why}"))
-                    : Observable.Defer(() =>
-                        {
-                            WriteBriefing().TapError(e => trace?.Invoke($"manager: {e}"));
-                            return OnScheduler(() => ResumeRetiringWaiter(resume.SessionId, ManagerSession.ResumeArguments(resume.SessionId)));
-                        })
-                        .Select(found => found.IsSuccess ? Result.Success() : Result.Failure($"not resumed: {found.Error}")))
-            .Catch((Exception e) => Observable.Return(Result.Failure(e.Message)))
-            .Subscribe(done =>
-            {
-                done.TapError(e => trace?.Invoke($"manager: not kept running: {e}"));
-                pending = keeping = false;
-                Settled();
-            });
-    }
-
-    // ManagerKeeper.Plan over a list, with this machine's folder, day, transcripts and memory reading.
-    ManagerKeepStep Kept(ManagerRecord record, IReadOnlyCollection<ClaudeAgent> listed, Maybe<DateTimeOffset> tried) =>
-        ManagerKeeper.Plan(record, today(), listed, TranscriptExists, agent => ManagerSession.IsManager(agent.Folder, folder, longPath),
-            scheduler.Now, tried, sessions.MachineLoadNow().Map(load => load.Memory));
-
     // --- the page's Compact and Clear buttons (task 3cd6deba) --------------------------------------------------------
     //
     // THE OWNER: "add the clear and compact buttons to the sessions, including the manager". The manager's page has the
@@ -1179,12 +1182,12 @@ public sealed class ManagerActions : IDisposable
     {
         if (!manager.State.ClaudeTasksInEffect) return Result.Failure(ClaudeTaskActions.FeatureOff);
         if (pending) return Result.Failure(ManagerOccupied);
-        if (manager.State.Manager is not { } record || record.Day != today()) return Result.Failure("No manager runs today, so there is nothing to compact.");
+        if (Record is not { } record || record.Day != today()) return Result.Failure("No manager runs today, so there is nothing to compact.");
         var session = new TaskSession(record.SessionId, folder, DateTimeOffset.MinValue, Maybe<DateTimeOffset>.None);
         if (!sessions.TranscriptExists(session)) return Result.Failure("Today's manager has no conversation left to compact.");
         // The stop would close its terminal window and nothing opens it again (review of this change); the cold compaction
         // leaves an open window alone for the same reason (ManagerCompaction.Plan).
-        if (manager.KnownWindows.Any(w => ManagerSession.IsWindow(w.ProcessPath, w.Title)))
+        if (OwnWindowOpen)
             return Result.Failure("The manager's window is open, and compacting would close it: close the window first, or type /compact in it.");
         // The cold compaction's "tried" key for this last call, so its own check does not compact the same call again.
         var key = ResumeCompaction.LastCall(sessions.TranscriptTail(session))
@@ -1212,7 +1215,7 @@ public sealed class ManagerActions : IDisposable
     // The error entry ClearIfFull last cleared the manager for (task c4e6d782), so the same entry is not cleared twice.
     DateTimeOffset? fullClearedFor;
 
-    // After a full-context clear failed, when it may be tried again (SweepRetry later).
+    // After a full-context clear failed, when it may be tried again (FullClearRetry later).
     DateTimeOffset nextFullClearTry = DateTimeOffset.MinValue;
 
     // Tick's full-context check (see there): true when a clear started, so the tick does nothing else.
@@ -1222,18 +1225,18 @@ public sealed class ManagerActions : IDisposable
         var session = new TaskSession(record.SessionId, folder, DateTimeOffset.MinValue, Maybe<DateTimeOffset>.None);
         if (sessions.LastTurnError(session) is not { HasValue: true, Value: { Kind: TurnErrorKind.ContextFull, At.HasValue: true } error }) return false;
         if (fullClearedFor == error.At.Value) return false;
-        if (manager.KnownWindows.Any(w => ManagerSession.IsWindow(w.ProcessPath, w.Title))) return false;
+        if (OwnWindowOpen) return false;
         if (scheduler.Now < nextFullClearTry) return false;
         // As for a task's session: the list may still read it busy right after the turn died.
         if (scheduler.Now - error.At.Value < TurnErrorKinds.RetryAfter) return false;
         fullClearedFor = error.At.Value;
         trace?.Invoke($"manager: {record.SessionId} stopped on a full context ({error.Code}/{error.ApiError}) at {error.At.Value:O}, cleared into a fresh manager");
-        // A failure is traced, and the same entry is tried again after SweepRetry rather than never (review).
+        // A failure is traced, and the same entry is tried again after FullClearRetry rather than never (review).
         void Retry(string why)
         {
             trace?.Invoke($"manager: the full-context clear did not run: {why}");
             fullClearedFor = null;
-            nextFullClearTry = scheduler.Now + SweepRetry;
+            nextFullClearTry = scheduler.Now + FullClearRetry;
         }
         // On the clear's fresh list the manager must still be idle: a page message that started a turn in between is not
         // stopped (review). Its turn then ends on a new entry, error or not, which this check reads afresh.
@@ -1257,14 +1260,14 @@ public sealed class ManagerActions : IDisposable
         if (pending) return Result.Failure(ManagerOccupied);
         pending = clearing = true;
         var day = today();
-        var old = manager.State.Manager?.SessionId;
-        var oldBegan = manager.State.Manager is { } current ? current.Began ?? current.Since : null;
+        var old = Record?.SessionId;
+        var oldBegan = Record is { } current ? current.Began ?? current.Since : null;
         trace?.Invoke($"manager: clearing {old ?? "(none)"}, {(sweep.HasValue ? "the timed sweep" : "the page's Clear button")}");
         clearingDown.Disposable = OnScheduler(sessions.ListNow)
             .SelectMany(listed => listed.Match(
                 list => !stillDue(list) ? Observable.Return(Result.Failure("a fresh list shows the manager busy, or the user in a conversation with it")) : Cleared(list.Where(agent => agent.SessionId == old || ManagerSession.IsManager(agent.Folder, folder, longPath)).ToList(), old, day,
                     // The job to clear in place of a new start (task b0a3537d), when the record's flags are today's and it is still listed.
-                    Maybe.From(manager.State.Manager).Bind(record => ManagerSession.Reusable(record, list,
+                    Maybe.From(Record).Bind(record => ManagerSession.Reusable(record, list,
                             agent => ManagerSession.IsManager(agent.Folder, folder, longPath), StartFlagsNow)
                         .Map(row => new ManagerStep.Reuse(record.JobId, row.SessionId, Maybe<ClaudeAgent>.None, record.StartedWith!))),
                     sweep),
@@ -1279,8 +1282,8 @@ public sealed class ManagerActions : IDisposable
                 if (sweep.HasValue) done.TapError(e =>
                 {
                     trace?.Invoke($"manager: the timed sweep did not run: {e}");
-                    if (manager.State.Manager is { } after && after.SessionId != old && after.Day == day)
-                        manager.SetManagerSession(after with { Began = oldBegan });
+                    if (Record is { } after && after.SessionId != old && after.Day == day)
+                        Store(after with { Began = oldBegan });
                 });
                 else if (quiet is not null) done.TapError(quiet);
                 else done.TapError(Failed);
@@ -1404,7 +1407,7 @@ public sealed class ManagerActions : IDisposable
     // the terminal window is open (the stop would close it), never under a usage limit, never twice for one last call.
     Maybe<ManagerCompactionStep> ColdStep(ManagerRecord record, TaskSession session, IReadOnlyCollection<ClaudeAgent> listed) =>
         ManagerCompaction.Plan(record, sessions.TranscriptTail(session), listed, today(), scheduler.Now,
-            manager.KnownWindows.Any(w => ManagerSession.IsWindow(w.ProcessPath, w.Title)), sessions.HeldByLimit(session),
+            OwnWindowOpen, sessions.HeldByLimit(session),
             lastResume, compactTried);
 
     // The cold wake on a fresh list (see above). Runs under the wake's `pending`, so nothing else resumes the manager meanwhile.
@@ -1507,8 +1510,8 @@ public sealed class ManagerActions : IDisposable
     {
         pending = waking = false;
         sent.TapError(e => trace?.Invoke($"manager: wake not delivered: {e}"));
-        if (manager.State.Manager is { } current && current.SessionId == record.SessionId && current.Day == record.Day)
-            manager.SetManagerSession(current with
+        if (Record is { } current && current.SessionId == record.SessionId && current.Day == record.Day)
+            Store(current with
             {
                 Since = after.Since,
                 Unread = current.Unread || (sent.IsSuccess && after.Unread),
@@ -1544,10 +1547,10 @@ public sealed class ManagerActions : IDisposable
 
     public void Dispose()
     {
+        if (ownsStart) startingAny = ownsStart = false;
         sending.Dispose();
         compactingDown.Dispose();
         clearingDown.Dispose();
-        keepingUp.Dispose();
         ticks.Dispose();
         opening.Dispose();
         wakingUp.Dispose();

@@ -208,11 +208,10 @@ public partial class App : Application
     RecurringRunner? recurringRunner;
     // The manager session's one click (ManagerActions): the bar's Manager button and the pipe's `task manager`. Built
     // right after claudeActions, whose window it shares; disposed with it.
-    ManagerActions? managerActions;
 
     // The usage investigator (usage watch step 2, docs/superpowers/specs/2026-11-29-usage-watch-design.md sections 4 to 6):
     // `usage investigate` opens an investigation, a digest and a Sonnet session on a task, stopped once its question is up.
-    // Built right after managerActions, disposed with it.
+    // Built right after the assistants, disposed with them.
     UsageInvestigationActions? usageInvestigations;
 
     // The memory investigator (docs/superpowers/specs/2026-12-05-memory-investigator-design.md): a memory trip opens an
@@ -1468,20 +1467,17 @@ public partial class App : Application
     // with attach false: attached to, resumed, started or claimed as the click did before). The terminal is the page's
     // Claude button (task d04cf9f0) and the pipe's
     // `task manager`, both still ManagerActions.Open with its window.
-    Result OpenManagerPage()
-    {
-        if (managerActions is null) return Result.Failure(ClaudeActionsNotReady);
-        tasksBoard?.ShowManager();
-        return managerActions.Open(attach: false);
-    }
+    // Since step 2 of the project assistant design the page is the shown assistant's (App.Assistants.cs, OpenAssistant).
+    Result OpenManagerPage() =>
+        shownAssistant.HasValue ? OpenAssistant(shownAssistant.Value) : Result.Failure(NoAssistantShown);
 
     // The manager page's transcript (TasksBoard.ManagerChat): the stored manager's one session, in the manager's folder,
     // running or not by the latest list, its file found as a task session's is (worktree project folders included).
     Core.Tasks.ChatSource ManagerChatSource() =>
-        manager?.State.Manager is { } record && record.Day == DateOnly.FromDateTime(DateTime.Now)
+        ShownAssistantRecord is { } record && record.Day == DateOnly.FromDateTime(DateTime.Now) && shownAssistant.HasValue
         && claudeSessions is { } sessions && claudeActions is { } actions
             ? Core.Tasks.ClaudeChatSource.Choose(
-                [new Core.Tasks.TaskSession(record.SessionId, Core.Tasks.ManagerSession.FolderIn(AppPaths.NewStateDir), DateTimeOffset.MinValue, Maybe<DateTimeOffset>.None)],
+                [new Core.Tasks.TaskSession(record.SessionId, Core.Tasks.ManagerSession.AssistantFolderIn(AppPaths.NewStateDir, shownAssistant.Value), DateTimeOffset.MinValue, Maybe<DateTimeOffset>.None)],
                 session => actions.StateOf(session.Id), sessions.TranscriptOf)
             : Core.Tasks.ChatSource.Nothing;
 
@@ -2787,7 +2783,9 @@ public partial class App : Application
                 MemoryInvestigate = note => memoryInvestigations?.Investigate(note) ?? Result.Failure<string>(ClaudeActionsNotReady),
                 MemoryProcesses = () => memoryInvestigations?.Processes() ?? Result.Failure<string>(ClaudeActionsNotReady),
                 MemoryStop = (pid, approved, session) => memoryInvestigations?.Stop(pid, approved, session) ?? Result.Failure<string>(ClaudeActionsNotReady),
-                ManagerAlert = (message, reason) => managerActions?.Alert(message, reason) ?? Result.Failure(ClaudeActionsNotReady),
+                // Step 2 of the project assistant design: there is no single manager to alert, so the investigation's task
+                // carries its finding, as it does on a machine with no manager (RemoteControl.Usage, RemoteControl.Memory).
+                ManagerAlert = (_, _) => Result.Failure("there is no manager session today"),
                 // The usage alarm (usage watch step 1, ClaudeSessions.Alarm.cs): `usage-alarm` shows its latest check, and
                 // `usage-alarm test <signal>` hands a trip made now to the investigator, as a real trip goes.
                 UsageAlarmChecks = () => claudeSessions?.AlarmChecks ?? [],
@@ -2838,13 +2836,13 @@ public partial class App : Application
                 CardsRelayed = session => hostedQuestionMirror?.CardsRelayed(session) ?? false,
                 CardsUnsettled = session => hostedQuestionMirror?.CardsUnsettled(session) ?? false,
                 // `task manager`, the Manager button's twin (ManagerActions.Open), read when the command arrives.
-                Manager = () => managerActions?.Open() ?? Result.Failure(ClaudeActionsNotReady),
+                Manager = () => ShownAssistant?.Open() ?? Result.Failure(NoAssistantShown),
                 // `task manager compact|clear` and `task compact-session|clear-session` (task 3cd6deba), the twins of the
                 // manager page's and a session line's Compact and Clear.
-                CompactManager = () => managerActions?.Compact() ?? Result.Failure(ClaudeActionsNotReady),
-                ClearManager = () => managerActions?.Clear() ?? Result.Failure(ClaudeActionsNotReady),
+                CompactManager = () => ShownAssistant?.Compact() ?? Result.Failure(NoAssistantShown),
+                ClearManager = () => ShownAssistant?.Clear() ?? Result.Failure(NoAssistantShown),
                 // `task manager inspect` (task 9a61011a), the twin of the manager page's Inspect (ManagerActions.Inspect).
-                InspectManager = () => managerActions?.Inspect() ?? Result.Failure(ClaudeActionsNotReady),
+                InspectManager = () => ShownAssistant?.Inspect() ?? Result.Failure(NoAssistantShown),
                 CompactSession = (task, session) => claudeActions?.CompactSession(task, session) ?? Result.Failure(ClaudeActionsNotReady),
                 ClearSession = (task, session) => claudeActions?.ClearSession(task, session) ?? Result.Failure(ClaudeActionsNotReady),
                 // `task overview` tells working from idle by the latest list's busy flag (ClaudeTaskActions.Busy).
@@ -2859,9 +2857,10 @@ public partial class App : Application
                 FolderExists = Directory.Exists,
                 // The manager's reply asks for the user's attention unless its window was in front as the turn ended
                 // (task 2c5de076, ManagerQuestion.AfterStop). Read on the UI thread, where pipe requests run.
-                ManagerInFront = () => ManagerWindowAt(new WindowHandle(NativeMethods.GetForegroundWindow()))
+                // Per assistant (step 2): its own terminal in front, or its page showing in the dock.
+                ManagerInFront = project => AssistantInFront(project, NativeMethods.GetForegroundWindow())
                     // ...or its page shows in the open tasks panel (task 6c4c067f), where the user reads the answer arrive.
-                    || tasksBoard?.ManagerPageInFront == true,
+                    || (project.HasValue && project == shownAssistant && tasksBoard?.ManagerPageInFront == true),
                 // "The current task" in the user's message to the manager is the task open in the Inbox (task fcdf47f1,
                 // ManagerSession.OpenTaskLine). Read on the UI thread when the prompt hook arrives, like ManagerInFront.
                 InboxPage = () => tasksBoard?.OpenInboxPage ?? Maybe<Guid>.None,
@@ -3795,37 +3794,32 @@ public partial class App : Application
             (task, folder, model, failed, clicked) => actions.Start(task, folder, model, quiet: true, failed, clicked: clicked),
             trace: ClickTrace.On ? ClickTrace.Write : null);
 
-        // ...and the manager session (ManagerActions; docs/superpowers/specs/2026-11-25-manager-session-design.md): the
-        // Manager button's and `task manager`'s one click, which attaches to today's manager, resumes it or starts it in
-        // <state dir>\manager. It runs through the same ClaudeSessions and opens its window through the same
-        // ClaudeTaskActions as a task's session. The shim it names is the deskbar.cmd written above (the Store copy writes
-        // one too, pointing at its alias), by its full path, which is what the manager's allow rule matches.
-        // With the board and the comment inbox it also wakes the manager on events (ManagerActions.Tick, on the sessions
-        // poll; docs/superpowers/specs/2026-11-25-manager-event-wakes-design.md): a hand-back (no question wakes, task 6a87df67).
-        // THE RELAY WHILE AWAY IS OFF (task c1c79bff, "disable away relay", 2026-12-12). ManagerWakes.Relay used to hand
-        // the manager the questions tasks asked while the user was away (30 minutes without input, or the screen locked),
-        // so they reached the phone (task 7290502b). Petre does not use it, and each relay woke a cold manager: 26 wakes
-        // of about 96K tokens written in one day, the most expensive wake kind measured. ManagerActions runs the relay only
-        // when it is given `sinceLastInput`, so leaving that (and `locked`) out turns it off and keeps the rule intact in
-        // Core. To bring it back, pass `sinceLastInput: new InputActivity().SinceLastInput` and
-        // `locked: () => screenLock.Locked` again, with a `Deskbar.Windows.Monitoring.ScreenLock` built here and disposed
-        // with managerActions.
-        managerActions = new ManagerActions(manager, claudeSessions, claudeActions, AppPaths.NewStateDir,
-            Path.Combine(AppPaths.NewStateDir, ControlCommandLine.ShimName),
-            new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
+        // ...and the project assistants (ManagerActions, one per project; the manager session's design,
+        // docs/superpowers/specs/2026-11-25-manager-session-design.md, and step 2 of the project assistant design). Each
+        // runs through the same ClaudeSessions and opens its window through the same ClaudeTaskActions as a task's session.
+        // The shim it names is the deskbar.cmd written above, by its full path, which is what its allow rule matches. The
+        // away relay (task c1c79bff), the timed sweep (task 636e2394) and the keeper (task 21fa2d8a) went with the single
+        // manager: an assistant sleeps until its project's tasks need the user or he writes to it.
+        // THE PROJECT ASSISTANTS (step 2 of the project assistant design; App.Assistants.cs): one ManagerActions per
+        // project, built here and kept in step with the projects. The single manager is retired: nothing builds it, and its
+        // job still running in the manager folder is stopped once (RetireManager).
+        var assistantScheduler = new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher));
+        StartAssistants(project => new ManagerActions(manager, claudeSessions, claudeActions, AppPaths.NewStateDir,
+            Path.Combine(AppPaths.NewStateDir, ControlCommandLine.ShimName), assistantScheduler,
             trace: ClickTrace.On ? ClickTrace.Write : null, tasks: tasks, inbox: commentInbox,
-            // The manager's event wakes and page messages, in the wake ledger (WakeLog above).
+            // The assistant's wakes and page messages, in the wake ledger (WakeLog above).
             recordWake: wakes!.Record,
-            // The timed sweep's away reading (task 636e2394, ManagerSweep.Due): no sweep while the user has been away
-            // longer than the sweep's interval. Not `sinceLastInput`, which would switch the relay back on.
-            idleFor: new InputActivity().SinceLastInput,
-            // The task inspector's held messages (task 9a61011a, TaskInspection's HeldWake), read on the UI thread at a
-            // sweep or an Inspect; the waker is made before this.
+            // The task inspector's held messages (task 9a61011a, TaskInspection's HeldWake), read on the UI thread at an
+            // Inspect and for the stall wakes; the waker is made before this.
             heldWakes: () => commentWaker?.HeldWakes() ?? [],
             // Its GitHub snapshot (task 9a61011a, TaskInspection's issue checks): the user's assigned issues and the
             // unassigned claude issues of the board's repositories outside Team intake, which the inbox already takes.
             scanIssues: Deskbar.Windows.Claude.GitHubCli.InspectionIssues,
-            intakeRepos: () => manager.State.TeamIntakeRepos);
+            intakeRepos: () => manager.State.TeamIntakeRepos,
+            project: project,
+            // A permission question pending on a task wakes its project's assistant (AssistantWakes).
+            permissionTasks: TasksAskingPermission));
+        RetireManager();
 
         // ...and the usage investigator (UsageInvestigationActions): its sessions start through the same ClaudeSessions, in
         // the state folder's usage-investigator folder, naming the same shim the manager names; each call in its digest
@@ -4123,13 +4117,9 @@ public partial class App : Application
                 PairedServers = () => remoteLink?.Servers ?? [],
                 ServersChanged = remoteLink?.Changed,
                 ServerFilter = () => tasksBoard?.ServerFilter ?? Maybe<Guid>.None,
-                // The Manager button: today's manager session, on its page in the tasks panel (task 6c4c067f, OpenManagerPage).
-                // A refusal (Claude sessions off, not ready) is said at once in a message box, as the Start Claude menu says
-                // its own; a failure later is told by Open itself.
-                OpenManager = () => OpenManagerPage()
-                    .TapError(error => MessageBox.Show(error, "Deskbar", MessageBoxButton.OK, MessageBoxImage.Information)),
-                // Its dot: Deskbar woke the manager and the user has not opened it since (ManagerRecord.Unread, event wakes).
-                ManagerUnread = () => manager.State.Manager is { Unread: true },
+                // No Manager button, dot or manager line on the bar any more (step 2 of the project assistant design): each
+                // project's assistant is opened from the project's line in the Inbox. OpenManager, ManagerUnread, ManagerAsks
+                // and DismissManagerAnswer stay unwired, which collapses the button, the foot's button and the line.
                 // The usage line's audit button (UsageInvestigationActions.Audit): "" this window, "previous" the one before,
                 // "explain" the last audit's Haiku explainer. The task's page opens; a refusal shows in a message box.
                 AuditUsage = word => (usageInvestigations?.Audit(word is "" or "explain" ? [] : [word], explain: word == "explain", open: true)
@@ -4148,11 +4138,6 @@ public partial class App : Application
                 SessionSlots = () => claudeActions?.KnowsActivity == true && claudeSessions is { } capSessions
                     ? Maybe.From(capSessions.Slots() with { Cap = manager.State.ClaudeMaxSessionsInEffect }) : Maybe<ClaudeSlots>.None,
                 SetSessionCap = manager.SetClaudeMaxSessions,
-                // ...and the manager's own question (task 61e4d143, ManagerQuestion): the violet line above every task line.
-                ManagerAsks = () => ManagerAskOf(manager.State.Manager, PermissionDesk.OfManager),
-                // ...and that line's ✕ on an answer (task 57c10842): the answer is read, as opening the manager makes it
-                // (ManagerQuestion.Seen); the saved state repaints the bar and the panel without it. A question's ✕ stays on the bar.
-                DismissManagerAnswer = () => Core.Tasks.ManagerQuestion.Seen(Maybe.From(manager.State.Manager)).Tap(manager.SetManagerSession),
                 // A task window whose task waits on the user glows as an asking VS Code window does (task 65ddc874,
                 // TasksBoard.WindowGlow.cs). Read through the field: the board is built later, with quick find; it asks
                 // for a rebuild when the set changes (GlowingWindowsChanged, wired where the board is made).
@@ -4332,9 +4317,10 @@ public partial class App : Application
             // The manager's window coming to the front is the user reading its answer (task 2c5de076): the manager line
             // that asked them to come and read it goes, as a click on the Manager button takes it (ManagerQuestion.Seen).
             // An open question stays, since only a reply settles that.
+            // Each project's assistant the same way (App.Assistants.cs, AssistantWindowInFront).
             monitor.ForegroundChanged
-                .Where(hwnd => manager.State.Manager is { Answer: not null } && ManagerWindowAt(new WindowHandle(hwnd)))
-                .Subscribe(_ => Core.Tasks.ManagerQuestion.Seen(Maybe.From(manager.State.Manager)).Tap(manager.SetManagerSession));
+                .Where(hwnd => ManagerWindowAt(new WindowHandle(hwnd)))
+                .Subscribe(hwnd => AssistantWindowInFront(new WindowHandle(hwnd)));
 
             // The task of the Claude window in front is the selected one (task 4846fde1, Petre: "active claude terminal
             // window should highlight the current task in deskbar"). Bringing forward a terminal Deskbar opened on a
@@ -4879,14 +4865,20 @@ public partial class App : Application
                 OpenManager = OpenManagerPage,
                 // The manager's page (task 6c4c067f): its box sends through ManagerActions.Send, its Claude button (task d04cf9f0) is the
                 // button's old click (Open with its window), and its chat reads today's manager's transcript.
-                SendToManager = (text, task) => managerActions?.Send(text, task) ?? Result.Failure(ClaudeActionsNotReady),
-                OpenManagerTerminal = () => managerActions?.Open() ?? Result.Failure(ClaudeActionsNotReady),
+                SendToManager = (text, task) => ShownAssistant?.Send(text, task) ?? Result.Failure(NoAssistantShown),
+                OpenManagerTerminal = () => ShownAssistant?.Open() ?? Result.Failure(NoAssistantShown),
                 // The page's Compact and Clear (task 3cd6deba): /compact on today's manager, or a new manager in its place.
-                CompactManager = () => managerActions?.Compact() ?? Result.Failure(ClaudeActionsNotReady),
-                ClearManager = () => managerActions?.Clear() ?? Result.Failure(ClaudeActionsNotReady),
+                CompactManager = () => ShownAssistant?.Compact() ?? Result.Failure(NoAssistantShown),
+                ClearManager = () => ShownAssistant?.Clear() ?? Result.Failure(NoAssistantShown),
                 // The page's Inspect (task 9a61011a): today's manager is woken with the task inspector's findings.
-                InspectManager = () => managerActions?.Inspect() ?? Result.Failure(ClaudeActionsNotReady),
+                InspectManager = () => ShownAssistant?.Inspect() ?? Result.Failure(NoAssistantShown),
                 ManagerChat = ManagerChatSource,
+                // The project assistants (App.Assistants.cs): the shown one's record for the page, and the project line's actions.
+                ShownManager = () => ShownAssistantRecord,
+                ShownName = () => shownAssistant.HasValue && manager.State.Projects.FirstOrDefault(p => p.Id == shownAssistant.Value) is { } shownProject
+                    ? $"{shownProject.Name} assistant" : null,
+                OpenAssistant = OpenAssistant,
+                AskAssistant = AskAssistant,
                 // A task page whose session is on its way to a server says so, not that it ran there (Deskbar task 2c5aea16).
                 // Read at each choice, since the mover is made with the remote link, after the board.
                 // The restart's target, not SessionMover.Moving: that holds the task through a move AWAY from a server too, while
@@ -4916,7 +4908,8 @@ public partial class App : Application
             if ((manager.State.TasksPanel ?? TasksPanelState.Default).Open) tasksBoard.Restore();
             // The manager's docked panel (task 71aae045) the same way: handed to the board, and reopened when left open.
             tasksBoard.DockManager(managerWindow, managerPanel);
-            if (manager.State.ManagerDockOpen) tasksBoard.RestoreManager();
+            // Not since step 2 of the project assistant design: which assistant was shown is not kept, so a restored page
+            // would have nobody to send to (review finding). The page opens again from a project's line.
             // The task windows open at the last exit (AppState.OpenTaskWindows, Deskbar task de17bc89, "open tasks should
             // return to their places after deskbar is restarted") open again, each at its place and on its workspace,
             // without the keyboard. The Tiler, held since it started, is let go once they are back, so a tiled workspace
@@ -5079,7 +5072,7 @@ public partial class App : Application
             TaskbarFlashingSwitch.Sync(false);
             classNameSlots?.Dispose();
             // No more `claude` polls or resumes once the session is ending; running Claude sessions are not touched.
-            managerActions?.Dispose();
+            DisposeAssistants();
             usageInvestigations?.Dispose();
             memoryInvestigations?.Dispose();
             claudeActions?.Dispose();
@@ -5662,7 +5655,7 @@ public partial class App : Application
         TaskbarFlashingSwitch.Sync(false);
         classNameSlots?.Dispose();
         // No more `claude` polls or resumes once the app is going; running Claude sessions are not touched.
-        managerActions?.Dispose();
+        DisposeAssistants();
         usageInvestigations?.Dispose();
         memoryInvestigations?.Dispose();
         claudeActions?.Dispose();

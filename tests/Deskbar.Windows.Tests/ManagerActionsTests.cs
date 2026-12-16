@@ -157,15 +157,11 @@ public class ManagerActionsTests
 
         /// <param name="wakes">Wire the event wakes (the board and the inbox), as the App does.</param>
         /// <param name="board">The tasks the board starts with.</param>
-        /// <param name="keeper">
-        /// Leave the keeper on (task 21fa2d8a, AppState.KeepManagerRunning, on by default). Off in every other test: it
-        /// resumes a stored manager on each quiet tick by design, which would add calls to the acts those tests list.
-        /// </param>
         /// <param name="recordWake">Where the wake ledger's entries go.</param>
-        public Rig(bool wakes = false, TaskBoard? board = null, bool keeper = false, Action<WakeEntry>? recordWake = null)
+        /// <param name="project">Build the manager as this project's assistant (ManagerActions' `project`).</param>
+        public Rig(bool wakes = false, TaskBoard? board = null, Action<WakeEntry>? recordWake = null, Guid? project = null)
         {
             Clock.AdvanceTo(Origin.UtcTicks);
-            if (!keeper) Harness.Manager.SetKeepManagerRunning(false);
             Tasks = new TaskService(new MemoryStore(board), () => Clock.Now);
             Tasks.Load();
             Inbox = new CommentInbox(InboxFolder, () => Clock.Now);
@@ -194,8 +190,8 @@ public class ManagerActionsTests
                 Tell = Told.Add,
             }, Clock);
             Manager = wakes
-                ? new ManagerActions(Harness.Manager, Sessions, Actions, StateDir, Shim, Clock, () => Today, tasks: Tasks, inbox: Inbox, recordWake: recordWake)
-                : new ManagerActions(Harness.Manager, Sessions, Actions, StateDir, Shim, Clock, () => Today);
+                ? new ManagerActions(Harness.Manager, Sessions, Actions, StateDir, Shim, Clock, () => Today, tasks: Tasks, inbox: Inbox, recordWake: recordWake, project: project)
+                : new ManagerActions(Harness.Manager, Sessions, Actions, StateDir, Shim, Clock, () => Today, project: project);
         }
 
         public Guid Gepha => Harness.Manager.State.Workspaces.Single(w => w.Name == "GEPHA").Id;
@@ -445,120 +441,115 @@ public class ManagerActionsTests
         Assert.False(rig.Harness.Manager.State.Manager!.Unread);
     }
 
-    // KEEPING THE MANAGER RUNNING (task 21fa2d8a, ManagerKeeper in Core). The rig has a manager stored that started 31
-    // minutes before Origin, its transcript on disk, and nothing on the board, so no wake is due and every tick is quiet.
-    static Rig KeeperRig(DateOnly day, List<WakeEntry>? wakes = null)
+    // PROJECT ASSISTANTS (step 2, ManagerActions' `project`). A rig whose ManagerActions is the assistant of one project "P"
+    // holding the GEPHA workspace; a second project "Q" holds a workspace the assistant must not watch.
+    static readonly Guid ProjectP = Guid.Parse("0a551a47-0000-0000-0000-00000000000a");
+    static readonly Guid ProjectQ = Guid.Parse("0a551a47-0000-0000-0000-00000000000b");
+
+    static Rig AssistantRig(out Guid other)
     {
-        var rig = new Rig(wakes: true, keeper: true, recordWake: wakes is null ? null : wakes.Add);
-        rig.Harness.Manager.SetManagerSession(new ManagerRecord(Earlier, day, ManagerStart));
-        rig.WriteTranscript(Earlier);
+        var rig = new Rig(wakes: true, project: ProjectP);
+        var otherWorkspace = rig.Harness.Manager.AddWorkspace("Elsewhere").Value.Id;
+        Assert.True(rig.Harness.Manager.SaveProjects([new TaskProject(ProjectP, "P", [rig.Gepha]), new TaskProject(ProjectQ, "Q", [otherWorkspace])]).IsSuccess);
+        other = otherWorkspace;
         return rig;
     }
 
-    // Retired by the daemon: a BARE resume brings it back with its saved options (remote control too), with no message,
-    // so it takes no turn, and it is not recorded as a wake.
-    [Fact]
-    public void The_keeper_resumes_the_retired_manager_bare()
+    // A task of `workspace` asking `question`: made through the service, as a session's `task ask` does.
+    static TaskItem AskingOn(Rig rig, Guid workspace, string title, string question)
     {
-        var wakes = new List<WakeEntry>();
-        using var rig = KeeperRig(Today, wakes);
-
-        rig.Manager.Tick([]);
-        rig.Settle();
-
-        var resume = Assert.Single(rig.Cli.Acts);
-        Assert.Equal(["--bg", "--resume", Earlier], resume.Arguments);
-        Assert.Equal(rig.Folder, resume.Folder);
-        Assert.Equal(Earlier, rig.Harness.Manager.State.Manager!.SessionId);
-        Assert.Empty(wakes);
-        Assert.Empty(rig.Told);
+        var task = rig.Tasks.AddNote(title, Maybe.From(workspace)).Value;
+        Assert.True(rig.Tasks.Ask(task.Id, question).IsSuccess);
+        return task;
     }
 
-    // The day turned: yesterday's manager comes back as it is. Nothing is stopped or started, and the record keeps its
-    // day, so the event wakes stay off until the user opens the manager (the opt-in ManagerWakes keys on).
+    // The click starts the assistant in its own folder under the manager folder, under its own name (-n and
+    // --remote-control), with its own briefing, and stores the record on the PROJECT, never on AppState.Manager.
     [Fact]
-    public void The_keeper_resumes_yesterdays_manager_and_starts_no_new_one()
+    public void An_assistants_click_starts_it_in_its_own_folder_and_stores_the_record_on_the_project()
     {
-        using var rig = KeeperRig(Today.AddDays(-1));
+        using var rig = AssistantRig(out _);
+        var folder = ManagerSession.AssistantFolderIn(rig.StateDir, ProjectP);
 
-        rig.Manager.Tick([]);
-        rig.Settle();
-
-        var resume = Assert.Single(rig.Cli.Acts);
-        Assert.Equal(["--bg", "--resume", Earlier], resume.Arguments);
-        Assert.Equal(new ManagerRecord(Earlier, Today.AddDays(-1), ManagerStart), rig.Harness.Manager.State.Manager);
-    }
-
-    // Turned off (Manage's box, `manager-keep off`): a retired manager stays down until a wake, a message or a click.
-    [Fact]
-    public void The_keeper_does_nothing_when_turned_off()
-    {
-        using var rig = KeeperRig(Today);
-        Assert.True(rig.Harness.Manager.SetKeepManagerRunning(false).IsSuccess);
-
-        rig.Manager.Tick([]);
-        rig.Settle();
-
-        Assert.Empty(rig.Cli.Acts);
-    }
-
-    // Retired again at once (memory pressure): the next resume waits out ManagerKeeper.Retry, however many polls come.
-    [Fact]
-    public void The_keeper_resumes_again_only_after_ten_minutes()
-    {
-        using var rig = KeeperRig(Today);
-
-        rig.Manager.Tick([]);
-        rig.Settle();
-        rig.Cli.Listed.Clear();
-        rig.Clock.AdvanceBy((ManagerKeeper.Retry - TimeSpan.FromMinutes(1)).Ticks);
-        Assert.Single(rig.Cli.Acts);
-
-        rig.Clock.AdvanceBy(TimeSpan.FromMinutes(2).Ticks);
-        Assert.Equal(2, rig.Cli.Acts.Count);
-        Assert.All(rig.Cli.Acts, call => Assert.Equal(["--bg", "--resume", Earlier], call.Arguments));
-    }
-
-    // The poll's list is stale (a click resumed the manager after it was read): a fresh read still lists it, so the
-    // keeper does not resume it, which would fork a copy.
-    [Fact]
-    public void The_keeper_never_resumes_a_manager_a_fresh_list_shows_running()
-    {
-        using var rig = KeeperRig(Today);
-        rig.Cli.Listed.Add(new Row(Earlier, rig.Folder, Busy: false));
-
-        rig.Manager.Tick([]);
-        rig.Clock.AdvanceBy((ManagerActions.ResumePause * (ManagerActions.ResumeChecks + 1)).Ticks);
-
-        Assert.Empty(rig.Cli.Acts);
-    }
-
-    // A click's start Claude Code had not listed in time runs on, unrecorded, in the manager folder; the poll did not show
-    // it yet, a fresh read does. Resuming the stored manager beside it would leave two managers, so nothing is resumed.
-    [Fact]
-    public void The_keeper_resumes_nothing_beside_an_unrecorded_manager_a_fresh_list_shows()
-    {
-        using var rig = KeeperRig(Today);
-        rig.Cli.Listed.Add(new Row(rig.Cli.NextId, rig.Folder, Busy: false));
-
-        rig.Manager.Tick([]);
-        rig.Settle();
-
-        Assert.Empty(rig.Cli.Acts);
-    }
-
-    // A click during the keeper's resume waits for it (two resumes fork a copy), then finds the manager listed and attaches.
-    [Fact]
-    public void A_click_during_the_keepers_resume_runs_after_it()
-    {
-        using var rig = KeeperRig(Today);
-
-        rig.Manager.Tick([]);
         Assert.True(rig.Manager.Open().IsSuccess);
         rig.Settle();
 
-        Assert.Single(rig.Cli.Acts);
-        AssertAttachedOnTheWorkspaceInFront(rig, Earlier);
+        var start = Assert.Single(rig.Cli.Acts);
+        var name = ManagerSession.AssistantName("P", ProjectP);
+        Assert.Equal(folder, start.Folder);
+        Assert.StartsWith(rig.Folder, folder);
+        Assert.NotEqual(rig.Folder, folder);
+        Assert.Equal(name, start.Arguments[start.Arguments.ToList().IndexOf("-n") + 1]);
+        Assert.Equal(name, start.Arguments[start.Arguments.ToList().IndexOf("--remote-control") + 1]);
+        Assert.Equal(ManagerSession.Briefing(rig.ShimForward, "P"), File.ReadAllText(Path.Combine(folder, ManagerSession.BriefingFile)));
+        Assert.Null(rig.Harness.Manager.State.Manager);
+        var stored = Assert.Contains(ProjectP, rig.Harness.Manager.State.Assistants!);
+        Assert.Equal(rig.Cli.NextId, stored.SessionId);
+        Assert.Equal(Today, stored.Day);
+    }
+
+    // The first look at a project seeds its watch with what already waits and starts nothing: Deskbar's first start with
+    // assistants must not start one Fable session per project for old questions.
+    [Fact]
+    public void An_assistants_first_tick_seeds_its_watch_and_starts_nothing()
+    {
+        using var rig = AssistantRig(out _);
+        AskingOn(rig, rig.Gepha, "Already asking", "Which first?");
+
+        rig.Manager.Tick([]);
+        rig.Settle();
+
+        var watch = Assert.Contains(ProjectP, rig.Harness.Manager.State.AssistantWatches!);
+        Assert.Single(watch.Seen);
+        Assert.Null(watch.LastWake);
+        Assert.Empty(rig.Cli.Acts);
+        Assert.Null(rig.Harness.Manager.State.Assistants);
+    }
+
+    // After the seed, a NEW question on a task of the project's workspace wakes the sleeping assistant: no record for
+    // today, so the wake STARTS it (the page message's road, Deliver) with the wake text as the first prompt after `--`,
+    // and the watch's LastWake is set.
+    [Fact]
+    public void A_new_question_in_the_project_starts_the_sleeping_assistant_with_the_wake()
+    {
+        using var rig = AssistantRig(out _);
+        AskingOn(rig, rig.Gepha, "Already asking", "Which first?");
+        rig.Manager.Tick([]);
+        rig.Settle();
+        Assert.Empty(rig.Cli.Acts);
+
+        AskingOn(rig, rig.Gepha, "Fresh question", "Merge it?");
+        rig.Manager.Tick([]);
+        rig.Settle();
+
+        var start = Assert.Single(rig.Cli.Acts);
+        Assert.Equal(ManagerSession.AssistantFolderIn(rig.StateDir, ProjectP), start.Folder);
+        var message = start.Arguments[start.Arguments.ToList().IndexOf("--") + 1];
+        Assert.StartsWith("Deskbar wake.", message);
+        Assert.Contains("Fresh question", message);
+        Assert.DoesNotContain("Already asking", message);
+        Assert.NotNull(rig.Harness.Manager.State.AssistantWatches![ProjectP].LastWake);
+        Assert.Contains(ProjectP, rig.Harness.Manager.State.Assistants!);
+    }
+
+    // A question on a task of ANOTHER project's workspace, or of no project's, is not this project's news: nothing wakes.
+    [Fact]
+    public void A_question_outside_the_project_wakes_nothing()
+    {
+        using var rig = AssistantRig(out var other);
+        var unassigned = rig.Harness.Manager.AddWorkspace("Nobodys").Value.Id;
+        rig.Manager.Tick([]);
+        rig.Settle();
+        Assert.Empty(rig.Cli.Acts);
+
+        AskingOn(rig, other, "Q's question", "Which?");
+        AskingOn(rig, unassigned, "Nobody's question", "Which?");
+        rig.Manager.Tick([]);
+        rig.Settle();
+
+        Assert.Empty(rig.Cli.Acts);
+        Assert.Null(rig.Harness.Manager.State.AssistantWatches![ProjectP].LastWake);
+        Assert.Empty(rig.Harness.Manager.State.AssistantWatches[ProjectP].Seen);
     }
 
     static void AssertAttachedOnTheWorkspaceInFront(Rig rig, string sessionId)

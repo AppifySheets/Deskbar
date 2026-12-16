@@ -177,7 +177,35 @@ public static class ManagerSession
     // (ClaudeStart.AttachTitle(string, Guid), task 8d3cb8a2). Only a window an older build opened on a task titled
     // exactly "Deskbar manager" had it, and ClaudeTaskActions.OnTask never takes the manager's window for a task.
     public static bool IsWindow(string? processPath, string? title) =>
-        ClaudeStart.IsSessionWindow(processPath, title) && title == WindowTitle;
+        ClaudeStart.IsSessionWindow(processPath, title) && (title == WindowTitle || AssistantMarkOf(title).HasValue);
+
+    // A PROJECT ASSISTANT'S NAME AND WINDOW (step 2 of the project assistant design). Each assistant is named for its
+    // project and carries the project's short id, "Deskbar Gepha assistant 0f8fad5b": the name is what the phone app lists
+    // (--remote-control) and what its terminal window is titled ("... · Claude"). The id, not only the name (review of the
+    // plan): a window keeps the title it opened with, so a project renamed since is still found by its id, and two
+    // projects whose names differ only in case are told apart. Every check that treats the manager's window differently
+    // (icon, ring, glow, pin) asks IsWindow, which takes any assistant's; a check about ONE assistant (in front, seen)
+    // compares AssistantMarkOf with that project's.
+
+    /// <summary>An assistant's name: "Deskbar {project} assistant {short id}" (see above).</summary>
+    // The project's name cut to 40 characters (review finding): ClaudeStart.AttachTitle cuts a window's text at 80, and the
+    // short id at the end must survive it.
+    public static string AssistantName(string project, Guid id) =>
+        $"Deskbar {(project.Length > 40 ? project[..40].TrimEnd() : project)} assistant {AssistantMark(id)}";
+
+    /// <summary>The short id an assistant's name and window title end with.</summary>
+    public static string AssistantMark(Guid id) => id.ToString("N")[..8];
+
+    /// <summary>The window title of an assistant's terminal (<see cref="AssistantName"/> and the Claude suffix).</summary>
+    public static string AssistantWindowTitle(string project, Guid id) => ClaudeStart.AttachTitle(AssistantName(project, id));
+
+    /// <summary>The short id in an assistant's window title, none for any other title.</summary>
+    public static Maybe<string> AssistantMarkOf(string? title) =>
+        title is not null && title.StartsWith("Deskbar ", StringComparison.Ordinal)
+        && AssistantTitle.Match(title) is { Success: true } match ? match.Groups[1].Value : Maybe<string>.None;
+
+    static readonly System.Text.RegularExpressions.Regex AssistantTitle =
+        new($" assistant ([0-9a-f]{{8}}){System.Text.RegularExpressions.Regex.Escape(ClaudeStart.AttachTitle(""))}$");
 
     // A verbatim quote of the user in a manager comment starts with this marker, so a reader can tell the user's own
     // words from the manager's summary. The spec's "Petre says:" written for every user, since the text ships to them.
@@ -384,7 +412,7 @@ public static class ManagerSession
 
     // A title as one line of at most `limit` characters, so a pasted paragraph cannot blow up the user's message. The cut
     // steps back one when it would split an emoji's surrogate pair, which would otherwise print as a replacement mark.
-    static string OneLine(string text, int limit) =>
+    public static string OneLine(string text, int limit) =>
         text.ReplaceLineEndings(" ").Trim() is var line && line.Length > limit
             ? line[..(char.IsHighSurrogate(line[limit - 2]) ? limit - 2 : limit - 1)].TrimEnd() + "…"
             : line;
@@ -496,16 +524,18 @@ public static class ManagerSession
     // is the form ManagerActions.ShimCommand chose, so a path with a space arrives as its 8.3 short form, or quoted.
     // `firstMessage`: the first prompt; FirstMessage (the overview) unless the start came from a message the user wrote on
     // the manager's page (task 6c4c067f), which then is the first prompt, since the user asked something of their own.
+    // `name` (step 2): an assistant's own name (AssistantName) for -n and --remote-control; the manager's otherwise.
+    // `gh issue create` is allowed (step 2's nudges: a colleague's step goes to their Claude as an issue), and only that gh verb.
     public static IReadOnlyList<string> StartArguments(string briefingPath, string shimPath, string? firstMessage = null,
-        bool asks = true) =>
+        bool asks = true, string? name = null) =>
     [
         // A quarter of a task session's auto-compaction window (AutoCompactWindow, below). A wake's bare resume keeps it,
         // since the daemon saved it with the start.
-        "--bg", "--model", "fable", "--autocompact", AutoCompactWindow, "-n", Name, "--remote-control", Name, "--strict-mcp-config",
+        "--bg", "--model", "fable", "--autocompact", AutoCompactWindow, "-n", name ?? Name, "--remote-control", name ?? Name, "--strict-mcp-config",
         // Auto where a paused auto mode's question can show (see above), dontAsk where nobody would see it.
         "--permission-mode", asks ? "auto" : "dontAsk",
         "--append-system-prompt-file", briefingPath,
-        "--allowedTools", $"Bash({shimPath.Replace('\\', '/')} task:*)", $"Bash({shimPath.Replace('\\', '/')} report:*)",
+        "--allowedTools", $"Bash({shimPath.Replace('\\', '/')} task:*)", $"Bash({shimPath.Replace('\\', '/')} report:*)", "Bash(gh issue create:*)",
         .. ReadRules(shimPath),
         "--disallowedTools", .. DisallowedTools,
         "--", firstMessage ?? FirstMessage
@@ -521,8 +551,8 @@ public static class ManagerSession
     // starts a new manager when they differ, which is one more entry in the phone app's list on the day Deskbar changed
     // them, and none on the other days. The briefing is not a flag: its text is rewritten before every resume (Briefed),
     // and only its path is compared.
-    public static string StartFlags(string briefingPath, string shimPath, bool asks = true) =>
-        string.Join("\n", StartArguments(briefingPath, shimPath, "", asks).TakeWhile(argument => argument != "--"));
+    public static string StartFlags(string briefingPath, string shimPath, bool asks = true, string? name = null) =>
+        string.Join("\n", StartArguments(briefingPath, shimPath, "", asks, name).TakeWhile(argument => argument != "--"));
 
     /// <summary>
     /// The shim's verbs that only read, as the text after the shim in an allow rule (StartArguments has the probe). A verb
@@ -621,20 +651,54 @@ public static class ManagerSession
     static string ProjectsDir =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude", "projects").Replace('\\', '/');
 
+    // What the manager does on a wake (its event wakes, ManagerWakes).
+    static string[] ManagerWakeLines(string shim) =>
+    [
+        "On a Deskbar wake:",
+        // UNREACHED (Deskbar task a72cc5e5, ManagerWakes.Message): no session of the task could be reached, so a comment
+        // wakes nothing; it is named to the user like an AGAIN one.
+        $"- Each handed-back task not marked AGAIN or UNREACHED: one comment ({shim} task comment <id> -) to wake its session.",
+        "  If its status line says the next move is the user's, tell it to run task ask with that move.",
+        "  Otherwise tell it to finish (a merged change once it is deployed) with task done, or carry on with the work.",
+        "- A task marked AGAIN (its session stopped twice) or UNREACHED (no session can be reached) gets no comment: name it to the user in one line.",
+        "- Run the overview only if the wake does not tell you enough.",
+    ];
+
+    // What a project's assistant does on a wake (AssistantWakes; the user's brief for step 2): the do-next list on the
+    // project's line, a nudge for a session that stalls (a comment, the existing wake path: it never writes to a session
+    // itself), and a colleague's step filed to that colleague's Claude as an issue, the user's own steps on the list.
+    static string[] AssistantWakeLines(string shim) =>
+    [
+        "On a Deskbar wake (it lists what is new in your project), and when the user asks what else they need to do:",
+        $"- Write the project's do-next list: {shim} task project-next - with a short ordered list of the user's own next steps on stdin, "
+            + "e.g. \"Merge stock#792, then answer the WEB-583 question\". It shows on the project's line in their Inbox; rewrite it when it changes.",
+        $"- A task that went quiet or stalls: one comment ({shim} task comment <id> -) to wake its session. If its next move is the user's, "
+            + "tell it to run task ask with that move; otherwise to finish (task done once merged and deployed) or carry on. "
+            + "One nudge per task a day: one that stalls again goes on the do-next list for the user instead.",
+        "- A step that is a colleague's, not the user's: file it to their Claude with gh issue create --repo <owner/repo> --assignee <login> --label claude, "
+            + "the body complete enough to act on without asking back and ending with the line <!-- deskbar:business -->. The user's own steps go on the do-next list.",
+        "- Run the overview only if the wake does not tell you enough.",
+    ];
+
     /// <summary>
     /// The system prompt appended to the manager, short imperative lines. The shim is named by the exact full path with
     /// forward slashes, because it is what the allow rule matches; a path with a space comes as its 8.3 short form, or
     /// in double quotes when the volume has no short names (ManagerActions.ShimCommand), and is written as it came.
     /// </summary>
-    public static string Briefing(string shim) => string.Join("\n",
-        "You are the Deskbar manager. You coordinate the user's task board; you do not do the tasks.",
+    // `project` (step 2 of the project assistant design): the briefing of that project's assistant. The same rules, with
+    // three changes made in place so the 40 line cap holds: who it is, what its overview covers, and what it does on a
+    // wake (the do-next list, nudging stalled sessions, a colleague's step filed as an issue to their Claude).
+    public static string Briefing(string shim, string? project = null) => string.Join("\n", (string[])[
+        project is null
+            ? "You are the Deskbar manager. You coordinate the user's task board; you do not do the tasks."
+            : $"You are the Deskbar assistant for the project {project}. You coordinate its tasks; you do not do them. You sleep until Deskbar wakes you or the user writes.",
         $"Call the Deskbar shim exactly as written here (full path, forward slashes, any quotes kept), never a variable or $APPDATA: {shim}",
         "Allowed:",
         // One line since task d6317e51, to make room for the pictures line under the 40 line cap. Task 42c36ad7 (the user:
         // "give yourself the ability to see load figures"): the overview opens with the machine's load and the tasks the
         // machine-busy hold keeps back (MachineLoadReport), joined onto this line for the same cap. The thresholds are the
         // user's settings, so the manager reads them and never offers to change them itself (it has no verb to).
-        $"- {shim} task overview : the whole board, once per question; {shim} task show <id> : one task in full. "
+        $"- {shim} task overview : {(project is null ? "the whole board" : "your project's tasks only")}, once per question; {shim} task show <id> : one task in full. "
             + "The overview's first two lines are the machine's load against the thresholds Deskbar holds its own work at, "
             + "and the tasks it holds for the load and how: answer why a session waits or idles from them.",
         $"- {shim} task comment <id> - : post a comment; the text goes on stdin.",
@@ -739,14 +803,7 @@ public static class ManagerSession
         "A line ![image](<path>) is a picture the user pasted: Read it. A task made from it gets that line, on its own line, in its description.",
         $"\"Current task\", \"this task\", \"the open task\" mean the one named after \"{OpenTaskOpening}\"; with no such line none was open: ask which.",
         "You act when the user messages you, or when a message starts with \"Deskbar wake.\" (event wakes, ManagerWakes).",
-        "On a Deskbar wake:",
-        // UNREACHED (Deskbar task a72cc5e5, ManagerWakes.Message): no session of the task could be reached, so a comment
-        // wakes nothing; it is named to the user like an AGAIN one.
-        $"- Each handed-back task not marked AGAIN or UNREACHED: one comment ({shim} task comment <id> -) to wake its session.",
-        "  If its status line says the next move is the user's, tell it to run task ask with that move.",
-        "  Otherwise tell it to finish (a merged change once it is deployed) with task done, or carry on with the work.",
-        "- A task marked AGAIN (its session stopped twice) or UNREACHED (no session can be reached) gets no comment: name it to the user in one line.",
-        "- Run the overview only if the wake does not tell you enough.",
+        .. project is null ? ManagerWakeLines(shim) : AssistantWakeLines(shim),
         // Task 6a87df67: the user, on the manager listing every merge and question after each wake: "manager doesn't have
         // to tell me each merge and needs you now", "tasks do it themselves already on the bar". Every task already shows
         // its own question, pull request and status line on the bar and in the tasks panel, so a manager that lists them
@@ -760,7 +817,7 @@ public static class ManagerSession
         // to know the line exists, so that its first line carries the answer. Kept to the one line it replaced: the tests
         // cap the briefing under 40 and it is at the cap.
         "Answer in full only when the user asks you directly. Your reply's first line shows in their Inbox: make it the answer.",
-        "Name a task by its title and short id, so the user can find it.");
+        "Name a task by its title and short id, so the user can find it."]);
 
     /// <summary>
     /// What a click does, in this order. The stored manager not listed (or nothing stored) while a background session

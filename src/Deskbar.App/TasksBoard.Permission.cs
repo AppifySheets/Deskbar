@@ -34,7 +34,9 @@ public sealed partial class TasksBoard
     // ManagerSession.PageId, which no task has, and its cards are the manager session's (PermissionDesk.OfManager).
     IReadOnlyList<PermissionDesk.Pending> PermissionsOf(Guid id) =>
         permissions is not { } desk ? []
-        : id == ManagerSession.PageId ? desk.OfManager
+        // The shown assistant's own cards only (step 2 of the project assistant design, review finding): every assistant
+        // registers as "the manager", so they are told apart by the session that asked.
+        : id == ManagerSession.PageId ? desk.OfManager.Where(p => ShownRecord is { } shown && p.Request.SessionId == shown.SessionId).ToList()
         : desk.OfTask(tasks.Board, id);
 
     /// <summary>
