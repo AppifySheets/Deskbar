@@ -28,7 +28,12 @@ namespace Deskbar.Core.Tasks;
 public static class MergeIsEnough
 {
     /// <summary>One "owner/name", trimmed and lower case, or why it is not one (TeamIntake.Repo's rule).</summary>
-    public static Result<string> Key(string text) => TeamIntake.Repo(text).Map(repo => repo.ToLowerInvariant());
+    // Deskbar's own repository is refused (review finding): its merges are decided by the running build whatever the
+    // switch says, so the texts would tell its sessions "done at the merge" while the ring waits for the release.
+    public static Result<string> Key(string text) =>
+        TeamIntake.Repo(text).Map(repo => repo.ToLowerInvariant())
+            .Ensure(repo => repo != $"{RunningBuild.DeskbarOwner}/{RunningBuild.DeskbarRepo}".ToLowerInvariant(),
+                "Deskbar's own repository ends a change at its release, which Deskbar checks against the build it runs.");
 
     /// <summary>
     /// The stored list with <paramref name="key"/> (already a <see cref="Key"/>) switched on or off: added at the end, or

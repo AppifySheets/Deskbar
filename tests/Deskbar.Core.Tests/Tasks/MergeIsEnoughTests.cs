@@ -92,6 +92,26 @@ public sealed class MergeIsEnoughTests
         Assert.Equal(DeliveryStage.Running, delivery.Stage);
     }
 
+    [Fact]
+    public void A_reply_after_the_merge_takes_the_disc_off_an_open_task_and_one_before_it_does_not()
+    {
+        // The merge is the "seen running" of a switched pull request (review finding on the back-at-work rule).
+        var facts = Facts((Stock, Merged with { MergedAt = Made.AddHours(1) }));
+        TaskItem Replied(DateTimeOffset at) => Task(TaskStatus.InProgress, Stock) with
+        {
+            Comments = [new TaskComment(Guid.NewGuid(), Maybe<string>.None, at, "it does not filter by warehouse")],
+        };
+
+        Assert.Equal(TaskDelivery.None, RunningChanges.Of(Replied(Made.AddHours(2)), Build, facts, mergeIsEnough: Covered));
+        Assert.Equal(DeliveryStage.Running, RunningChanges.Of(Replied(Made.AddMinutes(30)), Build, facts, mergeIsEnough: Covered).Stage);
+    }
+
+    [Fact]
+    public void Deskbars_own_repository_cannot_be_switched_on()
+    {
+        Assert.True(MergeIsEnough.Key("AppifySheets/Deskbar").IsFailure);
+    }
+
     // --- the stored list ------------------------------------------------------------------------------------------------
 
     [Fact]

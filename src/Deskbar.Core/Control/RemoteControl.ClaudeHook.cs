@@ -759,7 +759,7 @@ public sealed partial class RemoteControl
     string ParkedNudgeFor(ClaudeHookEvent hook) =>
         tasks is { } service
         && service.Board.TaskOf(hook.SessionId) is { HasValue: true } own
-        && MergeIsEnough.Line(service.MergeIsEnoughOf(own.Value, GitOrigin.OfFolder(hook.Folder))) is { Length: > 0 } line
+        && MergeIsEnough.Line(service.MergeIsEnoughOf(own.Value, hook.Folder)) is { Length: > 0 } line
             ? $"{SessionBriefing.ParkedNudge} {line}"
             : SessionBriefing.ParkedNudge;
 
@@ -1235,7 +1235,7 @@ public sealed partial class RemoteControl
         // The own task's description images are listed with absolute paths (images in tasks, TaskService.ExpandImages).
         return SessionBriefing.Start(hook, own, offered, service.ExpandImages, family, reopened, continued, held,
             // The task's merge-is-enough repositories (Deskbar#1409): those of its pull requests and of the folder it starts in.
-            own.Map(t => service.MergeIsEnoughOf(t, GitOrigin.OfFolder(hook.Folder))).GetValueOrDefault([]));
+            own.Map(t => service.MergeIsEnoughOf(t, hook.Folder)).GetValueOrDefault([]));
     }
 
     // A session coming back puts itself back on its task: a resume of a session whose task was closed reopens that task

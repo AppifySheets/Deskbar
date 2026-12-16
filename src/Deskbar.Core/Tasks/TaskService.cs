@@ -807,6 +807,15 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     public IReadOnlyList<string> MergeIsEnoughOf(TaskItem task, Maybe<string> folderRepo = default) =>
         MergeIsEnough.Of(task, MergeIsEnoughRepos(), folderRepo);
 
+    /// <summary>
+    /// <see cref="MergeIsEnoughOf(TaskItem, Maybe{string})"/> with the repository of <paramref name="folder"/>, a session's
+    /// folder, read only when some repository has the switch and the folder's drive answers (InboxPlacement.Reachable): a
+    /// hook waits on this, and a dead network drive would hold it for many seconds.
+    /// </summary>
+    public IReadOnlyList<string> MergeIsEnoughOf(TaskItem task, string folder) =>
+        MergeIsEnoughRepos().Count == 0 ? []
+        : MergeIsEnoughOf(task, InboxPlacement.Reachable(folder) ? GitOrigin.OfFolder(folder) : Maybe<string>.None);
+
     readonly Subject<DeployNotice> deployNoticed = new();
 
     /// <summary>A waiting task told about a deploy another task reported (MarkDeployed), after its thread line is saved.</summary>
@@ -1523,6 +1532,13 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         fixer.Deployed.Count > 0
         && fixer.PullRequests.Where(p => !ClosedUnmerged(p)).All(p => fixer.Deployed.Any(d => d.Key == p.Key));
 
+    // A merged pull request of a merge-is-enough repository, not this build's own (Deskbar#1409, MergeIsEnough).
+    bool EndedAtMerge(PullRequestLink link) =>
+        !SelfChecked(link) && MergeIsEnough.Covers(MergeIsEnoughRepos(), link)
+        && arrivals.TryGetValue(link.Key, out var fact) && fact.State == PullRequestState.Merged;
+
+    // KNOWN LIMIT (Deskbar#1409): a FIXER whose change ends at its merge has no deploy report, so FixerDeployed stays false
+    // and the tasks it fixes are not closed for it; they wait for the user, as before the switch.
     bool ClosedUnmerged(PullRequestLink link) => arrivals.TryGetValue(link.Key, out var fact) && fact.State == PullRequestState.Closed;
 
     // Why a fixed task does not close with its fixer's deploy, or null when nothing of its own holds it. A pull request of
@@ -1532,7 +1548,8 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     string? StaysOpenBecause(TaskItem task) =>
         task.PinnedOnTop ? "it is pinned to the top, so it closes when you close it (or once you unpin it)"
         : task.Question.HasValue ? "it still asks you something"
-        : task.PullRequests.Any(p => !ClosedUnmerged(p) && task.Deployed.All(d => d.Key != p.Key)) ? "a pull request of its own is not reported deployed yet"
+        // One of a merge-is-enough repository holds nothing once merged (Deskbar#1409): its merge ended it.
+        : task.PullRequests.Any(p => !ClosedUnmerged(p) && task.Deployed.All(d => d.Key != p.Key) && !EndedAtMerge(p)) ? "a pull request of its own is not reported deployed yet"
         : TaskBoard.ClaudeStillWorking(task) ? "Claude is still working on it"
         : null;
 

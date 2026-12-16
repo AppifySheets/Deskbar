@@ -81,7 +81,7 @@ public static class RunningChanges
         Arrived(task, build, facts, unreachable, blind, mergeIsEnough) is var arrived
         && arrived.Stage == DeliveryStage.Running
         && task.Status != TaskStatus.Done
-        && RepliedSinceDeploy(task, facts)
+        && RepliedSinceDeploy(task, facts, build, mergeIsEnough)
             ? TaskDelivery.None
             : arrived;
 
@@ -144,12 +144,24 @@ public static class RunningChanges
     // report on the task, a deploy pull request's too (`task pr --deploy`), since any of them is a later "seen running".
     // A redeploy that records no new pull request stamps nothing new (TaskBoard.MarkDeployed), so the disc it would bring
     // back stays off until the task is Done.
-    static bool RepliedSinceDeploy(TaskItem task, IReadOnlyDictionary<string, PullRequestArrival> facts)
+    //
+    // MERGE IS ENOUGH (Deskbar#1409, review finding): a pull request of a switched repository never gets a report, its
+    // merge is its "seen running". So its GitHub merge time stands in for a report's time; one with no merge time known
+    // has no time to compare with, and the disc stays, as for an unreported one.
+    static bool RepliedSinceDeploy(TaskItem task, IReadOnlyDictionary<string, PullRequestArrival> facts, RunningBuild build,
+        Func<PullRequestLink, bool>? mergeIsEnough)
     {
         // The pull requests that count, as StageOf counts them: one closed without a merge never shipped.
         var shipped = Watched(task).Where(l => !(facts.TryGetValue(l.Key, out var f) && f.State == PullRequestState.Closed)).ToArray();
-        if (shipped.Length == 0 || shipped.Any(l => task.Deployed.All(d => d.Key != l.Key))) return false;
-        var seen = task.Deployed.Max(d => d.At);
+        Maybe<DateTimeOffset> SeenAt(PullRequestLink l) =>
+            task.Deployed.Any(d => d.Key == l.Key) ? task.Deployed.Where(d => d.Key == l.Key).Max(d => d.At)
+            : !build.Builds(l) && mergeIsEnough?.Invoke(l) == true && facts.TryGetValue(l.Key, out var f) && f.State == PullRequestState.Merged
+                ? f.MergedAt
+                : Maybe<DateTimeOffset>.None;
+        if (shipped.Length == 0 || shipped.Any(l => SeenAt(l).HasNoValue)) return false;
+        // The newest "seen running": every report on the task (a deploy pull request's too, as below) and the merges that
+        // ended a switched pull request.
+        var seen = task.Deployed.Select(d => d.At).Concat(shipped.Select(SeenAt).Where(m => m.HasValue).Select(m => m.Value)).Max();
         return task.Comments.Any(c => c.At > seen && (MemoryStops.IsUsersReply(c) || (c.IsSetAsideNote && TypedReply(task, c))));
     }
 
