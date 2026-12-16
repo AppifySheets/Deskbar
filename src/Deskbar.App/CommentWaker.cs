@@ -719,8 +719,11 @@ sealed class CommentWaker : IDisposable
     //     its slot (SlotTaken): their senders keep what they sent in memory and send it again after a restart (ReserveStop's
     //     "SENT AGAIN AFTER A RESTART", BusyPause's CarryOnLine, ClaudeSessions.NoteStopWakes), in other words, so a kept
     //     copy would not be caught by HeldOnce and the session would be told to carry on twice (review of the branch).
+    // A repeating subtask's skipped time (WakeReason.RepeatSkipped, Deskbar-reports #118) is kept too: the parent hears of a
+    // run's first skip only, and the folded line already on the subtask's thread stops a later skip from telling it again,
+    // so a copy lost to a restart would never be sent at all.
     static bool KeepsAcrossRestart(WatchNudge nudge) =>
-        nudge.Reason == WakeReason.WatchNudge && !nudge.Rebase && !nudge.MidTurnOnly && !nudge.SlotTaken;
+        nudge.Reason is WakeReason.WatchNudge or WakeReason.RepeatSkipped && !nudge.Rebase && !nudge.MidTurnOnly && !nudge.SlotTaken;
 
     // --- the queue: the user's own first (THE USER'S OWN GO FIRST, above) --------------------------------------------
 
