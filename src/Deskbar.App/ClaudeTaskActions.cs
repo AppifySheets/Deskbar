@@ -2477,28 +2477,32 @@ public sealed class ClaudeTaskActions : IDisposable
     /// a compaction before its resume wins over a plain wake, since it is the long one. None when nothing is under way, and
     /// before the first list (Latest), as TakingMessage. The task's page shows it as its working line.
     /// </summary>
+    // A hosted session at work comes first (Deskbar task ec5f971a, review of the branch): the panel drops Deskbar's own
+    // steps for a live page, so a local session being woken beside a busy hosted one would otherwise blank the line.
     public Maybe<ClaudeWakeStep> WakeStep(TaskItem task) =>
         Latest.HasValue
-            // A session that moved to another task is that task's to show (review of the branch).
-            ? task.Sessions
-                .Where(s => !s.Moved)
-                .Select(s => seams.WakeStep(s.Id))
-                .Where(step => step.HasValue)
-                .Select(step => step.Value)
-                .OrderBy(step => step.Words == ClaudeWakeStep.CompactingWords ? 0 : 1)
-                .TryFirst() is { HasValue: true } own
-                ? own
-                : HostedTurn(task)
+            ? HostedTurn(task) is { HasValue: true } hosted ? hosted : OwnWakeStep(task)
             : Maybe<ClaudeWakeStep>.None;
 
+    Maybe<ClaudeWakeStep> OwnWakeStep(TaskItem task) =>
+        // A session that moved to another task is that task's to show (review of the branch).
+        task.Sessions
+            .Where(s => !s.Moved)
+            .Select(s => seams.WakeStep(s.Id))
+            .Where(step => step.HasValue)
+            .Select(step => step.Value)
+            .OrderBy(step => step.Words == ClaudeWakeStep.CompactingWords ? 0 : 1)
+            .TryFirst();
+
     // A session on the paired server at work by the same rule as the page's session line and the header (WorkingCount):
-    // the server's latest rows say busy, or its hooks saw a turn begin. A message being taken to it counts too, so the
-    // line shows the moment his comment goes, not a poll later (Deskbar task ec5f971a: "if it's working, say so at the
-    // bottom, without delaying"). The words are the board's to set, since only it knows the server's name.
+    // the server's latest rows say busy, or its hooks saw a turn begin. A message the server just took for it counts too
+    // (ClaudeSessions.AwaitsTurn, from HostedActSender's answer), so the line shows the moment his comment is there, not
+    // at the server's next rows (Deskbar task ec5f971a: "if it's working, say so at the bottom, without delaying").
+    // The words are the board's to set, since only it knows the server's name.
     Maybe<ClaudeWakeStep> HostedTurn(TaskItem task) =>
         task.Sessions
             .Where(s => s is { IsLive: true, Hosted: true, Moved: false }
-                && (seams.HostedBusy(s.Id) || TurnBegan(s.Id) || seams.TakingMessage(s.Id)))
+                && (seams.HostedBusy(s.Id) || TurnBegan(s.Id) || seams.AwaitsTurn(s.Id)))
             .Select(s => new ClaudeWakeStep("", Maybe<DateTimeOffset>.None) { Server = s.Host })
             .TryFirst();
 
@@ -2632,6 +2636,12 @@ public sealed record ClaudeTaskSeams(
     /// it before a resume, or waking it. WakeStep(TaskItem) reads it for the chat's working line. None by default.
     /// </summary>
     public Func<string, Maybe<ClaudeWakeStep>> WakeStep { get; init; } = _ => Maybe<ClaudeWakeStep>.None;
+
+    /// <summary>
+    /// Whether a message the server just took for this hosted session has not started a turn yet (ClaudeSessions.AwaitsTurn,
+    /// Deskbar task ec5f971a): the chat's working line counts it at work meanwhile. Never by default.
+    /// </summary>
+    public Func<string, bool> AwaitsTurn { get; init; } = _ => false;
 
     /// <summary>
     /// Whether a start of the task is in flight (ClaudeSessions.Starting, task ef2b68c9), which Starting(TaskItem) reads.

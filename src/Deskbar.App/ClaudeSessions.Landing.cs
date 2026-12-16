@@ -89,6 +89,18 @@ public sealed partial class ClaudeSessions
         landing = landing.SetItem(sessionId, new Landing(taskId, since, scheduler.Now, road));
     }
 
+    /// <summary>
+    /// Whether a message went to this session within <see cref="AwaitsTurnFor"/> and no turn of it has been seen yet (Deskbar
+    /// task ec5f971a): the chat's working line of a hosted session says "Working" from the server's answer on, the moment
+    /// the message is there, rather than from the server's next rows or the hooks' first word, seconds later. Bounded, so a
+    /// message that starts nothing does not keep the line up until the landing check judges it. UI thread only.
+    /// </summary>
+    public bool AwaitsTurn(string sessionId) =>
+        landing.TryGetValue(sessionId, out var watch) && scheduler.Now - watch.Watched < AwaitsTurnFor;
+
+    /// <summary>How long a delivered message counts its session at work before any turn is seen (AwaitsTurn).</summary>
+    public static readonly TimeSpan AwaitsTurnFor = TimeSpan.FromSeconds(30);
+
     // From Heard, on the UI thread, with the list just read and when it was read (see the header).
     void CheckLanding(IReadOnlyCollection<ClaudeAgent> listed, DateTimeOffset readAt)
     {
