@@ -876,9 +876,13 @@ public partial class TaskDetailWindow : Window
         // PR COMMENT WATCH (whole-branch review, Important 1): a pull request the task's session asked a question on (side
         // Asked) is listed here too, marked "(asked)", since it is a pull request and not the task's own work. Its own
         // pull requests' watched threads (side Author) are not listed again: each is already a line above.
+        // A pull request a colleague handed to this task (side Picked) is listed here too, marked "(handed over)": it is a
+        // pull request, and the Issues section below used to list it as an issue (Deskbar task d9270294).
         var pullLines = row.PullRequests.Select(p => $"[{p.Label}]({p.Url})")
-            .Concat(row.Issues.Where(i => i.Side == IssueSide.Asked && i.Link.Kind == IssueKind.PullRequest)
-                .Select(i => $"[{i.Link.Label}]({i.Link.Url}) (asked)" + (i.Closed ? " (closed)" : "")))
+            // One already listed as the task's own pull request (recorded with "task pr" after it was handed over or asked
+            // on) is not listed a second time.
+            .Concat(row.Issues.Where(i => i.Side != IssueSide.Author && i.Link.Kind == IssueKind.PullRequest && row.PullRequests.All(p => p.Key != i.Link.Key))
+                .Select(i => $"[{i.Link.Label}]({i.Link.Url})" + (i.Side == IssueSide.Asked ? " (asked)" : " (handed over)") + (i.Closed ? " (closed)" : "")))
             .ToArray();
         if (pullLines.Length > 0)
         {
@@ -888,9 +892,9 @@ public partial class TaskDetailWindow : Window
         }
 
         // THE TASK'S GITHUB ISSUES (task 4c1efc97): the ones Deskbar watches for it, drawn as the pull requests are, a
-        // closed one marked so (no longer watched). Only the filed and picked-up ones: the pull request threads (Author,
-        // Asked) are in the section above.
-        var issues = row.Issues.Where(i => i.Side is IssueSide.Filed or IssueSide.Picked or IssueSide.Briefing || i is { Side: IssueSide.Asked, Link.Kind: IssueKind.Issue }).ToArray();
+        // closed one marked so (no longer watched). Only threads that ARE issues, whatever their side: every pull request
+        // thread is in the section above (Deskbar task d9270294).
+        var issues = row.Issues.Where(i => i.Side != IssueSide.Author && i.Link.Kind == IssueKind.Issue).ToArray();
         if (issues.Length > 0)
         {
             side.Children.Add(Section("Issues"));
