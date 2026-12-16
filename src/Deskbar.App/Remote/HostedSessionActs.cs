@@ -37,7 +37,8 @@ namespace Deskbar.App.Remote;
 // Threads: every call comes from the pool (RemoteHosting.Act) and runs on the UI thread (`ui`), where ClaudeSessions lives.
 public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbox,
     Func<Func<Task<Result<HostedActOutcome>>>, Task<Result<HostedActOutcome>>> ui,
-    Func<string, Maybe<int>, int> endProcesses, ScreenPresser presser, Action<string> trace)
+    Func<string, Maybe<int>, int> endProcesses, ScreenPresser presser,
+    Func<string, string?, Result<IAttachedTerminal>> attach, Func<string, Maybe<string>> bridgeLink, Action<string> trace)
 {
     // A SESSION THIS SERVER WOKE MOMENTS AGO TAKES THE NEXT MESSAGE IN ITS INBOX (as CommentWaker's `handed` does on the
     // client, review item 1 of task 3c321bab). Right after a resume the list can still show the session idle, and its old
@@ -82,6 +83,7 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
             HostedActKind.AnswerStart => Road(AnswerStart(request)),
             HostedActKind.Screen => Screen(request),
             HostedActKind.ScreenPress => ScreenPress(request),
+            HostedActKind.RemoteControl => RemoteControlOn(request),
             var other => Task.FromResult(Result.Failure<HostedActOutcome>($"unknown act {other}")),
         });
 
@@ -681,6 +683,47 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         trace($"hosted acts: press on {request.SessionId}: {(pressed.IsSuccess ? "done" : pressed.Error)}");
         return pressed.Map(after => new HostedActOutcome(HostedActRoad.Pressed, Screen: ScreenDialog.ForWire(after)));
     }
+
+    // ---- Remote Control on (Deskbar task c1c2d155) ----
+
+    // The client's person pressed Phone on the session's line in the task window: Remote Control is turned on here as this
+    // PC turns it on for a session of its own (ClaudeTaskActions.RemoteControlOn, SessionRemoteControl): a bridge the job's
+    // state.json already names gives its link without a key typed, otherwise /remote-control goes into a hidden attach. Only
+    // a background session with a process here, and not while a question waits on its screen (a key would answer it). The
+    // typing waits seconds, so it runs on the pool, never holding the UI thread; one per session at a time, as a press.
+    async Task<Result<HostedActOutcome>> RemoteControlOn(HostedActRequest request)
+    {
+        if (switching.Contains(request.SessionId)) return Result.Failure<HostedActOutcome>("Remote Control is already being turned on in that session.");
+        switching = switching.Add(request.SessionId);
+        try
+        {
+            var listed = await Listed();
+            if (listed.TryFirst(agent => agent.SessionId == request.SessionId) is not { HasValue: true } found || !found.Value.HasProcess)
+                return Result.Failure<HostedActOutcome>("the session is not running on that PC now: comment on the task to wake it, then try again.");
+            if (found.Value.WaitsOnPrompt)
+                return Result.Failure<HostedActOutcome>("a question waits in the session: answer it first.");
+            var shortId = ShortIdOf(request, listed);
+            var folder = request.Folder.Length > 0 ? request.Folder : null;
+            trace($"hosted acts: Remote Control on for {request.SessionId}");
+            var on = await Task.Run(async () =>
+            {
+                if (bridgeLink(shortId).TryGetValue(out var already)) return Result.Success(already);
+                var attached = attach(shortId, folder);
+                if (attached.IsFailure) return Result.Failure<string>($"the session could not be attached to ({attached.Error})");
+                using var terminal = attached.Value;
+                return await SessionRemoteControl.TurnOn(terminal, delay => Task.Delay(delay));
+            });
+            trace($"hosted acts: Remote Control on {request.SessionId}: {(on.IsSuccess ? on.Value : on.Error)}");
+            return on.Map(link => new HostedActOutcome(HostedActRoad.RemoteControlOn, Link: link));
+        }
+        finally
+        {
+            switching = switching.Remove(request.SessionId);
+        }
+    }
+
+    // The sessions Remote Control is being turned on in. UI thread only (Carry's `ui`; the awaits come back to it).
+    ImmutableHashSet<string> switching = ImmutableHashSet<string>.Empty;
 
     static string ShortIdOf(HostedActRequest request, IReadOnlyCollection<ClaudeAgent> listed) =>
         listed.TryFirst(agent => agent.SessionId == request.SessionId).Bind(agent => agent.ShortId)

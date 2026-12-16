@@ -381,6 +381,10 @@ public sealed record HostedActDone(Guid Id, string Road, string? Error) : LinkMe
     // screen after the press, so the client asks at once about a dialog that followed (the account picker's confirm). Only
     // from a server that lists LinkFeatures.ScreenPress; null otherwise.
     public string? Screen { get; init; }
+
+    // Deskbar task c1c2d155: on a RemoteControl act that went through, the session's page on claude.ai, which the client
+    // writes on the task for the person to open on a phone. Null on any other act, and from an older server.
+    public string? Link { get; init; }
 }
 
 public static class HostedActKind
@@ -428,6 +432,11 @@ public static class HostedActKind
     // the screen after it; refused with the reason, ScreenQuestion.Gone when the dialog had changed and nothing was
     // pressed. Sent only to a server that lists LinkFeatures.ScreenPress.
     public const string ScreenPress = "screen-press";
+    // Deskbar task c1c2d155: turn Remote Control on in the session, so the person carries on from the Claude app on a
+    // phone or at claude.ai/code. The server types /remote-control into a hidden attach (SessionRemoteControl) unless the
+    // job's state.json already names a bridge; done, the road is RemoteControlOn and HostedActDone.Link the session's
+    // claude.ai page. Sent only to a server that lists LinkFeatures.RemoteControl.
+    public const string RemoteControl = "remote-control";
 }
 
 public static class HostedActRoad
@@ -454,6 +463,8 @@ public static class HostedActRoad
     public const string RoundEnded = "round-ended";
     // Deskbar task a1580e20: the answer picked was pressed in the dialog, and the dialog went away (HostedActKind.ScreenPress).
     public const string Pressed = "pressed";
+    // Deskbar task c1c2d155: Remote Control is on in the session (HostedActKind.RemoteControl), HostedActDone.Link its page.
+    public const string RemoteControlOn = "remote-control-on";
     // Refused: the server did nothing (Error says why).
     public const string None = "none";
 }
@@ -688,6 +699,10 @@ public static class LinkFeatures
     // HostedActKind.ScreenPress, and says on its rows which sessions wait on a dialog (HostedRow.Waiting). Listed by the
     // server; for an older one the client says the one line about the screen it said before, and asks nothing.
     public const string ScreenPress = "screen-press";
+
+    // Deskbar task c1c2d155: the server carries out HostedActKind.RemoteControl and answers with the session's claude.ai
+    // link (HostedActDone.Link). Listed by the server; for an older one the task window says it cannot, and asks nothing.
+    public const string RemoteControl = "remote-control";
 }
 
 // JSON in and out. Read never throws: a bad frame from the other PC is an expected situation.

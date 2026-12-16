@@ -2845,6 +2845,8 @@ public partial class App : Application
                 InspectManager = () => ShownAssistant?.Inspect() ?? Result.Failure(NoAssistantShown),
                 CompactSession = (task, session) => claudeActions?.CompactSession(task, session) ?? Result.Failure(ClaudeActionsNotReady),
                 ClearSession = (task, session) => claudeActions?.ClearSession(task, session) ?? Result.Failure(ClaudeActionsNotReady),
+                // `task remote-control` (Deskbar task c1c2d155), the twin of a session line's Phone in the task window.
+                RemoteControlOn = (task, session) => claudeActions?.RemoteControlOf(task, session) ?? Result.Failure(ClaudeActionsNotReady),
                 // `task overview` tells working from idle by the latest list's busy flag (ClaudeTaskActions.Busy).
                 Busy = sessionId => claudeActions?.Busy(sessionId) ?? Maybe<bool>.None,
                 // Whether a task's holder really runs, before a joining session stands down for it (Deskbar task dc117467).
@@ -3220,6 +3222,10 @@ public partial class App : Application
                 // Deskbar task a1580e20: an answer the client's person picked for a dialog on a hosted session's screen is
                 // pressed here as this PC presses one for its own sessions (ScreenPresser).
                 new ScreenPresser(claudeSessions.ReadScreenText, (shortId, folder) => Deskbar.Windows.Claude.ClaudeAttach.Open(shortId, folder)),
+                // Deskbar task c1c2d155: Remote Control turned on in a hosted session here, through the same hidden attach,
+                // unless its job's state.json already names a bridge.
+                (shortId, folder) => Deskbar.Windows.Claude.ClaudeAttach.Open(shortId, folder),
+                shortId => Core.Tasks.SessionRemoteControl.BridgeLinkOf(Path.Combine(ClaudeConfigHome, "jobs"), shortId),
                 ClickTrace.Write).Carry,
             // The memory under each Claude session, for this PC's own list of what it runs for the client (Deskbar task
             // ee0bf0c4): claude and every process it started, read every half minute on the pool while one runs.
@@ -3667,6 +3673,9 @@ public partial class App : Application
                 HostedBusy = sessionId => hostedStarts?.Busy(sessionId) ?? false,
                 // And the Stop button stops such a session's turn on the server (remote sessions step 5, part A).
                 HostedStop = (taskId, session) => hostedActs?.Stop(taskId, session) ?? Result.Failure("Deskbar is still starting up"),
+                // And Phone on such a session's line turns on Remote Control on the server (Deskbar task c1c2d155).
+                HostedRemoteControl = (taskId, session) => hostedActs?.RemoteControlOn(taskId, session)
+                    ?? Task.FromResult(Result.Failure<string>("Deskbar is still starting up")),
                 // Open Claude on a hosted session (remote sessions step 7): ssh to its server and `claude attach` there.
                 HostedAttach = HostedAttachTarget,
                 HostedSsh = HostedSshTarget,
@@ -3743,6 +3752,8 @@ public partial class App : Application
                 StopTurn = claudeSessions.StopTurn,
                 // The page's mode menu (task 423db406): a hidden `claude attach` that presses Shift+Tab (ModeSwitch).
                 Attach = (shortId, folder) => Deskbar.Windows.Claude.ClaudeAttach.Open(shortId, folder),
+                // Phone on a session's line (Deskbar task c1c2d155): a bridge its job's state.json names already.
+                BridgeLink = shortId => Core.Tasks.SessionRemoteControl.BridgeLinkOf(Path.Combine(ClaudeConfigHome, "jobs"), shortId),
                 // Start anyway and Hold (task baf83d68, ClaudeSessions.Hold.cs).
                 StartAnyway = claudeSessions.StartAnyway,
                 NewSessionStartedAnyway = claudeSessions.NewSessionStartedAnyway,
@@ -4763,6 +4774,8 @@ public partial class App : Application
                 // once its own refusals have passed and before anything is stopped (askPastReserve). The pipe's
                 // `task clear-session` does not ask: no one is at the desktop.
                 clearSession: (task, session) => claudeActions?.ClearSession(task, session, askPastReserve: true) ?? Result.Failure(ClaudeActionsNotReady),
+                // A session line's Phone in the task window (Deskbar task c1c2d155): Remote Control on, the link in the thread.
+                remoteControlSession: (task, session) => claudeActions?.RemoteControlOn(task, session) ?? Result.Failure(ClaudeActionsNotReady),
                 // A comment, an answer button and Reevaluate ask first inside the usage reserve too (task 7b445bda).
                 goPastReserve: GoPastReserve,
                 // Whether the new-task window offers "Add and start Claude" on its workspace (task 64c9eb8f's rule, as the

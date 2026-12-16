@@ -219,6 +219,10 @@ public static class ControlUsage
             new("task", "clear-session <id> <session>",
                 "clear one of the task's sessions, as /clear does: it is stopped if it runs in the background, and a fresh\n"
                 + "      session starts on the task in its folder; the old one stays in the list"),
+            new("task", "remote-control <id> [session]",
+                "turn on Remote Control in one of the task's running sessions (its full or short id; the latest live one\n"
+                + "      if none is named), as the Phone button in the task window does, to carry on from the Claude app;\n"
+                + "      the session's claude.ai link lands in the task's thread"),
             // The manager session (docs/superpowers/specs/2026-11-25-manager-session-design.md, "The button").
             new("task", "manager",
                 "open today's manager session, a Claude that coordinates your task board, as the bar's Manager button\n"

@@ -469,6 +469,10 @@ public sealed partial class RemoteControl
             // A session line's Compact and Clear (task 3cd6deba), named by the session's full or short id as open-session.
             ["compact-session", var id, var sessionId] => WithSessions(c => TaskSessionStep(service, id, sessionId, c.CompactSession)),
             ["clear-session", var id, var sessionId] => WithSessions(c => TaskSessionStep(service, id, sessionId, c.ClearSession)),
+            // A session line's Phone in the task window (Deskbar task c1c2d155): Remote Control on in the session named (full
+            // or short id), or with none in the task's live session that joined last. The link lands in the task's thread.
+            ["remote-control", var id] => WithSessions(c => TaskChange(service, id, t => c.RemoteControlOn(t, Maybe<string>.None))),
+            ["remote-control", var id, var sessionId] => WithSessions(c => TaskChange(service, id, t => c.RemoteControlOn(t, sessionId))),
             _ => ControlReply.Fail($"Wrong arguments for task.\n{TaskUsage()}"),
         };
     }
@@ -1704,6 +1708,13 @@ public sealed record TaskSessionCommands(
     /// (ClaudeTaskActions.ClearSession): a fresh session on the task in that session's folder. The default refuses.
     /// </summary>
     public Func<TaskItem, string, Result> ClearSession { get; init; } = (_, _) => Result.Failure("Claude sessions cannot be cleared in this copy of Deskbar");
+
+    /// <summary>
+    /// `task remote-control &lt;id&gt; [session]` (Deskbar task c1c2d155), a session line's Phone
+    /// (ClaudeTaskActions.RemoteControlOf): Remote Control on in that session, or the task's latest live one. The default refuses.
+    /// </summary>
+    public Func<TaskItem, Maybe<string>, Result> RemoteControlOn { get; init; } =
+        (_, _) => Result.Failure("Remote Control cannot be turned on in this copy of Deskbar");
 
     /// <summary>
     /// `task close <id> --stop-claude` (task 37cd7081): closes a task Claude is still working on and stops its background
