@@ -650,6 +650,10 @@ public static class ControlUsage
                 + "      owner's, and an owner's covers only its private repositories: a public one is on only by its own switch.\n"
                 + "      With none, a private repository of your own login is on and the rest off. clear removes a switch.\n"
                 + "      list, or no word, shows both"),
+            new("repo", "[list | set <owner/name> --merge-is-enough | set <owner/name> --no-merge-is-enough]",
+                "per-repository settings. --merge-is-enough: a merged pull request of the repository ends its change with no\n"
+                + "      deploy step (no hollow ring, no deploy reminder, task done right after the merge); --no-merge-is-enough\n"
+                + "      takes it back. list, or no word, shows the repositories that have it"),
             new("remote", "[status]",
                 "the link to another PC (docs/superpowers/specs/2026-12-07-remote-sessions-design.md): both sides' state, the\n"
                 + "      endpoint, the peer and its Deskbar version, when it was last seen, and the line Settings shows, as JSON.\n"

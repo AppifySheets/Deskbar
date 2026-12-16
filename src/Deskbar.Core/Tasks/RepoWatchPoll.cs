@@ -149,7 +149,9 @@ public sealed class RepoWatchPoll : IDisposable
                             // The pages deploy recipes named for this repository before (task 30a1e404), offered in the green nudge;
                             // the board names a red main's owner in a red text (task fdf06e82).
                             .Tap(look => tasks.Followed(RepoWatch.Follow(tasks.Watch, x.Merge, look.Runs, scheduler.Now,
-                                DeployRecipes.UsedBefore(tasks.Board, $"{x.Merge.Link.Owner}/{x.Merge.Link.Repo}"), look.Later, tasks.Board)))
+                                DeployRecipes.UsedBefore(tasks.Board, $"{x.Merge.Link.Owner}/{x.Merge.Link.Repo}"), look.Later, tasks.Board,
+                                // Merge is enough there (Deskbar#1409): the green nudge says done follows, not the deploy.
+                                MergeIsEnough.Covers(tasks.MergeIsEnoughRepos(), x.Merge.Link))))
                             .Tap(() => failing.Remove(x.Merge.Link.Key))
                             .TapError(error =>
                             {

@@ -372,6 +372,8 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
         ("main-pc", var mainPcWords) => MainPcCommand(mainPcWords),
         // The per-owner and per-repository switches for a GitHub issue per task (task-issue design, TaskIssueRepos).
         ("task-issues", var taskIssueWords) => TaskIssuesCommand(taskIssueWords),
+        // Per-repository settings (Deskbar#1409): today the one switch "merge is enough" (Tasks/MergeIsEnough.cs).
+        ("repo", var repoWords) => RepoCommand(repoWords),
         // The link to another PC (remote sessions design, RemoteControl.Remote.cs): status, the role, pairing, the folders.
         ("remote", var remoteWords) => RemoteCommand(remoteWords),
         // The usage watch's investigator (step 2 of docs/superpowers/specs/2026-11-29-usage-watch-design.md,

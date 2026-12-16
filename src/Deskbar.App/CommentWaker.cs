@@ -517,7 +517,9 @@ sealed class CommentWaker : IDisposable
         // Each comment is written to the queue's file as it joins the queue (PendingComments, QUEUED AGAIN AFTER A RESTART
         // below), so a restart before its turn does not lose it.
         var comments = tasks.Commented.Select(commented => CommentDelivery(commented.TaskId, commented.Comment, commented.StopsTurn));
-        var reevaluations = tasks.Reevaluations.Select(taskId => new Delivery(taskId, "a reevaluate request", SessionBriefing.Reevaluate)
+        var reevaluations = tasks.Reevaluations.Select(taskId => new Delivery(taskId, "a reevaluate request",
+            // With the task's merge-is-enough repositories (Deskbar#1409), so the deployed step is skipped where the merge ends it.
+            task => SessionBriefing.Reevaluate(task, tasks.MergeIsEnoughOf(task)))
         {
             // A press of Reevaluate is the user's click, so it is his act like his comment.
             ByUser = true,
@@ -529,7 +531,8 @@ sealed class CommentWaker : IDisposable
         // has its session asked whether it waits on Petre (SessionBriefing.StalledNudge), and only a session that does not
         // answer has its task handed to him (StalledTasks). When no session can be reached at all, nobody can answer, so
         // the task is handed to him at once (TaskService.NudgeUndelivered) instead of after the answer's five minutes.
-        var stalled = tasks.StalledNudges.Select(taskId => new Delivery(taskId, "a stalled task's ask", SessionBriefing.StalledNudge)
+        var stalled = tasks.StalledNudges.Select(taskId => new Delivery(taskId, "a stalled task's ask",
+            task => SessionBriefing.StalledNudge(task, tasks.MergeIsEnoughOf(task)))
         {
             Unsent = "No session of this task could be reached to ask whether it waits on you, so it came to you.",
             Reason = WakeReason.StallAsk,

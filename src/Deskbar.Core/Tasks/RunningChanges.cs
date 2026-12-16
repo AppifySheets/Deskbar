@@ -74,9 +74,11 @@ public static class RunningChanges
     /// <paramref name="blind"/>: the watch's last look failed for every pull request it asked (gh missing, signed out,
     /// offline), so one not asked yet cannot be answered either and keeps the full disc too, rather than a ring for the
     /// minute until its own look fails.
+    /// <paramref name="mergeIsEnough"/>: whether a pull request's repository has "merge is enough" on (Deskbar#1409,
+    /// MergeIsEnough); a merged one there counts as running, as a reported one does. None means no repository has it.
     public static TaskDelivery Of(TaskItem task, RunningBuild build, IReadOnlyDictionary<string, PullRequestArrival> facts,
-        IReadOnlySet<string>? unreachable = null, bool blind = false) =>
-        Arrived(task, build, facts, unreachable, blind) is var arrived
+        IReadOnlySet<string>? unreachable = null, bool blind = false, Func<PullRequestLink, bool>? mergeIsEnough = null) =>
+        Arrived(task, build, facts, unreachable, blind, mergeIsEnough) is var arrived
         && arrived.Stage == DeliveryStage.Running
         && task.Status != TaskStatus.Done
         && RepliedSinceDeploy(task, facts)
@@ -90,10 +92,10 @@ public static class RunningChanges
     /// on after an earlier report still has its update to settle (review finding).
     /// </summary>
     public static TaskDelivery Arrived(TaskItem task, RunningBuild build, IReadOnlyDictionary<string, PullRequestArrival> facts,
-        IReadOnlySet<string>? unreachable = null, bool blind = false) =>
+        IReadOnlySet<string>? unreachable = null, bool blind = false, Func<PullRequestLink, bool>? mergeIsEnough = null) =>
         task.Status switch
         {
-            TaskStatus.Done => StageOf(task, build, facts, unreachable, blind),
+            TaskStatus.Done => StageOf(task, build, facts, unreachable, blind, mergeIsEnough),
             TaskStatus.Closed => TaskDelivery.None,
             // BACK FROM DONE: a task reopened, woken by a comment, or on a later run of its schedule still carries the
             // pull requests of the work it finished (TaskItem.PullRequests is never cleared), and a mark from those would
@@ -101,7 +103,7 @@ public static class RunningChanges
             // links carry no time to tell old from new, so a task whose status log shows it Done or Closed before gets no
             // mark until it is Done again.
             _ when task.StatusLog.Any(c => c.To is TaskStatus.Done or TaskStatus.Closed) => TaskDelivery.None,
-            _ => StageOf(task, build, facts, unreachable, blind) is { Stage: DeliveryStage.Merged or DeliveryStage.Unchecked or DeliveryStage.Running } merged
+            _ => StageOf(task, build, facts, unreachable, blind, mergeIsEnough) is { Stage: DeliveryStage.Merged or DeliveryStage.Unchecked or DeliveryStage.Running } merged
                 ? merged
                 : TaskDelivery.None,
         };
@@ -161,7 +163,7 @@ public static class RunningChanges
 
     // The stage of a task's recorded pull requests, whatever its status (Of decides which stages each status shows).
     static TaskDelivery StageOf(TaskItem task, RunningBuild build, IReadOnlyDictionary<string, PullRequestArrival> facts,
-        IReadOnlySet<string>? unreachable, bool blind)
+        IReadOnlySet<string>? unreachable, bool blind, Func<PullRequestLink, bool>? mergeIsEnough = null)
     {
         var links = Watched(task);
         var reported = task.Deployed.Select(d => d.Key).ToHashSet();
@@ -172,6 +174,12 @@ public static class RunningChanges
         bool Reported(PullRequestLink link) =>
             !build.Builds(link) && reported.Contains(link.Key)
             && !(facts.TryGetValue(link.Key, out var fact) && fact.State == PullRequestState.Open);
+        // MERGE IS ENOUGH (Deskbar#1409, MergeIsEnough): in a repository with the switch on, GitHub's "merged" is the end of
+        // the change, so a merged pull request there runs as a reported one does. Only another repository's: this build's
+        // own is decided by the running build whatever the switch says, as it is whatever a report says.
+        bool EndsAtMerge(PullRequestLink link) =>
+            !build.Builds(link) && mergeIsEnough?.Invoke(link) == true
+            && facts.TryGetValue(link.Key, out var fact) && fact.State == PullRequestState.Merged;
         if (links.Count == 0) return TaskDelivery.None;
         // Unknown (see the header): a failed look cannot tell, so the full disc as before; one still to come is Checking,
         // the ring, never the disc that says it runs.
@@ -182,7 +190,7 @@ public static class RunningChanges
         var shipped = links.Where(l => !(facts.TryGetValue(l.Key, out var fact) && fact.State == PullRequestState.Closed)).ToArray();
         if (shipped.Length == 0) return TaskDelivery.None;
         // Running: in the running build for this build's repository, reported deployed for any other.
-        var waiting = shipped.Where(l => build.Builds(l) ? !facts[l.Key].Running : !Reported(l)).ToArray();
+        var waiting = shipped.Where(l => build.Builds(l) ? !facts[l.Key].Running : !Reported(l) && !EndsAtMerge(l)).ToArray();
         if (waiting.Length == 0) return new TaskDelivery(DeliveryStage.Running, RunningNote(task, shipped, build));
         // Open while any pull request is still open (the chip must not say "Merged" of one that is not), Merged otherwise.
         var stage = waiting.Any(l => facts[l.Key].State == PullRequestState.Open) ? DeliveryStage.Open : DeliveryStage.Merged;
@@ -216,7 +224,10 @@ public static class RunningChanges
         var elsewhere = shipped.Where(l => !build.Builds(l)).Select(l => l.Key).ToHashSet();
         if (elsewhere.Count == 0) return here;
         var latest = task.Deployed.Where(d => elsewhere.Contains(d.Key)).MaxBy(d => d.At);
-        var deployed = $"Deployed: {latest?.Note}";
+        // No report among them: every one ended at its merge, in a merge-is-enough repository (Deskbar#1409).
+        var deployed = latest is null
+            ? $"Merged; merge is enough in {string.Join(", ", shipped.Where(l => !build.Builds(l)).Select(l => l.Repository).Distinct())}."
+            : $"Deployed: {latest.Note}";
         return shipped.Any(build.Builds) ? $"{deployed} {here}" : deployed;
     }
 

@@ -506,7 +506,9 @@ public static class SessionBriefing
     // then does it square the board. A rebase pushes after a quick build at most and leaves the tests to CI, as the
     // briefing says. A press while the session is mid-work arrives at its next waiter, so the last line says to go on
     // with that work rather than stop.
-    public static string Reevaluate(TaskItem task) =>
+    // <paramref name="mergeIsEnough"/>: the task's merge-is-enough repositories (Deskbar#1409, TaskService.MergeIsEnoughOf),
+    // named after the deploy bullets so the session skips the deployed step for them. None or empty adds nothing.
+    public static string Reevaluate(TaskItem task, IReadOnlyList<string>? mergeIsEnough = null) =>
         $"{ReevaluateOpening}{task.Id.ToString()[..8]} \"{Cut(task.Title)}\": check where it really stands now, follow up on whatever is happening with it, and fix what Deskbar shows about it.\n\n"
         + "What Deskbar shows now:\n"
         + $"- status: {StatusText(task.Status)}\n"
@@ -541,6 +543,7 @@ public static class SessionBriefing
         // Task 59d0aac1: a merged change that has to run is not finished until it does (the briefing's order).
         + $"- a merged change that has to run but is not reported deployed: check where it runs, then {Shim} task deployed - --session <your session id> with the evidence, or, if a person makes the deploy, hand it over with {Shim} task ask - --deploy --session <your session id>, or, if you cannot see where it runs, {Shim} task deployed - --unknown --session <your session id> with what you lack\n"
         + $"- work that is finished and deployed (or has nothing to deploy) with nothing waiting on the user: run {Shim} task done --session <your session id>, with what to try in the status line\n"
+        + (mergeIsEnough is { Count: > 0 } ? $"- {MergeIsEnough.Line(mergeIsEnough)}\n" : "")
         + $"- a task marked done whose work is not finished after all: run {Shim} task join {task.Id.ToString()[..8]} --session <your session id> and carry on\n"
         + $"- a status line that no longer says where the task stands: rewrite it with {Shim} task status-line - --session <your session id>\n"
         + "If everything is already right and nothing is left for you to do, change nothing and end your turn. Otherwise do what is left now, "
@@ -639,7 +642,8 @@ public static class SessionBriefing
     /// </summary>
     // WHY THE STATUS LINE COUNTS EVEN UNCHANGED: a session waiting on a long CI run may already have "waiting on CI" as its
     // line. TaskService.SetStatusLine hears the same line again as an answer, so the session need not invent new words.
-    public static string StalledNudge(TaskItem task) =>
+    // <paramref name="mergeIsEnough"/> as in Reevaluate (Deskbar#1409).
+    public static string StalledNudge(TaskItem task, IReadOnlyList<string>? mergeIsEnough = null) =>
         $"{StalledOpening}{task.Id.ToString()[..8]} \"{Cut(task.Title)}\" for {StalledTasks.After.TotalMinutes:0} minutes. "
         + $"Say what it is waiting on, or Deskbar hands it to the user in {StalledTasks.Answer.TotalMinutes:0} minutes as waiting on them.\n"
         + (task.StatusLine.Length > 0 ? $"Its status line now: \"{task.StatusLine}\"\n" : "")
@@ -655,6 +659,7 @@ public static class SessionBriefing
         + $"- if that is a time more than an hour away, also run {Shim} task snooze {task.Id} <n>h|<n>d|tomorrow so Deskbar asks again only once it is due\n"
         // Task 59d0aac1: done comes after the deploy, as in the briefing's order, not at the merge.
         + $"- the work is finished and deployed (or has nothing to deploy): run {Shim} task done --session <your session id>, with what to try in the status line\n"
+        + (mergeIsEnough is { Count: > 0 } ? $"- {MergeIsEnough.Line(mergeIsEnough)}\n" : "")
         + "Then stop without saying anything more.\n";
 
     /// <summary>
@@ -746,7 +751,7 @@ public static class SessionBriefing
     /// the limit-resume fix): it is told it continues that session's work and must not create a task (Continued).
     /// </remarks>
     public static string Start(ClaudeHookEvent e, Maybe<TaskItem> own, IReadOnlyList<TaskItem> offered, Func<string, string>? expand = null,
-        string family = "", bool reopened = false, bool continued = false, bool held = false)
+        string family = "", bool reopened = false, bool continued = false, bool held = false, IReadOnlyList<string>? mergeIsEnough = null)
     {
         // THE OFFERED LIST IS CUT TO FIT, not only at ListLength (report #113 on Deskbar-reports). Each entry can carry a
         // 200-character description and ", on no workspace" beside its cut title and status line, so 17 of them came to
@@ -762,7 +767,11 @@ public static class SessionBriefing
                 ? [$"{(reopened ? "The user had closed your task; resuming this session reopened it. " : "")}Your task is {Describe(own.Value, expand ?? Same)}. Keep working on it.",
                    LinkLine(own.Value, e.SessionId),
                    // In every briefing of a session on its task, a held one too, so a resume after a restart still hears it.
-                   SealLine(own.Value.Id)]
+                   SealLine(own.Value.Id),
+                   // MERGE IS ENOUGH (Deskbar#1409): the commands' "finish in this order" paragraph is the same text for
+                   // every session (its digest says whether a resume still holds it), so the exception for the task's
+                   // repositories rides here, with the own task, in a held briefing too. No line when it has none.
+                   .. (mergeIsEnough is { Count: > 0 } ? [MergeIsEnough.Line(mergeIsEnough)] : Array.Empty<string>())]
                 : Pick(listed))
             .ToArray();
         // A RESUME THAT STILL HOLDS ITS EARLIER BRIEFING (task c1c79bff, BriefingInTranscript) gets the own task, its link
