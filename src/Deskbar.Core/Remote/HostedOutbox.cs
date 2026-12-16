@@ -261,7 +261,8 @@ public static class HostedAway
     public static ControlReply Briefing(Maybe<string> record, string machine) =>
         new(ControlReply.Ok, RemoteControl.MailContext("SessionStart",
             $"This session works for a task on {machine}, which is away now. Your `deskbar task` commands are queued and reach " +
-            "the task when it is back; carry on with the work." + record.Map(r => $"\nThe task as it last sent it:\n{r}").GetValueOrDefault("")));
+            "the task when it is back; carry on with the work.\n" + SessionBriefing.HostedRunLine(machine)
+            + record.Map(r => $"\nThe task as it last sent it:\n{r}").GetValueOrDefault("")));
 
     static JsonNode? HookJson(IReadOnlyList<string> args)
     {

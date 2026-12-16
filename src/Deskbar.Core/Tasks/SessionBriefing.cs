@@ -153,7 +153,7 @@ public static class SessionBriefing
     /// </summary>
     internal static string HostedRunLine(string owner) =>
         $"You run on a server, not on {owner}. A command block you put in an ask runs here, on this server, when the user presses Run: "
-        + "in your working folder here, with no window, so a prompt (Y/N, a password, a sign-in) gets no answer. "
+        + "in your working folder here, headless, so a prompt (Y/N, a password, a sign-in) gets no answer. "
         + $"Start it with a cd to a folder on this machine, never one on {owner}, and make it run unattended to the end.";
 
     /// <summary>

@@ -470,7 +470,11 @@ public sealed class RemoteHosting : IDisposable
     ControlReply Away(ProxyCall call, bool hook, string machine)
     {
         var road = HostedAway.RoadOf(call.Args);
-        var record = mirror.TryGetValue(call.TaskId, out var m) ? Maybe.From(m.Record) : Maybe<string>.None;
+        // The mirror is the client's `task show`, which names the session's folder on the client; a session that reads it
+        // here gets its own folder on this PC instead, as the client's live answer does (HostedCallArgs.ReplyForServer,
+        // Deskbar task 54972e42), so a Run block it writes while the client is away does not cd to a drive this PC lacks.
+        var record = (mirror.TryGetValue(call.TaskId, out var m) ? Maybe.From(m.Record) : Maybe<string>.None)
+            .Map(r => HostedCallArgs.ReplyForServer(r, call.SessionId, HostedCallArgs.ServerFolder(call.Args)));
         switch (road)
         {
             case HostedAway.Road.Read:
