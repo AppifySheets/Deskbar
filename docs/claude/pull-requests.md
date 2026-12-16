@@ -55,6 +55,11 @@ This file holds the full text moved out of [CLAUDE.md](../../CLAUDE.md) on 2026-
   deleted on merge, so the next pull request in a stack retargets to main by itself. Since a
   pull request merely behind is no longer rebased first (2026-12-04), "Rebase and merge" may
   rewrite the bottom one's commits as it lands, and the one above then retargets to main still
-  carrying the old copies. Not measured yet whether GitHub then still lands it cleanly. The rule
-  covers it either way: if GitHub reports the one above as conflicting or not rebaseable, the
-  watch says so and the session rebases it; if GitHub can land it, it is left alone.
+  carrying the old copies. Measured 2026-12-16 on two stacks (#1414 under #1415, #1416 under
+  #1419): once the bottom one landed, GitHub reported the one above as CONFLICTING with
+  canBeRebased false, even though its own commits replay onto main cleanly. So a stack does not
+  land by itself; the one above needs `git rebase --onto origin/main <old head of the one below>`
+  and a push with a lease, then a fresh CI run. Record the lower branch's head before merging it,
+  since the merge deletes the branch. A merge loop handed to the user should do this step itself
+  (the one in [Deskbar task 55e23fe5](https://deskbar.app/task#55e23fe5-5e58-4eb7-a038-c3beda6c0b92) does);
+  otherwise the watch says so and the session rebases it.
