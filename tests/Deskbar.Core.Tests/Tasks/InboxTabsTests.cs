@@ -821,12 +821,14 @@ public class InboxTabsTests
 
         var view = InboxTabs.Split(listed, nested, board, Limited, Busy, asksPermission: Asks);
 
+        // Since Deskbar task d696b5fd it is drawn under Stuck, on top of every tab, and still counts under Needs you.
         var needsYou = view.In(InboxTab.NeedsYou);
-        Assert.Equal(InboxSection.Permissions, needsYou[0].Section);
-        Assert.Equal(InboxSection.Permissions, needsYou[1].Section);
+        Assert.Equal(InboxSection.Stuck, needsYou[0].Section);
+        Assert.Equal(InboxSection.Stuck, needsYou[1].Section);
         Assert.Equal(new[] { kinds.Asking, kinds.Working }.Order(), needsYou.Take(2).Select(l => l.Id).Order());
         Assert.All(needsYou.Take(2), l => Assert.Equal(InboxMark.AsksPermission, l.Mark));
-        Assert.DoesNotContain(view.In(InboxTab.Claude), l => l.Id == kinds.Working);
+        Assert.All(needsYou.Take(2), l => Assert.Equal(InboxTab.NeedsYou, l.Tab));
+        Assert.Equal(new[] { kinds.Asking, kinds.Working }.Order(), view.In(InboxTab.Claude).Take(2).Select(l => l.Id).Order());
         Assert.Equal(("Asks permission", "a yes or a no"), InboxTabs.CaptionOf(InboxSection.Permissions));
     }
 

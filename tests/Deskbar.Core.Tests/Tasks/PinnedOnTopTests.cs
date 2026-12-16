@@ -167,6 +167,9 @@ public sealed class PinnedOnTopTests : IDisposable
         var line = view.Lines.Single(l => l.Id == asked);
         Assert.Equal((InboxSection.WithOthers, InboxTab.NeedsYou, InboxMark.Asks), (line.Section, line.Tab, line.Mark));
         Assert.Equal(InboxSection.Pinned, view.Lines.Single(l => l.Id == mine).Section);
+        // Pinned with others but waiting on nobody (Deskbar task d696b5fd): it sits where its state puts it, a note among
+        // the notes, and comes up only while it waits on the user.
+        Assert.Equal(InboxSection.Someday, view.Lines.Single(l => l.Id == filed).Section);
 
         Change(b => b.PinOnTop(asked, false, clock));
         // A later thread with others does not pin it again: the user's unpin holds.

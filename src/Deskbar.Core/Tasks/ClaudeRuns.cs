@@ -78,6 +78,17 @@ public static class ClaudeRuns
     public static bool WaitsOnYou(InboxMark mark) => WaitsOnYouMarks.Contains(mark);
 
     /// <summary>
+    /// Whether a task waiting on the user should also ALERT him (Deskbar task d696b5fd, Petre: "i want to be alerted to
+    /// things i need to attend to, but not all questions", then pick A): its session is stuck on a click of his
+    /// (InboxTabs.IsStuck), or other people are involved (TaskItem.WithOthers) and it waits on him. A task window glows on
+    /// the bar only then (TasksBoard.WindowGlow.cs). Claude's own questions, a merge, a deploy or a finished task still wait
+    /// on him and still count on the bar's kind buttons and in Needs you, but no longer blink: a blink for every question
+    /// taught him to ignore the blink, and then it did not work for the permission that stopped a session mid-step.
+    /// </summary>
+    public static bool Alerts(TaskItem task, InboxMark mark) =>
+        InboxTabs.IsStuck(task, mark) || task.WithOthers && WaitsOnYou(mark);
+
+    /// <summary>
     /// The task's line in the chip's list, or none when the chip does not count it (see the header). <paramref name="mark"/>
     /// is the line's Inbox mark as the bar works it out (InboxTabs.MarkOf with the session list's busy test);
     /// <paramref name="starting"/> whether a start of it is in flight; <paramref name="waitsForSlot"/> whether a start or
