@@ -379,8 +379,19 @@ public static class StalledTasks
             .ToImmutableDictionary();
 
         // The last time anything was heard about the task: a change on the board, or its status line set again unchanged.
+        // A SNOOZE THAT HAS ENDED COUNTS AS A WORD AT ITS END (Deskbar task 8514ef26, report #120). The snooze's end is
+        // meant to give the session a full After from then (the header), and TaskBoard.WakeDue stamps UpdatedAt for that,
+        // but WakeDue runs on its own 30-second sweep: a poll that came first saw the snooze already over (it no longer
+        // counts as followed above) with UpdatedAt still from before it, so the task looked quiet for the whole snooze and
+        // was asked at once. Measured on 2026-12-15: task 9a61011a, snoozed 3h twice, was asked at 13:21:56 and 16:22:26,
+        // each within a minute of its snooze's end. The end itself now counts, whichever of the two runs first.
         DateTimeOffset LastWord(TaskItem t) =>
-            said.TryGetValue(t.Id, out var at) && at > t.UpdatedAt ? at : t.UpdatedAt;
+            new[]
+            {
+                t.UpdatedAt,
+                said.TryGetValue(t.Id, out var at) ? at : DateTimeOffset.MinValue,
+                t.SnoozedUntil.HasValue && t.SnoozedUntil.Value <= now ? t.SnoozedUntil.Value : DateTimeOffset.MinValue,
+            }.Max();
 
         DateTimeOffset QuietSince(TaskItem t) =>
             clock.TryGetValue(t.Id, out var at) && at > LastWord(t) ? at : LastWord(t);

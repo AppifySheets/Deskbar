@@ -1713,11 +1713,35 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // a visible effect even before the session answers. Refused for a task no session has worked on (nobody to ask) and
     // for a closed one (history; Reopen comes first). Every caller, the button at the top of an open task, the bar's menu and
     // `task reevaluate <id>`, comes through here.
+    // ONE RECHECK AT A TIME (Deskbar task 8514ef26, report #119): a press while the previous one is still on its way to the
+    // session or its turn is still running is folded into it: no second thread line and no second delivery. Each press used
+    // to queue its own request in CommentWaker's one-at-a-time queue, so presses made during the first recheck's turn
+    // reached the session one per Stop: the session read "reevaluate your task" three times in a minute, each right after
+    // ending its turn with nothing changed (presses repeat because a waiting task's line used to look the same while
+    // rechecked, task d2ad43c0, which measured four presses in ten seconds). Succeeds, so the button and `task reevaluate`
+    // report nothing wrong: the recheck the user asked for is under way. A press after that turn ended goes as before.
     public Result Reevaluate(Guid id) =>
         Board.Tasks.TryFirst(t => t.Id == id).ToResult("no such task")
             .Ensure(t => t.IsClaudes, "no Claude session has worked on this task, so there is no one to reevaluate it")
             .Ensure(t => t.Status != TaskStatus.Closed, "the task is closed; reopen it first")
-            .Bind(t => Note(t.Id, ReevaluateNote).Tap(() => reevaluations.OnNext(t.Id)));
+            .Bind(t => RecheckPending(t) ? Result.Success() : Note(t.Id, ReevaluateNote).Tap(() => reevaluations.OnNext(t.Id)));
+
+    // Whether the task's latest recheck press (its ReevaluateNote) is still pending: on its way, or its turn still running
+    // (RepliedTasks.RecheckUnderWay, the same rule that shows the working mark on its line). "On its way" is told from the
+    // board alone, since the app's TakingMessage is not here: no turn of the task's sessions has begun since the press and
+    // Deskbar wrote no line after it (CommentWaker's "not asked" line for a press that reached no session). RecheckUnderWay
+    // counts that only within RecheckWindow of the press, so a press whose delivery was lost unseen holds the next one back
+    // for five minutes at most.
+    bool RecheckPending(TaskItem task)
+    {
+        var pressed = task.Comments.Where(c => c.ByDeskbar && c.Markdown == ReevaluateNote).Select(c => c.At)
+            .DefaultIfEmpty(DateTimeOffset.MinValue).Max();
+        bool OnItsWay(TaskItem t) =>
+            !t.Sessions.Any(s => turnsStarted.TryGetValue(s.Id, out var started) && started >= pressed)
+            && !t.Comments.Any(c => c.ByDeskbar && c.At > pressed);
+        return pressed != DateTimeOffset.MinValue
+            && RepliedTasks.RecheckUnderWay(task, turnsStarted, turnsEnded, OnItsWay, now()).HasValue;
+    }
 
     /// <summary>The thread's line for a press of Reevaluate (Reevaluate).</summary>
     public const string ReevaluateNote = "Asked Claude to reevaluate the task.";
@@ -2191,9 +2215,11 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// is still Claude's and In progress. CommentWaker asks just before it delivers an ask that waited for a slot (Deskbar
     /// task bb52a87a), so one the session answered meanwhile, or whose task moved on, is dropped and wakes nobody.
     /// </summary>
+    // Not a snoozed one either (Deskbar task 8514ef26, report #120): an ask that waited for a slot while the session or the
+    // user snoozed the task would otherwise still go, though StalledTasks never asks a snoozed task.
     public bool StillAsked(Guid id) =>
         nudged.ContainsKey(id)
-        && Board.Tasks.Any(t => t.Id == id && t is { IsOpen: true, Status: TaskStatus.InProgress } && t.Assignee.IsClaude);
+        && Board.Tasks.Any(t => t.Id == id && t is { IsOpen: true, Status: TaskStatus.InProgress, IsSnoozed: false } && t.Assignee.IsClaude);
 
     // WAITING FOR A SLOT (Deskbar task bb52a87a): the tasks with one of Deskbar's own messages held in the app's CommentWaker
     // for a free slot under the usage pace, as it last reported them (WaitingForSlot). StalledTasks treats them as waiting

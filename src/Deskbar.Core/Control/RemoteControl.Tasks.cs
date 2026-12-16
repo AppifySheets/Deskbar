@@ -144,7 +144,10 @@ public sealed partial class RemoteControl
         // habit, and a session moving itself runs it, Deskbar task baf4e710) only says who asked: the by-id form runs.
         // Who asked is still read by the restart, though: its own session gets the after-turn form (Deskbar-reports #108).
         var restartCaller = args is ["restart", ..] ? (string.IsNullOrWhiteSpace(session) ? caller : session.Trim()) : null;
-        if (session is not null && args is ["restart", ..] && !byManager) session = null;
+        // `task snooze <id> <length>` and `task wake <id>` name their task by id the same way (Deskbar task 8514ef26, report
+        // #120): with a --session added they used to fall to the session forms, which have no snooze, and printed every
+        // task usage line while snoozing nothing.
+        if (session is not null && args is ["restart", ..] or ["snooze", _, _] or ["wake", _] && !byManager) session = null;
         if (session is not null)
             return string.IsNullOrWhiteSpace(session)
                 ? ControlReply.Fail("--session needs the session's id")
