@@ -986,12 +986,17 @@ public partial class TasksWindow
         // Its GitHub issues (task 4c1efc97), beside the pull requests and drawn the same way, so "repo#3" is one click from
         // its thread. A closed one is greyed: Deskbar no longer watches it. The tooltip says which end this is.
         // An Author thread (the task's own pull request, watched for comments) draws nothing here: the pull request chip above
-        // is its chip. An Asked thread (a pull request the session commented on, which is not in PullRequests) draws a pull
-        // request chip, the same icon and look, so it reads as the pull request it is.
-        row.Issues.Where(issue => issue.Side != IssueSide.Author).ToList().ForEach(issue =>
+        // is its chip. Any other pull request thread (one the session asked on, or one a colleague handed to this task, side
+        // Picked, which is not in PullRequests either) draws a pull request chip, the same icon and look, so it reads as the
+        // pull request it is.
+        // The icon follows the thread's KIND alone, never its side (Deskbar task d9270294): it was "pr" only for an Asked pull
+        // request, so stock#754, a pull request handed over (Picked), drew the issue icon and read as an issue.
+        // A thread already drawn as one of the task's own pull requests above (a handed-over or asked pull request the session
+        // then recorded with "task pr") draws no second chip.
+        row.Issues.Where(issue => issue.Side != IssueSide.Author && row.PullRequests.All(p => p.Key != issue.Link.Key)).ToList().ForEach(issue =>
         {
             var ink = issue.Closed ? InboxLook.Ink2 : InboxLook.Blue;
-            var link = InboxButton(Row(InboxMarks.Icon(issue.Side == IssueSide.Asked && issue.Link.Kind == IssueKind.PullRequest ? "pr" : "issue", 13, ink), Text(issue.Link.Label, 12, ink)), issue.Link.Label,
+            var link = InboxButton(Row(InboxMarks.Icon(ThreadIcon(issue.Link), 13, ink), Text(issue.Link.Label, 12, ink)), issue.Link.Label,
                 () => Actions?.OpenLink?.Invoke(row.Id, new Uri(issue.Link.Url)), new Thickness(4, 1, 4, 1), Brushes.Transparent, 6, ignoredWhen: ClickIgnored);
             link.ToolTip = IssueTip(issue);
             link.Margin = new Thickness(0, 0, 6, 4);
@@ -1323,6 +1328,9 @@ public partial class TasksWindow
     // An issue chip's tooltip (task 4c1efc97): its link, then which end this task is and whether Deskbar still watches it.
     // An asked pull request (a session commented on it) says so, and is "merged" or "closed" once it is no longer watched;
     // the stored thread only keeps that it closed, so a closed one reads "closed" (a merge reaches the task as its own line).
+    /// <summary>The InboxMarks icon of a thread's chip: "pr" for a pull request, "issue" for an issue, by its kind alone.</summary>
+    internal static string ThreadIcon(IssueLink thread) => thread.Kind == IssueKind.PullRequest ? "pr" : "issue";
+
     internal static string IssueTip(TaskIssue issue) =>
         $"{issue.Link.Url}\n"
         + (issue.Side switch
