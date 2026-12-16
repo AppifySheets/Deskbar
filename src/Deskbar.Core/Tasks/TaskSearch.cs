@@ -3,9 +3,17 @@ using CSharpFunctionalExtensions;
 namespace Deskbar.Core.Tasks;
 
 // The tasks panel's search box, decided here so the panel only draws it (spec
-// docs/superpowers/specs/2026-11-23-tasks-panel-design.md). Case-insensitive, and every typed word must match, anywhere
-// in the title, the status line, the question, the description or a comment: "store tier" finds "Store submission"
-// asking "Which price tier?" (the last two since task 0870c5d3, see "The words are looked for in the text too" below).
+// docs/superpowers/specs/2026-11-23-tasks-panel-design.md). Case-insensitive, and every typed word must match, in the
+// title, or with the "Text" tick on (InText) anywhere in the title, the status line, the question, the description or a
+// comment: "store tier" then finds "Store submission" asking "Which price tier?" (see "Titles only by default" and "The
+// words are looked for in the text too" below).
+//
+// TITLES ONLY BY DEFAULT (Deskbar task b1db5946, Petre: "have a tick near search to include text, search in titles only
+// by default"). Searching every text of every task made a short word like "deskbar pr" match most of the board, because
+// status lines, comments and descriptions name pull requests and the app all the time. So the words are looked for in
+// the title alone, and the "Text" tick beside the box (TasksPanelState.SearchInText, kept across restarts) widens them
+// to the status line, the question, the description and the comments as before. Only the words change: an id or a pull
+// request is a lookup either way (below), since those are not words of a text.
 // Not persisted: a fresh open starts with None, like every other filter. A value record, so the panel's redraw
 // signature can compare two searches by their text.
 //
@@ -39,7 +47,7 @@ namespace Deskbar.Core.Tasks;
 // (TaskImages.Split), because their paths carry the task id and a timestamp, so "85" or "2026" would match every task
 // with a picture. A cheap Contains on the raw text comes first, and the image lines are only taken out when it hits, so
 // a search does not run a regex over every comment of every task on each redraw.
-public sealed record TaskSearch(string Text)
+public sealed record TaskSearch(string Text, bool InText = false)
 {
     public static readonly TaskSearch None = new("");
 
@@ -56,8 +64,8 @@ public sealed record TaskSearch(string Text)
     public bool IsBlank => words.Length == 0;
 
     /// <summary>
-    /// Whether every typed word occurs, ignoring case, in the task's title, status line, question, description or one
-    /// of its comments (each word may be in a different one), or the text is the start of the task's id or names one of
+    /// Whether every typed word occurs, ignoring case, in the task's title, or with <see cref="InText"/> in its title,
+    /// status line, question, description or one of its comments (each word may be in a different one), or the text is the start of the task's id or names one of
     /// its pull requests (see "Search by id" and "The words are looked for in the text too" above).
     /// </summary>
     public bool Admits(TaskItem task) =>
@@ -65,14 +73,18 @@ public sealed record TaskSearch(string Text)
         || MatchesPullRequest(task)
         || MatchesWords(task);
 
-    // Every typed word in one of the task's texts. The short fields are plain text; the description and the comments may
-    // hold image lines, which are matched without them (Says). No words at all is a match: a blank search admits every
-    // task (IsBlank), as All over nothing is true.
+    // Every typed word in the title, or with InText in one of the task's texts (see "Titles only by default" above). The
+    // short fields are plain text; the description and the comments may hold image lines, which are matched without them
+    // (Says). No words at all is a match: a blank search admits every task (IsBlank), as All over nothing is true.
     bool MatchesWords(TaskItem task) =>
         words.All(word =>
-            new[] { task.Title, task.StatusLine, task.Question.GetValueOrDefault("") }
-                .Any(field => field.Contains(word, StringComparison.OrdinalIgnoreCase))
-            || new[] { task.Description }.Concat(task.Comments.Select(c => c.Markdown)).Any(markdown => Says(markdown, word)));
+            task.Title.Contains(word, StringComparison.OrdinalIgnoreCase)
+            || (InText && InTexts(task, word)));
+
+    // The word in the status line, the question, the description or a comment: what the "Text" tick adds to the title.
+    static bool InTexts(TaskItem task, string word) =>
+        new[] { task.StatusLine, task.Question.GetValueOrDefault("") }.Any(field => field.Contains(word, StringComparison.OrdinalIgnoreCase))
+        || new[] { task.Description }.Concat(task.Comments.Select(c => c.Markdown)).Any(markdown => Says(markdown, word));
 
     // Whether a markdown text holds the word outside its image lines and its voice notes' recording lines (TaskAudio:
     // "Recording" and a file name are not what anyone typed). The raw Contains decides a miss without the regex; only a
