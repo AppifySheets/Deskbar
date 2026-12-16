@@ -93,6 +93,31 @@ public sealed record HostedBook(ValueList<HostedSession> Sessions)
             ? s with { State = HostedState.Ended, Busy = false, Problem = Waits(s.Problem) ? null : s.Problem, Since = now, EndedByAct = now }
             : s);
 
+    /// <summary>
+    /// An ended record whose session has just sent its own SessionStart through this PC (Deskbar-reports #121): running
+    /// again from now, as a resume coming up (Resumed, no LastListed), so Seen gives it ResumeGrace before a row without a
+    /// process ends it. Every other record is left as it is, and so is a book with none to change.
+    /// </summary>
+    // WHY THE HOOK AND NOT THE NEXT POLL. A comment resumes an ended hosted session on this PC; its SessionStart goes to the
+    // client, which puts the session back on its task (RemoteControl.Rejoined). But `claude agents` lists a resumed
+    // session with no process for some seconds (see ResumeGrace), so the next poll left this record Ended, and the rows
+    // that followed told the client the session had ended: HostedStarts ended the entry it had just rejoined, and the
+    // session's `task` commands were refused with "has no open task" until a later poll saw the process and the client
+    // joined it again. Measured on IT-PC094 on 2026-12-15: resumed 17:30:10, refused at 17:30:24, back after a manual
+    // `task join` at 17:30:29. A session that sends a hook is running, whatever the list says yet.
+    public HostedBook StartedAgain(string sessionId, DateTimeOffset now) =>
+        new(Sessions.Select(s => s.State == HostedState.Ended && Names(s, sessionId)
+            ? s with
+            {
+                State = HostedState.Running, SessionId = sessionId, Busy = false, LastListed = null, Resumed = true, EndedByAct = null,
+                Since = now,
+            }
+            : s).ToValueList());
+
+    // Whether the record is the session's, by its full id or by its short id as a prefix (as TaskOf matches).
+    static bool Names(HostedSession s, string sessionId) =>
+        s.SessionId == sessionId || (s.ShortId is { Length: > 0 } sid && sessionId.StartsWith(sid, StringComparison.OrdinalIgnoreCase));
+
     public Maybe<HostedSession> Of(Guid taskId) => Sessions.FirstOrDefault(s => s.TaskId == taskId).AsMaybe();
 
     // Whether a StartHosted for this task should start anything: only when there is no record, or the record is over.
