@@ -94,6 +94,7 @@ user profile:
 | When each window was last used, for the icon fade | `%APPDATA%\Deskbar\last-used.json` |
 | The command-line shim scripts call (rewritten at each start) | `%APPDATA%\Deskbar\deskbar.cmd` |
 | The Claude Code skill, when Claude Code is installed and the setting is on | `%USERPROFILE%\.claude\skills\deskbar\SKILL.md` |
+| ...and the merge-commands skill, while sessions keep tasks (the pull requests waiting on your merge, for the repo a session works in) | `%USERPROFILE%\.claude\skills\merge-commands\SKILL.md` |
 | ...its hooks (Notification and Stop; SessionStart, UserPromptSubmit and SessionEnd while sessions keep tasks), beside your own | `%USERPROFILE%\.claude\settings.json`, running `%APPDATA%\Deskbar\claude-hook.cmd` and `claude-task-hook.cmd` |
 | "Start with Windows", when enabled | the `Deskbar` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` |
 

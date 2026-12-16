@@ -202,7 +202,8 @@ public static class HostedAway
     public enum Road { Queue, Read, Briefing, Quiet }
 
     // The `task` verbs that only read (RemoteControl.Tasks.cs); every other one changes the task and is queued.
-    static readonly string[] Reads = ["show", "list", "link", "family", "overview", "stats", "cost", "costs"];
+    // merge-commands is the merge-commands skill's read: queued, it would answer exit 0 with no list, and sit in the outbox.
+    static readonly string[] Reads = ["show", "list", "link", "family", "overview", "stats", "cost", "costs", "merge-commands"];
 
     /// <summary>Which road a call that cannot reach its PC takes, from its arguments (verb first).</summary>
     public static Road RoadOf(IReadOnlyList<string> args)

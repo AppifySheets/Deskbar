@@ -130,7 +130,10 @@ static class ClaudeSkill
                 // Deskbar's own, finds its command differs, and replaces it with this one.
                 var hooksInstalled = InstallHooks(scripts, settings, tasks, ClaudeHooks.ImagesRule(deskbarFolder), waiter, permissions, startWaiter);
                 Write(folder, file, hooksInstalled, tasks);
-                if (tasks) WriteText(mergeFolder, mergeFile, MergeCommandsText(UpdateService.DisplayVersion));
+                // "merge-commands" is a name a user could have used for a skill of their own: one without Deskbar's
+                // marker is theirs and is never overwritten (the deskbar skill's name is Deskbar's own, so it never checked).
+                if (tasks && !(File.Exists(mergeFile) && !File.ReadAllText(mergeFile).Contains(Marker)))
+                    WriteText(mergeFolder, mergeFile, MergeCommandsText(UpdateService.DisplayVersion));
                 else Remove(mergeFolder, mergeFile);
             }
             else
@@ -947,7 +950,8 @@ static class ClaudeSkill
         4. When nothing in this repo waits on their merge, say so in one line, then run it once without `--repo` and
            say how many wait elsewhere, if any.
 
-        If Deskbar is not running (the file is missing or the exit code is 2), ask GitHub instead:
+        If that fails (the file is missing, or any exit code but 0: 2 means Deskbar is not running, 1 that it cannot
+        answer now, for example from a server while the PC that keeps the task list is away), ask GitHub instead:
         `gh pr list --state open --json number,title,url,isDraft,mergeable,statusCheckRollup`, and keep the pull
         requests that are not drafts, are MERGEABLE, and whose every check concluded SUCCESS, NEUTRAL or SKIPPED. Say
         that these are the green ones, not necessarily the ones a session asked the user to merge. The command for
