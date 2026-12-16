@@ -31,7 +31,8 @@ public class LinkHereTests
         return manager;
     }
 
-    LinkHereOpen Open(Uri link, string? browser = Edge, bool launchFails = false, Func<WindowInfo, bool>? isAppWindow = null) =>
+    LinkHereOpen Open(Uri link, string? browser = Edge, bool launchFails = false, Func<WindowInfo, bool>? isAppWindow = null,
+        string? fileOpensIn = null) =>
         new(link, browser is null ? Maybe<string>.None : browser,
             program =>
             {
@@ -43,7 +44,8 @@ public class LinkHereTests
             {
                 openedAsUsual.Add(uri);
                 return Result.Success();
-            });
+            },
+            fileOpensIn is null ? null : _ => fileOpensIn);
 
     void Appear(WorkspaceManager manager, WindowInfo window, string onWorkspace)
     {
@@ -179,5 +181,51 @@ public class LinkHereTests
         var later = EdgeWindow(0x50);
         Appear(manager, later, "iam.ge");
         Assert.Equal(DesktopOf(manager, "iam.ge"), desktops.WindowPlacements[later.Handle]);
+    }
+
+    // A FILE LINK A BROWSER OPENS (Deskbar task d0c4530a): a signed PDF's file:/// link clicked on LLC, the PDF type's
+    // program Edge, and Edge's only window on another desktop. It gets a new Edge window here, as a web link does.
+    static readonly Uri SignedPdf = new("file:///E:/repos/LLC/founding-agreements/filled/DIGY%20404970019-signed.pdf");
+
+    [Fact]
+    public void A_file_a_browser_opens_gets_a_new_window_here_like_a_web_link()
+    {
+        var manager = Started();
+        Appear(manager, EdgeWindow(0x3611060), "iam.ge");
+
+        var opened = manager.OpenLinkHere(Open(SignedPdf, fileOpensIn: Edge));
+
+        Assert.True(opened.IsSuccess, opened.IsFailure ? opened.Error : "");
+        Assert.Equal(Edge, launched.Single().Program);
+        Assert.Equal(["--new-window", SignedPdf.AbsoluteUri], launched.Single().Arguments);
+        Assert.Empty(openedAsUsual);
+    }
+
+    // The file's own browser is used, not the https default: a PDF can open in Edge while the default browser is Chrome.
+    [Fact]
+    public void A_file_link_starts_the_browser_its_type_opens_in()
+    {
+        var manager = Started();
+        Appear(manager, EdgeWindow(0x3611060), "iam.ge");
+
+        manager.OpenLinkHere(Open(SignedPdf, browser: @"C:\Program Files\Google\Chrome\Application\chrome.exe", fileOpensIn: Edge));
+
+        Assert.Equal(Edge, launched.Single().Program);
+    }
+
+    // A file whose program is not a browser (an editor) opens on the desktop in front by itself; one a browser opens
+    // while that browser already has a window here becomes a tab in it, as a web link does.
+    [Fact]
+    public void A_file_for_another_program_or_with_the_browser_here_opens_as_usual()
+    {
+        var manager = Started();
+        Appear(manager, EdgeWindow(0x3611060), "iam.ge");
+        manager.OpenLinkHere(Open(new Uri("file:///C:/repos/notes.txt"), fileOpensIn: @"C:\Program Files\Microsoft VS Code\Code.exe"));
+
+        Appear(manager, EdgeWindow(0x20), "Deskbar");
+        manager.OpenLinkHere(Open(SignedPdf, fileOpensIn: Edge));
+
+        Assert.Equal(2, openedAsUsual.Count);
+        Assert.Empty(launched);
     }
 }
