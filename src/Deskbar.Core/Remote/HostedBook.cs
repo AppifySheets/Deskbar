@@ -96,7 +96,9 @@ public sealed record HostedBook(ValueList<HostedSession> Sessions)
     /// <summary>
     /// An ended record whose session has just sent its own SessionStart through this PC (Deskbar-reports #121): running
     /// again from now, as a resume coming up (Resumed, no LastListed), so Seen gives it ResumeGrace before a row without a
-    /// process ends it. Every other record is left as it is, and so is a book with none to change.
+    /// process ends it. Every other record is left as it is, and so is a book with none to change. A record an End or Leave
+    /// act ended within ActSettle is left ended too: a SessionStart then is the killed process's, already on its way
+    /// (review of the fix), and reviving it would refuse every new start of the task for ResumeGrace.
     /// </summary>
     // WHY THE HOOK AND NOT THE NEXT POLL. A comment resumes an ended hosted session on this PC; its SessionStart goes to the
     // client, which puts the session back on its task (RemoteControl.Rejoined). But `claude agents` lists a resumed
@@ -107,6 +109,7 @@ public sealed record HostedBook(ValueList<HostedSession> Sessions)
     // `task join` at 17:30:29. A session that sends a hook is running, whatever the list says yet.
     public HostedBook StartedAgain(string sessionId, DateTimeOffset now) =>
         new(Sessions.Select(s => s.State == HostedState.Ended && Names(s, sessionId)
+                && !(s.EndedByAct is { } endedAt && now - endedAt < ActSettle)
             ? s with
             {
                 State = HostedState.Running, SessionId = sessionId, Busy = false, LastListed = null, Resumed = true, EndedByAct = null,
