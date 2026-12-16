@@ -4924,10 +4924,43 @@ public sealed partial class WorkspaceManager(
 
     // The projects (AppState.Projects; Tasks/TaskProjects.cs), replaced whole: TaskProjects works out the new list (set,
     // remove, rename, the suggested ones) and this saves it. A no-op when nothing changed.
+    // A project that goes takes its assistant's record and its do-next list with it (AppState.Assistants, ProjectNext), so
+    // a project made again under the same name later starts clean.
     public Result SaveProjects(IReadOnlyList<TaskProject> projects) =>
         State.Projects.SequenceEqual(projects, ProjectComparer.Instance)
             ? Result.Success()
-            : Result.Success().Tap(() => Persist(State with { Projects = projects.ToArray() }));
+            : Result.Success().Tap(() => Persist(State with
+            {
+                Projects = projects.ToArray(),
+                Assistants = KeptFor(State.Assistants, projects),
+                ProjectNext = KeptFor(State.ProjectNext, projects),
+            }));
+
+    // The entries of a per-project map whose project is still in the list; null stays null.
+    static IReadOnlyDictionary<Guid, T>? KeptFor<T>(IReadOnlyDictionary<Guid, T>? map, IReadOnlyList<TaskProject> projects) =>
+        map?.Where(entry => projects.Any(p => p.Id == entry.Key)).ToDictionary(entry => entry.Key, entry => entry.Value);
+
+    // A project assistant's day record (AppState.Assistants), replacing the one before; the per-project twin of
+    // SetManagerSession. A no-op when the same record is stored already (ManagerRecord compares by content).
+    public void SetAssistant(Guid project, Tasks.ManagerRecord record)
+    {
+        var all = State.Assistants ?? new Dictionary<Guid, Tasks.ManagerRecord>();
+        if (all.TryGetValue(project, out var before) && before.Equals(record)) return;
+        Persist(State with { Assistants = new Dictionary<Guid, Tasks.ManagerRecord>(all) { [project] = record } });
+    }
+
+    // A project's do-next list as its assistant wrote it (AppState.ProjectNext, `task project-next -`); an empty text
+    // clears it. Fails for a project that does not exist.
+    public Result SetProjectNext(Guid project, string text, DateTimeOffset at)
+    {
+        if (State.Projects.All(p => p.Id != project)) return Result.Failure("There is no such project.");
+        var all = new Dictionary<Guid, Tasks.ProjectNext>(State.ProjectNext ?? new Dictionary<Guid, Tasks.ProjectNext>());
+        var trimmed = text.Trim();
+        if (trimmed.Length == 0) all.Remove(project);
+        else all[project] = new Tasks.ProjectNext(trimmed, at);
+        Persist(State with { ProjectNext = all });
+        return Result.Success();
+    }
 
     // The projects open in the Inbox (AppState.InboxOpenProjects), saved at a click on a project's line. A no-op when the
     // same projects are open already, in any order.

@@ -90,8 +90,12 @@ public static class InboxProjects
     /// workspace, even when it is drawn under a parent in another project's block; a task is counted once.
     /// </summary>
     /// <param name="taskOf">The task a line is for; none drops the line.</param>
+    /// <param name="nextOf">
+    /// The do-next list a project's assistant wrote (step 2, `task project-next`, AppState.ProjectNext) and still current
+    /// (<see cref="CurrentNext"/>); none leaves the line with the list computed here.
+    /// </param>
     public static IReadOnlyList<InboxProjectSummary> Summaries(IReadOnlyList<InboxLine> lines, Func<Guid, Maybe<TaskItem>> taskOf,
-        IReadOnlyList<TaskProject> projects, int doNext = DoNextCount)
+        IReadOnlyList<TaskProject> projects, int doNext = DoNextCount, Func<Guid, Maybe<ProjectNext>>? nextOf = null)
     {
         var projectOf = TaskProjects.ProjectOf(projects);
         var waiting = lines.DistinctBy(l => l.Id)
@@ -112,9 +116,18 @@ public static class InboxProjects
                 mine.Count(x => x.Section == InboxSection.Deploys),
                 mine.Take(doNext).Select(x => x.Line).ToArray(),
                 ready,
-                [new ProjectAction(ProjectActionKind.MergeCommands, "Merge commands", ready.Count)]);
+                [new ProjectAction(ProjectActionKind.MergeCommands, "Merge commands", ready.Count)],
+                (nextOf ?? (_ => Maybe<ProjectNext>.None))(project.Id));
         }).ToArray();
     }
+
+    /// <summary>
+    /// The assistant's do-next list while it is current: written on <paramref name="today"/>, the local day. A list from an
+    /// earlier day is yesterday's assistant's, and the tasks have moved on since (a fresh conversation each day, so today's
+    /// assistant writes its own at its first wake); the project's line then shows the list Deskbar computes.
+    /// </summary>
+    public static Maybe<ProjectNext> CurrentNext(ProjectNext? next, DateOnly today) =>
+        next is { } written && DateOnly.FromDateTime(written.At.LocalDateTime) == today ? written : Maybe<ProjectNext>.None;
 }
 
 /// <summary>
@@ -122,8 +135,10 @@ public static class InboxProjects
 /// answer (permission questions, questions, quiet sessions), for a merge, and for a deploy; the first of those as its
 /// do-next list, in the Inbox's section order; the pull requests ready to merge; and the actions on its row.
 /// </summary>
+/// <para>Step 2: <paramref name="Next"/>, the do-next list the project's assistant wrote today, drawn in place of DoNext.</para>
 public sealed record InboxProjectSummary(Guid Project, string Name, int Questions, int Merges, int Deploys,
-    IReadOnlyList<InboxLine> DoNext, IReadOnlyList<ReadyPullRequest> ReadyToMerge, IReadOnlyList<ProjectAction> Actions)
+    IReadOnlyList<InboxLine> DoNext, IReadOnlyList<ReadyPullRequest> ReadyToMerge, IReadOnlyList<ProjectAction> Actions,
+    Maybe<ProjectNext> Next = default)
 {
     /// <summary>Everything that waits on him in the project.</summary>
     public int Waiting => Questions + Merges + Deploys;

@@ -913,6 +913,19 @@ public sealed record AppState(
     // A project that is gone leaves an id nothing reads, as a gone workspace does in InboxFoldedWorkspaces.
     public IReadOnlyList<Guid> InboxOpenProjects { get; init; } = [];
 
+    // THE PROJECT ASSISTANTS (step 2 of the project assistant design, 2026-12-16; plan
+    // docs/superpowers/plans/2026-12-16-project-assistants.md). Each project has its own assistant, the manager machinery
+    // limited to that project, running in its own folder under the manager folder (ManagerSession.AssistantFolderIn).
+    // Its day's record is kept here by project id, the same ManagerRecord the single manager kept in Manager above, which
+    // nothing writes once the assistants run. A project removed leaves an entry nothing reads, dropped at the next save of
+    // the projects (WorkspaceManager.SaveProjects). Null in every state.json that predates the assistants: none.
+    public IReadOnlyDictionary<Guid, Tasks.ManagerRecord>? Assistants { get; init; }
+
+    // Each project's do-next list as its assistant last wrote it (`task project-next -`, TaskProjects.ProjectNext), by
+    // project id. Apart from the assistant's record on purpose: a new day starts a new record, and the list should stay on
+    // the project's line until the new day's assistant writes its own. Null in every older state.json: none written.
+    public IReadOnlyDictionary<Guid, Tasks.ProjectNext>? ProjectNext { get; init; }
+
     // Whether the manager's docked panel makes room (task 4c4a78ce, the owner: "manager should have a checkbox for whether
     // it's on top of other windows or has other windows readjust their sizes; it should be off by default, meaning it should
     // cover the windows, not have them resize"). Off, the panel sits over the windows on the edge, topmost, and reserves

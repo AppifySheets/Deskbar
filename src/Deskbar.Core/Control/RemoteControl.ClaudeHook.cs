@@ -372,7 +372,7 @@ public sealed partial class RemoteControl
         "SessionStart" when IsInvestigatorFolder(folder) => Said(InvestigatorStarted(service, hook, folder)),
         // The memory investigator is the same case with its own folder and its own line (MemoryInvestigator.SessionStartLine).
         "SessionStart" when IsMemoryInvestigatorFolder(folder) => Said(MemoryInvestigatorStarted(service, hook, folder)),
-        "UserPromptSubmit" when IsManagerFolder(folder) => ManagerPrompted(hook),
+        "UserPromptSubmit" when IsManagerFolder(folder) => ManagerPrompted(hook, folder),
         // A throwaway's SessionStart is decided inside SessionStarted, after a /clear or a resume has had the chance to
         // put it back on its task (review of task 98a6378a's branch); its prompts are decided here.
         "UserPromptSubmit" when IsThrowaway(service, hook, folder) => Quiet,
@@ -650,10 +650,14 @@ public sealed partial class RemoteControl
     // Inbox, a line naming that task (ManagerSession.OpenTaskLine), which Claude Code adds to the message, so "the current
     // task" means the task the user was looking at as they sent it. Nothing otherwise, so most messages still cost no tokens.
     // A page whose task is gone from the board names nothing. TaskEvent runs only with the task service, so `tasks` is set.
-    ControlReply ManagerPrompted(ClaudeHookEvent hook)
+    // A project's assistant (step 2, AssistantOf) reads and writes its own record, the single manager the old one.
+    ControlReply ManagerPrompted(ClaudeHookEvent hook, string? folder)
     {
-        ManagerQuestion.AfterPrompt(Maybe.From(manager.State.Manager), hook.SessionId, hook.Prompt)
-            .Tap(manager.SetManagerSession);
+        var assistant = AssistantOf(folder);
+        // A removed project's assistant touches no record (RemoteControl.Assistants, OrphanedAssistant).
+        if (OrphanedAssistant(folder)) return Quiet;
+        ManagerQuestion.AfterPrompt(Maybe.From(ManagerRecordOf(assistant)), hook.SessionId, hook.Prompt)
+            .Tap(record => StoreManagerRecord(assistant, record));
         var open = (taskSessions?.InboxPage() ?? Maybe<Guid>.None)
             .Bind(id => tasks is { } service ? service.Board.Tasks.TryFirst(t => t.Id == id) : Maybe<TaskItem>.None);
         return ManagerSession.OpenTaskLine(hook.Prompt, open).Match(Said, () => Quiet);
@@ -665,10 +669,12 @@ public sealed partial class RemoteControl
     // Without the task service (the tasks feature never set up) there is no clock to stamp the answer with, and no manager.
     void ManagerStopped(ClaudeHookEvent hook, string? from)
     {
-        if (hook.Event != "Stop" || tasks is not { } service || !IsManagerFolder(Folder(from) ?? Folder(hook.Folder))) return;
-        ManagerQuestion.AfterStop(Maybe.From(manager.State.Manager), hook.SessionId, hook.LastMessage,
+        var folder = Folder(from) ?? Folder(hook.Folder);
+        if (hook.Event != "Stop" || tasks is not { } service || !IsManagerFolder(folder) || OrphanedAssistant(folder)) return;
+        var assistant = AssistantOf(folder);
+        ManagerQuestion.AfterStop(Maybe.From(ManagerRecordOf(assistant)), hook.SessionId, hook.LastMessage,
                 taskSessions?.ManagerInFront() ?? false, service.Now)
-            .Tap(manager.SetManagerSession);
+            .Tap(record => StoreManagerRecord(assistant, record));
     }
 
     // The folder is already normalised (Folder), the same way the task forms read it (RemoteControl.Tasks).

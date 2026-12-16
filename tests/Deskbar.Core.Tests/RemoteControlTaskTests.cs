@@ -12,7 +12,7 @@ namespace Deskbar.Core.Tests;
 // `deskbar.cmd task ...`, the forms a script or Petre uses. Design: docs/superpowers/specs/2026-11-22-tasks-board-design.md
 // ("Left to the builder": the pipe commands). Add makes a note on the caller's workspace (found from --from like
 // `attention`), or on a named one, or on none. Every failure is one line and leaves the board as it was.
-public class RemoteControlTaskTests
+public partial class RemoteControlTaskTests
 {
     readonly FakeDesktops desktops = new();
     readonly FakeMonitor monitor = new();

@@ -348,7 +348,9 @@ public static class ControlArguments
     // as naming git in a form too complex to verify, so the session could not record its pull request from Bash at all.
     // With `-` in the url's place the link comes on stdin and the command line names no GitHub. The url is no one's words,
     // but it is traced as its length like the other text forms' text, which costs nothing.
-    static readonly string[] TextVerbs = ["status-line", "ask", "comment", "new", "later", "add", "describe", "comment-edit", "subtask", "rename", "deployed", "brief", "pr", DeployCheckVerb];
+    // `project-next` (step 2 of the project assistant design): an assistant's do-next list for its project's line, its own
+    // words with task names, quotes and pull request numbers in them.
+    static readonly string[] TextVerbs = ["status-line", "ask", "comment", "new", "later", "add", "describe", "comment-edit", "subtask", "rename", "deployed", "brief", "pr", DeployCheckVerb, "project-next"];
 
     static readonly string[] GoalTextVerbs = ["add", "rename"];
 

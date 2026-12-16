@@ -411,6 +411,29 @@ public static class ManagerSession
                || caller.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
     }
 
+    // THE PROJECT ASSISTANTS' FOLDERS (step 2 of the project assistant design; plan
+    // docs/superpowers/plans/2026-12-16-project-assistants.md). Each project's assistant runs in a folder of its own UNDER
+    // the manager folder, named by the project's id: <state>\manager\<id, 32 hex digits>. Under the root on purpose: every
+    // rule that asks IsManager counts a subfolder, so each refusal the manager has (no delete, no done, no session forms,
+    // the comment rules, the Done-only close) holds for every assistant with no change to the pipe. Which project a caller
+    // speaks for is the first folder under the root (ProjectOf). The id, not the name, so a rename keeps the folder.
+    public static string AssistantFolderIn(string stateDir, Guid project) => Path.Combine(FolderIn(stateDir), project.ToString("N"));
+
+    /// <summary>
+    /// The project whose assistant a folder belongs to: the first folder under the manager folder, read as a project id
+    /// (AssistantFolderIn). None for the manager folder itself (the single manager of before), for a first folder that is
+    /// no id, and for a folder outside the root. A deeper folder (an assistant that ran `cd .claude`) still counts.
+    /// </summary>
+    public static Maybe<Guid> ProjectOf(string? folder, string managerFolder, Func<string, string> longPath)
+    {
+        if (!IsManager(folder, managerFolder, longPath)) return Maybe<Guid>.None;
+        var caller = FolderPath.Normalise(folder, longPath);
+        var root = FolderPath.Normalise(managerFolder, longPath).TrimEnd('\\');
+        var rest = caller.Length > root.Length ? caller[(root.Length + 1)..] : "";
+        var first = rest.Split('\\', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
+        return Guid.TryParseExact(first, "N", out var id) ? id : Maybe<Guid>.None;
+    }
+
     /// <summary>The listed sessions that are not the manager, so the manager never counts as a task's session.</summary>
     public static IReadOnlyList<ClaudeAgent> Others(IEnumerable<ClaudeAgent> listed, string managerFolder, Func<string, string> longPath) =>
         listed.Where(agent => !IsManager(agent.Folder, managerFolder, longPath)).ToList();

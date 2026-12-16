@@ -25,7 +25,9 @@ public partial class TasksWindow
         var body = new StackPanel();
         body.Children.Add(ProjectHead(project, run, folded));
         var rows = view.Groups.SelectMany(g => g.Rows).DistinctBy(r => r.Id).ToDictionary(r => r.Id);
-        project.DoNext.Where(l => rows.ContainsKey(l.Id)).ToList()
+        // The assistant's own list when it wrote one today (step 2, `task project-next`), else the one Core picks.
+        if (project.Next.HasValue) body.Children.Add(AssistantNext(project.Next.Value));
+        else project.DoNext.Where(l => rows.ContainsKey(l.Id)).ToList()
             .ForEach(line => body.Children.Add(DoNextItem(line, rows[line.Id].Title)));
         body.Children.Add(ProjectActions(project));
         return new Border
@@ -113,6 +115,16 @@ public partial class TasksWindow
         button.ToolTip = $"Open \"{title}\"";
         return button;
     }
+
+    // THE ASSISTANT'S DO-NEXT LIST (step 2 of the design, AppState.ProjectNext): the text the project's assistant wrote
+    // with `task project-next -`, e.g. "Merge stock#792, then answer the WEB-583 question", wrapped under the head, with
+    // when it was written in the tooltip. Plain text: it names tasks in its own words, so there is no line to click.
+    UIElement AssistantNext(ProjectNext next) => new TextBlock
+    {
+        Text = next.Text, FontSize = 11.5, Foreground = InboxLook.Ink2, TextWrapping = TextWrapping.Wrap,
+        Margin = new Thickness(18, 1, 6, 1), Tag = "task-group",
+        ToolTip = $"The assistant's list, written at {next.At.LocalDateTime:HH:mm}",
+    };
 
     // The actions row (Core's ProjectAction): a small outlined button per action, its count beside its label, quiet at 0.
     UIElement ProjectActions(InboxProjectSummary project)
@@ -204,5 +216,6 @@ public partial class TasksWindow
     static string ProjectSignature(InboxProjectSummary project) =>
         $"{project.Project}{project.Name}{project.Questions}/{project.Merges}/{project.Deploys}"
         + $"[{string.Join(';', project.DoNext.Select(l => $"{l.Id}{l.Section}{l.Mark}"))}]"
+        + project.Next.Map(n => $"[{n.At:O}{n.Text}]").GetValueOrDefault("")
         + $"[{string.Join(';', project.ReadyToMerge.Select(p => p.Link.Key))}]";
 }

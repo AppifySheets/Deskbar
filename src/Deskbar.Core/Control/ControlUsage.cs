@@ -112,7 +112,13 @@ public static class ControlUsage
             new("task", "overview", "one line per open task, for a quick look: id, status, flags, workspace, title, status line,\n"
                 + "      question, whether a Claude is working, idle or done, and its pull requests with their state (open, merged,\n"
                 + "      closed, unknown); subtasks indented, snoozed ones counted. It opens with two lines: the machine's load\n"
-                + "      against the machine-busy thresholds, and the tasks that hold keeps back and how"),
+                + "      against the machine-busy thresholds, and the tasks that hold keeps back and how; from a project's\n"
+                + "      assistant, its own project's tasks only"),
+            new("task", "overview --project <name>", "the overview of one project's tasks only (those filed under its workspaces)"),
+            new("task", "project-next <text>|- [--project <name>]",
+                "a project's do-next list, drawn on its line at the top of the Inbox in place of the one Deskbar picks:\n"
+                + "      short and ordered, e.g. \"Merge stock#792, then answer the WEB-583 question\"; - reads it from stdin,\n"
+                + "      an empty text clears it. A project's assistant writes its own project's and gives no --project"),
             new("task", "show <id>", "one task in full, its thread included (the JSON of list, for one task)"),
             new("task", "add <title>|- [--workspace <name>|none] [--important] [--urgent] [--parent <id>] [--sort-out] [--on <where>] [--session <session>]",
                 "add a note to the backlog (with --session, linked as related to that session's own task);\n"

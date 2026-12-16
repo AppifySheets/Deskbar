@@ -120,6 +120,11 @@ public sealed partial class RemoteControl
         // is looked up. A plain `close <id>` of a task that is already Done is the one close it may make (task a2e7022d,
         // ManagerSession.CloseNotDoneRefusal); that needs the task, so it is checked in its own arm below.
         var byManager = ManagerSession.IsManager(Folder(from), taskSessions?.ManagerFolder ?? "", LongPath);
+        // A project's assistant (step 2 of the project assistant design) is a caller in a folder under the manager folder,
+        // so byManager holds for it and every refusal below applies; which project it speaks for is its folder's
+        // (AssistantOf). None for the single manager in the root, which keeps the old record and the whole board.
+        var assistant = byManager ? AssistantOf(Folder(from)) : Maybe<Guid>.None;
+        if (byManager && OrphanedAssistant(Folder(from))) return ControlReply.Fail(OrphanedRefusal);
         // Who a status change this request makes is by (Deskbar task 7cbffc3d, TaskService.Because): a session's own form
         // names that session, the manager's folder the manager, and anything else by id is "a command", since the pipe
         // cannot tell the user at a terminal from a script or a session acting on another task. Until the reply is built.
@@ -178,10 +183,10 @@ public sealed partial class RemoteControl
             ["ask", "--again", ..] or ["ask", _, "--again"] when byManager => ControlReply.Fail("The manager's task ask takes no --again: it puts back a session's set-aside question, on its own task"),
             // `--task <id>` (task 189617bf): the question sends the user to that task, so their answer there clears it
             // (ManagerQuestion.SettledOnTask). Either order, as --deploy takes for a session's ask.
-            ["ask", var question, "--task", var about] when byManager => ManagerAskedAbout(service, question, about),
-            ["ask", "--task", var about, var question] when byManager => ManagerAskedAbout(service, question, about),
-            ["ask", var question] when byManager =>ManagerAsked(ManagerQuestion.Ask(Maybe.From(manager.State.Manager), question, service.Now)),
-            ["answered"] when byManager => ManagerAsked(ManagerQuestion.Answered(Maybe.From(manager.State.Manager))),
+            ["ask", var question, "--task", var about] when byManager => ManagerAskedAbout(service, assistant, question, about),
+            ["ask", "--task", var about, var question] when byManager => ManagerAskedAbout(service, assistant, question, about),
+            ["ask", var question] when byManager => ManagerAsked(assistant, ManagerQuestion.Ask(Maybe.From(ManagerRecordOf(assistant)), question, service.Now)),
+            ["answered"] when byManager => ManagerAsked(assistant, ManagerQuestion.Answered(Maybe.From(ManagerRecordOf(assistant)))),
             // `task deployed <x> --unknown` without --session is either the session's form or the by-id form with the
             // reason forgotten (task 485ba96b, review finding), so the refusal names both rather than only the session's.
             ["deployed", _, "--unknown"] or ["deployed", "--unknown", _] => ControlReply.Fail(
@@ -235,8 +240,17 @@ public sealed partial class RemoteControl
             // It opens with the machine's load and the tasks the machine-busy hold keeps back (task 42c36ad7,
             // MachineLoadReport): the manager may run only `task` verbs, so `machine-busy status` is out of its reach.
             // Then, only when there are some, the worktrees kept for Petre to judge (task f3a15645, WorktreeKeptLines).
-            ["overview"] => Said(MachineLoadLines(service) + "\n" + WorktreeKeptLines()
-                + TaskOverview.Text(service.Board, service.Now, id => WorkspaceNameOf(id) ?? "", Busy, t => service.DeliveryOf(t).Shipping, service.StateOf)),
+            // A project's assistant reads its own project only (step 2, TaskProjects.Scope); anyone may read one project with
+            // --project <name>, and an assistant may not read another's.
+            ["overview"] => Overview(service, assistant.Bind(ProjectById)),
+            ["overview", "--project", var name] => assistant.HasValue
+                ? ControlReply.Fail("An assistant's task overview is its own project's already; it takes no --project.")
+                : TaskProjects.Named(manager.State.Projects, name).Match(project => Overview(service, project),
+                    () => ControlReply.Fail($"There is no project named '{name}'. `project list` lists them.")),
+            // A flag in the text's place (`project-next --project` with nothing after it) is a mistyped form, not a list.
+            ["project-next", var text] when !text.StartsWith("--", StringComparison.Ordinal) => ProjectNextCommand(service, assistant, text, Maybe<string>.None),
+            ["project-next", var text, "--project", var name] => ProjectNextCommand(service, assistant, text, name),
+            ["project-next", "--project", var name, var text] => ProjectNextCommand(service, assistant, text, name),
             ["show", var id] => service.Board.Find(id).Match(t => Success(Listed(t)), ControlReply.Fail),
             ["add", .. var more] => TaskAdd(service, more, from),
             // A task Claude is still working on refuses a plain close (task 37cd7081, TaskBoard.Close), and the refusal
@@ -462,20 +476,20 @@ public sealed partial class RemoteControl
     // The manager's `task ask` and `task answered` (ManagerQuestion): the record ManagerQuestion worked out is stored, and
     // the reply is the question now open (null once answered), so the manager sees what the user sees. Storing the
     // record raises the state's change, which repaints the manager line on the bar and in the panel.
-    ControlReply ManagerAsked(Result<ManagerRecord> record) => record.Match(
+    ControlReply ManagerAsked(Maybe<Guid> assistant, Result<ManagerRecord> record) => record.Match(
         kept =>
         {
-            manager.SetManagerSession(kept);
+            StoreManagerRecord(assistant, kept);
             return Success(new { managerQuestion = kept.Question, askedAt = kept.AskedAt });
         },
         ControlReply.Fail);
 
     // The manager's `task ask - --task <id>`: the task found by its id or prefix (an unknown or ambiguous one refuses, and
     // nothing is stored), then the question tied to it. A closed task refuses too: the line would clear at the next tick.
-    ControlReply ManagerAskedAbout(TaskService service, string question, string about) =>
-        ManagerAsked(service.Board.Find(about)
+    ControlReply ManagerAskedAbout(TaskService service, Maybe<Guid> assistant, string question, string about) =>
+        ManagerAsked(assistant, service.Board.Find(about)
             .Ensure(task => task.IsOpen, $"Task {about} is closed: there is nothing left to answer on it, so ask without --task")
-            .Bind(task => ManagerQuestion.Ask(Maybe.From(manager.State.Manager), question, service.Now, task.Id)));
+            .Bind(task => ManagerQuestion.Ask(Maybe.From(ManagerRecordOf(assistant)), question, service.Now, task.Id)));
 
     // `task stats [--days <n>]` (TaskStats): what the panel's Stats view draws, as JSON. Each task is its id, title and
     // status, so a caller can `task show` or `task go` any of them; the median is in hours, rounded to a tenth.

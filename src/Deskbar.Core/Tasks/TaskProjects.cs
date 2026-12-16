@@ -109,6 +109,27 @@ public static class TaskProjects
     public static IReadOnlyList<TaskProject> WithSuggested(IReadOnlyList<TaskProject> projects, IReadOnlyList<ProjectSuggestion> suggestions, Func<Guid> newId) =>
         [.. projects, .. suggestions.Where(s => s.Adds).Select(s => new TaskProject(newId(), s.Name, s.Workspaces))];
 
+    /// <summary>
+    /// The board limited to one project (step 2, the project assistants): the tasks filed under one of the project's
+    /// workspaces. What an assistant's `task overview`, its wakes and the inspector's share for it read. A subtask whose
+    /// parent is in another project stays (TaskOverview then shows it at the top level, as it does for any lone subtask).
+    /// </summary>
+    public static TaskBoard Scope(TaskBoard board, TaskProject project) =>
+        new(board.Tasks.Where(t => t.WorkspaceId.Map(project.Workspaces.Contains).GetValueOrDefault(false)).ToArray());
+
+    /// <summary>The most characters `task project-next` keeps: a short list for one line of the Inbox, not a report.</summary>
+    public const int ProjectNextLimit = 300;
+
+    /// <summary>
+    /// The do-next text as stored: trimmed, its lines joined with " / " (the project line draws one block of text) and cut
+    /// at <see cref="ProjectNextLimit"/> with an ellipsis.
+    /// </summary>
+    public static string ProjectNextText(string text)
+    {
+        var joined = string.Join(" / ", text.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0));
+        return joined.Length <= ProjectNextLimit ? joined : joined[..(ProjectNextLimit - 1)].TrimEnd() + "\u2026";
+    }
+
     static string NoSuch(IReadOnlyList<TaskProject> projects, string name) =>
         projects.Count == 0
             ? $"There is no project named '{name}'; there are no projects yet. `project set <name> <workspace>...` makes one."
@@ -126,3 +147,9 @@ public sealed record TaskProject(Guid Id, string Name, IReadOnlyList<Guid> Works
 /// and why, and whether it is added at all (not when the name exists already or no workspace was found).
 /// </summary>
 public sealed record ProjectSuggestion(string Name, IReadOnlyList<Guid> Workspaces, IReadOnlyList<string> Skipped, bool Adds);
+
+/// <summary>
+/// A project's do-next list as its assistant last wrote it with `task project-next -` (AppState.ProjectNext): the text,
+/// already shortened (TaskProjects.ProjectNextText), and when it was written, for its age on the project's line.
+/// </summary>
+public sealed record ProjectNext(string Text, DateTimeOffset At);
