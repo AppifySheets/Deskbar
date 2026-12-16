@@ -87,15 +87,26 @@ public sealed partial class RemoteControl
             // Before the keep-warm split too: a round's Stop names the session's scheduled prompts like any other
             // (ScheduledHeard), and a cron of a session idle under keep-warm must still not pass for the user.
             .Tap(found => ScheduledHeard(found.hook))
-            // A KEEP-WARM ROUND'S HOOK (task c7626c04, KeptWarm below) is answered here, before every rule that follows:
-            // none of them may see it, since each would take the round for a turn of work (a reply, a turn begun or
-            // ended, a question settled, a nudge, a delivery, a blink).
             // A SESSION THIS PC RUNS FOR A TASK ON THE PAIRED PC (remote sessions step 4, plan
             // docs/superpowers/plans/2026-12-10-remote-sessions-step4.md): this PC has no task for it, so none of the rules
             // below may see its hook here. The hook goes to the paired PC, whose rules run it against the task (Hosted
-            // answers Pending and the caller polls), or, when it cannot go, gets the quiet answer step 3 gave. After the
-            // keep-warm split on purpose: a keep-warm round is this PC's own business and must not reach the task as a turn.
-            .Match(found => KeptWarm(found.hook, found.request.From)
+            // answers Pending and the caller polls), or, when it cannot go, gets the quiet answer step 3 gave.
+            // A KEEP-WARM ROUND'S HOOK (task c7626c04, KeptWarm below) is answered here, before every rule that follows:
+            // none of them may see it, since each would take the round for a turn of work (a reply, a turn begun or
+            // ended, a question settled, a nudge, a delivery, a blink).
+            // THE HOSTED RELAY COMES FIRST (task de76f36f). A hosted session's keep-warm round is the paired PC's: it judges
+            // the round, sends it here (HostedActKind.KeepWarm) and ends it when the round's Stop reaches it, through its
+            // own KeptWarm, which then keeps the round from its task. Split here first, the round's marked prompt set a
+            // turn mark on THIS PC's desk (KeepWarmDesk.Prompted needs no round of its own), the Stop that followed was
+            // taken for this PC's own round and answered quietly, and the client never heard it. Measured on 2026-12-16:
+            // every round IT-PC094 ran for session 9fdb2501 overnight ended "got no reply within 5 minutes", so each was
+            // measured only by the server's timeout and its session left running for the whole five minutes. This PC
+            // never keeps a hosted session warm itself (it has no task for it). One exception keeps its own round first:
+            // the relay also holds a hook by its FOLDER while a hosted launch there has not printed its id yet
+            // (RemoteHosting's held branch), so a round of this PC's own in that folder would lose its start and marked
+            // prompt to the hold and its Stop would reach Heard as real work. OwnRoundHook catches that, and only while a
+            // round of this PC's own is in flight, so a hosted session's hooks always go on.
+            .Match(found => OwnRoundHook(found.hook, found.request.From) && KeptWarm(found.hook, found.request.From)
                 ? Quiet
                 : HostedHook(found.hook.SessionId, Folder(found.request.From) ?? Folder(found.hook.Folder), rest)
                     // A hosted session's Stop, the user's prompt, its end or a resume settle the question this PC holds for
@@ -106,7 +117,20 @@ public sealed partial class RemoteControl
                         QuestionsSettledBy(found.hook);
                         return reply;
                     })
-                    .GetValueOrDefault(() => Heard(found.request, found.hook)), ControlReply.Fail);
+                    .GetValueOrDefault(() => KeptWarm(found.hook, found.request.From) ? Quiet : Heard(found.request, found.hook)),
+                ControlReply.Fail);
+
+    // Whether this hook belongs to a keep-warm round THIS PC has in flight (task de76f36f, see ClaudeHook): its session
+    // or copy is the round's, its turn is a round's, it is the round's resume or fork, or it is a marked prompt in the
+    // round's folder while the copy's id is not known yet (the prompt that teaches it, KeepWarmDesk.Prompted). Nothing
+    // without a round in flight here, so on a server a hosted session's round, which is the client's, never matches.
+    bool OwnRoundHook(ClaudeHookEvent hook, string? from) =>
+        taskSessions?.KeepWarm is { InFlight: { HasValue: true } inFlight } desk
+        && (desk.Touches(hook.SessionId)
+            || RoundStarting(hook, from)
+            || (hook.Event == "UserPromptSubmit" && inFlight.Value is { Resumed: true, Copy.HasValue: false } call
+                && hook.Prompt.Map(SessionBriefing.OnlyKeepWarm).GetValueOrDefault(false)
+                && (Folder(from) ?? Folder(hook.Folder)) is { } folder && FolderPath.Same(call.Folder, folder, LongPath)));
 
     // The answer for a hosted session's hook (TaskSessionCommands.Hosted); none for every other session's.
     Maybe<ControlReply> HostedHook(string? sessionId, string? folder, IReadOnlyList<string> rest) =>
