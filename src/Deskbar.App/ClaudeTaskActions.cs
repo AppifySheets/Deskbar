@@ -2016,12 +2016,12 @@ public sealed class ClaudeTaskActions : IDisposable
         {
             if (quiet && failed is not null) failed(error);
             else if (quiet) QuietStartFailed(task.Id, folder, error);
-            else StartFailed(task.Id, folder, error);
+            else StartFailed(task.Id, folder, error, trust);
         }
         // A picked folder is trusted first (see the header, task f77ad68c), off the UI thread like every other write of
         // the trust (the file is a few hundred kilobytes and may be busy), and only then runs `claude --bg`, so the start
         // reads the yes. A folder already trusted is only read. A trust that cannot be written is traced and the start
-        // goes ahead anyway: its own "not trusted" failure then offers the terminal, as before.
+        // goes ahead anyway: its own "not trusted" failure then offers the terminal, as before (StartFailed's `trusted`).
         // BACK ON THE UI THREAD BEFORE THE START (review): ClaudeSessions.Start's synchronous part touches state that
         // lives on the UI thread alone (its launching set, the board through EndHold), so it must never run on the pool
         // thread the trust was written on.
@@ -2077,8 +2077,9 @@ public sealed class ClaudeTaskActions : IDisposable
 
     // No Claude Code at all comes first (see the header): the install question instead of the failure. Otherwise Claude's
     // words in the thread; an untrusted folder (measured: "Workspace not trusted. Run `claude` in <folder> once
-    // and accept the trust prompt, then retry.") also offers the terminal in which Petre can trust it, running the task's
-    // own session (task f77ad68c), so what he types there after the trust is about the task. Any other failure
+    // and accept the trust prompt, then retry.") is asked on the task instead (Deskbar task 9b507251, TrustQuestion, see
+    // AskTrust); only a task already waiting on another question still gets the message box offering the terminal in which
+    // Petre can trust it, running the task's own session (task f77ad68c). Any other failure
     // (`claude` missing from the PATH, say) is also told to him at once (final review, item 12): Start answered
     // "under way" a moment ago, and a failure that only reaches the thread looks like nothing happened.
     // A start that waited in the queue and then failed (OfferWhenRoom, the add box's No at the reserve): told the loud way
@@ -2095,7 +2096,10 @@ public sealed class ClaudeTaskActions : IDisposable
         StartFailed(taskId, folder, error);
     }
 
-    void StartFailed(Guid taskId, string folder, string error)
+    // `trusted`: the start had just written the folder's trust (Start's `trust`). Refused as untrusted all the same, the
+    // write did not reach the file Claude reads (review of Deskbar task 9b507251: `.claude.json` busy, missing or in another
+    // config folder), so asking again would only bring the same question back: the terminal is offered instead.
+    void StartFailed(Guid taskId, string folder, string error, bool trusted = false)
     {
         if (!seams.ClaudeInstalled())
         {
@@ -2118,8 +2122,14 @@ public sealed class ClaudeTaskActions : IDisposable
             Say(taskId, error);
             return;
         }
+        var untrusted = error.Contains("not trusted", StringComparison.OrdinalIgnoreCase);
+        // AN UNTRUSTED FOLDER IS ASKED ON THE TASK (Deskbar task 9b507251, TrustQuestion): Yes trusts it and starts again
+        // (AnswerTrust), No leaves the task unstarted; no message box. The question carries Claude's words, so the thread
+        // gets no separate "Could not start" line. Only while the task waits on no other question: a session's own `task
+        // ask` or a hand-over must not be replaced, so such a task still gets the terminal's message box below.
+        if (untrusted && !trusted && AskTrust(taskId, folder, error)) return;
         Say(taskId, $"Could not start a Claude session in {folder}:\n\n{error}");
-        if (!error.Contains("not trusted", StringComparison.OrdinalIgnoreCase))
+        if (!untrusted)
         {
             seams.Tell($"Deskbar could not start a Claude session in {folder}:\n\n{error}");
             return;
@@ -2128,6 +2138,56 @@ public sealed class ClaudeTaskActions : IDisposable
         Current(taskId).Tap(task => TrustTerminal(folder, task.WorkspaceId, ClaudeStart.TerminalJoin(taskId))
             .TapError(e => SayAndTell(taskId, e)));
     }
+
+    // The trust question asked on the task (TrustQuestion), when the task waits on no other question; false when it was
+    // not asked, so the caller falls back to the terminal's message box.
+    bool AskTrust(Guid taskId, string folder, string error)
+    {
+        if (Current(taskId) is not { HasValue: true } task || !task.Value.IsOpen || task.Value.Question.HasValue) return false;
+        return tasks.Ask(taskId, Core.Tasks.TrustQuestion.Text(folder, error), TaskComment.DeskbarAuthor, Core.Tasks.TrustQuestion.Options)
+            .Tap(() => trace?.Invoke($"claude actions: task {taskId} asks whether to trust {folder}"))
+            .TapError(e => trace?.Invoke($"claude actions: trust question on {taskId} not asked: {e}"))
+            .IsSuccess;
+    }
+
+    /// <summary>
+    /// A click on an answer button (TasksBoard's deskbarAnswer): a value when the task asks the trust question and the
+    /// option is one of its two buttons, none for any other question or words, which go on as the person's comment.
+    /// Yes settles the question and starts the task again in the question's folder with <c>trust</c>, so the folder is
+    /// written trusted before `claude --bg` runs (Start, TrustBeforeStart); the button is Petre's pick of that folder.
+    /// No settles it and starts nothing.
+    /// <para>
+    /// Settling hands a task to Claude in progress (TaskBoard.SettleQuestion), which fits a question a live session waits
+    /// on, not a task that has none (review of Deskbar task 9b507251). So No, and a Yes whose start fails, put it back in
+    /// the backlog and on Petre (Unstarted). The restart is quiet, as a start already clicked once: no terminal attached
+    /// (no clicked start attaches one, task 4bbdcaf7) and no setup offer again; its failure goes the loud way, StartFailed,
+    /// with `trusted`, so a trust that was not written offers the terminal instead of the same question.
+    /// </para>
+    /// </summary>
+    public Maybe<Result> AnswerTrust(Guid taskId, string option) =>
+        Current(taskId).Bind(task => Core.Tasks.TrustQuestion.Chosen(task, option).Bind(yes => Core.Tasks.TrustQuestion.FolderOf(task).Map(folder =>
+        {
+            tasks.SettleQuestion(new Settlement(task.Id, task.Question.Value, yes ? Core.Tasks.TrustQuestion.Trusted(folder) : Core.Tasks.TrustQuestion.Declined, []));
+            if (!yes)
+            {
+                Unstarted(task.Id);
+                return Result.Success();
+            }
+            // Settled first, so the start finds the task waiting on nothing.
+            return Start(Current(task.Id).GetValueOrDefault(task), folder, quiet: true, background: true, clicked: true, trust: true, claim: true,
+                    failed: error =>
+                    {
+                        Unstarted(task.Id);
+                        StartFailed(task.Id, folder, error, trusted: true);
+                    })
+                .TapError(_ => Unstarted(task.Id));
+        })));
+
+    // A task left with no session after the trust question: back in the backlog, on Petre.
+    void Unstarted(Guid taskId) =>
+        tasks.SetStatus(taskId, Deskbar.Core.Tasks.TaskStatus.Backlog)
+            .Bind(() => tasks.Assign(taskId, Assignee.Me))
+            .TapError(e => trace?.Invoke($"claude actions: task {taskId} not put back unstarted after the trust question: {e}"));
 
     /// <summary>
     /// The untrusted folder's offer without a task, for the manager session (ManagerActions): Claude's words and
