@@ -14,7 +14,8 @@ public class ProjectAssistantTests
 
     [Fact]
     public void The_assistant_folder_is_the_project_id_under_the_manager_folder() =>
-        Assert.Equal(@"C:\state\manager\0f8fad5bd9cb469fa16570867728950e", ManagerSession.AssistantFolderIn(@"C:\state", Project));
+        // Path.Combine, so the separator is the platform's (CI runs Core's tests on Linux too).
+        Assert.Equal(Path.Combine("state", "manager", "0f8fad5bd9cb469fa16570867728950e"), ManagerSession.AssistantFolderIn("state", Project));
 
     [Theory]
     [InlineData(@"C:\state\manager\0f8fad5bd9cb469fa16570867728950e")]
