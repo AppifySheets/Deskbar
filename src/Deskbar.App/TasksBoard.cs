@@ -344,7 +344,8 @@ public sealed partial class TasksBoard : IDisposable
     // THE ASSISTANT SHOWN ON THE MANAGER PAGE (step 2 of the project assistant design; App.Assistants.cs): its day record,
     // for the page's messages and the redraw key. None while no assistant has been opened.
     internal Func<ManagerRecord?>? ShownManager { get; init; }
-    ManagerRecord? ShownRecord => ShownManager?.Invoke();
+    // A board with no assistant host wired (a test rig) shows the single manager's record, as before step 2.
+    ManagerRecord? ShownRecord => ShownManager is { } shown ? shown() : manager.State.Manager;
 
     // A project's assistant opened from its line (the Assistant action), and "What else do I need to do here" asked of it
     // (App.OpenAssistant, App.AskAssistant). A refusal is said in a message box, as the Manager button said its own.
