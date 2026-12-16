@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Better project lines in the Inbox</title>
+<meta name="claude:search" content="Mockups of the project lines at the top of Deskbar's tasks panel Inbox: today's line next to three redesigns (kind chips with ages, questions answered in place, and a three-column card), with a list of smaller ideas to pick from.">
+<style>
+:root{color-scheme:dark;--bg:#0b0d12;--ink:#eef1f6}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Segoe UI",system-ui,sans-serif;overflow-x:clip}
+main{max-width:1820px;margin:auto;padding:20px 16px 48px}
+a{color:#8ab4ff}
+h1{font-size:32px;line-height:1.1;margin:6px 0 10px;font-weight:700}
+h2{font-size:21px;margin:34px 0 8px}
+p,li{max-width:92ch;color:#c9d0db}
+p{margin:0 0 8px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,430px),1fr));gap:18px;margin-top:16px;align-items:start}
+.opt h3{margin:0;font-size:17px}
+.opt .why{font-size:13.5px;color:#aab4c4;margin:3px 0 10px;min-height:62px}
+.opt.rec .pn{outline:2px solid #4dd4ff}
+.tag{display:inline-block;background:#4dd4ff;color:#06222c;font-size:12px;font-weight:600;border-radius:99px;padding:0 8px;margin-left:6px;vertical-align:2px}
+.note{font-size:13px;color:#8a94a6}
+
+/* The panel. Colours are InboxLook's (InboxMarks.cs). */
+.pn{background:#0f1218;border-radius:10px;padding:8px 0 10px;width:430px;max-width:100%;overflow:hidden;font-size:13px}
+.prj{margin:0 10px 0 6px;padding:6px 0 6px}
+.prj+.prj{border-top:1px solid #232a36;margin-top:4px;padding-top:9px}
+.hd{display:flex;align-items:baseline;gap:8px;padding:2px 4px;border-radius:5px;white-space:nowrap}
+.hd:hover{background:#161a22}
+.chev{color:#8a94a6;width:10px;font-size:10px}
+.nm{font-weight:700;font-size:14px}
+.n{color:#8a94a6;font-size:12px}
+.wt{color:#ffc25a;font-size:12px;overflow:hidden;text-overflow:ellipsis}
+.dn{display:flex;gap:6px;padding:1px 6px 1px 4px;margin-left:14px;border-radius:5px;white-space:nowrap}
+.dn:hover{background:#161a22}
+.vb{color:#ffc25a;font-weight:600;width:58px;flex:none;font-size:12px}
+.tt{color:#b6becc;overflow:hidden;text-overflow:ellipsis;font-size:12px}
+.acts{margin:4px 0 0 14px;display:flex;flex-wrap:wrap;gap:6px}
+.btn{border:1px solid #3b4455;border-radius:8px;padding:2px 9px;font-size:12px;color:#eef1f6;background:none;font:inherit;font-size:12px}
+.btn b{margin-left:5px}
+.btn.q{color:#8a94a6}
+.sticky{border-top:1px solid #232a36;margin:6px 10px 0 6px;padding-top:5px;display:flex;gap:8px;align-items:center;color:#8a94a6}
+.dot{width:8px;height:8px;border-radius:50%;background:#ff6b6b}
+
+/* Option A: kind chips and ages */
+.chips{display:flex;gap:5px;margin-left:auto}
+.ch{font-size:11.5px;border-radius:99px;padding:0 8px;line-height:19px;font-weight:600;white-space:nowrap;cursor:pointer}
+.ch.q{background:#3a2c12;color:#ffc25a}
+.ch.m{background:#1b2a44;color:#8ab4ff}
+.ch.d{background:#173326;color:#7fd6a0}
+.ch.on{outline:1.5px solid currentColor}
+.ln{display:grid;grid-template-columns:16px 1fr auto;gap:7px;margin-left:14px;padding:3px 6px 3px 4px;border-radius:6px;align-items:start}
+.ln:hover{background:#161a22}
+.ic{width:16px;height:16px;border-radius:4px;display:grid;place-items:center;font-size:10px;font-weight:700;margin-top:1px}
+.ic.q{background:#3a2c12;color:#ffc25a}.ic.m{background:#1b2a44;color:#8ab4ff}.ic.d{background:#173326;color:#7fd6a0}
+.t1{color:#eef1f6;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.t2{color:#8a94a6;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.age{font-size:11.5px;color:#8a94a6;padding-top:1px;white-space:nowrap}
+.age.old{color:#ff86b4;font-weight:600}
+.more{margin-left:37px;font-size:11.5px;color:#8ab4ff;padding:1px 0}
+
+/* Option B: answer in place */
+.ask{margin:3px 0 4px 14px;padding:6px 8px 7px;border-radius:8px;background:#161a22;border-left:2px solid #ffc25a}
+.ask .t1{white-space:normal}
+.ask .q2{color:#b6becc;font-size:12px;margin:2px 0 5px}
+.opts{display:flex;flex-wrap:wrap;gap:5px}
+.op{border:1px solid #3b4455;border-radius:7px;padding:1px 8px;font-size:11.5px;color:#eef1f6;background:#1f2531}
+.op.rec{border-color:#ffc25a;color:#ffc25a}
+.op.lnk{border:0;background:none;color:#8ab4ff;padding-left:2px}
+.slim{display:flex;gap:8px;align-items:center;margin:3px 0 0 14px;padding:4px 8px;border-radius:7px;background:#161a22;font-size:12px;color:#b6becc}
+.slim b{color:#eef1f6;font-weight:600;flex:none}
+.slim .go{margin-left:auto;color:#8ab4ff;white-space:nowrap}
+
+/* Option C: three columns */
+.card{margin:0 8px 8px;border:1px solid #232a36;border-radius:10px;padding:7px 9px 8px;background:#12161d}
+.card .hd{padding:0 0 5px}
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.col{border-radius:7px;padding:5px 6px;background:#161a22}
+.col h4{margin:0 0 3px;font-size:11.5px;font-weight:600;display:flex;justify-content:space-between}
+.col.q h4{color:#ffc25a}.col.m h4{color:#8ab4ff}.col.d h4{color:#7fd6a0}
+.col .it{font-size:11.5px;color:#b6becc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.45}
+.col .cta{margin-top:4px;font-size:11.5px;color:#eef1f6;border:1px solid #3b4455;border-radius:6px;padding:0 6px;display:inline-block}
+.col.empty{opacity:.45}
+.folded{display:flex;flex-wrap:wrap;gap:6px;margin:2px 8px 0}
+.fp{border:1px solid #232a36;border-radius:8px;padding:3px 8px;font-size:12px;display:flex;gap:6px;align-items:center}
+.fp b{font-weight:700}
+
+.ideas{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:10px 22px;padding:0;list-style:none}
+.ideas li{border-top:1px solid #232a36;padding-top:8px;font-size:14px}
+.ideas li strong{color:#eef1f6;display:block;font-size:15px}
+</style></head><body><main>
+<p class="note"><a href="https://deskbar.app/task#e72c3610-0e61-4444-9ebb-5a9d51e39e71">Deskbar task e72c3610</a> · mockup, 2026-12-16 · sample tasks are taken from the screenshot</p>
+<h1>Better project lines at the top of the Inbox</h1>
+<p>Today each project line says how much waits on you, repeats the word "Answer" three times, shows task titles cut off mid-sentence, and gives one action (Merge commands) whose count the head already said. It does not say what Claude actually asked, how long it has waited, or anything you can do about the deploys. Below are today's line and three ways to make it better. They mix: A's chips and ages fit on top of B or C.</p>
+
+<div class="cols">
+
+<section class="opt">
+<h3>Today</h3>
+<p class="why">Verb column repeats one word; titles are cut; "1 to merge" and "Merge commands 1" say the same thing; 10 deploys have no action; "38" is the lines in this tab, which is not what waits on you.</p>
+<div class="pn" id="today"></div>
+</section>
+
+<section class="opt rec">
+<h3>A. Kind chips, the question, ages <span class="tag">recommended</span></h3>
+<p class="why">The head's run-on count becomes three coloured chips; a click on a chip shows only that kind of the project's tasks, and the merge chip opens Merge commands. Each line gets a kind mark in place of the verb, the question Claude asked under the title, and how long it has waited, rose once over a day.</p>
+<div class="pn" id="optA"></div>
+</section>
+
+<section class="opt">
+<h3>B. Answer in place</h3>
+<p class="why">The oldest question is open on the line itself, with the buttons its session gave it, so a pick is one click without opening the task. The rest stay one line each. Questions with no buttons get Reply, which opens the page as today.</p>
+<div class="pn" id="optB"></div>
+</section>
+
+<section class="opt">
+<h3>C. Three columns</h3>
+<p class="why">Each project with something waiting is a small card: questions, merges, deploys side by side, the first titles under each and the action at the bottom of its column. Projects with nothing waiting fold into one row of name chips.</p>
+<div class="pn" id="optC"></div>
+</section>
+
+</div>
+
+<h2>Smaller ideas, each one on its own</h2>
+<ul class="ideas" id="ideas"></ul>
+</main>
+<script>
+{
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// Sample data: the three projects in the screenshot, with the question each session asked (made up where the screenshot had none).
+const P=[
+ {nm:'Gepha',n:9,q:8,m:1,d:0,items:[
+  {k:'q',t:'what is credit-notes used for?',s:'Answered: stock email secret, expires Dec 26',a:'3d',old:1},
+  {k:'q',t:'Move ImediL onto the modern insurance host',s:'Ran on IT-PC094 and ended: restart it?',a:'20h'},
+  {k:'m',t:'Phase 1a: warehouse contracts project without EF',s:'PR 719 green, waits for your merge',a:'2h'},
+  {k:'q',t:'Deskbar: answer the folder trust question on the task',s:'Trust question built; review before the PR?',a:'40m'}]},
+ {nm:'EuroCredit',n:12,q:7,m:1,d:0,items:[
+  {k:'q',t:'კლიენტების ჩარიცხვები ავტომატურად მათ ანგარიშებზე',s:'დიზაინი მზადაა, ელოდება დადასტურებას',a:'2d',old:1},
+  {k:'q',t:'ავტომატური დადასტურება ინტერნეტ ბანკში დავალებების',s:'ბანკების პასუხს ველი: API-ით ხელმოწერა შეიძლება?',a:'1d',old:1},
+  {k:'m',t:'Online create rollback empty 500',s:'PR 294 green; fast-forward waits on you',a:'5h'},
+  {k:'q',t:'Flitt-like and keepz.me-like payment services',s:'Waiting for the goal: loan payments or else?',a:'4h'}]},
+ {nm:'iam.ge',n:38,q:26,m:4,d:10,items:[
+  {k:'q',t:'iam.ge PRs',s:'Merge loop for 7 PRs handed over, no migrations',a:'1d',old:1},
+  {k:'q',t:'when creating prs that have mockups, include mockups, maybe even actual images',s:'Script and rule written; review before the PR?',a:'6h'},
+  {k:'d',t:'Lab PDF from email not read yet',s:'Released 2026.12.16.16; back office still on .59',a:'3h'},
+  {k:'q',t:'very important announcement - problem reporting. tell them screenshot, video, or voice',s:'Retaking the pictures in the light look',a:'1h'}]}];
+const word={q:'question',m:'to merge',d:'to deploy'};
+const verb={q:'Answer',m:'Merge',d:'Deploy'};
+const mark={q:'?',m:'M',d:'D'};
+const counts=p=>['q','m','d'].filter(k=>p[k]>0);
+
+// Today: what TasksWindow.Projects.cs draws.
+document.getElementById('today').innerHTML=P.map(p=>`<div class="prj">
+ <div class="hd"><span class="chev">▾</span><span class="nm">${esc(p.nm)}</span><span class="n">${p.n}</span>
+ <span class="wt">${counts(p).map(k=>p[k]+' '+(k=='q'?(p[k]==1?'question':'questions'):word[k])).join(' · ')}</span></div>
+ ${p.items.filter(i=>i.k=='q').slice(0,3).map(i=>`<div class="dn"><span class="vb">Answer</span><span class="tt">${esc(i.t)}</span></div>`).join('')}
+ <div class="acts"><button class="btn${p.m?'':' q'}">Merge commands<b>${p.m}</b></button></div></div>`).join('')
+ +`<div class="sticky"><span class="dot"></span><b style="color:#eef1f6">iam.ge</b> 38</div>`;
+
+// A: chips in the head, a kind mark, the question, the age.
+document.getElementById('optA').innerHTML=P.map((p,ix)=>`<div class="prj">
+ <div class="hd"><span class="chev">▾</span><span class="nm">${esc(p.nm)}</span>
+ <span class="chips">${counts(p).map(k=>`<span class="ch ${k}${ix==2&&k=='d'?' on':''}" title="${k=='m'?'Opens Merge commands':'Shows only these'}">${p[k]} ${k=='q'?(p[k]==1?'question':'questions'):word[k]}</span>`).join('')}</span></div>
+ ${(ix==2?p.items.filter(i=>i.k=='d'):p.items.slice(0,3)).map(i=>`<div class="ln"><span class="ic ${i.k}">${mark[i.k]}</span>
+  <div><div class="t1">${esc(i.t)}</div><div class="t2">${esc(i.s)}</div></div><span class="age${i.old?' old':''}">${i.a}</span></div>`).join('')}
+ ${ix==2?'<div class="more">9 more to deploy · Redeploy portal (6 wait on it)</div>':`<div class="more">${p.q+p.m+p.d-3} more</div>`}
+ </div>`).join('')
+ +'<p class="note" style="margin:6px 12px 0">iam.ge has its "to deploy" chip pressed: the list shows only what waits for a deploy, and the line under it offers the deploy most of them wait on.</p>';
+
+// B: the oldest question open with its buttons.
+const optsFor={Gepha:['Clear, close it','Remind me Dec 24'],EuroCredit:['Approve the design','Change something'],'iam.ge':['Start the loop','Show the 7 first']};
+document.getElementById('optB').innerHTML=P.map(p=>{
+ const first=p.items.find(i=>i.k=='q'), rest=p.items.filter(i=>i!==first).slice(0,2);
+ return `<div class="prj">
+ <div class="hd"><span class="chev">▾</span><span class="nm">${esc(p.nm)}</span><span class="wt">${counts(p).map(k=>p[k]+' '+(k=='q'?'questions':word[k])).join(' · ')}</span></div>
+ <div class="ask"><div class="t1">${esc(first.t)} <span class="age old" style="float:right">${first.a}</span></div>
+  <div class="q2">${esc(first.s)}</div>
+  <div class="opts">${optsFor[p.nm].map((o,i)=>`<span class="op${i==0?' rec':''}">${esc(o)}</span>`).join('')}<span class="op lnk">Reply…</span><span class="op lnk">Later</span></div></div>
+ ${rest.map(i=>`<div class="slim"><b>${verb[i.k]}</b><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(i.t)}</span><span class="go">${i.a}</span></div>`).join('')}
+ </div>`}).join('');
+
+// C: a card per project with three columns, and the quiet ones folded into chips.
+document.getElementById('optC').innerHTML=P.map(p=>`<div class="card">
+ <div class="hd"><span class="chev">▾</span><span class="nm">${esc(p.nm)}</span><span class="n">oldest ${p.items[0].a}</span></div>
+ <div class="three">${['q','m','d'].map(k=>{const its=p.items.filter(i=>i.k==k);
+  return `<div class="col ${k}${p[k]?'':' empty'}"><h4><span>${k=='q'?'Questions':k=='m'?'Merge':'Deploy'}</span><span>${p[k]}</span></h4>
+  ${its.slice(0,2).map(i=>`<div class="it">${esc(i.t)}</div>`).join('')}
+  ${p[k]?`<span class="cta">${k=='q'?'Answer next':k=='m'?'Merge commands':'Redeploy…'}</span>`:''}</div>`}).join('')}</div></div>`).join('')
+ +`<div class="folded">${[['Deskbar',0],['Infra',0],['Personal',0]].map(f=>`<span class="fp"><b>${f[0]}</b><span class="n">nothing waits</span></span>`).join('')}</div>`;
+
+// The smaller ideas.
+const ideas=[
+ ['Say what was asked, not only the title','The status line or the question itself under each title. "iam.ge PRs" says nothing; "Merge loop for 7 PRs handed over" says what to do.'],
+ ['Age on every line, rose after a day','The project head can carry the oldest wait ("oldest 3d") so a quiet project with one old question still stands out.'],
+ ['Drop "Answer" as a word','A small kind mark (?, M, D) in the colours the bar\'s kind buttons already use, and the title gets those 58 pixels back.'],
+ ['One action per kind, always in the same place','Questions: Answer next (opens the oldest). Merges: Merge commands. Deploys: the deploy most of them wait on, from the tasks\' deploy recipes. A kind with nothing waiting draws no button, rather than a grey "0".'],
+ ['The count next to the name should be what waits','"iam.ge 38" counts the project\'s lines in this tab; the chips already say what waits, so the bare number can go, or move into the tooltip.'],
+ ['Order projects by their oldest wait','Not by the order in Settings: the project with the longest-waiting question rises to the top, and one with nothing waiting sinks and folds to a chip.'],
+ ['A deploy groups by what gets deployed','Ten tasks waiting on one portal redeploy are one thing to do, not ten. Group them under "Redeploy portal (6)" with the tasks behind a disclosure.'],
+ ['Look again at the second iam.ge head','The red-dotted iam.ge line at the bottom of the screenshot repeats the head above it. If it is the sticky copy, a short do-next list or a card leaves it nothing to add; if it is a second group, it should say why it is apart.'],
+];
+document.getElementById('ideas').innerHTML=ideas.map(([h,b])=>`<li><strong>${esc(h)}</strong>${esc(b)}</li>`).join('');
+}
+</script>
+</body></html>
