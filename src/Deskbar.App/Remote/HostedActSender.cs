@@ -287,6 +287,21 @@ public sealed class HostedActSender : IDisposable
             // e326bbe7): ReopenHosted opens it again once the old one has gone.
             id => ReopenWindow?.Invoke(id, session.Id));
 
+    /// <summary>
+    /// Phone on a hosted session's line (Deskbar task c1c2d155): Remote Control turned on in it by its server
+    /// (HostedSessionActs.RemoteControlOn), and the session's claude.ai link, or why not. A server that does not list
+    /// LinkFeatures.RemoteControl (an older one) is refused here without asking. Call and complete on the UI thread.
+    /// </summary>
+    public async Task<Result<string>> RemoteControlOn(Guid taskId, TaskSession session)
+    {
+        if (!session.Host.HasValue || link.Servers.FirstOrDefault(s => s.Id == session.Host.Value) is not { } server)
+            return Result.Failure<string>("the other PC is not connected");
+        if (!server.Offers(LinkFeatures.RemoteControl))
+            return Result.Failure<string>($"Deskbar on {MachineOf(session.Host.Value)} is older and cannot do it yet: it can once it has updated");
+        var answer = await Ask(taskId, session, HostedActKind.RemoteControl, "", SessionRemoteControl.Longest);
+        return answer.Bind(done => done.Link is { Length: > 0 } page ? Result.Success(page) : Result.Failure<string>("the other PC sent no link"));
+    }
+
     /// <summary>The Stop button for a hosted session: its turn stopped on the server, the session kept idle.</summary>
     public Result Stop(Guid taskId, TaskSession session) => Once(taskId, session, HostedActKind.Stop);
 

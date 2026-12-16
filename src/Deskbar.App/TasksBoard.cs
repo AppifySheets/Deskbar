@@ -186,6 +186,8 @@ public sealed partial class TasksBoard : IDisposable
     // given the task and the session's id. None (the tests): no Compact or Clear buttons.
     readonly Func<TaskItem, string, Result>? compactSession;
     readonly Func<TaskItem, string, Result>? clearSession;
+    // A session line's Phone (Deskbar task c1c2d155): the App's ClaudeTaskActions.RemoteControlOn. None (the tests): no button.
+    readonly Func<TaskItem, string, Result>? remoteControlSession;
     // End and End all sessions (Deskbar-reports #32, mockup A): how many sessions End all sessions would end
     // (ClaudeTaskActions.Endable, for the menus' "End all sessions (N)") and the act (ClaudeTaskActions.EndSessions, a named
     // session or every one), the twin of `task end-sessions <id> [<session>]`. None (the tests): no End button, no item.
@@ -474,6 +476,7 @@ public sealed partial class TasksBoard : IDisposable
         Func<TaskSession, Maybe<string>>? transcriptOf = null, Action<Guid>? startClaudeInBackground = null,
         Func<TaskItem, bool>? stopsClaude = null, Func<TaskItem, Result>? stopClaude = null,
         Func<TaskItem, string, Result>? compactSession = null, Func<TaskItem, string, Result>? clearSession = null,
+        Func<TaskItem, string, Result>? remoteControlSession = null,
         Func<TaskItem, bool>? startsAnyway = null, Func<TaskItem, Result>? startAnyway = null,
         Func<TaskItem, bool>? holds = null, Func<TaskItem, Result>? hold = null, Func<TaskItem, bool>? takingMessage = null,
         Func<TaskItem, bool>? starting = null, Func<TaskItem, bool>? freshStart = null,
@@ -521,6 +524,7 @@ public sealed partial class TasksBoard : IDisposable
         this.holds = hold is null ? _ => false : holds ?? (_ => false);
         this.compactSession = compactSession;
         this.clearSession = clearSession;
+        this.remoteControlSession = remoteControlSession;
         this.stopClaude = stopClaude;
         this.stopsClaude = stopClaude is null ? _ => false : stopsClaude ?? (_ => true);
         this.pickFolder = pickFolder;
@@ -651,6 +655,9 @@ public sealed partial class TasksBoard : IDisposable
             // the task's line; how it went lands in the thread.
             CompactSession = compactSession is null ? null : (id, session) => SessionStep(id, session, compactSession),
             ClearSession = clearSession is null ? null : (id, session) => SessionStep(id, session, clearSession),
+            // Phone (Deskbar task c1c2d155): Remote Control turned on in the session; a refusal shows on the task's line, the
+            // link or why not lands in the thread.
+            RemoteControlSession = remoteControlSession is null ? null : (id, session) => SessionStep(id, session, remoteControlSession),
             // A session line's End and the menus' "End all sessions (N)" (Deskbar-reports #32): a refusal (nothing to end,
             // no such session) shows on the task's line, as Compact's and Clear's do; each end's outcome lands in the thread.
             EndSessions = endSessions is null ? null : (id, session) => Report(tasks.Board.Tasks.TryFirst(t => t.Id == id)
@@ -4288,6 +4295,12 @@ internal sealed partial record TasksWindowActions(
 
     /// <summary>A session line's Clear (task 3cd6deba): the task's id and the session's. None, no Clear buttons.</summary>
     public Action<Guid, string>? ClearSession { get; init; }
+
+    /// <summary>
+    /// A session line's Phone (Deskbar task c1c2d155): Remote Control turned on in that session, to carry on from the Claude
+    /// app; the task's id and the session's. None, no Phone buttons.
+    /// </summary>
+    public Action<Guid, string>? RemoteControlSession { get; init; }
 
     /// <summary>
     /// A session line's End, and the "⋯" menus' "End all sessions (N)" (Deskbar-reports #32, ClaudeTaskActions.EndSessions):

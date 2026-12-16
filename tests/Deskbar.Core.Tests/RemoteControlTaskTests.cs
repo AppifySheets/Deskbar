@@ -1755,6 +1755,8 @@ public class RemoteControlTaskTests
              "start <id> --anyway [--folder <path>]", "hold <id>", "hold <id> --until-limits", "open-session <id> <session>",
              // Task 3cd6deba: the session line's Compact and Clear, and the manager page's.
              "compact-session <id> <session>", "clear-session <id> <session>",
+             // Deskbar task c1c2d155: the session line's Phone in the task window.
+             "remote-control <id> [session]",
              // The manager session: the bar's Manager button's twin.
              "manager", "manager compact", "manager clear", "manager inspect",
              // A Claude session's own forms (plan Task 8, RemoteControl.ClaudeHook.cs); `-` reads the text from stdin.

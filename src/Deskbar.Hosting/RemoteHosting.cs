@@ -49,8 +49,9 @@ public sealed record HostedActRequest(string Kind, string SessionId, Maybe<strin
 // A leave act that carried its work (Deskbar task 203b7362): what was packed, for the client to fetch (WorkWant).
 // StoppedTurn: for a Stop, the id of the turn it ended (HostedActDone.StoppedTurn, task 1d876eae); null when unknown.
 // Screen: the session's screen, for a Screen act or after a ScreenPress (HostedActDone.Screen, Deskbar task a1580e20).
+// Link: the session's claude.ai page once Remote Control is on in it (HostedActDone.Link, Deskbar task c1c2d155).
 public sealed record HostedActOutcome(string Road, UsageCall? Reply = null, bool WithUnread = false, CarriedWork? Carried = null, string? StoppedTurn = null,
-    string? Screen = null);
+    string? Screen = null, string? Link = null);
 
 // A question's Run button for a hosted session (server-first placement PR 3b), as RemoteHosting hands it to the app that
 // runs it: the shell's name (a CommandShell), the command as written, and the session's folder on this PC.
@@ -601,7 +602,7 @@ public sealed class RemoteHosting : IDisposable
                 ? await Leave(new HostedActRequest(HostedActKind.End, known.Value.SessionId ?? request.SessionId,
                     known.Value.ShortId.AsMaybe(), known.Value.Folder, ""), carry: request.Text == HostedActKind.CarryWork).ConfigureAwait(false)
             : request.Kind is HostedActKind.Comment or HostedActKind.Stop or HostedActKind.End or HostedActKind.KeepWarm or HostedActKind.KeepWarmEnd
-                    or HostedActKind.AnswerStart or HostedActKind.Screen or HostedActKind.ScreenPress
+                    or HostedActKind.AnswerStart or HostedActKind.Screen or HostedActKind.ScreenPress or HostedActKind.RemoteControl
                 ? await Carry(new HostedActRequest(request.Kind, known.Value.SessionId ?? request.SessionId,
                     known.Value.ShortId.AsMaybe(), known.Value.Folder, request.Text, request.TurnAgeMs,
                     request.IntoTurnOnly, request.StopsTurn,
@@ -622,7 +623,7 @@ public sealed class RemoteHosting : IDisposable
                 await RemoveFresh(request.TaskId, known.Value.Folder, "its session left for another machine").ConfigureAwait(false);
             });
         var reply = done.IsSuccess
-            ? new HostedActDone(request.Id, done.Value.Road, null) { Reply = done.Value.Reply, WithUnread = done.Value.WithUnread, Carried = done.Value.Carried, StoppedTurn = done.Value.StoppedTurn, Screen = done.Value.Screen }
+            ? new HostedActDone(request.Id, done.Value.Road, null) { Reply = done.Value.Reply, WithUnread = done.Value.WithUnread, Carried = done.Value.Carried, StoppedTurn = done.Value.StoppedTurn, Screen = done.Value.Screen, Link = done.Value.Link }
             : new HostedActDone(request.Id, HostedActRoad.None, done.Error);
         acts.Finish(reply);
         await Answer(reply).ConfigureAwait(false);

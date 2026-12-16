@@ -218,6 +218,8 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
                 // Task a1580e20: the Screen act answers the screen's text, the ScreenPress act presses an answer in a
                 // dialog, and the rows say which sessions wait on one (HostedRow.Waiting).
                 LinkFeatures.ScreenPress,
+                // Task c1c2d155: Remote Control is turned on in a hosted session here (HostedActKind.RemoteControl).
+                LinkFeatures.RemoteControl,
             ],
             Host = new HostInfo(HostOs.Current, Environment.MachineName, appVersion, []),
         };

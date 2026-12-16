@@ -984,6 +984,20 @@ public partial class TaskDetailWindow : Window
                     DockPanel.SetDock(button, Dock.Right);
                     line.Children.Add(button);
                 });
+        // PHONE (Deskbar task c1c2d155): Remote Control turned on in a running session, so Petre carries on from the Claude
+        // app on his phone; the session's claude.ai link lands in the thread. On every running session, this PC's or a
+        // server's (ClaudeTaskActions.RemoteControlOn takes either road), and while it works too: the command runs at once
+        // and the turn goes on. A phone glyph rather than a word, because Open, Clear, Compact and End already share this
+        // 300 DIP column with the session's own line. Segoe Fluent's CellPhone, U+E8EA.
+        if (live && !session.EndedByUser && Actions?.RemoteControlSession is { } remote)
+        {
+            var glyph = new TextBlock { Text = "", FontFamily = FloatingBar.IconFont, FontSize = 12, Foreground = Ink };
+            var button = Flat(glyph, "Remote Control", () => remote(taskId, session.Id), new Thickness(7, 3, 7, 3),
+                tip: "Turn on Remote Control for this session and carry on from the Claude app on your phone. "
+                     + "Its claude.ai link lands in the thread.");
+            DockPanel.SetDock(button, Dock.Right);
+            line.Children.Add(button);
+        }
         // END (Deskbar-reports #32, mockup A): on a session that may still run (working or idle by the list) and that the user
         // has not ended already, leftmost of the buttons and in red, away from Open. It asks first (TasksWindow.ConfirmEnd):
         // more than Stop, it ends the session's Claude process, a windowless one too, and nothing wakes the session on its

@@ -1294,6 +1294,88 @@ public sealed class ClaudeTaskActions : IDisposable
         changed.OnNext(Unit.Default);
     }
 
+    // ---- Remote Control on (Deskbar task c1c2d155) ------------------------------------------------------------------
+
+    // Sessions Remote Control is being turned on in, here or on their server. UI thread only.
+    ImmutableHashSet<string> remoteControlSwitches = ImmutableHashSet<string>.Empty;
+
+    /// <summary>
+    /// Phone on a session's line in the task window (Deskbar task c1c2d155, Core's SessionRemoteControl has the why and the
+    /// measurements): Remote Control turned on in the running session <paramref name="sessionId"/> of
+    /// <paramref name="task"/>, so Petre carries on from the Claude app on his phone. A refusal comes back at once; how it
+    /// went lands in the task's thread a few seconds on, with the session's claude.ai link when it worked. A session of
+    /// this PC goes through a hidden `claude attach`, as the mode switch does; a hosted one through its server
+    /// (HostedActSender.RemoteControlOn). A session that has it on already only gets its link said again.
+    /// </summary>
+    public Result RemoteControlOn(TaskItem task, string sessionId)
+    {
+        if (task.Sessions.TryFirst(s => s.Id == sessionId) is not { HasValue: true } found)
+            return Result.Failure($"The task has no session {sessionId}.");
+        var session = found.Value;
+        if (!session.IsLive) return Result.Failure("This session has ended: Remote Control can only be turned on in a running one.");
+        if (remoteControlSwitches.Contains(sessionId)) return Result.Failure("Remote Control is already being turned on in this session.");
+        var shortId = ShortOf(sessionId);
+        Task<Result<string>> work;
+        if (session.Host.HasValue)
+            // Asked on the UI thread, as HostedActSender's Ask wants; the server does the waiting.
+            work = seams.HostedRemoteControl(task.Id, session);
+        else
+        {
+            // The same checks as the mode switch's (ModeAgent): a background session with a process, no question on its
+            // screen for a key to answer, and no terminal window of Petre's on it, where he can type /remote-control himself.
+            if (Latest.GetValueOrDefault() is not { } list) return Result.Failure($"Remote Control cannot be turned on from here: {ModeNoList}.");
+            if (list.TryFirst(agent => agent.SessionId == sessionId) is not { HasValue: true } listed || !listed.Value.Background
+                || !listed.Value.HasProcess)
+                return Result.Failure("Remote Control cannot be turned on from here: the session is not running in the background now. "
+                    + "Comment on the task to wake it, or type /remote-control in its terminal.");
+            if (listed.Value.WaitsOnPrompt) return Result.Failure($"Remote Control cannot be turned on from here: {ModeQuestionWaits}.");
+            if (HasWindow(manager, task)) return Result.Failure("A terminal window is open on this session: type /remote-control there.");
+            var agentShort = ShortIdOf(listed.Value);
+            var folder = listed.Value.Folder.Length > 0 ? listed.Value.Folder : null;
+            work = Task.Run(async () =>
+            {
+                // On already: its link, and not a key typed (a second /remote-control would open the disconnect dialog).
+                if (seams.BridgeLink(agentShort).TryGetValue(out var already)) return Result.Success(already);
+                // The attach is ended whatever happens, so the session is never left with a hidden client on it.
+                var attached = seams.Attach(agentShort, folder);
+                if (attached.IsFailure) return Result.Failure<string>($"the session could not be attached to ({attached.Error})");
+                using var terminal = attached.Value;
+                return await SessionRemoteControl.TurnOn(terminal, delay => Task.Delay(delay));
+            });
+        }
+        remoteControlSwitches = remoteControlSwitches.Add(sessionId);
+        trace?.Invoke($"claude actions: Remote Control on for task {task.Id}, session {sessionId}");
+        Observable.FromAsync(() => work)
+            .ObserveOn(scheduler)
+            .Subscribe(
+                on => RemoteControlTurnedOn(task.Id, sessionId, shortId, on),
+                error => RemoteControlTurnedOn(task.Id, sessionId, shortId, Result.Failure<string>(error.Message)));
+        return Result.Success();
+    }
+
+    // How it went, in the task's thread: the link to open on the phone, or why not.
+    void RemoteControlTurnedOn(Guid taskId, string sessionId, string shortId, Result<string> on)
+    {
+        remoteControlSwitches = remoteControlSwitches.Remove(sessionId);
+        trace?.Invoke($"claude actions: Remote Control in session {sessionId}: {(on.IsSuccess ? on.Value : on.Error)}");
+        Note(taskId, on.Match(
+            link => $"Remote Control is on for session {shortId}. Carry on from the Code tab of the Claude app on your phone, "
+                    + $"or open [the session on claude.ai]({link}).",
+            error => $"Could not turn on Remote Control for session {shortId}: {error}."));
+    }
+
+    /// <summary>
+    /// `task remote-control &lt;id&gt; [session]` (Deskbar task c1c2d155), Phone's twin on the pipe: <see cref="RemoteControlOn"/>
+    /// on the session named, or with none the task's live session that joined last.
+    /// </summary>
+    public Result RemoteControlOf(TaskItem task, Maybe<string> sessionId) =>
+        sessionId.Match(
+            id => RemoteControlOn(task, task.Sessions.TryFirst(s => s.Id.StartsWith(id, StringComparison.OrdinalIgnoreCase))
+                .Map(s => s.Id).GetValueOrDefault(id)),
+            () => task.Sessions.Where(s => s.IsLive).OrderByDescending(s => s.Joined).TryFirst()
+                .ToResult("No session of this task is running now.")
+                .Bind(session => RemoteControlOn(task, session.Id)));
+
     // The task's live sessions that are listed, running in the background (the only kind `claude stop` reaches) and
     // working by ClaudeActivity's rule, the same one the line's halo uses, so the button shows while the halo spins, except
     // for StopHold after the button stopped it (stoppedAt).
@@ -2763,6 +2845,19 @@ public sealed record ClaudeTaskSeams(
     /// </summary>
     public Func<string, string?, Result<IAttachedTerminal>> Attach { get; init; } =
         (_, _) => Result.Failure<IAttachedTerminal>("No way to attach to a session");
+
+    /// <summary>
+    /// The claude.ai link of a background session's Remote Control bridge, by its short id, from its job's state.json
+    /// (Deskbar task c1c2d155, SessionRemoteControl.BridgeLink), or none. Called off the UI thread. None by default.
+    /// </summary>
+    public Func<string, Maybe<string>> BridgeLink { get; init; } = _ => Maybe<string>.None;
+
+    /// <summary>
+    /// Phone for a session the paired server runs (Deskbar task c1c2d155, HostedActSender.RemoteControlOn): the link, or
+    /// why not. Called on the UI thread. Refused by default: a test that does not hand one in, and a PC with no server.
+    /// </summary>
+    public Func<Guid, TaskSession, Task<Result<string>>> HostedRemoteControl { get; init; } =
+        (_, _) => Task.FromResult(Result.Failure<string>("Claude runs on the other PC for this task, and Deskbar cannot reach it from here"));
 
     /// <summary>
     /// Start anyway (task baf83d68, ClaudeSessions.StartAnyway): which road it took, NothingToBringBack when the task has no
