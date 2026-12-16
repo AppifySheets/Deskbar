@@ -92,11 +92,14 @@ public static class ControlClient
     // same thing that once left a session with no comment waiter.
     //
     // So a PostToolUse `claude-hook` connects with the ordinary 2 s and, while the pipe stays BUSY, asks again every
-    // ToolHookRetryInterval for up to ToolHookPatience. Only busy is asked again: a Deskbar that is not running at all
-    // (no pipe) is answered at once, as before, so a session without Deskbar loses no time on its tool calls. Asking
-    // again cannot double the call: a busy connect sent nothing. What it costs: while Deskbar is stuck, the tool call
-    // that matched a filter waits up to about ten seconds longer before its result goes on, which happens to a few calls
-    // a day at most and is the price of the pull request reaching its task.
+    // ToolHookRetryInterval for up to ToolHookPatience. A Deskbar that is not running at all (no pipe on the FIRST try)
+    // is answered at once, as before, so a session without Deskbar loses no time on its tool calls. Once a try has found
+    // the pipe busy, Deskbar is known to be up, so a missing pipe after that (the server re-making its instance, or a
+    // release restarting it) is asked again too (review of the branch). Asking again cannot double the call: a busy
+    // connect or a missing pipe sent nothing. What it costs: while Deskbar is stuck, the tool call that matched a filter
+    // waits longer before its result goes on, about 17 s at worst (the last try may start just before the 10 s run out,
+    // then take its 2 s connect and 5 s reply wait), well inside Claude Code's 60 s hook timeout. That happens to a few
+    // calls a day at most and is the price of the pull request reaching its task.
     static readonly TimeSpan ToolHookPatience = TimeSpan.FromSeconds(10);
     static readonly TimeSpan ToolHookRetryInterval = TimeSpan.FromMilliseconds(250);
 
@@ -219,10 +222,13 @@ public static class ControlClient
     {
         var deadline = DateTime.UtcNow + patience;
         var reply = await Answered(pipeName, true, await SendAsync(pipeName, args, ConnectTimeout, HookReplyTimeout).ConfigureAwait(false)).ConfigureAwait(false);
-        while (IsBusy(reply) && DateTime.UtcNow + ToolHookRetryInterval < deadline)
+        // Up once a try found the pipe busy; from then on a missing pipe is asked again as well.
+        var up = IsBusy(reply);
+        while ((IsBusy(reply) || (up && reply.ExitCode == ControlReply.NotRunning)) && DateTime.UtcNow + ToolHookRetryInterval < deadline)
         {
             await Task.Delay(ToolHookRetryInterval).ConfigureAwait(false);
             reply = await Answered(pipeName, true, await SendAsync(pipeName, args, ConnectTimeout, HookReplyTimeout).ConfigureAwait(false)).ConfigureAwait(false);
+            up = up || IsBusy(reply);
         }
         return reply;
     }
