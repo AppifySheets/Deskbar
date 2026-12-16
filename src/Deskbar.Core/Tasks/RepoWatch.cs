@@ -956,8 +956,9 @@ public sealed record FollowedMerge(Guid TaskId, PullRequestLink Link, string Mer
 /// land is told again). <see cref="Following"/> is the exception: TaskService saves it to follows.json and takes it back at
 /// start (FollowsFile, task 425d78cb), so a restart in the middle of a follow still wakes the session when the runs end.
 /// <see cref="Seen"/>: the last state seen per pull request (link key). <see cref="ConflictNudged"/>: per link key, the
-/// base head at which GitHub last said it cannot land the pull request (RepoWatch.CannotLand: a conflict, commits it
-/// cannot rebase, or behind where the repository requires up to date); a clear removes the entry, so it also says which
+/// base head at which two polls in a row said GitHub cannot land the pull request (RepoWatch.CannotLand: a conflict,
+/// commits it cannot rebase, or behind where the repository requires up to date; a first sighting is only in
+/// <see cref="BlockSeen"/>, Deskbar-reports #124); a clear removes the entry, so it also says which
 /// pull requests still need a rebase (RepoWatch.RebaseStillDue). <see cref="LastSuccess"/>: the last successful poll per
 /// "owner/repo" lower case. The last head seen per base branch used to be kept too, for a "base moved" nudge that Deskbar
 /// task cf33474c removed: a base that merely moved is GitHub's to rebase at the merge, not a session's.
