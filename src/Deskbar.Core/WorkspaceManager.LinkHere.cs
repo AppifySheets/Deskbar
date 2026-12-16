@@ -14,12 +14,16 @@ namespace Deskbar.Core;
 //   IsAppWindow   whether a browser window is a PWA's rather than a plain browser window (LinkWindowWatch.IsAppWindow
 //                 with the window's AppUserModelID): a PWA never takes a link the shell hands to the browser.
 //   OpenAsUsual   the plain open through the shell (MarkdownBlocks.Open).
+//   FileOpensIn   for a file link, the exe the shell would open it with (its type's open command), or nothing when the
+//                 click would not open it (a folder, a revealed file, FileLink.Plan) or the program cannot be read.
+//                 Left out, no file link is taken for a browser's (A FILE LINK A BROWSER OPENS, below).
 public sealed record LinkHereOpen(
     Uri Link,
     Maybe<string> BrowserExe,
     Func<ProgramLaunch, Result<int?>> Launch,
     Func<WindowInfo, bool> IsAppWindow,
-    Func<Uri, Result> OpenAsUsual);
+    Func<Uri, Result> OpenAsUsual,
+    Func<Uri, Maybe<string>>? FileOpensIn = null);
 
 // OPEN A TASK'S LINK ON THE DESKTOP IN FRONT (Deskbar task 18f7e775, Petre: "clicking the mockup takes me to iam.ge
 // workspace").
@@ -52,19 +56,36 @@ public sealed record LinkHereOpen(
 // link may then go to that profile's window elsewhere. Not seen on Petre's machine, where every Edge window is one
 // profile ("Work"); the trace line says which way each click went, so such a case would show.
 //
+// A FILE LINK A BROWSER OPENS (Deskbar task d0c4530a, Petre: "opening a link in this llc workspace opens a browser in
+// another workspace"). His screenshot: a session's file:///E:/.../DIGY-signed.pdf link clicked in a task window on LLC.
+// The rule above was for web links only, so the PDF took the usual open, the shell handed it to Edge (the PDF type's
+// program), and Edge did what it does with a web link: a tab in its last active window, on another desktop, with
+// Windows following it there. So a file link whose type opens in a browser (FileOpensIn names one LinkWindowWatch
+// knows) goes the same way as a web link, with that browser rather than the https default: a PDF may open in Edge
+// while the default browser is Chrome. The browser is started with --new-window and the file:/// address, which
+// Chromium and Firefox both take. Any other program (an image viewer, an editor) opens the file on the desktop in
+// front by itself and keeps the usual open.
+//
 // The answer says which way it went, for the click trace.
 public sealed partial class WorkspaceManager
 {
     public Result<string> OpenLinkHere(LinkHereOpen open)
     {
-        var browser = open.BrowserExe.Where(exe => LinkWindowWatch.IsBrowser(Path.GetFileNameWithoutExtension(exe)));
+        static bool IsBrowser(string exe) => LinkWindowWatch.IsBrowser(Path.GetFileNameWithoutExtension(exe));
+        var web = ControlArguments.IsWeb(open.Link.OriginalString);
+        // A web link goes to the default browser; a file link to the browser its type opens in, when it is one (A FILE
+        // LINK A BROWSER OPENS above). Only a file:/// link on a drive is asked about: anything else stays as usual.
+        var fileBrowser = !web && open.Link is { IsAbsoluteUri: true, IsFile: true } && open.FileOpensIn is { } opensIn
+            ? opensIn(open.Link).Where(IsBrowser)
+            : Maybe<string>.None;
+        var browser = web ? open.BrowserExe.Where(IsBrowser) : fileBrowser;
         // The desktop in front from the placement cache, which a switch made by this app has already updated. Not
         // CurrentWorkspaceId: that follows Windows' change notice, which arrives after TasksBoard.OpenLink's switch
         // has returned, so right after a switch it still names the workspace Petre just left, and an expectation
         // made for it pulled the new window back there (review of this change).
         var here = desktops.CurrentDesktop();
         var reason =
-            !ControlArguments.IsWeb(open.Link.OriginalString) ? "not a web link"
+            !web && !fileBrowser.HasValue ? "not a web link, nor a file a browser opens"
             : !browser.HasValue ? "no default browser that takes --new-window"
             : here.IsFailure ? "the desktop in front cannot be read"
             : NoBrowserWindowNeedsOne(browser.Value, open.IsAppWindow, here.Value);

@@ -4823,11 +4823,16 @@ public partial class App : Application
                 // a web link the browser would put in its window on another desktop, taking Petre there, opens in a new
                 // browser window here instead (WorkspaceManager.OpenLinkHere has the measurement). The trace line says
                 // which way each click went. Without workspaces, and when the start fails, the plain open as before.
+                // A file link the click would open (FileLink.Plan) in a browser, a PDF or a page, goes the same way, with
+                // the browser its type opens in (Deskbar task d0c4530a, FileAssociation has the measurement).
                 OpenUri = uri =>
                 {
                     var opened = manager is { } m
                         ? m.OpenLinkHere(new LinkHereOpen(uri, DefaultBrowser.Exe(), ProgramStarter.Start, IsBrowserAppWindow,
-                            link => Result.Success().Tap(() => MarkdownBlocks.Open(link))))
+                            link => Result.Success().Tap(() => MarkdownBlocks.Open(link)),
+                            FileOpensIn: link => FileLink.LocalPath(link)
+                                .Where(path => FileLink.Plan(path, File.Exists, Directory.Exists).Action == FileLinkAction.Open)
+                                .Bind(path => FileAssociation.OpenExeOf(Path.GetExtension(path)))))
                         : Result.Failure<string>("no workspaces");
                     ClickTrace.Write($"task link opened {uri.Host}{uri.AbsolutePath}: {(opened.IsSuccess ? opened.Value : "as usual, " + opened.Error)}");
                     if (opened.IsFailure) MarkdownBlocks.Open(uri);
