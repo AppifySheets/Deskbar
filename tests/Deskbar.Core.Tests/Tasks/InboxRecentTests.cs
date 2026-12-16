@@ -251,4 +251,26 @@ public sealed class InboxRecentTests : IDisposable
         Assert.False(loaded.Single(t => t.Id == mine.Id).FiledBySession);
         Assert.DoesNotContain("\"filedBySession\": false", File.ReadAllText(Path.Combine(dir, "tasks.json")));
     }
+
+    // The bar footer's "last filed" button (Deskbar task 4755ed42) opens InboxRecent.LastFiled: the newest task he added,
+    // still open (Done counts, Closed does not), never one a session filed or a helper a session started.
+    [Fact]
+    public void Last_filed_is_his_newest_open_task_skipping_closed_session_filed_and_helper_tasks()
+    {
+        TaskItem Made(DateTimeOffset created, TaskStatus status = TaskStatus.Backlog, bool filed = false, string? startedBy = null) =>
+            new(Guid.NewGuid(), "A task", Maybe<Guid>.None, status, "", Maybe<string>.None, created, created, created, [], [])
+            {
+                FiledBySession = filed,
+                StartedBy = startedBy is null ? Maybe<string>.None : Maybe<string>.From(startedBy),
+            };
+        var older = Made(Now.AddHours(-3));
+        var mineDone = Made(Now.AddHours(-1), TaskStatus.Done);
+        var mineClosed = Made(Now.AddMinutes(-10), TaskStatus.Closed);
+        var sessionFiled = Made(Now.AddMinutes(-5), filed: true);
+        var helper = Made(Now.AddMinutes(-2), startedBy: "a-session");
+
+        Assert.Equal(mineDone.Id, InboxRecent.LastFiled([older, sessionFiled, mineDone, mineClosed, helper]).Value.Id);
+        Assert.True(InboxRecent.LastFiled([sessionFiled, helper, mineClosed]).HasNoValue);
+        Assert.True(InboxRecent.LastFiled([]).HasNoValue);
+    }
 }

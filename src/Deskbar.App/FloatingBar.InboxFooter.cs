@@ -39,6 +39,7 @@ public partial class FloatingBar
     Grid? inboxFooterButtons;
     Button? inboxAllTasks;
     Button? inboxManager;
+    Button? inboxLastFiled;
     TextBlock? inboxAllTasksWords;
     System.Windows.Shapes.Ellipse? inboxManagerDot;
     TextBlock? inboxManagerWords;
@@ -228,6 +229,19 @@ public partial class FloatingBar
 
     internal const string InboxFooterTag = "task-list-footer";
     internal const string AllTasksName = "All tasks";
+    internal const string LastFiledName = "Open the last filed task";
+
+    // The task the last filed button opens now (InboxRecent.LastFiled over the board), or none without a board.
+    Maybe<Deskbar.Core.Tasks.TaskItem> LastFiledTask() =>
+        taskService is null ? Maybe<Deskbar.Core.Tasks.TaskItem>.None : Deskbar.Core.Tasks.InboxRecent.LastFiled(taskService.Board.Tasks);
+
+    // A click on the last filed button: that task picked and opened, as a single click on its line does (OnTaskLineOpen).
+    void OnLastFiledClick() =>
+        LastFiledTask().Tap(task =>
+        {
+            selection.Select(task.Id);
+            OpenTaskInWindow?.Invoke(task.Id);
+        });
 
     // The footer's buttons: a rounded quiet fill that lightens under the pointer, their words centred (the mockup's
     // `.b-ft button`). Sealed, so the bar's threads in the tests may all use it.
@@ -273,11 +287,21 @@ public partial class FloatingBar
         };
         inboxManager = FooterButton("Manager", managerWords, () => OpenManager?.Invoke());
         Grid.SetColumn(inboxManager, 1);
+        // THE LAST FILED BUTTON (Deskbar task 4755ed42, "add a button, near the bottom, that will open the last filed
+        // task"): a small clock at the right end of the row, the Recent tab's icon, since it answers the same wish ("i
+        // often want to open the task i just added", task 21476d41) in one click. A click opens the newest task he added
+        // (InboxRecent.LastFiled, worked out at the click, so it is never a stale pick) the way a click on its line does
+        // (OnLastFiledClick). Its tooltip names that task. It shows only while there is such a task and the App wired
+        // OpenTaskInWindow (PaintInboxFooterLook), so it never offers a click that opens nothing.
+        inboxLastFiled = FooterButton(LastFiledName, InboxMarks.Icon("recent", Math.Round(Text(9)), InboxLook.Ink), OnLastFiledClick);
+        inboxLastFiled.HorizontalAlignment = HorizontalAlignment.Right;
+        inboxLastFiled.Visibility = Visibility.Collapsed;
+        Grid.SetColumn(inboxLastFiled, 2);
         var row = inboxFooterButtons = new Grid
         {
-            // "All tasks" takes what Manager leaves: on a narrow bar its count trims before Manager does.
-            ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto } },
-            Children = { inboxAllTasks, inboxManager },
+            // "All tasks" takes what Manager and the last filed button leave: on a narrow bar its count trims before they do.
+            ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition { Width = GridLength.Auto } },
+            Children = { inboxAllTasks, inboxManager, inboxLastFiled },
         };
         // The usage line: the five-hour window takes what the week leaves, so on a narrow bar it trims first.
         inboxUsageFigure = new System.Windows.Documents.Run();
@@ -360,24 +384,34 @@ public partial class FloatingBar
         if (inboxFooter is null || inboxAllTasks is null || inboxManager is null || inboxAllTasksWords is null || inboxManagerDot is null) return;
         var allShown = inboxFooterHidden > 0 || taskListExpanded || ToggleTasksPanel is not null;
         var managerShown = OpenManager is not null;
+        var lastFiled = OpenTaskInWindow is null ? Maybe<Deskbar.Core.Tasks.TaskItem>.None : LastFiledTask();
+        var lastShown = lastFiled.HasValue;
         var usage = UsageLine?.Invoke() ?? CSharpFunctionalExtensions.Maybe<Deskbar.Core.Tasks.UsageLine>.None;
         var slots = SessionSlots?.Invoke() ?? CSharpFunctionalExtensions.Maybe<ClaudeSlots>.None;
         var hosted = PaintHosted();
-        inboxFooter.Visibility = InboxBarOn && (allShown || managerShown || usage.HasValue || slots.HasValue || hosted) ? Visibility.Visible : Visibility.Collapsed;
+        inboxFooter.Visibility = InboxBarOn && (allShown || managerShown || lastShown || usage.HasValue || slots.HasValue || hosted) ? Visibility.Visible : Visibility.Collapsed;
         inboxFooter.Child = InboxBarOn ? inboxFooterStack : null;
         PaintUsage(usage, slots);
         if (inboxFooterButtons is not null)
-            inboxFooterButtons.Visibility = allShown || managerShown ? Visibility.Visible : Visibility.Collapsed;
+            inboxFooterButtons.Visibility = allShown || managerShown || lastShown ? Visibility.Visible : Visibility.Collapsed;
         // The add box and its row follow the same switch (FloatingBar.InboxAdd.cs); this paint runs on every list paint.
         PaintInboxAdd();
         inboxAllTasks.Visibility = allShown ? Visibility.Visible : Visibility.Collapsed;
         inboxManager.Visibility = managerShown ? Visibility.Visible : Visibility.Collapsed;
-        // One button alone takes the whole row.
+        // All tasks or Manager alone takes the first two columns; the last filed button keeps the third.
         Grid.SetColumnSpan(inboxAllTasks, managerShown ? 1 : 2);
         Grid.SetColumn(inboxManager, allShown ? 1 : 0);
         Grid.SetColumnSpan(inboxManager, allShown ? 1 : 2);
         inboxManager.Margin = new Thickness(allShown ? 3 : 0, 0, 0, 0);
         inboxAllTasks.Margin = new Thickness(0, 0, managerShown ? 3 : 0, 0);
+        // The last filed button keeps its own small column at the right end; a gap before it only when a button is to its left.
+        if (inboxLastFiled is not null)
+        {
+            inboxLastFiled.Visibility = lastShown ? Visibility.Visible : Visibility.Collapsed;
+            inboxLastFiled.Margin = new Thickness(allShown || managerShown ? 3 : 0, 0, 0, 0);
+            if (inboxLastFiled.Content is FrameworkElement clock) clock.Width = clock.Height = Math.Round(Text(9));
+            inboxLastFiled.ToolTip = lastFiled.Map(task => $"Open the last task you filed: {task.Title}").GetValueOrDefault(LastFiledName);
+        }
 
         // The bar's text size, which can change after the row was built (ApplyTaskListTextSize repaints the list).
         inboxAllTasksWords.FontSize = Text(9);
