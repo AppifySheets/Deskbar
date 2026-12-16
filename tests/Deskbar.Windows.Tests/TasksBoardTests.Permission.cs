@@ -86,7 +86,8 @@ public partial class TasksBoardTests
         // A shell command in default mode: the terminal's "switch to auto mode" too (task bd55bd54).
         Assert.True(HasButtonNamed(card, TasksWindow.AutoText));
         Assert.Equal(InboxMark.AsksPermission, r.Board.Window.InboxShown!.Lines.Single(l => l.Id == r.Task).Mark);
-        Assert.Equal(InboxSection.Permissions, r.Board.Window.InboxShown!.Lines.Single(l => l.Id == r.Task).Section);
+        // A permission card stops the session mid-step, so its line is drawn under Stuck (Deskbar task d696b5fd).
+        Assert.Equal(InboxSection.Stuck, r.Board.Window.InboxShown!.Lines.Single(l => l.Id == r.Task).Section);
     });
 
     // An edit gets the terminal's Yes / No (measured 2026-11-28, task bd55bd54), then the card's way back to the terminal.
