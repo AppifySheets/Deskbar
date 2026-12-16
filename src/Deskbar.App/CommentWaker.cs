@@ -711,9 +711,9 @@ sealed class CommentWaker : IDisposable
     // WHICH WATCH NUDGES OUTLIVE A RESTART (Deskbar task 2d78c194, PendingNudges): the watch's own news (WakeReason.WatchNudge:
     // the end of a followed merge's runs, an issue's news, a settled deploy question, a folded-in duplicate). None of it is
     // sent twice, so one lost to a restart is lost for good, and the session waits for it. Not kept:
-    //   * a rebase nudge (WatchNudge.Rebase): the repository watch's memory starts empty after a restart, so its first poll
-    //     tells a pull request GitHub still cannot land again; kept as well, the session would be told twice. Its StillDue
-    //     reads that same memory (RebaseStillDue) and would drop a replayed one anyway until the poll had run.
+    //   * a rebase nudge (WatchNudge.Rebase): the repository watch's memory starts empty after a restart, so its second
+    //     poll (a block is told once two polls see it, Deskbar-reports #124) tells a pull request GitHub still cannot land
+    //     again; kept as well, the session would be told twice.
     //   * a mid-turn-only nudge (the machine-busy pause): it speaks to a turn the restart has ended.
     //   * the keepers' carry-ons (limit-resume, reserve-resume, machine-busy-resume) and any nudge whose sender counted
     //     its slot (SlotTaken): their senders keep what they sent in memory and send it again after a restart (ReserveStop's
