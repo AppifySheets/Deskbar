@@ -5,8 +5,28 @@ namespace Deskbar.Windows.Tests;
 // Deskbar task 65ddc874, Petre: "blink these windows as did vscode for a question or waiting on me". A task window glows on
 // the bar while its task waits on him and he has not looked at the window since (TasksBoard.WindowGlow.cs). The bar asks
 // WindowAsks for each row it draws; these tests ask it directly, by the window's handle.
+// Since Deskbar task d696b5fd (pick A) only a task that alerts glows (ClaudeRuns.Alerts): a session stuck on a permission or
+// a dialog, or a task with others waiting on him. So the tests ask a stuck question ("Allow <tool> in the session", the
+// words SessionPrompt.Named gives a permission dialog); a plain question of Claude's does not glow.
 public partial class TasksBoardTests
 {
+    // A permission dialog's question, as the Notification hook puts it on the task (SessionPrompt.Named).
+    const string Stuck = "Allow Bash in the session: git push";
+
+    // Claude's own question waits in the Inbox without blinking (Deskbar task d696b5fd).
+    [Fact]
+    public void A_plain_question_does_not_glow() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var id = t.Tasks.AddNote("Ship the release", t.Gepha).Value.Id;
+        Assert.True(t.Controller.OpenWindow(id, activate: false).IsSuccess);
+        var hwnd = t.Controller.WindowOf(id)!.ListedHandle;
+
+        Assert.True(t.Tasks.Ask(id, "Merge the pull request?").IsSuccess);
+        Assert.False(t.Controller.WindowAsks(hwnd));
+        t.Controller.Shutdown();
+    });
+
     // A question makes the window glow and tells the bar once; answering it (the task stops waiting) ends the glow.
     [Fact]
     public void A_task_window_glows_while_its_task_asks_and_stops_when_answered() => StaThread.Run(() =>
@@ -20,7 +40,7 @@ public partial class TasksBoardTests
         Assert.NotEqual(0, hwnd);
         Assert.False(t.Controller.WindowAsks(hwnd));
 
-        Assert.True(t.Tasks.Ask(id, "Merge the pull request?").IsSuccess);
+        Assert.True(t.Tasks.Ask(id, Stuck).IsSuccess);
         Assert.True(t.Controller.WindowAsks(hwnd));
         Assert.Equal(1, told);
 
@@ -38,7 +58,7 @@ public partial class TasksBoardTests
         var id = t.Tasks.AddNote("Ship the release", t.Gepha).Value.Id;
         Assert.True(t.Controller.OpenWindow(id, activate: false).IsSuccess);
         var window = t.Controller.WindowOf(id)!;
-        Assert.True(t.Tasks.Ask(id, "Merge the pull request?").IsSuccess);
+        Assert.True(t.Tasks.Ask(id, Stuck).IsSuccess);
         Assert.True(t.Controller.WindowAsks(window.ListedHandle));
 
         // What the window's Activated event runs: the tests' hidden desktop never activates a window itself.
@@ -47,7 +67,7 @@ public partial class TasksBoardTests
 
         // The question is answered and a new one comes: it glows again.
         Assert.True(t.Tasks.SetStatus(id, TaskStatus.InProgress).IsSuccess);
-        Assert.True(t.Tasks.Ask(id, "And the release notes?").IsSuccess);
+        Assert.True(t.Tasks.Ask(id, "Allow Edit in the session: the release notes").IsSuccess);
         Assert.True(t.Controller.WindowAsks(window.ListedHandle));
         t.Controller.Shutdown();
     });
@@ -61,12 +81,14 @@ public partial class TasksBoardTests
         var id = t.Tasks.AddNote("Ship the release", t.Gepha).Value.Id;
         Assert.True(t.Controller.OpenWindow(id, activate: false).IsSuccess);
         var hwnd = t.Controller.WindowOf(id)!.ListedHandle;
-        Assert.True(t.Tasks.Ask(id, "Merge the pull request?").IsSuccess);
+        Assert.True(t.Tasks.Ask(id, Stuck).IsSuccess);
         t.Controller.SeeWindow(id);
         Assert.False(t.Controller.WindowAsks(hwnd));
 
         Assert.True(t.Tasks.SetStatus(id, TaskStatus.InProgress).IsSuccess);
-        Assert.True(t.Tasks.SetStatus(id, TaskStatus.WaitingOnYou).IsSuccess);
+        // The same dialog again (a second permission prompt with the same words). A bare return to Waiting on you with no
+        // question is no longer stuck, so it does not glow (Deskbar task d696b5fd).
+        Assert.True(t.Tasks.Ask(id, Stuck).IsSuccess);
         Assert.True(t.Controller.WindowAsks(hwnd));
         t.Controller.Shutdown();
     });
@@ -80,7 +102,7 @@ public partial class TasksBoardTests
         Assert.True(t.Controller.OpenWindow(id, activate: false).IsSuccess);
         var window = t.Controller.WindowOf(id)!;
         var hwnd = window.ListedHandle;
-        Assert.True(t.Tasks.Ask(id, "Merge the pull request?").IsSuccess);
+        Assert.True(t.Tasks.Ask(id, Stuck).IsSuccess);
         Assert.True(t.Controller.WindowAsks(hwnd));
 
         window.Close();
