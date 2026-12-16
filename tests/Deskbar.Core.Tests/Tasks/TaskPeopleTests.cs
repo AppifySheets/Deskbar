@@ -76,17 +76,8 @@ public sealed class TaskPeopleTests : IDisposable
         Assert.Equal(["lika"], TaskPeople.OfTake("Petre", Maybe.From("lika"), Maybe.From("petre"), null).Select(p => p.Full));
     }
 
-    [Theory]
-    [InlineData("gh issue create --assignee lika --label claude --title x", new[] { "lika" })]
-    [InlineData("gh issue create -R o/r -a \"lika,dana\" --body-file b.md", new[] { "lika", "dana" })]
-    [InlineData("gh issue create --assignee=@me --title x", new string[0])]
-    [InlineData("gh issue create --title x", new string[0])]
-    [InlineData("gh pr create --assignee lika", new string[0])]
-    public void A_filing_command_names_its_assignees(string command, string[] expected) =>
-        Assert.Equal(expected, TaskPeople.FiledFor(command).Select(p => p.Login));
-
     [Fact]
-    public void The_commenters_are_people_other_than_this_login_and_never_bots()
+    public void A_look_names_the_author_the_assignees_and_the_commenters_but_never_this_login_or_bots()
     {
         var facts = new IssueFacts(false, "",
         [
@@ -94,9 +85,35 @@ public sealed class TaskPeopleTests : IDisposable
             new IssueComment(2, "petre", "On it.", "https://example.test/c2"),
             new IssueComment(3, "ci[bot]", "Build passed.", "https://example.test/c3", Bot: true),
             new IssueComment(4, "Dana", "Thanks.", "https://example.test/c4"),
-        ], Reviews: [new IssueComment(5, "mulder", "", "https://example.test/r5", Review: "APPROVED")]);
+        ], Reviews: [new IssueComment(5, "mulder", "", "https://example.test/r5", Review: "APPROVED")])
+        {
+            Author = "lika",
+            Assignees = ["petre", "skinner"],
+        };
 
-        Assert.Equal(["dana", "mulder"], TaskPeople.Commenters(facts, "PETRE").Select(p => p.Login));
+        Assert.Equal(["lika", "skinner", "dana", "mulder"], TaskPeople.OfLook(facts, "PETRE").Select(p => p.Login));
+    }
+
+    [Fact]
+    public void The_look_reads_the_threads_author_and_assignees_and_a_bot_author_as_none()
+    {
+        var facts = TaskIssues.Parse("""{"state":"open","user":{"login":"lika","type":"User"},"assignees":[{"login":"petre"},{"login":"dana"}]}""", "").Value;
+        Assert.Equal("lika", facts.Author);
+        Assert.Equal(["petre", "dana"], facts.Assignees);
+
+        Assert.Equal("", TaskIssues.Parse("""{"state":"open","user":{"login":"renovate[bot]","type":"Bot"}}""", "").Value.Author);
+    }
+
+    [Fact]
+    public void A_look_takes_this_login_off_a_task_that_stored_it()
+    {
+        var service = new TaskService(new JsonTaskStore(dir), () => clock);
+        var task = service.TakeClicked(new InboxThread(Thread, "My own", "", "petre", "OWNER", clock, false), Nowhere, Free, unclaimed: false).Value;
+        Assert.Equal(["petre"], task.People.Select(p => p.Login));
+
+        service.IssueLooked(task.Id, Thread, new IssueFacts(false, "", []) { Author = "petre" }, "petre");
+
+        Assert.Empty(service.Board.Tasks.Single().People);
     }
 
     // --- the service and the file -------------------------------------------------------------------------------------
