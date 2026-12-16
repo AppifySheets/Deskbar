@@ -1,6 +1,7 @@
 using CSharpFunctionalExtensions;
 using Deskbar.Core.Control;
 using Deskbar.Core.Domain;
+using Deskbar.Core.Remote;
 using Deskbar.Core.Tasks;
 // System.Threading.Tasks (an implicit using) has a TaskStatus too; the alias says which one this file means.
 using TaskStatus = Deskbar.Core.Tasks.TaskStatus;
@@ -185,6 +186,73 @@ public sealed class RemoteControlKeepWarmTests : IDisposable
 
         Assert.Equal(TaskStatus.WaitingOnYou, tasks.Board.Tasks.Single().Status);
         Assert.False(SessionBriefing.FromTheUser(SessionBriefing.KeepWarm(task.Id)));
+    }
+
+    // --- a session this PC runs for the paired PC (task de76f36f) ---------------------------------------------------
+
+    // A HOSTED SESSION'S ROUND IS THE CLIENT'S, SO ITS HOOKS GO THERE. The client sends the round (HostedActKind.KeepWarm)
+    // and waits for its Stop to end it; this PC only carries the message to the session. Measured on 2026-12-16: on
+    // IT-PC094 the round's marked prompt set a turn mark on the server's own desk, which then took the Stop as a round of
+    // its own and answered it quietly, so the client never heard it and every round ended "got no reply within 5 minutes".
+    [Fact]
+    public void A_hosted_sessions_round_hooks_go_to_the_paired_pc()
+    {
+        const string hosted = "h1";
+        var pending = new ControlReply(ControlReply.Pending, "ticket 1");
+        var carried = new List<HostedCaller>();
+        var control = new RemoteControl(manager, tasks: tasks, inbox: new CommentInbox(inboxFolder, () => DateTimeOffset.UtcNow),
+            taskSessions: new TaskSessionCommands(_ => Result.Success(), _ => [], (_, _, _) => Result.Success(), (_, _) => Result.Success())
+            {
+                KeepWarm = desk,
+                Hosted = caller =>
+                {
+                    carried.Add(caller);
+                    return caller.SessionId == hosted ? pending : Maybe<ControlReply>.None;
+                },
+            });
+        ControlReply Hook(string hookEvent, string extra = "") =>
+            control.Execute(["claude-hook", "--entry", "cli", "--attended", "0", "--from", Repo, "--json", HookOf(hookEvent, hosted, extra: extra)]);
+        var heard = new List<string>();
+        using var _ = desk.Replied.Subscribe(heard.Add);
+
+        Assert.Equal(pending, Hook("UserPromptSubmit", PromptField(SessionBriefing.KeepWarm(Guid.NewGuid()))));
+        Assert.Equal(pending, Hook("Stop"));
+
+        Assert.Equal(2, carried.Count(c => c.SessionId == hosted && c.Hook));
+        Assert.False(desk.InTurn(hosted));
+        Assert.Empty(heard);
+    }
+
+    // This PC's OWN round stays here even when the relay would take its hooks: the relay holds a hook by its folder while
+    // a hosted launch there has not printed its id yet (the fake claims every session, as that hold does).
+    [Fact]
+    public void This_pcs_own_round_is_not_taken_by_the_relay()
+    {
+        var task = InProgress();
+        var carried = new List<HostedCaller>();
+        var control = new RemoteControl(manager, tasks: tasks, inbox: new CommentInbox(inboxFolder, () => DateTimeOffset.UtcNow),
+            taskSessions: new TaskSessionCommands(_ => Result.Success(), _ => [], (_, _, _) => Result.Success(), (_, _) => Result.Success())
+            {
+                KeepWarm = desk,
+                Hosted = caller =>
+                {
+                    carried.Add(caller);
+                    return new ControlReply(ControlReply.Pending, "ticket 2");
+                },
+            });
+        ControlReply Hook(string hookEvent, string session, string? source = null, string extra = "") =>
+            control.Execute(["claude-hook", "--entry", "cli", "--attended", "0", "--from", Repo, "--json", HookOf(hookEvent, session, source, extra)]);
+        var heard = new List<string>();
+        using var _ = desk.Replied.Subscribe(heard.Add);
+        Resumed(task);
+
+        // The resume brings the conversation up under a new id: its start and marked prompt are the round's.
+        Assert.Equal("", Hook("SessionStart", "copy-1", source: "fork").Output);
+        Assert.Equal("", Hook("UserPromptSubmit", "copy-1", extra: PromptField(SessionBriefing.KeepWarm(task.Id))).Output);
+        Assert.Equal("", Hook("Stop", "copy-1").Output);
+
+        Assert.Empty(carried);
+        Assert.Equal(["copy-1"], heard);
     }
 
     // --- keep-warm on|off|status ----------------------------------------------------------------------------------
