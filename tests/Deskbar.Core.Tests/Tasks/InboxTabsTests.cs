@@ -1142,6 +1142,56 @@ public class InboxTabsTests
         Assert.DoesNotContain(snoozed, recent.Recent.Select(l => l.Id));
     }
 
+    // A SNOOZED TASK WITH OTHERS LEAVES THE TOP (Deskbar task a5dbeef0, Petre on a task waiting on a colleague: "should be
+    // out of my view, until [they respond] but easily searchable in its own project"). Its pin came from the thread with
+    // someone and only lifts it while they wait on him; asleep it waits on them, so the panel's keep (KeptPinned, which asks
+    // InboxTabs.KeepsPinAsleep) lets it go to All's Snoozed section, while a plain pinned task keeps 074a1efc's rule.
+    [Fact]
+    public void A_snoozed_task_with_others_waits_under_snoozed_while_a_plain_pinned_one_stays_on_top()
+    {
+        var withOthers = Note("WEB-367 re-review, waits on a colleague");
+        var mine = Note("Pinned, then snoozed");
+        Change(b => b.AddIssue(withOthers, new IssueLink("octo-org", "stock", 749), IssueSide.Picked, clock));
+        Change(b => b.PinOnTop(withOthers, true, clock));
+        Change(b => b.PinOnTop(mine, true, clock));
+        Change(b => b.Snooze(withOthers, clock.AddDays(1), clock));
+        Change(b => b.Snooze(mine, clock.AddDays(1), clock));
+        // What TasksBoard.View does: keep the pinned tasks KeepsPinAsleep allows, then append the snoozed ones not kept.
+        bool Kept(TaskItem t) => t.PinnedOnTop && InboxTabs.KeepsPinAsleep(t);
+        var (awake, nested) = TaskViews.UnderParents(TaskViews.Grouped(board, TaskFilter.Open, TaskWorkspaceFilter.All, keep: Kept), pins: true);
+        var snoozed = TaskViews.Grouped(board, TaskFilter.Snoozed, TaskWorkspaceFilter.All)
+            .Select(g => g with { Tasks = g.Tasks.Where(t => !Kept(t)).ToArray() }).Where(g => g.Tasks.Count > 0);
+
+        var lines = InboxTabs.Split(awake.Concat(snoozed).ToArray(), nested, board, Limited).Lines;
+
+        Assert.Equal((InboxSection.Snoozed, InboxTab.All), lines.Where(l => l.Id == withOthers).Select(l => (l.Section, l.Tab)).Single());
+        Assert.Equal((InboxSection.Pinned, InboxTab.All), lines.Where(l => l.Id == mine).Select(l => (l.Section, l.Tab)).Single());
+        Assert.True(InboxTabs.KeepsPinAsleep(board.Tasks.Single(t => t.Id == mine)));
+        Assert.False(InboxTabs.KeepsPinAsleep(board.Tasks.Single(t => t.Id == withOthers)));
+    }
+
+    // Its family goes out of view with it (Deskbar task a5dbeef0): with Subtasks unticked, an awake subtask of a snoozed task
+    // with others folds as any snoozed parent's does (task 4c01747c), though the parent, pinned, sits in the Snoozed group.
+    [Fact]
+    public void An_awake_subtask_of_a_snoozed_task_with_others_folds()
+    {
+        var parent = Note("WEB-367 re-review, waits on a colleague");
+        Change(b => b.AddIssue(parent, new IssueLink("octo-org", "stock", 749), IssueSide.Picked, clock));
+        Change(b => b.PinOnTop(parent, true, clock));
+        Change(b => b.Snooze(parent, clock.AddDays(1), clock));
+        var child = Note("db-scripts: default questions");
+        Change(b => b.SetParent(child, parent, clock));
+        bool Kept(TaskItem t) => t.PinnedOnTop && InboxTabs.KeepsPinAsleep(t);
+        var (awake, nested) = TaskViews.UnderParents(TaskViews.Grouped(board, TaskFilter.Open, TaskWorkspaceFilter.All, keep: Kept), pins: true);
+        var listed = awake.Concat(TaskViews.Grouped(board, TaskFilter.Snoozed, TaskWorkspaceFilter.All)).ToArray();
+        Assert.Contains(child, listed.SelectMany(g => g.Tasks).Select(t => t.Id));
+
+        var folded = TaskViews.FoldSubtasks(listed, nested, snoozedFamily: TaskViews.UnderSnoozedParent(board, TaskWorkspaceFilter.All, TaskAssigneeFilter.All), pins: true);
+
+        Assert.DoesNotContain(child, folded.SelectMany(g => g.Tasks).Select(t => t.Id));
+        Assert.Contains(parent, folded.SelectMany(g => g.Tasks).Select(t => t.Id));
+    }
+
     // A PINNED TASK STAYS ON TOP WHILE SNOOZED (Deskbar task 074a1efc): the panel's keep takes in a snoozed pinned task, so
     // it keeps its line in the Pinned section with the moon mark, counted under All alone; a snoozed task that is not pinned stays out of view.
     [Fact]

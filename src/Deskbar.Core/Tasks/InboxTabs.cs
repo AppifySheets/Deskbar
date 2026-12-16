@@ -57,7 +57,7 @@ namespace Deskbar.Core.Tasks;
 // search by id, Closed or Snoozed list the matches as before. The filters no longer hide a pin (Deskbar task 5fb35a17,
 // Petre: "pinned tasks should never hide out of the top"): while the tabs apply, the panel lists every open pinned task
 // past the workspace, assignee, status, goal, Claude and merge filters, snoozed ones too (Deskbar task 074a1efc; not a machine chip, which
-// asks where work runs) (TasksBoard.View's
+// asks where work runs; not a snoozed task with others, Deskbar task a5dbeef0, KeepsPinAsleep) (TasksBoard.View's
 // KeptPinned, TaskViews.Grouped's keep), so the Inbox still only places what the List lists, and the List now lists them.
 //
 // A FIFTH TAB, RECENT (Deskbar task 21476d41, Petre: "let's have a recent tab where i see things i added recently, i often
@@ -164,7 +164,8 @@ public enum InboxFilter { Status, Claude, Workspace, Assignee, Goal, WaitingForM
 // after Someday, so the sort by section leaves it the last of All. Its lines' own Tab is All (TabOf), the one exception to
 // "a line's own tab is one of the three": they belong to no other tab, so Needs you, Claude and Notes neither show nor
 // count them, while All's count takes them in. A snoozed PINNED task is not among them: it stays in the Pinned section on
-// top (Deskbar task 074a1efc, TasksBoard's KeptPinned), with All for its tab. A snoozed task is never a Recent line
+// top (Deskbar task 074a1efc, TasksBoard's KeptPinned), with All for its tab. A snoozed pinned task WITH OTHERS is among
+// them (Deskbar task a5dbeef0, KeepsPinAsleep): it waits on them, so it is out of view in its workspace's Snoozed section. A snoozed task is never a Recent line
 // (InboxRecent). Grouped by workspace, each workspace ends with its own Snoozed section (Petre: "at the bottom of each
 // workspace, not at the bottom of the inbox"): InboxWorkspaceGroups.Arrange keeps Split's section order inside a
 // workspace, so being declared last is enough. Ungrouped, it is the bottom of All.
@@ -471,7 +472,8 @@ public static class InboxTabs
 
     // Pinned to the top (task be98c892): a pinned task's block goes to the Pinned section, unless it is among the matches
     // (a closed or snoozed task under its own filter), where no section applies, or in All's Snoozed section (Deskbar task
-    // 6dd66a82). A snoozed pinned task never reaches that section: the panel keeps it in its open group (TasksBoard's
+    // 6dd66a82). A snoozed pinned task reaches that section only with others (Deskbar task a5dbeef0, KeepsPinAsleep), and
+// there it stays: Snoozed is its section. Any other snoozed pinned task never reaches it: the panel keeps it in its open group (TasksBoard's
     // KeptPinned, Deskbar task 074a1efc, Petre: "i want the pinned items to not be hidden when they're snoozed") and leaves
     // it out of the Snoozed group, so its one line is in Pinned on top, with the moon mark and All for its tab.
     static bool PinnedOnTop(TaskItem task, InboxSection own) => task.PinnedOnTop && own is not (InboxSection.Matches or InboxSection.Snoozed);
@@ -483,11 +485,12 @@ public static class InboxTabs
     //     pins the task (TaskBoard.AddIssue), and that pin used to keep it on top the whole time, waiting on him or not; now
     //     the pin only says "lift it while they wait on you", and the rest of the time it sits where its state puts it, its
     //     rose edge still telling it apart (TasksWindow.InboxLine);
-    //     Two exceptions keep it on top in With others as before, because leaving would break a rule the pin keeps: a SNOOZED
-    //     one (Deskbar task 074a1efc: the panel keeps a snoozed pinned task in its open group, so only the pinned section
-    //     sends it to All; elsewhere it would count as a question again), and one that CARRIES SUBTASKS (a pinned parent
-    //     takes every subtask under it, a subtask's question included, TaskViews.NestsUnder; outside a pinned section that
-    //     question would count in the parent's tab, not Needs you);
+    //     One exception keeps it on top in With others as before, because leaving would break a rule the pin keeps: one
+    //     that CARRIES SUBTASKS (a pinned parent takes every subtask under it, a subtask's question included,
+    //     TaskViews.NestsUnder; outside a pinned section that question would count in the parent's tab, not Needs you).
+    //     A SNOOZED one is no longer an exception (Deskbar task a5dbeef0, Petre on a task waiting on a colleague: "should be
+    //     out of my view, until [they respond] but easily searchable in its own project"): KeepsPinAsleep has the panel let
+    //     it go to its workspace's Snoozed section in All, so it never reaches this rule asleep;
     //   * Pinned, for any other pinned task, as before;
     //   * else its own section.
     // Not for a line among the matches or in All's Snoozed section: no section applies there (PinnedOnTop's rule).
@@ -496,8 +499,18 @@ public static class InboxTabs
         : IsStuck(task, mark) ? InboxSection.Stuck
         : !PinnedOnTop(task, own) ? own
         : !task.WithOthers ? InboxSection.Pinned
-        : ClaudeRuns.WaitsOnYou(mark) || task.IsSnoozed || carriesSubtasks ? InboxSection.WithOthers
+        : ClaudeRuns.WaitsOnYou(mark) || carriesSubtasks ? InboxSection.WithOthers
         : own;
+
+    /// <summary>
+    /// Whether a pin keeps the task on top of the Inbox while it is snoozed (Deskbar task 074a1efc: "i want the pinned items
+    /// to not be hidden when they're snoozed"). Not for a task with others (Deskbar task a5dbeef0): its pin came from the
+    /// first thread with someone (TaskBoard.AddIssue) and only lifts it while they wait on him (TopOf, Deskbar task
+    /// d696b5fd). Snoozed, it waits on them, so it goes out of view to the end of its own workspace in All, under Snoozed,
+    /// where its own workspace keeps it (a search by its id finds it too). The snooze ends by itself once they answer and the session asks him something or
+    /// its status changes (TaskBoard.Woken), and then it is back on top. TasksBoard.View's KeptPinned asks this.
+    /// </summary>
+    public static bool KeepsPinAsleep(TaskItem task) => !task.IsSnoozed || !task.WithOthers;
 
     /// <summary>
     /// Whether the task's session has stopped mid-step until the user clicks (Deskbar task d696b5fd, see the Stuck

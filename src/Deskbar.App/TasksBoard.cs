@@ -2729,12 +2729,14 @@ public sealed partial class TasksBoard : IDisposable
         // A snooze no longer hides a pinned task (Deskbar task 074a1efc, Petre: "i want the pinned items to not be hidden
         // when they're snoozed"): it keeps its line in the Pinned section with the moon mark, so what he pinned stays in
         // front of him while it sleeps (TaskViews' Admit.Shows lets a kept task past the out-of-view test). That holds for
-        // a recurring task asleep between runs too.
+        // a recurring task asleep between runs too. Not for a task with others (Deskbar task a5dbeef0): see KeptPinned.
         var pinsNeverHide = InboxShown && InboxTabs.TabsApply(filter, search.IsBlank, foundById: false);
         // Except under a machine chip (Deskbar-reports #86, tasks be7c23d5 and d077ef48): "Only tasks running on IT-PC094"
         // is a question about where work runs, and a pinned task running here read as running there. A task awaiting its
         // finished-turn close (AwaitsFinishedClose) stays out: it is on its way out, not put away.
-        bool KeptPinned(TaskItem t) => pinsNeverHide && t is { PinnedOnTop: true, IsOpen: true, AwaitsFinishedClose: false } && HostFilter.Admits(hostFilter, t);
+        // A snoozed task with others is not kept (Deskbar task a5dbeef0, InboxTabs.KeepsPinAsleep): it waits on them, so it
+        // leaves the top for its workspace's Snoozed section in All (SnoozedBelow takes it, since it is not kept).
+        bool KeptPinned(TaskItem t) => pinsNeverHide && t is { PinnedOnTop: true, IsOpen: true, AwaitsFinishedClose: false } && InboxTabs.KeepsPinAsleep(t) && HostFilter.Admits(hostFilter, t);
         var admittedIds = board.Tasks.Select(t => t.Id).ToHashSet();
         var listedBoard = pinsNeverHide && whole.Tasks.Any(t => KeptPinned(t) && !admittedIds.Contains(t.Id))
             ? new TaskBoard(whole.Tasks.Where(t => admittedIds.Contains(t.Id) || KeptPinned(t)).ToArray())
@@ -2757,7 +2759,8 @@ public sealed partial class TasksBoard : IDisposable
         // awake parent. The List never gets it (pins needs the Inbox), so its Open view is as before. Same workspace and
         // assignee filters as the open lines, so "Everywhere" or one workspace reads the same for both.
         // A snoozed PINNED task is not among them (Deskbar task 074a1efc): KeptPinned already lists it in the Pinned
-        // section on top, so SnoozedBelow leaves it out here, or it would have two lines.
+        // section on top, so SnoozedBelow leaves it out here, or it would have two lines. One with others is not kept
+        // (Deskbar task a5dbeef0), so it is listed here, and only here.
         IEnumerable<TaskGroup> SnoozedBelow(TaskBoard from, TaskWorkspaceFilter scope, TaskAssigneeFilter? who) =>
             TaskViews.Grouped(from, TaskFilter.Snoozed, scope, who)
                 .Select(g => g with { Tasks = g.Tasks.Where(t => !KeptPinned(t)).ToArray() })
