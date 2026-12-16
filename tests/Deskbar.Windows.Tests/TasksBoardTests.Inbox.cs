@@ -2881,6 +2881,8 @@ public partial class TasksBoardTests
         t.Tasks.SetStatusLine(k.Working, "764 merged; release builds with the next commit");
         t.Controller.Show();
         ChooseInbox(t);
+        // The status line is searched only with the "Text" tick on (task b1db5946).
+        t.Controller.SearchInText(true);
         t.Controller.Search("764");
         Click(LineOf(t.Window, k.Working));
         Assert.Equal(k.Working, t.Window.InboxPageShown);
@@ -2891,6 +2893,32 @@ public partial class TasksBoardTests
         Assert.NotNull(t.Window.InboxPageContent);
         Click(ButtonNamed(t.Window.InboxPageContent!, TasksWindow.InboxPageBackText));
         Assert.Null(t.Window.InboxPageShown);
+        Assert.DoesNotContain(k.Working, DrawnInboxLines(t));
+    });
+
+    // Task b1db5946 ("have a tick near search to include text, search in titles only by default"): the tick starts off,
+    // so a word only a status line has finds nothing; clicking it finds the task under the words already typed, says so
+    // on the tick, and is saved across opens.
+    [Fact]
+    public void The_text_tick_widens_the_search_from_titles_to_every_text() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var k = InboxTasks(t);
+        t.Tasks.SetStatusLine(k.Working, "waiting on the certification");
+        t.Controller.Show();
+        ChooseInbox(t);
+        Assert.False(t.Window.SearchInTextOn);
+
+        t.Controller.Search("certification");
+        Assert.DoesNotContain(k.Working, DrawnInboxLines(t));
+
+        Click(t.Window.SearchInTextBox);
+        Assert.True(t.Window.SearchInTextOn);
+        Assert.True(t.Harness.Manager.State.TasksPanel!.SearchInText);
+        Assert.Contains(k.Working, DrawnInboxLines(t));
+
+        Click(t.Window.SearchInTextBox);
+        Assert.False(t.Window.SearchInTextOn);
         Assert.DoesNotContain(k.Working, DrawnInboxLines(t));
     });
 

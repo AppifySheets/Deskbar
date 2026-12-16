@@ -25,9 +25,22 @@ public class TaskSearchTests
     {
         var (_, task) = StoreTask();
 
-        Assert.True(new TaskSearch("store tier").Admits(task));
-        Assert.True(new TaskSearch("STORE   Certification").Admits(task));
-        Assert.False(new TaskSearch("store video").Admits(task));
+        Assert.True(new TaskSearch("store tier", InText: true).Admits(task));
+        Assert.True(new TaskSearch("STORE   Certification", InText: true).Admits(task));
+        Assert.False(new TaskSearch("store video", InText: true).Admits(task));
+    }
+
+    // Task b1db5946 ("search in titles only by default"): without the "Text" tick the words are looked for in the title
+    // alone, so the status line and the question no longer match; an id is still a lookup either way.
+    [Fact]
+    public void Without_the_text_tick_only_the_title_is_searched()
+    {
+        var (_, task) = StoreTask();
+
+        Assert.True(new TaskSearch("STORE submission").Admits(task));
+        Assert.False(new TaskSearch("store tier").Admits(task));
+        Assert.False(new TaskSearch("certification").Admits(task));
+        Assert.True(new TaskSearch(task.Id.ToString("N")[..8]).Admits(task));
     }
 
     [Fact]
@@ -47,8 +60,8 @@ public class TaskSearchTests
     {
         var note = TaskBoard.Empty.AddNote("Dishwasher tablets", Maybe<Guid>.None, clock, Guid.NewGuid()).Value.Task with { StatusLine = "buy on friday" };
 
-        Assert.True(new TaskSearch("dishwasher friday").Admits(note));
-        Assert.False(new TaskSearch("dishwasher tier").Admits(note));
+        Assert.True(new TaskSearch("dishwasher friday", InText: true).Admits(note));
+        Assert.False(new TaskSearch("dishwasher tier", InText: true).Admits(note));
     }
 
     [Fact]
@@ -157,10 +170,11 @@ public class TaskSearchTests
         var described = new TaskBoard([task with { Description = "Upload the 85 MB package" }]);
         var commented = board.Comment(task.Id, "s1", "The hold kept usage at 85%.", clock, Guid.NewGuid()).Value;
 
-        Assert.True(new TaskSearch("package").Admits(described.Tasks.Single()));
-        Assert.True(new TaskSearch("hold usage").Admits(commented.Tasks.Single()));
-        Assert.True(new TaskSearch("store hold").Admits(commented.Tasks.Single()));
-        Assert.False(new TaskSearch("package").Admits(task));
+        Assert.True(new TaskSearch("package", InText: true).Admits(described.Tasks.Single()));
+        Assert.True(new TaskSearch("hold usage", InText: true).Admits(commented.Tasks.Single()));
+        Assert.True(new TaskSearch("store hold", InText: true).Admits(commented.Tasks.Single()));
+        Assert.False(new TaskSearch("package", InText: true).Admits(task));
+        Assert.False(new TaskSearch("package").Admits(described.Tasks.Single()));
     }
 
     // An image line's path carries the task id and a timestamp, so it is not searched: "0604" is in this path only.
@@ -170,8 +184,8 @@ public class TaskSearchTests
         var (_, task) = StoreTask();
         var pictured = task with { Description = "Why dark?\n\n![image](task-images/" + task.Id + "/20261130-060432-170.png)" };
 
-        Assert.False(new TaskSearch("060432").Admits(pictured));
-        Assert.True(new TaskSearch("dark").Admits(pictured));
+        Assert.False(new TaskSearch("060432", InText: true).Admits(pictured));
+        Assert.True(new TaskSearch("dark", InText: true).Admits(pictured));
     }
 
     // A voice note's recording line (TaskAudio) is not searched either: its label and path are Deskbar's, not words anyone
@@ -183,9 +197,9 @@ public class TaskSearchTests
         var line = "[Recording 0:14](task-audio/" + task.Id + "/20261212-050607-089.wav)";
         var heard = task with { Description = "Fix the login page\n\n" + line };
 
-        Assert.False(new TaskSearch("050607").Admits(heard));
-        Assert.False(new TaskSearch("Recording").Admits(heard));
-        Assert.True(new TaskSearch("login").Admits(heard));
+        Assert.False(new TaskSearch("050607", InText: true).Admits(heard));
+        Assert.False(new TaskSearch("Recording", InText: true).Admits(heard));
+        Assert.True(new TaskSearch("login", InText: true).Admits(heard));
     }
 
     // Everywhere groups every task in its own section, the closed and snoozed ones included, with no filter.

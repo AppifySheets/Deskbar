@@ -1275,6 +1275,13 @@ public sealed record TasksPanelState(bool Open, double Width)
     // older file, or a property the serializer leaves out) means today's behaviour, subtasks shown.
     public bool HideSubtasks { get; init; }
 
+    // Whether the "Text" tick beside the tasks panel's search box is on (Deskbar task b1db5946, Petre: "have a tick near
+    // search to include text, search in titles only by default"): ticked, the typed words are also looked for in the
+    // status line, the question, the description and the comments; unticked, in the title alone (TaskSearch.InText).
+    // Kept across opens and restarts like the other checkboxes, since it is how he searches, not a look at the moment.
+    // An init property, so an older file loads as false: titles only, the new default.
+    public bool SearchInText { get; init; }
+
     // Whether the Inbox's "By workspace" checkbox is UNticked (task 522f234d, "make grouping by workspace in the tasks
     // optional", after task 5fbb78ea grouped each section by workspace under "Everywhere"): the lines then keep the List's
     // order inside each section, with no workspace captions. Kept across opens and restarts for the same reason as

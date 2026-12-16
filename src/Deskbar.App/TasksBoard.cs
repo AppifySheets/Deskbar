@@ -688,6 +688,8 @@ public sealed partial class TasksBoard : IDisposable
             // The "Repeat" submenu of both "⋯" menus (task 0b78269e; Repeat).
             Repeat = (id, words) => Repeat(id, words),
             ShowSubtasks = ShowSubtasks,
+            // The "Text" tick beside the search box (task b1db5946; SearchInText).
+            SearchInText = SearchInText,
             // The Filter sheet's "Waiting for merge" chip (Deskbar task 4d890f8c; FilterWaitingForMerge).
             FilterWaitingForMerge = FilterWaitingForMerge,
             // A paired server's machine chip, and the server filter's own chip × (Deskbar task 5602b339).
@@ -1586,7 +1588,8 @@ public sealed partial class TasksBoard : IDisposable
     public void Search(string text)
     {
         if (search.Text == text) return;
-        search = new TaskSearch(text);
+        // The words go to the title only unless the "Text" tick is on (task b1db5946, TaskSearch "Titles only by default").
+        search = new TaskSearch(text, PanelState.SearchInText);
         // WORDS TYPED ON A PAGE THAT DO NOT FIND ITS TASK LEAVE THE PAGE for the matches (review of task d5c3b3a9). The open
         // page's task is kept in the view past every filter (TaskViews.WithOpenPage), which is right for a change he did
         // not make, but Ctrl+F on a page and typing is him asking for another list: folding the thread drops the keep, and
@@ -1707,6 +1710,20 @@ public sealed partial class TasksBoard : IDisposable
         if (InboxShown && window.InboxPageToKeep is { } paged && expanded.Contains(paged)
             && tasks.Board.Tasks.TryFirst(t => t.Id == paged).Map(leaves).GetValueOrDefault(false))
             expanded.Remove(paged);
+    }
+
+    /// <summary>
+    /// The "Text" tick beside the search box (Deskbar task b1db5946, Petre: "have a tick near search to include text,
+    /// search in titles only by default"): ticked, the typed words are also looked for in the status line, the question,
+    /// the description and the comments; unticked, in the title alone (TaskSearch.InText). Saved at once and kept across
+    /// opens and restarts (AppState.TasksPanel.SearchInText). The search in force takes the tick at once, so the list
+    /// narrows or widens under the words already typed without another keystroke.
+    /// </summary>
+    public void SearchInText(bool on)
+    {
+        _ = manager.SaveTasksPanel(PanelState with { SearchInText = on });
+        search = search with { InText = on };
+        Refresh();
     }
 
     /// <summary>
@@ -2891,6 +2908,7 @@ public sealed partial class TasksBoard : IDisposable
             AssigneeFilter = assigneeFilter,
             AssigneeFilterLabel = AssigneeFilterLabel(),
             Search = search.Text,
+            SearchesText = PanelState.SearchInText,
             ClaudeFilter = claudeFilter,
             ClaudeCount = ClaudeCount(ClaudeSessionFilter.Any),
             ClaudeWorkingCount = ClaudeCount(ClaudeSessionFilter.Working),
@@ -4054,6 +4072,12 @@ internal sealed partial record TasksView(IReadOnlyList<TaskFilterChip> Filters, 
     public string Search { get; init; } = "";
 
     /// <summary>
+    /// Whether the "Text" tick beside the search box is on (task b1db5946, TasksBoard.SearchInText): the words are looked
+    /// for in every text of a task, not only its title. Read from the saved panel state, so it holds with the box empty.
+    /// </summary>
+    public bool SearchesText { get; init; }
+
+    /// <summary>
     /// The three-way Claude switch (task 10b49554): which part is on (Off for none), and how many tasks each part would
     /// show under every other filter: every task with a live session, the working ones, the idle ones.
     /// </summary>
@@ -4360,6 +4384,9 @@ internal sealed partial record TasksWindowActions(
 
     /// <summary>The "Subtasks" checkbox (task 173ef268): true draws subtasks under their parent, false folds them. None, no checkbox.</summary>
     public Action<bool>? ShowSubtasks { get; init; }
+
+    /// <summary>The "Text" tick beside the search box (task b1db5946): true looks for the words in every text of a task, false in its title only. None, no tick.</summary>
+    public Action<bool>? SearchInText { get; init; }
 
     /// <summary>The Filter sheet's "Waiting for merge" chip (Deskbar task 4d890f8c): true shows only the tasks waiting for a merge, false all. None, no chip.</summary>
     public Action<bool>? FilterWaitingForMerge { get; init; }

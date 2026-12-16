@@ -229,6 +229,7 @@ public partial class TasksWindow : Window
         // TasksBoard.Search for why). The box is never written by a redraw, only read, so typing keeps its text, caret
         // and keyboard through every redraw ("the search box" below).
         BuildSearchClear();
+        BuildSearchInText();
         SearchBox.TextChanged += (_, _) =>
         {
             // The placeholder while empty, the clear button (×) while not: one or the other, never both.
@@ -540,6 +541,9 @@ public partial class TasksWindow : Window
         // Where a new note would go (AddTarget) is not part of the signature (whole-PR review, I-1): it changes with every
         // workspace switch, a line's click included, and redrawing every row for it reset the Matrix's scrolls. Nothing in
         // the panel shows it; the new-task window reads it when it opens (TasksBoard.OpenAddTask).
+        // The search row's "Text" tick (task b1db5946) is outside the rows, so it is set on every view, before the
+        // signature says whether the rows redraw: a tick with the box empty moves no line and must still show.
+        ShowSearchInText(view.SearchesText);
         if (signature == drawn || drawing) return;
         drawn = signature;
         Rebuilds++;
@@ -4487,6 +4491,43 @@ public partial class TasksWindow : Window
         SearchClear.Visibility = Visibility.Collapsed;
         Grid.SetColumn(SearchClear, 1);
         SearchField.Children.Add(SearchClear);
+    }
+
+    /// <summary>
+    /// The "Text" tick at the right end of the search row (Deskbar task b1db5946, Petre: "have a tick near search to include
+    /// text, search in titles only by default"). Internal so the tests can click it and read it.
+    /// </summary>
+    internal Button SearchInTextBox { get; private set; } = null!;
+
+    /// <summary>Whether the "Text" tick shows ticked, as the last view said (TasksBoard.SearchInText).</summary>
+    internal bool SearchInTextOn { get; private set; }
+
+    // The tick itself: the same flat chip with the icon font's box as "Subtasks" and the Filter sheet's checkboxes
+    // (CheckContent), small enough to sit inside the box's row, always shown, since it says what an empty box will
+    // search. Not Focusable (Flat), so a click leaves the keyboard in the box and the words already typed are searched
+    // again at once (TasksBoard.SearchInText). Built once; ShowSearchInText redraws its look from each view.
+    void BuildSearchInText()
+    {
+        SearchInTextBox = Flat(CheckContent(false, "Text"), "Text", () => Actions?.SearchInText?.Invoke(!SearchInTextOn),
+            new Thickness(4, 0, 6, 0));
+        SearchInTextBox.Margin = new Thickness(4, -2, -3, -2);
+        Grid.SetColumn(SearchInTextBox, 2);
+        SearchField.Children.Add(SearchInTextBox);
+        ShowSearchInText(false, force: true);
+    }
+
+    // The tick's look, tooltip and the placeholder's words for `on`; nothing when it already shows that.
+    void ShowSearchInText(bool on, bool force = false)
+    {
+        if (on == SearchInTextOn && !force) return;
+        SearchInTextOn = on;
+        SearchInTextBox.Content = CheckContent(on, "Text");
+        Picked(SearchInTextBox, on);
+        SearchInTextBox.ToolTip = on
+            ? "Searching titles, status lines, questions, descriptions and comments. Untick to search titles only"
+            : "Searching titles only. Tick to search status lines, questions, descriptions and comments too";
+        AutomationProperties.SetItemStatus(SearchInTextBox, on ? "checked" : "unchecked");
+        SearchPlaceholder.Text = on ? "Search titles, text or an id" : "Search titles or an id";
     }
 
     // --- small parts -------------------------------------------------------------------------------------------------

@@ -388,7 +388,7 @@ public sealed class JsonPersistenceStoreTests : IDisposable
         var panel = new TasksPanelState(Open: true, Width: 512.5)
         {
             CurrentWorkspace = true, HideSubtasks = true, Columns = Deskbar.Core.Tasks.TaskColumnWidths.Default with { Sessions = 101.5 },
-            Inbox = true,
+            Inbox = true, SearchInText = true,
         };
         Assert.True(manager.SaveTasksPanel(panel).IsSuccess);
         Assert.Equal(panel, store.Load().Value.TasksPanel);
