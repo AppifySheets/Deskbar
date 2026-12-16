@@ -174,6 +174,14 @@ public static class SessionBriefing
     public static bool CarriesUserComment(string prompt) => prompt.Contains(UserCommentOpening, StringComparison.Ordinal);
 
     /// <summary>
+    /// Whether a text hands the session a comment, Petre's or the manager's (Commented), anywhere in it: a resume's prompt,
+    /// a waiter's Stop hook notice, a mid-turn hook's added context. ClaudeChat records when such a line reached the
+    /// session (ChatProgress.CommentsTaken), which places the comment in the task's chat (TasksWindow.StreamAt).
+    /// </summary>
+    public static bool CarriesComment(string text) =>
+        text.Contains(UserCommentOpening, StringComparison.Ordinal) || text.Contains(ManagerCommentOpening, StringComparison.Ordinal);
+
+    /// <summary>
     /// Whether a prompt is one Deskbar itself put in the session (task 8bd18246, RepliedTasks): a comment delivered by a
     /// resume (Commented; Petre's own comment already counts as his reply through the task, and the manager's is not his),
     /// or the keeper's resume of a cut-off turn (SessionKeeper.ContinueMessage), or the Reevaluate button's request

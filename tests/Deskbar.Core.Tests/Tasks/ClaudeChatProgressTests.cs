@@ -1,3 +1,4 @@
+using CSharpFunctionalExtensions;
 using System.Text;
 using System.Text.Json;
 using Deskbar.Core.Tasks;
@@ -710,4 +711,67 @@ public class ClaudeChatProgressTests
         Assert.Equal("agent1", job.Id);
         Assert.Equal("in the background", StepOf(lines, "t1").Result);
     }
+
+    // ---- when a comment reached the session (Deskbar task 9c1884f5) ---------------------------------------------------
+
+    // The four shapes of a delivery, as measured on 2026-12-16 (ChatBuilder.TakesComment): a Stop hook's wake, a resume's
+    // prompt, a mid-turn hook's added context and a prompt queued during a turn. All made up.
+    static string Woken(string at) =>
+        $$$"""{"type":"user","uuid":"w-{{{at}}}","timestamp":{{{J(at)}}},"origin":{"kind":"task-notification"},"message":{"role":"user","content":{{{J("<task-notification><summary>Deskbar woke this session</summary></task-notification> Stop hook blocking error: Deskbar: the user commented on your task 1234 \"title\": words")}}}}}""";
+
+    static string HookContext(string type, string at) =>
+        $$$"""{"type":"attachment","uuid":"h-{{{at}}}","timestamp":{{{J(at)}}},"attachment":{"type":{{{J(type)}}},"content":["Deskbar: the user commented on your task 1234 \"title\": words"],"hookName":"PostToolUse:Bash"}}""";
+
+    static string Queued(string at) =>
+        $$$"""{"type":"attachment","uuid":"q-{{{at}}}","timestamp":{{{J(at)}}},"attachment":{"type":"queued_command","commandMode":"task-notification","prompt":"Deskbar: the manager (the session coordinating the user's tasks) commented on your task 1234: words"}}""";
+
+    [Fact]
+    public void Every_shape_of_a_delivered_comment_is_recorded_with_its_time()
+    {
+        var taken = ProgressOf(
+            Woken("2026-01-02T03:04:01Z"),
+            Human("Deskbar: the user commented on your task 1234 \"title\": words", "2026-01-02T03:04:02Z"),
+            HookContext("hook_additional_context", "2026-01-02T03:04:03Z"),
+            Queued("2026-01-02T03:04:04Z")).CommentsTaken;
+
+        Assert.Equal([1, 2, 3, 4], taken.Select(take => take.At.Second));
+        Assert.All(taken, take => Assert.Contains("words", take.Text));
+    }
+
+    // A tool's result that prints the words (a grep over Deskbar's own sources), the hook's hook_success copy and Claude
+    // quoting them are not deliveries, and neither is a prompt without them.
+    [Fact]
+    public void Words_that_only_mention_a_comment_are_not_a_delivery() =>
+        Assert.Empty(ProgressOf(
+            Human("Go on"),
+            Tool("t1", "Bash", Input(new { command = "grep commented" })),
+            Result("t1", "{}", content: "const string UserCommentOpening = \"Deskbar: the user commented on your task \";"),
+            HookContext("hook_success", "2026-01-02T03:04:09Z"),
+            Said("> Deskbar: the user commented on your task 1234", "end_turn"),
+            Compacted("2026-01-02T03:04:10Z")).CommentsTaken);
+
+    // A compaction's summary quotes earlier comments word for word (review finding 3).
+    static string Compacted(string at) =>
+        $$$"""{"type":"user","uuid":"c-{{{at}}}","timestamp":{{{J(at)}}},"isCompactSummary":true,"message":{"role":"user","content":{{{J("Summary: Deskbar: the user commented on your task 1234 \"title\": words")}}}}}""";
+
+    // The page's match (CommentTake.TakenAt): the delivery that holds the comment's words, whatever its whitespace, within
+    // two minutes before the posting (another PC's clock) and before the mark.
+    [Fact]
+    public void A_comment_is_matched_to_the_delivery_holding_its_words()
+    {
+        var posted = new DateTimeOffset(2026, 1, 2, 3, 4, 0, TimeSpan.Zero);
+        var takes = new[]
+        {
+            new CommentTake(posted.AddSeconds(-1), CommentTake.Normalized("Deskbar: the user commented on your task 1: first\n\nline two")),
+            new CommentTake(posted.AddSeconds(3), CommentTake.Normalized("Deskbar: the user commented on your task 1: other")),
+        };
+
+        Assert.Equal(posted.AddSeconds(-1), ClaudeChat_TakenAt(takes, "first  line\ntwo", posted, posted.AddSeconds(30)));
+        Assert.Null(ClaudeChat_TakenAt(takes, "missing", posted, posted.AddSeconds(30)));
+        Assert.Null(ClaudeChat_TakenAt(takes, "other", posted, posted.AddSeconds(2)));
+        Assert.Null(ClaudeChat_TakenAt(takes, "   ", posted, posted.AddSeconds(30)));
+    }
+
+    static DateTimeOffset? ClaudeChat_TakenAt(IReadOnlyList<CommentTake> takes, string words, DateTimeOffset posted, DateTimeOffset marked) =>
+        CommentTake.TakenAt(takes, words, posted, marked).TryGetValue(out var at) ? at : null;
 }

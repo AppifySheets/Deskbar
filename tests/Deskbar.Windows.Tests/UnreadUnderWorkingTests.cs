@@ -101,4 +101,41 @@ public class UnreadUnderWorkingTests
 
         Assert.Equal(["m0", "m60", "comment:" + comment.Id, "m120"], order);
     }
+
+    // A delivery as ClaudeChat records it: its time and the delivered text, holding `words`.
+    static CommentTake Took(int seconds, string words = "words") =>
+        new(Now.AddSeconds(seconds), CommentTake.Normalized("Deskbar: the user commented on your task 1234 \"title\":\n\n" + words + "\n\nAnswer in your reply."));
+
+    // Deskbar task 9c1884f5: a session on a server. The comment was posted at 10 s, the session's transcript says it took it
+    // at 12 s and answered at 18 s, and this PC marked it read only at 40 s (a later poll, past the 15 s grace). The
+    // comment goes in at 12 s, above the answer, not at the mark below it. The delivery of other words at 11 s (another
+    // comment's, in the same seconds) is not taken for it.
+    [Fact]
+    public void A_comment_goes_in_when_the_transcript_says_it_was_taken_not_when_this_PC_marked_it()
+    {
+        var comment = Mine(10, CommentMark.Read, 40);
+        var taken = new[] { Took(11, "something else"), Took(12), Took(30) };
+        var items = new ChatItem[]
+        {
+            new ChatMessage("m5", ChatRole.Claude, "the question", 0, false, Now.AddSeconds(5)),
+            new ChatMessage("m18", ChatRole.Claude, "the answer", 0, false, Now.AddSeconds(18)),
+        };
+
+        Assert.Equal(Now.AddSeconds(12), TasksWindow.StreamAt(comment, taken));
+        var order = ClaudeChatStream.Build(items, [new StreamComment("comment:" + comment.Id, TasksWindow.StreamAt(comment, taken))], false)
+            .Entries.Select(e => e.Key);
+        Assert.Equal(["m5", "comment:" + comment.Id, "m18"], order);
+    }
+
+    // The transcript only ever moves a comment earlier: no delivery of its words before the mark, or only one long before
+    // it was posted, leaves the mark's place; a comment not marked read stays at its posting time.
+    [Fact]
+    public void A_delivery_outside_the_posting_and_the_mark_leaves_the_mark()
+    {
+        var comment = Mine(10, CommentMark.Read, 40);
+
+        Assert.Equal(Now.AddSeconds(40), TasksWindow.StreamAt(comment, [Took(-600), Took(50), Took(20, "other words")]));
+        Assert.Equal(Now.AddSeconds(40), TasksWindow.StreamAt(comment, []));
+        Assert.Equal(Now.AddSeconds(10), TasksWindow.StreamAt(Mine(10, CommentMark.Sent, 40), [Took(12)]));
+    }
 }

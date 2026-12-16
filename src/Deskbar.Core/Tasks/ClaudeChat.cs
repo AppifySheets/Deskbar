@@ -341,6 +341,12 @@ public static class ClaudeChat
                 // message, a Stop hook's nudge): it moves lastTurn, so ClaudeChatSource.Stopped lets the new turn show.
                 if (!inRound && main.TurnStarts != startsBefore)
                     lastTurn = Str(root, "uuid") ?? lastTurn;
+                if (!ClaudeTranscript.IsTrue(root, "isSidechain") && DeliveredComment(type.GetString(), root) is { } delivered
+                    && ClaudeTranscript.TimestampOf(root).TryGetValue(out var takenAt))
+                {
+                    taken.Add(new CommentTake(takenAt, CommentTake.Normalized(delivered)));
+                    if (taken.Count > MaxTaken * 2) taken.RemoveRange(0, taken.Count - MaxTaken);
+                }
             }
             catch (JsonException)
             {
@@ -352,7 +358,59 @@ public static class ClaudeChat
         public IReadOnlyList<ChatItem> Snapshot() => Shown.Snapshot();
 
         /// <summary>Whether Claude is in a turn, since when, its tokens and its to-do list (ChatProgress), from the lane Snapshot shows.</summary>
-        public ChatProgress Progress() => Shown.Progress() with { Mode = mode, LastTurn = lastTurn ?? Maybe<string>.None };
+        public ChatProgress Progress() => Shown.Progress() with
+        {
+            Mode = mode,
+            LastTurn = lastTurn ?? Maybe<string>.None,
+            CommentsTaken = taken.Skip(Math.Max(0, taken.Count - MaxTaken)).ToList(),
+        };
+
+        // WHEN A COMMENT REACHED THE SESSION (Deskbar task 9c1884f5). The task's chat places a comment Claude read later than
+        // it was posted at the moment Claude got it (TasksWindow.StreamAt), so Claude's answer comes after it. The board's
+        // Read mark is not that moment for a session on another PC: HostedStarts.ReadOnServer marks it only once a later
+        // poll of the server's rows finds its inbox empty, and at least 15 seconds after it was sent. On 2026-12-16 a reply
+        // written 6 seconds after the wake sorted ABOVE the question it answered, and the chat looked stuck with nothing
+        // under the question. The transcript has the real moment, on any PC: the line that hands the comment over.
+        // Measured that day in this PC's transcripts, every delivery's line carries the comment's opening
+        // (SessionBriefing.CarriesComment): a Stop hook's wake is a "user" line of origin task-notification, a resume's
+        // prompt a human "user" line, a mid-turn delivery a PostToolUse hook_additional_context attachment, and a message
+        // queued during a turn a queued_command attachment. A tool's result that merely PRINTS the words (a grep over these
+        // sources) is a "user" line too, and is not counted; nor is hook_success, the same hook's copy of the context, nor a
+        // compaction's summary, which quotes earlier comments word for word (review of the branch, finding 3).
+        // The line's TEXT is kept with its time: the page matches a comment to the delivery that holds its words
+        // (CommentTake.TakenAt), never by time alone, since another comment's delivery, or another subtask's on a batch's
+        // session, can fall in the same seconds (finding 2).
+        static string? DeliveredComment(string? type, JsonElement root) =>
+            (type switch
+            {
+                "user" when !ClaudeTranscript.IsTrue(root, "isCompactSummary")
+                            && root.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.Object
+                            && message.TryGetProperty("content", out var content) && !OnlyToolResults(content) => PromptText(content),
+                "attachment" when root.TryGetProperty("attachment", out var attachment) && attachment.ValueKind == JsonValueKind.Object
+                                  && Str(attachment, "type") is "hook_additional_context" or "queued_command" => AttachmentText(attachment),
+                _ => null,
+            }) is { } text && SessionBriefing.CarriesComment(text) ? text : null;
+
+        // An attachment's words: a hook's added context ("content", a string or a list of strings) or a queued prompt
+        // ("prompt", a string or text blocks).
+        static string? AttachmentText(JsonElement attachment) =>
+            attachment.TryGetProperty("prompt", out var prompt) ? PromptText(prompt)
+            : attachment.TryGetProperty("content", out var content)
+                ? content.ValueKind switch
+                {
+                    JsonValueKind.String => content.GetString(),
+                    JsonValueKind.Array => string.Join("\n", content.EnumerateArray()
+                        .Select(part => part.ValueKind == JsonValueKind.String ? part.GetString()
+                            : part.ValueKind == JsonValueKind.Object ? Str(part, "text") : null)
+                        .Where(part => part is not null)),
+                    _ => null,
+                }
+                : null;
+
+        // The deliveries that reached the session, oldest first (see DeliveredComment). The newest MaxTaken are kept: the
+        // chat shows its latest comments, and one older than all of these falls back to its Read mark, as before.
+        readonly List<CommentTake> taken = [];
+        const int MaxTaken = 100;
 
         // The id of the main conversation's last user or assistant entry, as ClaudeTranscript.LastTurnId names it (see
         // ChatProgress.LastTurn); null before one.
@@ -1328,12 +1386,55 @@ public sealed record ChatProgress(bool Working, Maybe<DateTimeOffset> Since, lon
     /// </summary>
     public Maybe<string> LastTurn { get; init; }
 
+    /// <summary>
+    /// When the main conversation was handed a task comment, and with what words, oldest first: the transcript's own time
+    /// for each delivery line (ChatBuilder.DeliveredComment, Deskbar task 9c1884f5). The task's chat places a comment read
+    /// later than it was posted at the delivery that holds its words (CommentTake.TakenAt, TasksWindow.StreamAt). Empty
+    /// when none was read.
+    /// </summary>
+    public IReadOnlyList<CommentTake> CommentsTaken { get; init; } = [];
+
     // By value, the plan and the background included: the page compares two polls' progress to know whether to draw again.
     public bool Equals(ChatProgress? other) =>
         other is not null && Working == other.Working && Since == other.Since && OutputTokens == other.OutputTokens && Plan.SequenceEqual(other.Plan)
-        && StepCount == other.StepCount && Background.SequenceEqual(other.Background) && Mode == other.Mode && LastTurn == other.LastTurn;
+        && StepCount == other.StepCount && Background.SequenceEqual(other.Background) && Mode == other.Mode && LastTurn == other.LastTurn
+        && CommentsTaken.SequenceEqual(other.CommentsTaken);
 
     public override int GetHashCode() => HashCode.Combine(Working, Since, OutputTokens, Plan.Count, Background.Count);
+}
+
+/// <summary>
+/// One delivery of a task comment to a session (ChatProgress.CommentsTaken): when the transcript says it reached the
+/// session, and the delivered text with its whitespace folded (<see cref="Normalized"/>), cut to <see cref="MaxText"/>.
+/// </summary>
+public sealed record CommentTake(DateTimeOffset At, string Text)
+{
+    /// <summary>How much of a delivery's text is kept: enough for several comments delivered together.</summary>
+    public const int MaxText = 8000;
+
+    // How many of a comment's first characters must be found in a delivery for it to be the comment's.
+    const int Probe = 60;
+
+    // How far a delivery may be stamped BEFORE the comment was posted (review finding 4): the delivery's time is the
+    // session's PC's clock and the comment's is this PC's, and a server a few seconds behind would otherwise put a fast
+    // wake before the comment and lose it. The words decide which delivery it is, so the window can be generous.
+    static readonly TimeSpan ClockSlack = TimeSpan.FromMinutes(2);
+
+    /// <summary>Text with every run of whitespace one space, trimmed and cut to <see cref="MaxText"/>.</summary>
+    public static string Normalized(string text) =>
+        System.Text.RegularExpressions.Regex.Replace(text, @"\s+", " ").Trim() is var folded && folded.Length > MaxText ? folded[..MaxText] : folded;
+
+    /// <summary>
+    /// When the comment with <paramref name="words"/>, posted at <paramref name="posted"/> and marked read on this PC at
+    /// <paramref name="marked"/>, reached the session: the earliest delivery between the two (with the clock slack) whose
+    /// text holds the comment's first words. None when no delivery does: a comment that opens with an image, whose
+    /// delivered form is the expanded path, or one older than the deliveries kept, stays at its mark.
+    /// </summary>
+    public static Maybe<DateTimeOffset> TakenAt(IReadOnlyList<CommentTake> takes, string words, DateTimeOffset posted, DateTimeOffset marked) =>
+        Normalized(words) is { Length: > 0 } folded && folded[..Math.Min(Probe, folded.Length)] is var probe
+            ? takes.Where(take => take.At >= posted - ClockSlack && take.At < marked && take.Text.Contains(probe, StringComparison.Ordinal))
+                .Select(take => take.At).DefaultIfEmpty().Min() is var first && first != default ? first : Maybe<DateTimeOffset>.None
+            : Maybe<DateTimeOffset>.None;
 }
 
 /// <summary>What kind of work runs in the background: a subagent, a shell command, or a Monitor.</summary>

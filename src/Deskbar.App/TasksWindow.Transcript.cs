@@ -270,8 +270,9 @@ public partial class TasksWindow
         var unreadIds = unread.Select(c => c.Id).ToHashSet();
         unreadDock = (ChatThread.Grouped(unread).Select(DrawnInTime).ToList(), row.Id);
         unreadDrawn = new UnreadDrawn(row.Id, row.Comments, open, UnreadKey(row.Id, row.Comments, open));
-        var comments = GroupedInStream(shown.Where(c => !unreadIds.Contains(c.Id)).ToList(), poll.Latest?.Items ?? [], earlierFolded)
-            .Select(c => ("comment:" + c.Id, StreamAt(c), DrawnInTime(c))).ToList();
+        var taken = poll.Latest?.Progress.CommentsTaken ?? [];
+        var comments = GroupedInStream(shown.Where(c => !unreadIds.Contains(c.Id)).ToList(), poll.Latest?.Items ?? [], earlierFolded, taken)
+            .Select(c => ("comment:" + c.Id, StreamAt(c, taken), DrawnInTime(c))).ToList();
         if (stream is null || streamTask != row.Id)
         {
             stream = new ChatStreamPanel(new ChatStreamDeps((ControlTemplate)FindResource("BareRichTextBox"), LinkOpener(row.Id),
@@ -301,11 +302,12 @@ public partial class TasksWindow
     // comment and a session message never share a run; the session's messages are grouped by the stream itself
     // (ChatStreamPanel.Signs). Decided when the page is drawn: a session item that a later poll slips between two
     // comments leaves the upper one without its name until the page is drawn again.
+    // taken: when the session got comments (ChatProgress.CommentsTaken), so the comments sit where StreamAt puts them.
     internal static IReadOnlyList<TaskCommentView> GroupedInStream(IReadOnlyList<TaskCommentView> shown, IReadOnlyList<ChatItem> items,
-        bool earlierFolded)
+        bool earlierFolded, IReadOnlyList<CommentTake>? taken = null)
     {
         var byKey = shown.GroupBy(c => "comment:" + c.Id).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
-        var entries = ClaudeChatStream.Build(items, byKey.Select(p => new StreamComment(p.Key, StreamAt(p.Value))).ToList(), earlierFolded).Entries;
+        var entries = ClaudeChatStream.Build(items, byKey.Select(p => new StreamComment(p.Key, StreamAt(p.Value, taken))).ToList(), earlierFolded).Entries;
         var grouped = new Dictionary<Guid, TaskCommentView>();
         var stretch = new List<TaskCommentView>();
         void Close()
@@ -355,9 +357,17 @@ public partial class TasksWindow
     // redraw signature (InboxPageSignature), and what ApplyTranscript compares. Empty for a task the poll does not follow.
     // Computed from all the task's comments, the draw's and the signature's alike, so after a redraw the two agree and
     // the next poll asks for nothing.
+    //
+    // It also carries where each comment read later than posted stands in time (StreamAt; review of Deskbar task 9c1884f5,
+    // finding 1). That place comes from the transcript's deliveries, which the first read brings only AFTER the page is
+    // first drawn (the read runs off the UI thread), and a new delivery can come with any poll. Without it here the page
+    // kept the place it was drawn with, the Read mark, below Claude's answer, until something else drew it again.
     string UnreadKey(Guid task, IReadOnlyList<TaskCommentView> comments, bool open) =>
         transcript is { Task: { } followed } poll && followed == task && poll.Source.Kind != ChatSourceKind.None
             ? string.Join(',', UnreadUnderWorking(comments, poll.Latest?.Progress, poll.Source.Kind == ChatSourceKind.Live, open).Select(c => c.Id))
+              + "|" + string.Join(',', comments
+                  .Where(c => c.Mark is { Mark: CommentMark.Read } read && read.At > c.At)
+                  .Select(c => StreamAt(c, poll.Latest?.Progress.CommentsTaken).UtcTicks))
             : "";
 
     // The signature's part for a row (InboxPageSignature).
@@ -400,6 +410,17 @@ public partial class TasksWindow
     /// he posted it (one that waited under the working line, then went in at the moment Claude took it); else when it was
     /// posted. The bubble still shows the time he posted it, and its mark says when it was read.
     /// </summary>
-    internal static DateTimeOffset StreamAt(TaskCommentView comment) =>
-        comment.Mark is { Mark: CommentMark.Read } read && read.At > comment.At ? read.At : comment.At;
+    /// <remarks>
+    /// THE MOMENT CLAUDE READ IT COMES FROM THE TRANSCRIPT when it can (Deskbar task 9c1884f5): the delivery line that holds
+    /// the comment's words (<paramref name="taken"/>, ChatProgress.CommentsTaken; matched by CommentTake.TakenAt), if that
+    /// is earlier than the Read mark. The mark is when THIS PC learned it, which for a session on a server is a poll and
+    /// at least 15 seconds later (HostedStarts.ReadOnServer): Claude's answer, written within those seconds, went above the
+    /// question it answered. Never later than the mark, so a comment whose delivery the transcript does not show stays
+    /// where it was before. Matched by words, not time, so another comment's delivery in the same seconds is not taken for
+    /// this one.
+    /// </remarks>
+    internal static DateTimeOffset StreamAt(TaskCommentView comment, IReadOnlyList<CommentTake>? taken = null) =>
+        comment.Mark is { Mark: CommentMark.Read } read && read.At > comment.At
+            ? CommentTake.TakenAt(taken ?? [], comment.Markdown, comment.At, read.At).GetValueOrDefault(read.At)
+            : comment.At;
 }
