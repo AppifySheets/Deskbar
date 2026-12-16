@@ -84,7 +84,7 @@ namespace Deskbar.App;
 //
 // SEARCH AND CLAUDE WORKING (docs/superpowers/specs/2026-11-23-tasks-panel-design.md, "The new filters"; plan
 // 2026-11-23-tasks-panel, Task 7). The panel's search box (TaskSearch: case-insensitive, every typed word must match, in
-// the title, the status line, the question, the description or a comment) and its "Claude working N" chip (ClaudeWorking: only tasks with a live
+// the title, or with the "Text" tick on (task b1db5946) also the status line, the question, the description or a comment) and its "Claude working N" chip (ClaudeWorking: only tasks with a live
 // session) narrow the board right after the goal filter, so, like it, BEFORE the groups, the Matrix's cells and every
 // chip's count are made: what a chip says is always what it would show. The Claude working chip's own count is taken on
 // the board narrowed by every OTHER filter (goal, search, and the status, workspace and assignee filters the chips
@@ -1719,6 +1719,9 @@ public sealed partial class TasksBoard : IDisposable
     {
         _ = manager.SaveTasksPanel(PanelState with { SearchInText = on });
         search = search with { InText = on };
+        // Unticking is asking for another list, as typing words that miss it is (Search): a page whose task only the
+        // texts matched goes back to the list of matches instead of staying past the search.
+        LeaveOpenPageIf(t => !search.Admits(t) && search.Found(tasks.Board) != t.Id);
         Refresh();
     }
 
@@ -4359,7 +4362,7 @@ internal sealed partial record TasksWindowActions(
     /// <summary>The "Subtasks" checkbox (task 173ef268): true draws subtasks under their parent, false folds them. None, no checkbox.</summary>
     public Action<bool>? ShowSubtasks { get; init; }
 
-    /// <summary>The "Text" tick beside the search box (task b1db5946): true looks for the words in every text of a task, false in its title only. None, no tick.</summary>
+    /// <summary>The "Text" tick beside the search box (task b1db5946): true looks for the words in every text of a task, false in its title only. None, the tick does nothing.</summary>
     public Action<bool>? SearchInText { get; init; }
 
     /// <summary>The Filter sheet's "Waiting for merge" chip (Deskbar task 4d890f8c): true shows only the tasks waiting for a merge, false all. None, no chip.</summary>
