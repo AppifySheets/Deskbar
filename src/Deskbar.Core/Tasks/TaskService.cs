@@ -459,13 +459,16 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// </summary>
     /// <paramref name="nameOf"/> (PersonNames.Of, Deskbar task a9ade916): a login's GitHub profile name, so the
     /// description and the first line name people as "Full Name (login)"; without it they show by login, as before.
+    /// <paramref name="sharedId"/> (TaskIssueBody.SharedIdFor, Deskbar task 5af45e5c): the id of the task the thread's
+    /// body comes from, on the colleague's PC, which the new task is made with so one task link opens it on both PCs; none
+    /// makes a fresh id, as before. An id this board already holds is refused, never shared (see <see cref="Take"/>).
     public Result<TaskItem> TakeThread(InboxThread thread, string assigner, InboxPlace place, Maybe<Guid> relatedTo, Maybe<DateTimeOffset> since = default,
-        bool reviews = false, Func<string, Maybe<string>>? nameOf = null) =>
+        bool reviews = false, Func<string, Maybe<string>>? nameOf = null, Maybe<Guid> sharedId = default) =>
         Take(thread, InboxRules.TakenDescription(thread, assigner, nameOf), place.Workspace, place.Folder.HasValue ? Assignee.Claude : Assignee.Me,
             relatedTo, since, unclaimed: false, clicked: false,
             InboxRules.TakenLine(thread.Link, InboxRules.Person(assigner, nameOf?.Invoke(assigner) ?? Maybe<string>.None))
                 + (place.NoClone is { } repo && place.Folder.HasValue ? " " + InboxRules.NoCloneLine(repo, place.Folder.Value) : ""),
-            reviews);
+            reviews, sharedId);
 
     /// <summary>
     /// A click on the "Start a Deskbar task" button made this task (TaskFromThread, spec
@@ -492,11 +495,12 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // labelled and assigned to this login alone, or a team intake issue), which is exactly the case the inbox would have
     // taken, the take marks it as the inbox does: not Clicked, and Reviews when it is another login's pull request. A
     // click on anything else (someone else's pull request, nobody's request) is still the user asking its owner.
+    // `sharedId`: as TakeThread's (Deskbar task 5af45e5c), the colleague's task id the new one is made with.
     public Result<TaskItem> TakeClicked(InboxThread thread, InboxPlace place, Maybe<Guid> relatedTo, bool unclaimed,
-        Func<string, Maybe<string>>? nameOf = null, bool reviews = false) =>
+        Func<string, Maybe<string>>? nameOf = null, bool reviews = false, Maybe<Guid> sharedId = default) =>
         Take(thread, InboxRules.ClickedDescription(thread, nameOf), place.Workspace, Assignee.Me,
             relatedTo, Maybe<DateTimeOffset>.None, unclaimed, clicked: !unclaimed,
-            $"Made from a click on [{thread.Link.Repo} #{thread.Link.Number}]({thread.Link.Url}); press Start to start Claude on it.", reviews: unclaimed && reviews);
+            $"Made from a click on [{thread.Link.Repo} #{thread.Link.Number}]({thread.Link.Url}); press Start to start Claude on it.", reviews: unclaimed && reviews, sharedId);
 
     /// <summary>The service's clock, for callers that stamp what they hand in (TaskFromThread's thread) as the board is stamped.</summary>
     public DateTimeOffset CurrentTime() => now();
@@ -535,14 +539,18 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
 
     // The one take behind TakeThread and TakeClicked: a new task titled as the thread, described as given, on the workspace,
     // with the thread on it as picked up, assigned, related when it was taken before, and its first thread line.
+    // `sharedId` (Deskbar task 5af45e5c) is the id to make it with, the colleague's task's, so one task link names it on
+    // both PCs; a fresh one when none is given or when this board already holds that id (the callers check, through
+    // TaskIssueBody.SharedIdFor, but the board may have changed since, and two tasks with one id would break every lookup).
     Result<TaskItem> Take(InboxThread thread, string description, Maybe<Guid> workspace, Assignee assignee, Maybe<Guid> relatedTo,
-        Maybe<DateTimeOffset> since, bool unclaimed, bool clicked, string line, bool reviews)
+        Maybe<DateTimeOffset> since, bool unclaimed, bool clicked, string line, bool reviews, Maybe<Guid> sharedId)
     {
         var at = now();
+        var id = sharedId.Where(shared => Board.Tasks.All(t => t.Id != shared)).GetValueOrDefault(makeId);
         // "GH-<number> " and the thread's title (InboxRules.TaskTitle, Deskbar task a642523f), so the board shows which
         // tasks came in from GitHub. A thread with no title still gets a task: its label ("briefs#3") stands in.
         var title = InboxRules.TaskTitle(thread);
-        return Board.AddNote(title, workspace, at, makeId())
+        return Board.AddNote(title, workspace, at, id)
             .Bind(made => made.Board.Describe(made.Task.Id, description, at).Map(board => (Board: board, Id: made.Task.Id)))
             // `clicked` (TaskIssue.Clicked, final review of PR 2, I1): the click's take marks the thread as a click's, so a
             // pull request it put on the task asks its owner (the asker marker) instead of answering for it.

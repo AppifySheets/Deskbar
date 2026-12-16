@@ -676,8 +676,13 @@ public sealed class ClaudeInbox : IDisposable
         }
         var where = place(TaskIssueBody.PlacementRepos(thread.Link, thread.Body));
         // `who` is this login: a pull request someone else wrote is taken for review (InboxRules.Reviews, task 7e033766).
-        tasks.TakeThread(thread with { Body = question }, assigner, where, again.Map(a => a.ClosedTaskId), since,
-                InboxRules.Reviews(thread, who), names is null ? null : names.Of)
+        // The thread's OWN body (not `question`, which may be the asker's newest comment) names the task it comes from, a
+        // colleague's on their PC (Deskbar task 5af45e5c): the new task takes that id when this board has none with it, so
+        // the link atop the thread opens the task on both PCs. A task taken again is related to the closed one; otherwise
+        // to the task the body names when it is this board's own.
+        var related = again.Map(a => a.ClosedTaskId).Or(() => TaskIssueBody.RelatedOnBoard(thread.Body, tasks.Board));
+        tasks.TakeThread(thread with { Body = question }, assigner, where, related, since,
+                InboxRules.Reviews(thread, who), names is null ? null : names.Of, TaskIssueBody.SharedIdFor(thread.Body, tasks.Board))
             .Tap(task => trace?.Invoke($"claude inbox: took {key} as task {task.Id:N}" + (where.Folder.HasValue ? "" : " (no local clone: it waits for its person)")))
             .Tap(task => where.Folder.Tap(folder => start(task, folder)))
             .TapError(error => trace?.Invoke($"claude inbox: claimed {key} but could not make its task: {error}"));

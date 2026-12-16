@@ -452,4 +452,80 @@ public sealed class TaskFromThreadTests
         Assert.Contains(comments, c => c.Markdown.StartsWith("Taken on GitHub: Taken by bob's Claude on PC1.", StringComparison.Ordinal));
         Assert.DoesNotContain(comments, c => c.Markdown.Contains("THIS-PC", StringComparison.Ordinal));
     }
+
+    // SHARED IDS (Deskbar task 5af45e5c): a thread from a colleague carries their task's link atop its body. The task this
+    // PC makes for it takes that id when this board has none with it, so the one link opens the task on both PCs.
+    static readonly Guid Colleagues = Guid.Parse("5af45e5c-f61a-43a9-9fbf-f6fae5db8f30");
+
+    [Fact]
+    public async Task A_click_on_a_thread_linking_a_colleagues_task_makes_this_task_with_that_id()
+    {
+        var click = new Click { Answer = Result.Success(Facts(body: $"[Deskbar task 5af45e5c](https://deskbar.app/task#{Colleagues})\n\nPlease review.")) };
+
+        var made = await click.From.Open(Thread);
+
+        Assert.Equal(Colleagues, made.Value);
+        Assert.Equal(Colleagues, Assert.Single(click.Tasks.Board.Tasks).Id);
+    }
+
+    [Fact]
+    public async Task A_companion_issue_marker_lends_its_id_when_the_task_is_not_on_this_board()
+    {
+        var click = new Click { Answer = Result.Success(Facts(body: $"The brief.\n\n<!-- deskbar:task {Colleagues} -->")) };
+
+        Assert.Equal(Colleagues, (await click.From.Open(Thread)).Value);
+    }
+
+    [Fact]
+    public async Task A_thread_linking_a_task_already_on_this_board_gets_a_fresh_id_related_to_it()
+    {
+        var click = new Click(board => board.AddNote("Mine", Maybe<Guid>.None, Now, Colleagues).Value.Board)
+        {
+            Answer = Result.Success(Facts(body: $"[Deskbar task 5af45e5c](https://deskbar.app/task#{Colleagues})")),
+        };
+
+        var made = await click.From.Open(Thread);
+
+        Assert.NotEqual(Colleagues, made.Value);
+        Assert.Equal(2, click.Tasks.Board.Tasks.Count);
+        Assert.Contains(Colleagues, click.Tasks.Board.Tasks.Single(t => t.Id == made.Value).Related);
+    }
+
+    [Fact]
+    public void The_inbox_take_makes_its_task_with_the_shared_id_and_never_reuses_one_on_the_board()
+    {
+        var inbox = new Click();
+        var place = new InboxPlace(Maybe<Guid>.None, Maybe<string>.None);
+        var first = inbox.Tasks.TakeThread(new InboxThread(Thread, "Do it", "", "dana", "MEMBER", Now, false), "dana", place, Maybe<Guid>.None,
+            sharedId: Colleagues).Value;
+        // The same id again, as a stale check would hand it in: the take makes a fresh one, never a second task with it.
+        var second = inbox.Tasks.TakeThread(new InboxThread(Pull, "Review", "", "dana", "MEMBER", Now, false), "dana", place, Maybe<Guid>.None,
+            sharedId: Colleagues).Value;
+
+        Assert.Equal(Colleagues, first.Id);
+        Assert.NotEqual(Colleagues, second.Id);
+        Assert.Equal(2, inbox.Tasks.Board.Tasks.Select(t => t.Id).Distinct().Count());
+    }
+
+    [Theory]
+    [InlineData("Top: [Deskbar task 5af45e5c](https://deskbar.app/task#5af45e5c-f61a-43a9-9fbf-f6fae5db8f30), then [b](https://deskbar.app/task#00000000-0000-0000-0000-000000000001)", true)]
+    [InlineData("https://www.deskbar.app/task/5AF45E5C-F61A-43A9-9FBF-F6FAE5DB8F30 path form", true)]
+    [InlineData("Only a start: [Deskbar task 5af45e5c](https://deskbar.app/task#5af45e5c)", false)]
+    [InlineData("No link at all", false)]
+    public void The_first_whole_task_link_in_a_body_names_the_task(string body, bool found)
+    {
+        var id = TaskLink.FirstFullIdIn(body);
+
+        Assert.Equal(found, id.HasValue);
+        if (found) Assert.Equal(Colleagues, id.Value);
+    }
+
+    // The companion marker outranks a link in the text: it is the task the issue was written for.
+    [Fact]
+    public void A_companion_marker_outranks_a_link_in_the_text()
+    {
+        var body = $"See [another](https://deskbar.app/task#00000000-0000-0000-0000-000000000001).\n\n<!-- deskbar:task {Colleagues} -->";
+
+        Assert.Equal(Colleagues, TaskIssueBody.LinkedTaskOf(body).Value);
+    }
 }

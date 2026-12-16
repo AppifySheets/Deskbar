@@ -288,6 +288,35 @@ public static class TaskIssueBody
         TrailingValue(body, "task").Bind(v => Guid.TryParse(v, out var id) ? Maybe.From(id) : Maybe<Guid>.None);
 
     /// <summary>
+    /// The task a thread's body comes from: the trailing <c>deskbar:task</c> marker of a task's companion issue
+    /// (<see cref="TaskIdOf"/>), else the first whole task link in it (TaskLink.FirstFullIdIn), which a session puts atop
+    /// every pull request and issue it opens. None when the body names no task.
+    /// </summary>
+    // ONE ID FOR ONE PIECE OF WORK ACROSS DESKBARS (Deskbar task 5af45e5c; Petre: "when picking up a task from gh, when it's
+    // with other people, give it the same id, so that opening that task from gh with a deskbar link opens the task in my
+    // and their deskbars"). Every Deskbar keeps its own board, so a colleague's pull request carried a link to a task on
+    // THEIR PC, and clicking it here said "not on this PC" (tasks df176d67, e6290b03), while this PC's own task for the
+    // same thread had another id. The take paths (TaskService.TakeThread through ClaudeInbox, TakeClicked through
+    // TaskFromThread) now make the new task with this id when this board has no task with it (<see cref="SharedIdFor"/>),
+    // so the one link in the thread opens the task on both PCs. When the id IS on this board the thread came from this
+    // board's own work (or a task already took that id), and the new task is related to it instead.
+    public static Maybe<Guid> LinkedTaskOf(string body) => TaskIdOf(body).Or(() => TaskLink.FirstFullIdIn(body));
+
+    /// <summary>
+    /// The id a task taken from a thread with <paramref name="body"/> is made with: the task the body comes from
+    /// (<see cref="LinkedTaskOf"/>) when <paramref name="board"/> has no task with that id; None (a fresh id) otherwise.
+    /// </summary>
+    public static Maybe<Guid> SharedIdFor(string body, TaskBoard board) =>
+        LinkedTaskOf(body).Where(id => board.Tasks.All(t => t.Id != id));
+
+    /// <summary>
+    /// The task on <paramref name="board"/> a thread with <paramref name="body"/> comes from (<see cref="LinkedTaskOf"/>),
+    /// which a task taken from it is related to; None when the body names no task or names one this board does not hold.
+    /// </summary>
+    public static Maybe<Guid> RelatedOnBoard(string body, TaskBoard board) =>
+        LinkedTaskOf(body).Where(id => board.Tasks.Any(t => t.Id == id));
+
+    /// <summary>
     /// The repository the inbox places a thread by (lower case): the code repository its body names when it is a companion
     /// issue, else the thread's own repository.
     /// </summary>
