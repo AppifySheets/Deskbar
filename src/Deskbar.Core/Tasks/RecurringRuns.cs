@@ -41,6 +41,74 @@ public static class RecurringRuns
     /// <summary>The thread note for an occurrence skipped because the repeat's folder is gone.</summary>
     public static string FolderGoneNote(string folder) => $"Scheduled run skipped: {folder} no longer exists.";
 
+    // AN OCCURRENCE SKIPPED BECAUSE THE LAST RUN IS STILL GOING SAYS SO (Deskbar-reports #118, Deskbar task 69f8d16e).
+    // Rules 3 and 4 below used to drop such an occurrence with a trace line only: an hourly check whose 07:42 run was still
+    // working at 09:45 lost its 08:42 and 09:42 runs, and neither the user nor the parent task overseeing it heard a word.
+    // Now every such skip leaves a folded line on the task's thread (there to open, asking nothing), naming the time that
+    // was skipped and how long the run has gone on, and the FIRST skip of a run also wakes the parent task's session, if
+    // the task has an open parent: the parent is the one that oversees the repeat and can decide whether a run that long
+    // is a problem. Later skips of the same run only add their line, so a run stuck overnight costs the parent one turn,
+    // not one an hour. Which skip is the first is read from the thread itself (OverrunPrefix after the run began), so it
+    // needs no state of its own and survives a restart.
+
+    /// <summary>How every overrun note begins; <see cref="Decide"/> finds the earlier skips of a run by it.</summary>
+    public const string OverrunPrefix = "Scheduled run of ";
+
+    /// <summary>
+    /// The folded thread line for an occurrence skipped because the last run is still going: the time skipped, and when
+    /// the run began and how long it has gone on, when that is known (a start still in flight has no session yet).
+    /// Times are in the user's zone; a day other than the skip's own is named, so a run going past midnight reads right.
+    /// </summary>
+    public static string OverrunNote(DateTimeOffset due, Maybe<DateTimeOffset> since, DateTimeOffset now, TimeZoneInfo zone) =>
+        $"{OverrunPrefix}{Clock(due, now, zone)} skipped: "
+        + since.Map(s => $"the run that began at {Clock(s, now, zone)} is still going, {Took(now - s)} so far.")
+            .GetValueOrDefault("the last run is still starting.");
+
+    /// <summary>
+    /// What the parent task's session is told on a run's first skipped occurrence: which subtask, the time skipped, how long
+    /// its run has gone on, and that the later skips of this run go on the subtask's thread only.
+    /// </summary>
+    public static string OverrunNudge(TaskItem task, DateTimeOffset due, Maybe<DateTimeOffset> since, DateTimeOffset now, TimeZoneInfo zone) =>
+        $"Your subtask {task.Id} \"{task.Title}\" repeats, and its run due at {Clock(due, now, zone)} was skipped: "
+        + since.Map(s => $"its run that began at {Clock(s, now, zone)} is still going, {Took(now - s)} so far.")
+            .GetValueOrDefault("its last run is still starting.")
+        + " Deskbar starts one run of a task at a time, so each later time this run is still going is skipped too, with a"
+        + " folded line on the subtask's thread and no further message to you. Look at the subtask if a run this long is"
+        + " not what you expect of it.";
+
+    // "08:42", or "Mon 08:42" when that moment is not on the same local day as now.
+    static string Clock(DateTimeOffset at, DateTimeOffset now, TimeZoneInfo zone)
+    {
+        var local = TimeZoneInfo.ConvertTime(at, zone);
+        var today = TimeZoneInfo.ConvertTime(now, zone);
+        return local.Date == today.Date ? local.ToString("HH:mm") : local.ToString("ddd HH:mm");
+    }
+
+    // "2h 03m", or "45m" under an hour.
+    static string Took(TimeSpan span) =>
+        span < TimeSpan.Zero ? "0m"
+        : span.TotalHours >= 1 ? $"{(int)span.TotalHours}h {span.Minutes:00}m"
+        : $"{span.Minutes}m";
+
+    // When the run that is still going began: the latest session's first join, if that session is live or the task is
+    // still In progress (a session that merely ended is resumed by the keeper, so the run it began is the one going on).
+    // Otherwise none: what holds the occurrence is a start still in flight (RecurringRunner's `starting`), whose session
+    // has not joined yet, and the latest session on the task belongs to an earlier run.
+    static Maybe<DateTimeOffset> RunSince(TaskItem task) =>
+        task.Sessions.MaxBy(s => s.Joined) is { } latest && (latest.IsLive || task.Status is TaskStatus.InProgress)
+            ? Maybe.From(latest.FirstJoined.GetValueOrDefault(latest.Joined))
+            : Maybe<DateTimeOffset>.None;
+
+    // Whether this run already had an occurrence skipped: an overrun note of Deskbar's on the thread since the run began.
+    // With no known start (a start in flight, minutes old at most) nothing has been skipped in it yet.
+    static bool SkippedBefore(TaskItem task, Maybe<DateTimeOffset> since) =>
+        since.HasValue && task.Comments.Any(c =>
+            c.ByDeskbar && c.At >= since.Value && c.Markdown.StartsWith(OverrunPrefix, StringComparison.Ordinal));
+
+    // The task's parent, when it has one that is open: the session told about a run's first skip.
+    static Maybe<Guid> OpenParent(TaskBoard board, TaskItem task) =>
+        task.ParentId.Bind(id => board.Tasks.TryFirst(t => t.Id == id && t.IsOpen)).Map(t => t.Id);
+
     // THE SWEEP'S DECISION (task 0b78269e, plan task 4). Pure: the keeper (a later task) asks the machine the two
     // questions it passes in, applies what comes back and never decides anything itself, so every rule below is testable
     // without a disk, a process or a clock.
@@ -48,18 +116,20 @@ public static class RecurringRuns
     // Rules, in this order, for each OPEN task that has a repeat (a closed task gets nothing, however late):
     //   1. No NextRun yet            -> Schedule (the keeper works the next occurrence out from now and stores it).
     //   2. NextRun still ahead       -> nothing.
-    //   3. A session of it is listed -> Skip. At most one run per task: an occurrence that finds the last one alive is
-    //      dropped, never queued, because a queue would answer a long run with a burst of runs behind it.
-    //   4. In progress or waiting    -> Skip. In progress is a run in flight (the keeper looks after it); waiting is a
-    //      question Petre has to answer. This also covers a task already waiting with either repeat question, so a
-    //      folder that stays gone says so once and not on every sweep.
-    //      EXCEPT a run that is over (RunIsOver: every session of it ended by the user, cleared or moved to another task).
-    //      Nothing resumes such a session, so the run can never end by itself, and skipping it would skip every later
-    //      occurrence too, silently and for good (Deskbar task cc981378, 2026-12-15: the hourly overseer's session was
-    //      ended by hand at 13:50, the task stayed In progress, came back as "No Claude session of this task can be
-    //      reached", and the 14:48 run was skipped as "a run is already in progress"). Such a task goes on to rule 5 and
-    //      starts a fresh run, which reads the thread when it joins. TaskBoard.EndedByUser now also ends the run at once,
-    //      so this branch mostly catches a task that was ended before that rule existed, or by /clear or a move.
+    //   3. Waiting                   -> Skip, without a word: a question Petre has to answer, already in front of him.
+    //      This also covers a task already waiting with either repeat question, so a folder that stays gone says so once
+    //      and not on every sweep. It is checked before rules 4 and 5, so a waiting task's listed session tells no one.
+    //   4. A session of it is listed, or it is In progress -> Overrun. At most one run per task: an occurrence that finds
+    //      the last one alive or in flight (the keeper looks after an In progress run) is dropped, never queued, because a
+    //      queue would answer a long run with a burst of runs behind it. It is dropped out loud, though (OverrunNote,
+    //      Deskbar-reports #118): a folded line on the thread, and the open parent's session told on the run's first skip.
+    //      EXCEPT an In progress run that is over (RunIsOver: every session of it ended by the user, cleared or moved to
+    //      another task). Nothing resumes such a session, so the run can never end by itself, and skipping it would skip
+    //      every later occurrence too, silently and for good (Deskbar task cc981378, 2026-12-15: the hourly overseer's
+    //      session was ended by hand at 13:50, the task stayed In progress, came back as "No Claude session of this task
+    //      can be reached", and the 14:48 run was skipped as "a run is already in progress"). Such a task goes on to rule 5
+    //      and starts a fresh run, which reads the thread when it joins. TaskBoard.EndedByUser now also ends the run at
+    //      once, so this branch mostly catches a task that was ended before that rule existed, or by /clear or a move.
     //   5. The folder is missing     -> FolderGone (the keeper asks the question and leaves a note on the thread).
     //   6. Otherwise                 -> Start, carrying the repeat so the keeper starts exactly what was scheduled.
     // A Done task between runs reaches rule 6: a recurring task's done ends a run, it does not end the task.
@@ -70,18 +140,26 @@ public static class RecurringRuns
         TaskBoard board, DateTimeOffset now, Func<TaskItem, bool> running, Func<string, bool> folderExists) =>
         board.Tasks
             .Where(t => t.IsOpen && t.Repeat.HasValue)
-            .Select(t => Decide(t, now, running, folderExists))
+            .Select(t => Decide(board, t, now, running, folderExists))
             .OfType<RunDecision>()
             .ToList();
 
-    static RunDecision? Decide(TaskItem task, DateTimeOffset now, Func<TaskItem, bool> running, Func<string, bool> folderExists) =>
+    static RunDecision? Decide(TaskBoard board, TaskItem task, DateTimeOffset now, Func<TaskItem, bool> running, Func<string, bool> folderExists) =>
         task.NextRun.HasNoValue ? new RunDecision.Schedule(task.Id)
         : task.NextRun.Value > now ? null
-        : running(task) ? new RunDecision.Skip(task.Id, "a session is still running")
-        : task.Status is TaskStatus.InProgress && !RunIsOver(task) ? new RunDecision.Skip(task.Id, "a run is already in progress")
+        // Waiting comes before the overrun rules: a task waiting on its user stays as quiet as it was, whether or not its
+        // session is still listed, since the question already in front of the user says more than a skipped time would.
         : task.Status is TaskStatus.WaitingOnYou ? new RunDecision.Skip(task.Id, "the task is waiting on a question")
+        : running(task) || task.Status is TaskStatus.InProgress && !RunIsOver(task) ? Overrun(board, task)
         : !folderExists(task.Repeat.Value.Folder) ? new RunDecision.FolderGone(task.Id, task.Repeat.Value.Folder)
         : new RunDecision.Start(task.Id, task.Repeat.Value);
+
+    static RunDecision.Overrun Overrun(TaskBoard board, TaskItem task)
+    {
+        var since = RunSince(task);
+        return new RunDecision.Overrun(task.Id, task.NextRun.Value, since,
+            SkippedBefore(task, since) ? Maybe<Guid>.None : OpenParent(board, task));
+    }
 }
 
 /// <summary>What the sweep decided for one recurring task (RecurringRuns.Plan).</summary>
@@ -92,6 +170,14 @@ public abstract record RunDecision(Guid TaskId)
 
     /// <summary>The occurrence is dropped for this reason; the keeper schedules the next one from now.</summary>
     public sealed record Skip(Guid TaskId, string Why) : RunDecision(TaskId);
+
+    /// <summary>
+    /// The occurrence due at <paramref name="Due"/> is dropped because the last run is still going (since
+    /// <paramref name="Since"/>, when known): the keeper schedules the next one from now, leaves the folded
+    /// RecurringRuns.OverrunNote on the thread and, when <paramref name="TellParent"/> names a task (the open parent, on
+    /// the run's first skip only), wakes that task's session with RecurringRuns.OverrunNudge.
+    /// </summary>
+    public sealed record Overrun(Guid TaskId, DateTimeOffset Due, Maybe<DateTimeOffset> Since, Maybe<Guid> TellParent) : RunDecision(TaskId);
 
     /// <summary>The repeat's folder no longer exists: ask the question, leave the note.</summary>
     public sealed record FolderGone(Guid TaskId, string Folder) : RunDecision(TaskId);

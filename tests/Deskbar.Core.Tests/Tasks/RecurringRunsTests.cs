@@ -43,20 +43,101 @@ public sealed class RecurringRunsTests
     public void A_task_whose_run_is_later_gets_nothing() =>
         Assert.Empty(Plan(Repeating(TimeSpan.FromMinutes(-5))));
 
+    // Deskbar-reports #118: an occurrence that finds the last run still going is dropped out loud (Overrun), not with a
+    // trace line only.
     [Fact]
-    public void A_due_task_with_a_listed_session_is_skipped() =>
-        Assert.IsType<RunDecision.Skip>(Assert.Single(Plan(Repeating(TimeSpan.Zero), running: true)));
+    public void A_due_task_with_a_listed_session_overruns() =>
+        Assert.IsType<RunDecision.Overrun>(Assert.Single(Plan(Repeating(TimeSpan.Zero), running: true)));
 
+    [Fact]
+    public void A_due_task_in_progress_overruns() =>
+        Assert.IsType<RunDecision.Overrun>(Assert.Single(Plan(Repeating(TimeSpan.Zero, TaskStatus.InProgress))));
+
+    // A task waiting on its user stays quiet, even while its session is still listed: the question already says more.
     [Theory]
-    [InlineData(TaskStatus.InProgress)]
-    [InlineData(TaskStatus.WaitingOnYou)]
-    public void A_due_task_in_progress_or_waiting_is_skipped(TaskStatus status) =>
-        Assert.IsType<RunDecision.Skip>(Assert.Single(Plan(Repeating(TimeSpan.Zero, status))));
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_due_task_waiting_is_skipped_without_a_word(bool running) =>
+        Assert.IsType<RunDecision.Skip>(Assert.Single(Plan(Repeating(TimeSpan.Zero, TaskStatus.WaitingOnYou), running)));
+
+    // The report's case: an hourly subtask whose 07:42 run is still working when 08:42 comes. The decision carries the time
+    // skipped, when the run began (the live session's first join) and the open parent to tell.
+    [Fact]
+    public void An_overrun_carries_the_time_skipped_the_run_start_and_the_parent()
+    {
+        var parent = TaskBoard.Empty.AddNote("oversee the checks", Ws, Now.AddDays(-1), Guid.NewGuid()).Value.Board.Tasks.Single();
+        var began = Now.AddHours(-2);
+        var task = Repeating(TimeSpan.FromMinutes(3), TaskStatus.InProgress) with
+        {
+            ParentId = parent.Id,
+            Sessions = [new TaskSession("s1", Hourly.Folder, Now.AddMinutes(-30), Maybe<DateTimeOffset>.None) { FirstJoined = began }],
+        };
+
+        var overrun = Assert.IsType<RunDecision.Overrun>(Assert.Single(
+            RecurringRuns.Plan(new TaskBoard([parent, task]), Now, _ => true, _ => true)));
+
+        Assert.Equal(Now.AddMinutes(-3), overrun.Due);
+        Assert.Equal(began, overrun.Since.Value);
+        Assert.Equal(parent.Id, overrun.TellParent.Value);
+    }
+
+    // The parent hears of a run's FIRST skip only; the later skips of the same run leave their line on the thread and no
+    // more. A skip note from an EARLIER run (before this run began) does not count.
+    [Fact]
+    public void The_parent_is_told_once_per_run()
+    {
+        var parent = TaskBoard.Empty.AddNote("oversee the checks", Ws, Now.AddDays(-1), Guid.NewGuid()).Value.Board.Tasks.Single();
+        var began = Now.AddHours(-2);
+        var note = (DateTimeOffset at) => new TaskComment(Guid.NewGuid(), Maybe.From(TaskComment.DeskbarAuthor), at,
+            RecurringRuns.OverrunNote(at, Maybe.From(began), at, Utc));
+        var task = Repeating(TimeSpan.Zero, TaskStatus.InProgress) with
+        {
+            ParentId = parent.Id,
+            Sessions = [new TaskSession("s1", Hourly.Folder, began, Maybe<DateTimeOffset>.None)],
+        };
+        var decide = (TaskItem t) => Assert.IsType<RunDecision.Overrun>(Assert.Single(
+            RecurringRuns.Plan(new TaskBoard([parent, t]), Now, _ => true, _ => true)));
+
+        Assert.True(decide(task with { Comments = [note(began.AddHours(-5))] }).TellParent.HasValue);
+        Assert.False(decide(task with { Comments = [note(Now.AddHours(-1))] }).TellParent.HasValue);
+    }
+
+    // No parent, or a closed one: the thread line is all there is.
+    [Fact]
+    public void An_overrun_without_an_open_parent_tells_no_task()
+    {
+        var closed = TaskBoard.Empty.AddNote("old overseer", Ws, Now.AddDays(-1), Guid.NewGuid()).Value.Board.Tasks.Single() with
+        {
+            Status = TaskStatus.Closed,
+        };
+        var orphan = Repeating(TimeSpan.Zero);
+        var underClosed = Repeating(TimeSpan.Zero) with { ParentId = closed.Id };
+
+        Assert.All(RecurringRuns.Plan(new TaskBoard([closed, orphan, underClosed]), Now, _ => true, _ => true),
+            decision => Assert.False(Assert.IsType<RunDecision.Overrun>(decision).TellParent.HasValue));
+    }
+
+    // The thread line names the time skipped and how long the run has gone on, in the user's zone; a day other than
+    // today's is named, so a run that went past midnight reads right.
+    [Fact]
+    public void The_overrun_note_names_the_times_and_the_length()
+    {
+        var tbilisi = TimeZoneInfo.CreateCustomTimeZone("UTC+4", TimeSpan.FromHours(4), "UTC+4", "UTC+4");
+
+        Assert.Equal("Scheduled run of 16:00 skipped: the run that began at 13:57 is still going, 2h 03m so far.",
+            RecurringRuns.OverrunNote(Now, Maybe.From(Now.AddMinutes(-123)), Now, tbilisi));
+        Assert.Equal("Scheduled run of 16:00 skipped: the run that began at 15:15 is still going, 45m so far.",
+            RecurringRuns.OverrunNote(Now, Maybe.From(Now.AddMinutes(-45)), Now, tbilisi));
+        Assert.Equal("Scheduled run of 12:00 skipped: the run that began at Wed 22:00 is still going, 14h 00m so far.",
+            RecurringRuns.OverrunNote(Now, Maybe.From(Now.AddHours(-14)), Now, Utc));
+        Assert.Equal("Scheduled run of 12:00 skipped: the last run is still starting.",
+            RecurringRuns.OverrunNote(Now, Maybe<DateTimeOffset>.None, Now, Utc));
+    }
 
     // A session that merely ended (a crash, a reboot) is resumed by the keeper in its turn, so the run is still in flight.
     [Fact]
-    public void A_due_task_in_progress_whose_session_merely_ended_is_skipped() =>
-        Assert.IsType<RunDecision.Skip>(Assert.Single(Plan(Repeating(TimeSpan.Zero, TaskStatus.InProgress) with
+    public void A_due_task_in_progress_whose_session_merely_ended_overruns() =>
+        Assert.IsType<RunDecision.Overrun>(Assert.Single(Plan(Repeating(TimeSpan.Zero, TaskStatus.InProgress) with
         {
             Sessions = [new TaskSession("s1", Hourly.Folder, Now.AddHours(-2), Now.AddHours(-1))],
         })));
@@ -85,7 +166,7 @@ public sealed class RecurringRunsTests
 
         Assert.IsType<RunDecision.Start>(Assert.Single(Plan(task)));
         // The other way round, the latest merely ended: the keeper resumes it, so the run is still in flight.
-        Assert.IsType<RunDecision.Skip>(Assert.Single(Plan(task with { Sessions = [earlier with { Joined = Now.AddHours(-1) }, ended with { Joined = Now.AddHours(-3) }] })));
+        Assert.IsType<RunDecision.Overrun>(Assert.Single(Plan(task with { Sessions = [earlier with { Joined = Now.AddHours(-1) }, ended with { Joined = Now.AddHours(-3) }] })));
     }
 
     [Fact]
