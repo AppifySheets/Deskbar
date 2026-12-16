@@ -404,6 +404,18 @@ public sealed class JsonPersistenceStoreTests : IDisposable
         Assert.Equal(folded, store.Load().Value.InboxFoldedWorkspaces);
         Assert.True(manager.SaveInboxFoldedWorkspaces([folded[1], folded[0]]).IsSuccess);
         Assert.Equal(2, pulses);
+
+        // The projects and the open ones (step 1 of the project assistant design) make the round trip, and saving the same
+        // again sends no pulse.
+        IReadOnlyList<Deskbar.Core.Tasks.TaskProject> projects = [new(Guid.NewGuid(), "Gepha", [Guid.NewGuid(), Guid.NewGuid()])];
+        Assert.True(manager.SaveProjects(projects).IsSuccess);
+        var loaded = store.Load().Value.Projects.Single();
+        Assert.Equal((projects[0].Id, "Gepha"), (loaded.Id, loaded.Name));
+        Assert.Equal(projects[0].Workspaces, loaded.Workspaces);
+        Assert.True(manager.SaveProjects([projects[0] with { Workspaces = [.. projects[0].Workspaces] }]).IsSuccess);
+        Assert.True(manager.SaveInboxOpenProjects([projects[0].Id]).IsSuccess);
+        Assert.Equal([projects[0].Id], store.Load().Value.InboxOpenProjects);
+        Assert.Equal(4, pulses);
     }
 
     // The task windows left open (AppState.OpenTaskWindows, Deskbar task de17bc89) make the round trip, each with its

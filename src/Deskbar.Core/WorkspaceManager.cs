@@ -13,6 +13,7 @@ using Deskbar.Core.Persistence;
 using Deskbar.Core.Rehydration;
 using Deskbar.Core.Renaming;
 using Deskbar.Core.Rules;
+using Deskbar.Core.Tasks;
 using Deskbar.Core.Tiling;
 
 namespace Deskbar.Core;
@@ -4920,6 +4921,29 @@ public sealed partial class WorkspaceManager(
         State.InboxFoldedWorkspaces.ToHashSet().SetEquals(folded)
             ? Result.Success()
             : Result.Success().Tap(() => Persist(State with { InboxFoldedWorkspaces = folded.Distinct().ToArray() }));
+
+    // The projects (AppState.Projects; Tasks/TaskProjects.cs), replaced whole: TaskProjects works out the new list (set,
+    // remove, rename, the suggested ones) and this saves it. A no-op when nothing changed.
+    public Result SaveProjects(IReadOnlyList<TaskProject> projects) =>
+        State.Projects.SequenceEqual(projects, ProjectComparer.Instance)
+            ? Result.Success()
+            : Result.Success().Tap(() => Persist(State with { Projects = projects.ToArray() }));
+
+    // The projects open in the Inbox (AppState.InboxOpenProjects), saved at a click on a project's line. A no-op when the
+    // same projects are open already, in any order.
+    public Result SaveInboxOpenProjects(IReadOnlyList<Guid> open) =>
+        State.InboxOpenProjects.ToHashSet().SetEquals(open)
+            ? Result.Success()
+            : Result.Success().Tap(() => Persist(State with { InboxOpenProjects = open.Distinct().ToArray() }));
+
+    // Two projects are the same when their id, name and workspaces (in order) are: a record compares its list by reference.
+    sealed class ProjectComparer : IEqualityComparer<TaskProject>
+    {
+        public static readonly ProjectComparer Instance = new();
+        public bool Equals(TaskProject? a, TaskProject? b) =>
+            a is not null && b is not null && a.Id == b.Id && a.Name == b.Name && a.Workspaces.SequenceEqual(b.Workspaces);
+        public int GetHashCode(TaskProject p) => p.Id.GetHashCode();
+    }
 
     // The manager dock's width (AppState.ManagerDockWidth, task f171bca6), saved at the end of a drag of its inner edge. A
     // no-op when unchanged. Only the record: the app's ManagerDock re-docks at the new width itself.

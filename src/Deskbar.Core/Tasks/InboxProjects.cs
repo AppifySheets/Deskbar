@@ -1,0 +1,175 @@
+using CSharpFunctionalExtensions;
+
+namespace Deskbar.Core.Tasks;
+
+// THE INBOX FOLDED BY PROJECT, pure (step 1 of the project assistant design, approved on 2026-12-16; TaskProjects has the
+// model). Petre: "i want to manage my attention better". The Inbox had dozens of lines and too many pins; with projects it
+// opens with one line per project at the top, that project's tasks folded under it.
+//
+// HOW IT RIDES ON THE WORKSPACE GROUPING (InboxWorkspaceGroups): the Inbox already draws each workspace's lines as one
+// block, and the bar's groups as a caption over their members' blocks, foldable. A project is drawn as that same upper
+// level: the app's `groupOf` answers a workspace's PROJECT first and its bar group only for a workspace in no project, so
+// InboxWorkspaceGroups.GroupCaptionAt, Folded and FoldsHiding work for projects unchanged, and a bar group's caption is
+// never drawn inside a project (the project's caption already frames those workspaces). What differs is here:
+//   * Arrange: the projects' blocks come first, right under the pinned lines, in the projects' order, the workspaces
+//     inside each in the bar's order (the order InboxWorkspaceGroups.Arrange left them). Every other block follows, as
+//     before. So a project's line is at the top whatever its workspaces' rows on the bar;
+//   * FOLDED BY DEFAULT: a project's tasks are behind its line until he opens it ("the inbox is about six lines instead
+//     of sixty"). The set kept is the OPEN projects (AppState.InboxOpenProjects), and Folded adds every other project's id
+//     to the folded set the drawing reads, so a new project starts folded with nothing to migrate;
+//   * Summaries: the line's own words, computed over EVERY tab's lines, so a project line says the same in each tab: how
+//     many of its tasks wait on him (questions, merges, deploys), the top of them in the Inbox's own section order (the
+//     do-next list step 2's assistant will write; until then the order the sections already give), and its actions.
+//
+// WHEN: only where the workspace grouping applies (every workspace on show, the tabs apply, "By workspace" ticked), since
+// a project is a level above the workspace blocks. Pinned lines (Stuck, With others, Pinned) stay above every project:
+// "existing per-task pins still work". The Recent tab keeps its own flat list (InboxRecent).
+//
+// THE ACTIONS ROW ("it should also have frequently used actions accessible all the time - generate merge commands"): a
+// list of ProjectAction, drawn as buttons on the project's line. Step 1 has one, Merge commands; step 2 adds the
+// assistant's. Each action is always on the row (a count of 0 draws it quiet), so the row does not jump around.
+public static class InboxProjects
+{
+    /// <summary>How many waiting tasks a project's line names as its do-next list.</summary>
+    public const int DoNextCount = 3;
+
+    /// <summary>
+    /// The lines with every project's blocks first, right under the pinned lines, in the projects' order, each block keeping
+    /// the place InboxWorkspaceGroups.Arrange gave it inside its project; the blocks in no project after them, as they were.
+    /// Lines with no Group (pinned lines, or lines not grouped at all) keep their place on top. The lines must be as
+    /// InboxWorkspaceGroups.Arrange left them.
+    /// </summary>
+    /// <param name="projectOf">A workspace's project (TaskProjects.ProjectOf).</param>
+    /// <param name="projects">The projects, in the order their lines are drawn.</param>
+    public static IReadOnlyList<InboxLine> Arrange(IReadOnlyList<InboxLine> lines, Func<Guid, Maybe<Guid>> projectOf, IReadOnlyList<TaskProject> projects)
+    {
+        var rank = projects.Select((p, i) => (p.Id, i)).ToDictionary(x => x.Id, x => x.i);
+        // Ungrouped lines (pinned) -1, so they stay first; a block in a project by its project's place; any other block
+        // after every project. OrderBy is stable, so inside each rank the order Arrange gave stands.
+        int RankOf(InboxLine line) =>
+            line.Group is not { } group ? -1
+            : group.Bind(projectOf).Map(p => rank.TryGetValue(p, out var r) ? r : int.MaxValue).GetValueOrDefault(int.MaxValue);
+        return lines.OrderBy(RankOf).ToArray();
+    }
+
+    /// <summary>
+    /// The keys folded for the drawing: the folded workspaces and groups as saved, plus every project not open (projects
+    /// are folded by default, see the header).
+    /// </summary>
+    public static IReadOnlySet<Guid> Folded(IReadOnlySet<Guid> folded, IReadOnlyList<TaskProject> projects, IReadOnlyCollection<Guid> open) =>
+        folded.Concat(projects.Select(p => p.Id).Where(id => !open.Contains(id))).ToHashSet();
+
+    /// <summary>
+    /// The part of the Inbox a line waits on him in, for a project's counts and do-next list: its own section while that
+    /// is one of the waiting ones (permission questions, questions, quiet sessions, a red main's fix, merges, deploys); for
+    /// a pinned line, whose section is Pinned, the one its mark would give it in Needs you. None for any other line.
+    /// </summary>
+    // A subtask drawn under its parent (Nested) sits in its parent's section (InboxTabs: a block moves whole), so it is
+    // read by its own mark too (review finding: one that asks under a working parent was not counted).
+    public static Maybe<InboxSection> WaitingSection(InboxLine line) =>
+        InboxTabs.IsPinned(line.Section)
+            ? line.Tab == InboxTab.NeedsYou ? FromMark(line.Mark) : Maybe<InboxSection>.None
+            : line.Nested ? FromMark(line.Mark)
+            : line.Section is InboxSection.Permissions or InboxSection.Questions or InboxSection.WentQuiet
+                or InboxSection.FixesRedMain or InboxSection.Merges or InboxSection.Deploys
+                ? line.Section : Maybe<InboxSection>.None;
+
+    static Maybe<InboxSection> FromMark(InboxMark mark) => mark switch
+    {
+        InboxMark.AsksPermission => InboxSection.Permissions,
+        InboxMark.Asks => InboxSection.Questions,
+        InboxMark.WentQuiet => InboxSection.WentQuiet,
+        InboxMark.ReadyToMerge => InboxSection.Merges,
+        InboxMark.WaitsForDeploy => InboxSection.Deploys,
+        _ => Maybe<InboxSection>.None,
+    };
+
+    /// <summary>
+    /// Each project's line (see the header), in the projects' order: its waiting counts, its do-next list and its actions,
+    /// from <paramref name="lines"/>, every tab's lines (InboxView.Lines). A task counts for the project of ITS OWN
+    /// workspace, even when it is drawn under a parent in another project's block; a task is counted once.
+    /// </summary>
+    /// <param name="taskOf">The task a line is for; none drops the line.</param>
+    public static IReadOnlyList<InboxProjectSummary> Summaries(IReadOnlyList<InboxLine> lines, Func<Guid, Maybe<TaskItem>> taskOf,
+        IReadOnlyList<TaskProject> projects, int doNext = DoNextCount)
+    {
+        var projectOf = TaskProjects.ProjectOf(projects);
+        var waiting = lines.DistinctBy(l => l.Id)
+            .Select(line => (Line: line, Task: taskOf(line.Id), Section: WaitingSection(line)))
+            .Where(x => x.Task.HasValue && x.Section.HasValue)
+            .Select(x => (x.Line, Task: x.Task.Value, Section: x.Section.Value, Project: x.Task.Value.WorkspaceId.Bind(projectOf)))
+            .Where(x => x.Project.HasValue)
+            .ToArray();
+        return projects.Select(project =>
+        {
+            // In the Inbox's section order; inside a section the lines' own order (OrderBy is stable).
+            var mine = waiting.Where(x => x.Project.Value == project.Id).OrderBy(x => x.Section).ToArray();
+            var merges = mine.Where(x => x.Section is InboxSection.Merges or InboxSection.FixesRedMain).Select(x => x.Task).ToArray();
+            var ready = MergeCommands.Ready(merges);
+            return new InboxProjectSummary(project.Id, project.Name,
+                mine.Count(x => x.Section is InboxSection.Permissions or InboxSection.Questions or InboxSection.WentQuiet),
+                merges.Length,
+                mine.Count(x => x.Section == InboxSection.Deploys),
+                mine.Take(doNext).Select(x => x.Line).ToArray(),
+                ready,
+                [new ProjectAction(ProjectActionKind.MergeCommands, "Merge commands", ready.Count)]);
+        }).ToArray();
+    }
+}
+
+/// <summary>
+/// A project's line in the Inbox (InboxProjects.Summaries): the project, its name, how many of its tasks wait on him for an
+/// answer (permission questions, questions, quiet sessions), for a merge, and for a deploy; the first of those as its
+/// do-next list, in the Inbox's section order; the pull requests ready to merge; and the actions on its row.
+/// </summary>
+public sealed record InboxProjectSummary(Guid Project, string Name, int Questions, int Merges, int Deploys,
+    IReadOnlyList<InboxLine> DoNext, IReadOnlyList<ReadyPullRequest> ReadyToMerge, IReadOnlyList<ProjectAction> Actions)
+{
+    /// <summary>Everything that waits on him in the project.</summary>
+    public int Waiting => Questions + Merges + Deploys;
+}
+
+/// <summary>
+/// What an action on a project's line does. The app maps each kind to its handler; step 2 of the design adds the assistant's
+/// actions here.
+/// </summary>
+public enum ProjectActionKind { MergeCommands }
+
+/// <summary>An action on a project's line: what it does, its label, and the count shown beside it (0 draws it quiet).</summary>
+public sealed record ProjectAction(ProjectActionKind Kind, string Label, int Count);
+
+/// <summary>A pull request ready to merge, and the task that asked for its merge.</summary>
+public sealed record ReadyPullRequest(PullRequestLink Link, Guid Task, string TaskTitle);
+
+// THE MERGE COMMANDS ACTION (Petre on the design: "it should also have frequently used actions accessible all the time -
+// generate merge commands"). WHICH PULL REQUESTS: those a project's task asks him to merge, and only those (AskedPullRequests
+// .AsksMerge: a question that only asks for a merge, with the pull request's link). A session asks that once its pull
+// request is open and its checks are green (the task prompt's rule: "Merge [PR 512](...): CI is green"), and the ask is
+// taken back once the pull request is merged or closed (AskedPullRequests.Settlements), so "asked to merge" is the green,
+// open, waiting-on-him list without asking GitHub again. A merge another person must make never gets that ask
+// (AskedPullRequests.WaitsOnOthersMerge).
+// THE COMMAND is gh's, with "Rebase and merge" (the repositories' rule: PRs merge with Rebase and merge, never squash).
+// Deskbar only writes the text: Claude never merges, and neither does this.
+public static class MergeCommands
+{
+    /// <summary>The pull requests the tasks ask him to merge, each once, in the tasks' order.</summary>
+    public static IReadOnlyList<ReadyPullRequest> Ready(IEnumerable<TaskItem> tasks) =>
+        tasks.Where(AskedPullRequests.AsksMerge)
+            .SelectMany(task => AskedPullRequests.In(task.Question.GetValueOrDefault("")).Select(link => new ReadyPullRequest(link, task.Id, task.Title)))
+            .DistinctBy(p => p.Link.Key)
+            .ToArray();
+
+    /// <summary>The gh command that merges one pull request, with Rebase and merge.</summary>
+    public static string Command(PullRequestLink link) => $"gh pr merge {link.Number} --repo {link.Owner}/{link.Repo} --rebase";
+
+    /// <summary>
+    /// The text the action shows and copies: a heading, each pull request with its task and link, then every command, one
+    /// per line, so the block can be pasted into a shell as it is.
+    /// </summary>
+    public static string Text(string project, IReadOnlyList<ReadyPullRequest> ready) =>
+        ready.Count == 0
+            ? $"{project}: nothing is ready to merge."
+            : string.Join("\n", new[] { $"{project}: {ready.Count} pull request{(ready.Count == 1 ? "" : "s")} ready to merge", "" }
+                .Concat(ready.SelectMany(p => new[] { $"{p.Link.Label}: {p.TaskTitle}", p.Link.Url, "" }))
+                .Concat(ready.Select(p => Command(p.Link))));
+}

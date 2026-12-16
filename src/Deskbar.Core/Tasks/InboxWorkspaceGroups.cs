@@ -166,8 +166,10 @@ public static class InboxWorkspaceGroups
     /// is the only way back to its lines. The count is the group's lines, subtasks drawn under a parent not counted; the
     /// workspaces are the group's, in order, each with its count, for the summary a folded caption shows.
     /// </summary>
+    /// <param name="alwaysCaption">A group whose caption is drawn whatever the count of units: a project's line
+    /// (InboxProjects), which carries counts, a do-next list and actions of its own and is the only way to fold it again.</param>
     public static Maybe<InboxGroupRun> GroupCaptionAt(IReadOnlyList<InboxLine> lines, int index, Func<Guid, Maybe<Guid>> groupOf,
-        IReadOnlySet<Guid>? folded = null)
+        IReadOnlySet<Guid>? folded = null, Func<Guid, bool>? alwaysCaption = null)
     {
         var line = lines[index];
         if (GroupOfLine(line, groupOf) is not { HasValue: true, Value: var group }) return Maybe.None;
@@ -176,7 +178,7 @@ public static class InboxWorkspaceGroups
         var units = lines.Where(l => l.Group is not null)
             .Select(l => GroupOfLine(l, groupOf) is { HasValue: true, Value: var g } ? (true, g) : (false, FoldKey(l.Group!.Value)))
             .Distinct().Count();
-        if (units < 2 && !(folded?.Contains(group) ?? false)) return Maybe.None;
+        if (units < 2 && !(folded?.Contains(group) ?? false) && !(alwaysCaption?.Invoke(group) ?? false)) return Maybe.None;
         var block = lines.Skip(index).TakeWhile(l => GroupOfLine(l, groupOf) == group).Where(l => !l.Nested).ToArray();
         return new InboxGroupRun(group, block.Length,
             block.GroupBy(l => l.Group!.Value).Select(w => new InboxWorkspaceCount(w.Key, w.Count())).ToArray());

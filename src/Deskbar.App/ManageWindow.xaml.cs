@@ -145,6 +145,7 @@ public partial class ManageWindow : Window
         StartTeamIntake();
         // The task issue switches (ManageWindow.TaskIssues.cs): rows built now, rebuilt on a state change and on activation.
         StartTaskIssues();
+        StartProjects();
         // Ruling 20. ClaudeSessions publishes on the UI thread, where this window lives, and gives its current value
         // first, so the line is right from the moment the window opens; the subscription ends with the window.
         if (claudeListProblem is not null)

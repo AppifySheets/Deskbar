@@ -247,6 +247,13 @@ public sealed partial class TasksBoard
                     view.Places.Where(p => !p.IsGroup && !p.Recent && p.Workspace.HasValue).Select(p => p.Workspace.Value).Distinct().ToArray()),
             };
         }
+        // THE INBOX FOLDED BY PROJECT (step 1 of the project assistant design, Core's InboxProjects has the rules): under
+        // "Everywhere" with the workspaces grouped, each project's blocks move to the top, under the pinned lines, and its
+        // line stands over them as a bar group's caption does (TasksWindow.ProjectCaption). Not under the group button,
+        // which shows one bar group's workspaces only.
+        var projects = manager.State.Projects;
+        var byProject = inbox.Tabbed && where.Any && !PanelState.UngroupWorkspaces && projects.Count > 0;
+        if (byProject) inbox = inbox with { Lines = InboxProjects.Arrange(inbox.Lines, TaskProjects.ProjectOf(projects), projects) };
         // THE SORT (task b6afd4f1, TaskSorts): each caption's lines ordered by the time they show or by their task's cost,
         // after the workspace runs are made, so a sort never mixes two workspaces' captions. The List sorted its own groups
         // by age (View); the Inbox's time is the line's, how long it has been in its state.
@@ -276,7 +283,17 @@ public sealed partial class TasksBoard
             // The "By workspace" checkbox, drawn in the Filter sheet while the Inbox shows (TasksWindow.DrawFilters).
             GroupsByWorkspace = !PanelState.UngroupWorkspaces,
             // The workspaces whose lines are folded behind their captions (task 3bec9b6d, TasksWindow.DrawInbox).
-            FoldedWorkspaces = manager.State.InboxFoldedWorkspaces.ToHashSet(),
+            // Projects not opened are folded too (InboxProjects.Folded): a project's tasks are behind its line by default.
+            FoldedWorkspaces = byProject
+                ? InboxProjects.Folded(manager.State.InboxFoldedWorkspaces.ToHashSet(), projects, manager.State.InboxOpenProjects)
+                : manager.State.InboxFoldedWorkspaces.ToHashSet(),
+            // Each project's line: its waiting counts, do-next list and actions, over every tab's lines (InboxProjects).
+            Projects = byProject
+                ? InboxProjects.Summaries(inbox.Lines, id => byId.TryGetValue(id, out var task) ? task : Maybe<TaskItem>.None, projects)
+                : [],
+            ProjectOfWorkspace = byProject
+                ? projects.SelectMany(p => p.Workspaces.Select(w => (w, p.Id))).DistinctBy(x => x.w).ToDictionary(x => x.w, x => x.Id)
+                : new Dictionary<Guid, Guid>(),
             // The "Open in windows" checkbox beside it (task 2d8215a1), and what a line's click does (OpenInboxPage). Not
             // in FiltersOn: it changes where a task opens, not which lines show, so the Filter button does not count it.
             OpensTasksInWindows = PanelState.TasksInWindows,
@@ -346,6 +363,19 @@ internal sealed partial record TaskDetailView
 
 internal sealed partial record TasksView
 {
+    /// <summary>
+    /// The projects' lines in the Inbox (step 1 of the project assistant design; Core's InboxProjects), in the projects'
+    /// order: each one's waiting counts, do-next list and actions. Empty while the Inbox is not folded by project (no
+    /// project, one workspace on show, a search, "By workspace" unticked) and outside the Inbox.
+    /// </summary>
+    public IReadOnlyList<InboxProjectSummary> Projects { get; init; } = [];
+
+    /// <summary>
+    /// The project each workspace is in, while the Inbox is folded by project (see <see cref="Projects"/>): the drawing
+    /// reads a workspace's project before its bar group (TasksWindow.GroupOfFor). Empty otherwise.
+    /// </summary>
+    public IReadOnlyDictionary<Guid, Guid> ProjectOfWorkspace { get; init; } = new Dictionary<Guid, Guid>();
+
     /// <summary>
     /// The Inbox's lines while the Inbox view shows (task 740a2231), null in List, Matrix and Stats. Each line is one of
     /// the Groups' rows, by id.
