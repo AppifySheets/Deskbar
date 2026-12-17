@@ -48,6 +48,7 @@ public static class LinkProtocol
 [JsonDerivedType(typeof(WorkPart), "work-part")]
 [JsonDerivedType(typeof(RunCommand), "run-command")]
 [JsonDerivedType(typeof(RunOutput), "run-output")]
+[JsonDerivedType(typeof(RunStop), "run-stop")]
 [JsonDerivedType(typeof(TaskPicturePut), "task-picture-put")]
 [JsonDerivedType(typeof(TaskPicturePutDone), "task-picture-put-done")]
 [JsonDerivedType(typeof(TaskPictureHeld), "task-picture-held")]
@@ -574,6 +575,12 @@ public sealed record RunCommand(Guid Id, Guid TaskId, string SessionId, string S
 // Attend: for an Attended run, the command line its SSH terminal runs on the server; on one piece only, the first.
 public sealed record RunOutput(Guid Id, long Seq, string Text, int? ExitCode, string? Error, string? Attend = null) : LinkMessage;
 
+// Client to server (Deskbar-reports #129, LinkFeatures.RunStop): the user pressed Stop on run Id on the task's page. The
+// server ends the run, which kills the wrapper and everything it started (HostedCommandRuns' finally), and answers with a
+// last RunOutput whose Error says it was stopped. A run the server does not know (it has ended already) is left alone.
+// Sent only to a server that listed RunStop; an older one would never end the run, so the page offers no Stop for it.
+public sealed record RunStop(Guid Id) : LinkMessage;
+
 // ---- task pictures for a hosted session (remote sessions design, "Pictures"; LinkFeatures.TaskPictures) ----
 //
 // A picture pasted into a task lives in the client's task-images folder. Before the client sends a message whose text names
@@ -684,6 +691,10 @@ public static class LinkFeatures
     // answers with RunOutput.Attend. Listed by the server; the client offers Run over SSH only through a server that listed
     // it, since an older one would run the command headless instead.
     public const string AttendedRun = "attended-run";
+
+    // Deskbar-reports #129: the server takes RunStop and ends that run with its whole process tree. Listed by the server;
+    // the client offers Stop on a hosted session's run on the task's page only for a server that listed it.
+    public const string RunStop = "run-stop";
 
     // Deskbar task 203b7362: a move carries the work it would leave behind. The server packs it on a leave act sent with
     // HostedActKind.CarryWork and serves it (WorkWant), stages it from TranscriptPut.Work, and applies it for a start with

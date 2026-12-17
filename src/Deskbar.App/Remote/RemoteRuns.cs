@@ -23,7 +23,8 @@ namespace Deskbar.App.Remote;
 //
 // The run on the server writes the very scripts a run here writes (CommandRun.Files) and starts the same PowerShell wrapper,
 // only without a window: -NonInteractive, a hidden console, and stdin closed, so a command that waits for a key reads the
-// end of its input instead of waiting for good. Its output is read from the wrapper's output.txt as it grows, and its end
+// end of its input instead of waiting for good; its PowerShell is also -NonInteractive, since a secure Read-Host reads the
+// hidden console itself and waited for good all the same (Deskbar-reports #129, CommandRun.Files). Its output is read from the wrapper's output.txt as it grows, and its end
 // from exit.txt, as ClaudeTaskActions reads a local run's.
 //
 // SHOWN LIVE HERE (Deskbar task 3cd9ec44). The pieces also go, as they arrive, to the RunMirror the caller passes:
@@ -57,7 +58,9 @@ public sealed class HostedCommandRuns(Func<RunTools> tools, Action<string> trace
                 Directory.CreateDirectory(runFolder);
                 // A private run's wrapper writes no output.txt (CommandRun, Deskbar-reports #82), so Drain finds nothing to
                 // send and only the exit code goes back.
-                CommandRun.Files(new CommandToRun(request.Command, shell, request.Private), request.Folder, runFolder, runTools).ToList()
+                // Headless unless it runs over SSH (Deskbar-reports #129): with no terminal to type into, a PowerShell prompt
+                // must fail at once rather than wait for good (CommandRun.Files). Over SSH the user's terminal answers it.
+                CommandRun.Files(new CommandToRun(request.Command, shell, request.Private), request.Folder, runFolder, runTools, headless: !request.Attended).ToList()
                     .ForEach(file => File.WriteAllBytes(Path.Combine(runFolder, file.Name), CommandRun.BytesOf(file)));
                 var output = Path.Combine(runFolder, CommandRun.OutputFile);
                 var exitFile = Path.Combine(runFolder, CommandRun.ExitFile);
@@ -292,6 +295,27 @@ public sealed class RemoteRunSender(TaskService tasks, IRemoteLink link, ISchedu
             {
                 if (sent.IsFaulted || sent.Result.IsFailure) Fail($"it was not sent: {(sent.IsFaulted ? sent.Exception?.GetBaseException().Message : sent.Result.Error)}");
             }, TaskScheduler.Default);
+            // STOP (Deskbar-reports #129): a server that can end a run (LinkFeatures.RunStop) gets the caller a Stop. Stopping
+            // listens no more, so neither the server's last answer nor a dropped link fails the run afterwards, ends the run
+            // with no reply (as a stopped run on this PC does, PageRun.Stop), and asks the server to end the command and
+            // its process tree. A stop the server never got is said on the task: the command may still run there.
+            if (mirror.Stoppable is { } stoppable && server.Offers(LinkFeatures.RunStop))
+                stoppable(() =>
+                {
+                    subscription.Dispose();
+                    trace($"remote runs: {id:N} on {name} stopped by the user");
+                    tasks.Note(taskId, $"You stopped the command on {name}, so nothing went back to the session.")
+                        .TapError(e => trace($"remote runs: no note on {taskId}: {e}"));
+                    observer.OnCompleted();
+                    _ = link.ToServer(serverId, new RunStop(id)).ContinueWith(sent =>
+                    {
+                        if (!sent.IsFaulted && sent.Result.IsSuccess) return;
+                        var why = sent.IsFaulted ? sent.Exception?.GetBaseException().Message : sent.Result.Error;
+                        trace($"remote runs: the stop of {id:N} did not reach {name}: {why}");
+                        ui.Schedule(() => tasks.Note(taskId, $"The stop did not reach {name} ({why}), so the command may still be running there.")
+                            .TapError(e => trace($"remote runs: no note on {taskId}: {e}")));
+                    }, TaskScheduler.Default);
+                });
             return subscription;
         }));
     }

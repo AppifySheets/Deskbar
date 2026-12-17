@@ -41,6 +41,9 @@ public class ClaudeTaskActionsTests
         // answered by the pieces a test pushes into Pieces.
         public List<Deskbar.Hosting.HostedRunRequest> HeadlessRuns { get; } = [];
         public Subject<Deskbar.Hosting.HostedRunPiece> Pieces { get; } = new();
+        // A hosted session's command (seams.RunHosted, Deskbar-reports #129): each mirror the run was handed, and the run's
+        // answer, which never comes (a test drives the mirror instead).
+        public List<RunMirror> HostedRuns { get; } = [];
         public List<WindowHandle> BroughtForward { get; } = [];
         public List<(Guid Task, string Session)> Resumes { get; } = [];
         public List<(string Title, string Folder)> Starts { get; } = [];
@@ -243,6 +246,11 @@ public class ClaudeTaskActionsTests
                 {
                     HeadlessRuns.Add(request);
                     return Pieces;
+                },
+                RunHosted = (_, _, _, mirror) =>
+                {
+                    HostedRuns.Add(mirror);
+                    return Result.Success(System.Reactive.Linq.Observable.Never<string>());
                 },
                 HostedBusy = id => ServerBusy(id),
                 Home = () => Home,
@@ -2293,6 +2301,37 @@ public class ClaudeTaskActionsTests
         Assert.Equal(PageRun.StoppedText, second.Failed);
         Assert.Single(replies);
         PageRuns.Shared.Close(second);
+    });
+
+    // STOP ON A SERVER (Deskbar-reports #129): a hosted session's Run here gets a Stop once the sender hands one over (it
+    // does only for a server that can stop a run), and pressing it calls that stop and says the run was stopped. Without
+    // one, as for an older server, the page offers no Stop.
+    [Fact]
+    public void Run_here_for_a_hosted_session_can_be_stopped_once_its_server_offers_a_stop() => StaThread.Run(() =>
+    {
+        var rig = new Rig();
+        var task = rig.HostedTask();
+
+        var run = rig.Actions.RunCommand(task.Id, new CommandToRun("Read-Host -AsSecureString", CommandShell.PowerShell, InPage: true));
+        Assert.True(run.IsSuccess);
+        var page = PageRuns.Shared.Of(task.Id).Single();
+        var mirror = Assert.Single(rig.HostedRuns);
+        Assert.Empty(rig.HeadlessRuns);
+        Assert.False(page.CanStop);
+
+        var stops = 0;
+        mirror.Stoppable!(() => stops++);
+        rig.Clock.AdvanceBy(1);
+        Assert.True(page.CanStop);
+
+        page.Stop();
+        Assert.Equal(1, stops);
+        Assert.Equal(PageRun.StoppedText, page.Failed);
+        // The server's last answer after the stop changes nothing: the page already says it was stopped.
+        mirror.Failed("you stopped it");
+        rig.Clock.AdvanceBy(1);
+        Assert.Equal(PageRun.StoppedText, page.Failed);
+        PageRuns.Shared.Close(page);
     });
 
     sealed class LaunchComparer : IEqualityComparer<ProgramLaunch>

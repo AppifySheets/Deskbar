@@ -11,8 +11,8 @@ namespace Deskbar.App;
 // its task's page in the docked area, just above the comment box (DockBottom), where it is in view however long the chat:
 // one block per run, its command and state on a line, and its output under it in a box that follows its end as it grows.
 //
-//   while it runs   "Running" and the command's first line, Stop for a run on this PC (a hosted session's run cannot be
-//                   stopped from here), and the output as it comes.
+//   while it runs   "Running" and the command's first line, Stop (for a run on this PC, and since Deskbar-reports #129 for
+//                   a hosted session's run on a server that can stop one), and the output as it comes.
 //   once it ends    "Exit 0" (green) or "Exit 3" (amber) and that its output went to the session as your reply, or why it
 //                   did not finish; × takes the block away. A later Run here of the same command replaces an ended block.
 //
