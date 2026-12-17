@@ -2349,9 +2349,19 @@ public sealed partial class ClaudeSessions : IDisposable
         reading = true;
         // When the list is asked for, before the CLI runs: whatever the list says, it says as of no earlier than this.
         var askedAt = scheduler.Now;
+        // Task e01a7608: the transcripts whose tails Heard asks about, taken here on the UI thread, are read in the same
+        // background step once the list is in (WarmTails, ClaudeSessions.TailWarm.cs), each changed one once, so Heard
+        // finds its tail answers cached instead of reading the files on the dispatcher. After the CLI run, so the
+        // files are as fresh as they can be when Heard looks.
+        var warm = TailsToWarm();
         // The error path matters (Ruling 13): a fault the CLI did not turn into a Result would otherwise be an unhandled
         // exception on the dispatcher, and `reading` would stay set, so no list would ever be read again.
-        readCall.Disposable = OffThread(() => cli.Run(AgentsArguments, null, ReadTimeout)).Subscribe(
+        readCall.Disposable = OffThread(async () =>
+        {
+            var listed = await cli.Run(AgentsArguments, null, ReadTimeout).ConfigureAwait(false);
+            WarmTails(warm, askedAt);
+            return listed;
+        }).Subscribe(
             read =>
             {
                 reading = false;
