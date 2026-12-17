@@ -64,15 +64,64 @@ public static class TaskPickup
     public static IEnumerable<TaskItem> Candidates(TaskBoard board) =>
         board.Pile().Where(task => Eligible(board, task));
 
+    /// <summary>
+    /// The start of the line pickup writes on a task it holds back for another task (WaitsLine). A start, by pickup or by
+    /// hand, takes it back, as it takes back NoFolderLine (IsPickupLine).
+    /// </summary>
+    public const string WaitsLinePrefix = "Not picked up yet: waits for ";
+
     /// <summary>Whether pickup may start <paramref name="task"/> (see the header for each rule).</summary>
     public static bool Eligible(TaskBoard board, TaskItem task) =>
+        ReadyOfItself(board, task) && HeldBy(board, task).HasNoValue;
+
+    // Everything in Eligible that the task's own state decides: no other task's work comes into it. A task that passes
+    // this and is still not eligible waits for the task HeldBy names.
+    static bool ReadyOfItself(TaskBoard board, TaskItem task) =>
         task is { IsOpen: true, Status: TaskStatus.Backlog, IsClaudes: false, IsSnoozed: false, Repeat.HasValue: false, StartsByHand: false }
         && task.Assignee.IsClaude
         && !ReserveStop.HeldByHand(task.StatusLine)
         && !task.StatusLine.StartsWith(UsagePace.StartQueuedLine, StringComparison.Ordinal)
-        && board.BatchOf(task.Id).HasNoValue
-        && Filers(board, task).All(filer => !BeingWorked(filer))
-        && !EarlierSiblingOpen(board, task);
+        && board.BatchOf(task.Id).HasNoValue;
+
+    /// <summary>
+    /// The task pickup waits for before it starts <paramref name="task"/>, or none: a task it may have been filed from that
+    /// is being worked on, else its oldest earlier sibling still open (see the header, "THE TASK IT CAME FROM GOES FIRST"
+    /// and "ORDER").
+    /// </summary>
+    public static Maybe<TaskItem> HeldBy(TaskBoard board, TaskItem task) =>
+        Filers(board, task).TryFirst(BeingWorked).Or(() => EarlierSiblingOpen(board, task));
+
+    /// <summary>
+    /// SAY WHY IT WAITS (Deskbar task 33dbf200, Petre: "why isn't this started?"). A task held back by HeldBy used to sit
+    /// as "Claude's. Not started yet" with an empty status line, so nothing told him that pickup was waiting, or for
+    /// what. The case that asked: an iam.ge report task the filing session had linked to the open width sweep as related
+    /// (both changed the same portal pages), and the sweep's session ran for an hour while the report sat. The wait
+    /// itself is kept on purpose (two sessions on one page is what the rule is there to prevent); only the silence goes.
+    ///
+    /// The status line pickup wants on <paramref name="task"/> now, or none to leave its line as it is: WaitsLine while
+    /// the task is held, and an empty line once the hold lifts (or the task is no longer one pickup would start), but only
+    /// over an empty line or one pickup wrote itself, so nothing of the user's or a session's is ever overwritten.
+    /// </summary>
+    public static Maybe<string> WantedLine(TaskBoard board, TaskItem task) =>
+        (task.StatusLine.Length == 0 || task.StatusLine.StartsWith(WaitsLinePrefix, StringComparison.Ordinal))
+        && (ReadyOfItself(board, task) ? HeldBy(board, task).Map(WaitsLine).GetValueOrDefault("") : "") is var wanted
+        && wanted != task.StatusLine
+            ? wanted
+            : Maybe<string>.None;
+
+    /// <summary>
+    /// The line on a task pickup holds back for <paramref name="holder"/>: whom it waits for, and that a click on Start
+    /// goes past the wait (a start by hand does not go through pickup). The holder's title is cut so the line stays short.
+    /// </summary>
+    public static string WaitsLine(TaskItem holder) =>
+        $"{WaitsLinePrefix}\"{(holder.Title.Length <= 40 ? holder.Title : holder.Title[..39].TrimEnd() + "\u2026")}\" to finish; Start goes now";
+
+    /// <summary>
+    /// Whether <paramref name="line"/> is one pickup wrote (NoFolderLine or a WaitsLine): every start takes it back, and it
+    /// is not part of a session's brief (ClaudeSessions.ClearStartLine and LaunchOnce).
+    /// </summary>
+    public static bool IsPickupLine(string line) =>
+        line == NoFolderLine || line.StartsWith(WaitsLinePrefix, StringComparison.Ordinal);
 
     /// <summary>
     /// The tasks <paramref name="task"/> may have been filed from: its parent (`task subtask`, `task add --parent`), and the
@@ -104,14 +153,20 @@ public static class TaskPickup
     // had its recurring "Hourly data check" as its oldest open subtask, and the "Voice message player is too narrow"
     // subtask filed beside it sat as "Claude's. Not started yet" all day. A recurring task is not a phase the next
     // subtask builds on: RecurringRunner runs it on its own clock.
-    static bool EarlierSiblingOpen(TaskBoard board, TaskItem task) =>
-        task.ParentId.HasValue && board.Tasks.Any(sibling => sibling.Id != task.Id
-            && sibling.ParentId == task.ParentId
-            && sibling.IsOpen
-            && sibling.Status != TaskStatus.Done
-            && sibling.Repeat.HasNoValue
-            && (sibling.IsClaudes || WouldRun(sibling))
-            && (sibling.Created, sibling.Id).CompareTo((task.Created, task.Id)) < 0);
+    //
+    // The oldest such sibling is the one returned, so the line names the one that goes next (WaitsLine).
+    static Maybe<TaskItem> EarlierSiblingOpen(TaskBoard board, TaskItem task) =>
+        task.ParentId.HasValue
+            ? board.Tasks.Where(sibling => sibling.Id != task.Id
+                    && sibling.ParentId == task.ParentId
+                    && sibling.IsOpen
+                    && sibling.Status != TaskStatus.Done
+                    && sibling.Repeat.HasNoValue
+                    && (sibling.IsClaudes || WouldRun(sibling))
+                    && (sibling.Created, sibling.Id).CompareTo((task.Created, task.Id)) < 0)
+                .OrderBy(sibling => sibling.Created).ThenBy(sibling => sibling.Id)
+                .TryFirst()
+            : Maybe<TaskItem>.None;
 
     // A task that never had a session and that pickup would start once its turn comes: everything in Eligible but the
     // waits on other tasks.

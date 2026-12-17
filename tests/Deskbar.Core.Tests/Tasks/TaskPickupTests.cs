@@ -154,4 +154,83 @@ public class TaskPickupTests
 
         Assert.Empty(Picked(batch, Claudes("part") with { ParentId = batch.Id }));
     }
+
+    // SAY WHY IT WAITS (Deskbar task 33dbf200): a held task's status line names the task pickup waits for, and the line
+    // goes once the hold lifts. Never over a line pickup did not write.
+    static Maybe<string> Wanted(TaskItem task, params TaskItem[] others) =>
+        TaskPickup.WantedLine(new TaskBoard([task, .. others]), task);
+
+    [Fact]
+    public void A_task_held_for_a_related_task_being_worked_on_says_whom_it_waits_for()
+    {
+        // The iam.ge case: a report task the filer linked to the open width sweep sat with an empty line for an hour.
+        var sweep = Claudes("go through all pages, resize them to different sizes and catch what breaks") with { Status = TaskStatus.InProgress, Sessions = [Live("s1")] };
+        var report = Claudes("Thread page head and reply buttons crowd a phone") with { Related = [sweep.Id] };
+
+        var line = Wanted(report, sweep);
+
+        Assert.True(line.HasValue);
+        Assert.StartsWith(TaskPickup.WaitsLinePrefix + "\"go through all pages", line.Value);
+        Assert.True(TaskPickup.IsPickupLine(line.Value));
+        // Written once: the same line again changes nothing.
+        Assert.Equal(Maybe<string>.None, Wanted(report with { StatusLine = line.Value }, sweep));
+    }
+
+    [Fact]
+    public void A_subtask_held_for_an_older_sibling_names_the_oldest()
+    {
+        var parent = Claudes("warehouse") with { Status = TaskStatus.WaitingOnYou };
+        var first = Claudes("phase 1a", createdMinutesAgo: 30) with { ParentId = parent.Id };
+        var second = Claudes("phase 1c", createdMinutesAgo: 20) with { ParentId = parent.Id };
+        var third = Claudes("phase 2", createdMinutesAgo: 10) with { ParentId = parent.Id };
+
+        Assert.Equal(TaskPickup.WaitsLine(first), Wanted(third, parent, first, second).GetValueOrDefault(""));
+        // The oldest needs no line: it is not held.
+        Assert.Equal(Maybe<string>.None, Wanted(first, parent, second, third));
+    }
+
+    [Fact]
+    public void The_line_goes_once_the_hold_lifts_or_the_task_is_started()
+    {
+        var sweep = Claudes("sweep") with { Status = TaskStatus.InProgress, Sessions = [Live("s1")] };
+        var report = Claudes("report") with { Related = [sweep.Id], StatusLine = TaskPickup.WaitsLine(sweep) };
+
+        Assert.Equal("", Wanted(report, sweep with { Status = TaskStatus.WaitingOnYou }).GetValueOrDefault("unchanged"));
+        Assert.Equal("", Wanted(report with { Status = TaskStatus.InProgress, Sessions = [Live("s2")] }, sweep).GetValueOrDefault("unchanged"));
+    }
+
+    [Fact]
+    public void A_line_pickup_did_not_write_is_never_touched()
+    {
+        var sweep = Claudes("sweep") with { Status = TaskStatus.InProgress, Sessions = [Live("s1")] };
+
+        Assert.Equal(Maybe<string>.None, Wanted(Claudes("report") with { Related = [sweep.Id], StatusLine = "a session's own words" }, sweep));
+        Assert.Equal(Maybe<string>.None, Wanted(Claudes("free") with { StatusLine = "his note" }));
+        // A task pickup does not hold keeps its empty line.
+        Assert.Equal(Maybe<string>.None, Wanted(Claudes("free")));
+    }
+
+    [Fact]
+    public void A_held_task_with_the_waits_line_still_starts_once_free()
+    {
+        var sweep = Claudes("sweep") with { Status = TaskStatus.Done };
+
+        Assert.Equal(["report"], Picked(sweep, Claudes("report") with { Related = [sweep.Id], StatusLine = TaskPickup.WaitsLine(sweep) }));
+    }
+
+    [Fact]
+    public void A_long_holder_title_is_cut_short()
+    {
+        var line = TaskPickup.WaitsLine(Claudes(new string('x', 100)));
+
+        Assert.Contains(new string('x', 39) + "\u2026", line);
+        Assert.DoesNotContain(new string('x', 40), line);
+    }
+
+    [Fact]
+    public void A_session_joining_turns_a_pickup_line_into_the_working_line()
+    {
+        Assert.Equal(WorkingLine.Line, WorkingLine.For(TaskPickup.WaitsLine(Claudes("sweep"))).GetValueOrDefault(""));
+        Assert.Equal(WorkingLine.Line, WorkingLine.For(TaskPickup.NoFolderLine).GetValueOrDefault(""));
+    }
 }

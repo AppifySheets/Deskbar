@@ -761,6 +761,9 @@ public sealed partial class ClaudeSessions : IDisposable
         {
             // HIS CLICK SENT TO A SERVER TAKES A WAITING LOCAL START'S PLACE (review finding 6), as StartHere does: left in
             // the queue, the local start would launch a second session once a slot freed. Its caller hears how this went.
+            // Pickup's own line ("waits for", "no one folder") goes with any start, as LaunchOnce takes it back for a start
+            // here (Deskbar task 33dbf200): left, the board would go on saying "Start goes now" while the start is sent.
+            Current(task.Id).Tap(ClearStartLine);
             if (!capped)
             {
                 TakeOutWaitingStart(task.Id, sent.Value);
@@ -1005,8 +1008,9 @@ public sealed partial class ClaudeSessions : IDisposable
                 Current(task.Id).Tap(ClearStartLine);
                 if (reason == WakeReason.UserStart) EndHold(task.Id);
                 Woke(StartKey(task.Id));
-                // Pickup's "no one folder" line is not part of the brief (task 54139aa1): the start just taken back said it.
-                var briefed = task.StatusLine == TaskPickup.NoFolderLine ? task with { StatusLine = "" } : task;
+                // Pickup's own lines ("no one folder", task 54139aa1; "waits for", task 33dbf200) are not part of the brief:
+                // the start just taken back said them.
+                var briefed = TaskPickup.IsPickupLine(task.StatusLine) ? task with { StatusLine = "" } : task;
                 return Observable.Return((Arguments: ClaudeStart.Arguments(briefed, model.GetValueOrDefault(manager.State.ClaudeTaskModelInEffect),
                     ClaudeSkills.SkillOf(task.Title).Map(skill => KnowsSkill(folder, skill)).GetValueOrDefault(false),
                     // Only asks a session to shorten a long typed title when the user chose that (task 07485e7f).
@@ -1480,11 +1484,12 @@ public sealed partial class ClaudeSessions : IDisposable
             .TapError(e => trace?.Invoke($"claude sessions: {e}"));
     }
 
-    // Pickup's "no one folder" line goes the same way (task 54139aa1, ClaudeSessions.Pickup.cs): every start, by hand or
-    // not, takes it back, so the session's first message and the board do not go on saying the task was never started.
+    // Pickup's own lines go the same way ("no one folder", task 54139aa1; "waits for", task 33dbf200; ClaudeSessions.Pickup.cs):
+    // every start, by hand or not, takes them back, so the session's first message and the board do not go on saying the
+    // task was never started.
     void ClearStartLine(TaskItem task)
     {
-        if (!task.StatusLine.StartsWith(StartQueuedLine, StringComparison.Ordinal) && task.StatusLine != TaskPickup.NoFolderLine) return;
+        if (!task.StatusLine.StartsWith(StartQueuedLine, StringComparison.Ordinal) && !TaskPickup.IsPickupLine(task.StatusLine)) return;
         tasks.SetStatusLine(task.Id, "")
             .TapError(e => trace?.Invoke($"claude sessions: status line not cleared on {task.Id}: {e}"));
     }
