@@ -202,7 +202,7 @@ public sealed class ClaudeTaskActions : IDisposable
     public TaskSessionCommands Commands => new(task => Go(task, WakeReason.PipeGo), Folders, (task, folder, model) => SaidOnTask(task.Id, Start(task, folder, model)),
         (task, session) => OpenSession(task, session, WakeReason.PipeGo))
     {
-        StopAndClose = StopAndClose,
+        StopAndClose = task => StopAndClose(task),
         // `task stop-claude` (task e58a63c4), the Stop button's twin.
         StopTurn = StopTurn,
         // `task mode <id> <mode>` (task 423db406), the mode menu's twin.
@@ -1037,8 +1037,10 @@ public sealed class ClaudeTaskActions : IDisposable
     /// <summary>
     /// "Stop Claude and close" (see the header): closes the task past the live-session refusal, then stops each of its
     /// running background sessions. The close is the answer; each stop lands in the task's thread later.
+    /// <paramref name="anyway"/> closes past the unfinished-work refusal too (a question still up), for a caller that has its
+    /// own reason, as a new memory alarm has for the old ones.
     /// </summary>
-    public Result StopAndClose(TaskItem task)
+    public Result StopAndClose(TaskItem task, bool anyway = false)
     {
         // Read before the close: the live entries are what was running when Petre chose to stop it.
         var live = task.Sessions.Where(s => s.IsLive).Select(s => s.Id).ToHashSet();
@@ -1047,7 +1049,7 @@ public sealed class ClaudeTaskActions : IDisposable
         // the stops below never reached it and it ran on there after the close. It is ended the way End ends it (EndOne,
         // ClaudeSessions.EndSession sends it to its server), and the server's answer marks it ended by you in the thread.
         var hosted = task.Sessions.Where(s => s is { IsLive: true, Hosted: true }).ToList();
-        return tasks.Close(task.Id, stoppingClaude: true).Tap(() => hosted.ForEach(session => EndOne(task.Id, session))).Tap(() => listed.Match(
+        return tasks.Close(task.Id, stoppingClaude: true, anyway: anyway).Tap(() => hosted.ForEach(session => EndOne(task.Id, session))).Tap(() => listed.Match(
             agents =>
             {
                 agents.Where(agent => agent.Background).ToList().ForEach(agent => StopAfterClose(task.Id, agent));

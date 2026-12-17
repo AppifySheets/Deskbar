@@ -143,6 +143,37 @@ public sealed class MemoryInvestigatorTests
         Assert.False(MemoryInvestigator.IsInvestigator(@"C:\State\memory-investigator", "", p => p));
     }
 
+    // --- a new alarm replaces the earlier open ones (2026-12-17: five stacked in the task list) ---
+
+    static readonly Guid[] Ids = Enumerable.Range(1, 7).Select(i => Guid.Parse($"aaaaaaaa-0000-0000-0000-00000000000{i}")).ToArray();
+
+    static TaskItem TaskWith(Guid id, TaskStatus status) => Task() with { Id = id, Status = status };
+
+    static UsageInvestigation Record(Guid id) => new(id, MemoryInvestigations.BusySignal, t0);
+
+    [Fact]
+    public void Replaced_returns_the_open_tasks_and_skips_done_closed_and_gone_ones()
+    {
+        var board = new TaskBoard([
+            TaskWith(Ids[0], TaskStatus.InProgress), TaskWith(Ids[1], TaskStatus.WaitingOnYou), TaskWith(Ids[2], TaskStatus.Backlog),
+            TaskWith(Ids[3], TaskStatus.Done), TaskWith(Ids[4], TaskStatus.Closed)]);
+
+        var replaced = MemoryInvestigations.Replaced(Ids.Take(7).Select(Record).ToList(), board);
+
+        // Ids[5] and Ids[6] are in the records but no longer on the board.
+        Assert.Equal(Ids.Take(3), replaced.Select(t => t.Id));
+    }
+
+    [Fact]
+    public void Replaced_returns_each_task_once()
+    {
+        var board = new TaskBoard([TaskWith(Ids[0], TaskStatus.WaitingOnYou)]);
+
+        var replaced = MemoryInvestigations.Replaced([Record(Ids[0]), Record(Ids[0])], board);
+
+        Assert.Equal([Ids[0]], replaced.Select(t => t.Id));
+    }
+
     [Fact]
     public void MemoryAlert_carries_the_finding_and_the_task_link()
     {

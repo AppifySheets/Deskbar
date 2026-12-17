@@ -65,4 +65,16 @@ public static class MemoryInvestigations
 
     /// <summary>The signal of a trip from Claude Code stopping a command for low memory.</summary>
     public const string ReapSignal = "low-memory-stop";
+
+    /// <summary>
+    /// The earlier memory alarms a NEW alarm replaces: the tasks of <paramref name="past"/> that are still on the board and
+    /// open, each once. Why (2026-12-17): an investigator often ends on a question to the user, and once it has waited
+    /// UsageInvestigations.WaitingTakesLines the next trip opens a new alarm and leaves the old one open, so five of them
+    /// stacked up in the task list. Their questions are stale by then (memory has changed, and the new investigator takes a
+    /// fresh snapshot), so the new alarm closes them. <paramref name="past"/> must not hold the new alarm's own record.
+    /// </summary>
+    public static IReadOnlyList<TaskItem> Replaced(IReadOnlyList<UsageInvestigation> past, TaskBoard board) =>
+        past.Select(p => p.TaskId).Distinct()
+            .SelectMany(id => board.Tasks.Where(t => t.Id == id && UsageInvestigations.IsOpen(t)))
+            .ToList();
 }

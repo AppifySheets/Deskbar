@@ -252,11 +252,31 @@ public sealed class MemoryInvestigationActions : IDisposable
             {
                 manager.SetMemoryInvestigations([.. past, new UsageInvestigation(task.Id, trip.Signal, trip.At) { Started = start, StartedAt = start ? trip.At : null }], scheduler.Now);
                 trace?.Invoke($"memory investigator: {trip.Signal} at {trip.At:O} opened task {task.Id}, {(start ? "with" : "without")} a session");
+                CloseReplaced(task, past);
                 Gather(task, trip, start);
             })
             .Map(task => start
                 ? $"Task {Short(task.Id)} \"{task.Title}\" holds the investigation: Deskbar writes the snapshot on it, then starts the investigator on {manager.State.MemoryInvestigatorModelInEffect}."
                 : $"Task {Short(task.Id)} \"{task.Title}\" holds the snapshot. No investigator starts ({(manager.State.ClaudeTasksInEffect ? "the day's investigator sessions are used" : "Claude sessions are off")}).");
+    }
+
+    // A new alarm closes the earlier ones still open (MemoryInvestigations.Replaced says why), each with a Deskbar line first.
+    // `anyway`: their question is still up, which a plain close refuses. A live session is stopped with the task; without
+    // one the task closes directly, because StopAndClose would write "sessions were not stopped" whenever Claude Code's list
+    // is unknown, though there is nothing to stop. One that will not close is traced and the rest go on: the new alarm
+    // stands whatever an old one does.
+    void CloseReplaced(TaskItem added, IReadOnlyList<UsageInvestigation> past)
+    {
+        foreach (var old in MemoryInvestigations.Replaced(past, tasks.Board).Where(t => t.Id != added.Id))
+        {
+            tasks.Note(old.Id, $"Closed by Deskbar: a newer memory alarm, task {Short(added.Id)} \"{added.Title}\", took its place.")
+                .TapError(e => trace?.Invoke($"memory investigator: replacement not written on {old.Id}: {e}"));
+            var closed = old.HasLiveSession
+                ? actions.StopAndClose(old, anyway: true)
+                : tasks.Close(old.Id, stoppingClaude: true, anyway: true);
+            if (closed.IsSuccess) trace?.Invoke($"memory investigator: closed task {old.Id}, replaced by the new alarm {added.Id}");
+            else trace?.Invoke($"memory investigator: task {old.Id} not closed for the new alarm {added.Id}: {closed.Error}");
+        }
     }
 
     // The snapshot off the UI thread, written on the task back on it, then the session when there is to be one. What the
