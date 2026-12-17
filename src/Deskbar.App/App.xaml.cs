@@ -2060,9 +2060,6 @@ public partial class App : Application
         // "not recording" rather than "nothing happened". Losing a reproduction to that ambiguity
         // is what put this line here (see ClickTrace).
         ClickTrace.Announce();
-        // The UI thread's stall meter (UiStallMeter, Core's UiStallWatch): with the trace on, a line for every 100 ms or
-        // more the thread did not answer, naming what held it. Started this early so the startup loads are measured too.
-        if (ClickTrace.On) UiStallMeter.Start(Dispatcher, ClickTrace.Write);
 
         // TWO names since the rename to Deskbar. This one, `Local\Deskbar.SingleInstance`, is the
         // guard every 2.x checks, and the only one the wait below re-creates. The 1.x name,
@@ -2138,6 +2135,12 @@ public partial class App : Application
             Shutdown();
             return;
         }
+
+        // The UI thread's stall meter (UiStallMeter, Core's UiStallWatch): with the trace on, a line for every 100 ms or
+        // more the thread did not answer, naming what held it. Here, once this copy is THE instance: a second copy on its
+        // way out (or waiting for its predecessor in the loop above) would write its own waits into the live instance's
+        // log, which carries no pid per line. Still before the state loads below, so the startup's cost is measured.
+        if (ClickTrace.On) UiStallMeter.Start(Dispatcher, ClickTrace.Write);
 
         // The 1.x name, `Local\TaskSpaces.SingleInstance`, held for the rest of the process's life
         // beside the new one. TaskSpaces 1.x checks only this name, and decides on whether it already

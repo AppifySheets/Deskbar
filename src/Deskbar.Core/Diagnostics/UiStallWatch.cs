@@ -20,7 +20,8 @@ namespace Deskbar.Core.Diagnostics;
 //     is gone. A stall that keeps going is written while it lasts, at 1 s, 5 s, 30 s and then every minute, so a thread
 //     that never comes back (the #110 shape) still leaves its name in the log.
 //   - Answered (UI thread, inside the probe): a probe that waited Threshold or more writes one line with the wait and the
-//     name taken at the threshold.
+//     name taken at the threshold. Abandon drops a probe the dispatcher will never run (shut down); a long gap between
+//     ticks (the machine slept) starts the watch over instead of blaming the sleep on the UI thread.
 //
 // Cost when tracing is off: none, App does not start the meter. When on: one Send-priority no-op every ~50 ms and a lock.
 public sealed class UiStallWatch
@@ -33,11 +34,19 @@ public sealed class UiStallWatch
     static readonly TimeSpan[] StillMarks = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(30)];
     static readonly TimeSpan StillEvery = TimeSpan.FromMinutes(1);
 
+    // A gap this long between two of the watcher's ticks (it ticks every ~50 ms) means the WATCHER was not running: the
+    // machine slept or hibernated with a probe out. The probe's age then measures the sleep, not the UI thread, so the
+    // watch starts over instead of blaming whatever happens to be running.
+    static readonly TimeSpan SuspendedGap = TimeSpan.FromSeconds(2);
+
     readonly Func<string> running;
     readonly Action<string> write;
     // Tick runs on the watcher thread, Answered on the UI thread; every field below is read and written under this.
+    // `running` is never called under it: naming walks objects by reflection, and Answered (the UI thread) must not wait
+    // for that walk, or the meter would lengthen the very stall it measures.
     readonly Lock gate = new();
     DateTime? postedAt;
+    DateTime? lastTick;
     string? blamed;
     int marksWritten;
 
@@ -53,27 +62,45 @@ public sealed class UiStallWatch
     /// <summary>
     /// The watcher's step. True means "post a probe now" (none is out): the caller posts it and the next Tick counts from
     /// `now`. False means one is out; a late one gets its culprit named, and a long one its progress written.
+    /// `now` must come from a clock that does not jump (the meter uses a Stopwatch), or a clock change reads as a stall.
     /// </summary>
     public bool Tick(DateTime now)
     {
-        string? line = null;
+        DateTime posted;
+        bool name, mark;
         lock (gate)
         {
-            if (postedAt is not { } posted)
+            var suspended = lastTick is { } last && now - last >= SuspendedGap;
+            lastTick = now;
+            if (suspended) Reset();
+            if (postedAt is null)
             {
                 postedAt = now;
                 return true;
             }
+            posted = postedAt.Value;
             var waited = now - posted;
-            if (waited >= Threshold && blamed is null) blamed = running();
-            var nextMark = NextMark(marksWritten);
-            if (waited >= nextMark)
+            name = waited >= Threshold && blamed is null;
+            mark = waited >= NextMark(marksWritten);
+        }
+        if (!name && !mark) return false;
+        // Outside the lock, see `gate`. Taken again at each mark of a long stall, because the thread may have moved on
+        // to something else that is just as stuck; the first name stays the one an answer is written with.
+        var runningNow = running();
+        string? line = null;
+        lock (gate)
+        {
+            // The probe may have been answered (or abandoned) while we were naming: then this name belongs to nothing.
+            if (postedAt != posted) return false;
+            blamed ??= runningNow;
+            if (mark)
             {
                 marksWritten++;
-                line = $"ui stall: no answer for {Ms(waited)} ms so far, running {blamed}";
+                line = $"ui stall: no answer for {Ms(now - posted)} ms so far, running {runningNow}" +
+                       (runningNow == blamed ? "" : $" (at {Ms(Threshold)} ms: {blamed})");
             }
         }
-        // Written outside the lock: the trace takes its own lock and a file append, and Answered must not wait on that.
+        // Written outside the lock too: the trace takes its own lock and a file append.
         if (line is not null) write(line);
         return false;
     }
@@ -88,11 +115,25 @@ public sealed class UiStallWatch
                 // No name when the culprit returned between the threshold and the watcher's next look (a tick is ~50 ms):
                 // asking `running` now, on the UI thread, would only name this probe.
                 line = $"ui stall: held {Ms(now - posted)} ms by {blamed ?? "something that returned before it was named"}";
-            postedAt = null;
-            blamed = null;
-            marksWritten = 0;
+            Reset();
         }
         if (line is not null) write(line);
+    }
+
+    /// <summary>
+    /// The probe will never run: the dispatcher refused it or dropped it (shut down). Without this the watch would wait
+    /// for it forever and write "no answer" lines with a stale name until the process ends.
+    /// </summary>
+    public void Abandon()
+    {
+        lock (gate) Reset();
+    }
+
+    void Reset()
+    {
+        postedAt = null;
+        blamed = null;
+        marksWritten = 0;
     }
 
     static TimeSpan NextMark(int written) =>
