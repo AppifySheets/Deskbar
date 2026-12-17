@@ -72,9 +72,14 @@ public static class MemoryInvestigations
     /// UsageInvestigations.WaitingTakesLines the next trip opens a new alarm and leaves the old one open, so five of them
     /// stacked up in the task list. Their questions are stale by then (memory has changed, and the new investigator takes a
     /// fresh snapshot), so the new alarm closes them. <paramref name="past"/> must not hold the new alarm's own record.
+    /// Two are left open: a pinned task (only the user's own hand closes it, as every automatic closer checks), and one the
+    /// user has replied to since its ask (the reply does not end the wait at once, and closing would lose his answer, for
+    /// instance an approved `memory stop`).
     /// </summary>
     public static IReadOnlyList<TaskItem> Replaced(IReadOnlyList<UsageInvestigation> past, TaskBoard board) =>
         past.Select(p => p.TaskId).Distinct()
             .SelectMany(id => board.Tasks.Where(t => t.Id == id && UsageInvestigations.IsOpen(t)))
+            .Where(t => !t.PinnedOnTop)
+            .Where(t => !t.Comments.Any(c => MemoryStops.IsUsersReply(c) && c.At > RepliedTasks.AskedAt(t)))
             .ToList();
 }

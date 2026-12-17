@@ -1171,8 +1171,9 @@ those. One investigation is open at a time, with 30 minutes of quiet after it cl
 (`memory-investigations-per-day`). Past the four, a trip still writes its snapshot on a task but starts no session; at
 0 a trip starts nothing at all. `memory investigate [<note>]` starts one by hand, skipping the cap and the quiet gap
 (even at 0), and it counts toward the day's four for later trips, and `memory processes` prints the snapshot now. `memory-investigator-model` picks the
-model. A new memory alarm closes the earlier memory alarms still open (an old one often sits on a question that has gone
-stale), with a Deskbar line on each saying which alarm took its place; the usage alarm is unchanged.
+model. A new memory alarm closes the earlier memory alarms from the last two days that are still open (an old one often sits
+on a question that has gone stale), with a Deskbar line on each saying which alarm took its place. It leaves a pinned
+one and one you have replied to; the usage alarm is unchanged.
 
 Deskbar paces its own work to that meter. **Pace sessions to the usage limit**, under the max sessions box in Settings
 (on by default, `deskbar.cmd usage-pace on|off`), works out how many sessions the five-hour window can afford to keep

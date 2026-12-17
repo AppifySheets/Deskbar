@@ -165,6 +165,28 @@ public sealed class MemoryInvestigatorTests
     }
 
     [Fact]
+    public void Replaced_leaves_a_pinned_task_open()
+    {
+        var board = new TaskBoard([TaskWith(Ids[0], TaskStatus.WaitingOnYou) with { PinnedOnTop = true }]);
+
+        Assert.Empty(MemoryInvestigations.Replaced([Record(Ids[0])], board));
+    }
+
+    [Fact]
+    public void Replaced_leaves_a_task_the_user_replied_to_but_takes_one_with_only_a_Deskbar_line_after_the_ask()
+    {
+        TaskComment Said(Maybe<string> by, int minutes) => new(Guid.NewGuid(), by, t0.AddMinutes(minutes), "text");
+        var replied = TaskWith(Ids[0], TaskStatus.WaitingOnYou) with { Comments = [Said(Maybe<string>.None, 5)] };
+        var lineOnly = TaskWith(Ids[1], TaskStatus.WaitingOnYou) with { Comments = [Said(TaskComment.DeskbarAuthor, 5)] };
+        // The user's reply from BEFORE the ask answered an earlier question: it does not count.
+        var earlier = TaskWith(Ids[2], TaskStatus.WaitingOnYou) with { Comments = [Said(Maybe<string>.None, -5)] };
+
+        var replaced = MemoryInvestigations.Replaced([Record(Ids[0]), Record(Ids[1]), Record(Ids[2])], new TaskBoard([replied, lineOnly, earlier]));
+
+        Assert.Equal([Ids[1], Ids[2]], replaced.Select(t => t.Id));
+    }
+
+    [Fact]
     public void Replaced_returns_each_task_once()
     {
         var board = new TaskBoard([TaskWith(Ids[0], TaskStatus.WaitingOnYou)]);

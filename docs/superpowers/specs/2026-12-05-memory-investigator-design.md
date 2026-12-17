@@ -163,8 +163,10 @@ use `--approved` only for what he chose.
   session.
 - Memory and usage investigations keep separate records and separate caps; the generalised cooldown takes its gaps and cap
   as arguments.
-- Amended 2026-12-17: a new memory alarm closes the earlier memory alarms still open, with a Deskbar line on each that names
-  the alarm that took its place. Their questions are stale by then, and five of them had stacked up in the task list. A
+- Amended 2026-12-17: a new memory alarm closes the earlier memory alarms still open from the last two days (the records are
+  kept that long, UsageInvestigations.KeptFor), with a Deskbar line on each that names the alarm that took its place. A
+  pinned one stays (only the user closes those), and so does one the user has replied to since its ask (closing would lose
+  his answer). Their questions are stale by then, and five of them had stacked up in the task list. A
   trip that only adds a line to the open alarm closes nothing. The usage alarm is unchanged.
 
 ## 6. The manager
