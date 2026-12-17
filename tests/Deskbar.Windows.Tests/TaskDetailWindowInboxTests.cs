@@ -284,6 +284,27 @@ public partial class TaskDetailWindowInboxTests
         return (t.Board.WindowOf(id)!, t.Board.WindowOf(id)!.PageRenderer!);
     }
 
+    // PIN TO TOP IN A TASK WINDOW (Deskbar task 4130fd87, "pinning doesn't work in this"). The window's page is a one-task
+    // view with no tabs, so a pin moves its line to no section; before the row signature held the pin, the press saved it
+    // and the page was never redrawn, the button still reading "Pin to top". The panel's twin is
+    // TasksBoardTests.The_header_buttons_pin_snooze_and_edit.
+    [Fact]
+    public void Pin_to_top_in_a_task_window_turns_its_button_to_unpin_and_back() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var id = t.Tasks.AddNote("Merge loop", Maybe<Guid>.None).Value.Id;
+        var (window, _) = Open(t, id);
+
+        Click(window, TasksWindow.PinToTopText);
+        Assert.True(t.Tasks.Board.Tasks.Single(x => x.Id == id).PinnedOnTop);
+        Assert.True(HasButtonNamed(window, TasksWindow.UnpinText), "the page still offers Pin to top after the pin");
+        Assert.False(HasButtonNamed(window, TasksWindow.PinToTopText));
+
+        Click(window, TasksWindow.UnpinText);
+        Assert.False(t.Tasks.Board.Tasks.Single(x => x.Id == id).PinnedOnTop);
+        Assert.True(HasButtonNamed(window, TasksWindow.PinToTopText), "the page still offers Unpin after the unpin");
+    });
+
     // The old window showed the whole thread: no "N earlier comments" fold, no comment cut to three lines.
     [Fact]
     public void The_page_in_the_window_shows_every_comment_whole() => StaThread.Run(() =>
