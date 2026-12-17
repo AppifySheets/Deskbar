@@ -808,6 +808,13 @@ public partial class TasksWindow : Window
         // "Close when finished" and its blue "Keep open" with nothing else on the line changing. Without it a press of Keep
         // open cleared the mark on the board and drew nothing, so the button stayed blue and seemed not to work.
         $"{r.CloseWhenFinished}|" +
+        // The page header's Pin to top / Unpin and its Snooze button (Deskbar task 4130fd87, "pinning doesn't work in this",
+        // on a task window). In the panel a pin moves the line to the Pinned section, so the Inbox signature's sections
+        // change and the page redraws. A task window's page is a one-task view with no tabs (TasksBoard.WithInboxPage,
+        // tabbed: false), where InboxTabs.Split puts every line in Matches: the pin changed nothing the signature held, so
+        // the press saved the pin on the board, drew nothing, and the button stayed on "Pin to top" as if it had not worked.
+        // The snooze time is here for the same reason: the Snooze button's tip reads it, and in the window it moves no line.
+        $"{r.PinnedOnTop}|{r.SnoozedUntil:O}|" +
         // Whether the menu offers Start anyway and Hold (task baf83d68): the menu reads the drawn row, so a line whose
         // session went to or came from a terminal is redrawn even when its text did not change.
         $"{r.StartsAnyway}|{r.Holds}|" +
