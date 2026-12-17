@@ -49,6 +49,27 @@ public partial class FloatingBar
     // project's rule, learnt on window icons).
     readonly Dictionary<string, ImageSource> pinImages = [];
 
+    // WHY A PIN'S ICON IS ASKED FOR OFF THE UI THREAD (task "Pin icon retry rebuilds every pin each 3 s").
+    // ImageOf is the shell's IShellItemImageFactory.GetImage, a COM call that can wait on whatever the shell
+    // has to load for that item. It used to run inside PinIcon, on the UI thread, and every 3 s tick that found
+    // a pin still without an icon rebuilt EVERY pin button to retry it. A pin whose icon never resolves (a dead
+    // target, a removed app) repeated that for the app's whole life.
+    //
+    // Now the line is drawn at once with an empty cell of the icon's size where the icon goes, the shell is
+    // asked on a pool thread (AskPinImages), and the answer is set on that one pin's Image (TakePinImages). A
+    // pin that answers nothing is asked again after a delay that doubles from PinImageFirstRetry up to
+    // PinImageMaxRetry, never given up on: a pin's app can be installed or repaired later, and the project's rule
+    // is that a miss which can turn into a hit is never cached for good. After its first miss such a pin shows
+    // a letter tile, so it is not an invisible gap on the line.
+    readonly HashSet<string> pinImagesAsked = [];
+    readonly Dictionary<string, (DateTime Until, int Misses)> pinImageRetry = [];
+    static readonly TimeSpan PinImageFirstRetry = TimeSpan.FromSeconds(3);
+    static readonly TimeSpan PinImageMaxRetry = TimeSpan.FromMinutes(5);
+
+    // Per pin (by ParsingName): the Image and the letter tile in its button, so an icon that arrives later is
+    // set on its own button instead of rebuilding the line. Replaced with pinButtons on every rebuild.
+    readonly Dictionary<string, (Image Image, UIElement Letter)> pinIcons = [];
+
     // Per window: its AppUserModelID, asked of the shell on a pool thread and never on the UI thread (see
     // AskAppIds). An ID, once found, is kept while the window is in the overview. "This window has none" is
     // believed for NoAppIdRecheck and then asked again, because an app can set its ID after its window
@@ -89,7 +110,9 @@ public partial class FloatingBar
         }
     }
 
-    // Re-reads the pins when the taskbar says they changed, and retries any icon that has not resolved yet.
+    // Re-reads the pins when the taskbar says they changed, and asks again for any icon that has not resolved
+    // yet and whose retry delay has passed. Neither rebuilds the line for an icon: one that arrives is set on
+    // its own button (TakePinImages).
     internal void ReloadPins()
     {
         if (pins is null) return;
@@ -98,18 +121,24 @@ public partial class FloatingBar
         {
             pinsVersion = version;
             shownPins = pins.Read();
+            // A changed pin list is a fresh start for every icon that was failing: a pin taken off and put back,
+            // or an app reinstalled and re-pinned, is asked at once rather than after its old delay, and its
+            // backoff starts again from the first step. The entries stay (due now, no misses), so the rebuild
+            // below still draws such a pin's letter tile instead of an empty gap while it is asked again.
+            var now = DateTime.UtcNow;
+            pinImageRetry.Keys.ToList().ForEach(key => pinImageRetry[key] = (now, 0));
             if (ClickTrace.On)
                 shownPins.ToList().ForEach(p => ClickTrace.Write($"pins: {p.Name} parsing={p.ParsingName} appId={p.AppId ?? "-"} target={p.TargetPath ?? "-"}"));
             BuildPinButtons();
         }
-        else if (shownPins.Any(p => !pinImages.ContainsKey(p.ParsingName)))
-            BuildPinButtons();
+        AskPinImages();
     }
 
     void BuildPinButtons()
     {
         PinLine.Children.Clear();
         pinButtons.Clear();
+        pinIcons.Clear();
         shownPins.ToList().ForEach(pin =>
         {
             var (button, mark, ring) = PinButton(pin);
@@ -188,22 +217,111 @@ public partial class FloatingBar
         return (button, mark, ring);
     }
 
+    // The pin's icon from the cache, never from the shell: this runs inside a rebuild, on the UI thread. With no
+    // icon yet, the Image stays empty at the icon's size, so the line lays out the same before and after the
+    // icon arrives; the letter tile behind it shows only once the shell has answered nothing for this pin.
     UIElement PinIcon(TaskbarPin pin)
     {
         var image = new Image { Width = PinIconSize, Height = PinIconSize, IsHitTestVisible = false };
         RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
-        if (!pinImages.TryGetValue(pin.ParsingName, out var source) && pins is not null)
-        {
-            // 48 px: the bar draws a pin at 18 DIP and Petre's screens run at 150% and 200%, so 36 at most.
-            pins.ImageOf(pin, 48).Map(ToImageSource).Tap(found =>
-            {
-                pinImages[pin.ParsingName] = found;
-                source = found;
-            });
-        }
+        var known = pinImages.TryGetValue(pin.ParsingName, out var source);
         image.Source = source;
-        return image;
+        var letter = PinLetter(pin);
+        letter.Visibility = !known && pinImageRetry.ContainsKey(pin.ParsingName) ? Visibility.Visible : Visibility.Collapsed;
+        pinIcons[pin.ParsingName] = (image, letter);
+        return new Grid { Width = PinIconSize, Height = PinIconSize, IsHitTestVisible = false, Children = { letter, image } };
     }
+
+    // A pin with no icon: the first letter of its name on a light tile, as a window with none gets on the rows
+    // (Placeholder in FloatingBar.xaml.cs), at the pin's icon size.
+    static Border PinLetter(TaskbarPin pin) => new()
+    {
+        Width = PinIconSize,
+        Height = PinIconSize,
+        CornerRadius = new CornerRadius(3),
+        Background = PlaceholderBackground,
+        Child = new TextBlock
+        {
+            Text = pin.Name.Trim() is { Length: > 0 } name ? name[..1].ToUpperInvariant() : "?",
+            Foreground = PlaceholderForeground,
+            FontSize = 10,
+            FontWeight = FontWeights.SemiBold,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        },
+    };
+
+    // Asks the shell, on a pool thread, for every shown pin's icon that is not known, not already being asked,
+    // and not waiting out its retry delay. Only raw pixels are made there: the ImageSource is built back on the
+    // UI thread (TakePinImages), because a BitmapSource made on a pool thread gives that thread a Dispatcher and
+    // a hidden window (see IconCache.AskShell).
+    void AskPinImages()
+    {
+        if (pins is not { } shell) return;
+        var ask = PinImagesToAsk(shownPins, pinImages.Keys.ToHashSet(), pinImagesAsked, pinImageRetry, DateTime.UtcNow);
+        if (ask.Count == 0) return;
+        ask.ToList().ForEach(p => pinImagesAsked.Add(p.ParsingName));
+        Task.Run(() => ask.Select(pin =>
+            {
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                // 48 px: the bar draws a pin at 18 DIP and Petre's screens run at 150% and 200%, so 36 at most.
+                // A throw is one pin's miss, not the batch's: the others still get their answers.
+                // A fully transparent picture counts as a miss, as in IconCache.AskShell: a loading store app
+                // answers one, and caching it would leave the pin blank for good.
+                var image = Result.Try(() => shell.ImageOf(pin, 48)).Match(found => found, _ => Maybe<PinImage>.None)
+                    .Where(found => !IconCache.IsBlank(found));
+                return (Pin: pin, Image: image, Ms: clock.ElapsedMilliseconds);
+            }).ToList())
+            .ContinueWith(done => Dispatcher.BeginInvoke(() =>
+                TakePinImages(ask, done.IsCompletedSuccessfully ? done.Result : [])), TaskScheduler.Default);
+    }
+
+    // Back on the UI thread. An icon goes into the cache and onto its own pin's Image, wherever that pin now is on
+    // the line; a miss sets the pin's next ask further off and shows its letter tile. A pin left out of `answers`
+    // (a faulted batch) is neither: it is asked again on the next tick.
+    void TakePinImages(IReadOnlyList<TaskbarPin> asked, IReadOnlyList<(TaskbarPin Pin, Maybe<PinImage> Image, long Ms)> answers)
+    {
+        asked.ToList().ForEach(p => pinImagesAsked.Remove(p.ParsingName));
+        var now = DateTime.UtcNow;
+        answers.ToList().ForEach(answer =>
+        {
+            var key = answer.Pin.ParsingName;
+            var shown = pinIcons.GetValueOrDefault(key);
+            if (answer.Image.TryGetValue(out var pixels))
+            {
+                var source = ToImageSource(pixels);
+                pinImages[key] = source;
+                pinImageRetry.Remove(key);
+                if (shown.Image is not null)
+                {
+                    shown.Image.Source = source;
+                    shown.Letter.Visibility = Visibility.Collapsed;
+                }
+            }
+            else
+            {
+                var misses = pinImageRetry.GetValueOrDefault(key).Misses + 1;
+                pinImageRetry[key] = (now + PinImageRetryDelay(misses), misses);
+                if (shown.Letter is not null) shown.Letter.Visibility = Visibility.Visible;
+            }
+            if (ClickTrace.On && (answer.Ms >= SlowAppIdMs || answer.Image.HasNoValue))
+                ClickTrace.Write($"pins: icon of {answer.Pin.Name} took {answer.Ms}ms -> {(answer.Image.HasValue ? "found" : $"none, miss {pinImageRetry[key].Misses}")}");
+        });
+    }
+
+    // How long a pin waits before its icon is asked again after `misses` misses in a row: 3 s, 6, 12, ... up
+    // to 5 minutes, and then every 5 minutes for as long as it keeps missing. Pure, for the tests.
+    internal static TimeSpan PinImageRetryDelay(int misses) =>
+        TimeSpan.FromTicks(Math.Min(PinImageMaxRetry.Ticks, PinImageFirstRetry.Ticks << Math.Clamp(misses - 1, 0, 20)));
+
+    // Which pins to ask the shell for an icon: not known, not already being asked, not waiting out a retry delay,
+    // each once. Pure, so the tests can pin the policy down, as AppIdsToAsk does for the window ids.
+    internal static IReadOnlyList<TaskbarPin> PinImagesToAsk(IEnumerable<TaskbarPin> pins, IReadOnlySet<string> known,
+        IReadOnlySet<string> asked, IReadOnlyDictionary<string, (DateTime Until, int Misses)> retry, DateTime now) =>
+        pins.DistinctBy(p => p.ParsingName)
+            .Where(p => !known.Contains(p.ParsingName) && !asked.Contains(p.ParsingName)
+                        && !(retry.TryGetValue(p.ParsingName, out var wait) && wait.Until > now))
+            .ToList();
 
     static ImageSource ToImageSource(PinImage image) => IconCache.ToImageSource(image);
 
