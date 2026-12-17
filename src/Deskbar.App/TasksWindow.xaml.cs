@@ -359,24 +359,25 @@ public partial class TasksWindow : Window
     readonly Dictionary<Guid, DateTime> lineMovedAt = [];
 
     // `lines` in the order they are drawn, each with its own part (what about it moves the lines below: its thread open,
-    // closing); `seed` is what sits above the first one.
-    void NoteLinesMoved(int seed, bool matrix, IEnumerable<(Guid Id, string Own)> lines)
+    // closing) and whether it is drawn at all (a folded workspace's line is not, but it is in the chain, since its caption
+    // stands for it); `seed` is what sits above the first one.
+    void NoteLinesMoved(int seed, bool matrix, IEnumerable<(Guid Id, string Own, bool Shown)> lines)
     {
         var now = ClickClock();
-        var drawn = lines.ToArray();
+        var chain = lines.ToArray();
         // A line's key is the key of what is above it; Aggregate then adds the line's own part and carries that to the
         // next line. So a thread opening on a line moves the lines below it, not the line itself. A line not drawn before
         // has no key, so it counts as moved: it is new under the pointer.
         var wholeList = HashCode.Combine(linesPlaces);
-        drawn.Aggregate(seed, (above, line) =>
+        chain.Aggregate(seed, (above, line) =>
         {
             var key = matrix ? wholeList : above;
-            if (!linePlaceKeys.TryGetValue(line.Id, out var was) || was != key) lineMovedAt[line.Id] = now;
-            linePlaceKeys[line.Id] = key;
+            if (line.Shown && (!linePlaceKeys.TryGetValue(line.Id, out var was) || was != key)) lineMovedAt[line.Id] = now;
+            if (line.Shown) linePlaceKeys[line.Id] = key;
             return HashCode.Combine(above, line.Id, line.Own);
         });
         // A line no longer drawn is forgotten, so one that comes back later counts as new where it lands.
-        var shown = drawn.Select(line => line.Id).ToHashSet();
+        var shown = chain.Where(line => line.Shown).Select(line => line.Id).ToHashSet();
         linePlaceKeys.Keys.Where(id => !shown.Contains(id)).ToList().ForEach(id =>
         {
             linePlaceKeys.Remove(id);
@@ -524,6 +525,15 @@ public partial class TasksWindow : Window
         // a tick with the box empty moves no line and must still show, and one clicked while a redraw is held (a rename,
         // an open menu) must not look dead, or a second click would send the same value again. In place, no draw.
         ShowSearchInText(view.SearchesText);
+        // NOTHING ON THE PAGE CHANGES SIZE UNDER A PRESS (Deskbar task 929c1ed3, review of the branch). The mode pill and the
+        // working line below change the height of what is docked under the chat, the chat's viewport with it, and a page at
+        // its end then scrolls to its new end (KeepEndInView): the link pressed in the newest message slid away before the
+        // release. While the button is down on the page the whole view waits, and the release's Flush brings it.
+        if (PressOnPage())
+        {
+            held = true;
+            return;
+        }
         // The mode pill on a page's box foot follows every view, drawn or not (task 423db406): a hook's mode, or a switch
         // starting or ending, pulses the board without changing anything the page's signature holds. In place, no draw.
         ShowModeLine();
@@ -698,7 +708,7 @@ public partial class TasksWindow : Window
         }
         // The List's lines are drawn in this order; the Inbox draws its own order and notes it in DrawInbox.
         if (view.Inbox is null)
-            NoteLinesMoved(HashCode.Combine(view.Matrix, managerShown), view.Matrix, shownRows.Select(r => (r.Id, LineOwnPart(r))));
+            NoteLinesMoved(HashCode.Combine(view.Matrix, managerShown), view.Matrix, shownRows.Select(r => (r.Id, LineOwnPart(r), Shown: true)));
         DrawFilters(view);
         // The manager's question above the List and the Matrix, never over the Stats view (TasksWindow.Manager.cs).
         DrawManagerLine(managerShown ? view.ManagerAsks : null);

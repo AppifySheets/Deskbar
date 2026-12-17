@@ -85,6 +85,20 @@ public class PressKeepsPlaceTests
         var innerTop = inner.TranslatePoint(new Point(0, 0), (UIElement)viewer.Content).Y;
         var partly = innerTop - viewer.ViewportHeight + 100;
         Assert.Equal(partly, OffsetAfterFocus(window, viewer, inner, partly), precision: 3);
+        Assert.True(inner.IsKeyboardFocused);
+        window.Close();
+    }));
+
+    // The same viewer without a press: WPF scrolls it whole into view, so the test above measures the fix and not a viewer
+    // that never moves.
+    [Fact]
+    public void Without_a_press_a_nested_scroller_that_takes_the_keyboard_is_scrolled_into_view() => StaThread.Run(() => WithPress(false, () =>
+    {
+        var (window, viewer, _, inner) = Laid();
+        var innerTop = inner.TranslatePoint(new Point(0, 0), (UIElement)viewer.Content).Y;
+        var partly = innerTop - viewer.ViewportHeight + 100;
+        Assert.True(OffsetAfterFocus(window, viewer, inner, partly) > partly);
+        Assert.True(inner.IsKeyboardFocused);
         window.Close();
     }));
 

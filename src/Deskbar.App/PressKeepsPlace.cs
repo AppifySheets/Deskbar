@@ -14,10 +14,13 @@ namespace Deskbar.App;
 //   * a ScrollViewer nested in the page or the List (a capped thread, a long code block), on a press on its background:
 //     ScrollViewer.OnMouseLeftButtonDown focuses itself.
 // When that element is only partly on show (a long message whose top is above the view, a thread cut at the bottom), the
-// page jumps by up to a screen between the press and the release. A link's Click comes on the RELEASE, and only while the
-// pointer is still over the link (Hyperlink.OnMouseLeftButtonUp checks IsMouseOver), so the link that had been under the
-// pointer has moved away: no Click, and the task has scrolled. Measured on a hidden desktop (PressKeepsPlaceTests): a
-// focus of a read-only box whose first 100 DIP were on show moved a 300 DIP viewer by 200 DIP.
+// page jumps by up to a screen on the press. Measured on a hidden desktop (PressKeepsPlaceTests): a focus of a read-only
+// box whose first 100 DIP were on show moved a 300 DIP viewer by 200 DIP. A press right on a link does not do this (the
+// link takes the press and the keyboard itself, and a focused link is not scrolled); a press on the text beside it, or one
+// aimed at a link that had just moved, does, and the page then scrolls under the pointer where a link was expected to
+// open. The other half of "the click scrolled the task" is the chat moving during a press (TasksWindow.Transcript.cs,
+// ApplyTranscript, and Present's hold): a link whose message is drawn again before the release is gone, and so is its
+// Click.
 //
 // So while the left button is down, a bring-into-view that such an element raises for ITSELF because it took the
 // keyboard (no rectangle, the element focused) is marked handled before any ScrollViewer sees it. The pressed point is on
