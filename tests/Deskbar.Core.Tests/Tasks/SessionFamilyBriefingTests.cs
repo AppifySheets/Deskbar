@@ -65,6 +65,34 @@ public sealed class SessionFamilyBriefingTests
         Assert.DoesNotContain("subtask of", text);
     }
 
+    // Report #134 (Deskbar task e6162fff): a parent whose only subtask was a daily repeat was told it "cannot be marked done
+    // while one of its subtasks is unfinished", believed it never could be, and filed a report, while its Done would have
+    // gone through (SubtaskWait.Unfinished leaves repeats out). Its briefing now says the repeat does not hold it.
+    static readonly TaskItem Repeating = Task("Daily value audit", TaskStatus.Backlog) with
+    {
+        ParentId = Parent.Id,
+        Repeat = new TaskRepeat(TaskRepeats.Parse("daily 10:00").Value, "sonnet", @"E:\repos\TaskSpaces"),
+    };
+
+    [Fact]
+    public void A_parent_whose_only_subtask_repeats_is_told_it_does_not_hold_its_done()
+    {
+        var text = SessionBriefing.Family(new TaskFamily(Parent, Maybe<TaskItem>.None, [], [Repeating]), TranscriptOf);
+
+        Assert.Contains("\"Daily value audit\" (backlog, repeats every day at 10:00)", text);
+        Assert.Contains($"Repeating subtasks ({Repeating.Id.ToString()[..8]}) never hold this task's done", text);
+        Assert.DoesNotContain("cannot be marked done", text);
+    }
+
+    [Fact]
+    public void A_parent_with_a_repeating_and_an_ordinary_subtask_waits_only_for_the_ordinary_one()
+    {
+        var text = SessionBriefing.Family(new TaskFamily(Parent, Maybe<TaskItem>.None, [], [Child, Repeating]), TranscriptOf);
+
+        Assert.Contains("This task cannot be marked done while one of its subtasks is unfinished", text);
+        Assert.Contains($"Repeating subtasks ({Repeating.Id.ToString()[..8]}) never hold this task's done", text);
+    }
+
     [Fact]
     public void A_closed_parent_is_still_described()
     {

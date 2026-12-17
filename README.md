@@ -686,7 +686,8 @@ under that task; drop a subtask anywhere else, between two lines, to make it a p
 any of its subtasks is still unfinished its tick will not close it, and its tooltip says how many are left. Subtasks that are done close with the parent, so a finished family closes with one tick on the parent, and Undo brings them all back. Claude finishes a parent
 last too: its session cannot mark it done while a subtask is still being worked on or waits on you, its status line
 says "Waits for its subtasks to finish" instead, and once the last subtask is done or closed Deskbar wakes the parent's
-session to look over the whole piece of work and finish it.
+session to look over the whole piece of work and finish it. A repeating subtask is not waited for: it never finishes,
+and goes on running on its own schedule after its parent is done.
 
 A long task reads better in a window of its own. Pick "Open in window" on a task's menu (in the tasks panel or on
 the bar), or the button at the top of its open thread, and the task opens in an ordinary window you can resize,

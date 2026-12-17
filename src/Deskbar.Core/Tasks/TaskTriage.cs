@@ -291,7 +291,11 @@ public static class TaskTriage
     public static string SubtaskAdded(TaskItem task, string reason, bool batch = false) =>
         $"Deskbar's triage put the new task {task.Id.ToString()[..8]} \"{Cut(task.Title, TitleLength)}\" under yours as a subtask: "
         + $"{Cut(reason, 300)} Read it ({SessionBriefing.Shim} task show {task.Id.ToString()[..8]}). "
-        + (batch
+        // A repeating task put under yours never finishes, so it never holds your Done (SubtaskWait's header, task
+        // 10ba2fd2); saying otherwise had a session believe its task could never be done (Deskbar task e6162fff, #134).
+        + (task.Repeat.HasValue
+            ? "It repeats on its own schedule, so it never holds your task's done: mark your task done once your own work is. No reply is needed."
+            : batch
             ? "Your task is a batch, so no session starts on it: build it into your own work and pull request, and your task done finishes it too; "
               + "if it does not belong in the batch, say so in its thread so the user can move it out. No reply is needed."
             : "Your task cannot be marked done while it is unfinished: do it with your work, or start a session on it, or if it does not belong under yours, "
