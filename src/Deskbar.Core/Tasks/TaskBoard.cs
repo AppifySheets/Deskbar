@@ -1934,7 +1934,7 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     TaskBoard SettledClose(TaskItem task, DateTimeOffset now, Guid lineId, Func<TaskItem, bool>? merged)
     {
         var kept = Replaced(task with { CloseWhenFinished = false });
-        return task.Status == TaskStatus.WaitingOnYou || task.Question.HasValue ? kept
+        return task.AsksYou ? kept
             : Close(task.Id, now, stoppingClaude: true, anyway: true, merged).Match(
                 closed => closed,
                 refusal => kept.Comment(task.Id, Maybe.From(TaskComment.DeskbarAuthor), FinishedCloseRefused + refusal, now, lineId, reply: false)
@@ -2110,7 +2110,10 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             Pin = sessionId.HasNoValue && reply ? RepliedDown(t).Pin : t.Pin,
             // His own comment means he wants the work to go on (Deskbar task 4283d685): "Close when finished" is taken
             // back, and the task is in view again. A session's line, Deskbar's or the manager's leaves it.
-            CloseWhenFinished = t.CloseWhenFinished && !(sessionId.HasNoValue && reply),
+            // EXCEPT HIS ANSWER TO A QUESTION (Deskbar task 9995a18c, "clicking close when done does nothing"): on a task
+            // that asks him, the press waits for his answer (TaskService.SetCloseWhenFinished), so the answer is the very
+            // comment the mark was set to outlive. It keeps the mark, and the turn the answer starts closes the task.
+            CloseWhenFinished = t.CloseWhenFinished && !(sessionId.HasNoValue && reply && !t.AsksYou),
             // His message on a Done task of Claude's takes it back to work AT ONCE (ResumedByReply, Deskbar task f1168835).
             Status = ResumedByReply(t, sessionId, reply) ? TaskStatus.InProgress : t.Status,
             Assignee = ResumedByReply(t, sessionId, reply) ? Assignee.Claude : t.Assignee,

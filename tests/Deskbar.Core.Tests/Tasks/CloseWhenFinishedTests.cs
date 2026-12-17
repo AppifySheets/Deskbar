@@ -365,4 +365,54 @@ public sealed class CloseWhenFinishedTests : IDisposable
         Assert.True(Task(id).CommentAwaitsTurn(now, turnEnded));
         Assert.False(Task(id).CommentAwaitsTurn(now, clock.AddSeconds(8)));
     }
+
+    // ---- pressed on a task that already asks him something (Deskbar task 9995a18c, "clicking close when done does nothing")
+    // The press settled at once with no turn running, and settling a task that asks only drops the mark, so the button
+    // seemed dead. Now the mark waits for his answer, the answer keeps it, and the turn that answer starts closes the task.
+
+    [Fact]
+    public void Pressed_on_a_task_waiting_for_his_answer_the_service_keeps_the_mark()
+    {
+        var service = new TaskService(new JsonTaskStore(dir), () => clock);
+        var id = service.AddNote("Merge the pull request", Free).Value.Id;
+        Assert.True(service.Ask(id, "Merge it?").IsSuccess);
+
+        Assert.True(service.SetCloseWhenFinished(id, true, turnRunning: false).IsSuccess);
+
+        var task = service.Board.Tasks.Single(t => t.Id == id);
+        Assert.True(task.IsOpen);
+        Assert.True(task.CloseWhenFinished);
+        // Still in view: it asks him something, which is what he has to see.
+        Assert.False(task.IsOutOfView);
+    }
+
+    [Fact]
+    public void His_answer_to_the_question_keeps_the_mark_and_the_turn_it_starts_closes_the_task()
+    {
+        var id = Working("Merge the pull request");
+        board = board.Ask(id, "Merge it?", clock).Value;
+        board = board.SetCloseWhenFinished(id, true).Value;
+
+        board = board.Comment(id, Maybe<string>.None, "Merged", clock, Guid.NewGuid()).Value;
+        Assert.True(Task(id).CloseWhenFinished);
+
+        // The session takes the answer, so the task no longer asks: out of view until its turn ends.
+        board = board.Answered(Session, clock);
+        Assert.True(Task(id).AwaitsFinishedClose);
+
+        board = board.FinishedTurn(Session, clock + TaskItem.UnreadWaitLimit, paused: false, Guid.NewGuid());
+        Assert.Equal(TaskStatus.Closed, Task(id).Status);
+    }
+
+    // The rule his comment takes the mark back by still holds on a task that asks nothing.
+    [Fact]
+    public void His_comment_on_a_marked_task_that_asks_nothing_still_takes_the_mark_back()
+    {
+        var id = Working("Fix the bar");
+        board = board.SetCloseWhenFinished(id, true).Value;
+
+        board = board.Comment(id, Maybe<string>.None, "One more thing", clock, Guid.NewGuid()).Value;
+
+        Assert.False(Task(id).CloseWhenFinished);
+    }
 }

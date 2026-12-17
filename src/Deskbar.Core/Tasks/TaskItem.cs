@@ -743,7 +743,15 @@ public sealed record TaskItem(
     /// open, and not asking Petre anything. A task that asks while marked shows again at once, before its turn even ends,
     /// because a question is exactly the "doesn't close for some reason" he wants to see.
     /// </summary>
-    public bool AwaitsFinishedClose => CloseWhenFinished && IsOpen && Status != TaskStatus.WaitingOnYou && Question.HasNoValue;
+    public bool AwaitsFinishedClose => CloseWhenFinished && IsOpen && !AsksYou;
+
+    /// <summary>
+    /// Whether the task asks Petre something: waiting on him, or a question set. "Close when finished" reads it three ways
+    /// (Deskbar task 9995a18c): a turn that ends asking brings the task back instead of closing it (TaskBoard.FinishedTurn),
+    /// a press while it already asks waits for his answer instead of settling at once (TaskService.SetCloseWhenFinished),
+    /// and his answer then keeps the mark (TaskBoard.Comment), so the turn his answer starts is the one that closes it.
+    /// </summary>
+    public bool AsksYou => Status == TaskStatus.WaitingOnYou || Question.HasValue;
 
     /// <summary>
     /// Whether a comment of his still waits for Claude to read it (Deskbar task 8a32d629): held back until the limits are

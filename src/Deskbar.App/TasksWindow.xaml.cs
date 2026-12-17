@@ -3663,7 +3663,7 @@ public partial class TasksWindow : Window
     internal const string KeepOpenText = "Keep open";
 
     internal const string CloseWhenFinishedTip =
-        "Close when finished: close this task (not Done) as soon as Claude's turn ends, or now if Claude has nothing running or left to read, and keep it out of view until then. If Claude asks you something instead, it comes back with the question";
+        "Close when finished: close this task (not Done) as soon as Claude's turn ends, or now if Claude has nothing running or left to read, and keep it out of view until then. If Claude asks you something instead, it comes back with the question. On a task waiting for your answer, it closes when the turn your answer starts ends";
 
     internal const string KeepOpenTip = "Keep open: this task closes when Claude's turn ends. Take that back and keep it open";
 

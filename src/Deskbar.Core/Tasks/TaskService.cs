@@ -1120,11 +1120,17 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // before the session has taken it into a turn. Closing then would drop the very request he wanted finished, so a
     // comment still Held or Sent (TaskItem.CommentWaitsForClaude) counts as work under way: the task is marked and waits
     // for the turn that reads it.
+    //
+    // NOR WHILE THE TASK ASKS HIM SOMETHING (Deskbar task 9995a18c, "clicking close when done does nothing", on a task
+    // whose merge ask waited for him). Settling then dropped the mark at once, since a task that asks is kept, not closed
+    // (TaskBoard.SettledClose), so the press changed nothing he could see. Its work is not finished, it waits for his
+    // answer: the mark stays, the button reads Keep open, his answer keeps it (TaskBoard.Comment), and the end of the turn
+    // that answer starts closes the task.
     public Result SetCloseWhenFinished(Guid id, bool on, bool turnRunning) =>
         ApplyIfChanged(Board.SetCloseWhenFinished(id, on))
             .Tap(() =>
             {
-                if (on && !turnRunning && !Board.Tasks.Any(t => t.Id == id && t.CommentWaitsForClaude(now())))
+                if (on && !turnRunning && !Board.Tasks.Any(t => t.Id == id && (t.CommentWaitsForClaude(now()) || t.AsksYou)))
                     AsHis(() => CommitIfChanged(Board.FinishedNow(id, now(), makeId(), Merged)));
             });
 
