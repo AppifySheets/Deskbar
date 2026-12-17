@@ -374,6 +374,60 @@ public class FloatingBarPinsTests
     public void No_id_is_believed_until_the_recheck_time_then_asked_again() =>
         Assert.Equal([First, Third], ToAsk(noneUntil: new() { [Second] = Now.AddSeconds(1), [Third] = Now.AddSeconds(-1) }));
 
+    // --- which pin icons to ask the shell for, and when (FloatingBar.PinImagesToAsk) -------------------------
+    // The icon lookup left the UI thread, and a pin that keeps answering nothing is asked again after a growing
+    // delay rather than on every 3 s tick, but never given up on.
+
+    static readonly TaskbarPin Edge = Shortcut("Edge", @"C:\Edge\msedge.exe");
+    static readonly TaskbarPin Dead = Shortcut("Dead", @"C:\Gone\gone.exe");
+    static readonly TaskbarPin Music = InstalledApp("Music", "music!App");
+
+    static IReadOnlyList<string> PinsToAsk(HashSet<string>? known = null, HashSet<string>? asked = null,
+        Dictionary<string, (DateTime Until, int Misses)>? retry = null) =>
+        FloatingBar.PinImagesToAsk([Edge, Dead, Music, Edge], known ?? [], asked ?? [], retry ?? [], Now)
+            .Select(p => p.Name).ToList();
+
+    [Fact]
+    public void Every_pin_without_an_icon_is_asked_once() =>
+        Assert.Equal(["Edge", "Dead", "Music"], PinsToAsk());
+
+    [Fact]
+    public void A_pin_with_an_icon_or_one_being_asked_about_is_not_asked() =>
+        Assert.Equal(["Music"], PinsToAsk(known: [Edge.ParsingName], asked: [Dead.ParsingName]));
+
+    [Fact]
+    public void A_pin_that_missed_waits_out_its_delay_then_is_asked_again() =>
+        Assert.Equal(["Edge", "Music"], PinsToAsk(retry: new()
+        {
+            [Dead.ParsingName] = (Now.AddSeconds(1), 1),
+            [Music.ParsingName] = (Now.AddSeconds(-1), 4),
+        }));
+
+    // 3 s, doubling, capped at five minutes and staying there: a failing pin is still asked, just rarely.
+    [Theory]
+    [InlineData(1, 3)]
+    [InlineData(2, 6)]
+    [InlineData(3, 12)]
+    [InlineData(7, 192)]
+    [InlineData(8, 300)]
+    [InlineData(1000, 300)]
+    public void The_retry_delay_doubles_up_to_five_minutes(int misses, int seconds) =>
+        Assert.Equal(TimeSpan.FromSeconds(seconds), FloatingBar.PinImageRetryDelay(misses));
+
+    // The old tick rebuilt every pin button while any pin had no icon. Now a tick with an unchanged pin list
+    // leaves the buttons as they are, so a pin whose icon never comes costs no rebuild.
+    [Fact]
+    public void A_tick_with_an_icon_still_missing_keeps_the_same_buttons() => StaThread.Run(() =>
+    {
+        var bar = Bar(new FakePins(Shortcut("Obsidian", @"C:\Obsidian\Obsidian.exe")));
+        var before = Pin(bar, "Obsidian");
+
+        bar.ReloadPins();
+
+        Assert.Same(before, Pin(bar, "Obsidian"));
+        bar.Close();
+    });
+
     // --- the pin list's format ------------------------------------------------------------------------------
 
     // [flag][uint32 size][size bytes], repeated, as measured. A size that runs off the end stops the walk and
