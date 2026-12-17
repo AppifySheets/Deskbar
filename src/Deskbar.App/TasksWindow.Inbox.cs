@@ -236,6 +236,12 @@ public partial class TasksWindow
           + $"{string.Join(',', FoldedFor(view).Folded.Order())}|"
           // The projects' lines (InboxProjects): a rename, or a waiting task moving to another tab, changes a line's words.
           + $"{string.Join(',', view.Projects.Select(ProjectSignature))}|"
+          // Which project each workspace is in (task 6ebd2701, Petre: "added BackendAPITasks, but inbox doesn't move it to
+          // the correct org immediately without a restart"). A workspace joining or leaving a project can leave every line
+          // in the same order with the same Group (the workspace's block already sat right after the project's last one),
+          // and no project's counts change, so nothing else here differs; yet the drawing reads this map to decide which
+          // caption the block sits under and whether the project's fold hides it (GroupOfFor).
+          + $"{string.Join(',', view.ProjectOfWorkspace.OrderBy(kv => kv.Key).Select(kv => $"{kv.Key}>{kv.Value}"))}|"
           + string.Join(',', inbox.Lines.Select(l => $"{l.Id}{l.Tab}{l.Section}{l.Mark}{l.Since:O}{l.Nested}{l.Linked}{l.Group}"))
           // The Recent tab's lines (task 21476d41): midnight moves a line from "Today" to "Yesterday" with no other
           // line changing, so their sections are part of the signature too. Since task 2a38121c a copy's time is its
