@@ -550,6 +550,7 @@ public sealed class DeployRecipesTests : IDisposable
         public List<string> Read { get; } = [];
         public List<(string Key, Maybe<string> Commit)> Compared { get; } = [];
         public List<string> Wakes { get; } = [];
+        public List<WatchNudge> Nudges { get; } = [];
         public List<string> Traced { get; } = [];
         // Pull requests whose compare throws instead of answering, and what runs inside a page's read (a look is out then).
         public HashSet<string> Throws { get; } = [];
@@ -568,6 +569,7 @@ public sealed class DeployRecipesTests : IDisposable
             Id = made.Id;
             (links.Length == 0 ? [Portal] : links).ToList().ForEach(l => Tasks.AddPullRequest(Id, l));
             subscriptions.Add(Tasks.WatchNudges.Subscribe(n => Wakes.Add($"watch nudge {n.TaskId}")));
+            subscriptions.Add(Tasks.WatchNudges.Subscribe(Nudges.Add));
             subscriptions.Add(Tasks.DeployChecks.Subscribe(id => Wakes.Add($"deploy check {id}")));
             subscriptions.Add(Tasks.StalledNudges.Subscribe(id => Wakes.Add($"stalled {id}")));
             subscriptions.Add(Tasks.DeployNoticed.Subscribe(n => Wakes.Add($"deploy notice {n.TaskId}")));
@@ -602,7 +604,7 @@ public sealed class DeployRecipesTests : IDisposable
     }
 
     [Fact]
-    public void A_match_reports_the_deploy_settles_the_hand_over_and_marks_done_waking_nobody()
+    public void A_match_reports_the_deploy_settles_the_hand_over_and_wakes_the_session_once_to_finish()
     {
         using var watch = new Watch();
         Assert.True(watch.Tasks.Ask(watch.Id, "Redeploy the portal stack", "s1", deploy: true).IsSuccess);
@@ -617,16 +619,44 @@ public sealed class DeployRecipesTests : IDisposable
         watch.Clock.AdvanceBy(TimeSpan.FromSeconds(1).Ticks);
 
         var task = watch.Task;
-        Assert.Equal(TaskStatus.Done, task.Status);
+        // Deskbar-reports #131: not done by Deskbar; its session finishes it, since its description may hold a step after
+        // the deploy.
+        Assert.NotEqual(TaskStatus.Done, task.Status);
         Assert.True(task.Question.HasNoValue);
         Assert.Equal($"Deskbar read {Body} at {Page}, which holds iam.ge #618", task.Deployed.Single().Note);
         Assert.Equal($"Live in {Body}", task.StatusLine);
         Assert.IsType<DeployRecipeState.Matched>(task.DeployRecipe.Value.State);
-        Assert.Contains(task.Comments, c => c.ByDeskbar && c.Markdown.EndsWith("Marked deployed and done.", StringComparison.Ordinal));
+        Assert.Contains(task.Comments, c => c.ByDeskbar && c.Markdown.EndsWith("Marked deployed. Its session is woken to finish the task.", StringComparison.Ordinal));
         Assert.All(task.Comments.Where(c => c.Asks), c => Assert.True(c.Settled.HasValue));
         Assert.Equal(new[] { (Portal.Key, Maybe.From("f1dab20")) }, watch.Compared);
-        // The whole point: no road that wakes a session was taken.
-        Assert.Empty(watch.Wakes);
+        // One wake, after the match, and no other road (no deploy check, no stall ask, no comment): it starts a session if
+        // none runs, and carries what the pages showed for the user if none can start.
+        Assert.Equal([$"watch nudge {watch.Id}"], watch.Wakes);
+        var nudge = watch.Nudges.Single();
+        Assert.Contains("Deskbar has reported it deployed", nudge.Text, StringComparison.Ordinal);
+        Assert.Contains("task done", nudge.Text, StringComparison.Ordinal);
+        Assert.True(nudge.StartsNew);
+        Assert.Equal($"Live in {Body}", nudge.Outcome);
+    }
+
+    // Deskbar-reports #131: only a task no Claude session ever worked on is still marked done by the match itself.
+    [Fact]
+    public void A_match_on_a_task_with_no_session_marks_it_done_waking_nobody()
+    {
+        using var watch = new Watch();
+        var note = watch.Tasks.AddNote("Portal: export", Maybe<Guid>.None).Value;
+        Assert.True(watch.Tasks.AddPullRequest(note.Id, Portal).IsSuccess);
+        Assert.True(watch.Tasks.SetDeployRecipe(note.Id, [Page2], Maybe<string>.None).IsSuccess);
+        watch.Pages[Page2] = Body;
+        watch.GitHub[Portal.Key] = Holds;
+
+        watch.Start();
+        watch.Clock.AdvanceBy(TimeSpan.FromSeconds(1).Ticks);
+
+        var task = watch.Tasks.Board.Tasks.Single(t => t.Id == note.Id);
+        Assert.Equal(TaskStatus.Done, task.Status);
+        Assert.Contains(task.Comments, c => c.ByDeskbar && c.Markdown.EndsWith("Marked deployed and done.", StringComparison.Ordinal));
+        Assert.DoesNotContain($"watch nudge {note.Id}", watch.Wakes);
     }
 
     [Theory]
@@ -681,8 +711,7 @@ public sealed class DeployRecipesTests : IDisposable
         watch.Clock.AdvanceBy(TimeSpan.FromMinutes(5).Ticks);
         Assert.Equal(2, watch.Compared.Count);
         Assert.IsType<DeployRecipeState.Matched>(watch.Task.DeployRecipe.Value.State);
-        Assert.Equal(TaskStatus.Done, watch.Task.Status);
-        Assert.Empty(watch.Wakes);
+        Assert.Equal([$"watch nudge {watch.Id}"], watch.Wakes);
     }
 
     [Fact]
@@ -771,8 +800,9 @@ public sealed class DeployRecipesTests : IDisposable
         watch.Clock.AdvanceBy(TimeSpan.FromMinutes(1).Ticks);
 
         Assert.Equal(2, watch.Read.Count);
-        Assert.Equal(TaskStatus.Done, watch.Task.Status);
-        Assert.Empty(watch.Wakes);
+        Assert.IsType<DeployRecipeState.Matched>(watch.Task.DeployRecipe.Value.State);
+        // The other task's deploy report did not wake this one; only the match's own nudge did.
+        Assert.Equal([$"watch nudge {watch.Id}"], watch.Wakes);
     }
 
     // A question Deskbar settles by a merge on a task whose deploy it checks itself is settled on the board, and its
@@ -847,9 +877,10 @@ public sealed class DeployRecipesTests : IDisposable
         second.GitHub[Portal.Key] = Holds;
         second.Start();
         second.Clock.AdvanceBy(TimeSpan.FromSeconds(1).Ticks);
-        Assert.Equal(TaskStatus.Done, second.Task.Status);
+        Assert.IsType<DeployRecipeState.Matched>(second.Task.DeployRecipe.Value.State);
+        Assert.True(second.Task.Question.HasNoValue);
         Assert.Equal([Portal.Key], second.Task.Deployed.Select(d => d.Key));
-        Assert.Empty(second.Wakes);
+        Assert.Equal([$"watch nudge {second.Id}"], second.Wakes);
     }
 
     [Fact]
@@ -883,7 +914,7 @@ public sealed class DeployRecipesTests : IDisposable
         watch.Start();
         watch.Clock.AdvanceBy(TimeSpan.FromSeconds(1).Ticks);
 
-        Assert.Equal(TaskStatus.Done, watch.Tasks.Board.Tasks.Single(t => t.Id == other.Id).Status);
+        Assert.IsType<DeployRecipeState.Matched>(watch.Tasks.Board.Tasks.Single(t => t.Id == other.Id).DeployRecipe.Value.State);
         Assert.True(watch.Task.HasLiveRecipe);
         Assert.Contains(watch.Traced, line => line.Contains("the look threw: gh crashed", StringComparison.Ordinal));
 
@@ -928,7 +959,7 @@ public sealed class DeployRecipesTests : IDisposable
         watch.GitHub[Portal.Key] = Holds;
         watch.Clock.AdvanceBy(TimeSpan.FromMinutes(1).Ticks);
         Assert.Equal(2, watch.Read.Count);
-        Assert.Equal(TaskStatus.Done, watch.Task.Status);
+        Assert.IsType<DeployRecipeState.Matched>(watch.Task.DeployRecipe.Value.State);
 
         // A hint answered by a look that started after it is cleared.
         var hints = DeployRecipes.Hinted(ImmutableDictionary<RecipeKey, long>.Empty, watch.Tasks.Board, Guid.NewGuid(), ["appifysheets/iam.ge"], 5);

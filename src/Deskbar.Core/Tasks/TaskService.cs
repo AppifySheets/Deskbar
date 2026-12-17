@@ -852,8 +852,8 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // so no road that wakes a session may lead to it: DeployWaits and StalledTasks leave the task out, DeployNotices does
     // not notice it (DeployReported tells the watch instead), a question Deskbar settles on it by a merge or the running
     // build sends no watch nudge (SettleQuestion, SettleRunning), and the thread lines below are Deskbar's own, which are
-    // never announced on Commented. A match settles a deploy hand-over on the board (TaskBoard.RecipeDeployed) and marks
-    // the task done, which wakes nothing either.
+    // never announced on Commented. A match settles a deploy hand-over on the board (TaskBoard.RecipeDeployed) and, once
+    // the recipe is no longer live, wakes the session ONCE to finish the task (Deskbar-reports #131, RecipeMatchedNow).
 
     /// <summary>
     /// The task's deploy is checked by Deskbar from now on (`task deploy-check`): the recipe is checked by
@@ -873,7 +873,8 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// is finished, its deploy hand-over settled and the task marked done, only when its open question is a deploy
     /// hand-over or there is none (DeployRecipes.FinishesOnMatch) AND no merged pull request of it in any repository is
     /// still unreported after that (DeployRecipes.Unreported); otherwise the deploys and the thread line are all that
-    /// change. No session is woken. A recipe that is no longer that live one changes nothing. A finished task's status
+    /// change. A finished Claude task is not marked done here: its session is woken once to finish it (Deskbar-reports
+    /// #131), since its description may hold a step after the deploy; a task with no session is marked done. A recipe that is no longer that live one changes nothing. A finished task's status
     /// line becomes what the pages showed (DeployRecipes.LiveLine, <paramref name="shown"/>), so a line that said it waits
     /// on the redeploy does not outlive the redeploy (Deskbar task c8383208).
     /// </summary>
@@ -891,9 +892,14 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         var stamped = Board.RecipeDeployed(id, confirmed, evidence, settle: false, at);
         var waiting = DeployRecipes.Unreported(stamped.Tasks.Single(t => t.Id == id), facts, NeedsNoDeployReport);
         var finish = DeployRecipes.FinishesOnMatch(task) && waiting.Count == 0;
+        // THE SESSION FINISHES THE TASK, NOT DESKBAR (Deskbar-reports #131). A match used to mark the task done itself, so a
+        // step its description puts after the deploy and before done (answer the reporter, close their thread) never ran:
+        // nothing woke the session. A Claude task's session is now woken once to finish it (DeployRecipes.FinishNudge); only
+        // a task with no session at all is still marked done here.
+        var wakes = finish && task.IsClaudes;
         trace?.Invoke($"deploy recipes: {Line(Board, id)} matched: {evidence}");
         var recorded = Board.RecipeDeployed(id, confirmed, evidence, finish, at)
-            .RecipeMatched(id, setAt, evidence, DeployRecipes.MatchedLine(evidence, finish, waiting), at, makeId());
+            .RecipeMatched(id, setAt, evidence, DeployRecipes.MatchedLine(evidence, finish, waiting, wakes), at, makeId());
         // The session's own line ("waits for the portal redeploy") is out of date the moment the page holds the merge, but
         // only a FINISHED task's line is replaced (review finding): an unfinished one may hold a line Deskbar reads as state
         // (a hold, a carry-on, a queued start) or one explaining the plain question it still waits on.
@@ -901,7 +907,17 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         // A recipe's match is a deploy report too: the tasks this one fixes close with it (CloseFixed, Deskbar task 29187cc1).
         Commit(CloseFixed(matched, id, matched.FixesOf(id).Select(t => t.Id)));
         Announce(before, id, facts);
-        if (finish) MarkDone(id).TapError(e => trace?.Invoke($"deploy recipes: {Line(Board, id)} could not be marked done: {e}"));
+        // The wake rides the watch's quiet road (CommentWaker), after the match is saved, so the recipe is no longer live and
+        // NO WAKES above does not hold it. StartsNew: a session that ended while Deskbar checked is started again, since the
+        // task waits on it to finish. Outcome: with no session to resume or start, the task goes to the user with what the
+        // pages showed (FinishedWithoutSession) instead of sitting in progress for ever.
+        if (wakes)
+            watchNudges.OnNext(new WatchNudge(id, DeployRecipes.FinishNudge(evidence))
+            {
+                StartsNew = true,
+                Outcome = DeployRecipes.LiveLine(shown, waiting),
+            });
+        else if (finish) MarkDone(id).TapError(e => trace?.Invoke($"deploy recipes: {Line(Board, id)} could not be marked done: {e}"));
     }
 
     /// <summary>
