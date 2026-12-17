@@ -199,15 +199,29 @@ public static partial class RepoWatch
         var mergedKeys = facts.Where(f => f.State == PullRequestState.Merged && f.BaseRef == red.Branch).Select(f => f.Link.Key).ToHashSet();
         red = red with { Told = red.Told.Select(t => !t.Merged && mergedKeys.Contains(t.Link.Key) ? t with { Merged = true } : t).Distinct().ToValueList() };
         if (blocked.Length == 0) return (red, []);
+        // A MERGE THE RED RUN CARRIED (Deskbar-reports #135): one merged BEFORE main went red and still followed is in the
+        // run that went red, when the workflow cancels older runs for newer merges (personalized-health's Build, which also
+        // aborts itself, so its follow sees "cancelled" and never ends red). It may be the merge that broke main, so it is
+        // told how to take the fix, not that it merged onto a red main.
+        var carried = facts
+            .Where(f => f.State == PullRequestState.Merged && f.BaseRef == red.Branch && f.MergedAt is { } at && at < red.At)
+            .Select(f => f.Link.Key)
+            .ToHashSet();
+        var owner = OwnerWords(board, red);
         var nudges = blocked
             .Where(s => !nudgedNow.Contains(s.TaskId) && board.Tasks.FirstOrDefault(t => t.Id == s.TaskId) is { IsSnoozed: false })
             .GroupBy(s => s.TaskId)
-            .Select(g => new WatchNudge(g.Key,
-                $"Main is red: {RedWords(red)}, and {OwnerWords(board, red)} owns its fix. {Joined(g.Select(s => s.Link.Label).Distinct().ToArray())} "
-                + $"merged onto that red {red.Branch}, so its release waits until main is green again. Leave main's failure to that task "
-                + "and say on your task's status line that it waits for the red main; Deskbar tells you when main is green again.")
+            .Select(g => (g, Carried: g.Where(s => carried.Contains(s.Link.Key)).Select(s => s.Link.Label).Distinct().ToArray(),
+                Onto: g.Where(s => !carried.Contains(s.Link.Key)).Select(s => s.Link.Label).Distinct().ToArray()))
+            .Select(x => new WatchNudge(x.g.Key,
+                $"Main is red: {RedWords(red)}, and {owner} owns its fix. "
+                + (x.Onto.Length > 0 ? $"{Joined(x.Onto)} merged onto that red {red.Branch}, so its release waits until main is green again. " : "")
+                + (x.Carried.Length > 0 ? $"{Joined(x.Carried)} merged just before main went red, so the run that went red may carry it, and its release waits until main is green again. " : "")
+                + "Leave main's failure to that task "
+                + "and say on your task's status line that it waits for the red main; Deskbar tells you when main is green again."
+                + (x.Carried.Length > 0 ? TakeHint(owner) : ""))
             {
-                PullRequests = g.Select(s => s.Link.Key).Distinct().Order(StringComparer.Ordinal).ToValueList(),
+                PullRequests = x.g.Select(s => s.Link.Key).Distinct().Order(StringComparer.Ordinal).ToValueList(),
             })
             .ToArray();
         return (red with { Told = red.Told.Concat(blocked).ToValueList() }, nudges);
@@ -320,7 +334,10 @@ public static partial class RepoWatch
             ? Maybe.From(b.TaskId)
             : Maybe<Guid>.None;
         // The other merges the breaker's red run carried (report #135, Breaker.Others) wait for the breaker's fix.
-        var carriedToo = breaker.HasValue ? b!.Others.Where(s => IsFlying(board, s.TaskId) && s.TaskId != breaker.Value).ToArray() : [];
+        // Whether or not the breaker can own it (review finding: a snoozed breaker must not lose the waiting list it promised).
+        var carriedToo = breakers.TryGetValue(BreakerKey(repository, head.Branch), out var kept) && now - kept.At <= BreakerFor
+            ? kept.Others.Where(s => IsFlying(board, s.TaskId)).ToArray()
+            : [];
         // The tasks whose own pull request on this branch had already failed, and is not being told of a failure in this
         // same poll (Poll's failure text covers those).
         var alreadyFailing = facts
@@ -346,7 +363,7 @@ public static partial class RepoWatch
             Awaits = awaits,
             // The tasks waiting on an older red main seen afresh (above) keep waiting, now for this one's green.
             Told = waiting.Select(x => new StoodDown(x.Task.Id, x.Link))
-                .Concat(carriedToo)
+                .Concat(carriedToo.Where(s => s.TaskId != owner.GetValueOrDefault() && s.TaskId != awaits.GetValueOrDefault()))
                 .Concat(earlier.Where(s => IsFlying(board, s.TaskId) && s.TaskId != owner.GetValueOrDefault() && s.TaskId != awaits.GetValueOrDefault()))
                 .Distinct()
                 .ToValueList(),
@@ -560,6 +577,14 @@ public static partial class RepoWatch
         // hear when main is green. Each is told who takes the fix and how to take it if its own merge broke main. A breaker
         // older than BreakerFor is no longer waited on, so the new merge replaces it.
         var key = BreakerKey(repository, merge.Base);
+        // A first breaker whose task cannot own the fix (snoozed, closed, Done) gives way to this one (review finding: the
+        // old last-wins rule did, and keeping it would leave main with no owner), and hands on the merges kept with it.
+        if (state.Breakers.TryGetValue(key, out var stale) && now - stale.At <= BreakerFor && stale.TaskId != merge.TaskId
+            && board is not null && !CanOwn(board, stale.TaskId))
+            return (state with { Breakers = Updated(state.Breakers, [KeyValuePair.Create(key, new Breaker(merge.TaskId, merge.Base, now)
+                {
+                    Others = stale.Others.Where(s => s.TaskId != merge.TaskId).ToValueList(),
+                })]) }, "");
         if (state.Breakers.TryGetValue(key, out var first) && now - first.At <= BreakerFor && first.TaskId != merge.TaskId)
         {
             var other = new StoodDown(merge.TaskId, merge.Link) { Merged = true };
@@ -593,8 +618,8 @@ public static partial class RepoWatch
         " One run can carry several merges (a newer merge cancels the older runs, and the run that is left tests them all), so "
         + "check first that yours broke it: find the failing test (gh run view <run id> --log-failed) and whether your merge "
         + "changed that test or the code it tests (git log on those files). If another merge did, say so on your task and leave "
-        + "the fix to that task: Deskbar told the other tasks whose merges the run carried, and the one whose merge broke main "
-        + "takes the fix with task red-main take. Until one does, the fix stays yours.";
+        + "the fix to that task: Deskbar tells the other tasks it follows whose merges the run carried how to take "
+        + "it (task red-main take). Until one does, the fix stays yours.";
 
     // What a task whose merge the red run carried, and which is not the owner, is told (report #135).
     static string TakeHint(string owner) =>
@@ -642,7 +667,9 @@ public static partial class RepoWatch
             Owner = taskId, Awaits = Maybe<Guid>.None, Held = Maybe<string>.None,
             Told = red.Told.Where(s => s.TaskId != taskId).Concat(stood.ToList()).Distinct().ToValueList(),
             // The taker's merges so far broke main or waited on it; none of them is its fix (FixLanded).
-            Landed = red.Landed.Concat(task.PullRequests.Where(l => RepositoryOf(l) == key).Select(l => l.Key)).Distinct().ToValueList(),
+            // Only merged ones (review finding): a fix it opened before taking must still hear if main stays red after it.
+            Landed = red.Landed.Concat(task.PullRequests.Where(l => RepositoryOf(l) == key
+                && state.Seen.TryGetValue(l.Key, out var seen) && seen == PullRequestState.Merged).Select(l => l.Key)).Distinct().ToValueList(),
         };
         var who = $"task {task.Id.ToString()[..8]} \"{task.Title}\"";
         var told = before

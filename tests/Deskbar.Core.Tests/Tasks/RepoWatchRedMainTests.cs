@@ -475,6 +475,49 @@ public sealed class RepoWatchRedMainTests
         Assert.DoesNotContain("task red-main take", Assert.Single(RepoWatch.Follow(owned with { Following = [after] }, after, [run], Now, board: board).Nudges).Text);
     }
 
+    // The report's own shape (#135): a Build that aborts itself, so no follow ends red and only main's head reads failed.
+    // The head merge owns the fix, told to check that its merge broke it; the earlier merge the run carried, still
+    // followed, is told the run may carry it and how to take the fix, not that it merged onto a red main.
+    [Fact]
+    public void ASelfAbortingRunTellsTheMergeItCarriedHowToTakeTheFix()
+    {
+        var (board, ids) = Board(Pr1, Pr2);
+        var state = RepoWatchState.Empty with
+        {
+            Following = [new FollowedMerge(ids[0], Pr1, "merge1", Now.AddMinutes(-5)) { Base = "main" },
+                new FollowedMerge(ids[1], Pr2, "merge2", Now.AddMinutes(-10)) { Base = "main" }],
+        };
+
+        var step = Poll(state, board,
+            Merged(Pr1, Now.AddMinutes(-5), "merge1", ("build", CheckState.Failed)) with { ViewerDidAuthor = true },
+            Merged(Pr2, Now.AddMinutes(-10), "merge2", ("build", CheckState.Other)) with { ViewerDidAuthor = true });
+
+        Assert.Equal(ids[0], step.State.RedMains[Repository].Owner.Value);
+        Assert.Contains("One run can carry several merges", Assert.Single(step.Nudges, n => n.TaskId == ids[0]).Text);
+        var carried = Assert.Single(step.Nudges, n => n.TaskId == ids[1]).Text;
+        Assert.Contains("Deskbar #2 merged just before main went red, so the run that went red may carry it", carried);
+        Assert.DoesNotContain("merged onto that red", carried);
+        Assert.Contains("task red-main take --session", carried);
+    }
+
+    // A first breaker whose task cannot own the fix (snoozed) gives way to the next merge of the run, which owns it.
+    [Fact]
+    public void ABreakerThatCannotOwnGivesWayToTheNext()
+    {
+        var (board, ids) = Board(Pr1, Pr2, Pr3);
+        board = board.Snooze(ids[0], Now.AddDays(1), Now).Value;
+        var first = new FollowedMerge(ids[0], Pr1, "merge1", Now.AddMinutes(-20)) { Base = "main" };
+        var second = new FollowedMerge(ids[1], Pr2, "merge2", Now.AddMinutes(-25)) { Base = "main" };
+        var run = new RunFacts("Build", "https://run/9", true, "failure");
+
+        var one = RepoWatch.Follow(RepoWatchState.Empty with { Following = [first, second] }, first, [run], Now, board: board);
+        var two = RepoWatch.Follow(one.State, second, [run], Now, board: board);
+        Assert.Equal(ids[1], two.State.Breakers[$"{Repository}|main"].TaskId);
+
+        var red = Poll(two.State, board, Open(Pr3, HeadChecks.Pending, RedMain));
+        Assert.Equal(ids[1], red.State.RedMains[Repository].Owner.Value);
+    }
+
     // --- THE GH ANSWER ---------------------------------------------------------------------------------------------------
 
     [Fact]
