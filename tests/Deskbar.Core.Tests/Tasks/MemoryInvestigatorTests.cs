@@ -173,6 +173,22 @@ public sealed class MemoryInvestigatorTests
     }
 
     [Fact]
+    public void Replaced_leaves_a_snoozed_task_open()
+    {
+        var board = new TaskBoard([TaskWith(Ids[0], TaskStatus.WaitingOnYou) with { SnoozedUntil = t0.AddDays(1) }]);
+
+        Assert.Empty(MemoryInvestigations.Replaced([Record(Ids[0])], board));
+    }
+
+    [Fact]
+    public void Replaced_leaves_a_task_with_a_pull_request_open()
+    {
+        var board = new TaskBoard([TaskWith(Ids[0], TaskStatus.InProgress) with { PullRequests = [new PullRequestLink("AppifySheets", "Deskbar", 700)] }]);
+
+        Assert.Empty(MemoryInvestigations.Replaced([Record(Ids[0])], board));
+    }
+
+    [Fact]
     public void Replaced_leaves_a_task_the_user_replied_to_but_takes_one_with_only_a_Deskbar_line_after_the_ask()
     {
         TaskComment Said(Maybe<string> by, int minutes) => new(Guid.NewGuid(), by, t0.AddMinutes(minutes), "text");

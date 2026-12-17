@@ -260,18 +260,21 @@ public sealed class MemoryInvestigationActions : IDisposable
                 : $"Task {Short(task.Id)} \"{task.Title}\" holds the snapshot. No investigator starts ({(manager.State.ClaudeTasksInEffect ? "the day's investigator sessions are used" : "Claude sessions are off")}).");
     }
 
-    // A new alarm closes the earlier ones still open (MemoryInvestigations.Replaced says why), each with a Deskbar line after.
-    // `anyway`: their question is still up, which a plain close refuses. A live session is stopped with the task; without
-    // one the task closes directly, because StopAndClose would write "sessions were not stopped" whenever Claude Code's list
-    // is unknown, though there is nothing to stop. One that will not close is traced and the rest go on: the new alarm
-    // stands whatever an old one does.
+    // A new alarm closes the earlier ones still open (MemoryInvestigations.Replaced says which), each with a Deskbar line after.
+    // The closes are stamped as Deskbar's own in the status history ("by Deskbar when a newer memory alarm took its place"),
+    // not "by you" when a trip lands during a click's pump. A live session is stopped with the task (StopAndClose, which is
+    // already past the refusals for unfinished work); without one the task closes directly with `anyway` (its question is
+    // still up, which a plain close refuses), because StopAndClose would write "sessions were not stopped" whenever Claude
+    // Code's list is unknown, though there is nothing to stop. One that will not close is traced and the rest go on: the
+    // new alarm stands whatever an old one does.
     void CloseReplaced(TaskItem added, IReadOnlyList<UsageInvestigation> past)
     {
+        using var cause = tasks.Because(new StatusCause(StatusActor.Deskbar) { Why = "when a newer memory alarm took its place" });
         foreach (var old in MemoryInvestigations.Replaced(past, tasks.Board).Where(t => t.Id != added.Id))
         {
             var closed = old.HasLiveSession
-                ? actions.StopAndClose(old, anyway: true)
-                : tasks.Close(old.Id, stoppingClaude: true, anyway: true);
+                ? actions.StopAndClose(old)
+                : tasks.Close(old.Id, anyway: true);
             if (closed.IsFailure)
             {
                 // No line: a close that was refused (an open subtask holds it) must not leave a false "Closed by Deskbar".
