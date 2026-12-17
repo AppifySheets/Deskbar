@@ -635,8 +635,10 @@ public static class SessionBriefing
         // missed the deploy, while the deploy pin had held the change for a day. A page that shows the running commit is
         // Deskbar's to check (DeployRecipes): every 5 minutes and at once when another task reports a deploy of the
         // repository, for nothing, and it wakes the session to finish. So the first way out is handing it over; a task
-        // whose recipe was dropped is told that already (DroppedRecipe).
-        + (Dropped(task) ? "" : $"- if a page shows the commit it runs (a version, health or build-info URL whose body holds the commit hash): hand the check to Deskbar instead, {Shim} task deploy-check - --session <your session id> with the URL on stdin, and end your turn. Deskbar reads it every 5 minutes and whenever another task reports a deploy, and wakes you to finish. A version number with no commit does not show which change runs\n")
+        // whose recipe was dropped is told that already (DroppedRecipe). Only where a match settles the question and wakes
+        // the session (DeployRecipes.FinishesOnMatch, review finding): a plain question that only mentions a deploy is
+        // left standing by a match, so that session must check and settle it itself, as below.
+        + (Dropped(task) || !DeployRecipes.FinishesOnMatch(task) ? "" : $"- if a page shows the commit it runs (a version, health or build-info URL whose body holds the commit hash): hand the check to Deskbar instead, {Shim} task deploy-check - --session <your session id> with the URL on stdin, and end your turn. Deskbar reads it every 5 minutes and whenever another task reports a deploy, and wakes you to finish. A version number with no commit does not show which change runs\n")
         + $"- if it runs: {Answered(task)}{Shim} task deployed - --session <your session id> with the evidence, then finish as your briefing says\n"
         // Answered first here too (review finding): a "nothing to deploy" report alone leaves the question standing, and
         // with no merged change left unreported nothing would ever check it again.

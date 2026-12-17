@@ -139,6 +139,13 @@ public static class DeployRecipes
         + $"Do what your task still asks after the deploy (its description may name a step, such as answering the reporter or closing their thread), "
         + $"then {SessionBriefing.Shim} task done --session <your session id>, with what to try in the status line. If nothing is left, mark it done now.";
 
+    /// <summary>
+    /// The thread line when no session could be resumed for <see cref="FinishNudge"/> and a new one starts: the new session
+    /// reads only the thread, so the line says what the nudge would have.
+    /// </summary>
+    public static string StartedNewLine(string evidence) =>
+        "No session of this task could be resumed, so a new one is starting to finish it. To that session: " + FinishNudge(evidence);
+
     // THE STATUS LINE A MATCH LEAVES (Deskbar task c8383208, 2026-12-16). A session that hands its deploy over writes a
     // status line such as "Released; waits for the portal redeploy" and stops. When the recipe matched, Deskbar marked the
     // task deployed and done but left that line, so six done iam.ge tasks still said they waited on a redeploy that had

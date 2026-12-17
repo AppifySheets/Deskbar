@@ -895,8 +895,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         // THE SESSION FINISHES THE TASK, NOT DESKBAR (Deskbar-reports #131). A match used to mark the task done itself, so a
         // step its description puts after the deploy and before done (answer the reporter, close their thread) never ran:
         // nothing woke the session. A Claude task's session is now woken once to finish it (DeployRecipes.FinishNudge); only
-        // a task with no session at all is still marked done here.
-        var wakes = finish && task.IsClaudes;
+        // a task with no session at all is still marked done here, and so is a helper (review finding): CommentWaker drops
+        // every message but its user's to a helper, so the nudge would vanish and the helper never finish.
+        var wakes = finish && task.IsClaudes && !task.IsHelper;
         trace?.Invoke($"deploy recipes: {Line(Board, id)} matched: {evidence}");
         var recorded = Board.RecipeDeployed(id, confirmed, evidence, finish, at)
             .RecipeMatched(id, setAt, evidence, DeployRecipes.MatchedLine(evidence, finish, waiting, wakes), at, makeId());
@@ -916,6 +917,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
             {
                 StartsNew = true,
                 Outcome = DeployRecipes.LiveLine(shown, waiting),
+                // A watch nudge leaves no thread line, and a session started anew reads only the thread: the line its
+                // start writes carries what to do (review finding), not the issue watch's "for the reply on GitHub".
+                StartedNewLine = DeployRecipes.StartedNewLine(evidence),
             });
         else if (finish) MarkDone(id).TapError(e => trace?.Invoke($"deploy recipes: {Line(Board, id)} could not be marked done: {e}"));
     }

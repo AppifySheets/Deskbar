@@ -1675,7 +1675,7 @@ sealed class CommentWaker : IDisposable
                     .Tap(() => MarkRead(taskId, delivery))
                     .Tap(() => tasks.Note(taskId, delivery.Reason == WakeReason.UserComment
                         ? StartedNewLineFor(tasks.Board.MovedOnTo(taskId))
-                        : StartedNewForWatchLine))
+                        : delivery.Nudge?.StartedNewLine ?? StartedNewForWatchLine))
                     .TapError(e => tasks.Note(taskId, delivery.Reason == WakeReason.UserComment
                         ? $"No session of this task can be resumed, and no new one could be started for the comment: {e}"
                         : $"No session of this task can be resumed, and no new one could be started for the reply on GitHub: {e}"))
