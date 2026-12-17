@@ -327,11 +327,17 @@ public class HostedCallsTests
     }
 
     [Fact]
-    public void The_caller_session_is_appended_to_task_and_report_only_and_split_off_again()
+    public void The_caller_session_is_appended_to_the_task_lists_verbs_only_and_split_off_again()
     {
         Assert.Equal(["task", "list", "--from", "x", ControlArguments.CallerSessionOption, Session],
             ControlArguments.WithCallerSession(["task", "list", "--from", "x"], Session));
         Assert.Equal(["move", "w"], ControlArguments.WithCallerSession(["move", "w"], Session));
+        // The task list's projects and goals are the owning PC's too (Deskbar-reports #132 and #133); the bar's are not.
+        Assert.Equal(["project", "suggest", ControlArguments.CallerSessionOption, Session],
+            ControlArguments.WithCallerSession(["project", "suggest"], Session));
+        Assert.Equal(["goal", "list", ControlArguments.CallerSessionOption, Session],
+            ControlArguments.WithCallerSession(["goal", "list"], Session));
+        Assert.Equal(["workspaces"], ControlArguments.WithCallerSession(["workspaces"], Session));
         Assert.Equal(["task", "list"], ControlArguments.WithCallerSession(["task", "list"], null));
 
         var (args, caller) = ControlArguments.SplitCallerSession(["task", "list", ControlArguments.CallerSessionOption, Session]);

@@ -206,7 +206,7 @@ public static class ControlArguments
     }
 
     // A FOURTH (remote sessions step 4, plan docs/superpowers/plans/2026-12-10-remote-sessions-step4.md, "Which calls are a
-    // hosted session's"): `task` and `report` run from inside a Claude session carry that session's id, which Claude Code
+    // hosted session's"): `task` and `report` (and `project` and `goal`, below) run from inside a Claude session carry that session's id, which Claude Code
     // puts in its tools' environment as CLAUDE_CODE_SESSION_ID (measured on 2.1.341; a subagent carries its parent's). A
     // PC that runs sessions for another PC needs it to tell a hosted session's `task show` or `report` from the person's
     // own, since only the hosted one's belongs to the other PC's task list. Appended after everything else, and taken off
@@ -214,7 +214,12 @@ public static class ControlArguments
     // it and the `--from`-always-last rule above still holds where it is read.
     public const string CallerSessionOption = "--caller-session";
 
-    static readonly string[] AboutTheCallerSession = ["task", "report"];
+    // The verbs that carry it. `project` and `goal` carry it too (Deskbar-reports #132 and #133): projects and goals are
+    // the task list's, kept on the PC that owns the tasks, and a project's workspaces are checked against THAT PC's bar.
+    // Without the id a hosted session's
+    // `project list` and `project suggest` ran on the server and answered from the server's own Deskbar: no projects, and
+    // every workspace of the user's tasks reported as "no such workspace". RemoteControl.HostedCommand carries exactly these.
+    public static readonly IReadOnlyList<string> AboutTheCallerSession = ["task", "report", "project", "goal"];
 
     public static IReadOnlyList<string> WithCallerSession(IReadOnlyList<string> args, string? sessionId) =>
         args.Count > 0 && AboutTheCallerSession.Contains(args[0], StringComparer.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(sessionId)

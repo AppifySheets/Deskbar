@@ -195,8 +195,8 @@ public sealed class HostedCallRunner : IDisposable
         var folder = tasks.Board.Tasks.SelectMany(t => t.Sessions).Where(s => s.Id == call.SessionId).MaxBy(s => s.Joined)?.Folder ?? "";
         // The session's id goes along as its `--caller-session`, as a session on this PC sends its own (ControlArguments.
         // WithCallerSession): the server took the session's off before sending the call. Read by `task restart`, which waits
-        // for the turn to end when the caller is the session it would move (Deskbar-reports #108). Only for `task` and
-        // `report`, and RemoteControl.Execute takes it off again before any handler sees the arguments.
+        // for the turn to end when the caller is the session it would move (Deskbar-reports #108). Only for `task`, `report`,
+        // `project` and `goal` (ControlArguments.AboutTheCallerSession), and RemoteControl.Execute takes it off again before any handler sees the arguments.
         return new(Maybe.From(ControlArguments.WithCallerSession(HostedCallArgs.Translate(call.Args, folder), call.SessionId)), Maybe<ControlReply>.None);
 
         Prepared Refuse(string why)

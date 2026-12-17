@@ -144,6 +144,16 @@ public sealed class HostedOutboxTests : IDisposable
         Assert.Equal(HostedAway.Road.Read, HostedAway.RoadOf(["task", "show", "--session", "x"]));
         Assert.Equal(HostedAway.Road.Read, HostedAway.RoadOf(["task", "list"]));
         Assert.Equal(HostedAway.Road.Read, HostedAway.RoadOf(["task", "family"]));
+        // Projects and goals (Deskbar-reports #132 and #133): a project read says the PC is away and a project change
+        // queues; every goal call says the PC is away, since a queued one would work out "this week" when it replays.
+        Assert.Equal(HostedAway.Road.Read, HostedAway.RoadOf(["project", "list"]));
+        Assert.Equal(HostedAway.Road.Read, HostedAway.RoadOf(["project", "suggest"]));
+        Assert.Equal(HostedAway.Road.Queue, HostedAway.RoadOf(["project", "suggest", "--apply"]));
+        Assert.Equal(HostedAway.Road.Queue, HostedAway.RoadOf(["project", "set", "Gepha", "ecom"]));
+        Assert.Equal(HostedAway.Road.Read, HostedAway.RoadOf(["goal", "list", "--week"]));
+        Assert.Equal(HostedAway.Road.Read, HostedAway.RoadOf(["goal", "prompt"]));
+        Assert.Equal(HostedAway.Road.Read, HostedAway.RoadOf(["goal", "add", "Ship", "--week"]));
+        Assert.Equal(HostedAway.Road.Read, HostedAway.RoadOf(["goal", "prompt", "dismiss"]));
         Assert.Equal(HostedAway.Road.Briefing, HostedAway.RoadOf(["claude-hook", "--json", Hook("SessionStart")]));
         Assert.Equal(HostedAway.Road.Quiet, HostedAway.RoadOf(["claude-hook", "--json", Hook("Stop")]));
         Assert.Equal(HostedAway.Road.Queue, HostedAway.RoadOf(["claude-hook", "--json", Hook("PostToolUse", "gh pr create --title x")]));
@@ -182,6 +192,21 @@ public sealed class HostedOutboxTests : IDisposable
         Assert.Equal(ControlReply.Failed, none.ExitCode);
         Assert.Contains("deskbar.app/task#ffe77577", link.Output);
         Assert.Equal(ControlReply.Failed, list.ExitCode);
+    }
+
+    [Fact]
+    public void A_project_or_goal_read_while_away_says_whose_list_it_is_and_queues_nothing()
+    {
+        var task = Guid.Parse("ffe77577-bfc8-460f-af2f-146f5348c7ef");
+
+        var projects = HostedAway.Read(["project", "list", "--from", @"D:\x"], task, "the record", "LAPTOP");
+        var goals = HostedAway.Read(["goal", "list", "--week"], task, "the record", "LAPTOP");
+
+        Assert.Equal(ControlReply.Failed, projects.ExitCode);
+        Assert.Contains("LAPTOP", projects.Output);
+        Assert.Contains("`project list`", projects.Output);
+        Assert.DoesNotContain("the record", projects.Output);
+        Assert.Contains("`goal list`", goals.Output);
     }
 
     [Fact]
