@@ -67,8 +67,8 @@ public class UiStallWatchTests
             "ui stall: no answer for 90000 ms so far, running FloatingBar.Rebuild",
             "ui stall: no answer for 150000 ms so far, running FloatingBar.Rebuild",
         ], lines);
-        // Named once, at the threshold, not per tick.
-        Assert.Equal(1, asked);
+        // Named at the threshold and again at each mark (the thread may have moved on), not per tick.
+        Assert.Equal(6, asked);
     }
 
     [Fact]
@@ -84,5 +84,49 @@ public class UiStallWatchTests
         watch.Tick(T0.AddSeconds(3));
 
         Assert.Equal(["ui stall: no answer for 1000 ms so far, running FloatingBar.Rebuild"], lines);
+    }
+
+    [Fact]
+    public void A_stall_that_moves_on_names_both_the_current_and_the_first_culprit()
+    {
+        var watch = Watch();
+        watch.Tick(T0);
+        watch.Tick(T0.AddMilliseconds(150));
+        runningNow = "ClaudeSessions.Read";
+        watch.Tick(T0.AddSeconds(1));
+        watch.Answered(T0.AddSeconds(1.5));
+
+        Assert.Equal(
+        [
+            "ui stall: no answer for 1000 ms so far, running ClaudeSessions.Read (at 100 ms: FloatingBar.Rebuild)",
+            "ui stall: held 1500 ms by FloatingBar.Rebuild",
+        ], lines);
+    }
+
+    [Fact]
+    public void An_abandoned_probe_writes_nothing_more_and_the_next_tick_posts_again()
+    {
+        var watch = Watch();
+        watch.Tick(T0);
+        watch.Tick(T0.AddMilliseconds(150));
+        watch.Abandon();
+
+        Assert.True(watch.Tick(T0.AddMilliseconds(200)));
+        Assert.False(watch.Tick(T0.AddMilliseconds(250)));
+        Assert.Empty(lines);
+    }
+
+    [Fact]
+    public void A_gap_between_ticks_means_the_machine_slept_and_blames_nobody()
+    {
+        var watch = Watch();
+        watch.Tick(T0);
+        watch.Tick(T0.AddMilliseconds(50));
+        // The watcher itself did not run for an hour (sleep, hibernate): the probe's age measures that, not the UI thread.
+        Assert.True(watch.Tick(T0.AddHours(1)));
+        watch.Answered(T0.AddHours(1).AddMilliseconds(10));
+
+        Assert.Empty(lines);
+        Assert.Equal(0, asked);
     }
 }
