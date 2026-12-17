@@ -529,6 +529,17 @@ public sealed class DeployRecipesTests : IDisposable
         }
     }
 
+    // Deskbar-reports #127: the scheduled deploy check offers the hand-over to `task deploy-check`, but only where a match
+    // settles the question and wakes the session (review finding): a plain question a match leaves standing is the
+    // session's to check and settle itself.
+    [Fact]
+    public void The_deploy_check_offers_the_hand_over_only_where_a_match_finishes_the_task()
+    {
+        const string HandOver = "hand the check to Deskbar instead";
+        Assert.Contains(HandOver, SessionBriefing.DeployCheck(Work(Portal) with { Status = TaskStatus.WaitingOnYou, Question = "Redeploy the portal", QuestionIsDeploy = true }));
+        Assert.DoesNotContain(HandOver, SessionBriefing.DeployCheck(Work(Portal) with { Status = TaskStatus.WaitingOnYou, Question = "Redeploy the portal" }));
+    }
+
     // --- the watch and TaskService -------------------------------------------------------------------------------------
 
     sealed class MemoryStore : ITaskStore
@@ -637,6 +648,7 @@ public sealed class DeployRecipesTests : IDisposable
         Assert.Contains("task done", nudge.Text, StringComparison.Ordinal);
         Assert.True(nudge.StartsNew);
         Assert.Equal($"Live in {Body}", nudge.Outcome);
+        Assert.Contains("Deskbar has reported it deployed", nudge.StartedNewLine, StringComparison.Ordinal);
     }
 
     // Deskbar-reports #131: only a task no Claude session ever worked on is still marked done by the match itself.

@@ -939,6 +939,13 @@ public sealed record WatchNudge(Guid TaskId, string Text)
     /// does not sit "in progress" for ever. Null on every other nudge. Kept in watch-nudges.json with the nudge.
     /// </summary>
     public string? Outcome { get; init; }
+
+    /// <summary>
+    /// The thread line written when this nudge starts a new session (StartsNew), in place of CommentWaker's
+    /// StartedNewForWatchLine, which speaks of a reply on GitHub. Set by a deploy recipe's match (Deskbar-reports #131,
+    /// DeployRecipes.StartedNewLine), whose new session must read in the thread what to finish. Null on every other nudge.
+    /// </summary>
+    public string? StartedNewLine { get; init; }
 }
 
 /// <summary>
