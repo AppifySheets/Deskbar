@@ -1243,8 +1243,30 @@ public static class SessionBriefing
             // builds them, and that its Done finishes them (TaskBoard.MarkDone) instead of waiting for them.
             ? "This task is a batch: you build every subtask in your own work and pull request. None has a session of its own, the user's comments on them come to you, and your task done finishes them."
             // Deskbar task a23a93e4 (SubtaskWait): said up front, so the session does not learn it from a refused `task done`.
-            : "This task cannot be marked done while one of its subtasks is unfinished (neither done nor closed). Deskbar wakes you once the last one is.",
+            : DoneWaitLine(subtasks),
     ];
+
+    // WHAT HOLDS THE PARENT'S DONE, said the way SubtaskWait.Unfinished counts it (Deskbar task e6162fff, report #134). A
+    // repeating subtask never finishes and is never waited on (SubtaskWait's header, task 10ba2fd2), but this line used to
+    // say "cannot be marked done while one of its subtasks is unfinished" for every parent. A session whose only subtask
+    // was a daily repeat read it, believed its task could never be done, tried `task new` to move the repeat out (refused:
+    // one session, one task) and filed a report, while `task done` would have gone through. So the repeating ones are
+    // named apart and the session is told they do not count; a parent with only repeating subtasks gets no wait line.
+    static string DoneWaitLine(IReadOnlyList<TaskItem> subtasks) =>
+        // Only an OPEN repeat goes on running (RecurringRuns plans open tasks only), so a closed one is not named as
+        // running; closed, it is finished like any other subtask (SubtaskWait.Finished).
+        DoneWaitLine(subtasks.Any(t => t.Repeat.HasNoValue), subtasks.Where(t => t.Repeat.HasValue && t.IsOpen).Select(t => t.Id.ToString()[..8]).ToArray());
+
+    static string DoneWaitLine(bool anyHeld, IReadOnlyList<string> repeating) =>
+        anyHeld || repeating.Count == 0
+            ? "This task cannot be marked done while one of its subtasks is unfinished (neither done nor closed). Deskbar wakes you once the last one is."
+              + (repeating.Count > 0 ? $" {RepeatingNote(repeating)}" : "")
+            : RepeatingNote(repeating);
+
+    // The repeating subtasks (ids) and why they never hold the parent's Done.
+    static string RepeatingNote(IReadOnlyList<string> ids) =>
+        $"Repeating subtasks ({string.Join(", ", ids)}) never hold this task's done: they never finish, and go on running on "
+        + "their own schedule after it is done. Mark this task done once its own work is finished.";
 
     // Siblings or subtasks: each one's line, the user's description and its sessions, at most FamilyList of them.
     static IEnumerable<string> Listed(IReadOnlyList<TaskItem> tasks, Func<TaskSession, Maybe<string>> transcript, string more) =>
@@ -1291,6 +1313,9 @@ public static class SessionBriefing
         $"{t.Id.ToString()[..8]} \"{Cut(t.Title)}\" ({(t.IsDuplicate ? "closed as a duplicate" : StatusText(t.Status))}"
         + (t.Status == TaskStatus.WaitingOnYou && t.Question.HasValue ? $", asked: \"{Cut(t.Question.Value)}\""
             : t.StatusLine.Length > 0 ? $", status line: \"{Cut(t.StatusLine)}\"" : "")
+        // A recurring task says so (Deskbar task e6162fff): between runs it sits in the backlog, and "backlog" alone reads
+        // as work nobody has started, when it is a standing job that wakes on its schedule.
+        + (t.IsOpen ? t.Repeat.Match(r => $", repeats {r.Schedule.Label}", () => "") : "")
         + ")";
 
     static string Prefix(string id) => id.Length > 8 ? id[..8] : id;

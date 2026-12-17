@@ -247,6 +247,21 @@ public sealed class TaskTriageTests
         Assert.Contains("cannot be marked done while it is unfinished", Assert.Single(nudges).Text);
     }
 
+    // Report #134 (Deskbar task e6162fff): a repeating task never finishes and never holds its parent's Done
+    // (SubtaskWait.Unfinished), so the building session is not told that it does.
+    [Fact]
+    public void A_repeating_subtask_is_said_not_to_hold_the_parents_done()
+    {
+        var repeating = new TaskItem(Guid.NewGuid(), "Daily value audit", ws, TaskStatus.Backlog, "", Maybe<string>.None,
+                clock, clock, clock, [], [])
+            with { Repeat = new TaskRepeat(TaskRepeats.Parse("daily 10:00").Value, "sonnet", @"E:\repos\TaskSpaces") };
+
+        var text = TaskTriage.SubtaskAdded(repeating, "its standing check");
+
+        Assert.Contains("never holds your task's done", text);
+        Assert.DoesNotContain("cannot be marked done", text);
+    }
+
     [Fact]
     public void A_subtask_of_a_subtask_becomes_a_related_link()
     {

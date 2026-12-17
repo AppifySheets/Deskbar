@@ -847,7 +847,9 @@ static class ClaudeSkill
           asked for the piece to wait; it then sits in the backlog until a session or the user takes it up.
           When the work your task still needs splits into separate pieces (a design to work out, a fix in another
           place, a step on another PC), make each one a subtask instead of listing them in a question or your
-          closing reply and waiting: your task then waits for its subtasks. A separate step only the user can do (on
+          closing reply and waiting: your task then waits for its subtasks. A standing job that repeats (a daily
+          check) is a subtask too: make it with `--no-start`, then `deskbar.cmd task repeat <its id> <schedule> --folder <repo>`. A
+          repeating subtask never finishes, so it never holds your task's done. A separate step only the user can do (on
           another PC, a sign-in there) is a subtask too, started like any other: its brief says what the user must do,
           and its session asks them with `task ask`, so it shows under Needs you. Never make it with `--no-start` or
           assign it to the user: a task assigned to them with no session is drawn as one of their own notes, and notes
