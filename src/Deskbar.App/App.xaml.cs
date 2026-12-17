@@ -2060,6 +2060,9 @@ public partial class App : Application
         // "not recording" rather than "nothing happened". Losing a reproduction to that ambiguity
         // is what put this line here (see ClickTrace).
         ClickTrace.Announce();
+        // The UI thread's stall meter (UiStallMeter, Core's UiStallWatch): with the trace on, a line for every 100 ms or
+        // more the thread did not answer, naming what held it. Started this early so the startup loads are measured too.
+        if (ClickTrace.On) UiStallMeter.Start(Dispatcher, ClickTrace.Write);
 
         // TWO names since the rename to Deskbar. This one, `Local\Deskbar.SingleInstance`, is the
         // guard every 2.x checks, and the only one the wait below re-creates. The 1.x name,
