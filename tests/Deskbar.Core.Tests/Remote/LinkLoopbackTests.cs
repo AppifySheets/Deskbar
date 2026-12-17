@@ -604,10 +604,14 @@ public class LinkLoopbackTests
 
     // A newer peer's message this build cannot read is skipped, and the link stays up: the message after it still
     // arrives. Spoken by hand as the paired client, so the frame can be one no LinkMessage writes.
+    // Steady, not Fast: this hand-made client sends no heartbeats, so with Fast's 400 ms silence limit a
+    // loaded runner that stalled between Welcome and the next send got the link dropped as silent, and
+    // "after it" never arrived (Deskbar-reports #126, run 49725213628). The test is about skipping an
+    // unknown frame, not about silence; Server_drops_a_client_that_goes_quiet covers that.
     [Fact]
     public async Task A_message_of_an_unknown_type_is_skipped_and_the_link_stays()
     {
-        await using var server = StartServer(new MemorySecretStore());
+        await using var server = StartServer(new MemorySecretStore(), timings: Steady);
         var key = await PairOnly(server, new MemorySecretStore());
         using var ws = await RawSocket(server);
         await Send(ws, new Hello(LinkProtocol.Version, key, "LAPTOP", "2.6.201"));
