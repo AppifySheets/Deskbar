@@ -171,6 +171,9 @@ public partial class TasksWindow : Window
         // Its own checklist icon (TasksIcon). The panel is no longer listed on the bar (the App opts its handle out, as
         // it does the bar's own), but Windows still asks a window for its icon in a debug dump or a trace.
         Icon = TasksIcon.Image;
+        // A press on a message's text or a nested scroller no longer scrolls the task under the pointer before the release
+        // (PressKeepsPlace, Deskbar task 929c1ed3). Once per process; the task window's page is drawn by a TasksWindow too.
+        PressKeepsPlace.Register();
         // A page on show gets the keyboard in its box when the panel comes back in front with nothing focused
         // (TasksWindow.PageFocus.cs, task 64744611).
         Activated += (_, _) => RefocusPageBox();
@@ -341,6 +344,57 @@ public partial class TasksWindow : Window
     DateTime linesChangedAt = DateTime.MinValue;
 
     bool ClickIgnored() => DoubleClickIgnored() || ClickClock() - linesChangedAt < RepaintGrace;
+
+    // A CLICK ON A LINE IS DROPPED ONLY WHEN THAT LINE MOVED (Deskbar task 929c1ed3, "some clicks on the inbox items ...
+    // are missed"). The guard above starts its half second on any change of the lines on show, anywhere in the list. With
+    // many sessions at work, a line somewhere changes place every few seconds (a task done, one asking, a subtask added),
+    // so a click on a line that had sat still under the pointer for minutes was dropped whenever some other line moved
+    // in the half second before it. A line's place depends only on what is drawn above it, so each line keeps a key of
+    // everything above it and itself (the same parts placesKey reads: which lines, in which order, which threads open and
+    // how laid out, which are closing, the Matrix and the manager line), and the half second of a line starts only when
+    // ITS key changes: something above it came, went or grew, or it is new there. The Matrix's cells sit side by side, so
+    // there every line takes the whole list's change, as before. Line buttons and the rest of the window keep the whole
+    // list's guard (ClickIgnored).
+    readonly Dictionary<Guid, int> linePlaceKeys = [];
+    readonly Dictionary<Guid, DateTime> lineMovedAt = [];
+
+    // `lines` in the order they are drawn, each with its own part (what about it moves the lines below: its thread open,
+    // closing); `seed` is what sits above the first one.
+    void NoteLinesMoved(int seed, bool matrix, IEnumerable<(Guid Id, string Own)> lines)
+    {
+        var now = ClickClock();
+        var drawn = lines.ToArray();
+        // A line's key is the key of what is above it; Aggregate then adds the line's own part and carries that to the
+        // next line. So a thread opening on a line moves the lines below it, not the line itself. A line not drawn before
+        // has no key, so it counts as moved: it is new under the pointer.
+        var wholeList = HashCode.Combine(linesPlaces);
+        drawn.Aggregate(seed, (above, line) =>
+        {
+            var key = matrix ? wholeList : above;
+            if (!linePlaceKeys.TryGetValue(line.Id, out var was) || was != key) lineMovedAt[line.Id] = now;
+            linePlaceKeys[line.Id] = key;
+            return HashCode.Combine(above, line.Id, line.Own);
+        });
+        // A line no longer drawn is forgotten, so one that comes back later counts as new where it lands.
+        var shown = drawn.Select(line => line.Id).ToHashSet();
+        linePlaceKeys.Keys.Where(id => !shown.Contains(id)).ToList().ForEach(id =>
+        {
+            linePlaceKeys.Remove(id);
+            lineMovedAt.Remove(id);
+        });
+    }
+
+    // What about a line moves the lines below it, as placesKey reads it.
+    string LineOwnPart(TaskRowView row) => $"{row.Expanded}{row.Closing}{ThreadLayoutKey(row)}";
+
+    // The guard for a click on one line (the List's line, the Inbox's line): the double click, or that line moved in the
+    // last half second (LineMovedLately).
+    bool LineClickIgnored(Guid id) => DoubleClickIgnored() || LineMovedLately(id);
+
+    // Whether a line moved in the last half second (NoteLinesMoved). A line the notes do not cover (a subtask's line drawn
+    // inside its parent's thread) takes the whole list's change instead, as every click did before.
+    bool LineMovedLately(Guid id) =>
+        ClickClock() - (lineMovedAt.TryGetValue(id, out var moved) ? moved : linesChangedAt) < RepaintGrace;
 
     // Reading it consumes the press's count, as the bar's does.
     bool DoubleClickIgnored()
@@ -642,6 +696,9 @@ public partial class TasksWindow : Window
             linesPlaces = placesKey;
             linesChangedAt = ClickClock();
         }
+        // The List's lines are drawn in this order; the Inbox draws its own order and notes it in DrawInbox.
+        if (view.Inbox is null)
+            NoteLinesMoved(HashCode.Combine(view.Matrix, managerShown), view.Matrix, shownRows.Select(r => (r.Id, LineOwnPart(r))));
         DrawFilters(view);
         // The manager's question above the List and the Matrix, never over the Stats view (TasksWindow.Manager.cs).
         DrawManagerLine(managerShown ? view.ManagerAsks : null);
@@ -1325,7 +1382,7 @@ public partial class TasksWindow : Window
             if (DescriptionLinkAt(line, e.GetPosition) is { } descriptionLink)
             {
                 e.Handled = true;
-                if (e.ClickCount == 1 && !row.Closing && ClickClock() - linesChangedAt >= RepaintGrace)
+                if (e.ClickCount == 1 && !row.Closing && !(inThreadOf is null ? LineMovedLately(row.Id) : ClickClock() - linesChangedAt < RepaintGrace))
                     descriptionLink.RaiseEvent(new RoutedEventArgs(Hyperlink.ClickEvent, descriptionLink));
                 return;
             }
@@ -1372,7 +1429,9 @@ public partial class TasksWindow : Window
         line.Click += (_, _) =>
         {
             // A line just closed picks nothing; Undo is the one thing on it to press. A line being renamed neither.
-            if (ClickIgnored() || row.Closing || renaming == row.Id)
+            // Only this line's own move counts (LineClickIgnored, Deskbar task 929c1ed3); a subtask's line in its parent's
+            // thread is not in the notes, so it keeps the whole list's guard.
+            if ((inThreadOf is null ? LineClickIgnored(row.Id) : ClickIgnored()) || row.Closing || renaming == row.Id)
             {
                 // A dropped click is named in the trace (task 8284d764), so a lost one is not an absence.
                 if (ClickTrace.On) ClickTrace.Write($"tasks window: line click dropped {FloatingBar.FirstLine(row.Title)}");

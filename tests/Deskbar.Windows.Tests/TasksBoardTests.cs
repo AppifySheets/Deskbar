@@ -4865,28 +4865,50 @@ public partial class TasksBoardTests
     });
 
     // A re-layout of a thread (an earlier-comments line unfolded, a long comment opened) starts the half second in which a
-    // click is not trusted, as any change of the lines does.
+    // click is not trusted on the lines it moved: the lines below it. A line above it did not move, so its click is taken
+    // at once (Deskbar task 929c1ed3, LineClickIgnored).
     [Fact]
-    public void Unfolding_part_of_a_thread_starts_the_click_guard() => StaThread.Run(() =>
+    public void Unfolding_part_of_a_thread_starts_the_click_guard_below_it() => StaThread.Run(() =>
     {
         var clock = ClickStart;
         using var t = Build(clickClock: () => clock);
-        var id = t.Tasks.AddNote("note", t.Gepha).Value.Id;
-        var other = t.Tasks.AddNote("other", t.Gepha).Value.Id;
-        Enumerable.Range(1, 5).ToList().ForEach(i => t.Tasks.Comment(id, Maybe<string>.None, $"comment {i}"));
+        new[] { "one", "two", "three" }.ToList().ForEach(title => t.Tasks.AddNote(title, t.Gepha));
         t.Controller.Show();
+        // The middle line, whatever order the notes are drawn in, with one line below it.
+        var (id, below) = (t.Window.Keys[1], t.Window.Keys[2]);
+        Enumerable.Range(1, 5).ToList().ForEach(i => t.Tasks.Comment(id, Maybe<string>.None, $"comment {i}"));
         clock = clock.AddSeconds(2);
         t.Controller.ToggleThread(id);
         clock = clock.AddSeconds(2);
         Click(ButtonsNamed(t, "Earlier comments").Single());
 
-        // At once: the lines have just changed, so this click on another line is not trusted.
-        Click(LineOf(t.Window, other));
-        Assert.False(t.Window.ThreadShown(other));
+        // At once: the line below has just moved, so this click on it is not trusted.
+        Click(LineOf(t.Window, below));
+        Assert.False(t.Window.ThreadShown(below));
 
         clock = clock.AddSeconds(1);
-        Click(LineOf(t.Window, other));
-        Assert.True(t.Window.ThreadShown(other));
+        Click(LineOf(t.Window, below));
+        Assert.True(t.Window.ThreadShown(below));
+    });
+
+    // Deskbar task 929c1ed3 ("some clicks on the inbox items ... are missed"): a line that sat still is clicked at once,
+    // however recently some line BELOW it changed; only a line that moved waits out the half second.
+    [Fact]
+    public void A_line_that_did_not_move_takes_its_click_right_after_a_change_below_it() => StaThread.Run(() =>
+    {
+        var clock = ClickStart;
+        using var t = Build(clickClock: () => clock);
+        new[] { "one", "two", "three" }.ToList().ForEach(title => t.Tasks.AddNote(title, t.Gepha));
+        t.Controller.Show();
+        var (top, middle, bottom) = (t.Window.Keys[0], t.Window.Keys[1], t.Window.Keys[2]);
+        clock = clock.AddSeconds(2);
+
+        // The middle line's thread opens: the bottom line moves down, the top line stays where it was.
+        t.Controller.ToggleThread(middle);
+        Click(LineOf(t.Window, bottom));
+        Assert.False(t.Window.ThreadShown(bottom));
+        Click(LineOf(t.Window, top));
+        Assert.True(t.Window.ThreadShown(top));
     });
 
     // A super long comment is judged by its real width once the thread is laid out: a single paragraph that the heuristic
