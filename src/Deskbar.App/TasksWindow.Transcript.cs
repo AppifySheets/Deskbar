@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using CSharpFunctionalExtensions;
@@ -77,6 +78,9 @@ public partial class TasksWindow
     void StopTranscript()
     {
         transcript?.Stop();
+        // A look again held for a press (HoldTranscriptForPress) has nothing to take in once the page is gone.
+        transcriptHeld?.Dispose();
+        transcriptHeld = null;
         stream = null;
         streamTask = null;
         pageTurnDrawn = null;
@@ -136,6 +140,36 @@ public partial class TasksWindow
             System.Threading.Tasks.TaskScheduler.Default);
     }
 
+    // THE POLL'S NEWS WAITS FOR A PRESS ON THE PAGE TO END (ApplyTranscript, Deskbar task 929c1ed3). One look again is
+    // pending at a time; it runs ApplyTranscript anew, which takes in whatever the poll holds by then, or waits again if the
+    // button is still down. Released anywhere (on the page, off it, in another window), the next look finds no press.
+    static readonly TimeSpan PressRecheck = TimeSpan.FromMilliseconds(100);
+    IDisposable? transcriptHeld;
+
+    /// <summary>For the tests: whether the poll's news is waiting for a press on the page to end.</summary>
+    internal bool TranscriptHeldForPress => transcriptHeld is not null;
+
+    // The left button is down on the page on show: over its scroller, or held by something inside it (a pressed link
+    // captures the mouse, and the pointer may have wandered off it).
+    bool PressOnPage() =>
+        pageScroller is { } scroller && PressKeepsPlace.Pressing()
+        && (scroller.IsMouseOver || Mouse.Captured is DependencyObject held && IsInside(held, scroller));
+
+    static bool IsInside(DependencyObject element, Visual container) =>
+        element is Visual visual ? visual.IsDescendantOf(container)
+        : element is FrameworkContentElement { Parent: { } parent } && IsInside(parent, container);
+
+    void HoldTranscriptForPress()
+    {
+        if (transcriptHeld is not null) return;
+        if (ClickTrace.On) ClickTrace.Write("tasks window: the chat's news waits for a press on the page to end");
+        transcriptHeld = (TranscriptTimer ?? DispatcherOnce)(PressRecheck, () =>
+        {
+            transcriptHeld = null;
+            ApplyTranscript();
+        });
+    }
+
     static IDisposable DispatcherOnce(TimeSpan after, Action then)
     {
         var timer = new DispatcherTimer { Interval = after };
@@ -164,6 +198,17 @@ public partial class TasksWindow
             return;
         }
         if (stream is null || transcript is null) return;
+        // NOT UNDER A PRESS (Deskbar task 929c1ed3, "sometimes a click in a task scrolls the task instead of opening the
+        // link"). A link's Click comes on the release, and only while the pointer is still over it. A poll that lands
+        // between the press and the release takes new steps into the stream and, on a page at its end, scrolls to the new
+        // end, so the link pressed in the newest message slides up from under the pointer: no Click, and the page has
+        // moved. While the left button is down on the page the poll's news waits and is taken in once it is let go, as the
+        // List's redraw waits for a press (MustWait).
+        if (PressOnPage())
+        {
+            HoldTranscriptForPress();
+            return;
+        }
         var scroller = pageScroller;
         // What the page is held at wins over where the scroller is now: a stream that was empty has pulled its offset to the top.
         var pinned = pageHold is { } held ? held.AtEnd : scroller is null || AtPageEnd(scroller.VerticalOffset, scroller.ScrollableHeight);

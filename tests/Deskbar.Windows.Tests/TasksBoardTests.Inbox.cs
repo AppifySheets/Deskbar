@@ -882,6 +882,32 @@ public partial class TasksBoardTests
             b => AutomationProperties.GetName(b) == TasksWindow.RecheckStateName);
     });
 
+    // Deskbar task 929c1ed3 ("some clicks on the inbox items ... are missed"): an Inbox line that sat still opens its page
+    // on a click right after a line BELOW it changed; a line that moved waits out the half second, as before.
+    [Fact]
+    public void An_inbox_line_that_did_not_move_opens_right_after_a_change_below_it() => StaThread.Run(() =>
+    {
+        var clock = ClickStart;
+        using var t = Build(clickClock: () => clock);
+        // Notes of one workspace, drawn one under the other in the tab on show.
+        new[] { "Buy stamps", "Call the bank", "Water the plants", "Return the book" }.ToList().ForEach(title => t.Tasks.AddNote(title, t.Gepha));
+        t.Controller.Show();
+        ChooseInbox(t);
+        t.Window.ChooseInboxTab(InboxTab.Notes);
+        var lines = t.Window.Keys.ToArray();
+        Assert.True(lines.Length >= 3, $"{lines.Length} lines on show");
+        clock = clock.AddSeconds(2);
+
+        // The second line is snoozed and leaves its place: the line that was under it slides up into it (moved), the first
+        // line stays where it was.
+        Assert.True(t.Tasks.Snooze(lines[1], DateTimeOffset.Now.AddDays(2)).IsSuccess);
+        Assert.Equal(lines[2], t.Window.Keys[1]);
+        Click(LineOf(t.Window, lines[2]));
+        Assert.Null(t.Window.InboxPageShown);
+        Click(LineOf(t.Window, lines[0]));
+        Assert.Equal(lines[0], t.Window.InboxPageShown);
+    });
+
     // Criterion 7, its list half: a click picks the task and opens its page; a double-click goes to its workspace.
     [Fact]
     public void A_click_opens_the_tasks_page_and_a_double_click_goes_there() => StaThread.Run(() =>

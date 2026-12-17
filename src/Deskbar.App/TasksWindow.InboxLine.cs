@@ -192,7 +192,9 @@ public partial class TasksWindow
         };
         button.Click += (_, _) =>
         {
-            if (ClickIgnored() || row.Closing || renaming == row.Id)
+            // Dropped only when THIS line moved in the last half second, not when any line did (LineClickIgnored, Deskbar
+            // task 929c1ed3: "some clicks on the inbox items ... are missed").
+            if (LineClickIgnored(row.Id) || row.Closing || renaming == row.Id)
             {
                 if (ClickTrace.On) ClickTrace.Write($"tasks window: inbox line click dropped {FloatingBar.FirstLine(row.Title)}");
                 return;

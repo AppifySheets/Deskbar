@@ -366,6 +366,10 @@ public partial class TasksWindow
         // drawn, which held every redraw (MustWait) until Esc. A folded workspace's lines are not drawn, so they are not
         // keys either, and the arrow keys step over them (task 3bec9b6d).
         Keys = lines.Where(l => !Hidden(l)).Select(l => l.Id).ToArray();
+        // Which Inbox lines moved, in the order they are drawn here (NoteLinesMoved, Deskbar task 929c1ed3): the tab and the
+        // manager line sit above them all, and a line's section and workspace decide the captions drawn above the next.
+        NoteLinesMoved(HashCode.Combine(inboxTab, view.Stats is null && view.ManagerAsks is not null), matrix: false,
+            lines.Where(l => !Hidden(l)).Select(l => (l.Id, $"{l.Section}{l.Group}{LineOwnPart(Drawn(l))}")));
         EmptyText.Text = !inbox.Tabbed || view.Groups.All(g => g.Rows.Count == 0) ? view.EmptyText : EmptyTabText(inboxTab);
         EmptyText.Foreground = InboxLook.Ink3;
         // Not over the hosted section either: an empty tab of his own with sessions drawn below is not an empty list.
