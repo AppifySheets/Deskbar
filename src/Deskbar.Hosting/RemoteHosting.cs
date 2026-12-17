@@ -4,6 +4,7 @@ using System.IO;
 using System.Reactive;
 using System.Reactive.Disposables;
 using System.Reactive.Linq;
+using System.Reactive.Threading.Tasks;
 using System.Text.Json;
 using CSharpFunctionalExtensions;
 using Deskbar.Core;
@@ -235,6 +236,9 @@ public sealed class RemoteHosting : IDisposable
             .Subscribe(want => _ = Task.Run(() => ServeWork(want))));
         subscriptions.Add(link.FromClient.OfType<RunCommand>()
             .Subscribe(command => _ = Task.Run(() => RunFor(command))));
+        // Deskbar-reports #129: the client's Stop on a run's page ends that run here (StopRun).
+        subscriptions.Add(link.FromClient.OfType<RunStop>()
+            .Subscribe(StopRun));
 
         // Part B: the outbox and the mirror, kept beside hosted.json.
         outbox = new HostedOutbox(stateFolder, () => DateTimeOffset.Now, trace);
@@ -870,19 +874,55 @@ public sealed class RemoteHosting : IDisposable
             return;
         }
         trace($"remote hosting: running a {command.Shell} command for task {command.TaskId} in {known.Value.Folder}");
+        // Its stop, for a RunStop from the client (StopRun). Never disposed: it holds no timer, and a RunStop that comes
+        // as the run ends would otherwise cancel a disposed one.
+        var stop = new CancellationTokenSource();
+        runsGoing[command.Id] = stop;
         try
         {
             // One piece at a time, in order: Concat over the pieces' sends keeps Seq and the arrival order the same.
+            // The token unsubscribes on a stop, and the run's own finally kills its process tree (HostedCommandRuns).
             await run(new HostedRunRequest(command.Shell, command.Command, known.Value.Folder, command.Private, command.Attended))
                 .Select(piece => Observable.FromAsync(() => Send(piece.Text, piece.ExitCode, null, piece.Attend)))
                 .Concat()
                 .DefaultIfEmpty()
-                .LastOrDefaultAsync();
+                .LastOrDefaultAsync()
+                .ToTask(stop.Token)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested)
+        {
+            // The client has stopped listening to it already; the last answer only closes the run's books on both sides.
+            await Send("", null, StoppedError).ConfigureAwait(false);
         }
         catch (Exception e)
         {
             await Send("", 1, $"the command could not run: {e.Message}").ConfigureAwait(false);
         }
+        finally
+        {
+            runsGoing.TryRemove(command.Id, out _);
+        }
+    }
+
+    /// <summary>The Error of the last RunOutput of a run the user stopped (Deskbar-reports #129).</summary>
+    public const string StoppedError = "you stopped it";
+
+    // The runs going now, by id, each with its stop (Deskbar-reports #129): a run is added as it starts and taken out as it
+    // ends, however it ends.
+    readonly ConcurrentDictionary<Guid, CancellationTokenSource> runsGoing = new();
+
+    // Ends run Id on the client's Stop: its subscription goes, and with it the command and everything it started. A run
+    // not going (it ended as the Stop was pressed, or this Deskbar restarted since) has nothing left to stop.
+    void StopRun(RunStop stop)
+    {
+        if (!runsGoing.TryGetValue(stop.Id, out var going))
+        {
+            trace($"remote hosting: stop of run {stop.Id:N}, which is not running");
+            return;
+        }
+        trace($"remote hosting: stopping run {stop.Id:N} on the client's Stop");
+        going.Cancel();
     }
 
     // The app's work, its faults turned into a refusal: an act must always be answered.

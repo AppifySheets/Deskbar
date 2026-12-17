@@ -77,7 +77,11 @@ public sealed record RunTools(string PowerShell, Maybe<string> GitBash);
 /// </summary>
 /// <paramref name="Attend"/>, for a run over SSH: the command line the server's SSH shell runs to start it, once the
 /// server has written its scripts; the caller opens the terminal that logs in and runs it.
-public sealed record RunMirror(Action<string> Output, Action<int> Ended, Action<string> Failed, Action<string>? Attend = null)
+/// <paramref name="Stoppable"/> (Deskbar-reports #129): called once, as the run is sent, with what stops it, when the
+/// server can stop a run (LinkFeatures.RunStop). The task's page (ClaudeTaskActions.RunInPage) hands it to the run's Stop
+/// button; never called for a server that cannot, so no Stop shows that would leave the command running there.
+public sealed record RunMirror(Action<string> Output, Action<int> Ended, Action<string> Failed, Action<string>? Attend = null,
+    Action<Action>? Stoppable = null)
 {
     public static readonly RunMirror None = new(_ => { }, _ => { }, _ => { });
 }
@@ -197,7 +201,11 @@ public static class CommandRun
     /// The files a run writes into <paramref name="runFolder"/>: the command's own script in its shell's form, and the
     /// PowerShell wrapper that runs it in <paramref name="folder"/>, shows and saves its output, and writes its exit code.
     /// </summary>
-    public static IReadOnlyList<RunFile> Files(CommandToRun run, string folder, string runFolder, RunTools tools)
+    /// <param name="headless">
+    /// The run has no window anyone can type into (Run here, a hosted session's run; Deskbar-reports #129): its PowerShell
+    /// is started -NonInteractive, so a prompt fails at once with "NonInteractive mode" instead of waiting for good.
+    /// </param>
+    public static IReadOnlyList<RunFile> Files(CommandToRun run, string folder, string runFolder, RunTools tools, bool headless = false)
     {
         var shell = ShellOn(run.Shell, tools);
         // `start` is the program the wrapper starts and its arguments: bash.exe itself, or a cmd.exe (Started) that runs
@@ -218,7 +226,13 @@ public static class CommandRun
                 // In a folder on a share, cmd.exe starts in C:\Windows (it cannot sit in a \\server\x folder), so
                 // PowerShell 7 is told the folder itself (-WorkingDirectory; Windows PowerShell has no such switch, and a
                 // batch file on a share was never run in its folder either). A trailing \ would escape the closing quote.
-                ("cmd.exe", Started($"{CmdQuoted(tools.PowerShell)} -NoLogo -NoProfile -ExecutionPolicy Bypass"
+                // HEADLESS, -NonInteractive (Deskbar-reports #129, measured on Windows PowerShell 5.1 started as
+                // HostedCommandRuns starts a run): a plain Read-Host read the closed stdin and went on with "", but
+                // Read-Host -AsSecureString reads the hidden console itself and waited for good, so the run never ended.
+                // -NonInteractive makes it throw at once, and the error is in the output the session reads. A cmd
+                // block's `set /p` and `pause`, and bash's `read`, read the closed stdin and go on, so they need nothing.
+                // Get-Credential in Windows PowerShell opens a dialog nobody sees even so: that is what Stop is for.
+                ("cmd.exe", Started($"{CmdQuoted(tools.PowerShell)} -NoLogo -NoProfile{(headless ? " -NonInteractive" : "")} -ExecutionPolicy Bypass"
                     + (IsShare(folder) && Path.GetFileName(tools.PowerShell).Equals("pwsh.exe", StringComparison.OrdinalIgnoreCase)
                         ? $" -WorkingDirectory {CmdQuoted(folder.EndsWith('\\') ? folder + "." : folder)}"
                         : "")

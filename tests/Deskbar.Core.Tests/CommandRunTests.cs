@@ -131,6 +131,19 @@ public class CommandRunTests
         Assert.Contains("'/d /s /c \"\"C:\\t\\r\\command.cmd\" 2>&1\"'", cmd.Single(f => f.Name == CommandRun.WrapperFile).Text);
     }
 
+    // A RUN WITH NO WINDOW (Deskbar-reports #129): its PowerShell is -NonInteractive, so a prompt fails at once instead of
+    // waiting for good on a console nobody can type into. A run in a terminal keeps its prompts.
+    [Fact]
+    public void A_headless_powershell_run_is_non_interactive_and_a_terminal_run_is_not()
+    {
+        var headless = CommandRun.Files(new CommandToRun("Read-Host -AsSecureString", CommandShell.PowerShell), @"E:\repo", @"C:\t\r", WithBash, headless: true)
+            .Single(f => f.Name == CommandRun.WrapperFile).Text;
+        Assert.Contains("-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File", headless);
+        var terminal = CommandRun.Files(new CommandToRun("Read-Host -AsSecureString", CommandShell.PowerShell), @"E:\repo", @"C:\t\r", WithBash)
+            .Single(f => f.Name == CommandRun.WrapperFile).Text;
+        Assert.DoesNotContain("-NonInteractive", terminal);
+    }
+
     [Fact]
     public void A_powershell_run_in_a_folder_on_a_share_is_told_the_folder_since_cmd_cannot_start_there()
     {

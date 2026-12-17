@@ -2439,8 +2439,9 @@ public sealed class ClaudeTaskActions : IDisposable
     // RUN HERE (Deskbar task 385a564c; PageRuns has the story). The run is shown on the task's page (PageRuns.Shared) and
     // answers, as every run does, with the reply its output makes, once, when it ends.
     //   A hosted session's command goes to its server as Run sends it (seams.RunHosted), with the pieces that come over
-    //   the link handed to the page instead of to a mirror window. The server cannot be asked to stop a run, so the page
-    //   offers no Stop for it.
+    //   the link handed to the page instead of to a mirror window. A server that can stop a run (LinkFeatures.RunStop,
+    //   Deskbar-reports #129) gives the page its Stop through the mirror (RunMirror.Stoppable): it ends the run there with
+    //   its process tree, and no reply goes to the session. An older server's run gets no Stop, as before.
     //   A command for a session on this PC runs headless here through the runner a server uses for a hosted session's
     //   command (seams.RunHeadless, Remote.HostedCommandRuns by default): the same wrapper scripts, no window, stdin closed.
     //   Stop disposes that run, which kills its process tree and deletes its folder (HostedCommandRuns' finally); a
@@ -2454,7 +2455,8 @@ public sealed class ClaudeTaskActions : IDisposable
             return seams.RunHosted(task.Id, hosted.Value, run, new RunMirror(
                     text => scheduler.Schedule(() => page.Append(text)),
                     code => scheduler.Schedule(() => page.End(code)),
-                    why => scheduler.Schedule(() => page.Fail(why))))
+                    why => scheduler.Schedule(() => page.Fail(why)),
+                    Stoppable: stop => scheduler.Schedule(() => page.StopWith(stop))))
                 .TapError(page.Fail);
         var headless = seams.RunHeadless ?? new Remote.HostedCommandRuns(seams.RunTools, message => trace?.Invoke(message)).Run;
         var request = new Deskbar.Hosting.HostedRunRequest(run.Shell.ToString(), run.Command, RunFolderOf(task), run.Private);

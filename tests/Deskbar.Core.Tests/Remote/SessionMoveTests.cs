@@ -364,6 +364,7 @@ public sealed class SessionMoveTests : IDisposable
             new RunCommand(Guid.NewGuid(), task, Session, nameof(CommandShell.PowerShell), "dotnet ef database update"),
             new RunOutput(Guid.NewGuid(), 3, "done\n", 0, null),
             new RunOutput(Guid.NewGuid(), 0, "", 1, "the server has no record of this session"),
+            new RunStop(Guid.NewGuid()),
         ];
         all.ToList().ForEach(m => Assert.Equal(m, LinkJson.Read(LinkJson.Write(m)).Value));
     }

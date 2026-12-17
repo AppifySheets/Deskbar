@@ -53,7 +53,10 @@ internal sealed class PageRun(Guid task, CommandToRun run)
 
     public bool Running => ExitCode is null && Failed is null;
 
-    /// <summary>Whether Stop can end it: a run on this PC, still going. A hosted session's run cannot be stopped from here.</summary>
+    /// <summary>
+    /// Whether Stop can end it: a run still going, on this PC or on a server that can stop one (LinkFeatures.RunStop,
+    /// Deskbar-reports #129). An older server's run cannot be stopped from here.
+    /// </summary>
     public bool CanStop => Running && stop is not null;
 
     /// <summary>Raised on every change: a piece of output, the end, a failure.</summary>
