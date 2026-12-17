@@ -121,7 +121,7 @@ public static class UsageInvestigations
     /// still on its burst (<see cref="TakesLines"/>), a trip of any signal adds a line to it. After it closes, the same
     /// signal waits <see cref="SameSignalGap"/> and any other <see cref="AnyGap"/>. One whose question has waited longer
     /// than <see cref="WaitingTakesLines"/> no longer counts: its question stays up for Petre, and a trip starts a new
-    /// investigation as if it had closed. At most <paramref name="perDay"/> sessions a local day; a trip past that gets the
+    /// investigation as if it had closed (for a memory alarm the new one then closes it: MemoryInvestigations.Replaced). At most <paramref name="perDay"/> sessions a local day; a trip past that gets the
     /// digest alone. A trip made by hand (<see cref="UsageTrip.Manual"/>) is Petre's own ask: it skips the gaps and the cap,
     /// never the one-at-a-time rule.
     /// </summary>

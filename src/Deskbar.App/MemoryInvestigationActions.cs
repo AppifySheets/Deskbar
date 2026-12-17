@@ -260,7 +260,7 @@ public sealed class MemoryInvestigationActions : IDisposable
                 : $"Task {Short(task.Id)} \"{task.Title}\" holds the snapshot. No investigator starts ({(manager.State.ClaudeTasksInEffect ? "the day's investigator sessions are used" : "Claude sessions are off")}).");
     }
 
-    // A new alarm closes the earlier ones still open (MemoryInvestigations.Replaced says why), each with a Deskbar line first.
+    // A new alarm closes the earlier ones still open (MemoryInvestigations.Replaced says why), each with a Deskbar line after.
     // `anyway`: their question is still up, which a plain close refuses. A live session is stopped with the task; without
     // one the task closes directly, because StopAndClose would write "sessions were not stopped" whenever Claude Code's list
     // is unknown, though there is nothing to stop. One that will not close is traced and the rest go on: the new alarm
@@ -269,13 +269,19 @@ public sealed class MemoryInvestigationActions : IDisposable
     {
         foreach (var old in MemoryInvestigations.Replaced(past, tasks.Board).Where(t => t.Id != added.Id))
         {
-            tasks.Note(old.Id, $"Closed by Deskbar: a newer memory alarm, task {Short(added.Id)} \"{added.Title}\", took its place.")
-                .TapError(e => trace?.Invoke($"memory investigator: replacement not written on {old.Id}: {e}"));
             var closed = old.HasLiveSession
                 ? actions.StopAndClose(old, anyway: true)
                 : tasks.Close(old.Id, stoppingClaude: true, anyway: true);
-            if (closed.IsSuccess) trace?.Invoke($"memory investigator: closed task {old.Id}, replaced by the new alarm {added.Id}");
-            else trace?.Invoke($"memory investigator: task {old.Id} not closed for the new alarm {added.Id}: {closed.Error}");
+            if (closed.IsFailure)
+            {
+                // No line: a close that was refused (an open subtask holds it) must not leave a false "Closed by Deskbar".
+                trace?.Invoke($"memory investigator: task {old.Id} not closed for the new alarm {added.Id}: {closed.Error}");
+                continue;
+            }
+            // The line after the close (a closed task takes comments), only when it happened.
+            tasks.Note(old.Id, $"Closed by Deskbar: a newer memory alarm, task {Short(added.Id)} \"{added.Title}\", took its place.")
+                .TapError(e => trace?.Invoke($"memory investigator: replacement not written on {old.Id}: {e}"));
+            trace?.Invoke($"memory investigator: closed task {old.Id}, replaced by the new alarm {added.Id}");
         }
     }
 
