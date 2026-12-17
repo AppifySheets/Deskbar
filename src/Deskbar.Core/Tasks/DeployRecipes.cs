@@ -123,10 +123,21 @@ public static class DeployRecipes
     /// <summary>
     /// Deskbar's line when every page held the merge: the evidence, and what Deskbar did with it. <paramref name="waiting"/>
     /// are the task's merged pull requests in other repositories still not reported deployed, which keep it from done.
+    /// <paramref name="wakes"/>: the task is finished but its session, not Deskbar, marks it done (Deskbar-reports #131).
     /// </summary>
-    public static string MatchedLine(string evidence, bool done, IReadOnlyList<PullRequestLink> waiting) =>
-        $"{evidence}. Marked deployed{(done ? " and done" : "")}."
+    public static string MatchedLine(string evidence, bool done, IReadOnlyList<PullRequestLink> waiting, bool wakes = false) =>
+        $"{evidence}. Marked deployed{(done && !wakes ? " and done" : "")}."
+        + (wakes ? " Its session is woken to finish the task." : "")
         + (waiting.Count > 0 ? $" Not done yet: no deploy is reported for {Joined(waiting.Select(l => l.Label).ToArray())}." : "");
+
+    // THE WAKE A MATCH SENDS (Deskbar-reports #131). Deskbar has already reported the deploy and settled a deploy hand-over,
+    // so the session must not report it again; what is left is whatever its task asks after the deploy (answer a reporter,
+    // close their thread, a release note), then done. Worded so a session with nothing left just marks done and stops.
+    /// <summary>The watch nudge a finished match wakes the task's session with (TaskService.RecipeMatched).</summary>
+    public static string FinishNudge(string evidence) =>
+        $"your deploy check matched: {evidence}. Deskbar has reported it deployed (do not report it again) and settled any deploy hand-over. "
+        + $"Do what your task still asks after the deploy (its description may name a step, such as answering the reporter or closing their thread), "
+        + $"then {SessionBriefing.Shim} task done --session <your session id>, with what to try in the status line. If nothing is left, mark it done now.";
 
     // THE STATUS LINE A MATCH LEAVES (Deskbar task c8383208, 2026-12-16). A session that hands its deploy over writes a
     // status line such as "Released; waits for the portal redeploy" and stops. When the recipe matched, Deskbar marked the
