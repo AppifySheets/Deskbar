@@ -366,10 +366,14 @@ public partial class TasksWindow
         // drawn, which held every redraw (MustWait) until Esc. A folded workspace's lines are not drawn, so they are not
         // keys either, and the arrow keys step over them (task 3bec9b6d).
         Keys = lines.Where(l => !Hidden(l)).Select(l => l.Id).ToArray();
-        // Which Inbox lines moved, in the order they are drawn here (NoteLinesMoved, Deskbar task 929c1ed3): the tab and the
-        // manager line sit above them all, and a line's section and workspace decide the captions drawn above the next.
-        NoteLinesMoved(HashCode.Combine(inboxTab, view.Stats is null && view.ManagerAsks is not null), matrix: false,
-            lines.Where(l => !Hidden(l)).Select(l => (l.Id, $"{l.Section}{l.Group}{LineOwnPart(Drawn(l))}")));
+        // Which Inbox lines moved, in the order they are drawn here (NoteLinesMoved, Deskbar task 929c1ed3). Above them all:
+        // the tab, the manager line, and the page open over the list (closing it puts every line back under the pointer).
+        // Each line adds its section and workspace (the captions drawn above the next) and its shelf of subtasks listed on
+        // it (SubtaskShelfOnLine: one added, closed or gone in another tab changes the line's height). A folded workspace's
+        // hidden lines are in the chain too, unstamped: its caption comes with its first line and goes with its last.
+        NoteLinesMoved(HashCode.Combine(inboxTab, view.Stats is null && view.ManagerAsks is not null, inboxPage, managerPage), matrix: false,
+            lines.Select(l => (l.Id, $"{Hidden(l)}{l.Section}{l.Group}{LineOwnPart(Drawn(l))}"
+                + string.Join(',', Drawn(l).PageSubtasks.Select(sub => $"{sub.Id}{sub.Status}")), Shown: !Hidden(l))));
         EmptyText.Text = !inbox.Tabbed || view.Groups.All(g => g.Rows.Count == 0) ? view.EmptyText : EmptyTabText(inboxTab);
         EmptyText.Foreground = InboxLook.Ink3;
         // Not over the hosted section either: an empty tab of his own with sessions drawn below is not an empty list.
