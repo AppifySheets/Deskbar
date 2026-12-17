@@ -3031,4 +3031,27 @@ public partial class TasksBoardTests
         Assert.Contains(k.Done, t.Window.InboxShown!.Lines.Select(l => l.Id));
         Assert.True(t.Harness.Manager.State.TasksPanel!.CurrentWorkspace);
     });
+
+    // A workspace added to a project while the Inbox is open (task 6ebd2701, Petre: "added BackendAPITasks, but inbox
+    // doesn't move it to the correct org immediately without a restart"). The project starts folded, so once the
+    // workspace joins it, the workspace's lines go behind the project's line at once, with no restart.
+    [Fact]
+    public void A_workspace_added_to_a_project_moves_under_it_at_once() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var gepha = t.Tasks.AddNote("GEPHA one", t.Gepha).Value.Id;
+        var sparrow = t.Tasks.AddNote("Sparrow one", t.Sparrow).Value.Id;
+        var project = Guid.NewGuid();
+        Assert.True(t.Harness.Manager.SaveProjects([new TaskProject(project, "Org", [t.Gepha])]).IsSuccess);
+        t.Controller.Show();
+        ChooseInbox(t);
+        t.Window.ChooseInboxTab(InboxTab.Notes);
+        bool Drawn(Guid id) => Inside(t.Window).OfType<Button>().Any(b => b.Tag is Guid tag && tag == id);
+        Assert.False(Drawn(gepha));
+        Assert.True(Drawn(sparrow));
+
+        Assert.True(t.Harness.Manager.SaveProjects([new TaskProject(project, "Org", [t.Gepha, t.Sparrow])]).IsSuccess);
+
+        Assert.False(Drawn(sparrow));
+    });
 }
