@@ -251,6 +251,24 @@ public sealed class DeployHandOverTests : IDisposable
         Assert.Equal(Redeploy, tasks.Board.Tasks.Single().Question.Value);
     }
 
+    // NO HAND-OVER WHERE THE MERGE IS ENOUGH (report #128, task c10f6305): a --deploy ask on a task whose recorded pull
+    // requests are all in merge-is-enough repositories is refused and stores nothing; a plain ask still goes through.
+    [Fact]
+    public void Task_ask_with_deploy_is_refused_where_the_merge_is_enough()
+    {
+        var manager = Started();
+        tasks.MergeIsEnoughRepos = () => ["appifysheets/personalized-health"];
+        Ran(manager, "task", "new", "add file download", "--session", "s1", "--from", @"C:\repos\iam.ge");
+        Assert.Equal(ControlReply.Ok, Ran(manager, "task", "pr", Code.Url, "--session", "s1").ExitCode);
+
+        var reply = Ran(manager, "task", "ask", Redeploy, "--deploy", "--session", "s1");
+
+        Assert.NotEqual(ControlReply.Ok, reply.ExitCode);
+        Assert.Contains("merge is enough in appifysheets/personalized-health", reply.Output);
+        Assert.True(tasks.Board.Tasks.Single().Question.HasNoValue);
+        Assert.Equal(ControlReply.Ok, Ran(manager, "task", "ask", "Pick the export format", "--session", "s1").ExitCode);
+    }
+
     // The briefing names --deploy in a few words; a plain ask that mentions a deploy is taught it by the reply.
     [Fact]
     public void A_plain_ask_that_mentions_a_deploy_replies_with_the_hand_over_hint()

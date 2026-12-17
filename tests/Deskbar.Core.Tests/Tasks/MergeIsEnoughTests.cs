@@ -158,4 +158,42 @@ public sealed class MergeIsEnoughTests
         Assert.Contains("Merge is enough in gepha-geo/stock", SessionBriefing.Reevaluate(task, Switched));
         Assert.Contains("Merge is enough in gepha-geo/stock", SessionBriefing.StalledNudge(task, Switched));
     }
+
+    // --- no deploy hand-over where the merge is enough (report #128, task c10f6305) ---------------------------------------
+
+    [Fact]
+    public void The_line_rules_out_the_deploy_hand_over_too()
+    {
+        Assert.Contains("no deskbar.cmd task ask --deploy", MergeIsEnough.Line(Switched));
+    }
+
+    [Fact]
+    public void A_task_ends_at_its_merge_only_when_every_recorded_pull_request_is_switched()
+    {
+        Assert.True(MergeIsEnough.EndsAtMerge(Task(TaskStatus.InProgress, Stock), Switched));
+        // A stock pull request beside an unswitched one still owes that one's deploy, a fair hand-over.
+        Assert.False(MergeIsEnough.EndsAtMerge(Task(TaskStatus.InProgress, Stock, Portal), Switched));
+        Assert.False(MergeIsEnough.EndsAtMerge(Task(TaskStatus.InProgress, Portal), Switched));
+        // Recorded pull requests decide; the folder does not switch an unswitched one on.
+        Assert.False(MergeIsEnough.EndsAtMerge(Task(TaskStatus.InProgress, Portal), Switched, Maybe.From("gepha-geo/stock")));
+    }
+
+    [Fact]
+    public void A_task_with_nothing_recorded_ends_at_its_merge_by_its_folder_alone()
+    {
+        // The report's case: a review-only task on a colleague's stock pull request, which its task never recorded.
+        Assert.True(MergeIsEnough.EndsAtMerge(Task(TaskStatus.InProgress), Switched, Maybe.From("Gepha-Geo/Stock")));
+        Assert.False(MergeIsEnough.EndsAtMerge(Task(TaskStatus.InProgress), Switched, Maybe.From("AppifySheets/iam.ge")));
+        Assert.False(MergeIsEnough.EndsAtMerge(Task(TaskStatus.InProgress), Switched));
+    }
+
+    [Fact]
+    public void The_stalled_ask_and_reevaluate_say_a_deploy_that_runs_by_itself_is_never_asked()
+    {
+        var task = Task(TaskStatus.InProgress, Portal);
+
+        Assert.Contains(SessionBriefing.SelfRunningDeploy, SessionBriefing.StalledNudge(task));
+        Assert.Contains(SessionBriefing.SelfRunningDeploy, SessionBriefing.Reevaluate(task));
+        Assert.Contains("never for one that runs by itself", SessionBriefing.ParkedNudge);
+    }
 }

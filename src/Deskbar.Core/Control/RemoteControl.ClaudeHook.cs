@@ -1150,7 +1150,11 @@ public sealed partial class RemoteControl
     public const string HandOverHintText =
         "Your question mentions a deploy. If your change is merged and built and only the user's deploy is left, that is not a question: "
         + "ask it again with deskbar.cmd task ask - --deploy --session <your session id>, so the task shows as merged and waiting for the deploy; "
-        + "your task deployed report then settles it. If instead you cannot see whether it deployed (no access to its logs, health page or deploy output), "
+        + "your task deployed report then settles it. "
+        // Report #128 (task c10f6305, SessionBriefing.SelfRunningDeploy): a deploy nobody makes by hand is no hand-over.
+        + "If the deploy runs by itself (a nightly or scheduled run, CI on merge), the user has nothing to do: run deskbar.cmd task answered --session <your session id>, "
+        + "put the deploy and when it runs in your status line, wait for it, then check it and report deskbar.cmd task deployed. "
+        + "If instead you cannot see whether it deployed (no access to its logs, health page or deploy output), "
         // Task 485ba96b (review finding): "did it deploy? I can't see the logs" is not a hand-over either, and the hint
         // used to send it there, drawing the amber "waiting for your deploy" for a deploy nobody had to make.
         + "do not ask: run deskbar.cmd task answered --session <your session id>, then deskbar.cmd task deployed - --unknown --session <your session id> with what you lack.";
@@ -1528,7 +1532,17 @@ public sealed partial class RemoteControl
                 deploy, own.Value.PullRequests, service.StateOf, service.CanMerge)
                 ? Maybe.From(NotAskedReply(own.Value, question))
                 : Maybe<ControlReply>.None;
-        ControlReply Ask(string text, bool deploy) => NotAsked(text, deploy) is { HasValue: true } notAsked ? notAsked.Value : AnswerOptions.Split(text)
+        // NO HAND-OVER WHERE THE MERGE IS ENOUGH (report #128, task c10f6305): a `--deploy` ask on a task whose whole change
+        // lives in merge-is-enough repositories (MergeIsEnough.EndsAtMerge) is refused, storing nothing. Such a repository
+        // has no deploy for the user to make (gepha-geo/stock ships itself every night), yet a stock session, steered by
+        // the stalled ask's deploy bullet, put "Redeploy" on the board. The refusal says what to do instead.
+        Maybe<ControlReply> NoHandOver(bool deploy) =>
+            deploy && Own() is { IsSuccess: true } own && service.EndsAtMerge(own.Value, folder ?? "")
+                ? Maybe.From(ControlReply.Fail(MergeIsEnough.NoHandOverText(service.MergeIsEnoughOf(own.Value, folder ?? ""))))
+                : Maybe<ControlReply>.None;
+        ControlReply Ask(string text, bool deploy) =>
+            NoHandOver(deploy) is { HasValue: true } refused ? refused.Value
+            : NotAsked(text, deploy) is { HasValue: true } notAsked ? notAsked.Value : AnswerOptions.Split(text)
             // A dialog's lead copied into the ask is dropped (task 28fd8550, DialogQuestion.WithoutLead).
             .Map(asked => (Question: DialogQuestion.WithoutLead(asked.Question), asked.Options))
             .Bind(asked => Own().Bind(t => service.Ask(t.Id, asked.Question, session,
