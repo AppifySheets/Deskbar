@@ -183,7 +183,8 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
 
     // The client's trailing `--caller-session <id>` (ControlArguments.WithCallerSession, remote sessions step 4) is taken off
     // first, so no handler below ever sees it. It is read here for one thing: on a PC that runs sessions for another, a
-    // `task` or `report` from such a session belongs to the other PC's task list and is carried there (Hosted).
+    // `task`, `report`, `project` or `goal` from such a session belongs to the other PC's task list and is carried there
+    // (Hosted, ControlArguments.AboutTheCallerSession).
     public ControlReply Execute(IReadOnlyList<string> args)
     {
         if (args.Count == 0) return ControlReply.Fail(ControlUsage.Text);
@@ -207,7 +208,7 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
     // reader so far: `task restart` from the task's own session waits for its turn to end (Deskbar-reports #108).
     string? caller;
 
-    // A HOSTED SESSION'S `task` OR `report` (remote sessions step 4, plan docs/superpowers/plans/2026-12-10-remote-sessions-step4.md):
+    // A HOSTED SESSION'S `task`, `report`, `project` OR `goal` (remote sessions step 4, plan docs/superpowers/plans/2026-12-10-remote-sessions-step4.md):
     // the session is the CALLER's own (--caller-session), and only for a caller that does not say (an older client) the one
     // the command names with --session. Never the named one over the caller (review of PR A, finding 4): another session on
     // this PC, the manager most of all, naming a hosted session with --session would otherwise act on the paired PC's task
@@ -216,7 +217,9 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
     // None and the command runs here as it always did. Hooks have their own gate in ClaudeHook, after the keep-warm split.
     Maybe<ControlReply> HostedCommand(IReadOnlyList<string> args, string? callerSession)
     {
-        if (taskSessions is null || !(args[0].Equals("task", StringComparison.OrdinalIgnoreCase) || args[0].Equals("report", StringComparison.OrdinalIgnoreCase)))
+        // The verbs that carry the caller's session (ControlArguments.AboutTheCallerSession): `task`, `report`, and the task
+        // list's `project` and `goal` (Deskbar-reports #132 and #133). Every other verb is about this PC's own bar and windows.
+        if (taskSessions is null || !ControlArguments.AboutTheCallerSession.Contains(args[0], StringComparer.OrdinalIgnoreCase))
             return Maybe<ControlReply>.None;
         var named = Enumerable.Range(0, args.Count - 1).Where(i => args[i] == "--session").Select(i => args[i + 1]).LastOrDefault();
         var session = (callerSession ?? named)?.Trim();

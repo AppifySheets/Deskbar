@@ -2083,6 +2083,24 @@ public class RemoteControlClaudeHookTests
         Assert.Equal(["task", "list", "--from", Repo], carried[1].Args);
     }
 
+    // Its `project` and `goal` go too (Deskbar-reports #132 and #133): projects and goals are the paired PC's task list's,
+    // and a project's workspaces are that PC's bar's. The bar's own verbs stay here.
+    [Fact]
+    public void Hosted_session_project_and_goal_commands_are_carried_and_bar_commands_are_not()
+    {
+        var manager = Started();
+        var control = HostingControl(manager);
+
+        var suggested = control.Execute(["project", "suggest", ControlArguments.CallerSessionOption, HostedId]);
+        var goals = control.Execute(["goal", "list", ControlArguments.CallerSessionOption, HostedId]);
+        var bar = control.Execute(["workspaces", ControlArguments.CallerSessionOption, HostedId]);
+
+        Assert.Equal(PendingReply, suggested);
+        Assert.Equal(PendingReply, goals);
+        Assert.Equal(ControlReply.Ok, bar.ExitCode);
+        Assert.Equal([["project", "suggest"], ["goal", "list"]], carried.Select(c => c.Args.ToArray()));
+    }
+
     // A session this PC does not host runs here, its --caller-session taken off before the handler reads the words.
     [Fact]
     public void Own_session_task_commands_run_here_without_the_caller_session()
