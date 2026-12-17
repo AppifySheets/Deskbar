@@ -32,6 +32,17 @@ public static class SessionBriefing
     const int DescriptionLength = 200;
     internal const string Shim = "deskbar.cmd";
 
+    // A DEPLOY THAT RUNS BY ITSELF IS NO HAND-OVER (report #128 in Deskbar-reports, task c10f6305). gepha-geo/stock-deploy
+    // ships every night at 02:07 Tbilisi time on a schedule, yet the stalled ask's "only the user's deploy is left: --deploy"
+    // bullet steered a stock session into `task ask --deploy` ("Redeploy X") after a merge, a question on the board for a
+    // deploy nobody had to make. `--deploy` is for a deploy a PERSON makes by hand; for one a schedule or CI makes, the
+    // session waits (its status line says what and when, and a snooze puts the stalled ask off until then) and then checks.
+    // Said in the stalled ask and Reevaluate, the two texts that list --deploy as a bullet; the Stop nudge, the briefing's
+    // commands paragraph and the ask's hand-over hint say it in fewer words. Lower case: it continues a bullet's sentence.
+    internal const string SelfRunningDeploy =
+        "never for a deploy that runs by itself (a nightly or scheduled run, CI on merge): put it and when it runs in your status line, "
+        + $"snooze the task until then with {Shim} task snooze <task id> <n>h|tomorrow if that is over an hour away, then check that it ran and report {Shim} task deployed with the evidence";
+
     // The family block's bounds (subtasks spec, "What a session reads"): at most this many siblings or subtasks, this
     // many sessions per task and this many of the parent's comments, and the whole block cut at FamilyLength with a
     // pointer at `task family`. Twenty subtasks of five sessions each with 300-character titles stay under it (test).
@@ -60,7 +71,7 @@ public static class SessionBriefing
     public const string ParkedNudge =
         StopNudgeOpening +
         $"If the next move is the user's (a pull request they merge, something to try before it merges, a decision), run {Shim} task ask with " +
-        $"what they must do, the text on stdin, and the pull request or page as a markdown link to click. If your pull request is merged, finish in order: released (its release run is green; no command records it), deployed ({Shim} task deployed with the evidence, {Shim} task ask - --deploy for a deploy a person makes, or {Shim} task deployed - --unknown with what you lack if you cannot see it), then {Shim} task done with what to try in the status line. " +
+        $"what they must do, the text on stdin, and the pull request or page as a markdown link to click. If your pull request is merged, finish in order: released (its release run is green; no command records it), deployed ({Shim} task deployed with the evidence, {Shim} task ask - --deploy for a deploy a person makes by hand (never for one that runs by itself, nightly or on a schedule: wait for it, then check), or {Shim} task deployed - --unknown with what you lack if you cannot see it), then {Shim} task done with what to try in the status line. " +
         "Otherwise stop without saying anything.";
 
     /// <summary>
@@ -557,7 +568,7 @@ public static class SessionBriefing
         + $"- a question that is already settled (its pull request merged or closed, the decision made): run {Shim} task answered --session <your session id>\n"
         + $"- a question that still holds but no longer says what the user must do now: ask again with {Shim} task ask - --session <your session id>, the text on stdin\n"
         // Task 59d0aac1: a merged change that has to run is not finished until it does (the briefing's order).
-        + $"- a merged change that has to run but is not reported deployed: check where it runs, then {Shim} task deployed - --session <your session id> with the evidence, or, if a person makes the deploy, hand it over with {Shim} task ask - --deploy --session <your session id>, or, if you cannot see where it runs, {Shim} task deployed - --unknown --session <your session id> with what you lack\n"
+        + $"- a merged change that has to run but is not reported deployed: check where it runs, then {Shim} task deployed - --session <your session id> with the evidence, or, if a person makes the deploy by hand, hand it over with {Shim} task ask - --deploy --session <your session id> ({SelfRunningDeploy}), or, if you cannot see where it runs, {Shim} task deployed - --unknown --session <your session id> with what you lack\n"
         + $"- work that is finished and deployed (or has nothing to deploy) with nothing waiting on the user: run {Shim} task done --session <your session id>, with what to try in the status line\n"
         + (mergeIsEnough is { Count: > 0 } ? $"- {MergeIsEnough.Line(mergeIsEnough)}\n" : "")
         + $"- a task marked done whose work is not finished after all: run {Shim} task join {task.Id.ToString()[..8]} --session <your session id> and carry on\n"
@@ -665,7 +676,7 @@ public static class SessionBriefing
         + (task.StatusLine.Length > 0 ? $"Its status line now: \"{task.StatusLine}\"\n" : "")
         + $"- the next move is the user's (a pull request they merge, something to try, a decision): run {Shim} task ask - --session <your session id>, what they must do on stdin, with the pull request or page as a markdown link to click\n"
         // Task a87891ca: a person's deploy is a hand-over, not a question, so it has its own flag.
-        + $"- only the user's deploy is left (merged and built): the same with --deploy, {Shim} task ask - --deploy --session <your session id>\n"
+        + $"- only a deploy the user makes by hand is left (merged and built): the same with --deploy, {Shim} task ask - --deploy --session <your session id>, {SelfRunningDeploy}\n"
         // Task 4d890f8c: a merge the user cannot make (a contributor's pull request waits on the repository's owner) is
         // something else, not the user's move. Worded from the user's side, never "someone else's merge": to a session its
         // user IS someone else, and an owner's session must keep asking its user for the merge.
@@ -1480,7 +1491,7 @@ public static class SessionBriefing
         // "; only the user closes a task" on the done line (the "Never close or delete a task" line says it), the reason in
         // brackets on the "Keep your conversation short" line and words on the "Keep the task lean" line; every rule they
         // stated is still stated.
-        $"After the merge, finish in this order: released (if the repository has a release step: its run is green; no command records it), deployed, done. Deployed: the running app's evidence shows the new version; report it with {Shim} task deployed - --session {sessionId}, or \"nothing to deploy\" for a change nothing runs. In Deskbar's own repository done follows the release. When Deskbar watches, it nudges you when your merge commit's runs finish. Never mark done before deployed. If the app shows its commit at a URL, Deskbar checks it: task deploy-check - (the URL on stdin; after any ask), then stop. When a person deploys: task ask - --deploy (\"Redeploy X\"); Deskbar wakes you to check. If you cannot see the deploy: task deployed - --unknown, saying what you lack. Then task done. Do not ask the user to test it: put what to try in the status line; they close the task once it works.",
+        $"After the merge, finish in this order: released (if the repository has a release step: its run is green; no command records it), deployed, done. Deployed: the running app's evidence shows the new version; report it with {Shim} task deployed - --session {sessionId}, or \"nothing to deploy\" for a change nothing runs. In Deskbar's own repository done follows the release. When Deskbar watches, it nudges you when your merge commit's runs finish. Never mark done before deployed. If the app shows its commit at a URL, Deskbar checks it: task deploy-check - (the URL on stdin; after any ask), then stop. When a person deploys by hand: task ask - --deploy (\"Redeploy X\"); Deskbar wakes you to check. One that runs by itself (nightly, scheduled) is never asked: wait for it, then check. If you cannot see the deploy: task deployed - --unknown, saying what you lack. Then task done. Do not ask the user to test it: put what to try in the status line; they close the task once it works.",
         // AN OPEN PULL REQUEST STAYS ON TOP OF ITS BASE (task 6e4dc116, Petre: "still conflicting; you should keep rebasing
         // open prs", then "make that a deskbar level change"). Other sessions merge all day, so a pull request waiting on
         // the user falls behind its base or starts to conflict while it waits, and the merge he comes to do is blocked or

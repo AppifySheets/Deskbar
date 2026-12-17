@@ -249,7 +249,7 @@ public sealed class SessionBriefingTests
         Assert.Contains("After the merge, finish in this order: released (if the repository has a release step: its run is green; no command records it), deployed, done.", text);
         Assert.Contains("Never mark done before deployed.", text);
         Assert.Contains("\"nothing to deploy\" for a change nothing runs", text);
-        Assert.Contains("When a person deploys: task ask - --deploy (\"Redeploy X\"); Deskbar wakes you to check.", text);
+        Assert.Contains("When a person deploys by hand: task ask - --deploy (\"Redeploy X\"); Deskbar wakes you to check. One that runs by itself (nightly, scheduled) is never asked: wait for it, then check.", text);
         // Task 485ba96b: a deploy the session cannot see is reported as unknown, with the reason, never asked about.
         Assert.Contains("If you cannot see the deploy: task deployed - --unknown, saying what you lack. Then task done.", text);
         Assert.Contains("In Deskbar's own repository done follows the release.", text);

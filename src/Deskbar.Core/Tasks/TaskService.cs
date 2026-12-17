@@ -814,7 +814,18 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// </summary>
     public IReadOnlyList<string> MergeIsEnoughOf(TaskItem task, string folder) =>
         MergeIsEnoughRepos().Count == 0 ? []
-        : MergeIsEnoughOf(task, InboxPlacement.Reachable(folder) ? GitOrigin.OfFolder(folder) : Maybe<string>.None);
+        : MergeIsEnoughOf(task, FolderRepo(folder));
+
+    /// <summary>
+    /// Whether the task's whole change ends at its merge (MergeIsEnough.EndsAtMerge), with <paramref name="folder"/>'s
+    /// repository as above: what refuses a `task ask --deploy` on it (report #128, task c10f6305).
+    /// </summary>
+    public bool EndsAtMerge(TaskItem task, string folder) =>
+        MergeIsEnoughRepos() is { Count: > 0 } repos && MergeIsEnough.EndsAtMerge(task, repos, FolderRepo(folder));
+
+    // The folder's origin, read only when its drive answers (see MergeIsEnoughOf above): a hook waits on this.
+    static Maybe<string> FolderRepo(string folder) =>
+        InboxPlacement.Reachable(folder) ? GitOrigin.OfFolder(folder) : Maybe<string>.None;
 
     readonly Subject<DeployNotice> deployNoticed = new();
 

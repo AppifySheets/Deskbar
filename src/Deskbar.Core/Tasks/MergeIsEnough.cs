@@ -65,8 +65,31 @@ public static class MergeIsEnough
     /// What a session reads about the switch for <paramref name="repos"/> (from <see cref="Of"/>), as one line; "" for
     /// none, so a caller can append it unconditionally. It replaces the deployed step for those repositories only.
     /// </summary>
+    // Report #128 (Deskbar-reports, task c10f6305): the line also says "no task ask --deploy". Before, it said only "no
+    // task deployed", and a stock session read the stalled ask's "only the user's deploy is left: --deploy" bullet next to
+    // it and put a deploy hand-over on the board for a repository that deploys itself every night.
     public static string Line(IReadOnlyList<string> repos) =>
         repos.Count == 0 ? ""
-        : $"Merge is enough in {string.Join(", ", repos)} (a per-repository setting): a merged pull request there needs no deploy step and no {SessionBriefing.Shim} task deployed. "
+        : $"Merge is enough in {string.Join(", ", repos)} (a per-repository setting): a merged pull request there needs no deploy step, no {SessionBriefing.Shim} task deployed and no {SessionBriefing.Shim} task ask --deploy. "
           + $"When all your pull requests are in such repositories, run {SessionBriefing.Shim} task done once they are merged (and released, if the repository has a release step).";
+
+    /// <summary>
+    /// Whether the task's whole change ends at its merge: every pull request it records (its own and its deploy ones) is
+    /// in a switched repository, or, when it records none, <paramref name="folderRepo"/> (the session folder's origin) is.
+    /// A task with nothing recorded and no folder repository known is not covered: nothing says where its change lives.
+    /// </summary>
+    // WHY (report #128, task c10f6305): such a task has no deploy for the user to make, so `task ask --deploy` is refused
+    // for it (RemoteControl.ClaudeHook's NotAsked). "Every", not "any": a task with a stock pull request and a stock-deploy
+    // one still owes the stock-deploy merge, which is a person's step and a fair hand-over. The folder counts only when
+    // nothing is recorded, as for a review-only task on a colleague's pull request (the report's case, stock#754).
+    public static bool EndsAtMerge(TaskItem task, IReadOnlyCollection<string> repos, Maybe<string> folderRepo = default) =>
+        DeployNotices.Recorded(task).ToArray() is var recorded && recorded.Length > 0
+            ? recorded.All(p => Covers(repos, p))
+            : folderRepo.HasValue && repos.Contains(folderRepo.Value, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The refusal a `task ask --deploy` gets on a task whose change ends at its merge (<see cref="EndsAtMerge"/>).</summary>
+    public static string NoHandOverText(IReadOnlyList<string> repos) =>
+        $"Not asked: merge is enough in {string.Join(", ", repos)} (a per-repository setting), so there is no deploy for the user to make and nothing to hand over. "
+        + $"Once your pull requests are merged (and released, if the repository has a release step), run {SessionBriefing.Shim} task done --session <your session id> with what to try in the status line. "
+        + "If the user does have to act on something else, ask that without --deploy.";
 }
