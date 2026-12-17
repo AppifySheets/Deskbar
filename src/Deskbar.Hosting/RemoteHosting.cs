@@ -235,10 +235,20 @@ public sealed class RemoteHosting : IDisposable
         subscriptions.Add(link.FromClient.OfType<WorkWant>()
             .Subscribe(want => _ = Task.Run(() => ServeWork(want))));
         subscriptions.Add(link.FromClient.OfType<RunCommand>()
-            .Subscribe(command => _ = Task.Run(() => RunFor(command))));
-        // Deskbar-reports #129: the client's Stop on a run's page ends that run here (StopRun).
+            .Subscribe(command =>
+            {
+                // The run's stop is registered here, on the link's thread, before RunFor starts on the pool (review of
+                // Deskbar-reports #129): the link hands messages on in order, so a RunStop right behind its RunCommand
+                // always finds it, even while RunFor still waits on the hosted records' lock.
+                var stop = new CancellationTokenSource();
+                runsGoing[command.Id] = stop;
+                _ = Task.Run(() => RunFor(command, stop));
+            }));
+        // Deskbar-reports #129: the client's Stop on a run's page ends that run here (StopRun). On the pool, as the other
+        // handlers: the cancel runs the run's finally inline (the process tree's kill, the folder's delete), which must not
+        // hold up the link's other messages.
         subscriptions.Add(link.FromClient.OfType<RunStop>()
-            .Subscribe(StopRun));
+            .Subscribe(stop => _ = Task.Run(() => StopRun(stop))));
 
         // Part B: the outbox and the mirror, kept beside hosted.json.
         outbox = new HostedOutbox(stateFolder, () => DateTimeOffset.Now, trace);
@@ -857,7 +867,8 @@ public sealed class RemoteHosting : IDisposable
 
     // Runs the command in the hosted session's folder and streams its output back, each piece numbered so the client keeps
     // them in order; the last one carries the exit code. Only for a session this PC hosts FOR THAT TASK, as an act is.
-    async Task RunFor(RunCommand command)
+    // `stop` is the run's entry in runsGoing, registered as its RunCommand came; RunFor takes it out however it ends.
+    async Task RunFor(RunCommand command, CancellationTokenSource stop)
     {
         var seq = 0L;
         async Task Send(string text, int? exit, string? error, string? attend = null)
@@ -865,21 +876,19 @@ public sealed class RemoteHosting : IDisposable
             var sent = await link.ToClient(new RunOutput(command.Id, seq++, text, exit, error, attend)).ConfigureAwait(false);
             if (sent.IsFailure) trace($"remote hosting: output of run {command.Id:N} not sent: {sent.Error}");
         }
-        var known = Known(command.TaskId, command.SessionId);
-        if (known.HasNoValue || run is null || !Directory.Exists(known.Value.Folder))
-        {
-            await Send("", 1, known.HasNoValue ? "the server has no record of this session"
-                : run is null ? "this server's Deskbar cannot run commands for its sessions"
-                : $"the session's folder {known.Value.Folder} is not there any more").ConfigureAwait(false);
-            return;
-        }
-        trace($"remote hosting: running a {command.Shell} command for task {command.TaskId} in {known.Value.Folder}");
-        // Its stop, for a RunStop from the client (StopRun). Never disposed: it holds no timer, and a RunStop that comes
-        // as the run ends would otherwise cancel a disposed one.
-        var stop = new CancellationTokenSource();
-        runsGoing[command.Id] = stop;
         try
         {
+            var known = Known(command.TaskId, command.SessionId);
+            if (known.HasNoValue || run is null || !Directory.Exists(known.Value.Folder))
+            {
+                await Send("", 1, known.HasNoValue ? "the server has no record of this session"
+                    : run is null ? "this server's Deskbar cannot run commands for its sessions"
+                    : $"the session's folder {known.Value.Folder} is not there any more").ConfigureAwait(false);
+                return;
+            }
+            trace($"remote hosting: running a {command.Shell} command for task {command.TaskId} in {known.Value.Folder}");
+            // Stopped before it started: nothing to start. The ToTask below would see it too, but only after the start.
+            stop.Token.ThrowIfCancellationRequested();
             // One piece at a time, in order: Concat over the pieces' sends keeps Seq and the arrival order the same.
             // The token unsubscribes on a stop, and the run's own finally kills its process tree (HostedCommandRuns).
             await run(new HostedRunRequest(command.Shell, command.Command, known.Value.Folder, command.Private, command.Attended))
@@ -908,8 +917,9 @@ public sealed class RemoteHosting : IDisposable
     /// <summary>The Error of the last RunOutput of a run the user stopped (Deskbar-reports #129).</summary>
     public const string StoppedError = "you stopped it";
 
-    // The runs going now, by id, each with its stop (Deskbar-reports #129): a run is added as it starts and taken out as it
-    // ends, however it ends.
+    // The runs going now, by id, each with its stop (Deskbar-reports #129): a run is added as its RunCommand comes and
+    // taken out as it ends, however it ends. A stop is never disposed: it holds no timer, and a RunStop that comes as the
+    // run ends would otherwise cancel a disposed one.
     readonly ConcurrentDictionary<Guid, CancellationTokenSource> runsGoing = new();
 
     // Ends run Id on the client's Stop: its subscription goes, and with it the command and everything it started. A run

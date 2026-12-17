@@ -249,8 +249,15 @@ public sealed class RemoteRunSender(TaskService tasks, IRemoteLink link, ISchedu
             .TapError(e => trace($"remote runs: no note on {taskId}: {e}"));
         return Result.Success(Observable.Create<string>(observer =>
         {
+            // SETTLED ONCE (review of Deskbar-reports #129): the run's end and a failure come on the link's thread, a Stop on
+            // the UI thread, and disposing the subscription cannot halt an end already being handled. Whichever settles
+            // the run first goes on; the others do nothing, so a stopped run never also replies, and the observer is
+            // never called from two threads at once.
+            var settled = 0;
+            bool Settle() => Interlocked.Exchange(ref settled, 1) == 0;
             void Fail(string why)
             {
+                if (!Settle()) return;
                 trace($"remote runs: {id:N} on {name}: {why}");
                 ui.Schedule(() => tasks.Note(taskId, $"The command did not finish on {name}: {why}").TapError(e => trace($"remote runs: no note on {taskId}: {e}")));
                 mirror.Failed(why);
@@ -281,6 +288,7 @@ public sealed class RemoteRunSender(TaskService tasks, IRemoteLink link, ISchedu
                         Fail(error);
                         return;
                     }
+                    if (!Settle()) return;
                     // In the order the server wrote them (one socket keeps it, Seq says it anyway).
                     var output = string.Concat(all.OrderBy(p => p.Seq).Select(p => p.Text));
                     trace($"remote runs: {id:N} on {name} ended with {last.ExitCode}");
@@ -302,6 +310,8 @@ public sealed class RemoteRunSender(TaskService tasks, IRemoteLink link, ISchedu
             if (mirror.Stoppable is { } stoppable && server.Offers(LinkFeatures.RunStop))
                 stoppable(() =>
                 {
+                    // Ended or failed already: the page shows that end as it comes, and there is nothing to stop.
+                    if (!Settle()) return false;
                     subscription.Dispose();
                     trace($"remote runs: {id:N} on {name} stopped by the user");
                     tasks.Note(taskId, $"You stopped the command on {name}, so nothing went back to the session.")
@@ -315,6 +325,7 @@ public sealed class RemoteRunSender(TaskService tasks, IRemoteLink link, ISchedu
                         ui.Schedule(() => tasks.Note(taskId, $"The stop did not reach {name} ({why}), so the command may still be running there.")
                             .TapError(e => trace($"remote runs: no note on {taskId}: {e}")));
                     }, TaskScheduler.Default);
+                    return true;
                 });
             return subscription;
         }));

@@ -37,7 +37,8 @@ internal sealed class PageRun(Guid task, CommandToRun run)
 
     readonly StringBuilder text = new();
     readonly Subject<Unit> changed = new();
-    Action? stop;
+    // What Stop does; it answers whether it stopped the run (false: the run had ended already, and its end is on the way).
+    Func<bool>? stop;
 
     public Guid Task { get; } = task;
     public CommandToRun Run { get; } = run;
@@ -87,8 +88,19 @@ internal sealed class PageRun(Guid task, CommandToRun run)
     }
 
     /// <summary>What Stop does for this run (ClaudeTaskActions: end the headless process and its children).</summary>
-    internal void StopWith(Action stopping)
+    internal void StopWith(Action stopping) => StopWith(() =>
     {
+        stopping();
+        return true;
+    });
+
+    /// <summary>
+    /// What Stop does for a hosted session's run (RunMirror.Stoppable, Deskbar-reports #129): it answers false when the
+    /// run's end won the race, and the page then waits for that end instead of saying it was stopped.
+    /// </summary>
+    internal void StopWith(Func<bool> stopping)
+    {
+        if (!Running) return;
         stop = stopping;
         changed.OnNext(Unit.Default);
     }
@@ -98,7 +110,12 @@ internal sealed class PageRun(Guid task, CommandToRun run)
     {
         var stopping = stop;
         stop = null;
-        stopping?.Invoke();
+        // A run whose end won the race stays Running, with no Stop, until its end comes (End or Fail).
+        if (stopping?.Invoke() == false)
+        {
+            changed.OnNext(Unit.Default);
+            return;
+        }
         Fail(StoppedText);
     }
 

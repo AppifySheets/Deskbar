@@ -78,10 +78,11 @@ public sealed record RunTools(string PowerShell, Maybe<string> GitBash);
 /// <paramref name="Attend"/>, for a run over SSH: the command line the server's SSH shell runs to start it, once the
 /// server has written its scripts; the caller opens the terminal that logs in and runs it.
 /// <paramref name="Stoppable"/> (Deskbar-reports #129): called once, as the run is sent, with what stops it, when the
-/// server can stop a run (LinkFeatures.RunStop). The task's page (ClaudeTaskActions.RunInPage) hands it to the run's Stop
+/// server can stop a run (LinkFeatures.RunStop). The stop answers whether it stopped the run: false when the run had
+/// ended already, whose end then shows as it comes. The task's page (ClaudeTaskActions.RunInPage) hands it to the run's Stop
 /// button; never called for a server that cannot, so no Stop shows that would leave the command running there.
 public sealed record RunMirror(Action<string> Output, Action<int> Ended, Action<string> Failed, Action<string>? Attend = null,
-    Action<Action>? Stoppable = null)
+    Action<Func<bool>>? Stoppable = null)
 {
     public static readonly RunMirror None = new(_ => { }, _ => { }, _ => { });
 }
