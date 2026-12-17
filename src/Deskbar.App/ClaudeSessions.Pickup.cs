@@ -81,6 +81,8 @@ public sealed partial class ClaudeSessions
     void PickUp()
     {
         if (!PickUpTasks) return;
+        // Before any gate, so a held task says why it waits even while nothing could start (see SayWhyWaiting).
+        SayWhyWaiting();
         // Asked first, so the reserve blip is noted on every poll pickup runs, as before (see the header).
         var blip = ReserveBlipHoldsPickup();
         if (inFlight.HasValue || draining || scheduler.Now - watchingSince < SessionKeeper.Settle) return;
@@ -147,6 +149,22 @@ public sealed partial class ClaudeSessions
             .Concat(task.WorkspaceId.HasValue ? [FoldersOf(task)] : Array.Empty<IReadOnlyList<string>>())
             .TryFirst(folders => folders.Count == 1)
             .Map(folders => folders[0]);
+
+    // SAY WHY IT WAITS (Deskbar task 33dbf200, TaskPickup.WantedLine): a task pickup holds back for another task's work gets
+    // a line naming that task, and loses it once the hold lifts. Only open tasks, only over an empty line or pickup's own,
+    // and only when the line changes, so a poll writes nothing once the lines are right. RewordStatusLine, not
+    // SetStatusLine: these are Deskbar's words, so they neither move the task's UpdatedAt nor count as a session heard.
+    void SayWhyWaiting() =>
+        tasks.Board.Tasks
+            // A task whose start is already on its way (here or to a server) is left alone: it is no longer waiting, and its
+            // session's join turns whatever line it has into "Working on it." (WorkingLine.For).
+            .Where(task => task.IsOpen && !Starting(task.Id) && !WaitsForServer(task.Id))
+            .Select(task => (Task: task, Line: TaskPickup.WantedLine(tasks.Board, task)))
+            .Where(pick => pick.Line.HasValue)
+            .ToList()
+            .ForEach(pick => tasks.RewordStatusLine(pick.Task.Id, pick.Line.Value)
+                .Tap(() => trace?.Invoke($"claude sessions: pickup line on {pick.Task.Id}: '{pick.Line.Value}'"))
+                .TapError(e => trace?.Invoke($"claude sessions: no pickup line on {pick.Task.Id}: {e}")));
 
     // A task with no one folder: its status line says so, over an empty line only and once. Always false, so the task is
     // skipped and the next one is tried in the same poll.

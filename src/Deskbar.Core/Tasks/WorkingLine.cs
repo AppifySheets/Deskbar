@@ -57,6 +57,8 @@ public static class WorkingLine
                 || waits.StartsWith(UsagePace.ResumeQueuedLine, StringComparison.Ordinal)
                 || waits.StartsWith("Waits for ", StringComparison.Ordinal)
                    && (waits.EndsWith(" to start it.", StringComparison.Ordinal) || waits.EndsWith(" to resume it.", StringComparison.Ordinal)) => Line,
+            // Pickup's own lines ("waits for", "no one folder", Deskbar task 33dbf200): a session joining ends what they say.
+            var pickup when TaskPickup.IsPickupLine(pickup) => Line,
             _ => Maybe<string>.None,
         };
 }

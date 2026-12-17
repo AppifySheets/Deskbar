@@ -314,7 +314,8 @@ public static class TaskTriage
     // One task's line in the prompt: id, status, title, then its status line, or failing that the start of its description.
     static string Line(TaskItem task)
     {
-        var detail = task.StatusLine.Trim() is { Length: > 0 } status ? status : Description(task);
+        // Pickup's own lines say why a task waits, not what it is about (Deskbar task 33dbf200): the description goes instead.
+        var detail = task.StatusLine.Trim() is { Length: > 0 } status && !TaskPickup.IsPickupLine(status) ? status : Description(task);
         var tail = detail.Length > 0 ? $": {Cut(detail, LineLength)}" : "";
         return $"- {task.Id.ToString()[..8]} [{Status(task.Status)}] \"{Cut(task.Title, TitleLength)}\"{tail}";
     }
