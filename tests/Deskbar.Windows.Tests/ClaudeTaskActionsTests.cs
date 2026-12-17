@@ -2320,7 +2320,11 @@ public class ClaudeTaskActionsTests
         Assert.False(page.CanStop);
 
         var stops = 0;
-        mirror.Stoppable!(() => stops++);
+        mirror.Stoppable!(() =>
+        {
+            stops++;
+            return true;
+        });
         rig.Clock.AdvanceBy(1);
         Assert.True(page.CanStop);
 
@@ -2332,6 +2336,22 @@ public class ClaudeTaskActionsTests
         rig.Clock.AdvanceBy(1);
         Assert.Equal(PageRun.StoppedText, page.Failed);
         PageRuns.Shared.Close(page);
+
+        // The run's end wins the race (review): the stop says it stopped nothing, so the page waits for that end and
+        // shows it, never "Stopped" for a run whose output went to the session.
+        rig.Actions.RunCommand(task.Id, new CommandToRun("Get-Date", CommandShell.PowerShell, InPage: true));
+        var raced = PageRuns.Shared.Of(task.Id).Single();
+        var racing = rig.HostedRuns[^1];
+        racing.Stoppable!(() => false);
+        rig.Clock.AdvanceBy(1);
+        raced.Stop();
+        Assert.True(raced.Running);
+        Assert.False(raced.CanStop);
+        racing.Ended(0);
+        rig.Clock.AdvanceBy(1);
+        Assert.Equal(0, raced.ExitCode);
+        Assert.Null(raced.Failed);
+        PageRuns.Shared.Close(raced);
     });
 
     sealed class LaunchComparer : IEqualityComparer<ProgramLaunch>
