@@ -2464,6 +2464,17 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
             RedMains = reds.Where(kv => !watch.RedMains.ContainsKey(kv.Key)).Concat(watch.RedMains).ToDictionary(),
         });
 
+    /// <summary>
+    /// A task's session takes main's fix because its own merge broke main (Deskbar-reports #135, `task red-main take`,
+    /// RepoWatch.TakeRedMain): stores the red main's new owner (saved through RedMainsChanged) and tells the previous owner
+    /// to leave it. The text is the taking session's reply.
+    /// </summary>
+    public Result<string> TakeRedMain(Guid taskId, Maybe<string> repository) =>
+        RepoWatch.TakeRedMain(watch, Board, taskId, repository)
+            .Tap(taken => StoreWatch(taken.State))
+            .Tap(taken => taken.Nudges.ToList().ForEach(watchNudges.OnNext))
+            .Map(taken => taken.Text);
+
     /// <summary>The messages the watch sends to sessions. They leave no thread line, delivered or not.</summary>
     public IObservable<WatchNudge> WatchNudges => watchNudges;
 

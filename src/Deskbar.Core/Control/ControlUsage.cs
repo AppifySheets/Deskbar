@@ -363,6 +363,10 @@ public static class ControlUsage
                 + "      is reported deployed (unless it still has work of its own)"),
             new("task", "fixed-by <id> --session <session>",
                 "the session's own task was fixed by task <id>'s work: the same link, made from the fixed side"),
+            // Deskbar-reports #135: a red run that carried several merges, and this session's merge broke it.
+            new("task", "red-main take [--repo owner/name] --session <session>",
+                "the session's own merge broke main: its task takes main's fix from the task Deskbar named, which is\n"
+                + "      told to leave it. --repo picks the repository when main is red in more than one of the task's"),
             new("task", "comment-settle <comment-id> --session <session>",
                 "settle one of the session's own comments: it stays but folds away in the tasks window. task answered\n"
                 + "      settles the session's comments written since its question was asked; another session's is refused"),

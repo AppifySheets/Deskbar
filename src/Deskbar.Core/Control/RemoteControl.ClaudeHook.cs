@@ -1610,6 +1610,11 @@ public sealed partial class RemoteControl
                 .Bind(o => service.MarkFixedBy(o.Id, t.Id)).Map(() => t))),
             ["fixed-by", var other] => Changed(Own().Bind(t => service.Board.Find(other)
                 .Bind(o => service.MarkFixedBy(t.Id, o.Id)).Map(() => t))),
+            // A RED RUN THAT CARRIED SEVERAL MERGES (Deskbar-reports #135, RepoWatch.TakeRedMain): the session whose merge
+            // changed the failing test takes main's fix from the task Deskbar named, which is told to leave it. Own task
+            // only; --repo picks the repository when main is red in more than one of the task's.
+            ["red-main", "take"] => Own().Bind(t => service.TakeRedMain(t.Id, Maybe<string>.None)).Match(Said, ControlReply.Fail),
+            ["red-main", "take", "--repo", var repository] => Own().Bind(t => service.TakeRedMain(t.Id, repository)).Match(Said, ControlReply.Fail),
             // A session splits its work: a subtask of its own task, or a sibling when its task is already a subtask, and
             // a Claude session starts on it at once unless --no-start says not to (SessionSubtask, task fa056b2f).
             ["subtask", .. var rest] => SessionSubtask(service, session, folder, rest),

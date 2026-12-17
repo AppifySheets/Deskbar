@@ -385,6 +385,96 @@ public sealed class RepoWatchRedMainTests
         Assert.Equal([new StoodDown(ids[2], Pr3) { Merged = true }], waits.State.RedMains[Repository].Told);
     }
 
+    // ONE RUN, SEVERAL MERGES (Deskbar-reports #135): a run that carries two merges ends both follows red before the poll
+    // sees main red. The first stays the breaker and owns the fix, told to check that its merge broke it; the second is told
+    // how to take the fix if its merge did, and waits for the green.
+    [Fact]
+    public void ARunCarryingSeveralMergesKeepsTheFirstBreakerAndTellsTheOthersHowToTake()
+    {
+        var (board, ids) = Board(Pr1, Pr2, Pr3);
+        var head = new FollowedMerge(ids[0], Pr1, "merge1", Now.AddMinutes(-20)) { Base = "main" };
+        var earlier = new FollowedMerge(ids[1], Pr2, "merge2", Now.AddMinutes(-25)) { Base = "main" };
+        var run = new RunFacts("Build", "https://run/9", true, "failure");
+
+        var first = RepoWatch.Follow(RepoWatchState.Empty with { Following = [head, earlier] }, head, [run], Now, board: board);
+        var second = RepoWatch.Follow(first.State, earlier, [run], Now, board: board);
+
+        var breaker = second.State.Breakers[$"{Repository}|main"];
+        Assert.Equal(ids[0], breaker.TaskId);
+        Assert.Equal([new StoodDown(ids[1], Pr2) { Merged = true }], breaker.Others);
+        var told = Assert.Single(second.Nudges).Text;
+        Assert.Contains($"The merge of task {ids[0].ToString()[..8]} \"Task for 1\" failed on main just before this one", told);
+        Assert.Contains("task red-main take --session", told);
+
+        var red = Poll(second.State, board, Open(Pr3, HeadChecks.Pending, RedMain));
+
+        var owner = Assert.Single(red.Nudges);
+        Assert.Equal(ids[0], owner.TaskId);
+        Assert.Contains("One run can carry several merges", owner.Text);
+        Assert.Contains("Until one does, the fix stays yours.", owner.Text);
+        Assert.Equal([new StoodDown(ids[1], Pr2) { Merged = true }], red.State.RedMains[Repository].Told);
+    }
+
+    // The task whose merge did break main takes the fix (report #135): it owns it now, and the task Deskbar had named waits
+    // like any other, told to leave main's failure alone, and hears when main is green.
+    [Fact]
+    public void ATaskWhoseMergeBrokeMainTakesTheFix()
+    {
+        var (board, ids) = Board(Pr1, Pr2, Pr3);
+        var head = new FollowedMerge(ids[0], Pr1, "merge1", Now.AddMinutes(-20)) { Base = "main" };
+        var earlier = new FollowedMerge(ids[1], Pr2, "merge2", Now.AddMinutes(-25)) { Base = "main" };
+        var run = new RunFacts("Build", "https://run/9", true, "failure");
+        var first = RepoWatch.Follow(RepoWatchState.Empty with { Following = [head, earlier] }, head, [run], Now, board: board);
+        var red = Poll(RepoWatch.Follow(first.State, earlier, [run], Now, board: board).State, board, Open(Pr3, HeadChecks.Pending, RedMain));
+
+        var taken = RepoWatch.TakeRedMain(red.State, board, ids[1], Maybe<string>.None).Value;
+
+        var now = taken.State.RedMains[Repository];
+        Assert.Equal(ids[1], now.Owner.Value);
+        Assert.Equal([ids[0]], now.Told.Select(s => s.TaskId));
+        Assert.Contains("You own main's fix now: build failed on main at bad0000", taken.Text);
+        var before = Assert.Single(taken.Nudges);
+        Assert.Equal(ids[0], before.TaskId);
+        Assert.Contains($"task {ids[1].ToString()[..8]} \"Task for 2\" took main's fix", before.Text);
+
+        var green = Poll(taken.State, board, Open(Pr3, HeadChecks.Pending, GreenMain));
+        Assert.Contains("Main is green again", Assert.Single(green.Nudges, n => n.TaskId == ids[0]).Text);
+        Assert.Contains("You owned its fix", Assert.Single(green.Nudges, n => n.TaskId == ids[1]).Text);
+    }
+
+    // Nothing to take where Deskbar knows of no red main in the task's repositories; taking one it owns changes nothing.
+    [Fact]
+    public void TakingTheFixNeedsARedMainInTheTasksRepositories()
+    {
+        var (board, ids) = Board(Pr1, Pr2);
+        Assert.Contains("knows of no red main", RepoWatch.TakeRedMain(RepoWatchState.Empty, board, ids[0], Maybe<string>.None).Error);
+
+        var owned = Poll(Poll(RepoWatchState.Empty, board, Open(Pr1, HeadChecks.Pending, RedMain)).State, board, Open(Pr1, HeadChecks.Failure, RedMain));
+        var again = RepoWatch.TakeRedMain(owned.State, board, ids[0], Maybe<string>.None).Value;
+        Assert.Empty(again.Nudges);
+        Assert.Contains("You own main's fix already", again.Text);
+        Assert.Contains("knows of no red main in other/repo",
+            RepoWatch.TakeRedMain(owned.State, board, ids[0], "other/repo").Error);
+    }
+
+    // A merge followed only after main was already red landed on a red main, so it is not told it may have broke it.
+    [Fact]
+    public void OnlyAMergeFromBeforeTheRedHearsHowToTakeTheFix()
+    {
+        var (board, ids) = Board(Pr1, Pr2, Pr3);
+        var running = Poll(RepoWatchState.Empty, board, Open(Pr1, HeadChecks.Pending, RedMain));
+        var owned = running.State with
+        {
+            RedMains = new Dictionary<string, RedMain> { [Repository] = running.State.RedMains[Repository] with { Owner = ids[0] } },
+        };
+        var run = new RunFacts("Build", "https://run/9", true, "failure");
+        var before = new FollowedMerge(ids[1], Pr2, "merge2", Now.AddMinutes(-20)) { Base = "main" };
+        var after = new FollowedMerge(ids[2], Pr3, "merge3", Now.AddMinutes(5)) { Base = "main" };
+
+        Assert.Contains("task red-main take", Assert.Single(RepoWatch.Follow(owned with { Following = [before] }, before, [run], Now, board: board).Nudges).Text);
+        Assert.DoesNotContain("task red-main take", Assert.Single(RepoWatch.Follow(owned with { Following = [after] }, after, [run], Now, board: board).Nudges).Text);
+    }
+
     // --- THE GH ANSWER ---------------------------------------------------------------------------------------------------
 
     [Fact]
