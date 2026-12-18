@@ -386,7 +386,7 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
     // where those comments stand.
     sealed record IssueDto(string Url, string Side, long? LastComment, bool? Closed, DateTimeOffset? Since = null, bool? Clicked = null,
         bool? Reviews = null, long? LastReview = null, bool? Announced = null, DateTimeOffset? LastLineAt = null, long? LastLineComment = null,
-        bool? FinishTold = null, bool? Withdrawn = null);
+        bool? FinishTold = null, bool? Withdrawn = null, bool? Draft = null);
 
     // TaskItem.DeployRecipe as stored (see the field above). Every part is nullable: the reader fills what it finds and
     // RecipeOf decides whether that is a recipe.
@@ -586,7 +586,7 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             t.AnsweredInReply.HasValue ? t.AnsweredInReply.Value.ToUniversalTime() : null,
             t.FirstWords.Length > 0 ? t.FirstWords : null,
             t.Issues.Count > 0
-                ? t.Issues.Select(i => new IssueDto(i.Link.Url, i.Side switch { IssueSide.Picked => "picked", IssueSide.Author => "author", IssueSide.Asked => "asked", IssueSide.Briefing => "briefing", _ => "filed" }, i.LastComment, i.Closed ? true : null, i.Since, i.Clicked ? true : null, i.Reviews ? true : null, i.LastReview, i.Announced ? true : null, i.LastLineAt, i.LastLineComment, i.FinishTold ? true : null, i.Withdrawn ? true : null)).ToArray()
+                ? t.Issues.Select(i => new IssueDto(i.Link.Url, i.Side switch { IssueSide.Picked => "picked", IssueSide.Author => "author", IssueSide.Asked => "asked", IssueSide.Briefing => "briefing", _ => "filed" }, i.LastComment, i.Closed ? true : null, i.Since, i.Clicked ? true : null, i.Reviews ? true : null, i.LastReview, i.Announced ? true : null, i.LastLineAt, i.LastLineComment, i.FinishTold ? true : null, i.Withdrawn ? true : null, i.Draft)).ToArray()
                 : null,
             t.WaitsForSubtasks ? true : null,
             t.HandedOver.Count > 0
@@ -731,7 +731,7 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             Issues = (d.Issues ?? [])
                 .SelectMany(i => TaskIssues.Thread(i.Url).Take(1).Select(link => new TaskIssue(link,
                     i.Side switch { "picked" => IssueSide.Picked, "author" => IssueSide.Author, "asked" => IssueSide.Asked, "briefing" => IssueSide.Briefing, _ => IssueSide.Filed },
-                    i.LastComment, i.Closed == true, i.Since, i.Clicked == true, i.Reviews == true, i.LastReview, i.Announced == true, i.LastLineAt, i.LastLineComment, i.FinishTold == true, i.Withdrawn == true)))
+                    i.LastComment, i.Closed == true, i.Since, i.Clicked == true, i.Reviews == true, i.LastReview, i.Announced == true, i.LastLineAt, i.LastLineComment, i.FinishTold == true, i.Withdrawn == true, i.Draft)))
                 .DistinctBy(i => i.Link.Key)
                 .ToArray(),
             // Deskbar task a23a93e4: absent, or anything but true, reads as not waiting.
@@ -934,7 +934,9 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
                     // FinishTold: TaskIssue.FinishTold (Deskbar task f1539add), written only when true.
                     Part(entry, "finishTold") is { ValueKind: JsonValueKind.True } ? true : null,
                     // Withdrawn: TaskIssue.Withdrawn (Deskbar-reports #138), written only when true.
-                    Part(entry, "withdrawn") is { ValueKind: JsonValueKind.True } ? true : null)
+                    Part(entry, "withdrawn") is { ValueKind: JsonValueKind.True } ? true : null,
+                    // Draft: TaskIssue.Draft (Deskbar-reports #138), written when set.
+                    Part(entry, "draft") switch { { ValueKind: JsonValueKind.True } => true, { ValueKind: JsonValueKind.False } => false, _ => (bool?)null })
                 : null;
 
         static JsonElement? Part(JsonElement entry, string name) =>
@@ -961,6 +963,7 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
                 if (i.LastLineComment is { } lastLine) writer.WriteNumber("lastLineComment", lastLine);
                 if (i.FinishTold == true) writer.WriteBoolean("finishTold", true);
                 if (i.Withdrawn == true) writer.WriteBoolean("withdrawn", true);
+                if (i.Draft is { } draft) writer.WriteBoolean("draft", draft);
                 writer.WriteEndObject();
             });
             writer.WriteEndArray();

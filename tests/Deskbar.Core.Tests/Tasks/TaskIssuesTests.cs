@@ -125,7 +125,8 @@ public sealed class TaskIssuesTests
     [Fact]
     public void A_picked_pull_request_back_in_draft_is_withdrawn_once()
     {
-        var picked = new TaskIssue(Pr5, IssueSide.Picked, 7, false);
+        // The previous look saw it ready.
+        var picked = new TaskIssue(Pr5, IssueSide.Picked, 7, false, Draft: false);
 
         var step = TaskIssues.Step(picked, PrFacts(true, "jane"), "jane");
 
@@ -135,6 +136,9 @@ public sealed class TaskIssuesTests
         Assert.Contains("is a draft now", TaskIssues.Nudge(Pr5, step));
         Assert.Contains("task answered", TaskIssues.Nudge(Pr5, step));
         Assert.False(TaskIssues.Step(step.Issue, PrFacts(true, "jane"), "jane").Tells);
+        var ready = TaskIssues.Step(step.Issue, PrFacts(false, "jane"), "jane");
+        Assert.True(ready.Returned);
+        Assert.True(ready.ReturnedFromDraft);
     }
 
     [Fact]
@@ -148,6 +152,8 @@ public sealed class TaskIssuesTests
 
         var back = TaskIssues.Step(lost.Issue, PrFacts(false, "JANE"), "Jane");
         Assert.True(back.Returned);
+        // Back by re-assignment, not out of draft: the inbox wakes the task for that itself.
+        Assert.False(back.ReturnedFromDraft);
         Assert.False(back.Issue.Withdrawn);
         Assert.Contains("assigned again", TaskIssues.Nudge(Pr5, back));
     }
@@ -157,10 +163,25 @@ public sealed class TaskIssuesTests
     {
         // Assignees never read: not an unassignment.
         Assert.False(TaskIssues.Step(new TaskIssue(Pr5, IssueSide.Picked, 7, false), new IssueFacts(false, "", []), "jane").Withdrew);
-        // First look (no mark yet): adopted silently, still remembered.
-        var first = TaskIssues.Step(new TaskIssue(Pr5, IssueSide.Picked, null, false), PrFacts(true, "jane"), "jane");
+        // First look (no mark yet, Since set as every take sets it): adopted silently. A draft taken as a draft is not
+        // withdrawn; an unassignment found there is remembered without a word.
+        var since = DateTimeOffset.Parse("2026-12-18T10:00:00Z");
+        var first = TaskIssues.Step(new TaskIssue(Pr5, IssueSide.Picked, null, false, since), PrFacts(true, "jane"), "jane");
         Assert.False(first.Tells);
-        Assert.True(first.Issue.Withdrawn);
+        Assert.False(first.Issue.Withdrawn);
+        Assert.True(first.Issue.Draft);
+        var gone = TaskIssues.Step(new TaskIssue(Pr5, IssueSide.Picked, null, false, since), PrFacts(false, "bob"), "jane");
+        Assert.False(gone.Tells);
+        Assert.True(gone.Issue.Withdrawn);
+        // A draft never recorded (a task from before this) is not read as going back to draft.
+        Assert.False(TaskIssues.Step(new TaskIssue(Pr5, IssueSide.Picked, 7, false), PrFacts(true, "jane"), "jane").Withdrew);
+        // Ready again after being taken as a draft, then back to draft: withdrawn.
+        var ready = TaskIssues.Step(first.Issue, PrFacts(false, "jane"), "jane");
+        Assert.False(ready.Tells);
+        Assert.True(TaskIssues.Step(ready.Issue, PrFacts(true, "jane"), "jane").Withdrew);
+        // The user's own pull request, self-assigned for their Claude: never a review, so never withdrawn.
+        var own = new IssueFacts(false, "", []) { Draft = true, Assignees = [], AssigneesRead = true, Author = "jane" };
+        Assert.False(TaskIssues.Step(new TaskIssue(Pr5, IssueSide.Picked, 7, false, Draft: false), own, "Jane").Withdrew);
         // A clicked pull request, an asked one and a picked issue are not reviews by assignment.
         Assert.False(TaskIssues.Step(new TaskIssue(Pr5, IssueSide.Picked, 7, false, Clicked: true), PrFacts(true), "jane").Withdrew);
         Assert.False(TaskIssues.Step(new TaskIssue(Pr5, IssueSide.Asked, 7, false), PrFacts(true), "jane").Withdrew);
