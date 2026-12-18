@@ -16,7 +16,7 @@ public sealed record ThreadFacts(string Title, string Body, string Author, strin
 
     /// <summary>
     /// Whether the thread is the inbox's to give (spec "The button", step 4): it is open, has the `claude` label, and either it is an
-    /// issue nobody is assigned to (<see cref="IsIntake"/>), or <paramref name="login"/> is its ONLY assignee.
+    /// issue nobody is assigned to (<see cref="IsIntake"/>), or <paramref name="login"/> is among its assignees.
     /// </summary>
     // One rule for both ends of a click-made task, so they cannot drift: the click marks the task Unclaimed with it
     // (TaskFromThread), and Start's claim reads the thread again with it (ClaudeInbox.ClaimForStart), since the thread may

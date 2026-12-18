@@ -503,7 +503,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // about: put your questions on the thread". It did exactly that: it questioned the author on the thread and never
     // gave the user a verdict, where the inbox's own take would have had it review the diff and ask the user approve or
     // request changes (SessionBriefing.ColleagueHint). So when the thread is free for Claude (ThreadFacts.FreeForClaude:
-    // labelled and assigned to this login alone, or a team intake issue), which is exactly the case the inbox would have
+    // labelled and assigned to this login, alone or with others, or a team intake issue), which is exactly the case the inbox would have
     // taken, the take marks it as the inbox does: not Clicked, and Reviews when it is another login's pull request. A
     // click on anything else (someone else's pull request, nobody's request) is still the user asking its owner.
     // `sharedId`: as TakeThread's (Deskbar task 5af45e5c), the colleague's task id the new one is made with.

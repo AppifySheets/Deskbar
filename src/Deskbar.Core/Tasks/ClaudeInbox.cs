@@ -427,9 +427,18 @@ public sealed class ClaudeInbox : IDisposable
     // The thread as the claim steps need it, from the read; its updated_at is unknown here and only matters to a refusal
     // remembered for the ticks, which then never matches a real one and costs nothing. Winning settles this PC's memory of
     // the thread and nothing else: the task exists, and Start starts it.
+    // The thread counts as Intake (Contested: another login's claim stops this PC) on an intake issue, and also when it is
+    // no longer this login's to give (posts false: assigned only to others since the click, its label gone, or closed).
+    // Review of Deskbar task 443a40f4: a colleague who took an intake issue between the click and the press has assigned
+    // themselves and claimed it, so the issue no longer reads as intake; without this their claim would not count and Start
+    // would run a second Claude on a thread theirs already works. Intake is otherwise only read where `posts` is true
+    // (SelfAssigned) or by the inbox's own Won, which Start never reaches, so the flag changes nothing else here.
     IObservable<ClaimOutcome> ClaimingForStart(Guid taskId, IssueLink link, ThreadFacts facts, string who) =>
-        Claiming(new InboxThread(link, facts.Title, facts.Body, facts.Author, facts.Association, tasks.CurrentTime(), facts.IsIntake(link)),
-            Maybe<InboxStep.TakeAgain>.None, who, posts: facts.FreeForClaude(link, who), won: _ => Claimed(taskId, link, facts.FreeForClaude(link, who)));
+        ClaimingForStart(taskId, link, facts, who, free: facts.FreeForClaude(link, who));
+
+    IObservable<ClaimOutcome> ClaimingForStart(Guid taskId, IssueLink link, ThreadFacts facts, string who, bool free) =>
+        Claiming(new InboxThread(link, facts.Title, facts.Body, facts.Author, facts.Association, tasks.CurrentTime(), facts.IsIntake(link) || !free),
+            Maybe<InboxStep.TakeAgain>.None, who, posts: free, won: _ => Claimed(taskId, link, free));
 
     // Start's claim won (ClaimingForStart). `free` is whether this claim was the inbox's to make (ThreadFacts.FreeForClaude),
     // that is, whether it posted or assigned this login at all.
@@ -566,7 +575,7 @@ public sealed class ClaudeInbox : IDisposable
     Standing StandingOf(InboxThread thread, IssueFacts facts, string who)
     {
         var mine = MyClaims(thread, facts);
-        var earliest = InboxRules.EarliestClaim(facts.Comments, who, Main(), Contested(thread));
+        var earliest = InboxRules.EarliestClaim(facts.Comments, who, Main(), Contested(thread, who));
         // This PC's own claims the look SHOWS count whatever their author and association (found by machine id): with the
         // login rule above this matters only for a claim this PC posted under a login it no longer runs as. Rivals under
         // another login still need to be trusted. Without this the standing stayed Unseen for good, two calls a minute.
@@ -591,7 +600,13 @@ public sealed class ClaudeInbox : IDisposable
     // word for it (no assignee when listed), or this PC's own self-assignment this run: the claim's next look, a tick later,
     // lists the issue among the assigned ones, where Intake is false. A thread assigned to this login by someone else is
     // this person's to answer, however many others it is assigned to, so only this login's other PCs compete for it.
-    bool Contested(InboxThread thread) => thread.Intake || selfAssigned.Contains(thread.Link.Key);
+    // The memory is lost on a restart, and a lost intake issue whose unassignSelf failed stays assigned to this login, so
+    // the assignment's own events are asked too (review of this change): a thread this login assigned ITSELF to (the
+    // gate's AssignerOf answer, `assigners`) is an intake issue it took, and a colleague's earlier claim still wins it.
+    bool Contested(InboxThread thread, string who) =>
+        thread.Intake
+        || selfAssigned.Contains(thread.Link.Key)
+        || (assigners.TryGetValue(thread.Link.Key, out var assigner) && string.Equals(assigner, who, StringComparison.OrdinalIgnoreCase));
 
     bool IsMine(IssueComment comment) => InboxRules.ClaimOf(comment.Body).Map(id => id == machineId).GetValueOrDefault(false);
 
@@ -742,7 +757,7 @@ public sealed class ClaudeInbox : IDisposable
     {
         var key = thread.Link.Key;
         var mine = MyClaims(thread, facts);
-        var winner = InboxRules.EarliestClaim(facts.Comments, who, Main(), Contested(thread));
+        var winner = InboxRules.EarliestClaim(facts.Comments, who, Main(), Contested(thread, who));
         // Two PCs on ONE login share the assignee: when the winning claim is written under this very login, the
         // assignment is the winner's too, so the loser keeps its hands off it. Only a rival login's win takes it back.
         var unassign = selfAssigned.Remove(key)
