@@ -343,7 +343,42 @@ public partial class TasksWindow : Window
     int pressClicks;
     DateTime linesChangedAt = DateTime.MinValue;
 
-    bool ClickIgnored() => DoubleClickIgnored() || ClickClock() - linesChangedAt < RepaintGrace;
+    // A PAGE'S BUTTONS TAKE THE PAGE'S OWN HALF SECOND (Deskbar task 3593544c, "i had to click this pc only 3 times
+    // before it was recognized": an answer button under a question). While a page is open (a task's, the manager's, or a
+    // task window's), the list is out of sight behind it, yet its lines kept moving with every session at work, and each
+    // move started the guard below for every button on the page: the answer buttons, Close task, the header's icons, the
+    // links. With many sessions at work that dropped click after click on a page where nothing had moved. A page's
+    // buttons move only when the page does, so while one is open the guard reads when the PAGE last changed
+    // (pageMovedAt): its own task's drawn state or layout (PagePlacesKey, in DrawRows), or the transcript poll growing
+    // the chat or the docked parts under a page held at its end (ApplyTranscript).
+    DateTime pageMovedAt = DateTime.MinValue;
+    string pagePlaces = "";
+
+    bool ClickIgnored() => DoubleClickIgnored() || ClickClock() - (OnInboxPage ? pageMovedAt : linesChangedAt) < RepaintGrace;
+
+    // Everything that decides where things sit on the open page, "" with none open: which page, the page's own task as
+    // the List's signature reads it plus its thread's layout (comments shown, unfolded, links, subtasks), the page's own
+    // signature (its stack, chips, brief, cards, answers, unread and places, terminal tab), the manager page's, and the
+    // window state that opens boxes in it (a rename, an edited comment, a link picker, the subtask box, dragged heights,
+    // runs). Nothing from the other tasks in the list, which is the point.
+    string PagePlacesKey(TasksView view) =>
+        !OnInboxPage ? ""
+        : string.Join('\u0001',
+            $"{inboxPage}{managerPage}{inboxTab}",
+            string.Join('\u0002', AllRows(view).Where(r => r.Id == inboxPage).Select(r => ListRowSignature(r) + "\u0003" + ThreadLayoutKey(r))),
+            InboxPageSignature(view),
+            ManagerPageSignature(),
+            $"{renaming}{editingComment}{linking}{subtaskUnder}",
+            BodyHeightsSignature,
+            PageRunsSignature);
+
+    // The page moved: its guard starts now (pageMovedAt).
+    void NotePageMoved(string key)
+    {
+        if (key == pagePlaces) return;
+        pagePlaces = key;
+        pageMovedAt = ClickClock();
+    }
 
     // A CLICK ON A LINE IS DROPPED ONLY WHEN THAT LINE MOVED (Deskbar task 929c1ed3, "some clicks on the inbox items ...
     // are missed"). The guard above starts its half second on any change of the lines on show, anywhere in the list. With
@@ -686,6 +721,9 @@ public partial class TasksWindow : Window
         keyboardWasIn = commentBoxes.FirstOrDefault(pair => pair.Value.IsKeyboardFocusWithin).Key;
         caretWas = keyboardWasIn != Guid.Empty ? commentBoxes[keyboardWasIn].CaretIndex : 0;
         RememberDialogFocus();
+        // The open page's own half second (pageMovedAt, Deskbar task 3593544c): before either path below, so the manager's
+        // docked window, whose page is all it draws, keys on its page's signature the same way.
+        NotePageMoved(ManagerOnly ? ManagerOnlySignature() : PagePlacesKey(view));
         // The manager's docked window (task 71aae045, TasksWindow.ManagerPage.cs): its page and nothing else, before any of
         // the list's work below. The click guard's key in particular (review finding): computed from rows this window never
         // shows, it would restart the half second in which the chat's buttons ignore clicks.

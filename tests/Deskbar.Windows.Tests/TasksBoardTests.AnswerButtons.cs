@@ -99,3 +99,59 @@ public partial class TasksBoardTests
         Assert.IsType<WrapPanel>(Inside(row).OfType<WrapPanel>().First());
     });
 }
+
+// Deskbar task 3593544c ("i had to click this pc only 3 times before it was recognized"): with a page open, the list's
+// lines move behind it as other sessions work, and each move used to start the half second in which every button on the
+// page ignores a click. The page's buttons now take only the page's own moves (TasksWindow.pageMovedAt).
+public partial class TasksBoardTests
+{
+    // Right after another task's line changed in the list behind the page, an answer click still posts. Fails on the whole
+    // list's guard (ClickIgnored reading linesChangedAt).
+    [Fact]
+    public void An_answer_click_posts_right_after_a_line_moved_behind_the_page() => StaThread.Run(() =>
+    {
+        var clock = ClickStart;
+        using var t = Build(clickClock: () => clock);
+        var id = t.Tasks.Create("Ship the fix", t.Gepha, Session("s1")).Value.Id;
+        Assert.True(t.Tasks.Ask(id, "OK to merge?", "s1", Answers).IsSuccess);
+        t.Controller.Show();
+        ChooseInbox(t);
+        clock = clock.AddSeconds(2);
+        Click(LineOf(t.Window, id));
+        Assert.Equal(id, t.Window.InboxPageShown);
+        clock = clock.AddSeconds(2);
+
+        // Another task starts asking: a new line in the list under the page, drawn at this very moment.
+        var other = t.Tasks.Create("Another task", t.Gepha, Session("s2")).Value.Id;
+        Assert.True(t.Tasks.Ask(other, "Which branch?", "s2", ["main", "release"]).IsSuccess);
+        Assert.Equal(id, t.Window.InboxPageShown);
+
+        Click(ButtonNamed(AnswerRow(t), Answers[0]));
+
+        Assert.Contains(t.Tasks.Board.Tasks.Single(x => x.Id == id).Comments, c => c.Markdown == Answers[0] && c.SessionId.HasNoValue);
+    });
+
+    // The page's own guard still holds: right after the page itself opened, a click on an answer is not trusted, and the
+    // same click half a second later is.
+    [Fact]
+    public void An_answer_click_right_after_the_page_opened_waits_out_the_half_second() => StaThread.Run(() =>
+    {
+        var clock = ClickStart;
+        using var t = Build(clickClock: () => clock);
+        var id = t.Tasks.Create("Ship the fix", t.Gepha, Session("s1")).Value.Id;
+        Assert.True(t.Tasks.Ask(id, "OK to merge?", "s1", Answers).IsSuccess);
+        t.Controller.Show();
+        ChooseInbox(t);
+        clock = clock.AddSeconds(2);
+        Click(LineOf(t.Window, id));
+        Assert.Equal(id, t.Window.InboxPageShown);
+        var comments = t.Tasks.Board.Tasks.Single(x => x.Id == id).Comments.Count;
+
+        Click(ButtonNamed(AnswerRow(t), Answers[0]));
+        Assert.Equal(comments, t.Tasks.Board.Tasks.Single(x => x.Id == id).Comments.Count);
+
+        clock = clock.AddSeconds(1);
+        Click(ButtonNamed(AnswerRow(t), Answers[0]));
+        Assert.Contains(t.Tasks.Board.Tasks.Single(x => x.Id == id).Comments, c => c.Markdown == Answers[0] && c.SessionId.HasNoValue);
+    });
+}
