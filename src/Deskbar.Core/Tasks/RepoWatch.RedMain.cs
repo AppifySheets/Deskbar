@@ -59,6 +59,32 @@ public static partial class RepoWatch
     // The check runs of main's head that failed.
     static IReadOnlyList<MainCheck> FailedOn(MainFacts main) => main.Checks.Where(c => c.State == CheckState.Failed).ToArray();
 
+    // THE COMMIT A CHECK RAN ON (task b2b6e226's review). main.Checks can hold a check from a commit below the head (the
+    // head did not run it, MainOf), and three rules must not mistake the head for that commit:
+    //   * the red main's Head (and so the texts' "failed on main at ...", and the stale red's "same head" test in RedStep)
+    //     is the newest commit whose run FAILED, not a docs-only commit on top of it, or a restart would see the red afresh
+    //     and tell the owner again (report #80's repeat);
+    //   * redNow (MainStep) is main's head failing ITS OWN run: a merge sitting on a red run it is not part of was not
+    //     tested by that run (task 60b2b3bd's plain wait text);
+    //   * a fix "landed and main is still red" only when a failed run ran on the fix's merge commit or above it
+    //     (FixLanded): a fix whose Build has not been registered yet, or that touches no path the Build runs on, borrows
+    //     the old red run, which says nothing about the fix.
+    static string RanOn(MainFacts main, MainCheck check) => check.Commit is { Length: > 0 } oid ? oid : main.Head;
+
+    // The newest commit with a failed run: FailedOn keeps the head's own checks first, then the borrowed ones newest first.
+    static string RedAt(MainFacts main, IReadOnlyList<MainCheck> failed) => RanOn(main, failed[0]);
+
+    // How far below the head a commit is in main's last commits (MainFacts.Recent): 0 for the head, MaxValue for one older
+    // than those (or for any commit but the head in an answer without history).
+    static int Depth(MainFacts main, string oid) =>
+        oid == main.Head ? 0
+        : main.Recent.Select((c, i) => (c.Oid, i)).FirstOrDefault(x => x.Oid == oid) is { Oid: not null } found ? found.i
+        : int.MaxValue;
+
+    // Whether one of main's failed runs tested this merge commit: it ran on that commit or one above it.
+    static bool FailedAtOrAbove(MainFacts main, string mergeCommit) =>
+        FailedOn(main).Any(c => Depth(main, RanOn(main, c)) <= Depth(main, mergeCommit));
+
     // Main is green again for this red main: nothing failed on the head, and one of the checks that went red passed there.
     // Requiring the same check is what keeps a docs-only merge (build skipped) from calling main green.
     static bool GreenFor(RedMain red, MainFacts main) =>
@@ -149,9 +175,12 @@ public static partial class RepoWatch
     // another pull request. A fix the owner did not open (ViewerDidAuthor) is not its fix; a merge before main went red
     // cannot be one.
     static IReadOnlyList<PullFacts> FixLanded(RedMain red, Guid owner, IReadOnlyList<(TaskItem Task, PullRequestLink Link)> flying,
-        IReadOnlyList<PullFacts> facts) =>
+        IReadOnlyList<PullFacts> facts, MainFacts main) =>
         facts
             .Where(f => f.State == PullRequestState.Merged && f.BaseRef == red.Branch && f.ViewerDidAuthor && f.MergedAt is { } at && at > red.At
+                // A failed run that tested the fix (task b2b6e226's review, RanOn): not an older red run a commit that ran
+                // nothing borrowed. Without a known merge commit the fix is taken to be older than main's last commits.
+                && FailedAtOrAbove(main, f.MergeCommit.GetValueOrDefault(""))
                 // Opened after main went red too (review finding), as FixOpen dates its pull request: a feature the
                 // owner opened before is no fix. Merges the owner already heard about as its own are in Landed (below).
                 && f.CreatedAt is { } opened && opened > red.At
@@ -287,7 +316,8 @@ public static partial class RepoWatch
         var step = RedStep(state, board, repository, main, flying, facts, toldNow, now);
         if (step.Red.HasNoValue) return step;
         // redNow: main's head failed in this poll, so the run that is red tested every merge this answer reports (task 60b2b3bd).
-        var redNow = main.HasValue && FailedOn(main.Value).Count > 0;
+        // Its OWN run (task b2b6e226's review, RanOn): a red run borrowed from below the head did not test the head's merge.
+        var redNow = main.HasValue && FailedOn(main.Value).Any(c => RanOn(main.Value, c) == main.Value.Head);
         var (red, blocked) = ReleaseBlocked(state, board, repository, step.Red.Value, flying, facts, step.Nudges.Select(n => n.TaskId).ToHashSet(), redNow, now);
         return new(red, [.. step.Nudges, .. blocked], step.Breakers);
     }
@@ -315,7 +345,7 @@ public static partial class RepoWatch
         var fresh = state.LastSuccess.TryGetValue(repository, out var last) && now - last <= RedMainFresh;
         var afresh = known.HasValue
             && (known.Value.Branch != head.Branch
-                || !fresh && failed.Count > 0 && (head.Head != known.Value.Head || !failed.Any(c => known.Value.Checks.Contains(c.Name))));
+                || !fresh && failed.Count > 0 && (RedAt(head, failed) != known.Value.Head || !failed.Any(c => known.Value.Checks.Contains(c.Name))));
         var was = afresh ? Maybe<RedMain>.None : known;
         var earlier = afresh ? known.Value.Told : [];
         // A main seen passing with nothing failing clears its branch's breaker (review finding): a merge whose run failed
@@ -332,7 +362,8 @@ public static partial class RepoWatch
             {
                 // A newer red head: the latest failure is the one to look at. The checks add up, so main is green only once
                 // one of them passes with nothing failing.
-                Head = failed.Count > 0 ? head.Head : red.Head,
+                // The commit whose run failed (RedAt), not a docs-only commit on top of it (task b2b6e226's review).
+                Head = failed.Count > 0 ? RedAt(head, failed) : red.Head,
                 Url = failed.Count > 0 ? failed[0].Url : red.Url,
                 Checks = red.Checks.Concat(failed.Select(c => c.Name)).Distinct().ToValueList(),
             };
@@ -341,7 +372,7 @@ public static partial class RepoWatch
                 var ownerId = carried.Owner.Value;
                 // THE OWNER'S FIX LANDED AND MAIN IS STILL RED (report #122): told once per fix; the newer news replaces a
                 // held nudge, since it says everything the older one did. Nothing landed: a held nudge goes out as before.
-                var landed = failed.Count > 0 ? FixLanded(carried, ownerId, flying, facts) : [];
+                var landed = failed.Count > 0 ? FixLanded(carried, ownerId, flying, facts, head) : [];
                 var marked = carried with { Landed = carried.Landed.Concat(landed.Select(f => f.Link.Key)).Distinct().ToValueList() };
                 var text = landed.Count > 0 ? Maybe.From(StillRedText(marked, landed, SharerWords(board, marked))) : carried.Held;
                 return text.HasNoValue ? new(marked, [], breakers)
@@ -409,9 +440,9 @@ public static partial class RepoWatch
         var firstFailing = alreadyFailing.Select(x => x.Task.Id).Where(id => CanOwn(board, id)).Select(id => Maybe.From(id)).FirstOrDefault();
         var owner = breaker.HasValue ? breaker : broke.HasValue ? broke.Value.TaskId : awaits.HasValue ? Maybe<Guid>.None : firstFailing;
         var waiting = alreadyFailing.Where(x => x.Task.Id != owner.GetValueOrDefault() && x.Task.Id != awaits.GetValueOrDefault()).ToArray();
-        var started = new RedMain(head.Branch, head.Head, failed.Select(c => c.Name).Distinct().ToValueList(), failed[0].Url, now)
+        var started = new RedMain(head.Branch, RedAt(head, failed), failed.Select(c => c.Name).Distinct().ToValueList(), failed[0].Url, now)
         {
-            Head = head.Head,
+            Head = RedAt(head, failed),
             Owner = owner,
             Awaits = awaits,
             // The tasks waiting on an older red main seen afresh (above) keep waiting, now for this one's green.
@@ -523,7 +554,9 @@ public static partial class RepoWatch
     static IReadOnlyList<WatchNudge> GreenNudges(TaskBoard board, RedMain red, MainFacts head)
     {
         var passed = Joined(red.Checks.Where(n => head.Checks.Any(c => c.Name == n && c.State == CheckState.Passed)).ToArray());
-        var green = $"Main is green again: {passed} passed on {red.Branch} at {Short(head.Head)}.";
+        // The commit whose run passed (RanOn, task b2b6e226's review): a docs-only head on top of it ran nothing.
+        var at = head.Checks.FirstOrDefault(c => c.State == CheckState.Passed && red.Checks.Contains(c.Name)) is { } pass ? RanOn(head, pass) : head.Head;
+        var green = $"Main is green again: {passed} passed on {red.Branch} at {Short(at)}.";
         var waiting = red.Told
             .Where(s => IsFlying(board, s.TaskId))
             .GroupBy(s => s.TaskId)
@@ -933,7 +966,11 @@ public static partial class RepoWatch
     // checks alone, as before.
     static MainFacts MainOf(string branch, string head, ValueList<MainCheck> own, IReadOnlyList<RecentCommit> below) =>
         new(branch, head, own
-            .Concat(below.SelectMany(c => c.Checks).Where(c => own.All(o => o.Name != c.Name)).DistinctBy(c => c.Name))
+            // Each borrowed check names its commit (MainCheck.Commit): the red main's head, the green text, whether a merge
+            // is carried by the red run and whether the head itself is red all depend on WHICH commit ran it (review of
+            // task b2b6e226: without it a commit that ran nothing was named as the one that failed).
+            .Concat(below.SelectMany(c => c.Checks.Select(check => check with { Commit = c.Oid }))
+                .Where(c => own.All(o => o.Name != c.Name)).DistinctBy(c => c.Name))
             .ToValueList())
         {
             Recent = below.Prepend(new RecentCommit(head, own)).ToValueList(),
@@ -1001,7 +1038,14 @@ public sealed record MainFacts(string Branch, string Head, ValueList<MainCheck> 
 public sealed record RecentCommit(string Oid, ValueList<MainCheck> Checks);
 
 /// <summary>One check run or commit status on main's head; <see cref="Url"/> is the failed job's page.</summary>
-public sealed record MainCheck(string Name, string Url, CheckState State);
+public sealed record MainCheck(string Name, string Url, CheckState State)
+{
+    /// <summary>
+    /// The commit the check ran on when it is not main's head (task b2b6e226, MainOf): a check the head did not run, taken
+    /// from a commit below it. Empty for the head's own checks and for a merge commit's (RepoWatch.RanOn reads it).
+    /// </summary>
+    public string Commit { get; init; } = "";
+}
 
 /// <summary>A check on main's head, folded: still running, passed, failed (a red conclusion), or anything else (cancelled, skipped).</summary>
 public enum CheckState { Running, Passed, Failed, Other }
