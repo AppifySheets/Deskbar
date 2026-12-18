@@ -187,8 +187,10 @@ public sealed class SessionMover : IDisposable
     static readonly TimeSpan AfterTurnWithin = TimeSpan.FromMinutes(30);
 
     readonly System.Reactive.Concurrency.IScheduler? ui;
-    // The queued moves by task: where to, and until when the turn may take to end (UI thread).
-    ImmutableDictionary<Guid, (string Where, DateTimeOffset Until)> afterTurn = ImmutableDictionary<Guid, (string, DateTimeOffset)>.Empty;
+    // The queued moves by task: where to, the target's label for the thread's lines ("This PC", not "here"), and until
+    // when the turn may take to end (UI thread).
+    ImmutableDictionary<Guid, (string Where, string Label, DateTimeOffset Until)> afterTurn =
+        ImmutableDictionary<Guid, (string, string, DateTimeOffset)>.Empty;
 
     /// <summary>Whether a session waits for its turn to end to be moved (App's restart holds: the queue is not saved).</summary>
     public bool HasQueuedMoves => !afterTurn.IsEmpty;
@@ -199,22 +201,38 @@ public sealed class SessionMover : IDisposable
     /// <summary>
     /// `task restart &lt;id&gt; --on &lt;where&gt; --after-turn`: the move at once when Claude is not in a turn on the session,
     /// otherwise queued until the turn ends (see above). Every other refusal answers at once, as Restart's does.
+    /// <paramref name="byUser"/>: the "Restart on" menu, his click (Deskbar task cb18e0a0), so the thread says he asked
+    /// for it, not the session.
     /// </summary>
-    public Result<string> RestartAfterTurn(TaskItem task, string where)
+    // THE MENU WAITS FOR THE TURN TOO (Deskbar task cb18e0a0). "Restart on" used to refuse a session in a turn with
+    // SessionMove.InTurnRefusal ("Stop it, or wait for the turn to end, then restart it"), which left him to watch for
+    // the turn's end and click again. He asked: "it should take to the other pc once claude's turn is done". So the menu
+    // queues the move the way `--after-turn` does, and the same poll makes it once the turn has ended; a refusal at that
+    // point (work not pushed, say) lands in the thread with its reason, as every move's does. Clicking another machine
+    // while one is queued replaces it (the queue is keyed by task).
+    public Result<string> RestartAfterTurn(TaskItem task, string where, bool byUser = false)
     {
         if (ui is null) return Restart(task, where);
         var begun = Begin(task, where);
         if (begun.IsSuccess || begun.Error != SessionMove.InTurnRefusal) return begun.Map(b => b.Answer);
-        afterTurn = afterTurn.SetItem(task.Id, (where, ui.Now + AfterTurnWithin));
         // Said by the target's label ("This PC" or the server's name), not the word typed: "restarts the session on here"
         // read as nonsense in the queued answer (Deskbar-reports #140). Begin got as far as the turn, so the word resolved.
         var session = SessionMove.SessionOf(task).Value;
         var label = SessionMove.Resolve(where, session.Host, link.Servers, ThisPc.Running([])).Map(t => t.Label).GetValueOrDefault(where);
+        // A second click on the machine already queued (review of task cb18e0a0): nothing new to say, no second hold sent,
+        // and the deadline stays where the first click put it.
+        if (afterTurn.TryGetValue(task.Id, out var queued) && queued.Where.Equals(where, StringComparison.OrdinalIgnoreCase))
+            return Result.Success($"Queued already: once Claude's turn ends, Deskbar restarts the session on {label}.");
+        afterTurn = afterTurn.SetItem(task.Id, (where, label, ui.Now + AfterTurnWithin));
         trace($"session mover: {task.Id} moves to {label} once its turn ends");
-        Say(task.Id, $"The session asked to move to {label} once its turn ends; Deskbar restarts it there with its conversation.");
+        Say(task.Id, byUser
+            ? $"Claude is in a turn, so the session moves to {label} once the turn ends; Deskbar restarts it there with its conversation."
+            : $"The session asked to move to {label} once its turn ends; Deskbar restarts it there with its conversation.");
         ServerHold(task.Id, session, "");
-        return Result.Success($"Queued: once this turn ends, Deskbar restarts the session on {label} with its conversation. "
-                              + "Commit and push your work if you have not, then end your turn now.");
+        return Result.Success(byUser
+            ? $"Queued: once Claude's turn ends, Deskbar restarts the session on {label} with its conversation."
+            : $"Queued: once this turn ends, Deskbar restarts the session on {label} with its conversation. "
+              + "Commit and push your work if you have not, then end your turn now.");
     }
 
     // THE SERVER HOLDS THE SESSION'S WAITER FOR THE MOVE (Deskbar-reports #140, #141 and #142; CommentInbox.Leaving.cs has
@@ -247,7 +265,7 @@ public sealed class SessionMover : IDisposable
 
     void DueAfterTurn()
     {
-        foreach (var (taskId, (where, until)) in afterTurn.ToList())
+        foreach (var (taskId, (where, label, until)) in afterTurn.ToList())
         {
             var task = tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId);
             if (task is null || !task.IsOpen)
@@ -261,10 +279,10 @@ public sealed class SessionMover : IDisposable
             if (begun.IsFailure && begun.Error == SessionMove.InTurnRefusal)
             {
                 if (ui!.Now < until) continue;
-                Say(taskId, $"The session was not restarted on {where}: its turn did not end within {AfterTurnWithin.TotalMinutes:0} minutes.");
+                Say(taskId, $"The session was not restarted on {label}: its turn did not end within {AfterTurnWithin.TotalMinutes:0} minutes.");
             }
             else if (begun.IsFailure)
-                Say(taskId, $"The session was not restarted on {where}: {begun.Error}");
+                Say(taskId, $"The session was not restarted on {label}: {begun.Error}");
             // Dropped without beginning: the hold goes (a move that began releases it itself when it fails, in Move).
             if (begun.IsFailure) SessionMove.SessionOf(task).Tap(s => ServerHold(taskId, s, HostedActKind.ReleaseHold));
             // Begun: the move's own steps and outcome land in the thread from here, as for any restart.

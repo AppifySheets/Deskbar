@@ -4775,9 +4775,10 @@ public partial class App : Application
                 endable: task => claudeActions?.Endable(task).Count ?? 0,
                 endSessions: (task, session) => claudeActions?.EndSessions(task, session) ?? Result.Failure<int>(ClaudeActionsNotReady),
                 // "Restart on" in both "⋯" menus (server-first placement PR 3b), the twin of `task restart <id> --on <where>`: the
-                // machines the task's latest session can move to now, and the move.
+                // machines the task's latest session can move to now, and the move. A session in a turn is not refused: the
+                // move waits for the turn to end, as `task restart --after-turn` does (Deskbar task cb18e0a0).
                 restartTargets: task => sessionMover?.Targets(task) ?? [],
-                restartOn: (task, where) => sessionMover?.Restart(task, where) ?? Result.Failure<string>("Sessions can move to another machine only while the remote link runs."),
+                restartOn: (task, where) => sessionMover?.RestartAfterTurn(task, where, byUser: true) ?? Result.Failure<string>("Sessions can move to another machine only while the remote link runs."),
                 // "Start on" in both "⋯" menus (server-first placement PR 4), the twins of
                 // `task start <id> --on <where>`: the paired servers its list is made from.
                 pairedServers: () => remoteLink?.Servers ?? [],
