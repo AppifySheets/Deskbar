@@ -212,10 +212,9 @@ public sealed class SessionMover : IDisposable
         var label = SessionMove.Resolve(where, session.Host, link.Servers, ThisPc.Running([])).Map(t => t.Label).GetValueOrDefault(where);
         trace($"session mover: {task.Id} moves to {label} once its turn ends");
         Say(task.Id, $"The session asked to move to {label} once its turn ends; Deskbar restarts it there with its conversation.");
-        HoldThere(task.Id, session);
+        ServerHold(task.Id, session, "");
         return Result.Success($"Queued: once this turn ends, Deskbar restarts the session on {label} with its conversation. "
-                              + "Commit and push your work if you have not, then end your turn now. Comments that reach you before "
-                              + "then wait for the move: you read them on the other machine.");
+                              + "Commit and push your work if you have not, then end your turn now.");
     }
 
     // THE SERVER HOLDS THE SESSION'S WAITER FOR THE MOVE (Deskbar-reports #140, #141 and #142; CommentInbox.Leaving.cs has
@@ -225,16 +224,21 @@ public sealed class SessionMover : IDisposable
     // server is told now, and its waiter leaves those words for the leave act, which hands them back for the resume
     // (HostedActDone.Unread, ResumeWithUnread). Only to a server that offers it; an older one is not asked, and the move
     // then waits for whatever turn those words start, as before. Never fails the queue: a hold that did not go is traced.
-    void HoldThere(Guid taskId, TaskSession session)
+    //
+    // The same act, with its Text, also takes the hold away when the move is off (HostedActKind.ReleaseHold: the queue was
+    // dropped, or the move failed), and drops the server's copy of the unread words once the session resumed elsewhere
+    // with them (HostedActKind.ForgetUnread).
+    void ServerHold(Guid taskId, TaskSession session, string text)
     {
         if (!session.Host.TryGetValue(out var server) || !link.Servers.Find(server).Map(s => s.Offers(LinkFeatures.HoldForMove)).GetValueOrDefault(false))
             return;
-        _ = askServer(taskId, session, HostedActKind.HoldForMove, "", HoldWithin).ContinueWith(held =>
+        var what = text.Length == 0 ? "hold" : text;
+        _ = askServer(taskId, session, HostedActKind.HoldForMove, text, HoldWithin).ContinueWith(held =>
         {
             var said = held.IsFaulted ? held.Exception?.GetBaseException().Message : held.Result.IsFailure ? held.Result.Error : null;
             trace(said is null
-                ? $"session mover: {MachineOf(session)} holds {session.Id}'s waiter for its move"
-                : $"session mover: {MachineOf(session)} did not hold {session.Id}'s waiter for its move: {said}");
+                ? $"session mover: {MachineOf(session)} did {what} for {session.Id}'s move"
+                : $"session mover: {MachineOf(session)} did not {what} for {session.Id}'s move: {said}");
         }, TaskScheduler.Default);
     }
 
@@ -249,6 +253,8 @@ public sealed class SessionMover : IDisposable
             if (task is null || !task.IsOpen)
             {
                 afterTurn = afterTurn.Remove(taskId);
+                // The move is off: the server's hold on the session's waiter goes with it (review of the fix, finding 4).
+                if (task is not null) SessionMove.SessionOf(task).Tap(s => ServerHold(taskId, s, HostedActKind.ReleaseHold));
                 continue;
             }
             var begun = Begin(task, where);
@@ -259,6 +265,8 @@ public sealed class SessionMover : IDisposable
             }
             else if (begun.IsFailure)
                 Say(taskId, $"The session was not restarted on {where}: {begun.Error}");
+            // Dropped without beginning: the hold goes (a move that began releases it itself when it fails, in Move).
+            if (begun.IsFailure) SessionMove.SessionOf(task).Tap(s => ServerHold(taskId, s, HostedActKind.ReleaseHold));
             // Begun: the move's own steps and outcome land in the thread from here, as for any restart.
             afterTurn = afterTurn.Remove(taskId);
         }
@@ -368,6 +376,9 @@ public sealed class SessionMover : IDisposable
         try
         {
             var moved = await (session.Hosted ? FromServer(taskId, session, target, checks, auto) : FromHere(taskId, session, target, checks, auto));
+            // A move from a server that failed takes away the hold a queued move put on its waiter there, so the session's
+            // later Stops are not held for a move that is not coming (review of the fix, finding 4).
+            if (moved.IsFailure && session.Hosted) ServerHold(taskId, session, HostedActKind.ReleaseHold);
             var said = moved.Match(
                 went => went,
                 why => $"The session was not restarted on {target.Label}: {why}");
@@ -544,6 +555,10 @@ public sealed class SessionMover : IDisposable
             return target.Here && SessionMove.IsWorkRefusal(left.Error) && !auto
                 ? await HereAnyway(taskId, session, from, left.Error)
                 : Result.Failure<string>($"{from} did not let it go: {left.Error}");
+        // A copy of the words that still waited for it on the server (HostedActDone.Unread, Deskbar-reports #140) goes into
+        // its resume message, so a comment that reached it there before the move is read where it moves to. The server
+        // keeps them until the move is done (Forgotten, below), so a failure from here on loses none.
+        var unread = left.IsSuccess ? Maybe.From(left.Value.Unread).Where(text => !string.IsNullOrWhiteSpace(text)).Map(text => text!) : Maybe<string>.None;
         // An automatic move whose leave act went unanswered and the session ended anyway is past the quiet refusals too.
         checks.TrySetResult(Result.Success());
         // Ended there: the board says so now, not at the server's next rows.
@@ -561,17 +576,22 @@ public sealed class SessionMover : IDisposable
             // After an unanswered leave only "none packed" means there was no work; any other failure means it stayed there.
             else if (left.IsSuccess || fetched.Error != NoWorkPacked)
                 return target.Here
-                    ? await ToHere(taskId, session, transcript.Value, from,
-                        SessionMove.ResumeWithoutWork(taskId, from, $"its work did not come from {from} ({fetched.Error})"))
+                    ? Forgotten(taskId, session, unread, await ToHere(taskId, session, transcript.Value, from,
+                        SessionMove.ResumeWithoutWork(taskId, from, $"its work did not come from {from} ({fetched.Error})"), unread: unread))
                     : Result.Failure<string>($"it was ended on {from}, but its work did not come from there ({fetched.Error}). " +
                                              $"The work is still in the session's folder on {from}: restart it there to go on.");
         }
-        // The words that still waited for it on the server (HostedActDone.Unread, Deskbar-reports #140) go into its resume
-        // message, so a comment that reached it there before the move is read on the machine it moved to.
-        var unread = left.IsSuccess ? Maybe.From(left.Value.Unread).Where(text => !string.IsNullOrWhiteSpace(text)).Map(text => text!) : Maybe<string>.None;
-        return target.Here
+        return Forgotten(taskId, session, unread, target.Here
             ? await ToHere(taskId, session, transcript.Value, from, carried: carried, auto: auto, unread: unread)
-            : await ToServer(taskId, session, target, transcript.Value, hosted.Value, session.Folder, from, carried, auto, unread);
+            : await ToServer(taskId, session, target, transcript.Value, hosted.Value, session.Folder, from, carried, auto, unread));
+    }
+
+    // A move that resumed the session elsewhere with its unread words drops the server's copy of them (ForgetUnread); one
+    // that failed leaves them there, where a resume on that server reads them as before. Passes the move's result on.
+    Result<string> Forgotten(Guid taskId, TaskSession session, Maybe<string> unread, Result<string> moved)
+    {
+        if (moved.IsSuccess && unread.HasValue) ServerHold(taskId, session, HostedActKind.ForgetUnread);
+        return moved;
     }
 
     // The work a server packed when the session left, a part at a time into `package` (one ask in flight, each answered).
@@ -647,8 +667,11 @@ public sealed class SessionMover : IDisposable
         starts.FileRefusal(taskId, from, why, RefusedAct.Leave);
         var transcript = await mirror.CatchUp(taskId, session, CatchUpWithin);
         if (transcript.IsSuccess)
-            return await ToHere(taskId, session, transcript.Value, from, SessionMove.ResumeAgainstRefusal(taskId, from, stayed),
-                unread: Maybe.From(ended.Value.Unread).Where(text => !string.IsNullOrWhiteSpace(text)).Map(text => text!));
+        {
+            var unread = Maybe.From(ended.Value.Unread).Where(text => !string.IsNullOrWhiteSpace(text)).Map(text => text!);
+            return Forgotten(taskId, session, unread,
+                await ToHere(taskId, session, transcript.Value, from, SessionMove.ResumeAgainstRefusal(taskId, from, stayed), unread: unread));
+        }
         if (transcript.Error != HostedTranscripts.NoTranscript)
             return Result.Failure<string>($"it was ended on {from}, but {transcript.Error}. Restart it on this PC again to retry.");
         var fresh = tasks.EndedByUser(taskId, session.Id)

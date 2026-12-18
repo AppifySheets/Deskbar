@@ -410,7 +410,10 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
     {
         var id = request.SessionId;
         var handedTo = inbox.Generation(id);
-        if (settling || inbox.Lapsed(id) || !InboxPickup.Missed(unread: true, handedTo, handedTo, row)) return;
+        // A waiter held for a queued move (CommentInbox.Leaving.cs) leaves the inbox on purpose: not a missed pickup, which
+        // would stop and restart the session here for the words its move takes along.
+        if (settling || inbox.Lapsed(id) || handedTo.Map(g => inbox.HeldForMove(id, g)).GetValueOrDefault(false)
+            || !InboxPickup.Missed(unread: true, handedTo, handedTo, row)) return;
         Observable.Timer(InboxPickup.Within)
             .SelectMany(_ => Observable.FromAsync(() => ui(() => Unclaimed(request, handedTo))))
             .Subscribe(
@@ -543,30 +546,52 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
             : Result.Failure<string>($"Claude's turn was stopped, but the session could not be resumed: {back.Error}");
     }
 
-    // End: stopped and killed. A session already gone is ended all the same, as End does for a row with no process.
     // A QUEUED MOVE HOLDS THE SESSION'S WAITER (Deskbar-reports #140, #141 and #142; CommentInbox.Leaving.cs has the
     // measurement). The client queued `task restart --after-turn` for this session, so its waiter here must not wake it
     // with what is already in its inbox: that turn would run here, and the move would wait for it to end.
-    Result<HostedActOutcome> HoldForMove(HostedActRequest request) =>
-        inbox.MarkLeaving(request.SessionId)
-            .Tap(() => trace($"hosted acts: {request.SessionId} is leaving once its turn ends; its waiter holds its inbox for the move"))
-            .Map(() => new HostedActOutcome(HostedActRoad.Held));
+    // Its Text says which of three: none marks the session (above); ReleaseHold takes the mark away, the move being off;
+    // ForgetUnread drops the words a move took a copy of, once the session resumed on the other machine (LinkMessages).
+    Result<HostedActOutcome> HoldForMove(HostedActRequest request)
+    {
+        var id = request.SessionId;
+        switch (request.Text)
+        {
+            case HostedActKind.ReleaseHold:
+                inbox.Unmark(id);
+                trace($"hosted acts: {id}'s move is off; its waiter hands its inbox over again");
+                return new HostedActOutcome(HostedActRoad.Held);
+            case HostedActKind.ForgetUnread:
+                inbox.Forget(id);
+                trace($"hosted acts: {id} resumed on the other machine with its unread words; the copy here is gone");
+                return new HostedActOutcome(HostedActRoad.Held);
+            default:
+                return inbox.MarkLeaving(id)
+                    .Tap(() => trace($"hosted acts: {id} is leaving once its turn ends; its waiter holds its inbox for the move"))
+                    .Map(() => new HostedActOutcome(HostedActRoad.Held));
+        }
+    }
 
-    // An End, and for one a leave made (or a HereAnyway, HostedActKind.TakeUnread) the words that still waited for the
-    // session here, taken once it no longer runs and handed back for its resume on the other machine (Deskbar-reports
-    // #140). An unread keep-warm round's message is not his and goes, as in ResumedWithStranded. A plain End leaves the
-    // inbox as it always did. The leaving mark goes either way: the session it held has left.
+    // An End, and for one a leave made (or a HereAnyway, HostedActKind.TakeUnread) a COPY of the words that still waited for
+    // the session here, read once it no longer runs and handed back for its resume on the other machine (Deskbar-reports
+    // #140). The words stay until the client says ForgetUnread, so a move that fails later loses none. An unread keep-warm
+    // round's message is not his and goes first, as in ResumedWithStranded. A plain End leaves the inbox as it always did.
+    // The leaving mark goes either way, after the read: the session it held has left.
     async Task<Result<HostedActOutcome>> Ended(HostedActRequest request)
     {
         var ended = await End(request);
-        inbox.Unmark(request.SessionId);
-        if (ended.IsFailure || request.Text != HostedActKind.TakeUnread) return ended.Map(road => new HostedActOutcome(road));
+        if (ended.IsFailure || request.Text != HostedActKind.TakeUnread)
+        {
+            inbox.Unmark(request.SessionId);
+            return ended.Map(road => new HostedActOutcome(road));
+        }
         inbox.TakeKeepWarm(request.SessionId);
-        var unread = inbox.TakeAfterStop(request.SessionId).Where(text => text.Trim().Length > 0);
-        if (unread.HasValue) trace($"hosted acts: {request.SessionId} left with {unread.Value.Length} characters it had not read; they go with it");
+        var unread = inbox.UnreadCopy(request.SessionId).Map(SessionMove.CutUnread);
+        inbox.Unmark(request.SessionId);
+        if (unread.HasValue) trace($"hosted acts: {request.SessionId} left with {unread.Value.Length} characters it had not read; a copy goes with it");
         return new HostedActOutcome(ended.Value, Unread: unread.HasValue ? unread.Value : null);
     }
 
+    // End: stopped and killed. A session already gone is ended all the same, as End does for a row with no process.
     async Task<Result<string>> End(HostedActRequest request)
     {
         var listed = await Listed();

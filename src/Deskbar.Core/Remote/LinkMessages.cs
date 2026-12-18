@@ -387,9 +387,10 @@ public sealed record HostedActDone(Guid Id, string Road, string? Error) : LinkMe
     // writes on the task for the person to open on a phone. Null on any other act, and from an older server.
     public string? Link { get; init; }
 
-    // Deskbar-reports #140: on a leave act (or an End) sent with HostedActKind.TakeUnread, the words still waiting unread
-    // in the session's inbox or mid-turn file on the server when it was ended there, oldest first; the client puts them in
-    // the resume message on the machine the session goes to. Null when nothing waited, and from an older server.
+    // Deskbar-reports #140: on a leave act (or an End) sent with HostedActKind.TakeUnread, a copy of the words still waiting
+    // unread in the session's inbox or mid-turn file on the server when it was ended there, oldest first, cut at
+    // SessionMove.UnreadLimit; the client puts them in the resume message on the machine the session goes to. The server
+    // keeps them until HostedActKind.ForgetUnread. Null when nothing waited, and from an older server.
     public string? Unread { get; init; }
 }
 
@@ -449,8 +450,15 @@ public static class HostedActKind
     // act, which hands them back (HostedActDone.Unread). Done: the road is Held. Sent only to a server that lists
     // LinkFeatures.HoldForMove; an older one is not asked, and the move then waits for any turn those words start.
     public const string HoldForMove = "hold-for-move";
-    // A leave act's (or a HereAnyway End's) Text when the client wants the session's unread words back with the answer
-    // (HostedActDone.Unread). An older server ignores the Text of an End.
+    // HoldForMove's Text for its two other uses: Release, the queued move is off (dropped, refused or failed), so the mark
+    // goes and the session's waiter hands its inbox over again; Forget, the move went and the session resumed on the other
+    // machine with a copy of its unread words (HostedActDone.Unread), so the copy left here goes, or a later move back
+    // would deliver it twice.
+    public const string ReleaseHold = "release";
+    public const string ForgetUnread = "forget";
+    // A leave act's (or a HereAnyway End's) Text when the client wants a COPY of the session's unread words with the
+    // answer (HostedActDone.Unread). The words stay in the inbox there until the client says ForgetUnread, so a move that
+    // fails after the leave (no transcript, no upload, no answer) loses none. An older server ignores the Text of an End.
     public const string TakeUnread = "take-unread";
 }
 
