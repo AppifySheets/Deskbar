@@ -617,6 +617,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         if (step.Reopened) Note(taskId, TaskIssues.ReopenedNote(link));
         step.NewComments.ToList().ForEach(c => Note(taskId, TaskIssues.Note(link, c)));
         if (step.ClosedReason.HasValue) Note(taskId, TaskIssues.ClosedNote(link, step.ClosedReason.Value, step.Merged));
+        // Deskbar-reports #138: a picked pull request back in draft or unassigned from the user, or back again.
+        if (step.Withdrew) Note(taskId, TaskIssues.WithdrawnNote(link, step));
+        if (step.Returned) Note(taskId, TaskIssues.ReturnedNote(link));
         // The other side finished (Deskbar task f1539add): said in the thread too, which is all a session STARTED for it
         // reads (review finding 1). Not on a Done task, where nothing is left to finish.
         var finishes = step.Finished && Board.Tasks.First(t => t.Id == taskId).Status != TaskStatus.Done;
@@ -638,7 +641,12 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         SendWatchNudge(new WatchNudge(taskId, TaskIssues.Nudge(link, step))
         {
             ReachesDone = true,
-            StartsNew = step.Issue.Side != IssueSide.Author && (step.NewComments.Count > 0 || finishes),
+            // Deskbar-reports #138: a picked pull request withdrawn or returned starts a session too, unlike a bare close,
+            // because it changes what the task is asked to do: withdrawn, a question the session already put to its user
+            // about the review must be taken back and the task shown as waiting for the author; returned, the review is
+            // due again. Not on a Done task (nothing is left to take back or to review there).
+            StartsNew = step.Issue.Side != IssueSide.Author && (step.NewComments.Count > 0 || finishes
+                || ((step.Withdrew || step.Returned) && Board.Tasks.First(t => t.Id == taskId).Status != TaskStatus.Done)),
             Outcome = finishes ? TaskIssues.OutcomeLine(link, step) : null,
         });
     }

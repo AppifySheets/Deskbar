@@ -517,6 +517,20 @@ public static class TaskIssues
         var tellsState = issue.Side is not (IssueSide.Author or IssueSide.Briefing) && !(issue.Side == IssueSide.Asked && issue.LastComment is null);
         var closed = tellsState && facts.Closed && !issue.Closed ? Maybe.From(facts.StateReason) : Maybe<string>.None;
         var reopened = tellsState && !facts.Closed && issue.Closed;
+        // A PICKED PULL REQUEST THAT STOPPED BEING THE USER'S (Deskbar-reports #138): stock#812 was marked ready and assigned
+        // to the user, the inbox took it, and ninety minutes later its author put it back in draft and unassigned the user.
+        // The look saw nothing (it read only state, comments and reviews), so the task stayed in progress and the briefing
+        // kept telling the session to review it and ask, and the session asked its user about a pull request that was no
+        // longer theirs. Now the look also reads the draft flag and the assignees: a pull request the inbox took for its
+        // assignment (TaskIssue.IsAssignedReview) is WITHDRAWN while it is a draft or this login is not among its assignees.
+        // A closed one keeps its last mark (Closed already silences everything about it). The change either way is told
+        // once, only once the thread was looked at before (`tells`), so a first look adopts what it finds silently, as a
+        // close does; an assignment never read (AssigneesRead false, or no login known) counts as still assigned.
+        var unassigned = facts.AssigneesRead && me.Length > 0 && !facts.Assignees.Any(a => a.Equals(me, StringComparison.OrdinalIgnoreCase));
+        var withdrawn = issue.IsAssignedReview && !facts.Closed ? facts.Draft || unassigned : issue.Withdrawn;
+        var withdrew = tells && withdrawn && !issue.Withdrawn;
+        var returned = tells && !withdrawn && issue.Withdrawn;
+        var withdrawnWords = string.Join(" and ", new[] { facts.Draft ? "is a draft" : "", unassigned ? $"is no longer assigned to {me}" : "" }.Where(w => w.Length > 0));
         // Comments, reviews and comments on lines of the code told together, in the order they were written.
         var told = fresh.Concat(freshReviews).Concat(freshLines).OrderBy(c => c.Created ?? DateTimeOffset.MinValue).ToArray();
         // THE OTHER SIDE FINISHED (Deskbar task f1539add). On a thread this task asked on, the work is over when the other
@@ -534,7 +548,7 @@ public static class TaskIssues
         var finished = (done is not null || closedByOther) && (reopened || !issue.FinishTold);
         var finishTold = finished || (issue.FinishTold && !reopened);
         return new IssueStep(issue with { LastComment = newest, Closed = facts.Closed, LastReview = newestReview,
-                LastLineAt = lineAt, LastLineComment = lineId, FinishTold = finishTold },
+                LastLineAt = lineAt, LastLineComment = lineId, FinishTold = finishTold, Withdrawn = withdrawn },
             told, closed)
         {
             Reopened = reopened,
@@ -542,6 +556,9 @@ public static class TaskIssues
             Claims = claims,
             Finished = finished,
             DoneComment = finished ? Maybe.From(done) : Maybe<IssueComment>.None,
+            Withdrew = withdrew,
+            Returned = returned,
+            WithdrawnWords = withdrew ? withdrawnWords : "",
         };
     }
 
@@ -619,6 +636,26 @@ public static class TaskIssues
     public static string ClosedNote(IssueLink link, string reason, bool merged = false) =>
         $"[{link.Label}]({link.Url}) {ClosedWords(reason, merged)}.";
 
+    /// <summary>
+    /// The thread line a picked pull request going back to draft or losing the user becomes on the task (Deskbar-reports
+    /// #138, <see cref="IssueStep.Withdrew"/>): what changed, then that it waits for its author. Worded for the person as much
+    /// as for Claude, since both read the thread; what the session does about it is in the nudge and the briefing.
+    /// </summary>
+    public static string WithdrawnNote(IssueLink link, IssueStep step) =>
+        $"[{link.Label}]({link.Url}) {step.WithdrawnWords} now: it waits for its author, not for a review.";
+
+    /// <summary>The thread line such a pull request coming back (out of draft and assigned again) becomes on the task.</summary>
+    public static string ReturnedNote(IssueLink link) =>
+        $"[{link.Label}]({link.Url}) is ready for review and assigned again.";
+
+    // What the session is asked to do about it (Deskbar-reports #138). Withdrawn: the session there had already asked its
+    // user about the pull request, so it is told to take any such question back and to stop, not to close the task: the
+    // author may well mark it ready again, and then the task is the place the review goes on. Returned: back to the work.
+    internal const string WithdrawnHint =
+        "Stop working on it and do not ask your user about it: settle any open question of yours about it (`task answered`), put that it waits for its author in your status line, and end your turn. Deskbar keeps watching it and tells you if it comes back.";
+
+    const string ReturnedHint = "Pick its review up again as your instructions for it say.";
+
     /// <summary>The thread line the issue being opened again becomes on the task.</summary>
     public static string ReopenedNote(IssueLink link) => $"[{link.Label}]({link.Url}) was reopened.";
 
@@ -641,7 +678,9 @@ public static class TaskIssues
     static string Nudge(IssueLink link, IssueStep step, string kind) =>
         string.Join("\n\n", (step.Reopened ? [$"The {kind} [{link.Label}]({link.Url}) was reopened."] : Array.Empty<string>())
             .Concat(step.NewComments.Select(c => $"New on the {kind} [{link.Label}]({c.Url}), from the other side ({c.Login}{(c.Path.Length > 0 ? $", on {LineWords(c)}" : c.Review.Length == 0 ? "" : $", {ReviewWords(c)}")}):\n\n{Text(c)}"))
-            .Concat(step.ClosedReason.HasValue ? [$"The {kind} [{link.Label}]({link.Url}) {ClosedWords(step.ClosedReason.Value, step.Merged)}."] : []))
+            .Concat(step.ClosedReason.HasValue ? [$"The {kind} [{link.Label}]({link.Url}) {ClosedWords(step.ClosedReason.Value, step.Merged)}."] : [])
+            .Concat(step.Withdrew ? [WithdrawnNote(link, step) + " It is not your user's to review for now. " + WithdrawnHint] : [])
+            .Concat(step.Returned ? [ReturnedNote(link) + " " + ReturnedHint] : []))
         + (step.Finished
             ? FinishedHint(link, step, kind)
             : $"\n\nDeskbar watches this {kind} for you: carry on as your instructions for it say, and end your turn when you are waiting on the other side again.")
@@ -769,6 +808,9 @@ public static class TaskIssues
                 ClosedBy = closedBy,
                 Author = author,
                 Assignees = assignees,
+                // Deskbar-reports #138: a picked pull request put back in draft or unassigned from the user (Step).
+                AssigneesRead = root.TryGetProperty("assignees", out var listed) && listed.ValueKind == JsonValueKind.Array,
+                Draft = root.TryGetProperty("draft", out var draft) && draft.ValueKind == JsonValueKind.True,
             };
         }
         catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
@@ -995,7 +1037,18 @@ public enum IssueSide { Filed, Picked, Author, Asked, Briefing }
 // (LastComment set) only learns where they stand on that look, so an upgrade wakes nobody with old line comments.
 public sealed record TaskIssue(IssueLink Link, IssueSide Side, long? LastComment, bool Closed, DateTimeOffset? Since = null, bool Clicked = false,
     bool Reviews = false, long? LastReview = null, bool Announced = false, DateTimeOffset? LastLineAt = null, long? LastLineComment = null,
-    bool FinishTold = false);
+    bool FinishTold = false, bool Withdrawn = false)
+{
+    /// <summary>
+    /// Whether this thread is a pull request the Claude inbox took because it was assigned to the user (Picked, not
+    /// clicked): the only kind whose draft state and assignment decide whether it is the user's to review (Withdrawn).
+    /// </summary>
+    public bool IsAssignedReview => Side == IssueSide.Picked && Link.Kind == IssueKind.PullRequest && !Clicked;
+}
+// Withdrawn (Deskbar-reports #138): the last look found this picked pull request (IsAssignedReview) back in draft or no
+// longer assigned to the user, so it is not theirs to review for now. The briefing stops calling it "assigned to your
+// user" (SessionBriefing.ColleagueHint) and the look tells the session once when it changes either way
+// (IssueStep.Withdrew, IssueStep.Returned). Persisted (JsonTaskStore writes it only when true).
 // FinishTold (Deskbar task f1539add, review finding 3): a look already told the task that the other side finished this
 // thread (IssueStep.Finished), so a second sign of it (the Done comment, then a close by another login or GitHub's own
 // close on a merge) does not wake the session again while it waits on a deploy or on its user. Reopening the thread
@@ -1041,6 +1094,19 @@ public sealed record IssueFacts(bool Closed, string StateReason, IReadOnlyList<I
     /// is with its assignee.
     /// </summary>
     public IReadOnlyList<string> Assignees { get; init; } = [];
+
+    /// <summary>
+    /// Whether GitHub's answer carried the assignees at all (Deskbar-reports #138): only then does an empty
+    /// <see cref="Assignees"/> mean nobody is assigned, so a picked pull request can be judged to have lost its user.
+    /// Facts made without them (tests, older paths) leave it false and are never read as an unassignment.
+    /// </summary>
+    public bool AssigneesRead { get; init; }
+
+    /// <summary>
+    /// Whether the pull request is a draft (Deskbar-reports #138): the issues API serves a top-level <c>draft</c> for a pull
+    /// request (measured 2026-12-18 on cli/cli, true on a draft and false otherwise). Always false for an issue.
+    /// </summary>
+    public bool Draft { get; init; }
 }
 
 /// <summary>One look's outcome: the issue to remember, the other side's new comments, and the close reason when it just closed.</summary>
@@ -1071,5 +1137,18 @@ public sealed record IssueStep(TaskIssue Issue, IReadOnlyList<IssueComment> NewC
     public Maybe<IssueComment> DoneComment { get; init; }
 
     /// <summary>Whether the task's session has anything to hear. Claims are not: a claim answers nothing.</summary>
-    public bool Tells => NewComments.Count > 0 || ClosedReason.HasValue || Reopened;
+    public bool Tells => NewComments.Count > 0 || ClosedReason.HasValue || Reopened || Withdrew || Returned;
+
+    /// <summary>
+    /// A pull request the inbox took for its assignment went back to draft or lost this login as an assignee since the last
+    /// look (Deskbar-reports #138, TaskIssue.Withdrawn): it is not the user's to review for now.
+    /// </summary>
+    public bool Withdrew { get; init; }
+
+    /// <summary>Such a pull request is out of draft and assigned to this login again since the last look.</summary>
+    public bool Returned { get; init; }
+
+    /// <summary>What happened when <see cref="Withdrew"/>, as words after the pull request's name ("is a draft and is no
+    /// longer assigned to login"); empty otherwise.</summary>
+    public string WithdrawnWords { get; init; } = "";
 }

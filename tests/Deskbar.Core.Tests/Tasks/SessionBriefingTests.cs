@@ -528,6 +528,19 @@ public sealed class SessionBriefingTests
         Assert.DoesNotContain("up for review", SessionBriefing.Opened([], [], [issue], [issue]));
     }
 
+    // Deskbar-reports #138: once its author put it back in draft or unassigned the user, the briefing stops asking for a
+    // review and tells the session to take back its question instead.
+    [Fact]
+    public void A_withdrawn_picked_pull_request_is_not_called_assigned()
+    {
+        var link = new IssueLink("octo-org", "briefs", 3, IssueKind.PullRequest);
+        var prompt = SessionBriefing.Prompt(Sid, Task("Shop task") with { Issues = [new TaskIssue(link, IssueSide.Picked, 5, false, Withdrawn: true)] }, Maybe<TaskItem>.None);
+
+        Assert.DoesNotContain("is a pull request assigned to your user", prompt);
+        Assert.Contains("briefs#3 is a pull request that was assigned to your user, but it is back in draft or no longer assigned to them", prompt);
+        Assert.Contains("task answered", prompt);
+    }
+
     // Task 7720e58b: a pull request the inbox took (assigned to the user with the `claude` label) is there to be reviewed,
     // so the session is told to review the diff and give its user a verdict through task ask, with buttons, and that
     // approving, requesting changes or acting on the pull request waits for that answer.
