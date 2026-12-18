@@ -115,6 +115,69 @@ public sealed class TaskIssuesTests
         Assert.False(TaskIssues.Step(step.Issue, new IssueFacts(false, "reopened", []), "jane").Tells);
     }
 
+    // Deskbar-reports #138: a pull request the inbox took for its assignment, put back in draft or unassigned from the
+    // user, is told once as withdrawn and remembered so; coming back out of draft and assigned again is told once too.
+    static readonly IssueLink Pr5 = new("octo-org", "briefs", 5, IssueKind.PullRequest);
+
+    static IssueFacts PrFacts(bool draft, params string[] assignees) =>
+        new(false, "", []) { Draft = draft, Assignees = assignees, AssigneesRead = true };
+
+    [Fact]
+    public void A_picked_pull_request_back_in_draft_is_withdrawn_once()
+    {
+        var picked = new TaskIssue(Pr5, IssueSide.Picked, 7, false);
+
+        var step = TaskIssues.Step(picked, PrFacts(true, "jane"), "jane");
+
+        Assert.True(step.Withdrew);
+        Assert.True(step.Tells);
+        Assert.True(step.Issue.Withdrawn);
+        Assert.Contains("is a draft now", TaskIssues.Nudge(Pr5, step));
+        Assert.Contains("task answered", TaskIssues.Nudge(Pr5, step));
+        Assert.False(TaskIssues.Step(step.Issue, PrFacts(true, "jane"), "jane").Tells);
+    }
+
+    [Fact]
+    public void A_picked_pull_request_that_loses_the_user_is_withdrawn_and_comes_back()
+    {
+        var picked = new TaskIssue(Pr5, IssueSide.Picked, 7, false);
+
+        var lost = TaskIssues.Step(picked, PrFacts(false, "bob"), "Jane");
+        Assert.True(lost.Withdrew);
+        Assert.Contains("is no longer assigned to Jane", TaskIssues.WithdrawnNote(Pr5, lost));
+
+        var back = TaskIssues.Step(lost.Issue, PrFacts(false, "JANE"), "Jane");
+        Assert.True(back.Returned);
+        Assert.False(back.Issue.Withdrawn);
+        Assert.Contains("assigned again", TaskIssues.Nudge(Pr5, back));
+    }
+
+    [Fact]
+    public void Withdrawal_is_not_judged_without_assignees_a_first_look_or_on_other_threads()
+    {
+        // Assignees never read: not an unassignment.
+        Assert.False(TaskIssues.Step(new TaskIssue(Pr5, IssueSide.Picked, 7, false), new IssueFacts(false, "", []), "jane").Withdrew);
+        // First look (no mark yet): adopted silently, still remembered.
+        var first = TaskIssues.Step(new TaskIssue(Pr5, IssueSide.Picked, null, false), PrFacts(true, "jane"), "jane");
+        Assert.False(first.Tells);
+        Assert.True(first.Issue.Withdrawn);
+        // A clicked pull request, an asked one and a picked issue are not reviews by assignment.
+        Assert.False(TaskIssues.Step(new TaskIssue(Pr5, IssueSide.Picked, 7, false, Clicked: true), PrFacts(true), "jane").Withdrew);
+        Assert.False(TaskIssues.Step(new TaskIssue(Pr5, IssueSide.Asked, 7, false), PrFacts(true), "jane").Withdrew);
+        Assert.False(TaskIssues.Step(new TaskIssue(Issue3, IssueSide.Picked, 7, false), PrFacts(false, "bob"), "jane").Withdrew);
+    }
+
+    [Fact]
+    public void Parse_reads_draft_and_whether_assignees_came()
+    {
+        var draft = TaskIssues.Parse("""{"state":"open","draft":true,"assignees":[]}""", "").Value;
+        Assert.True(draft.Draft);
+        Assert.True(draft.AssigneesRead);
+        var bare = TaskIssues.Parse("""{"state":"open"}""", "").Value;
+        Assert.False(bare.Draft);
+        Assert.False(bare.AssigneesRead);
+    }
+
     [Fact]
     public void Issue_links_are_read_and_pull_request_links_are_not()
     {

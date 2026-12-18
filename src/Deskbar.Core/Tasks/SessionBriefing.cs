@@ -1054,10 +1054,18 @@ public static class SessionBriefing
     // link was the author's, a task on their PC, and the review this side posted carried none, so from the pull request
     // Petre had nothing to click that led to his own task for it ("no task for this"). TaskLink.Markdown is the form
     // every other link takes; the id is known here, so the session does not have to run `task link` for it.
+    //
+    // A PICKED PULL REQUEST WITHDRAWN (Deskbar-reports #138, TaskIssue.Withdrawn): its author put it back in draft or took
+    // the user off its assignees after the inbox took it. The sentence above was said on every turn regardless, so the
+    // session there kept reviewing and asked its user about a pull request that was no longer theirs. While withdrawn it
+    // is told the opposite, with the same steps the look's nudge gives (TaskIssues.WithdrawnHint), so a session started
+    // later, which reads the briefing and the thread but not the nudge, does the same.
     static string ColleagueHint(TaskItem task) =>
         string.Concat(task.Issues.Where(i => !i.Closed && i.Side == IssueSide.Picked)
             .Select(i => (i.Link.Kind == IssueKind.PullRequest
-                    ? i.Clicked
+                    ? i.IsAssignedReview && i.Withdrawn
+                        ? $" {i.Link.Label} is a pull request that was assigned to your user, but it is back in draft or no longer assigned to them: it waits for its author, not for a review. {TaskIssues.WithdrawnHint}"
+                    : i.Clicked
                         ? $" {i.Link.Label} is a pull request your user clicked to ask its owner about: put your questions on the thread, and ask your user with task ask before changing code, pushing, closing or merging."
                         : $" {i.Link.Label} is a pull request assigned to your user: if the request asks a question, answer it on the thread from the code and history; otherwise have a subagent on the strongest model you can use review its diff at high effort, and tell your user with task ask what to do next (approve, ask for changes, or what to check first), with buttons; approving, requesting changes, changing code, pushing, closing or merging waits for their answer.{(i.Reviews ? $" A review you then submit (gh pr review) starts with the line {TaskLink.Markdown(task.Id)}, so your user can reach this task from the pull request (a task link in its description is its author's, and names this task too only when this task took its id), and ends with the line `{TaskIssues.OwnMarker(i)}`, as your comments do, so the pull request's own session is woken with it." : "")}"
                     : $" {i.Link.Label} is a colleague's request, not your user's: answer it on the thread from the code and history, and ask your user with task ask before changing code, pushing, closing or merging." + KeepsTold(i))
