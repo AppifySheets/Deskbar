@@ -35,6 +35,9 @@ public partial class TasksWindow
         // opens its page, where he answers or reads the rest.
         if (project.AssistantSays.HasValue) body.Children.Add(AssistantSays(project));
         var rows = view.Groups.SelectMany(g => g.Rows).DistinctBy(r => r.Id).ToDictionary(r => r.Id);
+        // A pressed kind whose count fell to 0 is forgotten, so its chip does not come back pressed when a task of that
+        // kind turns up later (review finding).
+        if (pressedKinds.TryGetValue(project.Project, out var kept) && project.CountOf(kept) == 0) pressedKinds.Remove(project.Project);
         var pressed = PressedKind(project);
         // A pressed chip lists every task of its kind (InboxProjects.Shown). With none pressed: the assistant's own list
         // when it wrote one today (step 2, `task project-next`), else the one Core picks.
@@ -43,8 +46,11 @@ public partial class TasksWindow
         {
             var shown = InboxProjects.Shown(project, pressed).Where(l => rows.ContainsKey(l.Id)).ToList();
             shown.ForEach(line => body.Children.Add(DoNextItem(line, rows[line.Id])));
-            // What the list leaves out, while the tasks themselves are folded out of sight: a click opens the project.
-            var more = project.Waiting - shown.Count;
+            // What the list leaves out, while the tasks themselves are folded out of sight: a click opens the project. Only
+            // lines that opening it would show count: this tab's, drawn in the project's blocks (a pinned line has no
+            // Group and stays above every project), not already listed (review finding: the summary counts every tab).
+            var listed = shown.Select(l => l.Id).ToHashSet();
+            var more = project.WaitingLines.Count(l => l.Tab == inboxTab && l.Group is not null && !listed.Contains(l.Id));
             if (pressed.HasNoValue && folded && more > 0) body.Children.Add(MoreWaiting(project, more));
         }
         body.Children.Add(ProjectActions(project));
@@ -177,7 +183,7 @@ public partial class TasksWindow
         grid.Children.Add(mark);
         grid.Children.Add(words);
         grid.Children.Add(age);
-        var button = InboxButton(grid, $"{row.Title}: {says}", () => OpenInboxPage(line.Id), new Thickness(4, 1, 6, 2), Brushes.Transparent, 5);
+        var button = InboxButton(grid, says.Length > 0 ? $"{row.Title}: {says}" : row.Title, () => OpenInboxPage(line.Id), new Thickness(4, 1, 6, 2), Brushes.Transparent, 5);
         button.Template = (ControlTemplate)FindResource("LinkButton");
         button.HorizontalAlignment = HorizontalAlignment.Stretch;
         button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
