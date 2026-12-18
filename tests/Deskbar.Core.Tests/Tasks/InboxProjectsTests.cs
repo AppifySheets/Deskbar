@@ -297,4 +297,34 @@ public class InboxProjectsTests
     [Fact]
     public void Merge_commands_say_so_when_nothing_is_ready() =>
         Assert.Equal("Gepha: nothing is ready to merge.", MergeCommands.Text("Gepha", []));
+
+    // --- The kind chips and the ages (Deskbar task e72c3610) ----------------------------------------------------------
+
+    [Fact]
+    public void A_pressed_chip_lists_every_waiting_line_of_its_kind_and_none_pressed_lists_the_do_next()
+    {
+        var questions = Enumerable.Range(0, 4).Select(_ => Line(InboxSection.Questions, Gph, InboxMark.Asks)).ToArray();
+        var permission = Line(InboxSection.Permissions, Gph, InboxMark.AsksPermission);
+        var merge = Line(InboxSection.Merges, Gph, InboxMark.ReadyToMerge);
+        var redMain = Line(InboxSection.FixesRedMain, Ecom, InboxMark.ReadyToMerge);
+        var deploy = Line(InboxSection.Deploys, Gph, InboxMark.WaitsForDeploy);
+        var working = Line(InboxSection.WorkingNow, Gph, InboxMark.Working);
+        var summary = InboxProjects.Summaries([.. questions, permission, merge, redMain, deploy, working], TaskOf, Projects)[0];
+
+        Assert.Equal(summary.DoNext, InboxProjects.Shown(summary, Maybe<WaitKind>.None));
+        Assert.Equal([permission, .. questions], InboxProjects.Shown(summary, WaitKind.Answer));
+        Assert.Equal([redMain, merge], InboxProjects.Shown(summary, WaitKind.Merge));
+        Assert.Equal([deploy], InboxProjects.Shown(summary, WaitKind.Deploy));
+        Assert.Equal(5, summary.CountOf(WaitKind.Answer));
+        Assert.Equal(2, summary.CountOf(WaitKind.Merge));
+        Assert.Equal(1, summary.CountOf(WaitKind.Deploy));
+    }
+
+    [Fact]
+    public void A_line_is_old_once_it_has_waited_more_than_a_day()
+    {
+        Assert.False(InboxProjects.IsOld(At, At.AddHours(23)));
+        Assert.False(InboxProjects.IsOld(At, At.AddDays(1)));
+        Assert.True(InboxProjects.IsOld(At, At.AddDays(1).AddMinutes(1)));
+    }
 }

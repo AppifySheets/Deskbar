@@ -13,9 +13,15 @@ namespace Deskbar.App;
 // bar group's caption would be (TasksWindow.GroupOfFor answers a workspace's project first), so the folding, the sticky
 // copy and the keys work as they do for a group. What it adds, top to bottom:
 //   * the head, a click folds or opens the project in every tab (TasksBoard.FoldWorkspace, AppState.InboxOpenProjects):
-//     a chevron, the name, how many lines the project has in this tab, and what waits on him ("2 questions · 1 to merge");
+//     a chevron and the name (how many lines the project has in this tab is in the tooltip), then one KIND CHIP per kind
+//     that waits on him, drawn as the bar's kind pills are (FloatingBar.KindButtons.cs: the Inbox's own mark, the count
+//     in the mark's ink, the words). A press on a chip lists every task of that kind under the head, a second press goes
+//     back to the do-next list (Deskbar task e72c3610, option A of docs/superpowers/mockups/2026-12-16-project-lines.html);
 //   * the do-next list: the first tasks that wait on him, in the Inbox's section order, each a click away from its page
-//     (step 2's assistant writes this list; until then Core's fallback picks it);
+//     (step 2's assistant writes this list; until then Core's fallback picks it). Each item is the line's own mark, the
+//     title, under it what the task says now (its question while it waits, else its status line: TaskRowView.Detail), and
+//     how long it has waited, brighter once over a day (InboxProjects.IsOld). While the project is folded a last
+//     "N more waiting" opens it;
 //   * the actions row, always there so the row does not jump around: the assistant's actions (step 2) and Close finished
 //     (Deskbar task d1e06aa0), with an Undo beside it while what it closed can still come back. Step 1's Merge
 //     commands button became the user's merge-commands skill on 2026-12-16 (Core's MergeCommands says why).
@@ -29,10 +35,18 @@ public partial class TasksWindow
         // opens its page, where he answers or reads the rest.
         if (project.AssistantSays.HasValue) body.Children.Add(AssistantSays(project));
         var rows = view.Groups.SelectMany(g => g.Rows).DistinctBy(r => r.Id).ToDictionary(r => r.Id);
-        // The assistant's own list when it wrote one today (step 2, `task project-next`), else the one Core picks.
-        if (project.Next.HasValue) body.Children.Add(AssistantNext(project.Next.Value));
-        else project.DoNext.Where(l => rows.ContainsKey(l.Id)).ToList()
-            .ForEach(line => body.Children.Add(DoNextItem(line, rows[line.Id].Title)));
+        var pressed = PressedKind(project);
+        // A pressed chip lists every task of its kind (InboxProjects.Shown). With none pressed: the assistant's own list
+        // when it wrote one today (step 2, `task project-next`), else the one Core picks.
+        if (pressed.HasNoValue && project.Next.HasValue) body.Children.Add(AssistantNext(project.Next.Value));
+        else
+        {
+            var shown = InboxProjects.Shown(project, pressed).Where(l => rows.ContainsKey(l.Id)).ToList();
+            shown.ForEach(line => body.Children.Add(DoNextItem(line, rows[line.Id])));
+            // What the list leaves out, while the tasks themselves are folded out of sight: a click opens the project.
+            var more = project.Waiting - shown.Count;
+            if (pressed.HasNoValue && folded && more > 0) body.Children.Add(MoreWaiting(project, more));
+        }
         body.Children.Add(ProjectActions(project));
         return new Border
         {
@@ -42,15 +56,14 @@ public partial class TasksWindow
         };
     }
 
-    // The head: a click folds or opens the project (the same path as a group's caption, TasksBoard.FoldWorkspace).
-    Button ProjectHead(InboxProjectSummary project, InboxGroupRun run, bool folded)
+    // The head: the fold button (chevron and name; a click folds or opens the project, the same path as a group's caption,
+    // TasksBoard.FoldWorkspace) with the kind chips docked on its right, outside it, so a press on a chip does not fold.
+    UIElement ProjectHead(InboxProjectSummary project, InboxGroupRun run, bool folded)
     {
         var head = new StackPanel { Orientation = Orientation.Horizontal };
         head.Children.Add(new Border { Child = InboxMarks.Icon(folded ? "chevR" : "chevD", 10, InboxLook.Ink3), Width = 14, VerticalAlignment = VerticalAlignment.Center });
         head.Children.Add(Text(project.Name, 13, InboxLook.Ink, FontWeights.Bold));
-        head.Children.Add(Text($"{run.Count}", 12, InboxLook.Ink3, FontWeights.Normal, new Thickness(7, 0, 0, 0)));
-        head.Children.Add(Text(WaitingText(project), 12, project.Waiting > 0 ? InboxLook.Amber : InboxLook.Ink3, FontWeights.Normal,
-            new Thickness(12, 0, 0, 0)));
+        if (project.Waiting == 0) head.Children.Add(Text("nothing waits on you", 12, InboxLook.Ink3, FontWeights.Normal, new Thickness(12, 0, 0, 0)));
         var button = InboxButton(head, project.Name, () => FoldProject(project.Project, folded),
             new Thickness(0, 2, 6, 2), Brushes.Transparent, 5);
         // At the left edge and stretched, as the group's caption (GroupCaption).
@@ -58,9 +71,68 @@ public partial class TasksWindow
         button.HorizontalAlignment = HorizontalAlignment.Stretch;
         button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         button.Tag = "task-group";
-        button.ToolTip = folded ? $"Show {project.Name}'s tasks" : $"Fold {project.Name}'s tasks behind this line, in every tab";
+        // The lines the project has in this tab used to stand beside the name; the chips now say what waits, so the
+        // bare number moved here (the mockup's "the count next to the name should be what waits").
+        var lines = run.Count == 1 ? "1 line" : $"{run.Count} lines";
+        button.ToolTip = folded ? $"Show {project.Name}'s tasks ({lines} in this tab)" : $"Fold {project.Name}'s tasks behind this line, in every tab ({lines} in this tab)";
         AutomationProperties.SetItemStatus(button, folded ? "collapsed" : "expanded");
         AutomationProperties.SetAutomationId(button, $"inbox-project-{project.Project}");
+        var chips = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        new[] { WaitKind.Answer, WaitKind.Merge, WaitKind.Deploy }.Where(k => project.CountOf(k) > 0).ToList()
+            .ForEach(kind => chips.Children.Add(KindChip(project, kind)));
+        var dock = new DockPanel { LastChildFill = true, Tag = "task-group" };
+        DockPanel.SetDock(chips, Dock.Right);
+        dock.Children.Add(chips);
+        dock.Children.Add(button);
+        return dock;
+    }
+
+    // THE PRESSED KIND CHIP of each project (Deskbar task e72c3610). Kept for the window's life only: a filter for a
+    // glance, not a setting, so a restart opens every project on its do-next list again.
+    readonly Dictionary<Guid, WaitKind> pressedKinds = [];
+
+    Maybe<WaitKind> PressedKind(InboxProjectSummary project) =>
+        pressedKinds.TryGetValue(project.Project, out var kind) && project.CountOf(kind) > 0 ? kind : Maybe<WaitKind>.None;
+
+    // One kind chip: the Inbox's mark for the kind, the count in the mark's ink and the words, as the bar's kind pill. A
+    // press lists only that kind under the head; a press on the pressed chip clears it. Pressed, it wears the amber edge.
+    Button KindChip(InboxProjectSummary project, WaitKind kind)
+    {
+        var count = project.CountOf(kind);
+        var mark = kind switch { WaitKind.Merge => InboxMark.ReadyToMerge, WaitKind.Deploy => InboxMark.WaitsForDeploy, _ => InboxMark.Asks };
+        var words = kind switch { WaitKind.Merge => "to merge", WaitKind.Deploy => "to deploy", _ => count == 1 ? "question" : "questions" };
+        var pressed = PressedKind(project) is { HasValue: true } now && now.Value == kind;
+        var content = new StackPanel { Orientation = Orientation.Horizontal };
+        content.Children.Add(new Border { Child = InboxMarks.Icon(InboxMarks.IconOf(mark), 11, InboxMarks.InkOf(mark)), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) });
+        content.Children.Add(Text($"{count}", 11.5, InboxMarks.InkOf(mark), FontWeights.SemiBold));
+        content.Children.Add(Text($" {words}", 11.5, InboxLook.Ink2));
+        var chip = InboxButton(content, $"{project.Name}: {count} {words}", () => PressKind(project.Project, kind),
+            new Thickness(7, 1, 8, 1), pressed ? InboxLook.RaisedHot : InboxLook.Raised, 9, pressed ? InboxLook.Amber : null);
+        chip.Margin = new Thickness(5, 0, 0, 0);
+        chip.Tag = "task-group";
+        chip.ToolTip = pressed ? $"Back to {project.Name}'s do-next list" : $"List only {project.Name}'s tasks waiting {(kind == WaitKind.Answer ? "for your answer" : words)}";
+        AutomationProperties.SetItemStatus(chip, pressed ? "pressed" : "");
+        AutomationProperties.SetAutomationId(chip, $"inbox-project-{project.Project}-{kind}");
+        return chip;
+    }
+
+    void PressKind(Guid project, WaitKind kind)
+    {
+        if (pressedKinds.TryGetValue(project, out var now) && now == kind) pressedKinds.Remove(project);
+        else pressedKinds[project] = kind;
+        RedrawInbox();
+    }
+
+    // "N more waiting" under a folded project's list: a click opens the project, where every task is on its line.
+    Button MoreWaiting(InboxProjectSummary project, int more)
+    {
+        var button = InboxButton(Text($"{more} more waiting", 11.5, InboxLook.Blue), $"{project.Name}: {more} more waiting",
+            () => FoldProject(project.Project, folded: true), new Thickness(4, 0, 6, 1), Brushes.Transparent, 5);
+        button.Template = (ControlTemplate)FindResource("LinkButton");
+        button.Margin = new Thickness(36, 0, 0, 0);
+        button.HorizontalAlignment = HorizontalAlignment.Left;
+        button.Tag = "task-group";
+        button.ToolTip = $"Open {project.Name}: every task under its line";
         return button;
     }
 
@@ -77,48 +149,47 @@ public partial class TasksWindow
         Actions?.FoldWorkspace?.Invoke(project, !folded);
     }
 
-    // What waits on him, in the bar's words and order: questions, to merge, to deploy; or that nothing does.
-    static string WaitingText(InboxProjectSummary project) =>
-        project.Waiting == 0 ? "nothing waits on you"
-        : string.Join(" · ", new[]
-            {
-                (project.Questions, project.Questions == 1 ? "question" : "questions"),
-                (project.Merges, "to merge"),
-                (project.Deploys, "to deploy"),
-            }.Where(x => x.Item1 > 0).Select(x => $"{x.Item1} {x.Item2}"));
-
-    // One do-next item: what to do (by the part of the Inbox it waits in) and the task's title; a click opens its page, as
-    // a click on its line does (OpenInboxPage).
-    Button DoNextItem(InboxLine line, string title)
+    // One do-next item, a click opens its page as a click on its line does (OpenInboxPage): the line's own mark (the same
+    // glyph and ink as on its Inbox line, so the kind reads without the old "Answer" word), the title, under it what the
+    // task says now (its question while it waits, else its status line), and how long it has waited, on the right. The age
+    // is the line's (InboxLine.Since), refreshed once a minute with the lines' own (projectTimes), and drawn in full ink,
+    // semibold, once it is over a day (InboxProjects.IsOld): brighter, not a new colour, since every colour of the Inbox
+    // already says something (rose is other people, red the usage limit).
+    Button DoNextItem(InboxLine line, TaskRowView row)
     {
-        var verb = InboxProjects.WaitingSection(line).Map(section => section switch
-        {
-            InboxSection.Permissions => "Allow",
-            InboxSection.Questions => "Answer",
-            InboxSection.WentQuiet => "Look at",
-            InboxSection.FixesRedMain or InboxSection.Merges => "Merge",
-            InboxSection.Deploys => "Deploy",
-            _ => "Open",
-        }).GetValueOrDefault("Open");
-        var content = new DockPanel { LastChildFill = true };
-        var lead = Text(verb, 11.5, InboxLook.Amber, FontWeights.SemiBold);
-        lead.Width = 58;
-        DockPanel.SetDock(lead, Dock.Left);
-        content.Children.Add(lead);
-        content.Children.Add(new TextBlock
-        {
-            Text = title, FontSize = 11.5, Foreground = InboxLook.Ink2, TextTrimming = TextTrimming.CharacterEllipsis,
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-        var button = InboxButton(content, $"{verb} {title}", () => OpenInboxPage(line.Id), new Thickness(4, 1, 6, 1), Brushes.Transparent, 5);
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var mark = new Border { Child = InboxMarks.Icon(InboxMarks.IconOf(line.Mark), 12, InboxMarks.InkOf(line.Mark)), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 0, 0) };
+        var words = new StackPanel();
+        words.Children.Add(new TextBlock { Text = row.Title, FontSize = 12, Foreground = InboxLook.Ink, TextTrimming = TextTrimming.CharacterEllipsis });
+        var says = ManagerSession.OneLine(row.Detail, 200);
+        if (says.Length > 0) words.Children.Add(new TextBlock { Text = says, FontSize = 11, Foreground = InboxLook.Ink3, TextTrimming = TextTrimming.CharacterEllipsis });
+        var now = Now();
+        var old = InboxProjects.IsOld(line.Since, now);
+        var age = Text(TaskAge.Format(now - line.Since), 11, old ? InboxLook.Ink : InboxLook.Ink3, old ? FontWeights.SemiBold : FontWeights.Normal, new Thickness(8, 1, 0, 0));
+        age.VerticalAlignment = VerticalAlignment.Top;
+        age.ToolTip = $"Waiting since {line.Since.ToLocalTime():d MMM, HH:mm}";
+        projectTimes.Add((age, line.Since));
+        Grid.SetColumn(words, 1);
+        Grid.SetColumn(age, 2);
+        grid.Children.Add(mark);
+        grid.Children.Add(words);
+        grid.Children.Add(age);
+        var button = InboxButton(grid, $"{row.Title}: {says}", () => OpenInboxPage(line.Id), new Thickness(4, 1, 6, 2), Brushes.Transparent, 5);
         button.Template = (ControlTemplate)FindResource("LinkButton");
         button.HorizontalAlignment = HorizontalAlignment.Stretch;
         button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         button.Margin = new Thickness(14, 0, 0, 0);
         button.Tag = "task-group";
-        button.ToolTip = $"Open \"{title}\"";
+        button.ToolTip = says.Length > 0 ? $"{row.Title}\n{row.Detail}" : $"Open \"{row.Title}\"";
         return button;
     }
+
+    // The project items' ages, rewritten once a minute with the lines' own (RefreshInboxTimes); emptied with them on each
+    // draw. A list, not keyed by task: the same task can be an item and a line at once, each with its own text.
+    readonly List<(TextBlock Text, DateTimeOffset Since)> projectTimes = [];
 
     // THE ASSISTANT'S DO-NEXT LIST (step 2 of the design, AppState.ProjectNext): the text the project's assistant wrote
     // with `task project-next -`, e.g. "Merge stock#792, then answer the WEB-583 question", wrapped under the head, with
@@ -229,8 +300,10 @@ public partial class TasksWindow
     }
 
     // What a project's line draws, for the Inbox's redraw signature.
-    static string ProjectSignature(InboxProjectSummary project) =>
-        $"{project.Project}{project.Name}{project.Questions}/{project.Merges}/{project.Deploys}"
+    string ProjectSignature(InboxProjectSummary project) =>
+        $"{project.Project}{project.Name}{project.Questions}/{project.Merges}/{project.Deploys}{PressedKind(project)}"
+        // Every waiting line, since a pressed chip lists any of them (Deskbar task e72c3610), with its time.
+        + $"[{string.Join(';', project.WaitingLines.Select(l => $"{l.Id}{l.Since:O}"))}]"
         + $"[{string.Join(';', project.DoNext.Select(l => $"{l.Id}{l.Section}{l.Mark}"))}]"
         + project.Next.Map(n => $"[{n.At:O}{n.Text}]").GetValueOrDefault("")
         + $"[{project.AssistantSays.GetValueOrDefault("")}{project.AssistantAsks}{project.AssistantUnread}]"

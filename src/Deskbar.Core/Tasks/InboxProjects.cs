@@ -135,9 +135,43 @@ public static class InboxProjects
                 (nextOf ?? (_ => Maybe<ProjectNext>.None))(project.Id))
             {
                 FinishedToClose = toClose,
+                // Every waiting line, for a pressed kind chip (Shown); DoNext is the first few of these.
+                WaitingLines = mine.Select(x => x.Line).ToArray(),
             };
         }).ToArray();
     }
+
+    // THE KIND CHIPS AND THE AGES (Deskbar task e72c3610, Petre picked option A of the mockup
+    // docs/superpowers/mockups/2026-12-16-project-lines.html on 2026-12-19). The head's run-on "8 questions · 1 to merge"
+    // became one chip per kind that waits (WaitKind); a press on a chip lists only that kind of the project's tasks, every
+    // one of them, and a second press, or a press on another chip, changes or clears that. With no chip pressed the list is
+    // the do-next list, as before. Each item says how long it has waited (InboxLine.Since), brighter once that is over
+    // OldAfter, so one old question in a quiet project still stands out.
+
+    /// <summary>How long a task may wait on him before its project's line draws its age brighter.</summary>
+    public static readonly TimeSpan OldAfter = TimeSpan.FromDays(1);
+
+    /// <summary>Whether a line that has waited since <paramref name="since"/> is old by <paramref name="now"/>.</summary>
+    public static bool IsOld(DateTimeOffset since, DateTimeOffset now) => now - since > OldAfter;
+
+    /// <summary>
+    /// The kind chip a waiting section counts under, the same split as the summary's counts: an answer (permission
+    /// questions, questions, quiet sessions), a merge (a red main's fix too), or a deploy.
+    /// </summary>
+    public static WaitKind KindOf(InboxSection section) => section switch
+    {
+        InboxSection.Merges or InboxSection.FixesRedMain => WaitKind.Merge,
+        InboxSection.Deploys => WaitKind.Deploy,
+        _ => WaitKind.Answer,
+    };
+
+    /// <summary>
+    /// The lines a project's line lists: with no chip pressed, its do-next list; with one pressed, every waiting line of
+    /// that kind, in the Inbox's section order.
+    /// </summary>
+    public static IReadOnlyList<InboxLine> Shown(InboxProjectSummary project, Maybe<WaitKind> pressed) =>
+        pressed.HasNoValue ? project.DoNext
+        : project.WaitingLines.Where(l => WaitingSection(l).Map(KindOf) is { HasValue: true } kind && kind.Value == pressed.Value).ToArray();
 
     /// <summary>The label of the project line's Close finished action.</summary>
     public const string CloseFinishedLabel = "Close finished";
@@ -198,6 +232,20 @@ public sealed record InboxProjectSummary(Guid Project, string Name, int Question
     /// the lines' order. The app takes out any its press would skip (TasksBoard.WithClosing).
     /// </summary>
     public IReadOnlyList<Guid> FinishedToClose { get; init; } = [];
+
+    /// <summary>
+    /// Every line of the project that waits on him, in the Inbox's section order (DoNext is the first of these). Deskbar
+    /// task e72c3610: a pressed kind chip lists all of one kind (InboxProjects.Shown).
+    /// </summary>
+    public IReadOnlyList<InboxLine> WaitingLines { get; init; } = [];
+
+    /// <summary>How many of the project's tasks wait on him for one kind of step.</summary>
+    public int CountOf(WaitKind kind) => kind switch
+    {
+        WaitKind.Merge => Merges,
+        WaitKind.Deploy => Deploys,
+        _ => Questions,
+    };
 
     /// <summary>
     /// Deskbar task d1e06aa0: the tasks the project's last Close finished closed that are still in their undo window,
@@ -275,3 +323,9 @@ public static class MergeCommands
                 .Concat(ready.SelectMany(p => new[] { $"{p.Link.Label}: {p.TaskTitle}", p.Link.Url, "" }))
                 .Concat(ready.Select(p => Command(p.Link))));
 }
+
+/// <summary>
+/// What a project's waiting task waits on him for, one kind chip each on the project's line (Deskbar task e72c3610): an
+/// answer, a merge or a deploy.
+/// </summary>
+public enum WaitKind { Answer, Merge, Deploy }
