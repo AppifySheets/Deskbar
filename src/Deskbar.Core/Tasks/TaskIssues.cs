@@ -577,6 +577,34 @@ public static class TaskIssues
         string.Equals(comment.Login, me, StringComparison.OrdinalIgnoreCase)
         && FromOtherSide(comment, issue.Side, me, issue.Link.Kind, posted, issue.Clicked, issue.Reviews);
 
+    // AN ASK ON ONE'S OWN PULL REQUEST, WHEN THE HOOK MISSED IT (Deskbar-reports #136). The fix for #114 settles a session's
+    // asker-marked comment on its own pull request by the comment's id, which the PostToolUse hook reads from gh's output.
+    // When that id never arrives (the output thrown away or cut, a post through a form the hook does not hear, a hosted
+    // session's hook dropped while the link to this PC was down, a restart between the post and the look), the comment
+    // carries the ASKER marker under this login on a thread where this task writes the AUTHOR marker, FromOtherSide calls
+    // it the other side's, and the session is woken seconds later with its own words. That is what #136 saw.
+    //
+    // The board settles it without the hook. On this PC, an asker-marked comment under this login on such a thread can only
+    // come from this task's own session (the skill tells it to end a question to a colleague with the asker marker) or from
+    // another task here that asked on the thread, and that task holds the thread on a side writing the asker marker
+    // (Asked, or a click or review on someone else's pull request: OwnMarker). So when no OTHER task on this board holds
+    // the thread on such a side (`othersAsk` false), every asker-marked comment of this login on it is this task's own.
+    // The one case this gives up is the same login asking from a second PC that keeps its own task list: rare, and that
+    // PC's own task still hears the answer to its question.
+    /// <summary>
+    /// The comments on <paramref name="issue"/> that are this task's own asks although the hook never said so: under
+    /// <paramref name="me"/>, carrying <see cref="AskerMarker"/>, on a thread where this task writes
+    /// <see cref="AuthorMarker"/>, while no other task on the board writes the asker marker there
+    /// (<paramref name="othersAsk"/> false). Empty otherwise. Added to the posted ids for the look (TaskService.IssueLooked).
+    /// </summary>
+    public static IReadOnlySet<long> OwnAsks(TaskIssue issue, IssueFacts facts, string me, bool othersAsk) =>
+        othersAsk || OwnMarker(issue) != AuthorMarker
+            ? new HashSet<long>()
+            : facts.Comments
+                .Where(c => string.Equals(c.Login, me, StringComparison.OrdinalIgnoreCase) && HasMarker(c.Body, AskerMarker))
+                .Select(c => c.Id)
+                .ToHashSet();
+
     /// <summary>
     /// A comment's text as Deskbar shows and sends it: the marker line, first or last, taken off. A review with no text of
     /// its own (only comments on lines of the code, or a bare approval) says so.

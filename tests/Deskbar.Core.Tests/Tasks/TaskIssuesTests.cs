@@ -506,6 +506,24 @@ public sealed class TaskIssuesTests
         Assert.True(TaskIssues.FromOtherSide(own, IssueSide.Author, "maiko", IssueKind.PullRequest, posted: new HashSet<long> { 9 }));
     }
 
+    // Deskbar-reports #136: the hook never reported the ask's id. On a thread where this task writes the author marker,
+    // this login's asker-marked comments are its own unless another task on the board asks there (othersAsk).
+    [Fact]
+    public void An_own_ask_on_ones_own_pull_request_is_known_without_the_hook()
+    {
+        var facts = new IssueFacts(false, "", [
+            Comment(5, "maiko", "Please merge this.\n" + TaskIssues.AskerMarker),
+            Comment(6, "bob", "Merged soon.\n" + TaskIssues.AskerMarker),
+            Comment(7, "maiko", "Rebased.\n" + TaskIssues.AuthorMarker),
+            Comment(8, "maiko", "no marker at all"),
+        ]);
+
+        Assert.Equal([5L], TaskIssues.OwnAsks(new TaskIssue(Pr7, IssueSide.Author, 4, false), facts, "maiko", othersAsk: false));
+        Assert.Empty(TaskIssues.OwnAsks(new TaskIssue(Pr7, IssueSide.Author, 4, false), facts, "maiko", othersAsk: true));
+        // A side that writes the asker marker itself (an asked thread) gains nothing: its own marker settles it already.
+        Assert.Empty(TaskIssues.OwnAsks(new TaskIssue(Pr7, IssueSide.Asked, 4, false), facts, "maiko", othersAsk: false));
+    }
+
     // Deskbar-reports #114: the look that lands before the post's hook holds such a comment back as it holds an unmarked
     // one, so the hook has its time; once claimed it is never told, and unclaimed it is told one look later.
     [Fact]
