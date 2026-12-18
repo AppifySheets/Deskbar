@@ -75,7 +75,8 @@ public sealed class SessionBriefingTests
     public void Every_briefing_says_work_for_a_colleague_is_assigned_and_labelled_claude()
     {
         // Task 6971d6e3 (report Deskbar-reports#112): it says the step is not the user's to relay and gives the command.
-        var rule = "A colleague's step is never your user's to relay: file it to their Claude, gh issue create --assignee <login> --label claude, body ending <!-- deskbar:business -->.";
+        // Task 14257f63: it names where the login comes from, so no repository needs a roster of logins in its CLAUDE.md.
+        var rule = "A colleague's step is never your user's to relay: file it to their Claude, gh issue create --assignee <login> --label claude (logins: gh api repos/<owner>/<repo>/collaborators), body ending <!-- deskbar:business -->.";
 
         Assert.Contains(rule, SessionBriefing.Start(Start(), Task("Stock export"), []));
         Assert.Contains(rule, SessionBriefing.Start(Start(), Maybe<TaskItem>.None, []));

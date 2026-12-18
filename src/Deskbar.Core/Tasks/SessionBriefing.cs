@@ -1004,7 +1004,18 @@ public static class SessionBriefing
         {
             pullRequests.Count > 0
                 ? $"Deskbar now watches {string.Join(", ", pullRequests.Select(p => p.Label))} for you (it asks GitHub every minute) and nudges you when its checks finish, when GitHub cannot rebase and merge it and when its merge's runs finish. Do not start a watch loop or Monitor of your own for it (no gh pr checks --watch, no gh run watch), even where the repository's CLAUDE.md asks for one, and end your turn once the rest of your work is done. Colleagues' comments on it wake you too: answer them with `gh pr comment`, ending with the line `{TaskIssues.AuthorMarker}`. "
-                  + "If the merge is not the user's to make (someone else merges pull requests here), do not ask them for it: say what it waits on in your status line and end your turn; Deskbar shows the task as waiting for merge and wakes you when it merges."
+                  // THE MERGER'S DESKBAR GETS IT (Deskbar task 14257f63, Petre: the briefing "should" carry the GitHub
+                  // flow between people, "so adding new repos doesn't require instructions per repo"). The intra repos
+                  // each got a CLAUDE.md section saying "once a pull request is out of draft and is not Petre's own,
+                  // assign it to petre-c with the label claude", because nothing Deskbar said put it there: a pull
+                  // request reaches someone's board only when it is assigned to their login AND labelled `claude` (the
+                  // inbox, App.Inbox.cs), and the sentence above only told the session not to ask. So the session hands
+                  // it to the person who merges, and finds that person from GitHub itself, not from a roster per repo. Inside the
+                  // condition, never as its own sentence: in a repository the user merges, assigning the user's own
+                  // pull request to the user makes the inbox wake the session for nothing (review of this change).
+                  // The label may not exist yet in a new repository, and gh pr edit then fails whole, so it says to
+                  // create it; a CODEOWNERS team cannot be an assignee, so it says a person.
+                  + "If the merge is not the user's to make (someone else merges pull requests here), do not ask them for it: once it is out of draft, hand it to whoever merges so it reaches their Deskbar, gh pr edit <n> --add-assignee <login> --add-label claude (gh label create claude first if the repository has none; who merges: a person, not a team, in CODEOWNERS, else gh api --paginate repos/<owner>/<repo>/collaborators --jq '.[]|select(.permissions.admin).login', never your user's own login); then say what it waits on in your status line and end your turn; Deskbar shows the task as waiting for merge and wakes you when it merges."
                   + (picked is { Count: > 0 }
                       ? $" Before you end your turn, tell {string.Join(" and ", picked.Select(i => i.Label))} that the change is up for review, with the pull request's link and anything in it the colleague's side must know or do."
                       : "")
@@ -1529,7 +1540,9 @@ public static class SessionBriefing
         // twenty lines below the ask line, so a session deciding whom to ask never met it. It now sits right under the
         // ask line, says the step is not the user's to relay, and gives the command and its marker. Measured before it:
         // the worst no-task briefing (fifty offered tasks) at 9,795 characters; with it, 9,908 (92 to spare).
-        "A colleague's step is never your user's to relay: file it to their Claude, gh issue create --assignee <login> --label claude, body ending <!-- deskbar:business -->. GitHub carries work between Deskbars, read by Claude.",
+        // ANY REPOSITORY, NO ROSTER (Deskbar task 14257f63): the intra repos' CLAUDE.md named each colleague's login,
+        // which every new repository would need again. The login comes from GitHub instead, so the line says where.
+        "A colleague's step is never your user's to relay: file it to their Claude, gh issue create --assignee <login> --label claude (logins: gh api repos/<owner>/<repo>/collaborators), body ending <!-- deskbar:business -->. GitHub carries work between Deskbars, read by Claude.",
         // A MERGED PULL REQUEST IS DONE (task b326761d, Petre: "when a pr is merged and a session is waiting for me to
         // check it, it should say the task is done and i will only close it if i test it and it works"). Sessions read
         // "something to try live" as a reason to ask again after the merge, so the task sat in Waiting on you with "Try
