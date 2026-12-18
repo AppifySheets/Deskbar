@@ -430,7 +430,15 @@ public sealed class OthersMergeTests
 
     [Fact]
     public void A_session_hears_at_its_pull_request_that_a_merge_not_the_users_is_not_asked() =>
-        Assert.Contains("If the merge is not the user's to make (someone else merges pull requests here), do not ask them for it: say what it waits on in your status line and end your turn; Deskbar shows the task as waiting for merge and wakes you when it merges.",
+        Assert.Contains("then say what it waits on in your status line and end your turn; Deskbar shows the task as waiting for merge and wakes you when it merges.",
+            SessionBriefing.Opened([Site18], []));
+
+    // Deskbar task 14257f63: a pull request reaches the merger's board only assigned to them with `claude`, so the session
+    // is told to hand it over and where to find the merger, in any repository, with no CLAUDE.md naming them; only inside
+    // the not-the-user's-merge condition, so a repository the user merges never has their own pull request assigned to them.
+    [Fact]
+    public void A_session_hears_at_its_pull_request_to_hand_it_to_whoever_merges() =>
+        Assert.Contains("If the merge is not the user's to make (someone else merges pull requests here), do not ask them for it: once it is out of draft, hand it to whoever merges so it reaches their Deskbar, gh pr edit <n> --add-assignee <login> --add-label claude (gh label create claude first",
             SessionBriefing.Opened([Site18], []));
 
     [Fact]
