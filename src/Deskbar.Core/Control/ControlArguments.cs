@@ -355,7 +355,7 @@ public static class ControlArguments
     // but it is traced as its length like the other text forms' text, which costs nothing.
     // `project-next` (step 2 of the project assistant design): an assistant's do-next list for its project's line, its own
     // words with task names, quotes and pull request numbers in them.
-    static readonly string[] TextVerbs = ["status-line", "ask", "comment", "new", "later", "add", "describe", "comment-edit", "subtask", "rename", "deployed", "brief", "pr", DeployCheckVerb, "project-next"];
+    static readonly string[] TextVerbs = ["status-line", "waiting", "ask", "comment", "new", "later", "add", "describe", "comment-edit", "subtask", "rename", "deployed", "brief", "pr", DeployCheckVerb, "project-next"];
 
     static readonly string[] GoalTextVerbs = ["add", "rename"];
 

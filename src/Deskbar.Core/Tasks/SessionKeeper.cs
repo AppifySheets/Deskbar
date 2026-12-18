@@ -444,7 +444,7 @@ public static class SessionKeeper
     // Backlog task here goes the Done task's way above, since only Closed takes the other road).
     static bool Stoppable(TaskItem task) => Finished(task) || task.IsBetweenRuns;
 
-    static bool Finished(TaskItem task) => task.Status is TaskStatus.Done or TaskStatus.Closed;
+    static bool Finished(TaskItem task) => task.Status.IsSettled() || task.Status == TaskStatus.Closed;
 
     // A recurring task waiting on one of the two questions a run that cannot start asks (RecurringRuns.IsRepeatQuestion;
     // task 0b78269e, final review, item 1). It waits for Petre to set the repeat again, like a give-up waits for him, so

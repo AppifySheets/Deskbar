@@ -76,7 +76,7 @@ public static class InboxRecent
         {
             // All's snoozed lines (Deskbar task 6dd66a82) stay out: a snoozed task is put away, not recent work.
             Recent = view.Lines
-                .Where(line => line.Section != InboxSection.Snoozed)
+                .Where(line => line.Section is not (InboxSection.Snoozed or InboxSection.WaitingOnOthers))
                 .Select(line => (Line: line, Task: taskOf(line.Id)))
                 .Where(x => x.Task.HasValue)
                 // Nor a snoozed pinned task kept on top in the Pinned section (Deskbar task 074a1efc): its mark says snoozed.

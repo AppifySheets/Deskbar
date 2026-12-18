@@ -238,6 +238,15 @@ A task can have subtasks, one level deep: a subtask cannot have subtasks of its 
 - What a subtask is for: a Claude session that takes one up is told about the family, so the title can be all you write. See [With Claude sessions](#with-claude-sessions).
 - **A batch** is a parent whose own Claude session builds all of its subtasks into one piece of work and one pull request, for a set of small changes you want done together. Make one with `task batch <id>` (a session makes its own task one with `task batch --session <id>`). Its subtasks get no session of their own: a task put under it stops being worked on by the session it had (that session stands down and is stopped once idle, its conversation kept), nothing starts, resumes or wakes a session on it, your comments on a subtask go to the batch's session, and the batch's own **done** marks its subtasks done with it. `task batch <id> --off` makes it a plain parent again; subtasks added after that get sessions as usual.
 
+## Waiting on others
+
+A task whose own side is finished while a colleague still has the next move on a GitHub thread (an issue you picked up and answered, one you filed for them, or their pull request you asked on) can wait on them instead of being marked done.
+
+- A Claude session sets it with `task waiting - --session <id>`, saying on stdin what the other side has to do; that becomes the status line. You can set it by hand from a task's status menu, or with `task status <id> others`. Either way it needs an open thread with someone at its other end, and a task that still asks you something settles its question first.
+- The task is out of view, the way a snoozed one is: no tab of the Inbox shows it but **All**, where it sits at the bottom of its workspace under **Waiting on others**, just above **Snoozed**, with an hourglass. The bar leaves it out, it counts nowhere in **Needs you**, and the **Waiting on others** status chip lists it while there is one.
+- A comment from the other side puts it back in progress and wakes its session with the comment. The thread closing with nothing new said makes it done, without waking anyone, and it waits for you to close it as any done task does. Your own comment on it puts it back in progress too.
+- While it waits, Deskbar keeps no cache warm for it, does not resume its session after a restart, and closing it needs no confirmation.
+
 ## Duplicates and related tasks
 
 - Pick **Duplicate of…** on a line's menu in the tasks panel, type part of the other task's title and pick it from the short list under the box (Enter picks the first one, Esc closes the box). The task closes as a duplicate: it leaves the open lists like any closed task, and under **Closed** it says "Duplicate of <title>". A duplicate of a duplicate points at the original. The rules of closing hold: a parent with open subtasks, or a task Claude is still working on, is refused with the same reason its tick gives. Reopen it and it is a plain task again.
@@ -307,7 +316,7 @@ The full set:
 - `task compact-session <id> <session>` and `task clear-session <id> <session>` do what a session line's **Compact** and **Clear** do, for the session named by its id or short id.
 - `task end-sessions <id> [<session>]` does what **End** does for the session named by its id or short id, and with no session what **End all sessions** does. The manager runs it only when you ask.
 - `task close <id>` and `task reopen <id>`. A task Claude is still working on refuses a plain `task close` and says so; `task close <id> --stop-claude` closes it and stops its background sessions, as **Stop Claude and close** does. A task that still asks something or has a live session, and whose work is not merged, refuses too; `task close <id> --anyway` closes it, as **Close anyway** does.
-- `task status <id> <backlog|in-progress|waiting|done>`
+- `task status <id> <backlog|in-progress|waiting|done|others>`; `others` is Waiting on others, which needs an open GitHub thread with someone at its other end ([Waiting on others](#waiting-on-others))
 - `task rename <id> <title>|-`, with `-` reading the title from stdin
 - `task move <id> <workspace>|none`
 - `task comment <id> <markdown>`
@@ -335,7 +344,7 @@ The full set:
 A Claude Code session's own forms, each with `--session <id>` (see [Claude Code sessions](claude-sessions.md)):
 
 - `task join <id>` and `task new <title>`, to take up a task or create one
-- `task status-line <text>`, `task ask <question>` (the text may end in a line `--options` followed by up to 4 short answers, one per line, which the task keeps beside the question; see [Claude Code sessions](claude-sessions.md)), `task comment <markdown>`, `task answered` (its question is settled: back to in progress, the blink stops; nothing happens when the task is not waiting) and `task done`, on the session's own task
+- `task status-line <text>`, `task ask <question>` (the text may end in a line `--options` followed by up to 4 short answers, one per line, which the task keeps beside the question; see [Claude Code sessions](claude-sessions.md)), `task comment <markdown>`, `task answered` (its question is settled: back to in progress, the blink stops; nothing happens when the task is not waiting), `task done` and `task waiting <text>` (its own side is finished and a colleague has the next move on a thread; see [Waiting on others](#waiting-on-others)), on the session's own task
 - `task later <title>`, a follow-up for later on the session's workspace, assigned to Claude and not started, linked to the session's own task as related so it says where it came from (`task add ... --session <id>` does the same with `add`'s flags). It is not a note: notes are yours, so it sits under the Claude tab's **Not started**, and the next session on that workspace is offered it
 - `task subtask <title> [--no-start] [--model <name>]`, a subtask of the session's own task (a sibling when that is a subtask, linked as related to the task it was split from, so both list it), assigned to Claude, with a background session started on it at once; `--no-start` leaves it for the next session to be offered
 - `task batch [--off]`, its own task becomes a batch (or a plain parent again): the subtasks it gathers with `task parent <id> <its task>` or adds with `task subtask` get no session of their own, and it builds them itself

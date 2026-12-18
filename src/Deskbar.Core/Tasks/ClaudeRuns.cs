@@ -108,7 +108,7 @@ public static class ClaudeRuns
         // The machine hold before the slot: a carry-on it keeps back also waits in CommentWaker for a slot, and the machine
         // is the reason it does (task e543e92e, see the header).
         : mark is InboxMark.UsageLimit or InboxMark.MachineBusy or InboxMark.WaitsForSlot || waitsForSlot ? RunPhase.Pending
-        : task.HasLiveSession && (task.Status != TaskStatus.Done || mark == InboxMark.Working) ? RunPhase.Running
+        : task.HasLiveSession && (!task.Status.IsSettled() || mark == InboxMark.Working) ? RunPhase.Running
         : Maybe<RunPhase>.None;
 
     // The words after the title: why a pending task does not run yet, or whether a running one has a turn in flight.

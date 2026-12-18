@@ -64,7 +64,7 @@ public partial class TaskDetailWindow : Window
     static readonly Brush StatusInk = Frozen(0xFF, 0xBF, 0xD3, 0xFF);
 
     // The statuses Petre sets by hand from the "⋯" menu; Closed is Close's, as in the panel.
-    static readonly IReadOnlyList<TaskStatus> SettableStatuses = [TaskStatus.Backlog, TaskStatus.InProgress, TaskStatus.WaitingOnYou, TaskStatus.Done];
+    static readonly IReadOnlyList<TaskStatus> SettableStatuses = [TaskStatus.Backlog, TaskStatus.InProgress, TaskStatus.WaitingOnYou, TaskStatus.WaitingOnOthers, TaskStatus.Done];
 
     /// <summary>From this width (DIP) the sessions, subtasks and details stand in a column of their own on the right.</summary>
     internal const double SideBySideFrom = 1100;

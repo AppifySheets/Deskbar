@@ -21,7 +21,7 @@ namespace Deskbar.Core.Control;
 //   task end-sessions <id> [<session>]  (End and End all sessions, Deskbar-reports #32)
 //   task restart <id> --on <machine|here>  (server-first placement PR 3b: "Restart on", the session moves with its transcript)
 //   task reopen <id>
-//   task status <id> <backlog|in-progress|waiting|done>
+//   task status <id> <backlog|in-progress|waiting|done|others>
 //   task rename <id> <title>
 //   task move <id> <workspace>|none
 //   task comment <id> <markdown>
@@ -106,6 +106,8 @@ public sealed partial class RemoteControl
         (TaskStatus.WaitingOnYou, "waiting"),
         (TaskStatus.Done, "done"),
         (TaskStatus.Closed, "closed"),
+        // Deskbar-reports #137: `task status <id> others` sets it by hand, under the same rule as `task waiting`.
+        (TaskStatus.WaitingOnOthers, "others"),
     ];
 
     ControlReply Task(string[] rest)
@@ -193,7 +195,7 @@ public sealed partial class RemoteControl
             ["deployed", _, "--unknown"] or ["deployed", "--unknown", _] => ControlReply.Fail(
                 "task deployed <reason> --unknown is a session's form and needs --session <id>; for a task by its id it is task deployed <id> <reason>|- --unknown"),
             // A session's form typed without its --session: it cannot know whose task is meant.
-            ["done"] or ["answered"] or ["join", _] or ["new", _] or ["status-line", _] or ["ask", _] or ["ask", _, "--deploy"] or ["ask", "--deploy", _] or ["later", ..] or ["subtask", ..] or ["pr", _] or ["pr", _, "--deploy"] or ["pr", _, "--remove"]
+            ["done"] or ["waiting", _] or ["answered"] or ["join", _] or ["new", _] or ["status-line", _] or ["ask", _] or ["ask", _, "--deploy"] or ["ask", "--deploy", _] or ["later", ..] or ["subtask", ..] or ["pr", _] or ["pr", _, "--deploy"] or ["pr", _, "--remove"]
                 or ["issue", _] or ["issue", _, "--filed"] or ["duplicate-of", _] or ["relate", _] or ["unrelate", _] or ["deployed", _]
                 or ["fixes", _] or ["fixed-by", _] or ["red-main", "take", ..] or ["red-main", "share", ..]
                 or ["batch"] or ["batch", "--off"]

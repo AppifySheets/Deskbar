@@ -119,7 +119,7 @@ public partial class TasksWindow : Window
     const int SessionSquares = 3;
 
     // The four statuses Petre sets by hand from the menu; Closed is Close's (TaskBoard.SetStatus refuses it).
-    static readonly IReadOnlyList<TaskStatus> SettableStatuses = [TaskStatus.Backlog, TaskStatus.InProgress, TaskStatus.WaitingOnYou, TaskStatus.Done];
+    static readonly IReadOnlyList<TaskStatus> SettableStatuses = [TaskStatus.Backlog, TaskStatus.InProgress, TaskStatus.WaitingOnYou, TaskStatus.WaitingOnOthers, TaskStatus.Done];
 
     enum KeyOutcome { Ignored, NewLine, Posted }
 

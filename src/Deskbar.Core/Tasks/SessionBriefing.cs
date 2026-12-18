@@ -1048,7 +1048,17 @@ public static class SessionBriefing
             // so does another login's one the inbox took for review (TaskIssue.Reviews, task 7e033766).
             .Select(i => $"{i.Link.Label} (end your comments with the line `{TaskIssues.OwnMarker(i)}`)")
             .ToArray() is { Length: > 0 } open
-            ? $" Deskbar watches {string.Join(", ", open)} and wakes you with the other side's new comments: do not poll it yourself, not even with one sleep or background command to look again later, and end your turn while you wait on them.{ColleagueHint(task)} {ForClaude}"
+            ? $" Deskbar watches {string.Join(", ", open)} and wakes you with the other side's new comments: do not poll it yourself, not even with one sleep or background command to look again later, and end your turn while you wait on them.{ColleagueHint(task)}{WaitingHint(task)} {ForClaude}"
+            : "";
+
+    // WAITING ON OTHERS (Deskbar task 99d102ec, Deskbar-reports #137). Only for a task with an open thread with someone at
+    // its other end (TaskBoard.OpenThreadsWithOthers), the one case `task waiting` takes, so no other session reads it and
+    // the start briefing, which sits near Claude Code's 10,000 characters, carries none of it. Before this a session whose
+    // own side was finished could only mark the task done, which read "nothing left" and sat in the user's Needs you while
+    // the colleague still had to answer.
+    static string WaitingHint(TaskItem task) =>
+        TaskBoard.OpenThreadsWithOthers(task).Count > 0 && task.Status != TaskStatus.WaitingOnOthers
+            ? $" When your side is finished and the other side has the next move (to confirm, answer or close), run {Shim} task waiting - --session <your session id> with what they have to do on stdin, instead of task done: the task leaves the user's view, their comment brings it back and wakes you, and the thread closing makes it done."
             : "";
 
     // GITHUB IS THE TRANSPORT BETWEEN DESKBARS (Deskbar task 6fa3e0a8; the user, 2026-12-14: "we're now communicating with
@@ -1803,6 +1813,8 @@ public static class SessionBriefing
         TaskStatus.InProgress => "in progress",
         TaskStatus.WaitingOnYou => "waiting on the user",
         TaskStatus.Done => "done, waiting for the user to close it",
+        // Deskbar-reports #137: its own side is finished and a colleague has the next move on a thread.
+        TaskStatus.WaitingOnOthers => "waiting on others, the colleague's move on a thread",
         _ => "closed",
     };
 

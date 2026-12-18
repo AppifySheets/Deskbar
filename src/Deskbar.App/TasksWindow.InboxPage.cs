@@ -494,6 +494,8 @@ public partial class TasksWindow
     static InboxMark MarkOfRow(TaskRowView row) =>
         row.Status == TaskStatus.Closed ? InboxMark.Closed
         : row.SnoozedUntil is not null ? InboxMark.Snoozed
+        // Deskbar-reports #137: the hourglass, as the task's own Inbox line wears it (InboxTabs.MarkOf).
+        : row.Status == TaskStatus.WaitingOnOthers ? InboxMark.WaitsOnOthers
         : DeployWait.Waits(row.Status, row.Delivery.Shipping && !row.Delivery.Unchecked, row.QuestionOptions.Count, row.AwaitsDeploy) ? InboxMark.WaitsForDeploy
         // Only a merge asked (task b99e5596, AskedPullRequests.AsksMerge): the merge glyph, as the task's Inbox line has.
         : row.AsksMerge ? InboxMark.ReadyToMerge
@@ -635,6 +637,8 @@ public partial class TasksWindow
         InboxMark.HeldByYou => "Held by you. Start anyway or a comment carries on",
         InboxMark.Closed => "Closed",
         InboxMark.Snoozed => "Snoozed",
+        // Deskbar-reports #137: what ends the wait, since nothing is the user's to do.
+        InboxMark.WaitsOnOthers => "Waiting on others. Their comment brings it back",
         InboxMark.AsksPermission => "Waits for your yes or no",
         InboxMark.WaitsForDeploy => DeployWait.Words(row.DeployBuilt is { } built ? Maybe.From(built) : Maybe<bool>.None),
         // Claude's, and no session has taken it up (task 72358c2f): nothing starts it by itself, so the words say how.

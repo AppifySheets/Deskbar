@@ -630,6 +630,24 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         // Review of the first cut: on a Done task a withdrawal or return is only a line. The nudge below reaches a Done
         // task (ReachesDone) and would resume its finished session just to tell it to stop, or to review again work its
         // user already ruled on; the user reads the line and reopens the task if it matters.
+        // WAITING ON OTHERS (Deskbar-reports #137, TaskStatus.WaitingOnOthers' comment). The other side's comment is what the
+        // task waits for: it is In progress and Claude's again at once, so it leaves All's "Waiting on others" section before
+        // its session has even started, and the nudge below wakes the session as it would any task. A thread with someone at
+        // its other end closing with nothing new said is the end of the wait: the task is Done, and nobody is woken, since
+        // its own side was finished already. A parent whose Done its open subtasks hold back stays waiting (MarkDone's
+        // refusal), and so does a task with another open thread with someone: it still waits on that one.
+        if (Board.Tasks.First(t => t.Id == taskId).Status == TaskStatus.WaitingOnOthers)
+        {
+            if (step.NewComments.Count > 0)
+                ApplyIfChanged(Result.Success(Board.OthersAnswered(taskId, AnsweredLine(link, step.NewComments), now())));
+            else if (step.ClosedReason.HasValue && TaskItem.IsWithOthers(issue.Side)
+                     && TaskBoard.OpenThreadsWithOthers(Board.Tasks.First(t => t.Id == taskId)).Count == 0
+                     && Board.MarkDone(taskId, now(), Zone) is { IsSuccess: true } done)
+            {
+                Apply(done);
+                return;
+            }
+        }
         var isDone = Board.Tasks.First(t => t.Id == taskId).Status == TaskStatus.Done;
         if (isDone && step.NewComments.Count == 0 && !step.ClosedReason.HasValue && !step.Reopened) return;
         // The other side finished (Deskbar task f1539add): said in the thread too, which is all a session STARTED for it
@@ -976,6 +994,29 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         Board.MarkDone(id, now(), Zone) is var done && done.IsFailure && SubtaskWait.HoldsDone(Board, id)
             ? Apply(Board.WaitForSubtasks(id, now())).Bind(() => Result.Failure(done.Error))
             : Apply(done);
+
+    // A SESSION'S `task waiting` (Deskbar task 99d102ec, Deskbar-reports #137; TaskBoard.WaitOnOthers has the rules). The
+    // task becomes Waiting on others with the session's words as its status line, and a Deskbar line names the threads it
+    // waits on and what ends the wait, for the user reading the task and for a session started on it later. The line is
+    // heard as the session's answer, as a status line is (statusLinesHeard), so StalledTasks does not ask it again.
+    public Result WaitOnOthers(Guid id, string line) =>
+        Apply(Board.WaitOnOthers(id, line, now()))
+            .Tap(() => ImmutableInterlocked.Update(ref statusLinesHeard, heard => heard.SetItem(id, now())))
+            .Tap(() => Note(id, WaitingNote(Board.Tasks.First(t => t.Id == id))));
+
+    /// <summary>
+    /// The status line of a task waiting on others whose other side has just answered (TaskBoard.OthersAnswered): who
+    /// wrote, on which thread, until the session the nudge wakes writes its own.
+    /// </summary>
+    public static string AnsweredLine(IssueLink link, IReadOnlyList<IssueComment> comments) =>
+        $"{string.Join(", ", comments.Select(c => c.Login).Distinct(StringComparer.OrdinalIgnoreCase))} answered on {link.Label}; Claude picks it up next.";
+
+    /// <summary>
+    /// Deskbar's line when a task starts waiting on others: the threads it waits on, as links, and what ends the wait.
+    /// </summary>
+    public static string WaitingNote(TaskItem task) =>
+        $"Waiting on others: {string.Join(", ", TaskBoard.OpenThreadsWithOthers(task).Select(i => $"[{i.Link.Label}]({i.Link.Url})"))}. "
+        + "A comment from the other side brings it back to in progress and wakes its session; the thread closing makes it done.";
 
     // `stoppingClaude`: past the refusal for a task Claude is still working on (TaskBoard.Close, task 37cd7081), for
     // "Stop Claude and close", which stops the sessions right after. `anyway`: past the refusal for a task that is not
