@@ -882,12 +882,13 @@ public sealed class ClaudeInboxTests
         Assert.Empty(inbox.GitHub.On(Issue3));
     }
 
-    // Another PC's claim already on the thread: Lost, naming the login it is written under, with nothing posted.
+    // Another PC's claim already on an intake issue: Lost, naming the login it is written under, with nothing posted.
     [Fact]
     public void Claim_for_start_finds_another_pcs_claim_and_loses_without_posting()
     {
         using var inbox = new Inbox(ClickMade(), h =>
         {
+            h.Facts = h.Facts with { Assignees = [] };
             h.RivalLogin = Colleague;
             h.On(Issue3).Add(h.Claim(OtherPc, 7));
         });
@@ -896,6 +897,26 @@ public sealed class ClaudeInboxTests
         Assert.Equal(new ClaimOutcome.Lost(Colleague), ClaimForStart(inbox));
         Assert.DoesNotContain(inbox.GitHub.Calls, c => c.StartsWith("post ", StringComparison.Ordinal) || c.StartsWith("delete ", StringComparison.Ordinal));
         Assert.Contains(Issue3.Key, inbox.LeftAlone);
+    }
+
+    // Deskbar task 443a40f4: a thread assigned to this login by name is this person's to answer, whoever else it is
+    // assigned to. A colleague's claim on it (the other assignee's PC was faster) does not stop Start: it posts its own claim
+    // and wins, and nothing of the colleague's is touched.
+    [Fact]
+    public void Claim_for_start_on_a_thread_assigned_to_this_login_ignores_a_colleagues_claim()
+    {
+        using var inbox = new Inbox(ClickMade(), h =>
+        {
+            h.Facts = h.Facts with { Assignees = [Colleague, Me] };
+            h.RivalLogin = Colleague;
+            h.On(Issue3).Add(h.Claim(OtherPc, 7));
+        });
+        inbox.First();
+
+        Assert.IsType<ClaimOutcome.Won>(ClaimForStart(inbox));
+        Assert.Contains($"post {Issue3.Key}", inbox.GitHub.Calls);
+        Assert.DoesNotContain(inbox.GitHub.Calls, c => c.StartsWith("delete ", StringComparison.Ordinal) || c.StartsWith("unassignSelf ", StringComparison.Ordinal));
+        Assert.DoesNotContain(Issue3.Key, inbox.LeftAlone);
     }
 
     // GitHub lags after the post: Pending. Start pressed again looks, finds the claim posted the first time and wins,
@@ -1046,24 +1067,63 @@ public sealed class ClaudeInboxTests
         Assert.Contains(Pull5.Key, inbox.LeftAlone);
     }
 
-    // A colleague's main PC is a real rival: its claim under another login still wins on the main PC, and the loss is
-    // remembered at the thread's updated_at, so the next tick makes no call for it although the memory keeps nothing out.
+    // A colleague's main PC is a real rival on a team intake issue: its claim under another login still wins on the main
+    // PC, and the loss is remembered at the thread's updated_at, so the next tick makes no call for it although the memory
+    // keeps nothing out.
     [Fact]
     public void Main_pc_still_loses_to_another_logins_claim_and_does_not_look_every_minute()
     {
         using var inbox = new Inbox(hub: h =>
         {
-            h.Assigned = Threads(Thread(Issue3, Made));
+            h.Intake["octo-org/briefs"] = Threads(Thread(Issue3, Made, intake: true));
             h.RivalLogin = Colleague;
             h.On(Issue3).Add(h.Claim(OtherPc, 7));
         }, sole: true);
+        inbox.IntakeRepos.Add("octo-org/briefs");
         inbox.First();
         Assert.Empty(inbox.Tasks.Board.Tasks);
         Assert.DoesNotContain(inbox.GitHub.Calls, c => c.StartsWith("post ", StringComparison.Ordinal));
         Assert.Contains(Issue3.Key, inbox.LeftAlone);
         inbox.GitHub.Calls.Clear();
         inbox.Next();
-        Assert.Equal(["assigned"], inbox.GitHub.Calls);
+        Assert.DoesNotContain(inbox.GitHub.Calls, c => c.StartsWith("look ", StringComparison.Ordinal));
+    }
+
+    // Deskbar task 443a40f4 (intra-db PR 14): a pull request assigned to two people. The other assignee's PC claimed it
+    // first; this PC still takes it, posting its own claim beside the colleague's, and makes its task: each assignee's
+    // Claude answers for its own person.
+    [Fact]
+    public void A_thread_assigned_to_this_login_is_taken_despite_a_colleagues_claim()
+    {
+        using var inbox = new Inbox(hub: h =>
+        {
+            h.Assigned = Threads(Thread(Pull5, Made));
+            h.RivalLogin = Colleague;
+            h.On(Pull5).Add(h.Claim(OtherPc, 7));
+        });
+        inbox.First();
+        Assert.Contains($"post {Pull5.Key}", inbox.GitHub.Calls);
+        Assert.Single(inbox.Tasks.Board.Tasks);
+        Assert.DoesNotContain(Pull5.Key, inbox.LeftAlone);
+        Assert.DoesNotContain(inbox.GitHub.Calls, c => c.StartsWith("delete ", StringComparison.Ordinal));
+    }
+
+    // The same race on an assigned thread, both claims posted in one minute and the colleague's lower: neither PC loses,
+    // so this PC keeps its claim and its task. The claims of this login's other PCs still compete (Race with the default
+    // RivalLogin, elsewhere in this file).
+    [Fact]
+    public void An_assigned_thread_raced_by_a_colleague_is_still_taken()
+    {
+        using var inbox = new Inbox(hub: h =>
+        {
+            h.Assigned = Threads(Thread(Pull5, Made));
+            h.RivalLogin = Colleague;
+            h.Race = true;
+        });
+        inbox.First();
+        Assert.Single(inbox.Tasks.Board.Tasks);
+        Assert.DoesNotContain(inbox.GitHub.Calls, c => c.StartsWith("delete ", StringComparison.Ordinal));
+        Assert.DoesNotContain(Pull5.Key, inbox.LeftAlone);
     }
 
     [Fact]

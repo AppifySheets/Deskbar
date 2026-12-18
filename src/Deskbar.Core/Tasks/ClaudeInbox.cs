@@ -39,7 +39,9 @@ namespace Deskbar.Core.Tasks;
 //      updated_at, so a thread that sits refused costs no events call every minute; a new assignment moves updated_at and
 //      is checked again.
 //   2. A look at the thread's comments BEFORE posting: a thread that already carries another PC's earliest claim is left
-//      alone with no post (spec step 6: "every inbox skips a thread that carries a claim from another PC"), and a claim of
+//      alone with no post (spec step 6: "every inbox skips a thread that carries a claim from another PC"; since Deskbar
+//      task 443a40f4 another LOGIN's claim counts only on an intake issue, so every assignee of an assigned thread takes
+//      it, see Contested), and a claim of
 //      this PC's own (posted on an earlier tick whose look lagged, or before a restart) is found by its machine id and is
 //      never posted a second time.
 //      For a TakeAgain this look is also where the new question is looked for (above).
@@ -553,7 +555,8 @@ public sealed class ClaudeInbox : IDisposable
         return Observable.Return<ClaimOutcome>(new ClaimOutcome.Won());
     }
 
-    // The earliest claim that counts decides (InboxRules.EarliestClaim: trusted, or written under this login): this PC's
+    // The earliest claim that counts decides (InboxRules.EarliestClaim: written under this login, or on an intake issue
+    // (Contested) a trusted one under any login): this PC's
     // means mine. Another PC's earliest claim beats this PC only when it is lower than every claim of this PC's (seen, or
     // posted and remembered); GitHub numbers comments in order, so a lower id is a claim made first, whatever this look
     // happened to show. A same-login claim counts even when its association reads CONTRIBUTOR or NONE (private org
@@ -563,7 +566,7 @@ public sealed class ClaudeInbox : IDisposable
     Standing StandingOf(InboxThread thread, IssueFacts facts, string who)
     {
         var mine = MyClaims(thread, facts);
-        var earliest = InboxRules.EarliestClaim(facts.Comments, who, Main());
+        var earliest = InboxRules.EarliestClaim(facts.Comments, who, Main(), Contested(thread));
         // This PC's own claims the look SHOWS count whatever their author and association (found by machine id): with the
         // login rule above this matters only for a claim this PC posted under a login it no longer runs as. Rivals under
         // another login still need to be trusted. Without this the standing stayed Unseen for good, two calls a minute.
@@ -582,6 +585,13 @@ public sealed class ClaudeInbox : IDisposable
     // longer would, so each is looked at again. A thread lost to another login loses again on that look, and Lost
     // remembers it refused at its updated_at, in memory only: it costs a look once per run and once per move.
     IReadOnlySet<string> Alone() => mainSince().HasValue ? new HashSet<string>() : leftAlone();
+
+    // Whether another login's claim can take this thread from this PC (InboxRules.EarliestClaim's `otherLogins`, Deskbar
+    // task 443a40f4): only on a team intake issue, which colleagues race for and one of them takes. Intake is the source's
+    // word for it (no assignee when listed), or this PC's own self-assignment this run: the claim's next look, a tick later,
+    // lists the issue among the assigned ones, where Intake is false. A thread assigned to this login by someone else is
+    // this person's to answer, however many others it is assigned to, so only this login's other PCs compete for it.
+    bool Contested(InboxThread thread) => thread.Intake || selfAssigned.Contains(thread.Link.Key);
 
     bool IsMine(IssueComment comment) => InboxRules.ClaimOf(comment.Body).Map(id => id == machineId).GetValueOrDefault(false);
 
@@ -732,7 +742,7 @@ public sealed class ClaudeInbox : IDisposable
     {
         var key = thread.Link.Key;
         var mine = MyClaims(thread, facts);
-        var winner = InboxRules.EarliestClaim(facts.Comments, who, Main());
+        var winner = InboxRules.EarliestClaim(facts.Comments, who, Main(), Contested(thread));
         // Two PCs on ONE login share the assignee: when the winning claim is written under this very login, the
         // assignment is the winner's too, so the loser keeps its hands off it. Only a rival login's win takes it back.
         var unassign = selfAssigned.Remove(key)

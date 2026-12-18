@@ -192,15 +192,16 @@ public sealed class TaskFromThreadTests
         Assert.True(click.Tasks.Board.Tasks.Single(t => t.Id == made.Value).Unclaimed);
     }
 
+    // Deskbar task 443a40f4: every assignee's inbox takes a shared thread, so the click's task waits for Start's claim too.
     [Fact]
-    public async Task A_claude_issue_assigned_to_me_and_someone_else_is_not_unclaimed()
+    public async Task A_claude_issue_assigned_to_me_and_someone_else_is_unclaimed()
     {
         var click = new Click();
         click.Answer = Result.Success(Facts(labels: ["claude"], assignees: [Me, "someone-else"]));
 
         var made = await click.From.Open(Thread);
 
-        Assert.False(click.Tasks.Board.Tasks.Single(t => t.Id == made.Value).Unclaimed);
+        Assert.True(click.Tasks.Board.Tasks.Single(t => t.Id == made.Value).Unclaimed);
     }
 
     [Fact]

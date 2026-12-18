@@ -105,8 +105,9 @@ public static class InboxRules
             : Maybe<Guid>.None;
 
     /// <summary>
-    /// The claim that wins a thread: of the comments that carry a claim and are trusted (<see cref="TaskIssues.Trusted"/>,
-    /// so a stranger cannot block a thread by writing the marker) or written under <paramref name="login"/>, the one with
+    /// The claim that wins a thread: of the comments that carry a claim and are written under <paramref name="login"/>, or,
+    /// when <paramref name="otherLogins"/> (a team intake issue), are trusted (<see cref="TaskIssues.Trusted"/>, so a
+    /// stranger cannot block a thread by writing the marker), the one with
     /// the lowest id. GitHub hands out comment ids in order, so on every PC this is the same comment, whatever order the
     /// PCs looked in.
     /// </summary>
@@ -123,9 +124,18 @@ public static class InboxRules
     // later reached only IT-PC094's board, which nobody reads). Those claims are skipped here (LeftOverSince). One written
     // after it still counts: Start pressed on a PC that is not main, or a claim made in the minute before the old main PC
     // read the gist, is that PC's live work. One with no creation time counts too, since it cannot be told older. A claim
-    // by another LOGIN always counts, since a colleague's main PC races this one on a team intake issue.
-    public static Maybe<IssueComment> EarliestClaim(IReadOnlyList<IssueComment> comments, string login, Maybe<MainSince> main = default) =>
-        comments.Where(c => (TaskIssues.Trusted(c) || SameLogin(c, login)) && ClaimOf(c.Body).HasValue && !LeftOver(c, login, main))
+    // by another LOGIN counts only when <paramref name="otherLogins"/> is true, that is on a team intake issue, where a
+    // colleague's main PC races this one for one unassigned issue and only one of them may have it.
+    //
+    // <paramref name="otherLogins"/> false (Deskbar task 443a40f4): a thread assigned to this login by name is this person's
+    // to answer, whoever else it is assigned to. intra-db PR 14 was assigned to two people; the first one's PC claimed it
+    // within seconds, and the second one's inbox, counting that claim, would have left the pull request alone for good. So
+    // on an assigned thread only the claims under this very login compete (the PCs of one person still take it once), and
+    // every assignee's Deskbar makes its own task. ClaudeInbox passes true only for an intake issue (InboxThread.Intake,
+    // or one this PC assigned itself to this run).
+    public static Maybe<IssueComment> EarliestClaim(IReadOnlyList<IssueComment> comments, string login, Maybe<MainSince> main = default,
+        bool otherLogins = true) =>
+        comments.Where(c => (SameLogin(c, login) || (otherLogins && TaskIssues.Trusted(c))) && ClaimOf(c.Body).HasValue && !LeftOver(c, login, main))
             .OrderBy(c => c.Id)
             .TryFirst();
 
