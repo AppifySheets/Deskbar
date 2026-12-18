@@ -999,8 +999,8 @@ public sealed class RepoWatchRedMainTests
         Assert.Equal(
             [
                 new MainCheck("Prune staged images", "https://x/prune", CheckState.Passed),
-                new MainCheck("Changes", "https://x/changes", CheckState.Passed),
-                new MainCheck("tests / Tests", "https://x/tests", CheckState.Failed),
+                new MainCheck("Changes", "https://x/changes", CheckState.Passed) { Commit = "48b489f6" },
+                new MainCheck("tests / Tests", "https://x/tests", CheckState.Failed) { Commit = "48b489f6" },
             ],
             main.Checks);
         Assert.Equal(["6d89721f", "48b489f6", "df5d47b8", "7ed7bd6b"], main.Recent.Select(c => c.Oid));
@@ -1031,7 +1031,62 @@ public sealed class RepoWatchRedMainTests
         var text = Assert.Single(step.Nudges, n => n.TaskId == ids[0]).Text;
         Assert.Contains("Main is still red after your fix: Deskbar #1 merged into main", text);
         Assert.Contains("https://x/tests", text);
+        // The commit whose run failed, not the docs-only head that ran nothing (review: the texts and the stale red's
+        // same-head test read it).
+        Assert.Contains("on 48b489f, which carries it", text);
+        Assert.Equal("48b489f6", step.State.RedMains[Repository].Head);
         Assert.Equal([Pr1.Key], step.State.RedMains[Repository].Landed);
+    }
+
+    // Review of task b2b6e226: the owner's fix is main's head but its own Build has not run (not registered yet, or the fix
+    // touches nothing the Build runs on), so main borrows the OLD red run from below. That run did not test the fix, so
+    // the owner is not told its fix failed, and the fix is not spent on Landed.
+    [Fact]
+    public void AFixWhoseOwnBuildHasNotRunIsNotStillRed()
+    {
+        var (board, ids) = Board(Pr1);
+        // The fix's merge commit is the head, 6d89721f, which ran no Build; the red run below it is the older red's.
+        var fixOnTop = RepoWatch.ParseRepository([Pr1], DocsOnlyHeadOnARedBuild
+            .Replace("\"mergeCommit\":{\"oid\":\"48b489f6\"", "\"mergeCommit\":{\"oid\":\"6d89721f\"")
+            .Replace("\"oid\":\"48b489f6\"", "\"oid\":\"48b489f6x\"")).Value;
+        var state = RepoWatchState.Empty with
+        {
+            LastSuccess = new Dictionary<string, DateTimeOffset> { [Repository] = new DateTimeOffset(2026, 12, 18, 8, 46, 0, TimeSpan.Zero) },
+            RedMains = new Dictionary<string, RedMain>
+            {
+                [Repository] = new RedMain("main", "48b489f6x", ["tests / Tests"], "https://x/tests",
+                    new DateTimeOffset(2026, 12, 18, 7, 56, 26, TimeSpan.Zero)) { Head = "48b489f6x", Owner = ids[0] },
+            },
+        };
+
+        var step = RepoWatch.Poll(state, board, Repository, fixOnTop, new DateTimeOffset(2026, 12, 18, 8, 47, 0, TimeSpan.Zero));
+
+        Assert.DoesNotContain(step.Nudges, n => n.TaskId == ids[0]);
+        Assert.Empty(step.State.RedMains[Repository].Landed);
+    }
+
+    // Review of task b2b6e226: a red main seen again after a restart (no LastSuccess, so not fresh), where a docs-only
+    // merge landed on the red run meanwhile, is the same red: its failing run is still the one it was saved at, so it is
+    // carried, not started afresh with the owner told again (report #80).
+    [Fact]
+    public void ADocsOnlyMergeOnASavedRedIsNotARedAfresh()
+    {
+        var (board, ids) = Board(Pr1);
+        var facts = RepoWatch.ParseRepository([Pr1], DocsOnlyHeadOnARedBuild).Value;
+        var state = RepoWatchState.Empty with
+        {
+            RedMains = new Dictionary<string, RedMain>
+            {
+                [Repository] = new RedMain("main", "48b489f6", ["tests / Tests"], "https://x/tests",
+                    new DateTimeOffset(2026, 12, 18, 8, 47, 0, TimeSpan.Zero)) { Head = "48b489f6", Owner = ids[0], Landed = [Pr1.Key] },
+            },
+        };
+
+        var step = RepoWatch.Poll(state, board, Repository, facts, new DateTimeOffset(2026, 12, 18, 9, 30, 0, TimeSpan.Zero));
+
+        Assert.Empty(step.Nudges);
+        Assert.Equal(new DateTimeOffset(2026, 12, 18, 8, 47, 0, TimeSpan.Zero), step.State.RedMains[Repository].At);
+        Assert.Equal(ids[0], step.State.RedMains[Repository].Owner.Value);
     }
 
     // And the same answer without history (an older shape, or MainFacts made by hand) reads only the head, as before.
