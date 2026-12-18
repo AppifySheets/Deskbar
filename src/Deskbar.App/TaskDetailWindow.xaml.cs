@@ -1115,7 +1115,8 @@ public partial class TaskDetailWindow : Window
             menu.Items.Add(new Separator());
         }
         var status = Item("Status").WithIcon(TaskMenuIcons.Status);
-        SettableStatuses.ToList().ForEach(s =>
+        // An evergreen task is never Done (Deskbar task 8e5b3ab2, TaskItem.Evergreen), so Done is left out, as on the panel.
+        SettableStatuses.Where(s => !(row.Evergreen && s == TaskStatus.Done)).ToList().ForEach(s =>
         {
             var item = Item(TaskViews.StatusName(s), () => actions.SetStatus(row.Id, s));
             item.IsChecked = row.Status == s && !row.Closing;

@@ -256,6 +256,16 @@ A task whose own side is finished while a colleague still has the next move on a
 - **A task filed in the wrong workspace moves itself.** A task takes its workspace from where it was made, usually the VS Code window or repo its session started in, and that can be the wrong one: work on another team's repositories started from your own checkout lands in your own workspace. Deskbar checks every open task about every 30 seconds. A repository's home is the workspace whose folder (set with **Folder…** on its row) is a checkout of it, or else the workspace most of the repository's other tasks sit in, when at least two other tasks have worked there and two thirds of them are in one group. When every pull request on a task is in repositories whose home is in another group, Deskbar moves the task there, its open subtasks with it, and its chat gets one line saying where it came from and why, with **Move back to …** and **Keep it here** under it. A task with no pull requests is moved only when its related tasks and its session's folder agree on the same other group. Workspaces of one group count as one place, so Deskbar never moves a task between them. Nothing else about the task changes: it keeps its status, nothing is asked of you on the bar, and no session is woken. Either button settles the line, with a folded line saying what you chose, and a task is moved only once, so one you move back stays put. Closed tasks, subtasks and tasks on no workspace are left alone. An offer to move that an older Deskbar wrote and nobody answered is carried out the same way.
 - What links are for: a Claude session on a task reads the linked tasks and their sessions' conversations before it starts, and looks for duplicates itself. See [With Claude sessions](#with-claude-sessions).
 
+## Evergreen tasks
+
+Some tasks are never finished: an hourly round, a running thread of questions you keep sending to one session. Mark such a task evergreen and Deskbar stops offering to finish it.
+
+- Tick **Evergreen** at the top of the task's page, beside **Priority**. The line's "⋯" menu has **Make evergreen** (and **Clear evergreen**), and the bar's line menu has a checkable **Evergreen**.
+- Its session's `task done` is refused. The session sets its status line and ends its turn instead, the task stays in progress, and your next message wakes it. Deskbar does not nudge or ask after it while it is quiet.
+- The task has no tick, no **Close task** button and no **Close when finished**, and **Done** is left out of its Status menu. It never reads "Finished. Waits for its open subtask". As a subtask it never holds its parent's done, the way a recurring subtask does not.
+- Close it from its "⋯" menu once it is over. Untick **Evergreen** to make it an ordinary task again. Marking a Done task evergreen puts it back in progress.
+- From a script or a session: `deskbar.cmd task evergreen <id> on` (or `off`). A session sets it when you ask, or on its own task when it sees the task is a standing one; `task list` shows `evergreen`.
+
 ## Recurring tasks
 
 A task can repeat, for work you want done again at a set time: a morning summary, an hourly check of a build. A Claude session does each run, so setting a repeat gives the task to Claude.

@@ -804,7 +804,9 @@ public sealed partial class RemoteControl
             // A parent waiting for its subtasks (Deskbar task a23a93e4, SubtaskWait.Waits; since task 9169f018 also one with a
             // subtask in flight) ended its turn on purpose: it is not parked, and the nudge would only send it to ask the user
             // about work its subtasks are doing.
-            .Map(t => t is { IsOpen: true, Status: TaskStatus.InProgress } && t.Assignee.IsClaude && !SubtaskWait.Waits(service.Board, t))
+            // An evergreen task (Deskbar task 8e5b3ab2, TaskItem.Evergreen) rests In progress between the user's messages on
+            // purpose: its done is refused, so the nudge would only send it to ask or to try done again.
+            .Map(t => t is { IsOpen: true, Status: TaskStatus.InProgress, Evergreen: false } && t.Assignee.IsClaude && !SubtaskWait.Waits(service.Board, t))
             .GetValueOrDefault(false);
 
     // STOP WITH A QUESTION SET ASIDE (task 8bd18246, RepliedTasks): Deskbar took the task out of "Waiting on you" while the

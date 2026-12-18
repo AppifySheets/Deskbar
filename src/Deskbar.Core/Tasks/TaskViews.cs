@@ -812,6 +812,12 @@ public static class TaskViews
         count switch { 0 => "", 1 => "1\u00A0subtask", _ => $"{count}\u00A0subtasks" };
 
     /// <summary>
+    /// The tip of an evergreen task's held tick (Deskbar task 8e5b3ab2, TaskItem.Evergreen): it is never done, and the line
+    /// menu's Close is the one way to close it.
+    /// </summary>
+    public const string EvergreenTickTip = "Evergreen: never done. Close it from its menu";
+
+    /// <summary>
     /// Why a parent will not close (TaskBoard.Close refuses it while any of its subtasks is open, task 842e1ba4): what
     /// the refusal says, on the window's problem line, in the bar's message and from `task close`.
     /// </summary>

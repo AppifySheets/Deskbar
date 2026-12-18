@@ -839,6 +839,11 @@ static class ClaudeSkill
           woken past the start queue, the machine-busy hold and the usage reserve, up to 95% of either usage window;
           the user's own hold, Claude's own limit and a lost login still stop it. It ticks the "Priority" checkbox at
           the top of the task's page. Never set it on your own judgement: it makes every other task wait longer.
+        - Evergreen, for a standing task. A task the user keeps sending work to and that is never finished, like an
+          hourly round or a running thread of questions, is evergreen: run `deskbar.cmd task evergreen <task id> on`
+          when the user asks, or when you see your own task is such a standing job (`off` clears it). An evergreen
+          task's `task done` is refused: set the status line to where it stands and end your turn, and the user's next
+          message wakes you. It ticks the "Evergreen" checkbox on the task's page; the user closes it from its menu.
         - Link your task. Put its link near the top of everything you make for it that the user opens outside
           Deskbar: pull requests, issues, published pages and mockups (artifacts), documents and reports.
           `deskbar.cmd task link <task id>` prints it as markdown, [Deskbar task 1a2b3c4d](https://deskbar.app/task#...);

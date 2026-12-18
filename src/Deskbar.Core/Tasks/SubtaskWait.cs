@@ -59,17 +59,18 @@ public static class SubtaskWait
 
     /// <summary>
     /// The task's subtasks that are not finished yet, in board order. A recurring subtask is never among them (see the
-    /// header): it never finishes, so waiting for it would hold the parent for good.
+    /// header): it never finishes, so waiting for it would hold the parent for good. Nor is an evergreen one (Deskbar
+    /// task 8e5b3ab2), for the same reason: both are TaskItem.NeverFinishes.
     /// </summary>
     public static IReadOnlyList<TaskItem> Unfinished(TaskBoard board, Guid parent) =>
-        board.Tasks.Where(t => t.ParentId == parent && t.Repeat.HasNoValue && !Finished(t)).ToArray();
+        board.Tasks.Where(t => t.ParentId == parent && !t.NeverFinishes && !Finished(t)).ToArray();
 
     /// <summary>
     /// Whether the board refuses this task's Done for its subtasks (TaskBoard.MarkDone): it is open, not Done already, not
-    /// recurring (see the header), and one of its subtasks is unfinished.
+    /// recurring or evergreen (see the header, TaskItem.NeverFinishes), and one of its subtasks is unfinished.
     /// </summary>
     public static bool HoldsDone(TaskBoard board, Guid id) =>
-        board.Tasks.FirstOrDefault(t => t.Id == id) is { IsOpen: true, Repeat.HasValue: false } task
+        board.Tasks.FirstOrDefault(t => t.Id == id) is { IsOpen: true, NeverFinishes: false } task
         && task.Status != TaskStatus.Done
         // A batch's session built its subtasks itself, so its Done finishes them instead (TaskItem.Batch, task efab8102).
         && !task.Batch

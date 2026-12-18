@@ -821,7 +821,10 @@ public static class SessionBriefing
                    // repositories rides here, with the own task, in a held briefing too. No line when it has none.
                    .. (mergeIsEnough is { Count: > 0 } ? [MergeIsEnough.Line(mergeIsEnough)] : Array.Empty<string>()),
                    // A session on a server hears where its Run blocks run (HostedRunLine, Deskbar task 54972e42).
-                   .. (string.IsNullOrEmpty(hostedFor) ? Array.Empty<string>() : [HostedRunLine(hostedFor)])]
+                   .. (string.IsNullOrEmpty(hostedFor) ? Array.Empty<string>() : [HostedRunLine(hostedFor)]),
+                   // An evergreen task (Deskbar task 8e5b3ab2) hears up front that it is never done, in a held briefing too,
+                   // so the session does not learn it from a refused `task done`.
+                   .. (own.Value.Evergreen ? [EvergreenLine] : Array.Empty<string>())]
                 : Pick(listed))
             .ToArray();
         // A RESUME THAT STILL HOLDS ITS EARLIER BRIEFING (task c1c79bff, BriefingInTranscript) gets the own task, its link
@@ -844,6 +847,12 @@ public static class SessionBriefing
             : family;
         return Joined([.. head, .. around.Length > 0 ? [around] : Array.Empty<string>(), .. tail]);
     }
+
+    /// <summary>
+    /// The line an evergreen task's session reads with its own task (TaskItem.Evergreen, Deskbar task 8e5b3ab2).
+    /// </summary>
+    public const string EvergreenLine =
+        "Your task is evergreen: it is never done, and task done is refused. When a piece of work is finished, set the status line to where it stands and end your turn; the task stays in progress and the user's next message wakes you. Ask only when the user must act.";
 
     /// <summary>
     /// The report invitation for a brief Deskbar writes for a session it starts for its own work (the usage and memory

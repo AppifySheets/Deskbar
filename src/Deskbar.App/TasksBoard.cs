@@ -706,6 +706,8 @@ public sealed partial class TasksBoard : IDisposable
             PinOnTop = (id, on) => PinOnTop(id, on),
             // The page's "Priority" checkbox and the line menu's "Priority" (Deskbar task 861bbb5a; SetPriority).
             SetPriority = (id, on) => SetPriority(id, on),
+            // The page's "Evergreen" checkbox and the line menu's "Evergreen" (Deskbar task 8e5b3ab2; SetEvergreen).
+            SetEvergreen = (id, on) => SetEvergreen(id, on),
             // The "Repeat" submenu of both "⋯" menus (task 0b78269e; Repeat).
             Repeat = (id, words) => Repeat(id, words),
             ShowSubtasks = ShowSubtasks,
@@ -2422,6 +2424,10 @@ public sealed partial class TasksBoard : IDisposable
     // line does not move, so no Moving; its session goes past the queue's holds from the next poll (ClaudeSessions.Priority.cs).
     public Result SetPriority(Guid id, bool on) => Report(tasks.SetPriority(id, on), id);
 
+    // EVERGREEN (Deskbar task 8e5b3ab2; TaskBoard.SetEvergreen): the page's "Evergreen" checkbox and the line menu's item. A
+    // Done task marked evergreen goes back In progress; the line's ticks and "Close when finished" go while it is set.
+    public Result SetEvergreen(Guid id, bool on) => Report(tasks.SetEvergreen(id, on), id);
+
     /// <summary>
     /// The "Repeat" submenu's one entry point (task 0b78269e): <paramref name="words"/> are what `task repeat &lt;id&gt;`
     /// takes, a schedule text, Custom…'s line (with `--model`, `--folder`) or "off". Parsed by the same parser as the
@@ -3174,6 +3180,7 @@ public sealed partial class TasksBoard : IDisposable
         WithOthers = task.WithOthers,
         People = task.People,
         Priority = task.Priority,
+        Evergreen = task.Evergreen,
         CloseWhenFinished = task.CloseWhenFinished,
         // The repeat (task 0b78269e): the schedule's text (the menu's tick) and words (the line's mark, Task 9), and when
         // the next run is due.
@@ -3748,6 +3755,12 @@ internal sealed record TaskRowView(Guid Id, string Title, string Detail, TaskSta
     /// line menu's item and the orange arrow on its line.
     /// </summary>
     public bool Priority { get; init; }
+
+    /// <summary>
+    /// Whether the task is evergreen (Deskbar task 8e5b3ab2, TaskItem.Evergreen): the page's "Evergreen" checkbox and the
+    /// line menu's item. While set, no tick, "Close task" button or "Close when finished" is drawn; Close stays in the menu.
+    /// </summary>
+    public bool Evergreen { get; init; }
 
     /// <summary>
     /// Whether "Close when finished" is pressed on the task (Deskbar task 4283d685, TaskItem.CloseWhenFinished): its page's
@@ -4430,6 +4443,12 @@ internal sealed partial record TasksWindowActions(
     /// no checkbox and no menu item.
     /// </summary>
     public Action<Guid, bool>? SetPriority { get; init; }
+
+    /// <summary>
+    /// Makes a task evergreen (true) or an ordinary one again (Deskbar task 8e5b3ab2, TasksBoard.SetEvergreen). None, no
+    /// checkbox and no menu item.
+    /// </summary>
+    public Action<Guid, bool>? SetEvergreen { get; init; }
 
     /// <summary>
     /// The "Repeat" submenu (task 0b78269e): a schedule text, Custom…'s words or "off" for a task (TasksBoard.Repeat). None,

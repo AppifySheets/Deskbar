@@ -1175,6 +1175,10 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // A priority task (Deskbar task 861bbb5a, TaskBoard.SetPriority): its session runs past the queue's holds.
     public Result SetPriority(Guid id, bool on) => ApplyIfChanged(Board.SetPriority(id, on, now()));
 
+    // Evergreen (Deskbar task 8e5b3ab2, TaskBoard.SetEvergreen): the page's "Evergreen" checkbox, the line menu's item and
+    // `task evergreen id on|off`. A Done task marked evergreen goes back In progress.
+    public Result SetEvergreen(Guid id, bool on) => ApplyIfChanged(Board.SetEvergreen(id, on, now(), Zone));
+
     // Where the task's sessions start (server-first placement PR 3, TaskBoard.SetStartOn): a machine, a label, "here", or none.
     public Result SetStartOn(Guid id, Maybe<string> on) => ApplyIfChanged(Board.SetStartOn(id, on));
 

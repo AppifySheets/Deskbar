@@ -231,6 +231,12 @@ public partial class FloatingBar
         {
             if (taskService is { } service) Report(service.SetPriority(id, !line.Priority));
         }, line.Priority));
+        // EVERGREEN (Deskbar task 8e5b3ab2, TaskItem.Evergreen): checkable like Priority, the twin of the page's checkbox. The
+        // Close below stays: closing from the menu is how an evergreen task is retired.
+        menu.Items.Add(TaskMenuItem(TasksWindow.EvergreenText, () =>
+        {
+            if (taskService is { } service) Report(service.SetEvergreen(id, !line.Evergreen));
+        }, line.Evergreen));
         // The workspace menu is a menu of its own, opened once this one has closed (as the window's "Move to…" does).
         menu.Items.Add(TaskMenuItem("Move to workspace…", () => Dispatcher.BeginInvoke(() => OpenTaskMoveMenu(id, LineButtonOf(id)),
             System.Windows.Threading.DispatcherPriority.Input)).WithIcon(TaskMenuIcons.MoveTo));

@@ -56,6 +56,7 @@ internal static class TaskMenuIcons
     internal const string Unpin = "";          // a pin struck through ("Unpin"; Segoe Fluent Icons' Unpin)
     internal const string Priority = "";       // a lightning bolt: a priority task goes ahead (Deskbar task 861bbb5a)
     internal const string EndSessions = "";   // Segoe's PowerButton: a process ended ("End all sessions", Deskbar-reports #32)
+    internal const string Evergreen = "\uE895";  // Segoe's Sync, two arrows chasing each other: a task that never ends (Deskbar task 8e5b3ab2)
     internal const string RestartOn = "\uE8AB";  // Segoe's Switch, two arrows trading places: a session moved to another machine ("Restart on", server-first placement PR 3b)
 
     /// <summary>A menu item's icon: <paramref name="glyph"/> in the icon font, inheriting the item's ink.</summary>

@@ -679,6 +679,34 @@ public sealed record TaskItem(
     public bool Priority { get; init; }
 
     /// <summary>
+    /// Whether the task is evergreen (Deskbar task 8e5b3ab2, Petre: "evergreen tasks - they shouldn't close or offer me
+    /// such an option"): a standing task the user keeps sending work to, like an hourly round, which is never finished.
+    /// Set by the "Evergreen" checkbox at the top of its page, the line menu's item or `task evergreen id on|off` (a
+    /// session may set it on a standing task of its own, Petre: "why not"). While set:
+    /// <list type="bullet">
+    /// <item>Done is refused, from its session's `task done` and from a status set by hand (TaskBoard.MarkDone, SetStatus):
+    /// the session sets its status line and ends its turn, and the task stays In progress.</item>
+    /// <item>"Close when finished" is refused and hidden, and so are the ticks and the done checkbox on the bar line and the
+    /// page. Close stays in the line menu (Petre: "let it still be closeable from the menu"), the way to retire one.</item>
+    /// <item>It never waits for its subtasks, and as a subtask it never holds its parent's Done (<see cref="NeverFinishes"/>,
+    /// the path a repeating subtask already takes).</item>
+    /// <item>Its quiet session is not nudged or asked after (the Stop hook's parked nudge, StalledTasks): resting In progress
+    /// between messages is what it is for.</item>
+    /// </list>
+    /// Turning it off brings all of that back. Marking a Done task evergreen puts it back In progress. Closing keeps the mark,
+    /// so an Undo of the close brings back an evergreen task.
+    /// An init property like the flags, stored as an optional `evergreen` written only when true.
+    /// </summary>
+    public bool Evergreen { get; init; }
+
+    /// <summary>
+    /// Whether the task is a standing job that is never finished: a repeat (each run ends, the task does not) or an evergreen
+    /// task (<see cref="Evergreen"/>). Such a subtask never holds its parent's Done (SubtaskWait.Unfinished), and such a
+    /// parent never waits for its own subtasks (SubtaskWait.HoldsDone).
+    /// </summary>
+    public bool NeverFinishes => Repeat.HasValue || Evergreen;
+
+    /// <summary>
     /// Whether the GitHub thread this task was made from (the "Start a Deskbar task" button, TaskFromThread; spec
     /// docs/superpowers/specs/2026-12-10-task-issue-design.md, "The button") was still free for Claude to take when the
     /// click made the task: it carried the label `claude` and either nobody was assigned (an issue) or this login was the only assignee. Start reads it to know it must claim

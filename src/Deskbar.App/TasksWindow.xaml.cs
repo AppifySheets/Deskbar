@@ -891,7 +891,7 @@ public partial class TasksWindow : Window
             // working changes the squares' halos and nothing else, and must still redraw the line. Not in a Matrix cell's:
             // a compact line draws no sessions, so it would only rebuild the Matrix for nothing (review minor 2).
             string.Join('\u0002', view.Cells.Select(c => $"{c.Header}:" + string.Join('\u0003', c.Rows.Select(r =>
-                $"{r.Id}|{r.Title}|{r.Detail}|{r.Description}|{r.Status}|{r.Claudes}|{r.Assignee.Id}|{PlaceSignature(r.Place)}|{r.CommentCount}|{r.Expanded}|{r.Closing}|{r.Important}|{r.Urgent}|{r.Priority}|{r.ParentTitle}|{r.ParentId}|{r.SubtaskCount}|{r.CloseHeldBy}|{r.ClaudeWorking}|{r.Unfinished}|" +
+                $"{r.Id}|{r.Title}|{r.Detail}|{r.Description}|{r.Status}|{r.Claudes}|{r.Assignee.Id}|{PlaceSignature(r.Place)}|{r.CommentCount}|{r.Expanded}|{r.Closing}|{r.Important}|{r.Urgent}|{r.Priority}|{r.Evergreen}|{r.ParentTitle}|{r.ParentId}|{r.SubtaskCount}|{r.CloseHeldBy}|{r.ClaudeWorking}|{r.Unfinished}|" +
                 // The ring or the disc and its tooltip line (task 8470d176): GitHub's answer changes nothing else on a line.
                 $"{r.Delivery.Stage}|{r.Delivery.Note}|{r.Problem}|" +
                 // A start in flight hides the line's Start Claude on this (task ef2b68c9, StartsClaude).
@@ -906,7 +906,7 @@ public partial class TasksWindow : Window
     // own row, read the same way inside braces, so a comment or a session on it redraws the parent's thread.
     static string ListRowSignature(TaskRowView r) =>
         $"{r.Id}|{r.Title}|{r.Detail}|{r.Description}|{r.Status}|{r.Claudes}|{r.Assignee.Id}|{r.Sessions}|{r.SessionCount}|{r.LiveCount}|{PlaceSignature(r.Place)}|{r.CommentCount}|" +
-        $"{r.Expanded}|{r.Closing}|{r.Important}|{r.Urgent}|{r.Priority}|{r.WorkingCount}|{r.TakingMessage}|{r.ParentTitle}|{r.ParentId}|{r.SubtaskCount}|{r.CloseHeldBy}|{r.ClaudeWorking}|{r.Unfinished}|{r.Nested}|{r.DeployBuilt}|{r.RedMainFix}|{r.WithOthers}|{r.PeopleLabel}|" +
+        $"{r.Expanded}|{r.Closing}|{r.Important}|{r.Urgent}|{r.Priority}|{r.Evergreen}|{r.WorkingCount}|{r.TakingMessage}|{r.ParentTitle}|{r.ParentId}|{r.SubtaskCount}|{r.CloseHeldBy}|{r.ClaudeWorking}|{r.Unfinished}|{r.Nested}|{r.DeployBuilt}|{r.RedMainFix}|{r.WithOthers}|{r.PeopleLabel}|" +
         // Which Claude button the line has (task 6a57f59b, OpensSession): it changes when the first agents list arrives or
         // a session's worktree goes, with nothing else on a closed line changing, so without it the orange icon would stay.
         $"{r.OpensSession}|" +
@@ -2036,8 +2036,10 @@ public partial class TasksWindow : Window
         // A parent with open subtasks is refused by the board (task 842e1ba4), so its box is held (task d73038e1): drawn
         // faint and not clickable, with the tip saying why.
         // Since task a718f630 only the subtasks its close would not take along hold it (TaskRowView.CloseHeldBy).
-        TickOf(row.Id, row.Status, row.Closing, TaskViews.TickTip(row.Claudes, row.CloseHeldBy, row.ClaudeWorking, row.Unfinished, row.SubtaskCount > 0), title,
-            inThread: row.Nested, held: row.CloseHeldBy > 0);
+        // An evergreen task (Deskbar task 8e5b3ab2) is held the same way: it is never done, and Close is in its menu.
+        TickOf(row.Id, row.Status, row.Closing,
+            row.Evergreen ? TaskViews.EvergreenTickTip : TaskViews.TickTip(row.Claudes, row.CloseHeldBy, row.ClaudeWorking, row.Unfinished, row.SubtaskCount > 0), title,
+            inThread: row.Nested, held: row.CloseHeldBy > 0 || (row.Evergreen && !row.Closing && row.Status != TaskStatus.Closed));
 
     // A CLOSED SUBTASK MUST LOOK CLOSED IN ITS PARENT'S THREAD (task a78ce57a: "i can't really tell the
     // subtask is closed"). Inside a thread a closed subtask lost only its tick box and read almost like an open sibling.
@@ -3028,6 +3030,9 @@ public partial class TasksWindow : Window
     // The line menu's priority items (Deskbar task 861bbb5a), the twins of the page's "Priority" checkbox.
     internal const string MakePriorityText = "Make priority";
     internal const string ClearPriorityText = "Clear priority";
+    // The line menu's evergreen items (Deskbar task 8e5b3ab2), the twins of the page's "Evergreen" checkbox.
+    internal const string MakeEvergreenText = "Make evergreen";
+    internal const string ClearEvergreenText = "Clear evergreen";
 
     internal const string UnpinText = "Unpin";
     /// <summary>
@@ -3784,6 +3789,9 @@ public partial class TasksWindow : Window
     Button? FinishInBox(TaskRowView row)
     {
         if (Actions?.CloseWhenFinished is not { } set || row.Status == TaskStatus.Closed || row.Closing) return null;
+        // An evergreen task never finishes (Deskbar task 8e5b3ab2, TaskItem.Evergreen): no "Close when finished" (the board
+        // refuses it, and turning evergreen on drops a mark set before).
+        if (row.Evergreen) return null;
         var marked = row.CloseWhenFinished;
         if (!marked && !TicksStopAndSend(row)) return null;
         var id = row.Id;
@@ -4208,7 +4216,8 @@ public partial class TasksWindow : Window
         if (menu.Items.Count > 0) menu.Items.Add(new Separator());
 
         var status = Item("Status").WithIcon(TaskMenuIcons.Status);
-        SettableStatuses.ToList().ForEach(s =>
+        // An evergreen task is never Done (Deskbar task 8e5b3ab2, TaskItem.Evergreen), so its Status submenu leaves Done out.
+        SettableStatuses.Where(s => !(row.Evergreen && s == TaskStatus.Done)).ToList().ForEach(s =>
         {
             var item = Item(TaskViews.StatusName(s), () => Actions?.SetStatus(id, s));
             item.IsChecked = row.Status == s && !row.Closing;
@@ -4256,6 +4265,11 @@ public partial class TasksWindow : Window
         if (Actions?.SetPriority is { } setPriority && !row.Closing && (row.Priority || row.Status != TaskStatus.Closed))
             menu.Items.Add(Item(row.Priority ? ClearPriorityText : MakePriorityText, () => setPriority(id, !row.Priority))
                 .WithIcon(TaskMenuIcons.Priority));
+        // EVERGREEN (Deskbar task 8e5b3ab2, TaskItem.Evergreen): the twin of the page's "Evergreen" checkbox, beside Priority,
+        // on the same terms: open lines, and a closed one still marked so the mark can come off. `task evergreen` is its twin.
+        if (Actions?.SetEvergreen is { } setEvergreen && !row.Closing && (row.Evergreen || row.Status != TaskStatus.Closed))
+            menu.Items.Add(Item(row.Evergreen ? ClearEvergreenText : MakeEvergreenText, () => setEvergreen(id, !row.Evergreen))
+                .WithIcon(TaskMenuIcons.Evergreen));
         // Repeat (task 0b78269e, RepeatMenu): the five schedules, Custom… and, while it repeats, Off. Open lines only.
         if (Actions?.Repeat is { } repeat && row.Status != TaskStatus.Closed && !row.Closing)
         {

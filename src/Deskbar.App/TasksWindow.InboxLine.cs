@@ -224,8 +224,9 @@ public partial class TasksWindow
     // back (TaskRowView.CloseHeldBy, task a718f630). Its tile is the plain mark (MarkTile), and since task acd0897e its text
     // starts with why (InboxText): the reason was only the tile's tooltip, so a finished parent read as closeable and
     // simply did not close.
+    // An evergreen task (Deskbar task 8e5b3ab2, TaskItem.Evergreen) is held the same way: no tile to tick, Close in its menu.
     static bool HeldFromClose(TaskRowView row, InboxLine line) =>
-        row.CloseHeldBy > 0 && (line.Mark is InboxMark.Note or InboxMark.NotStarted or InboxMark.Finished or InboxMark.FinishedNotRunning or InboxMark.DeployUnchecked || QueuedUnstarted(row, line));
+        (row.CloseHeldBy > 0 || row.Evergreen) && (line.Mark is InboxMark.Note or InboxMark.NotStarted or InboxMark.Finished or InboxMark.FinishedNotRunning or InboxMark.DeployUnchecked || QueuedUnstarted(row, line));
 
     // Whether a line wears a 1 DIP ring: only the server's cyan (task 01a5a5b8). A with-others task's rose ring is gone
     // (Deskbar task 479d40e9); its mark tile keeps the rose edge.
@@ -270,7 +271,7 @@ public partial class TasksWindow
         else if (HeldFromClose(row, line))
         {
             tile.Child = Centred(icon);
-            tile.ToolTip = $"{InboxMarks.WordsOf(line.Mark)}. {TaskViews.CloseSubtasksFirst(row.CloseHeldBy)}";
+            tile.ToolTip = $"{InboxMarks.WordsOf(line.Mark)}. {(row.CloseHeldBy > 0 ? TaskViews.CloseSubtasksFirst(row.CloseHeldBy) : TaskViews.EvergreenTickTip)}";
         }
         // Claude's task no session took up (task 72358c2f) closes from its tile as the note it used to be listed as did, and
         // so does one whose start is queued (task 0a64f87a, QueuedUnstarted): it wore Not started's ring before it had a mark
@@ -439,7 +440,8 @@ public partial class TasksWindow
         // WHY IT WILL NOT CLOSE, ON THE LINE (task acd0897e; Petre, on a finished parent: "i can't close this and there's no
         // reason why"). A line held from its close (HeldFromClose) starts with the refusal's words, in the problem line's
         // orange, ahead of its status line, which still follows after a dot: the reason was only the tile's tooltip.
-        var held = HeldFromClose(row, line) ? TaskViews.CloseSubtasksFirst(row.CloseHeldBy) : "";
+        // An evergreen line is held too, but says nothing here: nothing is wrong with it, and its status line is what counts.
+        var held = HeldFromClose(row, line) && row.CloseHeldBy > 0 ? TaskViews.CloseSubtasksFirst(row.CloseHeldBy) : "";
         // THE MERGE THAT TURNS A RED MAIN GREEN (Deskbar task ac76f81c, RedMainFixes): under Fixes red main the line leads
         // with "Fixes red main · 3 tasks wait", in the same orange and weight as the refusal above, so the merge that
         // unblocks the others reads apart from the ordinary ones at a glance. Only on a merge ask: the same task asking a
@@ -630,7 +632,8 @@ public partial class TasksWindow
                 row.PinnedOnTop ? "Unpin: take it out of the Pinned section" : "Pin to top: keep it above every Inbox tab's lines");
         if (open && Actions?.Snooze is not null) Add("snooze", "Snooze", b => OpenSnoozeMenu(row.Id, b), "Hide it for a while");
         // No Close while a subtask is open (task d73038e1): the board would refuse it, so the button is not offered.
-        if (open && row.CloseHeldBy == 0) Add("checked", CloseTaskText, _ => Actions?.Close(row.Id), TaskViews.TickTip(row.Claudes, row.CloseHeldBy, row.ClaudeWorking, carriesDone: row.SubtaskCount > 0));
+        // Nor on an evergreen task (Deskbar task 8e5b3ab2): it is closed from its menu only.
+        if (open && row.CloseHeldBy == 0 && !row.Evergreen) Add("checked", CloseTaskText, _ => Actions?.Close(row.Id), TaskViews.TickTip(row.Claudes, row.CloseHeldBy, row.ClaudeWorking, carriesDone: row.SubtaskCount > 0));
         if (!row.Closing)
         {
             Add("more", "More", _ => OpenMenuFor(row.Id), "Edit, status, move, delete");

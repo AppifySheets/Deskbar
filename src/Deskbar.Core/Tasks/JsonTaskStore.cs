@@ -361,7 +361,12 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
         // version 2: an older build drops it on its next save, which only costs the names on the line until the issue
         // watch's next look writes them back.
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantStringListConverter))]
-        IReadOnlyList<string>? People = null);
+        IReadOnlyList<string>? People = null,
+        // TaskItem.Evergreen (Deskbar task 8e5b3ab2, a standing task that is never done). Written only when true and read
+        // tolerantly like the other flags. Still version 2: an older build drops it on its next save, which only lets that
+        // task be marked done again, and never costs a task.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantFlagConverter))]
+        bool? Evergreen = null);
 
     // TaskItem.Brief as stored.
     sealed record BriefDto(string? Text, DateTimeOffset At);
@@ -608,7 +613,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             t.Unclaimed ? true : null,
             t.StartOn.GetValueOrDefault(),
             t.StartedBy.HasValue ? t.StartedBy.Value : null,
-            t.People.Count > 0 ? t.People.Select(p => p.Stored).ToArray() : null);
+            t.People.Count > 0 ? t.People.Select(p => p.Stored).ToArray() : null,
+            t.Evergreen ? true : null);
 
     // A recipe as stored: its state by name, with the time and note of a match or a drop.
     static DeployRecipeDto RecipeDtoOf(DeployRecipe r) =>
@@ -752,6 +758,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             FiledBySession = d.FiledBySession == true,
             // Deskbar task 861bbb5a: absent, or anything but true, reads as an ordinary task that waits its turn.
             Priority = d.Priority == true,
+            // Deskbar task 8e5b3ab2: absent, or anything but true, reads as a task that can be done.
+            Evergreen = d.Evergreen == true,
             // Deskbar task 4283d685: absent, or anything but true, reads as a task that stays in view.
             CloseWhenFinished = d.CloseWhenFinished == true,
             // Deskbar task f1168835: absent, or unreadable, reads as a task no message of his reopened.
