@@ -620,6 +620,11 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         // Deskbar-reports #138: a picked pull request back in draft or unassigned from the user, or back again.
         if (step.Withdrew) Note(taskId, TaskIssues.WithdrawnNote(link, step));
         if (step.Returned) Note(taskId, TaskIssues.ReturnedNote(link));
+        // Review of the first cut: on a Done task a withdrawal or return is only a line. The nudge below reaches a Done
+        // task (ReachesDone) and would resume its finished session just to tell it to stop, or to review again work its
+        // user already ruled on; the user reads the line and reopens the task if it matters.
+        var isDone = Board.Tasks.First(t => t.Id == taskId).Status == TaskStatus.Done;
+        if (isDone && step.NewComments.Count == 0 && !step.ClosedReason.HasValue && !step.Reopened) return;
         // The other side finished (Deskbar task f1539add): said in the thread too, which is all a session STARTED for it
         // reads (review finding 1). Not on a Done task, where nothing is left to finish.
         var finishes = step.Finished && Board.Tasks.First(t => t.Id == taskId).Status != TaskStatus.Done;
@@ -641,12 +646,13 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         SendWatchNudge(new WatchNudge(taskId, TaskIssues.Nudge(link, step))
         {
             ReachesDone = true,
-            // Deskbar-reports #138: a picked pull request withdrawn or returned starts a session too, unlike a bare close,
-            // because it changes what the task is asked to do: withdrawn, a question the session already put to its user
-            // about the review must be taken back and the task shown as waiting for the author; returned, the review is
-            // due again. Not on a Done task (nothing is left to take back or to review there).
+            // Deskbar-reports #138: a picked pull request withdrawn, or back out of draft, starts a session too, unlike a
+            // bare close, because it changes what the task is asked to do: withdrawn, a question the session already put to
+            // its user about the review must be taken back and the task shown as waiting for the author; out of draft, the
+            // review is due again. A return by re-assignment alone does not: the inbox sees it as a new arrival and wakes
+            // the task itself, and two wakes for one event would be paid twice. Never on a Done task (returned above).
             StartsNew = step.Issue.Side != IssueSide.Author && (step.NewComments.Count > 0 || finishes
-                || ((step.Withdrew || step.Returned) && Board.Tasks.First(t => t.Id == taskId).Status != TaskStatus.Done)),
+                || ((step.Withdrew || step.ReturnedFromDraft) && !isDone)),
             Outcome = finishes ? TaskIssues.OutcomeLine(link, step) : null,
         });
     }
