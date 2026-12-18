@@ -772,6 +772,20 @@ public sealed class SessionBriefingTests
         Assert.True(text.Length < 10_000, $"{text.Length} characters");
     }
 
+    // Deskbar task 01cc5086: an intra session handed a password script over as ```text and asked for the output pasted
+    // back minus the password. The ask line names a Run block, rules out ```text and pasting, and gives ```pwsh private,
+    // a single Run that sends the exit code only, as the road for output with a secret.
+    [Fact]
+    public void The_briefing_asks_for_Run_blocks_never_text_to_paste()
+    {
+        var text = SessionBriefing.Start(Start(), Maybe<TaskItem>.None, []);
+
+        Assert.Contains("never ```text to paste", text);
+        Assert.Contains("never ask them to paste it", text);
+        Assert.Contains("one ```pwsh private block, a single Run that sends the exit code only", text);
+        Assert.True(text.Length < 10_000, $"{text.Length} characters");
+    }
+
     [Fact]
     public void The_briefing_says_answered_settles_the_questions_comments()
     {
