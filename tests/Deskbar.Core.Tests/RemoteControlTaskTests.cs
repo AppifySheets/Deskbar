@@ -1791,6 +1791,7 @@ public partial class RemoteControlTaskTests
              "duplicate-of <id> --session <session>", "relate <id> --session <session>", "unrelate <id> --session <session>",
              // Deskbar task 29187cc1: a session says its work fixes another task, or that another task's work fixed its own.
              "fixes <id> --session <session>", "fixed-by <id> --session <session>", "red-main take [--repo owner/name] --session <session>",
+             "red-main share [--repo owner/name] --session <session>",
              "comment-settle <comment-id> --session <session>",
              "assign <id> me|claude", "describe <id> <markdown>|-", "comment-edit <comment-id> <markdown>|-",
              // Subtasks: put a task under another, and read a task's family.

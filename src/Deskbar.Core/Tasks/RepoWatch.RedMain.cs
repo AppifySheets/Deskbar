@@ -79,10 +79,21 @@ public static partial class RepoWatch
 
     // The owner by name for the other tasks; the awaited culprit (snoozed, report #70) while it cannot own it yet; "one
     // task" while nobody owns it.
+    // The sharers (report #139) are named after it, so a waiting task knows each of them fixes a part.
     static string OwnerWords(TaskBoard board, RedMain red) =>
-        (red.Owner.HasValue ? red.Owner : red.Awaits) is { HasValue: true } id && board.Tasks.FirstOrDefault(t => t.Id == id.Value) is { } owner
+        ((red.Owner.HasValue ? red.Owner : red.Awaits) is { HasValue: true } id && board.Tasks.FirstOrDefault(t => t.Id == id.Value) is { } owner
             ? $"task {owner.Id.ToString()[..8]} \"{owner.Title}\""
-            : "one task";
+            : "one task")
+        + (SharerWords(board, red) is { Length: > 0 } sharers ? $" (with {sharers} fixing a part of it)" : "");
+
+    // The sharers still in flight, by name: "task 1234abcd \"Title\"", joined; "" when there are none.
+    static string SharerWords(TaskBoard board, RedMain red) =>
+        Joined(red.Sharers
+            .Where(id => red.Owner.HasNoValue || id != red.Owner.Value)
+            .Select(id => board.Tasks.FirstOrDefault(t => t.Id == id))
+            .Where(t => t is not null && Flying(t))
+            .Select(t => $"task {t!.Id.ToString()[..8]} \"{t.Title}\"")
+            .ToArray());
 
     // What the owner is asked to do. The fix goes in a pull request of its own so it can merge first: a fix carried inside
     // a feature pull request waits on that feature's review, and the other tasks wait with it.
@@ -152,12 +163,14 @@ public static partial class RepoWatch
 
     // What the owner hears when its fix merged and main is still red (report #122). The status line is named because it
     // was the visible symptom: "waiting for main's Build" for a Build that had already failed.
-    static string StillRedText(RedMain red, IReadOnlyList<PullFacts> landed) =>
+    static string StillRedText(RedMain red, IReadOnlyList<PullFacts> landed, string sharers = "") =>
         $"Main is still red after your fix: {Joined(landed.Select(f => f.Link.Label).ToArray())} merged into {red.Branch}, and the run "
         + $"on {Short(red.Head)}, which carries it, failed: {RedWords(red)}. Compare these failures with what your fix fixed "
         + "(gh run view <run id> --log-failed). You still own main's fix, and the other tasks still leave it to you: fix what "
         + $"fails now in another pull request of its own off {red.Branch}, even when another merge caused it. Update your task's "
-        + "status line, which no longer waits for main's build.";
+        + "status line, which no longer waits for main's build."
+        // Report #139: a failure a sharer's merge caused is that task's to fix, not the owner's to redo.
+        + (sharers.Length > 0 ? $" Leave to {sharers} the failures its merge caused: it fixes that part (task red-main share)." : "");
 
     // A TASK WHOSE MERGE WAITS ON THE RED MAIN (Deskbar-reports #123, task 66341b34). The user: Deskbar should be
     // "reporting to all tasks that depend on those releases". While personalized-health's main was red for seven hours on
@@ -190,7 +203,7 @@ public static partial class RepoWatch
                 .Where(x => x.Link.Key == f.Link.Key && !IsDeployOf(x.Task, f.Link)
                     && (f.MergedAt is { } at && at >= red.At || followed.Contains((x.Task.Id, f.Link.Key))))
                 .Select(x => new StoodDown(x.Task.Id, x.Link) { Merged = true }))
-            .Where(s => s.TaskId != red.Owner.GetValueOrDefault() && s.TaskId != red.Awaits.GetValueOrDefault()
+            .Where(s => s.TaskId != red.Owner.GetValueOrDefault() && s.TaskId != red.Awaits.GetValueOrDefault() && !red.Sharers.Contains(s.TaskId)
                 && !red.Told.Any(t => t.TaskId == s.TaskId && t.Link.Key == s.Link.Key))
             .DistinctBy(s => (s.TaskId, s.Link.Key))
             .ToArray();
@@ -295,7 +308,7 @@ public static partial class RepoWatch
                 // held nudge, since it says everything the older one did. Nothing landed: a held nudge goes out as before.
                 var landed = failed.Count > 0 ? FixLanded(carried, ownerId, flying, facts) : [];
                 var marked = carried with { Landed = carried.Landed.Concat(landed.Select(f => f.Link.Key)).Distinct().ToValueList() };
-                var text = landed.Count > 0 ? Maybe.From(StillRedText(marked, landed)) : carried.Held;
+                var text = landed.Count > 0 ? Maybe.From(StillRedText(marked, landed, SharerWords(board, marked))) : carried.Held;
                 return text.HasNoValue ? new(marked, [], breakers)
                     // An owner asking the user hears it once the question is answered (HeldWhileAsking).
                     : Asking(board, ownerId) ? new(marked with { Held = text }, [], breakers)
@@ -310,11 +323,14 @@ public static partial class RepoWatch
             // it, so no unrelated task takes the fix meanwhile, and this branch hands it over the poll its snooze ends.
             if (culprit.HasValue && !CanOwn(board, culprit.Value.TaskId))
                 return new(carried with { Owner = Maybe<Guid>.None, Awaits = culprit.Value.TaskId }, [], breakers);
-            var heir = culprit.HasValue ? culprit.Value.TaskId : carried.Told.FirstOrDefault(s => CanOwn(board, s.TaskId))?.TaskId;
+            // A sharer (report #139) comes before the waiting tasks: it already works on main's red.
+            var sharer = carried.Sharers.Where(id => CanOwn(board, id)).Select(id => (Guid?)id).FirstOrDefault();
+            var heir = culprit.HasValue ? culprit.Value.TaskId : sharer ?? carried.Told.FirstOrDefault(s => CanOwn(board, s.TaskId))?.TaskId;
             if (heir is not { } next) return new(carried with { Owner = Maybe<Guid>.None, Awaits = Maybe<Guid>.None }, [], breakers);
             var inherited = carried with
             {
                 Owner = next, Awaits = Maybe<Guid>.None, Held = Maybe<string>.None, Told = carried.Told.Where(s => s.TaskId != next).ToValueList(),
+                Sharers = carried.Sharers.Where(id => id != next).ToValueList(),
                 // Its merges it waited with were never a fix (review finding): FixLanded must not call them "your fix".
                 Landed = carried.Landed.Concat(carried.Told.Where(s => s.TaskId == next && s.Merged).Select(s => s.Link.Key)).Distinct().ToValueList(),
             };
@@ -491,12 +507,18 @@ public static partial class RepoWatch
             ? [new WatchNudge(red.Owner.Value, green + " You owned its fix: if your fix is not what turned it green (a flaky test, another merge), "
                 + "say so on your task, and carry on as the briefing says." + StatusLineToo)]
             : Array.Empty<WatchNudge>();
-        return [.. waiting, .. owner];
+        // The sharers (report #139) fixed a part of it; each hears it once, unless it is also waiting.
+        var sharers = red.Sharers
+            .Where(id => (red.Owner.HasNoValue || id != red.Owner.Value) && IsFlying(board, id) && red.Told.All(s => s.TaskId != id))
+            .Distinct()
+            .Select(id => new WatchNudge(id, green + " You fixed a part of it: if your fix is not what turned that part green, say so on "
+                + "your task, and carry on as the briefing says." + StatusLineToo));
+        return [.. waiting, .. owner, .. sharers];
     }
 
     // What a task whose pull request just failed is to the red main: it took the fix in this poll, it already owned it,
     // or it waits for the owner.
-    enum RedRole { Took, Owns, Waits }
+    enum RedRole { Took, Owns, Waits, Shares }
 
     /// <summary>
     /// The red main's say on the failures Poll tells in this poll (Deskbar task fdf06e82): for each task and pull request
@@ -518,6 +540,9 @@ public static partial class RepoWatch
                     return (acc.Red with { Owner = x.Task.Id }, acc.Roles.SetItem(key, RedRole.Took));
                 if (acc.Red.Owner.HasValue && acc.Red.Owner.Value == x.Task.Id)
                     return (acc.Red, acc.Roles.SetItem(key, RedRole.Owns));
+                // A sharer (report #139) fixes a part of main's red, so it is not put on the waiting list.
+                if (acc.Red.Sharers.Contains(x.Task.Id))
+                    return (acc.Red, acc.Roles.SetItem(key, RedRole.Shares));
                 var stood = new StoodDown(x.Task.Id, x.Facts.Link);
                 return (acc.Red with { Told = acc.Red.Told.Contains(stood) ? acc.Red.Told : acc.Red.Told.Append(stood).ToValueList() },
                     acc.Roles.SetItem(key, RedRole.Waits));
@@ -529,6 +554,10 @@ public static partial class RepoWatch
     static string RedFailureText(PullFacts f, TaskBoard board, RedMain red, RedRole role)
     {
         var failedOn = $"A check failed on {f.Link.Label} (head {Short(f.HeadCommit)}): {f.Link.Url}/checks.";
+        if (role == RedRole.Shares)
+            return $"{failedOn} Main is red as well: {RedWords(red)}. You fix a part of it alongside {OwnerWords(board, red with { Sharers = [] })}: "
+                + $"compare your failure with main's once (gh pr checks {f.Link.Number} --repo {f.Link.Owner}/{f.Link.Repo}, then gh run view <run id> --log-failed). "
+                + "A failure your merge caused, or one of the pull request's own, you fix here as usual; one the owner's merge caused you leave to it.";
         return role != RedRole.Waits
             ? $"{failedOn} Main is red too: {RedWords(red)}, and {(role == RedRole.Took ? "no task owned its fix yet, so you do" : "you own its fix")}. "
               + OwnerDuty(red.Branch) + $" A failure of {f.Link.Label}'s own you fix here as usual."
@@ -559,6 +588,12 @@ public static partial class RepoWatch
                         Landed = red.Landed.Append(merge.Link.Key).Distinct().ToValueList(),
                     })]) },
                     $" Main is red with it ({RedWords(red)}) and you own its fix. {OwnerDuty(red.Branch)}{OwnerCheck}");
+            // A sharer's merge (report #139) is most likely its fix for its part: it stays a sharer, not a waiter, and is
+            // told to check whether its part still fails.
+            if (red.Sharers.Contains(merge.TaskId))
+                return (state, $" Main is red with it ({RedWords(red)}). You fix a part of main's red alongside "
+                    + $"{(board is null ? "the owner" : OwnerWords(board, red with { Sharers = [] }))}: compare what fails (gh run view <run id> --log-failed) "
+                    + "with your part. If your part still fails, your fix did not fix it: fix it in another pull request. What the owner's merge caused, leave to it.");
             // Merged (task 53e2e06b): its green nudge says to carry on after the merge, not to rerun a pull request's checks.
             var stood = new StoodDown(merge.TaskId, merge.Link) { Merged = true };
             var told = red with { Told = red.Told.Contains(stood) ? red.Told : red.Told.Append(stood).ToValueList() };
@@ -616,25 +651,52 @@ public static partial class RepoWatch
     // did (TakeHint, `task red-main take`, TakeRedMain). The previous owner then hears it may leave main's failure alone.
     const string OwnerCheck =
         " One run can carry several merges (a newer merge cancels the older runs, and the run that is left tests them all), so "
-        + "check first that yours broke it: find the failing test (gh run view <run id> --log-failed) and whether your merge "
-        + "changed that test or the code it tests (git log on those files). If another merge did, say so on your task and leave "
-        + "the fix to that task: Deskbar tells the other tasks it follows whose merges the run carried how to take "
-        + "it (task red-main take). Until one does, the fix stays yours.";
+        + "check first that yours broke it: find the failing tests (gh run view <run id> --log-failed) and whether your merge "
+        + "changed those tests or the code they test (git log on those files). If another merge broke all of them, say so on your "
+        + "task and leave the fix to that task: Deskbar tells the other tasks it follows whose merges the run carried how to take "
+        + "it (task red-main take). Until one does, the fix stays yours. If yours broke one and another merge broke another, "
+        + "fix yours; that task can fix its part alongside you (task red-main share).";
 
-    // What a task whose merge the red run carried, and which is not the owner, is told (report #135).
+    // What a task whose merge the red run carried, and which is not the owner, is told (report #135). The run may also
+    // have failed on more than one thing, each broken by another merge (report #139), so "take" is for a merge that broke
+    // all of what fails and "share" for one that broke a part of it.
     static string TakeHint(string owner) =>
-        " The run may carry several merges, so check whether yours broke it: find the failing test (gh run view <run id> "
-        + "--log-failed) and whether your merge changed that test or the code it tests (git log on those files). If it did, "
-        + $"the fix is yours: run task red-main take --session <your session id>, and Deskbar tells {owner} to leave it to you.";
+        " The run may carry several merges, so check whether yours broke it: find the failing tests (gh run view <run id> "
+        + "--log-failed) and whether your merge changed those tests or the code they test (git log on those files). If yours broke "
+        + $"all of them, the fix is yours: run task red-main take --session <your session id>, and Deskbar tells {owner} to leave it "
+        + "to you. If yours broke only some of them and the owner's merge broke the others, run task red-main share --session "
+        + $"<your session id> instead: you fix your part and {owner} keeps its own.";
+
+    // RED MAIN WITH MORE THAN ONE CAUSE (Deskbar-reports #139, task 8fd4af32, 2026-12-18). Main's run 50104397080 failed
+    // two tests broken by two different merges: ProfileNotesLinkTests (task d4941857's merge) and PersonChartsMemoryTests
+    // (PR 1671, task 068594fe, the owner Deskbar named). d4941857's session found its merge broke a failing test and ran
+    // `task red-main take`, which made it the owner and told 068594fe to "close any fix of your own for it that has not
+    // merged". That fix, PR 1674, covered the other test, and d4941857's PR 1675 covered only its own: closing 1674 would
+    // have left main red. `take` assumed one cause per red run.
+    //
+    // Which merge broke which failing test is only known to the sessions (the run's log and each merge's diff), so the
+    // session says which case it found: `take` when its merge broke everything that fails (report #135's case: the
+    // owner's merge broke nothing), `share` when it broke a part and another merge the rest. A sharer joins
+    // RedMain.Sharers: it fixes its part, the owner keeps the fix and its own part, and neither is told to drop a fix.
+    // And because a session can only see its own half, the owner that a `take` displaces is no longer told to close its
+    // fix outright: it is told to keep it, and run `share`, if its merge broke one of the failures too.
 
     /// <summary>
-    /// A task takes main's fix because its session found that its own merge broke main (Deskbar-reports #135, `task
-    /// red-main take`): the red main in one of the task's repositories (by its pull requests; <paramref name="repository"/>
-    /// picks one when there are several) gets this task as its owner, the previous owner joins the waiting list and is
-    /// told to leave the failure to this task, and the text is what the taking session reads: what main's red is and its
-    /// duty as owner. Refused when no red main Deskbar knows of is in the task's repositories, or the task is not in flight.
+    /// A task takes main's fix, or a part of it, because its session found that its own merge broke main
+    /// (Deskbar-reports #135 and #139, `task red-main take` and `task red-main share`): the red main in one of the task's
+    /// repositories (by its pull requests; <paramref name="repository"/> picks one when there are several).
+    /// <para>
+    /// Take (<paramref name="share"/> false): this task becomes the owner, the previous owner joins the waiting list and is
+    /// told to leave the failure to this task unless its own merge broke a part of it, in which case it shares.
+    /// </para>
+    /// <para>
+    /// Share: this task joins the red main's sharers and fixes its part; the owner keeps the rest and hears so. With no
+    /// owner, sharing is taking.
+    /// </para>
+    /// The text is what the session reads: what main's red is and its duty. Refused when no red main Deskbar knows of is in
+    /// the task's repositories, or the task is not in flight.
     /// </summary>
-    public static Result<RedMainTaken> TakeRedMain(RepoWatchState state, TaskBoard board, Guid taskId, Maybe<string> repository)
+    public static Result<RedMainTaken> TakeRedMain(RepoWatchState state, TaskBoard board, Guid taskId, Maybe<string> repository, bool share = false)
     {
         if (board.Tasks.FirstOrDefault(t => t.Id == taskId) is not { } task)
             return Result.Failure<RedMainTaken>($"There is no task {taskId}.");
@@ -644,6 +706,7 @@ public static partial class RepoWatch
         var reds = state.RedMains
             .Where(kv => mine.Contains(kv.Key) && repository.Map(r => string.Equals(r.Trim(), kv.Key, StringComparison.OrdinalIgnoreCase)).GetValueOrDefault(true))
             .ToArray();
+        var verb = share ? "share" : "take";
         if (reds.Length == 0)
             return Result.Failure<RedMainTaken>(repository.HasValue
                 ? $"Deskbar knows of no red main in {repository.Value}, among your task's pull requests' repositories."
@@ -651,10 +714,20 @@ public static partial class RepoWatch
                   + "try again once the next poll has seen it.");
         if (reds.Length > 1)
             return Result.Failure<RedMainTaken>("Main is red in more than one of your task's repositories; name the one your merge broke: "
-                + $"task red-main take --repo <owner/name> --session <id> ({string.Join(", ", reds.Select(kv => kv.Key).Order(StringComparer.Ordinal))}).");
+                + $"task red-main {verb} --repo <owner/name> --session <id> ({string.Join(", ", reds.Select(kv => kv.Key).Order(StringComparer.Ordinal))}).");
         var (key, red) = (reds[0].Key, reds[0].Value);
         if (red.Owner.HasValue && red.Owner.Value == taskId)
             return Result.Success(new RedMainTaken(state, [], $"You own main's fix already: {RedWords(red)}. {OwnerDuty(red.Branch)}"));
+        // Sharing with nobody to share with is taking: someone must own the rest of the fix.
+        return share && red.Owner.HasValue
+            ? Shared(state, board, task, key, red)
+            : Taken(state, board, task, key, red);
+    }
+
+    // `task red-main take`: the task owns the whole fix from now on (report #135).
+    static Result<RedMainTaken> Taken(RepoWatchState state, TaskBoard board, TaskItem task, string key, RedMain red)
+    {
+        var taskId = task.Id;
         var before = red.Owner;
         // The previous owner waits like any other task now, with its pull request in that repository (the one that made
         // it the owner, as a rule), so the green nudge reaches it; merged as the watch last saw it.
@@ -666,21 +739,54 @@ public static partial class RepoWatch
         {
             Owner = taskId, Awaits = Maybe<Guid>.None, Held = Maybe<string>.None,
             Told = red.Told.Where(s => s.TaskId != taskId).Concat(stood.ToList()).Distinct().ToValueList(),
+            // A sharer that takes the whole fix is the owner now, no longer a sharer.
+            Sharers = red.Sharers.Where(id => id != taskId).ToValueList(),
             // The taker's merges so far broke main or waited on it; none of them is its fix (FixLanded).
             // Only merged ones (review finding): a fix it opened before taking must still hear if main stays red after it.
             Landed = red.Landed.Concat(task.PullRequests.Where(l => RepositoryOf(l) == key
                 && state.Seen.TryGetValue(l.Key, out var seen) && seen == PullRequestState.Merged).Select(l => l.Key)).Distinct().ToValueList(),
         };
         var who = $"task {task.Id.ToString()[..8]} \"{task.Title}\"";
+        // Report #139: the taker only knows that its merge broke a failing test, not that nothing else broke the others,
+        // so the previous owner is not told to close its fix outright. It keeps it, and shares, if its own merge broke one.
         var told = before
             .Where(id => id != taskId && IsFlying(board, id))
             .Map(id => new WatchNudge(id, $"{who} took main's fix: its session found that its merge broke main ({RedWords(taken)}). "
-                + "Leave main's failure to that task, and close any fix of your own for it that has not merged; Deskbar tells you when "
-                + "main is green again." + StatusLineToo))
+                + "Compare what fails (gh run view <run id> --log-failed) with what your merge changed. If your merge broke none of it, "
+                + "leave main's failure to that task and close any fix of your own for it that has not merged; Deskbar tells you when "
+                + "main is green again. If your merge broke one of the failing tests too (one run can fail on more than one thing), keep "
+                + $"your fix for that part and run task red-main share --session <your session id>, so Deskbar knows you fix it alongside {who}."
+                + StatusLineToo))
             .ToList();
         return Result.Success(new RedMainTaken(state with { RedMains = Updated(state.RedMains, [KeyValuePair.Create(key, taken)]) }, told,
             $"You own main's fix now: {RedWords(taken)}. {OwnerDuty(red.Branch)}"
-            + before.Where(id => id != taskId).Map(_ => " The task that owned it before is told to leave it to you.").GetValueOrDefault("")));
+            + before.Where(id => id != taskId).Map(_ => " The task that owned it before is told to leave it to you unless its own merge "
+                + "broke a part of it too, in which case it fixes that part alongside you (task red-main share).").GetValueOrDefault("")));
+    }
+
+    // `task red-main share` (report #139): the task fixes the part of main's red its merge broke; the owner keeps the rest.
+    static Result<RedMainTaken> Shared(RepoWatchState state, TaskBoard board, TaskItem task, string key, RedMain red)
+    {
+        var owner = red.Owner.Value;
+        var ownerWords = board.Tasks.FirstOrDefault(t => t.Id == owner) is { } o ? $"task {o.Id.ToString()[..8]} \"{o.Title}\"" : "the owner";
+        var duty = $"Fix the failures your merge caused in a pull request of its own off {red.Branch} (gh pr create puts it on your task), "
+            + $"and leave the other failures to {ownerWords}. Keep a fix of yours that is already open for them. Deskbar tells you when main is green again.";
+        if (red.Sharers.Contains(task.Id))
+            return Result.Success(new RedMainTaken(state, [], $"You fix a part of main's red already: {RedWords(red)}. {duty}"));
+        var shared = red with
+        {
+            Sharers = red.Sharers.Append(task.Id).ToValueList(),
+            // It fixes now, it does not wait: "leave it to the owner" and the waiter's green nudge are not for it any more.
+            Told = red.Told.Where(s => s.TaskId != task.Id).ToValueList(),
+        };
+        var who = $"task {task.Id.ToString()[..8]} \"{task.Title}\"";
+        var told = IsFlying(board, owner)
+            ? [new WatchNudge(owner, $"{who} fixes a part of main's red: its session found that its merge broke some of what fails "
+                + $"({RedWords(shared)}). You still own main's fix: fix the failures your merge caused, and leave the ones {who}'s merge caused "
+                + "to it; do not close or redo its fix. If you already fixed those too in a pull request, say so on your task.")]
+            : Array.Empty<WatchNudge>();
+        return Result.Success(new RedMainTaken(state with { RedMains = Updated(state.RedMains, [KeyValuePair.Create(key, shared)]) }, told,
+            $"You fix a part of main's red now, alongside {ownerWords}, which owns the rest and is told so: {RedWords(shared)}. {duty}"));
     }
 
     // ------------------------------------------------------------------------------------------------------------------
@@ -797,6 +903,17 @@ public sealed record RedMain(string Branch, string Since, ValueList<string> Chec
     public Maybe<string> Held { get; init; }
 
     public ValueList<StoodDown> Told { get; init; } = [];
+
+    /// <summary>
+    /// The tasks that fix a PART of this red main alongside the owner (Deskbar-reports #139, `task red-main share`): the
+    /// red run failed on more than one thing, and each of these found that its own merge broke one of them. They are not
+    /// told to leave main's failure to the owner, their merge asks stand out as fixes (RedMainFixes), they hear when main
+    /// is green, and the first of them still in flight inherits the whole fix when the owner leaves.
+    /// </summary>
+    public ValueList<Guid> Sharers { get; init; } = [];
+
+    /// <summary>Everyone fixing this red main: the owner, if any, then the sharers.</summary>
+    public IReadOnlyList<Guid> Fixers => [.. Owner.ToList(), .. Sharers.Where(id => Owner.HasNoValue || id != Owner.Value)];
 
     /// <summary>
     /// The owner's merged pull requests (by key) it was already told did not turn main green (report #122, FixLanded): one

@@ -27,7 +27,7 @@ public static class RedMainsFile
     sealed record Waiter(Guid TaskId, string Owner, string Repo, int Number, bool Merged);
 
     sealed record Entry(string Repository, string Branch, string Since, string[] Checks, string Url, DateTimeOffset At, string Head,
-        Guid? Owner, Guid? Awaits, string? Held, Waiter[]? Told, string[]? Landed = null);
+        Guid? Owner, Guid? Awaits, string? Held, Waiter[]? Told, string[]? Landed = null, Guid[]? Sharers = null);
 
     /// <summary>The red mains saved at <paramref name="path"/>, by "owner/repo" lower case; none when there is no file or it cannot be read.</summary>
     public static IReadOnlyDictionary<string, RedMain> Read(string path, Action<string>? trace = null) =>
@@ -45,7 +45,9 @@ public static class RedMainsFile
                 kv.Value.Held.GetValueOrDefault(),
                 [.. kv.Value.Told.Select(s => new Waiter(s.TaskId, s.Link.Owner, s.Link.Repo, s.Link.Number, s.Merged))],
                 // The owner's fixes already told they left main red (report #122); absent in a file from before it.
-                [.. kv.Value.Landed]))
+                [.. kv.Value.Landed],
+                // The tasks fixing a part of it alongside the owner (report #139); absent in a file from before it.
+                [.. kv.Value.Sharers]))
             .ToArray());
 
     public static IReadOnlyDictionary<string, RedMain> Parse(string json) =>
@@ -62,5 +64,6 @@ public static class RedMainsFile
                     Held = e.Held is { } held ? Maybe.From(held) : Maybe<string>.None,
                     Told = (e.Told ?? []).Select(w => new StoodDown(w.TaskId, new PullRequestLink(w.Owner, w.Repo, w.Number)) { Merged = w.Merged }).ToValueList(),
                     Landed = (e.Landed ?? []).ToValueList(),
+                    Sharers = (e.Sharers ?? []).ToValueList(),
                 });
 }
