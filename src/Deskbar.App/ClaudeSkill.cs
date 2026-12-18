@@ -683,6 +683,9 @@ static class ClaudeSkill
     // screenshot (Deskbar task 0debea79); the bullet and the briefing's ask line (SessionBriefing.Commands) now say so.
     // A hosted session's block runs on its server, headless, in its folder there (Deskbar task 54972e42: a session on a
     // server wrote a cd to the user's PC's folder); the bullet says so, as SessionBriefing.HostedRunLine does.
+    // A block is never handed over as ```text to paste, and its output is never asked for by paste (Deskbar task 01cc5086:
+    // an intra session did both to keep a password out of the task's comments, when ```pwsh private was the answer); a
+    // command that needs another machine moves the session there (`task restart --on`) rather than going out as text.
     // Questions with a few short answers carry answer buttons (--options), because the user would rather click than type
     // (task bd2642d9; AnswerOptions.Lettered is the fallback for lettered choices asked as prose).
     // Deskbar's own bugs are reported unasked with `report --session` (Deskbar task 97354d8c; the reasoning is above the
@@ -763,6 +766,14 @@ static class ClaudeSkill
           A command whose output holds a secret (it makes a key or a password, or prints a token) gets the word
           `private` after its shell word, ```pwsh private: the user still sees the output in the terminal, but only
           the exit code comes back to you, so the secret stays out of the task's comments and its GitHub issue.
+          Such a block shows a single Run button, no "Run here": put the whole job in that one block, the secret only
+          printed in the terminal for the user (or stored where it belongs), and anything you need back in the exit
+          code or a second, ordinary block that prints no secret.
+          Never hand the user a command as a ```text block, or ask them to paste a script into a terminal or to paste
+          its output back to you: the Run button does both, and the private form exists for the case that tempts you to
+          avoid it. When the command must run on a machine other than the one Run uses (it needs another PC's domain,
+          network or sign-in), move your session there first with `deskbar.cmd task restart <task id> --on <machine>
+          --after-turn` and end your turn, then ask with the block from there.
           A pull request ready to merge is an ask, never a comment and `task done`: done sits below the waiting
           tasks, so the merge would wait where the user does not look. A reply finishing is not an ask; do not ask for
           routine progress.
