@@ -578,8 +578,9 @@ public static class TaskViews
         var finished = FinishedIds(groups.SelectMany(g => g.Tasks));
         // A pinned task in the Snoozed group (All's Snoozed section) keeps no subtask in view (Deskbar task a5dbeef0): only a
         // snoozed task with others gets there pinned (InboxTabs.KeepsPinAsleep), and it went out of view with its family,
-        // so its awake subtasks fold as any snoozed parent's do (task 4c01747c).
-        var pinned = pins ? PinnedIds(groups.Where(g => g.Kind != TaskGroupKind.Snoozed).SelectMany(g => g.Tasks)) : new HashSet<Guid>();
+        // so its awake subtasks fold as any snoozed parent's do (task 4c01747c). A task waiting on others is out of view the
+        // same way (Deskbar-reports #137), pinned by its first thread or not, so its group is left out here too.
+        var pinned = pins ? PinnedIds(groups.Where(g => g.Kind is not (TaskGroupKind.Snoozed or TaskGroupKind.WaitingOnOthers)).SelectMany(g => g.Tasks)) : new HashSet<Guid>();
         return groups.Select(g => g with
             {
                 // A task pinned to the top never folds for a snoozed ancestor (Deskbar task 074a1efc): a pin is never hidden.
@@ -748,8 +749,9 @@ public static class TaskViews
     /// a parent the view would not list even awake: the panel passes its workspace and assignee filters (the Snoozed chip
     /// then lists that parent). The bar goes further, see <see cref="UnderOpenParent"/>.
     /// </summary>
+    // A parent waiting on others (Deskbar-reports #137) is out of view like a snoozed one, so its subtasks fold under it too.
     public static IReadOnlySet<Guid> UnderSnoozedParent(TaskBoard board, Func<TaskItem, bool> counts) =>
-        UnderAncestor(board, up => up.IsOpen && up.IsSnoozed && counts(up));
+        UnderAncestor(board, up => up.IsOpen && (up.IsSnoozed || up.Status == TaskStatus.WaitingOnOthers) && counts(up));
 
     /// <summary>
     /// The ids of the open subtasks whose own parent is open: the bar's fold with the

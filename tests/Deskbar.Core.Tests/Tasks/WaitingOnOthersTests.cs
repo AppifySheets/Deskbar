@@ -145,6 +145,50 @@ public sealed class WaitingOnOthersTests
         Assert.Single(nudges);
     }
 
+    // Review finding 1: a remark on the task's own pull request is not the colleague's answer.
+    [Fact]
+    public void A_comment_on_its_own_pull_request_leaves_it_waiting()
+    {
+        var made = TaskBoard.Empty.Create("Loan limit endpoint returns 500", Maybe<Guid>.None,
+            new TaskSession("s1", @"C:\backend", clock, Maybe<DateTimeOffset>.None), clock, Guid.NewGuid()).Value;
+        var board = made.Board.AddIssue(made.Task.Id, Issue16, IssueSide.Picked, clock).Value
+            .AddIssue(made.Task.Id, OwnPull, IssueSide.Author, clock).Value;
+        var service = new TaskService(new MemoryStore { Stored = board }, () => clock);
+        service.Load();
+        var id = made.Task.Id;
+        service.IssueLooked(id, Issue16, new IssueFacts(false, "", []), Me);
+        service.IssueLooked(id, OwnPull, new IssueFacts(false, "", []), Me);
+        Assert.True(service.WaitOnOthers(id, "They confirm the fix").IsSuccess);
+
+        service.IssueLooked(id, OwnPull, new IssueFacts(false, "", [Comment(20, "reviewer-login", "Nit: rename this.")]), Me);
+
+        Assert.Equal(TaskStatus.WaitingOnOthers, Task(service, id).Status);
+    }
+
+    // Review finding 2: a close that does not end the wait (another thread with someone is still open) starts nothing.
+    [Fact]
+    public void A_close_while_another_thread_is_open_keeps_it_waiting_and_quiet()
+    {
+        var made = TaskBoard.Empty.Create("Two asks", Maybe<Guid>.None,
+            new TaskSession("s1", @"C:\backend", clock, Maybe<DateTimeOffset>.None), clock, Guid.NewGuid()).Value;
+        var other = new IssueLink("octo-org", "infra", 88);
+        var board = made.Board.AddIssue(made.Task.Id, Issue16, IssueSide.Filed, clock).Value
+            .AddIssue(made.Task.Id, other, IssueSide.Filed, clock).Value;
+        var service = new TaskService(new MemoryStore { Stored = board }, () => clock);
+        service.Load();
+        var id = made.Task.Id;
+        service.IssueLooked(id, Issue16, new IssueFacts(false, "", []), Me);
+        service.IssueLooked(id, other, new IssueFacts(false, "", []), Me);
+        var nudges = new List<WatchNudge>();
+        service.WatchNudges.Subscribe(nudges.Add);
+        service.WaitOnOthers(id, "Both teams confirm");
+
+        service.IssueLooked(id, Issue16, new IssueFacts(true, "completed", []) { ClosedBy = Colleague }, Me);
+
+        Assert.Equal(TaskStatus.WaitingOnOthers, Task(service, id).Status);
+        Assert.Empty(nudges);
+    }
+
     [Fact]
     public void The_users_comment_takes_it_back_to_work()
     {

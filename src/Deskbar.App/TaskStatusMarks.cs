@@ -138,6 +138,9 @@ internal static class TaskStatusMarks
         [TaskStatus.WaitingOnYou] = (Frozen(0x5A, 0x34, 0x10), Frozen(0xF0, 0xA0, 0x50), Frozen(0xFF, 0xC9, 0x8A)),
         [TaskStatus.InProgress] = (null, Frozen(0x4A, 0x7F, 0xD0), Frozen(0x9C, 0xC2, 0xFF)),
         [TaskStatus.Backlog] = (null, Frozen(0x5C, 0x5C, 0x5C), Frozen(0xB4, 0xB4, 0xB4)),
+        // Waiting on others (Deskbar-reports #137): outlined and quiet like Backlog, nothing is the user's to do, with the
+        // mockup's lilac so it is told from Backlog at a glance.
+        [TaskStatus.WaitingOnOthers] = (null, Frozen(0x7A, 0x5C, 0x96), Frozen(0xD9, 0xA3, 0xFF)),
     };
 
     // The chip's word. "Waiting" rather than "Waiting on you": the column is narrow, and the line's orange tint and its
