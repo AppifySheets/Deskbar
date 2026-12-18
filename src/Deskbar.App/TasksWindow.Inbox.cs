@@ -258,6 +258,7 @@ public partial class TasksWindow
         matrixShown = false;
         MatrixGrid.Visibility = Visibility.Collapsed;
         inboxTimes.Clear();
+        projectTimes.Clear();
         inboxLines.Clear();
         // A task just added and followed, moved to another tab since (TasksWindow.InboxLine.cs): that tab, before the
         // header and the lines are drawn for the one on show.

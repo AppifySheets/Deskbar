@@ -791,8 +791,12 @@ public partial class TasksWindow
         });
 
     // Each line's time, once a minute (RefreshAges calls this).
-    void RefreshInboxTimes(DateTimeOffset now) =>
+    void RefreshInboxTimes(DateTimeOffset now)
+    {
         inboxTimes.Values.ToList().ForEach(time => time.Text.Text = TaskAge.Format(now - time.Since));
+        // The project lines' items (TasksWindow.Projects.cs, Deskbar task e72c3610).
+        projectTimes.ForEach(time => time.Text.Text = TaskAge.Format(now - time.Since));
+    }
 
     /// <summary>For the tests: the time an Inbox line shows.</summary>
     internal string InboxTimeOf(Guid id) => inboxTimes.TryGetValue(id, out var time) ? time.Text.Text : "";
