@@ -74,6 +74,20 @@ public partial class FloatingBar
     /// <summary>The usage line's words (UsageMeter.Line), or none while there is no reading; left null, no line.</summary>
     internal Func<CSharpFunctionalExtensions.Maybe<Deskbar.Core.Tasks.UsageLine>>? UsageLine { get; init; }
 
+    // A CLICK ON THE RED LOGIN LINE SIGNS IN (Deskbar task 69214298, "add /login without having to open the terminal").
+    // While Claude Code's login is dead the line reads "Claude login expired · click to sign in" (ClaudeLogin.ExpiredLine,
+    // UsageLine.SignIn), takes the hand cursor, and a click anywhere on it outside its own buttons runs SignInClaude: the
+    // App's hidden `claude auth login` (ClaudeAccountSwitch.SignInAnother), whose browser finishes the sign-in. The
+    // stepper's and the audit's buttons handle their own release, so it never reaches the line (see the line's handler).
+    // Any other line ignores clicks, as before.
+    bool usageSignsIn;
+
+    /// <summary>Signs Claude Code in again with no terminal (ClaudeAccountSwitch.SignInAnother); left null, the red login line is not clickable.</summary>
+    internal Action? SignInClaude { get; init; }
+
+    /// <summary>For the tests: whether a click on the usage line signs in now.</summary>
+    internal bool InboxUsageSignsIn => usageSignsIn;
+
     /// <summary>The usage line's words may have changed: the footer is painted again.</summary>
     internal void RepaintUsage() => PaintInboxFooterLook();
 
@@ -341,6 +355,15 @@ public partial class FloatingBar
             Visibility = Visibility.Collapsed,
         };
         AutomationProperties.SetName(inboxUsage, "Claude usage");
+        // A click on the red login line signs in (A CLICK ON THE RED LOGIN LINE SIGNS IN above). MouseLeftButtonUp is not
+        // raised here for a release a Button inside the line already handled (the stepper, the audit), so those keep
+        // their own clicks; the click guard drops the tail of a double click and a release right after a repaint.
+        inboxUsage.MouseLeftButtonUp += (_, e) =>
+        {
+            if (!usageSignsIn || SignInClaude is null || TaskClickIgnored()) return;
+            e.Handled = true;
+            SignInClaude();
+        };
         // The line for the sessions this PC runs for another PC (FloatingBar.Hosted.cs, task ee0bf0c4) heads the footer.
         inboxFooterStack = new StackPanel { Children = { HostedFooterLine(), inboxUsage, row } };
         inboxFooter = new Border
@@ -445,6 +468,8 @@ public partial class FloatingBar
             || inboxUsageWeekFigure is null || inboxUsageWeekRest is null) return;
         inboxUsage.Visibility = usage.HasValue || slots.HasValue ? Visibility.Visible : Visibility.Collapsed;
         PaintSessionCap(slots);
+        usageSignsIn = usage.HasValue && usage.Value.SignIn && SignInClaude is not null;
+        inboxUsage.Cursor = usageSignsIn ? System.Windows.Input.Cursors.Hand : null;
         if (usage.HasNoValue)
         {
             inboxUsageFigure.Text = inboxUsageRest.Text = inboxUsageWeekFigure.Text = inboxUsageWeekRest.Text = "";

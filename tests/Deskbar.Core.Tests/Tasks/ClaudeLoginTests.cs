@@ -79,7 +79,8 @@ public class ClaudeLoginTests
     {
         var line = ClaudeLogin.ExpiredLine(Now.AddHours(-8), 23, TimeZoneInfo.Utc);
 
-        Assert.Equal("Claude login expired · run /login", line.Left);
+        Assert.Equal("Claude login expired · click to sign in", line.Left);
+        Assert.True(line.SignIn);
         Assert.Equal("", line.Right);
         Assert.Equal(UsageLevel.Near, line.Level);
         Assert.Contains("since 22:12", line.Tip);
