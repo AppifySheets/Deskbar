@@ -12,7 +12,15 @@ public abstract record WakePlan
     public sealed record Resume(TaskSession Session) : WakePlan;
 
     /// <summary>A background session whose waiter has lapsed: stopped by its short id, then resumed with the comment.</summary>
-    public sealed record StopThenResume(TaskSession Session, string ShortId) : WakePlan;
+    public sealed record StopThenResume(TaskSession Session, string ShortId) : WakePlan
+    {
+        /// <summary>
+        /// The session's turn was over but a background job of its own still ran (Deskbar task 7137cf83, PlanFor): the stop
+        /// ends that job, so the resume tells the session (SessionBriefing.RestartedOverJob). An init property rather than a
+        /// third positional one, so every `StopThenResume(var session, var shortId)` pattern keeps working.
+        /// </summary>
+        public bool EndsJob { get; init; }
+    }
 
     /// <summary>No session can take it; the comment stays in the thread, and Why is said there.</summary>
     public sealed record Nothing(string Why) : WakePlan;
@@ -164,7 +172,7 @@ public static class CommentWake
     public static WakePlan Plan(TaskItem task, IReadOnlyList<ClaudeAgent> listed, Func<TaskSession, bool> hasTranscript, Func<string, bool> waiterLapsed,
         Func<TaskSession, bool>? toInbox = null, bool chrome = false, Func<TaskSession, bool>? compactFirst = null, bool startsNew = false,
         Func<TaskSession, bool>? unbegun = null, DateTimeOffset now = default, Maybe<string> unlisted = default,
-        Func<TaskSession, bool>? toServer = null, Func<TaskSession, bool>? serverRuns = null) =>
+        Func<TaskSession, bool>? toServer = null, Func<TaskSession, bool>? serverRuns = null, Func<string, bool>? overJob = null) =>
         // A live session on the paired server holds the task: nothing is resumed or started here beside it. The message goes
         // to the server when it can take it (step 5, part A: `toServer`, HostedActs in the app), and the server picks the road.
         // So does one this PC no longer counts live but its server's latest rows still call running (`serverRuns`, Deskbar
@@ -206,7 +214,7 @@ public static class CommentWake
             : startsNew && task.IsOpen && task.Sessions.Count > 0 && Chosen(task.Sessions, hasTranscript, task.Comments).HasNoValue
               && !task.Sessions.Any(session => !session.Replaced && !session.Moved && listed.Any(agent => agent.SessionId == session.Id && agent.HasProcess))
                 ? new WakePlan.StartNew()
-            : PlanFor(task.Sessions, listed, hasTranscript, waiterLapsed, toInbox, chrome, compactFirst, task.Comments);
+            : PlanFor(task.Sessions, listed, hasTranscript, waiterLapsed, toInbox, chrome, compactFirst, task.Comments, overJob);
 
     /// <summary>
     /// The same roads for sessions that belong to no task: the manager's one session, which Deskbar's event wakes reach
@@ -217,7 +225,7 @@ public static class CommentWake
     // the manager, ranks by the newest joined alone, as before.
     public static WakePlan PlanFor(IReadOnlyList<TaskSession> sessions, IReadOnlyList<ClaudeAgent> listed, Func<TaskSession, bool> hasTranscript,
         Func<string, bool> waiterLapsed, Func<TaskSession, bool>? toInbox = null, bool chrome = false, Func<TaskSession, bool>? compactFirst = null,
-        IReadOnlyList<TaskComment>? comments = null) =>
+        IReadOnlyList<TaskComment>? comments = null, Func<string, bool>? overJob = null) =>
         Chosen(sessions, hasTranscript, comments) is not { HasValue: true } chosen
             ? new WakePlan.Nothing("No session of this task can be resumed, so the comment was not sent to Claude.")
             : toInbox?.Invoke(chosen.Value) == true
@@ -240,6 +248,28 @@ public static class CommentWake
                     && !running.Value.WaitsOnPrompt
                     && (waiterLapsed(chosen.Value.Id) || chrome || compactFirst?.Invoke(chosen.Value) == true)
                     ? new WakePlan.StopThenResume(chosen.Value, shortId.Value)
+                // ITS TURN IS OVER BUT ITS OWN JOB RUNS, AND NO WAITER LISTENS (Deskbar task 7137cf83; the hosting PC's twin is
+                // HostedSessionActs' jobOnly, task 9bb5abef). `claude agents` keeps a background session "busy" while a Bash it
+                // left running with run_in_background, or a Monitor, goes on after its turn ended, with state "done" or
+                // "blocked" (ClaudeAgent.TurnOver). The rule above takes only a row that is not busy, so such a session went to
+                // the inbox, where nobody reads until the job ends and that turn's Stop registers a waiter. On 2026-12-18 a
+                // requester's session on intra-db#12 ended its turn with `sleep 540` in the background: the reply on the issue
+                // and the user's "so" both waited behind it for the whole nine minutes. Its turn is over, so there is no turn
+                // to spare: it is stopped and resumed with the message, and EndsJob has the resume say the job ended. Only with
+                // the waiter lapsed: a live waiter takes the message at once, job or no job (measured 2026-12-18 on CLI
+                // 2.1.352: an asyncRewake Stop hook that exited 2 while the session's `sleep 120` ran started a turn at once).
+                // Not for @browser or a cold compaction, which would kill the job for what a live waiter can carry.
+                // OPT-IN, BY THE CALLER'S `overJob` (review of the branch): only CommentWaker asks, for a session whose own Stop
+                // hook came after its last prompt (ClaudeRunning.TurnEndedByHook). The list is up to 15 s old, and a job's end
+                // is exactly what starts a turn by itself, so busy/done in the list alone could stop that new turn; nor does
+                // a turn that ended with no Stop hook (an API error, the usage limit) qualify. The manager (ManagerSession.Road)
+                // and the hosting PC (HostedSessionActs' jobOnly, which runs first) do not ask: the manager's Monitor on CI
+                // must not end for an event wake its inbox can carry.
+                : running.Value is { Background: true, Busy: true, TurnOver: true, ShortId: { HasValue: true } jobShortId }
+                    && !running.Value.WaitsOnPrompt
+                    && waiterLapsed(chosen.Value.Id)
+                    && overJob?.Invoke(chosen.Value.Id) == true
+                    ? new WakePlan.StopThenResume(chosen.Value, jobShortId.Value) { EndsJob = true }
                     : new WakePlan.Inbox(chosen.Value.Id);
 
     /// <summary>

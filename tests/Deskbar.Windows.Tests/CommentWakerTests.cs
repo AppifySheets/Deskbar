@@ -1893,6 +1893,81 @@ public sealed partial class CommentWakerTests : IDisposable
         Assert.Single(resumed);
     }
 
+    // Deskbar task 7137cf83: its turn is over but a background `sleep 540` of its own runs on, so the list calls it busy
+    // with state "done", and no waiter listens. The comment used to wait in the inbox for the whole sleep; now the session is
+    // stopped and resumed with it, told the background command ended.
+    [Fact]
+    public void A_lapsed_session_busy_only_on_its_own_job_is_restarted_over_the_job()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        tasks.TurnStarted("aaaaaaaa-1");
+        clock = At + TimeSpan.FromSeconds(5);
+        tasks.TurnEnded("aaaaaaaa-1");
+        live.OnNext([Running("aaaaaaaa-1") with { Busy = true, State = Maybe.From("done") }]);
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "so");
+
+        Assert.Equal(["aaaaaaaa"], stopped);
+        var message = Assert.Single(resumed).Message;
+        Assert.Contains("so", message);
+        Assert.EndsWith(SessionBriefing.RestartedOverJob, message);
+    }
+
+    // Review of the branch: the list still says busy/done, but the job has ended and its notification started a turn the
+    // hooks heard (no Stop since). That turn must not be stopped: the comment goes to the inbox, read at its Stop.
+    [Fact]
+    public void A_job_only_row_whose_hooks_show_a_new_turn_is_not_stopped()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        tasks.TurnStarted("aaaaaaaa-1");
+        clock = At + TimeSpan.FromSeconds(5);
+        tasks.TurnEnded("aaaaaaaa-1");
+        clock = At + TimeSpan.FromSeconds(10);
+        tasks.TurnStarted("aaaaaaaa-1");
+        live.OnNext([Running("aaaaaaaa-1") with { Busy = true, State = Maybe.From("done") }]);
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "so");
+
+        Assert.Empty(stopped);
+        Assert.Empty(resumed);
+    }
+
+    // Deskbar task 7137cf83: the same session with a waiter that looks alive (its gen file stands) but never takes the
+    // comment. The pickup watch now covers a session busy only on its own job, so the minute's restart comes, rather than
+    // the comment waiting for the job's end; the restart goes over the job, its waiter retired first.
+    [Fact]
+    public void A_comment_not_picked_up_by_a_session_busy_on_its_own_job_restarts_it()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        // Its last turn, heard by the hooks before the comment (a turn at or after the hand-over would count as its pickup).
+        clock = At - TimeSpan.FromSeconds(10);
+        tasks.TurnStarted("aaaaaaaa-1");
+        clock = At - TimeSpan.FromSeconds(5);
+        tasks.TurnEnded("aaaaaaaa-1");
+        clock = At;
+        inbox.Register("aaaaaaaa-1");
+        var jobOnly = Running("aaaaaaaa-1") with { Busy = true, State = Maybe.From("done") };
+        live.OnNext([jobOnly]);
+        using var waker = Waker();
+
+        tasks.Comment(id, Maybe<string>.None, "so");
+        Assert.Empty(stopped);
+
+        clock = At + TimeSpan.FromSeconds(30);
+        live.OnNext([jobOnly]);
+        Assert.Empty(stopped);
+
+        clock = At + CommentWaker.PickupWithin + TimeSpan.FromSeconds(1);
+        live.OnNext([jobOnly]);
+
+        Assert.Equal(["aaaaaaaa"], stopped);
+        var message = Assert.Single(resumed).Message;
+        Assert.Contains("so", message);
+        Assert.EndsWith(SessionBriefing.RestartedOverJob, message);
+    }
+
     // Task daeaa26c, session 152ba85d: its waiter fired, the turn it woke died on the usage limit, and a turn that ends on
     // an API error runs no Stop hook, so no waiter followed. The gen file still says one is alive; the comment must not
     // go into an inbox nobody reads.

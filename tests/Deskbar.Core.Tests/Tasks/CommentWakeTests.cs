@@ -88,6 +88,36 @@ public sealed class CommentWakeTests
         Assert.Equal(new WakePlan.Inbox("aaaaaaaa-1"), plan);
     }
 
+    // Deskbar task 7137cf83: busy only on a job of its own (a background `sleep 540`), its turn over (state "done"), and no
+    // waiter listening. The inbox would wait for the job's end, so it is stopped and resumed, told the job ended.
+    [Fact]
+    public void A_lapsed_session_busy_only_on_its_own_job_is_stopped_then_resumed_over_the_job()
+    {
+        var session = Session("aaaaaaaa-1", 0);
+        var jobOnly = Listed("aaaaaaaa-1") with { Busy = true, State = Maybe.From("done") };
+
+        var plan = CommentWake.Plan(Task(TaskStatus.InProgress, session), [jobOnly], Everyone, _ => true, overJob: _ => true);
+
+        Assert.Equal(new WakePlan.StopThenResume(session, "aaaaaaaa") { EndsJob = true }, plan);
+        // Opt-in (review of the branch): a caller that does not ask (the manager), or whose hooks heard no Stop after the
+        // last prompt, keeps the inbox, so a turn the job's end just started is never stopped.
+        Assert.Equal(new WakePlan.Inbox("aaaaaaaa-1"), CommentWake.Plan(Task(TaskStatus.InProgress, session), [jobOnly], Everyone, _ => true));
+        Assert.Equal(new WakePlan.Inbox("aaaaaaaa-1"), CommentWake.Plan(Task(TaskStatus.InProgress, session), [jobOnly], Everyone, _ => true, overJob: _ => false));
+    }
+
+    // The same row with a live waiter: the waiter takes the message at once (Claude Code starts a turn on its wake while the
+    // job runs, measured 2026-12-18), so the job is spared. Nor do @browser or a cold compaction stop it.
+    [Fact]
+    public void A_session_busy_only_on_its_own_job_with_a_live_waiter_gets_the_inbox()
+    {
+        var session = Session("aaaaaaaa-1", 0);
+        var jobOnly = Listed("aaaaaaaa-1") with { Busy = true, State = Maybe.From("done") };
+
+        Assert.Equal(new WakePlan.Inbox("aaaaaaaa-1"), CommentWake.Plan(Task(TaskStatus.InProgress, session), [jobOnly], Everyone, NeverLapsed));
+        Assert.Equal(new WakePlan.Inbox("aaaaaaaa-1"),
+            CommentWake.PlanFor([session], [jobOnly], Everyone, NeverLapsed, chrome: true, compactFirst: _ => true, overJob: _ => true));
+    }
+
     // A5 of the limit-resume fix: a message Deskbar wrote for a session held by the usage limit (the caller's toInbox) goes
     // to its inbox on every road, a stop and resume included, since a resume only hits the limit again.
     [Fact]

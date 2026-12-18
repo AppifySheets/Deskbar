@@ -1277,7 +1277,10 @@ sealed class CommentWaker : IDisposable
         // Unlisted (task 2d7d202f): a session started moments ago and not listed yet makes the plan NotListedYet.
         var planned = Restrained(CommentWake.Plan(task, listed.ToList(), hasTranscript, Lapsed, ToInbox, delivery.Chrome || typed.HasValue, compactFirst, startsNew, Unbegun, tasks.Now,
                 Unlisted?.Invoke(task.Id) ?? Maybe<string>.None, ToServerTakes,
-                ServerRuns is { } runs ? session => runs(task.Id, session) : null),
+                ServerRuns is { } runs ? session => runs(task.Id, session) : null,
+                // A session busy only on its own job may be stopped over it, once its Stop hook says the turn ended (Deskbar
+                // task 7137cf83, CommentWake.PlanFor's overJob).
+                id => ClaudeRunning.TurnEndedByHook(id, tasks.TurnsStarted, tasks.TurnsEnded)),
             delivery, Lapsed, typed.HasValue);
         // STOP AND SEND (task 060f6502): only a plan StopAndSend itself turned takes its road below, never one CommentWake
         // made a StopThenResume already (a lapsed waiter, a row with no process, @browser, compact first): those are not
@@ -1428,8 +1431,11 @@ sealed class CommentWaker : IDisposable
                     var underCard = listed.Any(agent => agent.SessionId == sessionId && agent.WaitsOnPrompt) && cardHeld(sessionId);
                     if (underCard && delivery.ByUser && !delivery.Quiet && delivery.Retrying is null)
                         tasks.Note(taskId, DialogCardLine);
+                    // Idle here means its turn is over, by the list or its Stop hook (InTurn), not "not busy" (Deskbar task
+                    // 7137cf83): a session whose own background command still runs is listed busy, and was never watched, so a
+                    // waiter that looked alive but was gone left his comment unread until the command ended.
                     if (delivery.ByUser && delivery.Retrying is null && midTurn.HasNoValue && !Lapsed(sessionId) && !underCard
-                        && listed.Any(agent => agent.SessionId == sessionId && agent is { HasProcess: true, Busy: false }))
+                        && listed.Any(agent => agent.SessionId == sessionId && agent.HasProcess && !InTurn(agent)))
                         AwaitPickup(taskId, sessionId, message, delivery);
                     // DESKBAR'S OWN MESSAGE handed to an idle session's live waiter is expected to start a turn too (Deskbar
                     // task 02a17107, Deskbar-reports #116: four red-main nudges sat behind Claude Code's account picker for
@@ -1576,7 +1582,12 @@ sealed class CommentWaker : IDisposable
                 // inbox and that orphan would claim it for nobody. Retired here, the inbox waits for the next real waiter,
                 // and the session counts as lapsed, so a refused comment is retried (Strand, Retry).
                 if (stopped.IsSuccess) inbox.Retire(session.Id);
-                SayResumed(taskId, delivery, await Resumed(taskId, session, message, delivery, typed.HasValue));
+                // A session stopped over its own background job (Deskbar task 7137cf83, EndsJob) is told the job ended, so
+                // it can start it again if it still needs it rather than wait on a command that is gone.
+                var jobPlan = plan as WakePlan.StopThenResume;
+                // Never after a typed slash command (review of the branch): the line would become part of the skill's arguments.
+                var resumeWith = jobPlan is { EndsJob: true } && typed.HasNoValue ? message.TrimEnd() + "\n\n" + SessionBriefing.RestartedOverJob : message;
+                SayResumed(taskId, delivery, await Resumed(taskId, session, resumeWith, delivery, typed.HasValue));
                 break;
             // REMOTE SESSIONS STEP 5, PART A: the session runs on the paired server (or ran there last, and the server still
             // keeps it). The message crosses the link, and the server picks the road with these same rules against its own
@@ -2125,9 +2136,11 @@ sealed class CommentWaker : IDisposable
         (tasks.TurnsStarted.TryGetValue(sessionId, out var began) && began >= since)
         || (tasks.TurnsEnded.TryGetValue(sessionId, out var ended) && ended >= since);
 
-    // Whether the session took a turn at or after `since`, by its hooks or the list.
+    // Whether the session took a turn at or after `since`, by its hooks or the list. By the list only a turn counts, not
+    // "busy" (Deskbar task 7137cf83): a session whose own background command runs is listed busy with its turn over
+    // (ClaudeAgent.TurnOver), and counting that as picked up ended the watch at the first list, with the comment unread.
     bool TookTurn(string sessionId, DateTimeOffset since, IReadOnlyCollection<ClaudeAgent> listed) =>
-        HookedTurn(sessionId, since) || listed.Any(agent => agent.SessionId == sessionId && agent.Busy);
+        HookedTurn(sessionId, since) || listed.Any(agent => agent.SessionId == sessionId && InTurn(agent));
 
     bool Open(Guid taskId) => tasks.Board.Tasks.Any(t => t.Id == taskId && t.IsOpen);
 
