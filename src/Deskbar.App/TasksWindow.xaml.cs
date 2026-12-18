@@ -3109,7 +3109,9 @@ public partial class TasksWindow : Window
         // The tick sits in a slot of fixed width, so a closed subtask's entry (no tick) starts at the same x as its open
         // siblings'. A DockPanel, not a horizontal StackPanel: the entry fills what is left, so its text still trims
         // with "…" at the thread's edge rather than being clipped mid-word (review).
-        var slot = new Border { Width = 22, VerticalAlignment = VerticalAlignment.Center, Child = TickOf(sub.Id, sub.Status, sub.Closing, sub.TickTip, sub.Title, inThread: true) };
+        var slot = new Border { Width = 22, VerticalAlignment = VerticalAlignment.Center, Child = TickOf(sub.Id, sub.Status, sub.Closing, sub.TickTip, sub.Title, inThread: true,
+            // An evergreen subtask's tick is held (Deskbar task 8e5b3ab2): it is closed from its menu only.
+            held: sub.Evergreen && !sub.Closing && sub.Status != TaskStatus.Closed) };
         DockPanel.SetDock(slot, Dock.Left);
         return new DockPanel
         {

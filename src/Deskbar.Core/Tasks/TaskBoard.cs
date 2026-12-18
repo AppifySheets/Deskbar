@@ -2122,6 +2122,19 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             // A TASK WAITING ON ONE OF ITS OWN REPEAT QUESTIONS ends the same way (task 0b78269e, final review, item 3).
             // The run that question is about never started, so no run is in flight, and the question asks Petre to set
             // the repeat again: with the repeat gone nothing can answer it any more, so it goes too and the job is Done.
+            // AN EVERGREEN TASK IS NEVER DONE (Deskbar task 8e5b3ab2): its job does not end with the schedule, so it goes back
+            // In progress and Claude's, with the repeat's snooze and question gone as below, and waits for the next message.
+            : task.Evergreen && (task.IsBetweenRuns || (task.Status == TaskStatus.WaitingOnYou && RecurringRuns.IsRepeatQuestion(task.Question)))
+                ? Replaced(task with
+                {
+                    Status = TaskStatus.InProgress,
+                    Repeat = Maybe<TaskRepeat>.None,
+                    NextRun = Maybe<DateTimeOffset>.None,
+                    SnoozedUntil = Maybe<DateTimeOffset>.None,
+                    Question = Maybe<string>.None,
+                    Assignee = Assignee.Claude,
+                    UpdatedAt = now,
+                })
             : task.IsBetweenRuns || (task.Status == TaskStatus.WaitingOnYou && RecurringRuns.IsRepeatQuestion(task.Question))
                 ? Replaced(BecameDone(task, now) with
                 {
@@ -2590,11 +2603,12 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
 
     // A batch's open subtasks that are not Done yet turn Done with it (MarkDone, and SetStatus when the user sets it Done),
     // as their own session's Done would make them, waiting mark gone. Two are left alone: a recurring subtask, whose Done
-    // ends a run, not the work; and one waiting on the user, whose question the batch's Done does not answer (review of
-    // the branch), so it stays for the user, and holds the batch's close until it is settled (CloseHeldBy).
+    // ends a run, not the work (an evergreen one too, Deskbar task 8e5b3ab2: it is never Done, TaskItem.NeverFinishes); and
+    // one waiting on the user, whose question the batch's Done does not answer (review of the branch), so it stays for the
+    // user, and holds the batch's close until it is settled (CloseHeldBy).
     Result<TaskBoard> WithBatchSubtasksDone(Guid id, DateTimeOffset now) =>
         Tasks.Any(t => t.Id == id && t.Batch)
-            ? Tasks.Where(t => t.ParentId == id && t.IsOpen && t.Status is not (TaskStatus.Done or TaskStatus.WaitingOnYou) && t.Repeat.HasNoValue)
+            ? Tasks.Where(t => t.ParentId == id && t.IsOpen && t.Status is not (TaskStatus.Done or TaskStatus.WaitingOnYou) && !t.NeverFinishes)
                 .Select(t => t.Id)
                 .ToArray()
                 .Aggregate(Result.Success(this), (board, child) => board.Bind(b => b.ChangeOpen(child, t =>

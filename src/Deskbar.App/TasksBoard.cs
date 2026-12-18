@@ -3298,8 +3298,12 @@ public sealed partial class TasksBoard : IDisposable
                         Closing = pendingCloses.ContainsKey(c.Id),
                         // For a drag of its entry out of the thread (task f64d06ae): the drop rule asks for it.
                         Quadrant = c.Quadrant,
-                        TickTip = TaskViews.TickTip(c.IsClaudes, tasks.Board.CloseHeldByCount(c.Id), TaskBoard.ClaudeStillWorking(c), tasks.Unfinished(c),
-                            carriesDone: tasks.Board.OpenSubtaskCount(c.Id) > 0),
+                        // An evergreen subtask's tick is held, with the evergreen tip (Deskbar task 8e5b3ab2): Close is in
+                        // its menu only. The tip is in the thread's signature, so a change of the mark redraws the tick.
+                        TickTip = c.Evergreen ? TaskViews.EvergreenTickTip
+                            : TaskViews.TickTip(c.IsClaudes, tasks.Board.CloseHeldByCount(c.Id), TaskBoard.ClaudeStillWorking(c), tasks.Unfinished(c),
+                                carriesDone: tasks.Board.OpenSubtaskCount(c.Id) > 0),
+                        Evergreen = c.Evergreen,
                     }).ToArray())
                 .GetValueOrDefault([])
             : [],
@@ -4679,6 +4683,9 @@ internal sealed partial record TaskDetailView(TaskRowView Row, IReadOnlyList<Wor
 /// <summary>A subtask as its parent's open thread lists it: id, title (first line), status and status line.</summary>
 internal sealed record SubtaskView(Guid Id, string Title, TaskStatus Status, string StatusLine)
 {
+    /// <summary>Whether the subtask is evergreen (Deskbar task 8e5b3ab2): its tick in the thread is held, not a close.</summary>
+    public bool Evergreen { get; init; }
+
     /// <summary>
     /// The subtask's own row (task 249a1e8a), its thread filled in while that thread is open (task 0eb943d8): the parent's
     /// thread draws it as a full line, and its thread in place under that line. Null when the subtask has a line of its
