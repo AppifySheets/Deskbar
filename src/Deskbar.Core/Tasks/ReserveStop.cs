@@ -220,8 +220,9 @@ public static class ReserveStop
     // the question (`task answered`, Ruling 49), so a waiting task whose last word is his own comment
     // (RepliedTasks.LastWordIsYours, from the thread alone) is carried on as before. A session working on his reply has its
     // question set aside and its task In progress anyway (RepliedTasks.SetAside), so this is the rarer case.
+    // Waiting on others rests too (Deskbar-reports #137, IsSettled): its own side is finished until the other side answers.
     public static bool Rests(TaskItem task) =>
-        task.Status == TaskStatus.Done
+        task.Status.IsSettled()
         || task.Status == TaskStatus.WaitingOnYou && !RepliedTasks.LastWordIsYours(task, ImmutableDictionary<string, DateTimeOffset>.Empty);
 
     /// <summary>

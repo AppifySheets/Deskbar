@@ -158,6 +158,14 @@ public enum InboxFilter { Status, Claude, Workspace, Assignee, Goal, WaitingForM
 // pinned section in every other way (IsPinned below): held by every tab, its lines counted in the tab their own state
 // gives them, kept out of the workspace groups. The first thread with someone at its other end pins the task (TaskBoard.AddIssue); once the user
 // unpins it, it goes back to the section its state gives it and keeps only its look (the line's ring and mark).
+// WAITING ON OTHERS, ABOVE SNOOZED IN ALL (Deskbar task 99d102ec, Deskbar-reports #137; the owner's pick B of the mockup
+// docs/superpowers/mockups/2026-12-18-waiting-on-others.html, "out of view, like a snooze"). A task whose own side is
+// finished while a colleague has the next move on a thread (TaskStatus.WaitingOnOthers) is out of view (IsOutOfView): the
+// panel hands Split those tasks in a WaitingOnOthers group right before the Snoozed one (TasksBoard.View, only while the
+// tabs apply under Open), and their lines go to a WaitingOnOthers section declared just above Snoozed, whose tab is All
+// alone, as Snoozed's is. Needs you, Claude and Notes neither show nor count them; the line wears the hourglass
+// (InboxMark.WaitsOnOthers). It leaves the section when the other side answers (In progress) or the thread closes (Done).
+// A pinned one is not kept on top (KeepsPinAsleep), and none is a Recent line (InboxRecent).
 // SNOOZED, AT THE BOTTOM OF ALL (Deskbar task 6dd66a82, Petre: "let All filter include snoozed as well; at the bottom, in
 // a separate section, called snoozed"). Under the Open status the panel hands Split the snoozed tasks too, in a Snoozed
 // group after every other (TasksBoard.View, only while the tabs apply), and their lines go to a Snoozed section declared
@@ -179,7 +187,7 @@ public enum InboxFilter { Status, Claude, Workspace, Assignee, Goal, WaitingForM
 // as a pinned line does. A question Claude asks with `task ask` is not stuck: it stays in Questions, where it was.
 // The Permissions section stays for that tab bookkeeping (a permission card's own section, so its own tab), but a tabbed
 // line never shows under it now: Split draws it under Stuck.
-public enum InboxSection { Stuck, WithOthers, Pinned, Starting, WorkingNow, WaitingForSlot, Permissions, Questions, WentQuiet, FixesRedMain, Merges, Deploys, Finished, Replied, WaitingForMerge, Idle, MachineBusy, UsageLimit, HeldByYou, NotStarted, DoFirst, Plan, QuickOnes, Someday, Snoozed, AddedToday, AddedYesterday, AddedEarlier, Matches }
+public enum InboxSection { Stuck, WithOthers, Pinned, Starting, WorkingNow, WaitingForSlot, Permissions, Questions, WentQuiet, FixesRedMain, Merges, Deploys, Finished, Replied, WaitingForMerge, Idle, MachineBusy, UsageLimit, HeldByYou, NotStarted, DoFirst, Plan, QuickOnes, Someday, WaitingOnOthers, Snoozed, AddedToday, AddedYesterday, AddedEarlier, Matches }
 
 /// <summary>
 /// A line's state mark: one shape per state, so the marks are told apart without their colours (spec, "A line").
@@ -200,13 +208,15 @@ public enum InboxSection { Stuck, WithOthers, Pinned, Starting, WorkingNow, Wait
 // waitsForSlot), the third reason a Claude task does not run yet, beside the usage limit and the busy machine. Before,
 // such a line wore the not-started ring or the pause sign, and the Claude card counted it nowhere, so 26 queued tasks
 // showed on no card. Its own queue mark, so the card can count it as it counts the two holds. Added last, as MachineBusy was.
+// WaitsOnOthers (Deskbar-reports #137): the task's own side is finished and a colleague has the next move on a thread
+// (TaskStatus.WaitingOnOthers). An hourglass, never amber: nothing waits on the user. Added last, as MergedNotRunning was.
 // HeldByYou (task 5e98db4d, report #81, the owner's pick A of the "held by you" mockup): Petre held the task by hand with a
 // plain hold (`task hold`, the line menu's Hold; ReserveStop.IsHeld), so nothing runs on it until he presses Start anyway
 // or comments. Before, such a line wore the idle pause sign or the not-started ring and the Claude card counted it nowhere:
 // eleven held tasks showed on no card. A hold until the limits are back (ReserveStop.LimitsHeldLine) is not this mark: it
 // is a wait for the usage and keeps UsageLimit. Its own raised-hand mark, so the card can count it beside the three
 // waits. Added last, as WaitsForSlot was.
-public enum InboxMark { Asks, WentQuiet, Finished, FinishedNotRunning, Working, Idle, UsageLimit, Note, Closed, Snoozed, AsksPermission, WaitsForDeploy, ReadyToMerge, DeployUnchecked, WaitsForMerge, NotStarted, MachineBusy, WaitsForSlot, HeldByYou, MergedNotRunning }
+public enum InboxMark { Asks, WentQuiet, Finished, FinishedNotRunning, Working, Idle, UsageLimit, Note, Closed, Snoozed, AsksPermission, WaitsForDeploy, ReadyToMerge, DeployUnchecked, WaitsForMerge, NotStarted, MachineBusy, WaitsForSlot, HeldByYou, MergedNotRunning, WaitsOnOthers }
 
 /// <summary>
 /// One line of the Inbox: the task, its tab and section, its mark, when its state began (the time the line shows), whether
@@ -296,7 +306,8 @@ public static class InboxTabs
         InboxSection.Starting or InboxSection.Replied or InboxSection.WorkingNow or InboxSection.WaitingForMerge or InboxSection.Idle or InboxSection.WaitingForSlot or InboxSection.MachineBusy or InboxSection.UsageLimit or InboxSection.HeldByYou or InboxSection.NotStarted => InboxTab.Claude,
         InboxSection.AddedToday or InboxSection.AddedYesterday or InboxSection.AddedEarlier => InboxTab.Recent,
         // Only All shows the snoozed tasks (Deskbar task 6dd66a82, see the section's comment).
-        InboxSection.Snoozed => InboxTab.All,
+        // Waiting on others too (Deskbar-reports #137, the owner's pick B: out of view like a snooze).
+        InboxSection.WaitingOnOthers or InboxSection.Snoozed => InboxTab.All,
         // A pinned line's own tab comes from the section its state would give it (Split), never from Pinned; Notes only
         // answers for a caller that asks about the section itself.
         _ => InboxTab.Notes,
@@ -337,6 +348,7 @@ public static class InboxTabs
         InboxSection.Plan => ("Plan", "important, not urgent"),
         InboxSection.QuickOnes => ("Quick ones", "urgent, not important"),
         InboxSection.Someday => ("Someday", "neither"),
+        InboxSection.WaitingOnOthers => ("Waiting on others", "back when they answer"),
         InboxSection.Snoozed => ("Snoozed", "back when the snooze ends"),
         // The Recent tab's days (task 21476d41): by the line's latest activity since task 2a38121c (it was when the task
         // was added, hence the names), on the local clock. "Today", not "Added today": a task added last month that asked
@@ -352,7 +364,7 @@ public static class InboxTabs
     /// under the Closed or Snoozed status filter. Then the Inbox lists the matches in one list.
     /// </summary>
     public static bool TabsApply(TaskFilter filter, bool searchBlank, bool foundById) =>
-        searchBlank && !foundById && filter is not (TaskFilter.Closed or TaskFilter.Snoozed);
+        searchBlank && !foundById && filter is not (TaskFilter.Closed or TaskFilter.Snoozed or TaskFilter.WaitingOnOthers);
 
     /// <summary>
     /// The Inbox's lines from the List's groups (see the header).
@@ -451,11 +463,13 @@ public static class InboxTabs
         Func<TaskItem, bool>? waitsForSlot) =>
         kind switch
         {
-            not (TaskGroupKind.Closed or TaskGroupKind.Snoozed) when asksPermission?.Invoke(task) == true => InboxSection.Permissions,
+            not (TaskGroupKind.Closed or TaskGroupKind.Snoozed or TaskGroupKind.WaitingOnOthers) when asksPermission?.Invoke(task) == true => InboxSection.Permissions,
             TaskGroupKind.WaitingOnYou => task.Status == TaskStatus.Done ? InboxSection.Finished : InboxSection.Questions,
             // A Snoozed group under the tabs is All's bottom section (Deskbar task 6dd66a82); with no tabs every line is a
             // match anyway (Split), so the Snoozed filter's list is as before.
             TaskGroupKind.Snoozed => InboxSection.Snoozed,
+            // All's section above Snoozed (Deskbar-reports #137): out of view like a snooze, back when the other side answers.
+            TaskGroupKind.WaitingOnOthers => InboxSection.WaitingOnOthers,
             TaskGroupKind.Closed => InboxSection.Matches,
             _ when HandedBack(task) => InboxSection.WentQuiet,
             _ when stoppedOnLimit(task) => InboxSection.UsageLimit,
@@ -476,7 +490,7 @@ public static class InboxTabs
 // there it stays: Snoozed is its section. Any other snoozed pinned task never reaches it: the panel keeps it in its open group (TasksBoard's
     // KeptPinned, Deskbar task 074a1efc, Petre: "i want the pinned items to not be hidden when they're snoozed") and leaves
     // it out of the Snoozed group, so its one line is in Pinned on top, with the moon mark and All for its tab.
-    static bool PinnedOnTop(TaskItem task, InboxSection own) => task.PinnedOnTop && own is not (InboxSection.Matches or InboxSection.Snoozed);
+    static bool PinnedOnTop(TaskItem task, InboxSection own) => task.PinnedOnTop && own is not (InboxSection.Matches or InboxSection.Snoozed or InboxSection.WaitingOnOthers);
 
     // Where a block is drawn, from the section its state gives it (own) and its mark (Deskbar task d696b5fd):
     //   * Stuck, when its session stopped mid-step on a click of his (IsStuck), pinned or not, with others or not;
@@ -495,7 +509,7 @@ public static class InboxTabs
     //   * else its own section.
     // Not for a line among the matches or in All's Snoozed section: no section applies there (PinnedOnTop's rule).
     static InboxSection TopOf(TaskItem task, InboxSection own, InboxMark mark, bool carriesSubtasks) =>
-        own is InboxSection.Matches or InboxSection.Snoozed ? own
+        own is InboxSection.Matches or InboxSection.Snoozed or InboxSection.WaitingOnOthers ? own
         : IsStuck(task, mark) ? InboxSection.Stuck
         : !PinnedOnTop(task, own) ? own
         : !task.WithOthers ? InboxSection.Pinned
@@ -510,7 +524,9 @@ public static class InboxTabs
     /// where its own workspace keeps it (a search by its id finds it too). The snooze ends by itself once they answer and the session asks him something or
     /// its status changes (TaskBoard.Woken), and then it is back on top. TasksBoard.View's KeptPinned asks this.
     /// </summary>
-    public static bool KeepsPinAsleep(TaskItem task) => !task.IsSnoozed || !task.WithOthers;
+    // Nor a task waiting on others (Deskbar-reports #137, the owner's pick B): out of view like a snoozed task with others,
+    // for the same reason, whether he pinned it or its first thread did. It is All's "Waiting on others" line instead.
+    public static bool KeepsPinAsleep(TaskItem task) => task.Status != TaskStatus.WaitingOnOthers && (!task.IsSnoozed || !task.WithOthers);
 
     /// <summary>
     /// Whether the task's session has stopped mid-step until the user clicks (Deskbar task d696b5fd, see the Stuck
@@ -659,6 +675,9 @@ public static class InboxTabs
         Func<TaskItem, bool>? waitsForSlot = null, Func<TaskItem, bool>? rechecking = null) =>
         task.Status == TaskStatus.Closed ? InboxMark.Closed
         : task.IsSnoozed ? InboxMark.Snoozed
+        // Waiting on others (Deskbar-reports #137): its own mark, the hourglass. A session that is resumed on it joins and
+        // makes it In progress (TaskBoard.Join), so a working session never wears this mark for long.
+        : task.Status == TaskStatus.WaitingOnOthers ? InboxMark.WaitsOnOthers
         : asksPermission?.Invoke(task) == true ? InboxMark.AsksPermission
         : task.Status == TaskStatus.WaitingOnYou ? SessionKeeper.GivenUp(task) ? InboxMark.WentQuiet
             // Merged, not running yet and no answer buttons: waiting for his deploy, not a question (task 1565789d,

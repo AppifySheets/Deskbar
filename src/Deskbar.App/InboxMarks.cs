@@ -115,6 +115,11 @@ internal static class InboxMarks
         // A person (Deskbar task f196b3b9): a filled head and shoulders, the mark a question from a task other people are involved in
         // (TaskItem.WithOthers) wears instead of the "?" bubble, since a real person waits on that answer, not only Claude. The only
         // figure among the marks, so it is told from the bubble in grey too (criterion 13).
+        // Waiting on others (InboxMark.WaitsOnOthers; Deskbar-reports #137, the owner's pick B of the "waiting on others" mockup,
+        // docs/superpowers/mockups/2026-12-18-waiting-on-others.html): an hourglass, two bars and the glass between them, since the
+        // task waits on time and on someone else. Quiet grey (InkOf's default): nothing waits on the user. The only hourglass
+        // among the marks, and with its two bars it is told in grey from the limit's ceiling, the queue and the snooze moon.
+        ["hourglass"] = [S("M3.5 1.75h9M3.5 14.25h9"), S("M4.75 1.75c0 3.25 3.25 4.5 3.25 6.25s-3.25 3-3.25 6.25M11.25 1.75c0 3.25-3.25 4.5-3.25 6.25s3.25 3 3.25 6.25")],
         ["person"] = [Disc(8, 4.9, 3), F("M2 14.2a6 5.2 0 0 1 12 0 .8.8 0 0 1-.8.8H2.8a.8.8 0 0 1-.8-.8z")],
         ["flag"] = [S("M3.5 14V2.5"), S("M3.5 3h8.2L9.9 5.75l1.8 2.75H3.5")],
         ["bolt"] = [S("M9 1.8L3.5 9h4l-.5 5.2L12.5 7h-4z")],
@@ -275,6 +280,7 @@ internal static class InboxMarks
         InboxMark.MachineBusy => "chip",
         InboxMark.WaitsForSlot => "queue",
         InboxMark.HeldByYou => "hand",
+        InboxMark.WaitsOnOthers => "hourglass",
         InboxMark.Closed => "checked",
         InboxMark.Snoozed => "snooze",
         InboxMark.AsksPermission => "shield",
@@ -301,6 +307,7 @@ internal static class InboxMarks
         InboxMark.MachineBusy => "Waits for the machine",
         InboxMark.WaitsForSlot => "Waits for a free slot",
         InboxMark.HeldByYou => "Held by you",
+        InboxMark.WaitsOnOthers => "Waiting on others",
         InboxMark.Closed => "Closed",
         InboxMark.Snoozed => "Snoozed",
         InboxMark.AsksPermission => "Asks permission",

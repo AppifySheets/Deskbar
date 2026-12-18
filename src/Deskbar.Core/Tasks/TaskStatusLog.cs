@@ -71,6 +71,8 @@ public static class TaskStatusLog
     {
         TaskStatus.Closed => "Closed",
         TaskStatus.Done => "Done",
+        // Deskbar-reports #137: from a finished status too, since it never reopens anything.
+        TaskStatus.WaitingOnOthers => "Waiting on others",
         TaskStatus.Backlog when Finished(change.From) => "Reopened to Backlog",
         TaskStatus.Backlog => "Moved to Backlog",
         TaskStatus.WaitingOnYou when !Finished(change.From) => "Waiting on you",

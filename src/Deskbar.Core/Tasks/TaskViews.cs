@@ -42,7 +42,9 @@ namespace Deskbar.Core.Tasks;
 // SNOOZED (task 6da8d7eb): a snoozed task is out of view, so every filter leaves it out (the pinned Waiting on you block,
 // the quadrants, the Matrix and every chip's count) except its own, which lists the open snoozed tasks in one group, the
 // first to come back on top. Appended last, so no earlier value moves.
-public enum TaskFilter { Open, WaitingOnYou, Done, InProgress, Backlog, Closed, Snoozed }
+// WAITING ON OTHERS (Deskbar-reports #137, TaskStatus.WaitingOnOthers): out of view like a snoozed task, so the Open view leaves it
+// out and only its own filter lists it, in one group, the latest first. Appended last, as Snoozed was.
+public enum TaskFilter { Open, WaitingOnYou, Done, InProgress, Backlog, Closed, Snoozed, WaitingOnOthers }
 
 /// <summary>
 /// The window's workspace filter: every task (<see cref="All"/>), or only the tasks on one workspace, or only the tasks
@@ -137,7 +139,8 @@ public sealed record TaskAssigneeFilter(Maybe<AssigneeKind> Kind)
 /// </summary>
 // ClaudeWorking is appended last so no earlier value moves; the order the groups are drawn in is Grouped's, not the enum's.
 // ClaudeIdle (task 10b49554) is the idle part of that block, drawn right after ClaudeWorking under a divider.
-public enum TaskGroupKind { WaitingOnYou, I, II, III, IV, Closed, Snoozed, ClaudeWorking, ClaudeIdle }
+// WaitingOnOthers (Deskbar-reports #137) is the Waiting on others filter's one group, and in the Inbox All's section above Snoozed.
+public enum TaskGroupKind { WaitingOnYou, I, II, III, IV, Closed, Snoozed, ClaudeWorking, ClaudeIdle, WaitingOnOthers }
 
 /// <summary>One group of the window: which group, and its tasks in the order they are drawn.</summary>
 public sealed record TaskGroup(TaskGroupKind Kind, IReadOnlyList<TaskItem> Tasks);
@@ -214,6 +217,9 @@ public static class TaskViews
                 board.Tasks.Where(t => t.Status == TaskStatus.Closed && where.Admits(t)).OrderByDescending(t => t.UpdatedAt).ToArray())],
             TaskFilter.Snoozed => [new TaskGroup(TaskGroupKind.Snoozed,
                 board.Tasks.Where(t => t.IsOpen && t.IsSnoozed && where.Admits(t)).OrderBy(t => t.SnoozedUntil.Value).ThenBy(t => t.Id).ToArray())],
+            // Waiting on others (Deskbar-reports #137): the tasks of that status that are not snoozed too (a snoozed one is
+            // Snoozed's), the latest change first.
+            TaskFilter.WaitingOnOthers => [new TaskGroup(TaskGroupKind.WaitingOnOthers, WaitingOnOthers(board).Where(where.Admits).ToArray())],
             // Waiting on you (questions, then Done), then Claude working (task 93fa0b9b) with its idle part (task 10b49554),
             // then the quadrants without the tasks Claude is at work on. A status filter narrows them all alike; Claude
             // working never holds a question or a Done task, so under those two filters it is empty and left out.
@@ -231,7 +237,7 @@ public static class TaskViews
     /// </summary>
     // Its Done tasks in the List's order, full discs before rings (task a1debf34, hollow as Grouped takes it).
     public static IReadOnlyList<TaskGroup> Everywhere(TaskBoard board, Func<TaskItem, bool>? hollow = null) =>
-        new[] { TaskFilter.Open, TaskFilter.Snoozed, TaskFilter.Closed }
+        new[] { TaskFilter.Open, TaskFilter.WaitingOnOthers, TaskFilter.Snoozed, TaskFilter.Closed }
             .SelectMany(filter => Grouped(board, filter, TaskWorkspaceFilter.All, hollow: hollow))
             .ToArray();
 
@@ -277,6 +283,7 @@ public static class TaskViews
             {
                 TaskGroupKind.WaitingOnYou => StatusName(TaskStatus.WaitingOnYou),
                 TaskGroupKind.Snoozed => "Snoozed",
+                TaskGroupKind.WaitingOnOthers => StatusName(TaskStatus.WaitingOnOthers),
                 TaskGroupKind.ClaudeWorking => "Claude working",
                 TaskGroupKind.ClaudeIdle => "Claude idle",
                 _ => StatusName(TaskStatus.Closed),
@@ -909,6 +916,7 @@ public static class TaskViews
         TaskStatus.WaitingOnYou => "Waiting on you",
         TaskStatus.Done => "Done",
         TaskStatus.Closed => "Closed",
+        TaskStatus.WaitingOnOthers => "Waiting on others",
         _ => status.ToString(),
     };
 
@@ -922,13 +930,26 @@ public static class TaskViews
             ? filter == TaskFilter.Snoozed
             : filter != TaskFilter.Snoozed && StatusesOf(filter).Contains(task.Status);
 
-    /// <summary>The status filter that lists the task (see <see cref="Lists"/>): Closed, Snoozed or Open.</summary>
+    /// <summary>
+    /// The open tasks waiting on others (Deskbar-reports #137, TaskStatus.WaitingOnOthers) that are shown as such: not
+    /// snoozed (a snoozed one is Snoozed's) and not on their way out for a finished-turn close. The latest change first,
+    /// so a thread just answered on top of the list sits on top.
+    /// </summary>
+    public static IEnumerable<TaskItem> WaitingOnOthers(TaskBoard board) =>
+        board.Tasks.Where(t => t is { IsOpen: true, Status: TaskStatus.WaitingOnOthers, IsSnoozed: false, AwaitsFinishedClose: false })
+            .OrderByDescending(t => t.UpdatedAt).ThenBy(t => t.Id);
+
+    /// <summary>The status filter that lists the task (see <see cref="Lists"/>): Closed, Snoozed, Waiting on others or Open.</summary>
     public static TaskFilter FilterListing(TaskItem task) =>
-        !task.IsOpen ? TaskFilter.Closed : task.IsSnoozed ? TaskFilter.Snoozed : TaskFilter.Open;
+        !task.IsOpen ? TaskFilter.Closed : task.IsSnoozed ? TaskFilter.Snoozed
+        : task.Status == TaskStatus.WaitingOnOthers ? TaskFilter.WaitingOnOthers : TaskFilter.Open;
 
     static IReadOnlyList<TaskStatus> StatusesOf(TaskFilter filter) => filter switch
     {
-        TaskFilter.Open or TaskFilter.Snoozed => [TaskStatus.WaitingOnYou, TaskStatus.Done, TaskStatus.InProgress, TaskStatus.Backlog],
+        TaskFilter.Open => [TaskStatus.WaitingOnYou, TaskStatus.Done, TaskStatus.InProgress, TaskStatus.Backlog],
+        // A snoozed task waiting on others counts under Snoozed (Count), as any snoozed task does.
+        TaskFilter.Snoozed => [TaskStatus.WaitingOnYou, TaskStatus.Done, TaskStatus.InProgress, TaskStatus.Backlog, TaskStatus.WaitingOnOthers],
+        TaskFilter.WaitingOnOthers => [TaskStatus.WaitingOnOthers],
         TaskFilter.WaitingOnYou => [TaskStatus.WaitingOnYou],
         TaskFilter.Done => [TaskStatus.Done],
         TaskFilter.InProgress => [TaskStatus.InProgress],

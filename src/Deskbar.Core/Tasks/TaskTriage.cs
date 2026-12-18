@@ -326,6 +326,7 @@ public static class TaskTriage
             TaskStatus.Backlog => "not started",
             TaskStatus.InProgress => "in progress",
             TaskStatus.WaitingOnYou => "waiting on the person",
+            TaskStatus.WaitingOnOthers => "waiting on others",
             _ => status.ToString().ToLowerInvariant(),
         };
 

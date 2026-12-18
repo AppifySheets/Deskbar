@@ -1343,7 +1343,7 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     // offer stop", not every task short of Done). Done is finished whatever its pull requests say: a session marks Done
     // only after its merge and deploy (the briefing's order), or Petre did by hand.
     public static bool Unfinished(TaskItem task, bool merged) =>
-        task.IsOpen && task.Status != TaskStatus.Done && !merged && (task.Question.HasValue || task.HasLiveSession);
+        task.IsOpen && !task.Status.IsSettled() && !merged && (task.Question.HasValue || task.HasLiveSession);
 
     /// <summary>
     /// Whether closing the task would leave Claude working on it (see <see cref="Close"/>): it is open, neither Done nor
@@ -1362,7 +1362,7 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     // 607af1db). So the stop menu here only got in the way, and its words were wrong. This is also how the lists already
     // read it: TaskViews.AtWork leaves a waiting task out of the Claude working block.
     public static bool ClaudeStillWorking(TaskItem task) =>
-        task.IsOpen && task.Status is not (TaskStatus.Done or TaskStatus.WaitingOnYou) && task.HasLiveSession;
+        task.IsOpen && task.Status is not (TaskStatus.Done or TaskStatus.WaitingOnYou or TaskStatus.WaitingOnOthers) && task.HasLiveSession;
 
     /// <summary>
     /// A closed task comes back: In progress while a session is live on it, else Backlog, at the top of its quadrant
@@ -1466,6 +1466,10 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     public Result<TaskBoard> SetStatus(Guid id, TaskStatus status, DateTimeOffset now, TimeZoneInfo? zone = null) =>
         status == TaskStatus.Closed
             ? Result.Failure<TaskBoard>(UseClose)
+            // Waiting on others by hand keeps the rule `task waiting` keeps (Deskbar-reports #137, WaitsOnWhom): an open
+            // thread with someone at its other end, or nothing would ever bring the task back.
+            : status == TaskStatus.WaitingOnOthers && Tasks.FirstOrDefault(t => t.Id == id) is { } waiting && OpenThreadsWithOthers(waiting).Count == 0
+                ? Result.Failure<TaskBoard>(NoThreadWithOthers)
             : Change(id, t => Resumed(t, (status == TaskStatus.Done ? BecameDone(OnTopIfClosed(t), now) : OnTopIfClosed(t)) with
             {
                 Status = status,
@@ -1493,6 +1497,62 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             .Map(board => Tasks.First(t => t.Id == id).IsOpen ? board : board.SleepUntilNextRun(id, now))
             // A batch the user sets Done finishes its subtasks as its session's Done does (TaskItem.Batch, task efab8102).
             .Bind(board => status == TaskStatus.Done ? board.WithBatchSubtasksDone(id, now) : Result.Success(board));
+
+    // --- waiting on others (Deskbar task 99d102ec, Deskbar-reports #137; TaskStatus.WaitingOnOthers' comment) ----------
+
+    /// <summary>The refusal when a task has no open thread with someone at its other end to wait on.</summary>
+    public const string NoThreadWithOthers =
+        "The task has no open GitHub thread with someone at its other end (a colleague's issue it picked up, one it filed for a colleague, or a colleague's pull request it asked on), so nothing would bring it back; mark it done or ask the user instead";
+
+    /// <summary>The refusal when the task still asks the user something.</summary>
+    public const string StillAsks = "The task still asks the user something; settle the question first (task answered)";
+
+    /// <summary>
+    /// The task's open threads that have someone else at their other end (TaskItem.IsWithOthers' sides: Picked, Filed,
+    /// Asked), oldest first: what a task waiting on others waits on.
+    /// </summary>
+    public static IReadOnlyList<TaskIssue> OpenThreadsWithOthers(TaskItem task) =>
+        task.Issues.Where(i => !i.Closed && TaskItem.IsWithOthers(i.Side)).ToArray();
+
+    /// <summary>
+    /// A session's `task waiting` (Deskbar-reports #137): its own side of the task is finished and the other end of a thread
+    /// has the next move. The task becomes Waiting on others with <paramref name="line"/> (what they have to do) as its
+    /// status line, out of view until they answer (TaskItem.IsOutOfView). Refused for a closed task, a task that still asks
+    /// the user something (its question would vanish with the status), and a task with no open thread with someone at its
+    /// other end (<see cref="NoThreadWithOthers"/>), since only that thread's next comment or close brings it back.
+    /// </summary>
+    // The assignee stays as it is (Claude's, for a session's task): when the other side answers it is Claude's work again,
+    // and nothing here is the user's move. Not pinned: the pinned block is for what waits on him. UpdatedAt orders the
+    // Waiting on others list (TaskViews.WaitingOnOthers), so the latest to start waiting is on top.
+    public Result<TaskBoard> WaitOnOthers(Guid id, string line, DateTimeOffset now) =>
+        Tasks.FirstOrDefault(t => t.Id == id) is not { IsOpen: true } task ? Result.Failure<TaskBoard>($"No open task {id}")
+        : task.Status == TaskStatus.WaitingOnYou || task.Question.HasValue ? Result.Failure<TaskBoard>(StillAsks)
+        : OpenThreadsWithOthers(task).Count == 0 ? Result.Failure<TaskBoard>(NoThreadWithOthers)
+        : CleanText(line, "Say on stdin what the other side has to do").Bind(clean => ChangeOpen(id, t => t with
+        {
+            Status = TaskStatus.WaitingOnOthers,
+            StatusLine = clean,
+            QuestionSetAside = Maybe<string>.None,
+            WaitsForSubtasks = false,
+            ReopenedByReply = Maybe<DateTimeOffset>.None,
+            UpdatedAt = now,
+        }));
+
+    /// <summary>
+    /// The other side answered on a thread of a task waiting on others (TaskService.IssueLooked, Deskbar-reports #137): it
+    /// is In progress and Claude's again, with <paramref name="line"/> as its status line until its session, which the issue
+    /// watch's nudge wakes, writes its own. This same board for a task that is not waiting on others.
+    /// </summary>
+    public TaskBoard OthersAnswered(Guid id, string line, DateTimeOffset now) =>
+        Tasks.FirstOrDefault(t => t.Id == id) is { IsOpen: true, Status: TaskStatus.WaitingOnOthers }
+            ? ChangeOpen(id, t => t with
+                {
+                    Status = TaskStatus.InProgress,
+                    Assignee = t.IsClaudes ? Assignee.Claude : t.Assignee,
+                    StatusLine = line,
+                    UpdatedAt = now,
+                }).GetValueOrDefault(this)
+            : this;
 
     // --- the flags and the order (Task 12; TaskOrder.cs) -------------------------------------------
 
@@ -2139,7 +2199,7 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     // Closed task is left alone, as before: a comment there is a note on a closed thread, and a session that resumes for it
     // reopens the task itself when it joins (ReopenedForItsSession).
     static bool ResumedByReply(TaskItem task, Maybe<string> sessionId, bool reply) =>
-        sessionId.HasNoValue && reply && task.Status == TaskStatus.Done && task.Repeat.HasNoValue && task.Sessions.Any(s => !s.Moved);
+        sessionId.HasNoValue && reply && task.Status.IsSettled() && task.Repeat.HasNoValue && task.Sessions.Any(s => !s.Moved);
 
     /// <summary>The status line of a Done task his message reopened (<see cref="ResumedByReply"/>), until its session writes its own.</summary>
     public const string ReopenedLine = "Your message reopened it; Claude picks it up next.";

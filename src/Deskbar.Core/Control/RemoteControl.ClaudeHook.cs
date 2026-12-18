@@ -1692,6 +1692,10 @@ public sealed partial class RemoteControl
             ["ask", "--deploy", var flagFirst] => Ask(flagFirst, deploy: true),
             ["ask", var text] => Ask(text, deploy: false),
             ["done"] => Changed(Own().Bind(t => service.MarkDone(t.Id).Map(() => t))),
+            // Deskbar-reports #137: the session's own side is finished and a colleague has the next move on a thread with
+            // someone at its other end. The text (what they have to do) becomes the status line; TaskBoard.WaitOnOthers
+            // refuses a task with no such open thread, or with a question still open.
+            ["waiting", var text] => Changed(Own().Bind(t => service.WaitOnOthers(t.Id, text).Map(() => t))),
             // Ruling 49: the session says its question is settled (the user's reply answered it, or the session settled it
             // itself). Waiting on you goes back to In progress, the question goes and the workspace's blink and glow stop.
             // A task that is not waiting is left alone and the command still succeeds: a session may run it needlessly.

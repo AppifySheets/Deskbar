@@ -390,6 +390,7 @@ public static class TaskIssueBody
         TaskStatus.InProgress => "In progress",
         TaskStatus.WaitingOnYou => "Waiting on you",
         TaskStatus.Done => "Done",
+        TaskStatus.WaitingOnOthers => "Waiting on others",
         _ => "Closed",
     };
 }

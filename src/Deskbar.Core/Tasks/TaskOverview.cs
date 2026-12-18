@@ -40,6 +40,7 @@ public static class TaskOverview
         TaskStatus.InProgress => "in-progress",
         TaskStatus.WaitingOnYou => "waiting",
         TaskStatus.Done => "done",
+        TaskStatus.WaitingOnOthers => "others",
         _ => "closed",
     };
 
@@ -55,7 +56,9 @@ public static class TaskOverview
         var known = stateOf ?? (_ => Maybe<PullRequestState>.None);
         var pile = board.Pile(hollow);
         // Out of view as on the bar: snoozed, or waiting for its "Close when finished" (Deskbar task 4283d685).
-        var shown = pile.Where(t => !t.IsOutOfView).ToArray();
+        // A task waiting on others (Deskbar-reports #137) is out of the bar but stays here, as "others": the manager
+        // matches a new task against the open ones, and a colleague's follow-up to one of these is exactly such a match.
+        var shown = pile.Where(t => !t.IsOutOfView || (t.Status == TaskStatus.WaitingOnOthers && !t.IsSnoozed && !t.AwaitsFinishedClose)).ToArray();
         var shownIds = shown.Select(t => t.Id).ToHashSet();
         var children = shown.Where(t => t.ParentId.HasValue && shownIds.Contains(t.ParentId.Value))
             .ToLookup(t => t.ParentId.Value);

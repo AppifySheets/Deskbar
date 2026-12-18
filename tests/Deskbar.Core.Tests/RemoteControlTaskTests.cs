@@ -1149,7 +1149,7 @@ public partial class RemoteControlTaskTests
 
         Assert.Equal(ControlReply.Failed, reply.ExitCode);
         Assert.Contains("usage: deskbar.cmd task list", reply.Output);
-        Assert.Contains("usage: deskbar.cmd task status <id> <backlog|in-progress|waiting|done>", reply.Output);
+        Assert.Contains("usage: deskbar.cmd task status <id> <backlog|in-progress|waiting|done|others>", reply.Output);
         Assert.Contains("usage: deskbar.cmd task delete <id>", reply.Output);
     }
 
@@ -1743,7 +1743,7 @@ public partial class RemoteControlTaskTests
              "end-sessions <id> [<session>]",
              // Server-first placement PR 3b: the menus' "Restart on" twin.
              "restart <id> --on <machine|here> [--after-turn]", "reopen <id>",
-             "status <id> <backlog|in-progress|waiting|done>", "rename <id> <title>|-", "move <id> <workspace>|none",
+             "status <id> <backlog|in-progress|waiting|done|others>", "rename <id> <title>|-", "move <id> <workspace>|none",
              "comment <id> <markdown>|-", "delete <id>", "flag <id> important|urgent on|off", "order <id> top|end|<n>",
              // Task 9: going to a task, starting Claude on it and opening one of its sessions.
              // Task dca4ebeb: `open` is the menus' "Open in window", between go and start.
@@ -1768,6 +1768,8 @@ public partial class RemoteControlTaskTests
              "ask <question>|- --session <session>", "ask <text>|- --deploy --session <session>", "ask --again --session <session>", "answered --session <session>",
              "ask <question>|- [--task <id>]   (the manager session, from its folder)", "answered   (the manager session, from its folder)",
              "done --session <session>",
+             // Deskbar-reports #137: a session waits on the other side of a thread.
+             "waiting <text>|- --session <session>",
              // The sort-out session design: a sort-out session files its task and starts the repo session.
              "hand-off <workspace> --folder <path> --session <session>",
              "comment <markdown>|- --session <session>",

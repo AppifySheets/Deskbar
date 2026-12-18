@@ -113,7 +113,7 @@ public sealed partial class TasksBoard : IDisposable
 
     // The chips' order, the open view's group order with Open first and Closed last.
     static readonly IReadOnlyList<TaskFilter> FilterOrder =
-        [TaskFilter.Open, TaskFilter.WaitingOnYou, TaskFilter.Done, TaskFilter.InProgress, TaskFilter.Backlog, TaskFilter.Closed, TaskFilter.Snoozed];
+        [TaskFilter.Open, TaskFilter.WaitingOnYou, TaskFilter.Done, TaskFilter.InProgress, TaskFilter.Backlog, TaskFilter.Closed, TaskFilter.Snoozed, TaskFilter.WaitingOnOthers];
 
     readonly TasksWindow window;
     readonly TasksPanel panel;
@@ -2833,8 +2833,14 @@ public sealed partial class TasksBoard : IDisposable
             TaskViews.Grouped(from, TaskFilter.Snoozed, scope, who)
                 .Select(g => g with { Tasks = g.Tasks.Where(t => !KeptPinned(t)).ToArray() })
                 .Where(g => g.Tasks.Count > 0);
+        // WAITING ON OTHERS, ABOVE SNOOZED (Deskbar task 99d102ec, Deskbar-reports #137, the owner's pick B: "out of view, like
+        // a snooze"). A task whose colleague has the next move is out of view (TaskItem.IsOutOfView), so the open groups
+        // leave it out; its group goes in right before the Snoozed one, appended after the nesting for the same reasons, and
+        // InboxTabs.Split gives its lines the WaitingOnOthers section, which only All holds. Same filters as Snoozed's.
+        IEnumerable<TaskGroup> WaitingBelow(TaskBoard from, TaskWorkspaceFilter scope, TaskAssigneeFilter? who) =>
+            TaskViews.Grouped(from, TaskFilter.WaitingOnOthers, scope, who);
         var underParents = pins && filter == TaskFilter.Open
-            ? awakeUnderParents.Concat(SnoozedBelow(listedBoard, shown, assigneeFilter)).ToArray()
+            ? awakeUnderParents.Concat(WaitingBelow(listedBoard, shown, assigneeFilter)).Concat(SnoozedBelow(listedBoard, shown, assigneeFilter)).ToArray()
             : awakeUnderParents;
         // The "Subtasks" checkbox unticked (task 173ef268): the lines drawn under a parent are left out, and the parent's
         // own "· N subtasks" says they are there. Read from the saved state, as OpenFresh reads CurrentWorkspace.
@@ -2887,7 +2893,7 @@ public sealed partial class TasksBoard : IDisposable
         var filters = FilterOrder.Select(f => (Filter: f, Count: TaskViews.Count(board, f, shown, assigneeFilter)))
             // The Snoozed chip (task 6da8d7eb) shows only while something is snoozed, or while it is the filter in force (so
             // the last snooze running out does not pull the chip from under the view it is showing).
-            .Where(x => x.Filter != TaskFilter.Snoozed || x.Count > 0 || filter == TaskFilter.Snoozed)
+            .Where(x => x.Filter is not (TaskFilter.Snoozed or TaskFilter.WaitingOnOthers) || x.Count > 0 || filter == x.Filter)
             .Select(x => new TaskFilterChip(x.Filter, $"{FilterName(x.Filter)} {x.Count}", x.Filter == filter,
                 x.Filter == TaskFilter.WaitingOnYou && x.Count > 0))
             .ToArray();
@@ -2982,7 +2988,8 @@ public sealed partial class TasksBoard : IDisposable
             var kinds = all.SelectMany(g => g.Tasks.Select(t => (t.Id, g.Kind))).GroupBy(x => x.Id).ToDictionary(g => g.Key, g => g.First().Kind);
             var (awake, moved) = TaskViews.UnderParents(all, pins);
             // All's snoozed lines (Deskbar task 6dd66a82) count in its "of N" too, added after the nesting as in `listed`.
-            var under = pins ? awake.Concat(SnoozedBelow(whole, everyShown, null)).ToArray() : awake;
+            // The waiting-on-others lines (Deskbar-reports #137) count in its "of N" too, above the snoozed ones as in `listed`.
+            var under = pins ? awake.Concat(WaitingBelow(whole, everyShown, null)).Concat(SnoozedBelow(whole, everyShown, null)).ToArray() : awake;
             var family = TaskViews.UnderSnoozedParent(whole, everyShown, TaskAssigneeFilter.All);
             var lines = TaskViews.WithOpenPage(TaskViews.IntoOpenThreads(
                 showsSubtasks ? under : TaskViews.FoldSubtasks(under, moved, selection.Current, family, openPage, pins),
@@ -3474,6 +3481,7 @@ public sealed partial class TasksBoard : IDisposable
         TaskFilter.InProgress => TaskViews.StatusName(TaskStatus.InProgress),
         TaskFilter.Backlog => TaskViews.StatusName(TaskStatus.Backlog),
         TaskFilter.Snoozed => "Snoozed",
+        TaskFilter.WaitingOnOthers => TaskViews.StatusName(TaskStatus.WaitingOnOthers),
         _ => TaskViews.StatusName(TaskStatus.Closed),
     };
 
@@ -3485,6 +3493,7 @@ public sealed partial class TasksBoard : IDisposable
         TaskFilter.InProgress => "Nothing in progress.",
         TaskFilter.Backlog => "Nothing in the backlog.",
         TaskFilter.Snoozed => "Nothing snoozed. Every task is back in view.",
+        TaskFilter.WaitingOnOthers => "Nothing waits on others.",
         _ => "Nothing closed.",
     };
 

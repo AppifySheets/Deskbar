@@ -151,8 +151,9 @@ public static class ControlUsage
                 + "      instead of refusing, so a session can move itself: run it, then end your turn; run by the\n"
                 + "      session it would move, the restart always waits like that, with or without --after-turn"),
             new("task", "reopen <id>", "reopen a closed task: in progress while a session is live on it, else backlog"),
-            new("task", "status <id> <backlog|in-progress|waiting|done>",
-                "set a task's status by hand (waiting is waiting on you); close closes"),
+            new("task", "status <id> <backlog|in-progress|waiting|done|others>",
+                "set a task's status by hand (waiting is waiting on you; others is waiting on others, only for a task\n"
+                + "      with an open GitHub thread with someone at its other end); close closes"),
             new("task", "rename <id> <title>|-", "rename a task; - reads the title from stdin; one line of at most 80 characters (a text with\n"
                 + "      lines below its title is refused: the brief goes in with task describe <id> -)"),
             new("task", "move <id> <workspace>|none", "move a task to a workspace, or to none"),
@@ -280,6 +281,12 @@ public static class ControlUsage
             new("task", "answered   (the manager session, from its folder)",
                 "the manager's question is settled and its line goes; the user's reply to the manager clears it too"),
             new("task", "done --session <session>", "a session marks its own task done; only you close it"),
+            // Deskbar-reports #137 (TaskStatus.WaitingOnOthers).
+            new("task", "waiting <text>|- --session <session>",
+                "a session's own side is finished and a colleague has the next move on a GitHub thread with someone at its\n"
+                + "      other end: the task waits on others, out of view, with the text (what they have to do) as its status\n"
+                + "      line; their comment brings it back to in progress and wakes the session, the thread closing makes it\n"
+                + "      done. Refused with no such open thread, or while the task asks you something; - reads stdin"),
             new("task", "hand-off <workspace> --folder <path> --session <session>", "a sort-out session files its task in a workspace and starts its session in that folder"),
             new("task", "comment <markdown>|- --session <session>", "a comment on the session's own task, signed by the session"),
             new("task", "later <title>|- [--on <where>] --session <session>",

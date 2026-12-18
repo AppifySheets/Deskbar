@@ -18,9 +18,28 @@ namespace Deskbar.Core.Tasks;
 /// <item>Done: Claude finished it; it stays in the list until Petre closes it.</item>
 /// <item>Closed: Petre closed it. Only Petre closes; closed tasks leave the lists but stay readable.</item>
 /// </list>
+/// <item>WaitingOnOthers: the task's own side is finished and a colleague has the next move on a GitHub thread on it
+/// (Deskbar-reports #137). Out of view until they answer; see the comment below.</item>
 /// Backlog is first on purpose: it is the enum's default, so a missing status in a file reads as Backlog.
 /// </summary>
-public enum TaskStatus { Backlog, InProgress, WaitingOnYou, Done, Closed }
+// WAITING ON OTHERS (Deskbar task 99d102ec, Deskbar-reports #137; mockup
+// docs/superpowers/mockups/2026-12-18-waiting-on-others.html, the owner's pick B). A session answered a colleague's issue:
+// its own work is finished, but the colleague still has to confirm or close the thread and may come back with more. Done
+// read as "nothing left" and sat in Needs you asking him to close it; In progress read as "Claude is still working". This
+// status says the ball is in their court:
+//   * set by the session's `task waiting` (or by hand) only while the task has an open thread with someone at its other
+//     end (TaskItem.IsWithOthers' sides), TaskBoard.WaitOnOthers;
+//   * OUT OF VIEW LIKE A SNOOZE (TaskItem.IsOutOfView): no tab but All shows it, in a "Waiting on others" section at the
+//     bottom of each workspace, right above Snoozed, and its own status chip lists it;
+//   * the other side's comment puts it back to In progress (TaskBoard.OthersAnswered) and the issue watch's usual nudge
+//     wakes the session; the thread closing makes it Done without waking anyone (TaskService.IssueLooked); his own comment
+//     takes it back to work as it does a Done task (TaskBoard.ResumedByReply); a session joining it (a resume) makes it
+//     In progress, as it does a Done task;
+//   * finished on this side (IsSettled): no keep-warm rounds, no resume after a restart, its idle session may be stopped,
+//     and closing it needs no "not finished" confirmation. A parent still waits for it, since the colleague may come back
+//     with more work.
+// Appended last, so no stored or traced number of the others moves (the store writes names anyway).
+public enum TaskStatus { Backlog, InProgress, WaitingOnYou, Done, Closed, WaitingOnOthers }
 
 // DONE WAITS ON PETRE TOO (task eefb986a, 2026-11-25, Petre: "tasks marked as done should be in the waiting on me
 // section"). A Done task is finished work that sits until he closes it, so it is his next move just as a question is.
@@ -35,6 +54,13 @@ public static class TaskStatusPinning
 {
     /// <summary>Waiting on you and Done: the statuses that wait on Petre and sit in the pinned block on top.</summary>
     public static bool IsPinned(this TaskStatus status) => status is TaskStatus.WaitingOnYou or TaskStatus.Done;
+
+    /// <summary>
+    /// Whether nothing is left for Claude to do on the task now: Done, or Waiting on others (Deskbar-reports #137), whose
+    /// own side is finished until the other side answers. The rules that only ask whether a session still has work (keep
+    /// warm, the keeper's stop, "Claude is at work", the close's "not finished" check) ask this instead of Done alone.
+    /// </summary>
+    public static bool IsSettled(this TaskStatus status) => status is TaskStatus.Done or TaskStatus.WaitingOnOthers;
 }
 
 /// <summary>
@@ -782,8 +808,12 @@ public sealed record TaskItem(
     /// <summary>How long a comment marked Sent holds back a "Close when finished" (<see cref="CommentWaitsForClaude"/>).</summary>
     public static readonly TimeSpan UnreadWaitLimit = TimeSpan.FromMinutes(30);
 
-    /// <summary>Whether the bar and the panel's open views leave the task out: snoozed, or waiting for its finished-turn close.</summary>
-    public bool IsOutOfView => IsSnoozed || AwaitsFinishedClose;
+    /// <summary>
+    /// Whether the bar and the panel's open views leave the task out: snoozed, waiting for its finished-turn close, or
+    /// waiting on others (Deskbar-reports #137, the owner's pick B, "out of view, like a snooze": only its own status chip
+    /// and All's "Waiting on others" section show it).
+    /// </summary>
+    public bool IsOutOfView => IsSnoozed || AwaitsFinishedClose || Status == TaskStatus.WaitingOnOthers;
 
     /// <summary>
     /// The schedule this task comes round on, with the model and folder its runs use, or none (task 0b78269e, recurring

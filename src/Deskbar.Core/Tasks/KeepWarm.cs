@@ -135,7 +135,7 @@ public static class KeepWarm
         IReadOnlyCollection<ClaudeAgent>? listed = null, Func<TaskSession, bool>? unbegun = null, DateTimeOffset now = default,
         Func<TaskSession, bool>? hostedWarmable = null) =>
         board.Tasks
-            .Where(task => task.IsOpen && task.Status != TaskStatus.Done && task.IsClaudes)
+            .Where(task => task.IsOpen && !task.Status.IsSettled() && task.IsClaudes)
             // NOR A HELPER (Deskbar task 2cac9192): its session is its starter's to run, and a round would write into it.
             .Where(task => !task.IsHelper)
             // NOR A TASK WHOSE SESSION WAITS ON A QUESTION AT ITS START (Deskbar-reports #32, WaitingAtStart's header): a round
