@@ -260,4 +260,94 @@ public sealed class CommentInboxHoldTests : IDisposable
         Assert.False(inbox.PutBack("s1", Encoding.UTF8.GetBytes("second\n")));
         Assert.Equal("put back\n", File.ReadAllText(waiter.InboxPath));
     }
+
+    // ---- a session leaving for another machine once its turn ends (Deskbar-reports #140, CommentInbox.Leaving.cs) ----
+
+    // The report's race: the session's turn ended with a comment in its inbox, and its waiter woke it on the server before
+    // the move could begin. Marked as leaving, the waiter leaves the inbox for the move.
+    [Fact]
+    public async Task A_session_marked_as_leaving_is_not_woken_and_its_inbox_stays()
+    {
+        var inbox = Inbox();
+        var waiter = inbox.Register("s1").Value;
+        inbox.MarkLeaving("s1");
+        File.WriteAllText(waiter.InboxPath, "and build it\n");
+
+        var hold = Held(waiter.Generation, Short);
+        await Task.Delay(400);
+
+        Assert.False(hold.IsCompleted);
+        Assert.Equal("and build it\n", File.ReadAllText(waiter.InboxPath));
+        Assert.True(inbox.HeldForMove("s1", waiter.Generation));
+    }
+
+    // The leave act ends the session, and its Claude process going ends the hold as it always did.
+    [Fact]
+    public async Task A_held_waiter_still_ends_when_its_claude_process_goes()
+    {
+        var inbox = Inbox();
+        var waiter = inbox.Register("s1").Value;
+        inbox.MarkLeaving("s1");
+        File.WriteAllText(waiter.InboxPath, "unread\n");
+        var runs = true;
+
+        var hold = Held(waiter.Generation, Short, claudeRuns: () => runs);
+        await Task.Delay(200);
+        runs = false;
+        var held = await hold.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(CommentInbox.HoldEnd.Ended, held.End);
+        Assert.True(File.Exists(waiter.InboxPath));
+    }
+
+    // The mark gone (the move is off, or Forget), the waiter hands the inbox over at its next look.
+    [Fact]
+    public async Task Once_the_mark_goes_the_waiter_hands_the_inbox_over()
+    {
+        var inbox = Inbox();
+        var waiter = inbox.Register("s1").Value;
+        inbox.MarkLeaving("s1");
+        File.WriteAllText(waiter.InboxPath, "now\n");
+        var hold = Held(waiter.Generation, Short);
+        await Task.Delay(200);
+
+        inbox.Unmark("s1");
+        var held = await hold.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(CommentInbox.HoldEnd.Woke, held.End);
+        Assert.Equal("now\n", Encoding.UTF8.GetString(held.Words));
+    }
+
+    // Bounded twice: LeaveGrace from the later of the mark and the waiter's registration, and LeavingLasts from the mark.
+    [Fact]
+    public void The_hold_lapses_after_the_grace_and_an_old_mark_holds_nothing()
+    {
+        const long mark = 1_000_000_000_000;
+        var grace = (long)CommentInbox.LeaveGrace.TotalMilliseconds;
+        var lasts = (long)CommentInbox.LeavingLasts.TotalMilliseconds;
+
+        // The Stop's waiter registers after the queue: held from its registration.
+        Assert.True(CommentInbox.HoldsBack(mark, mark + 60_000, mark + 60_000 + grace - 1));
+        Assert.False(CommentInbox.HoldsBack(mark, mark + 60_000, mark + 60_000 + grace));
+        // A waiter from before the queue: held from the mark.
+        Assert.True(CommentInbox.HoldsBack(mark, mark - 60_000, mark + grace - 1));
+        Assert.False(CommentInbox.HoldsBack(mark, mark - 60_000, mark + grace));
+        // A waiter registered long after an old mark holds back no more.
+        Assert.False(CommentInbox.HoldsBack(mark, mark + lasts, mark + lasts + 1));
+    }
+
+    // A session with no mark is never held, and Forget takes the mark with the rest.
+    [Fact]
+    public void No_mark_holds_nothing_and_forget_takes_the_mark()
+    {
+        var inbox = Inbox();
+        var waiter = inbox.Register("s1").Value;
+        Assert.False(inbox.HeldForMove("s1", waiter.Generation));
+
+        inbox.MarkLeaving("s1");
+        inbox.Forget("s1");
+
+        Assert.False(inbox.HeldForMove("s1", waiter.Generation));
+        Assert.Empty(Directory.GetFiles(folder, "s1.leaving"));
+    }
 }

@@ -386,6 +386,11 @@ public sealed record HostedActDone(Guid Id, string Road, string? Error) : LinkMe
     // Deskbar task c1c2d155: on a RemoteControl act that went through, the session's page on claude.ai, which the client
     // writes on the task for the person to open on a phone. Null on any other act, and from an older server.
     public string? Link { get; init; }
+
+    // Deskbar-reports #140: on a leave act (or an End) sent with HostedActKind.TakeUnread, the words still waiting unread
+    // in the session's inbox or mid-turn file on the server when it was ended there, oldest first; the client puts them in
+    // the resume message on the machine the session goes to. Null when nothing waited, and from an older server.
+    public string? Unread { get; init; }
 }
 
 public static class HostedActKind
@@ -438,6 +443,15 @@ public static class HostedActKind
     // job's state.json already names a bridge; done, the road is RemoteControlOn and HostedActDone.Link the session's
     // claude.ai page. Sent only to a server that lists LinkFeatures.RemoteControl.
     public const string RemoteControl = "remote-control";
+    // Deskbar-reports #140, #141 and #142: the session asked to move to another machine once its turn ends (`task restart
+    // --after-turn`), and the client queued the move. The server marks it as leaving (CommentInbox.MarkLeaving), so the
+    // Stop's waiter there does not wake it with words that reached its inbox before the queue: they wait for the leave
+    // act, which hands them back (HostedActDone.Unread). Done: the road is Held. Sent only to a server that lists
+    // LinkFeatures.HoldForMove; an older one is not asked, and the move then waits for any turn those words start.
+    public const string HoldForMove = "hold-for-move";
+    // A leave act's (or a HereAnyway End's) Text when the client wants the session's unread words back with the answer
+    // (HostedActDone.Unread). An older server ignores the Text of an End.
+    public const string TakeUnread = "take-unread";
 }
 
 public static class HostedActRoad
@@ -466,6 +480,8 @@ public static class HostedActRoad
     public const string Pressed = "pressed";
     // Deskbar task c1c2d155: Remote Control is on in the session (HostedActKind.RemoteControl), HostedActDone.Link its page.
     public const string RemoteControlOn = "remote-control-on";
+    // HostedActKind.HoldForMove carried out: the session is marked as leaving (Deskbar-reports #140).
+    public const string Held = "held";
     // Refused: the server did nothing (Error says why).
     public const string None = "none";
 }
@@ -714,6 +730,10 @@ public static class LinkFeatures
     // Deskbar task c1c2d155: the server carries out HostedActKind.RemoteControl and answers with the session's claude.ai
     // link (HostedActDone.Link). Listed by the server; for an older one the task window says it cannot, and asks nothing.
     public const string RemoteControl = "remote-control";
+
+    // Deskbar-reports #140, #141 and #142: the server holds a session's waiter for a queued move (HostedActKind.HoldForMove)
+    // and hands the session's unread words back with its leave (HostedActDone.Unread). Listed by the server.
+    public const string HoldForMove = "hold-for-move";
 }
 
 // JSON in and out. Read never throws: a bad frame from the other PC is an expected situation.

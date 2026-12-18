@@ -77,7 +77,8 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         {
             HostedActKind.Comment => Comment(request),
             HostedActKind.Stop => Stopped(request, Stop(request)),
-            HostedActKind.End => Road(End(request)),
+            HostedActKind.End => Ended(request),
+            HostedActKind.HoldForMove => Task.FromResult(HoldForMove(request)),
             HostedActKind.KeepWarm => Road(KeepWarmRound(request)),
             HostedActKind.KeepWarmEnd => KeepWarmEnd(request),
             HostedActKind.AnswerStart => Road(AnswerStart(request)),
@@ -543,6 +544,29 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
     }
 
     // End: stopped and killed. A session already gone is ended all the same, as End does for a row with no process.
+    // A QUEUED MOVE HOLDS THE SESSION'S WAITER (Deskbar-reports #140, #141 and #142; CommentInbox.Leaving.cs has the
+    // measurement). The client queued `task restart --after-turn` for this session, so its waiter here must not wake it
+    // with what is already in its inbox: that turn would run here, and the move would wait for it to end.
+    Result<HostedActOutcome> HoldForMove(HostedActRequest request) =>
+        inbox.MarkLeaving(request.SessionId)
+            .Tap(() => trace($"hosted acts: {request.SessionId} is leaving once its turn ends; its waiter holds its inbox for the move"))
+            .Map(() => new HostedActOutcome(HostedActRoad.Held));
+
+    // An End, and for one a leave made (or a HereAnyway, HostedActKind.TakeUnread) the words that still waited for the
+    // session here, taken once it no longer runs and handed back for its resume on the other machine (Deskbar-reports
+    // #140). An unread keep-warm round's message is not his and goes, as in ResumedWithStranded. A plain End leaves the
+    // inbox as it always did. The leaving mark goes either way: the session it held has left.
+    async Task<Result<HostedActOutcome>> Ended(HostedActRequest request)
+    {
+        var ended = await End(request);
+        inbox.Unmark(request.SessionId);
+        if (ended.IsFailure || request.Text != HostedActKind.TakeUnread) return ended.Map(road => new HostedActOutcome(road));
+        inbox.TakeKeepWarm(request.SessionId);
+        var unread = inbox.TakeAfterStop(request.SessionId).Where(text => text.Trim().Length > 0);
+        if (unread.HasValue) trace($"hosted acts: {request.SessionId} left with {unread.Value.Length} characters it had not read; they go with it");
+        return new HostedActOutcome(ended.Value, Unread: unread.HasValue ? unread.Value : null);
+    }
+
     async Task<Result<string>> End(HostedActRequest request)
     {
         var listed = await Listed();

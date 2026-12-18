@@ -529,6 +529,8 @@ public sealed partial class CommentInbox(string folder, Func<DateTimeOffset> now
             Result.Try(() => File.Delete(GenPath(name)));
             Result.Try(() => File.Delete(ProcessPath(name)));
             Result.Try(() => File.Delete(RetiredPath(name)));
+            // A leaving mark (CommentInbox.Leaving.cs) goes with the rest: the session it held is gone.
+            Result.Try(() => File.Delete(LeavingPath(name)));
             Result.Try(() => Directory.EnumerateDirectories(folder, name + ".mail-*")
                 .Where(path => ClaimName.IsMatch(Path.GetFileName(path)))
                 .ToList()
