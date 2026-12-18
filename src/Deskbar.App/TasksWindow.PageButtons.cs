@@ -83,7 +83,8 @@ public partial class TasksWindow
         var buttons = new List<Button>();
         // Close, the tick. On a parent with open subtasks the board refuses the close (task d73038e1), so the button is
         // there but dimmed and dead, the refusal's words on hover, as the menu's held Close is (HeldCloseItem).
-        if (open && !finishedRow)
+        // None on an evergreen task (Deskbar task 8e5b3ab2, TaskItem.Evergreen): it is closed from its menu only.
+        if (open && !finishedRow && !row.Evergreen)
         {
             // Done subtasks close with it and hold nothing (TaskRowView.CloseHeldBy, task a718f630).
             var close = Make("checked", CloseTaskText, TaskViews.TickTip(row.Claudes, row.CloseHeldBy, row.ClaudeWorking, carriesDone: row.SubtaskCount > 0), _ => Actions?.Close(row.Id));

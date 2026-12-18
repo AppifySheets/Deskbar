@@ -882,6 +882,8 @@ public partial class TasksWindow
         var second = new WrapPanel { Margin = new Thickness(PageStateLeft, 6, 0, 0) };
         // The Priority checkbox first (Deskbar task 861bbb5a, PriorityToggle), in the panel and in a window alike.
         if (PriorityToggle(row) is { } priority) second.Children.Add(priority);
+        // The Evergreen checkbox right after it (Deskbar task 8e5b3ab2, EvergreenToggle).
+        if (EvergreenToggle(row) is { } evergreen) second.Children.Add(evergreen);
         var words = Text(PageStateWords(row, mark), 12, mark is InboxMark.Asks or InboxMark.ReadyToMerge or InboxMark.WentQuiet or InboxMark.AsksPermission ? InboxLook.Amber : InboxLook.Ink2,
             FontWeights.SemiBold, new Thickness(0, 0, 10, 4));
         AutomationProperties.SetName(words, "State");

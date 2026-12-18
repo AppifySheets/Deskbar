@@ -328,6 +328,9 @@ public static class StalledTasks
         var followed = (following ?? new HashSet<Guid>())
             .Union(board.Tasks.Where(t => t.IsOpen && t.HasLiveRecipe).Select(t => t.Id))
             .Union(board.Tasks.Where(t => SubtaskWait.Waits(board, t)).Select(t => t.Id))
+            // An evergreen task (Deskbar task 8e5b3ab2, TaskItem.Evergreen): it is never done, so resting In progress with a
+            // quiet session between the user's messages is its normal state, not a stall.
+            .Union(board.Tasks.Where(t => t.IsOpen && t.Evergreen).Select(t => t.Id))
             .Union(othersMerge ?? new HashSet<Guid>())
             // A task whose session runs on the paired server (TaskSession.Hosted, remote sessions step 3) too: this PC
             // never sees that session busy, so it would always look quiet. Step 4 carries its hooks here.

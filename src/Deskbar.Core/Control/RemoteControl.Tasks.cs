@@ -392,6 +392,14 @@ public sealed partial class RemoteControl
                 "off" => TaskChange(service, id, t => service.SetPriority(t.Id, on: false)),
                 _ => ControlReply.Fail("task priority takes on or off: task priority <id> on|off"),
             },
+            // Evergreen tasks (Deskbar task 8e5b3ab2, TaskBoard.SetEvergreen): the twin of the page's "Evergreen" checkbox.
+            // "on" or "off", nothing else, as for priority.
+            ["evergreen", var id, var onOff] => onOff.ToLowerInvariant() switch
+            {
+                "on" => TaskChange(service, id, t => service.SetEvergreen(t.Id, on: true)),
+                "off" => TaskChange(service, id, t => service.SetEvergreen(t.Id, on: false)),
+                _ => ControlReply.Fail("task evergreen takes on or off: task evergreen <id> on|off"),
+            },
             // Reevaluate (task 3dd07539): the twin of the line's Reevaluate button. The task's session is asked to check
             // where the task stands and fix its question, status and status line; a task no session worked on refuses.
             ["reevaluate", var id] => TaskChange(service, id, t => service.Reevaluate(t.Id)),
@@ -947,6 +955,8 @@ public sealed partial class RemoteControl
         pinnedOnTop = task.PinnedOnTop,
         // A priority task (Deskbar task 861bbb5a, TaskItem.Priority): its session runs past the start queue's holds.
         priority = task.Priority,
+        // An evergreen task (Deskbar task 8e5b3ab2, TaskItem.Evergreen): never done, closed only from its menu.
+        evergreen = task.Evergreen,
         // The pull requests its sessions opened (task e7aa49b1), as URLs, oldest first.
         pullRequests = task.PullRequests.Select(p => p.Url).ToArray(),
         // Its deploy pull requests (task 1565789d), as URLs, oldest first, and the keys of those whose end the session was told.

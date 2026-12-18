@@ -774,6 +774,15 @@ lasts until you clear it or close the task, and a priority task still counts as 
 longer for a slot. A session sets it only when you tell it to, with `deskbar.cmd task priority <id> on` (`off` clears it);
 `task list` shows `priority`.
 
+A task can be evergreen: a standing task you keep sending work to and that is never finished, like an hourly round.
+Tick "Evergreen" at the top of its page, beside "Priority" (or "Make evergreen" on its line's "⋯" menu in the tasks
+panel, "Evergreen" on the bar's). Its session's `task done` is refused, so it sets its status line and rests in progress
+until your next message, and Deskbar does not ask after it while it is quiet. Done is left out of its Status menu, and it
+has no tick, no "Close task" button and no "Close when finished". It is never "Finished. Waits for its open subtask", and
+as a subtask it never holds its parent's done. Close it from its "⋯" menu once it is over. A Done task you mark evergreen
+goes back in progress. A session sets it with `deskbar.cmd task evergreen <id> on` (`off` clears it) when you ask, or when
+it sees its own task is a standing one; `task list` shows `evergreen`.
+
 A task can repeat. In the tasks panel, "Repeat" on a line's "⋯" menu (the task window's "⋯" menu has it too) offers
 "Every hour", "Every hour, 09:00-19:00", "Every day at 09:00", "Every weekday at 09:00", "Every Monday at 09:00",
 "Custom…" and "Off". Pick one and the task is given to Claude: at each time a background Claude session starts on it,

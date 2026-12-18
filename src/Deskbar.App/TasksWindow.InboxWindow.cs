@@ -120,6 +120,10 @@ public partial class TasksWindow
     internal const string ImportantText = "Important";
     internal const string UrgentText = "Urgent";
     internal const string PriorityText = "Priority";
+    internal const string EvergreenText = "Evergreen";
+
+    /// <summary>The green of an evergreen task's ticked checkbox (Deskbar task 8e5b3ab2).</summary>
+    internal static readonly Brush EvergreenInk = Frozen(0xFF, 0x5F, 0xC2, 0x8A);
 
     /// <summary>The orange of a priority task (Deskbar task 861bbb5a): the page's ticked checkbox and the line's arrow.</summary>
     internal static readonly Brush PriorityInk = Frozen(0xFF, 0xFF, 0x9F, 0x6E);
@@ -175,6 +179,27 @@ public partial class TasksWindow
         toggle.ToolTip = on
             ? "Priority: this task's session starts and wakes past the queue, the busy machine and the usage reserve, up to 95%. Click to clear"
             : "Make this a priority task: its session starts and wakes past the queue, the busy machine and the usage reserve, up to 95%";
+        toggle.Margin = new Thickness(0, 0, 8, 4);
+        AutomationProperties.SetItemStatus(toggle, on ? "On" : "Off");
+        return toggle;
+    }
+
+    // THE EVERGREEN CHECKBOX (Deskbar task 8e5b3ab2, TaskItem.Evergreen; Petre picked "a checkbox beside Priority"). Drawn
+    // as PriorityToggle is, right after it, in green: ticked, a filled chip with a tick and the word; unticked, the word on a
+    // hairline. A click flips it (Actions.SetEvergreen). Same rule for a closed task: none unless it is still marked.
+    UIElement? EvergreenToggle(TaskRowView row)
+    {
+        if (Actions?.SetEvergreen is not { } set || (!row.Evergreen && (row.Closing || row.Status == TaskStatus.Closed))) return null;
+        var on = row.Evergreen;
+        var face = new StackPanel { Orientation = Orientation.Horizontal };
+        if (on) face.Children.Add(InboxMarks.Icon("checked", 12, InboxLook.Background, EvergreenInk));
+        face.Children.Add(Text(EvergreenText, 12, on ? InboxLook.Background : InboxLook.Ink3, on ? FontWeights.SemiBold : FontWeights.Normal,
+            new Thickness(on ? 4 : 0, 0, 0, 0)));
+        var toggle = InboxButton(face, EvergreenText, () => set(row.Id, !on), new Thickness(10, 2, 10, 2),
+            on ? EvergreenInk : Brushes.Transparent, 12, on ? EvergreenInk : InboxLook.StrongLine, ClickIgnored);
+        toggle.ToolTip = on
+            ? "Evergreen: this task is never done and offers no close but its menu's. Click to clear"
+            : "Make this task evergreen: never done, for a standing task you keep sending work to. Close it from its menu";
         toggle.Margin = new Thickness(0, 0, 8, 4);
         AutomationProperties.SetItemStatus(toggle, on ? "On" : "Off");
         return toggle;

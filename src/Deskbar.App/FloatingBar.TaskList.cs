@@ -704,6 +704,7 @@ public partial class FloatingBar
             Assignee = t.Assignee,
             Important = t.Important,
             Priority = t.Priority,
+            Evergreen = t.Evergreen,
             Urgent = t.Urgent,
             // The goal it counts toward, for the tooltip only (see GoalTitle).
             GoalTitle = (goalTitle?.Invoke(t) ?? Maybe<string>.None).Match(title => (string?)title, () => null),
@@ -1602,7 +1603,7 @@ public partial class FloatingBar
     static string ShapeOf(TaskLine line) =>
         $"{line.Id}|{line.Status}|{line.Title}|{line.Detail}|{line.Claudes}|{line.OpensSession}|{line.WorkspaceName}|" +
         $"{(line.Colour as SolidColorBrush)?.Color}|{line.Window.Match(w => w.ToString(), () => "")}|{line.Closing}|" +
-        $"{line.Important}|{line.Urgent}|{line.Priority}|{line.StartsGroup}|{line.GoalTitle}|{line.Assignee.Id}|" +
+        $"{line.Important}|{line.Urgent}|{line.Priority}|{line.Evergreen}|{line.StartsGroup}|{line.GoalTitle}|{line.Assignee.Id}|" +
         // The sort-out flag changes the chip's words, and the menu reads the line it was drawn from.
         $"{line.SortingOut}|{line.SortOutMenuText}|" +
         // The server chip (Deskbar task 5602b339): a session going to or leaving a paired server, or the server's name
@@ -3304,6 +3305,9 @@ internal sealed record TaskLine(Guid Id, string Title, string Detail, TaskStatus
     /// the line menu's checked "Priority".
     /// </summary>
     public bool Priority { get; init; }
+
+    /// <summary>Whether the task is evergreen (Deskbar task 8e5b3ab2, TaskItem.Evergreen): the line menu's checked "Evergreen".</summary>
+    public bool Evergreen { get; init; }
 
     /// <summary>
     /// Whether the line menu's Open Claude can open anything (task 6a57f59b): a Claude task whose session to go to runs or

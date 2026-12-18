@@ -1251,6 +1251,11 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
                 // A second step on purpose: Woken drops a snooze whenever the status changes in the SAME step, and this
                 // step changed it, so the snooze goes on afterwards, where the status is already Backlog.
                 .Map(board => board.SleepUntilNextRun(id, now))
+            // AN EVERGREEN TASK IS NEVER DONE (Deskbar task 8e5b3ab2, TaskItem.Evergreen). Refused before the subtask wait, so
+            // it never turns into "Finished. Waits for its open subtask". A repeat that is also evergreen took the branch
+            // above: its done ends a run and the task stays open, which is what evergreen asks for anyway.
+            : Tasks.FirstOrDefault(t => t.Id == id) is { IsOpen: true, Evergreen: true }
+                ? Result.Failure<TaskBoard>(EvergreenNotDone)
             // A PARENT WAITS FOR ITS SUBTASKS (Deskbar task a23a93e4, SubtaskWait's header): while one of them is unfinished
             // (neither Done nor closed) the parent cannot be Done, and the refusal names what is left. TaskService.MarkDone
             // puts the waiting line on the task, and the last subtask to finish wakes the parent's session.
@@ -1470,6 +1475,10 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             // thread with someone at its other end, or nothing would ever bring the task back.
             : status == TaskStatus.WaitingOnOthers && Tasks.FirstOrDefault(t => t.Id == id) is { } waiting && OpenThreadsWithOthers(waiting).Count == 0
                 ? Result.Failure<TaskBoard>(NoThreadWithOthers)
+            // An evergreen task is never Done (TaskItem.Evergreen, Deskbar task 8e5b3ab2), by hand either: the menus no longer
+            // offer it, and `task status` hears why.
+            : status == TaskStatus.Done && Tasks.Any(t => t.Id == id && t.Evergreen)
+                ? Result.Failure<TaskBoard>(EvergreenNotDone)
             : Change(id, t => Resumed(t, (status == TaskStatus.Done ? BecameDone(OnTopIfClosed(t), now) : OnTopIfClosed(t)) with
             {
                 Status = status,
@@ -1914,6 +1923,49 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             : on && !task.IsOpen ? Result.Failure<TaskBoard>(TaskIsClosed)
             : Result.Success(Replaced(task with { Priority = on, Adopted = false })));
 
+    // --- evergreen (Deskbar task 8e5b3ab2; TaskItem.Evergreen) ---------------------------------------------------------------
+
+    /// <summary>
+    /// The refusal of Done (and of "Close when finished") for an evergreen task, which its session reads from `task done`:
+    /// what to do instead, so it does not try again.
+    /// </summary>
+    public const string EvergreenNotDone =
+        "This task is evergreen: it is never done. Set its status line to where it stands and end your turn; it stays in "
+        + "progress and the user's next message wakes you. The user closes it from its menu once it is over.";
+
+    /// <summary>
+    /// Makes a task evergreen, or an ordinary one again (TaskItem.Evergreen says what that means). Setting what is already
+    /// set returns this same board, so nothing is saved. Refused: marking a closed task; clearing one is allowed, so a mark
+    /// on a closed task can still be taken off. Turning it on also drops "Close when finished", which an evergreen task
+    /// never reaches, and its wait for subtasks; a Done task goes back to In progress, Claude's again, at the top of the
+    /// quadrant as a reopen puts it (SetStatus), since Done is what evergreen rules out. UpdatedAt is left alone otherwise,
+    /// as for the priority mark: the mark changes how the task ends, not the work.
+    /// </summary>
+    public Result<TaskBoard> SetEvergreen(Guid id, bool on, DateTimeOffset now, TimeZoneInfo? zone = null) =>
+        Lookup(id).Bind(task =>
+            task.Evergreen == on ? Result.Success(this)
+            : on && !task.IsOpen ? Result.Failure<TaskBoard>(TaskIsClosed)
+            : on && task.Status == TaskStatus.Done
+                // The status first, while the task is not evergreen yet (SetStatus refuses no In progress, but keeps the
+                // order plain), then the mark.
+                ? SetStatus(id, TaskStatus.InProgress, now, zone).Map(board => board.WithEvergreen(id, on))
+            : Result.Success(WithEvergreen(id, on)));
+
+    // The mark itself, with what it rules out dropped when it goes on.
+    TaskBoard WithEvergreen(Guid id, bool on) =>
+        Tasks.First(t => t.Id == id) is var task
+            ? Replaced(on
+                ? task with
+                {
+                    Evergreen = true,
+                    CloseWhenFinished = false,
+                    WaitsForSubtasks = false,
+                    // The wait's own line goes with the wait: an evergreen task waits for no subtask.
+                    StatusLine = task.StatusLine == SubtaskWait.Line ? "" : task.StatusLine,
+                }
+                : task with { Evergreen = false })
+            : this;
+
     // --- where its sessions start (server-first placement PR 3; TaskItem.StartOn) -------------------------------------------
 
     /// <summary>
@@ -1948,6 +2000,8 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
         Lookup(id).Bind(task =>
             task.CloseWhenFinished == on ? Result.Success(this)
             : on && !task.IsOpen ? Result.Failure<TaskBoard>(TaskIsClosed)
+            // An evergreen task never finishes, so it never closes when finished (TaskItem.Evergreen, Deskbar task 8e5b3ab2).
+            : on && task.Evergreen ? Result.Failure<TaskBoard>(EvergreenNotDone)
             : Result.Success(Replaced(task with { CloseWhenFinished = on })));
 
     /// <summary>

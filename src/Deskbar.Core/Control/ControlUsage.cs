@@ -435,6 +435,12 @@ public static class ControlUsage
                 + "      session starts, resumes and wakes past the start queue, the machine-busy hold and the usage\n"
                 + "      reserve, up to 95% of either usage window; your hold, Claude's own limit and a lost login still\n"
                 + "      stop it. A session sets it only when you tell it to; task list shows priority"),
+            // Evergreen tasks (Deskbar task 8e5b3ab2, TaskItem.Evergreen): the twin of the page's "Evergreen" checkbox.
+            new("task", "evergreen <id> on|off",
+                "make a task evergreen, or an ordinary one again, as its page's \"Evergreen\" checkbox does: an\n"
+                + "      evergreen task is never done (task done and close-when-finished are refused, a Done one goes back\n"
+                + "      in progress) and is closed only from its menu. For a standing task the user keeps sending work to,\n"
+                + "      like a round; task list shows evergreen"),
             // Recurring tasks (docs/superpowers/specs/2026-11-26-recurring-tasks-design.md, task 0b78269e).
             new("task", "repeat <id> <schedule>|off [--model <model>] [--folder <path>]",
                 "make a task recurring: a background Claude session starts on it at each time, in a folder (the task's\n"
