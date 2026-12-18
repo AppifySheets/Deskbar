@@ -256,6 +256,16 @@ public sealed class SessionMoveTests : IDisposable
         Assert.Equal(message, SessionMove.ResumeWithUnread(message, task, "IT-PC094", "  \n"));
     }
 
+    // A huge inbox is cut, so the leave's answer stays far under the link's frame (review of the fix, finding 3).
+    [Fact]
+    public void Unread_words_are_cut_at_the_limit_and_say_so()
+    {
+        Assert.Equal("short", SessionMove.CutUnread("short"));
+        var cut = SessionMove.CutUnread(new string('x', SessionMove.UnreadLimit + 10));
+        Assert.StartsWith(new string('x', SessionMove.UnreadLimit), cut);
+        Assert.Contains("still in the session's inbox", cut);
+    }
+
     // Task 12bb31f2, review of PR 1209 finding 3: a session that began fresh resumes in a main checkout (or a fresh worktree)
     // and is told to start from origin's default branch in a worktree of its own.
     [Fact]

@@ -80,8 +80,9 @@ public static class SessionMove
     /// </summary>
     // THIS PC BY ITS NAME (Deskbar-reports #140 and #142). The briefing of a session on a server names the PC that keeps the
     // task list ("Deskbar moves this conversation to DESKTOP-X"), so a session that read it typed `--on DESKTOP-X` and was
-    // refused with "No paired server is called DESKTOP-X". The name means this PC, as it does for a pin
-    // (SessionPlacement's "THIS PC BY NAME OR LABEL"), and wins over a paired server of the same name the same way.
+    // refused with "No paired server is called DESKTOP-X". The machine name means this PC, as it does for a pin
+    // (SessionPlacement's "THIS PC BY NAME OR LABEL"), and wins over a paired server of the same name the same way. A
+    // label does not: a move goes to one machine, and a label may name several.
     // `thisPc` is null in the callers that know no name, where only "here" names this PC.
     public static Result<MoveTarget> Resolve(string where, Maybe<Guid> from, IReadOnlyList<ServerLink> servers, ThisPc? thisPc = null)
     {
@@ -462,6 +463,14 @@ public static class SessionMove
                     $"\n\nThese messages reached you on {from} before the move, and you had not read them yet. Read them now and " +
                     $"answer them here:\n\n{text.Trim()}\n{SessionKeeper.TaskLine(taskId)}",
             () => message);
+
+    /// <summary>How much of the unread words a leave sends back (HostedActDone.Unread): far under the link's frame, and
+    /// more than any comment thread a session leaves unread.</summary>
+    public const int UnreadLimit = 64 * 1024;
+
+    /// <summary>The unread words cut at UnreadLimit, saying so when they were.</summary>
+    public static string CutUnread(string text) =>
+        text.Length <= UnreadLimit ? text : text[..UnreadLimit] + "\n\n(Cut here: the rest is still in the session's inbox on the machine it left.)";
 
     // The message without its closing task line, which ResumeWithUnread puts back last: the prompt hook reads the line that
     // every resume message ends with (SessionKeeper.TaskLine).

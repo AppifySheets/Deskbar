@@ -15,8 +15,10 @@ namespace Deskbar.Core.Tasks;
 //
 // So the server marks the session as leaving when the PC keeping its task tells it the move is queued
 // (HostedActKind.HoldForMove), and while the mark stands a waiter of the session does not claim its inbox: the words wait
-// for the move. The leave act then takes them (TakeAfterStop) and they travel with the session in its resume message
-// (HostedActDone.Unread), so nothing the person wrote is lost on the machine it left.
+// for the move. The leave act sends a COPY of them (UnreadCopy) and they travel with the session in its resume message
+// (HostedActDone.Unread). The originals stay here until the client, its move done, says ForgetUnread: a move that fails
+// after the leave (no transcript, an upload that broke, an answer lost on the link) leaves them where a resume here reads
+// them, as before.
 //
 // The hold is bounded twice, so a move that never comes cannot strand the words:
 //   * the mark lasts LeavingLasts from when it was written (the longest the queue waits for a turn to end, 30 min, plus a
@@ -26,7 +28,8 @@ namespace Deskbar.Core.Tasks;
 //     ends the session (and with it the hold) well inside LeaveGrace. A move refused at that point (its folder gone, the
 //     server's work refusal) leaves the session where it is, and its waiter hands the words over once LeaveGrace is up, as
 //     it did before this existed.
-// The leave act's End removes the mark, so a session that comes back to this machine later is not held by an old one.
+// The mark goes when the session leaves (the leave act's End), and when the client drops the queued move or the move fails
+// (HostedActKind.ReleaseHold), so a later Stop of a session that stayed is not held for nothing.
 public sealed partial class CommentInbox
 {
     /// <summary>How long a leaving mark stands at most: the move queue's own limit (30 min) and a margin.</summary>
@@ -52,6 +55,20 @@ public sealed partial class CommentInbox
     /// <summary>The leaving mark removed: the session left, or its move is off.</summary>
     public void Unmark(string sessionId) =>
         Named(sessionId).Tap(name => Result.Try(() => File.Delete(LeavingPath(name))));
+
+    /// <summary>
+    /// A copy of the words waiting unread for the session (see the header), oldest first, without the wake-echo request;
+    /// none when nothing waits. Nothing is deleted: claims left behind and the mid-turn file are moved into the inbox
+    /// (RestoreClaims, Fold), which only puts them where a later reader looks.
+    /// </summary>
+    public Maybe<string> UnreadCopy(string sessionId) =>
+        Named(sessionId).Map(name =>
+            {
+                Result.Try(() => RestoreClaims(name));
+                Fold(name);
+                return SharedRead(InboxPath(name)).Map(WakeEcho.Without).Where(text => text.Trim().Length > 0);
+            })
+            .GetValueOrDefault(Maybe<string>.None);
 
     /// <summary>Whether a waiter registered at <paramref name="generation"/> holds back from the inbox now (see the header).</summary>
     public bool HeldForMove(string sessionId, long generation) =>

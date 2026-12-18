@@ -350,4 +350,24 @@ public sealed class CommentInboxHoldTests : IDisposable
         Assert.False(inbox.HeldForMove("s1", waiter.Generation));
         Assert.Empty(Directory.GetFiles(folder, "s1.leaving"));
     }
+
+    // The leave sends a COPY of the unread words (review of the fix): the mid-turn file is folded in, nothing is deleted, so
+    // a move that fails after the leave leaves them for a resume on this machine.
+    [Fact]
+    public void The_unread_copy_folds_the_mid_turn_words_in_and_deletes_nothing()
+    {
+        var inbox = Inbox();
+        var waiter = inbox.Register("s1").Value;
+        File.WriteAllText(waiter.InboxPath, "first\n");
+        File.WriteAllText(Path.Combine(folder, "s1.now.md"), "second\n");
+
+        var copy = inbox.UnreadCopy("s1");
+
+        Assert.True(copy.HasValue);
+        Assert.Contains("first", copy.Value);
+        Assert.Contains("second", copy.Value);
+        Assert.True(copy.Value.IndexOf("first", StringComparison.Ordinal) < copy.Value.IndexOf("second", StringComparison.Ordinal));
+        Assert.Contains("second", File.ReadAllText(waiter.InboxPath));
+        Assert.False(inbox.UnreadCopy("s2").HasValue);
+    }
 }
