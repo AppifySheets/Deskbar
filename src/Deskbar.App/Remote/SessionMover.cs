@@ -206,11 +206,40 @@ public sealed class SessionMover : IDisposable
         var begun = Begin(task, where);
         if (begun.IsSuccess || begun.Error != SessionMove.InTurnRefusal) return begun.Map(b => b.Answer);
         afterTurn = afterTurn.SetItem(task.Id, (where, ui.Now + AfterTurnWithin));
-        trace($"session mover: {task.Id} moves to {where} once its turn ends");
-        Say(task.Id, $"The session asked to move to {where} once its turn ends; Deskbar restarts it there with its conversation.");
-        return Result.Success($"Queued: once this turn ends, Deskbar restarts the session on {where} with its conversation. "
-                              + "Commit and push your work if you have not, then end your turn now.");
+        // Said by the target's label ("This PC" or the server's name), not the word typed: "restarts the session on here"
+        // read as nonsense in the queued answer (Deskbar-reports #140). Begin got as far as the turn, so the word resolved.
+        var session = SessionMove.SessionOf(task).Value;
+        var label = SessionMove.Resolve(where, session.Host, link.Servers, ThisPc.Running([])).Map(t => t.Label).GetValueOrDefault(where);
+        trace($"session mover: {task.Id} moves to {label} once its turn ends");
+        Say(task.Id, $"The session asked to move to {label} once its turn ends; Deskbar restarts it there with its conversation.");
+        HoldThere(task.Id, session);
+        return Result.Success($"Queued: once this turn ends, Deskbar restarts the session on {label} with its conversation. "
+                              + "Commit and push your work if you have not, then end your turn now. Comments that reach you before "
+                              + "then wait for the move: you read them on the other machine.");
     }
+
+    // THE SERVER HOLDS THE SESSION'S WAITER FOR THE MOVE (Deskbar-reports #140, #141 and #142; CommentInbox.Leaving.cs has
+    // the measurement). A session queued here from a server is in its turn, and words that reached its inbox there before
+    // the queue (comments sent mid-turn, folded in at its Stop) used to wake it on the server the moment the turn ended,
+    // before this PC's poll saw the end: the next turn ran there, and the session took the move for a failure. So the
+    // server is told now, and its waiter leaves those words for the leave act, which hands them back for the resume
+    // (HostedActDone.Unread, ResumeWithUnread). Only to a server that offers it; an older one is not asked, and the move
+    // then waits for whatever turn those words start, as before. Never fails the queue: a hold that did not go is traced.
+    void HoldThere(Guid taskId, TaskSession session)
+    {
+        if (!session.Host.TryGetValue(out var server) || !link.Servers.Find(server).Map(s => s.Offers(LinkFeatures.HoldForMove)).GetValueOrDefault(false))
+            return;
+        _ = askServer(taskId, session, HostedActKind.HoldForMove, "", HoldWithin).ContinueWith(held =>
+        {
+            var said = held.IsFaulted ? held.Exception?.GetBaseException().Message : held.Result.IsFailure ? held.Result.Error : null;
+            trace(said is null
+                ? $"session mover: {MachineOf(session)} holds {session.Id}'s waiter for its move"
+                : $"session mover: {MachineOf(session)} did not hold {session.Id}'s waiter for its move: {said}");
+        }, TaskScheduler.Default);
+    }
+
+    // How long the hold's answer may take; it is a file written on the server, so seconds at most.
+    static readonly TimeSpan HoldWithin = TimeSpan.FromSeconds(30);
 
     void DueAfterTurn()
     {
@@ -305,7 +334,9 @@ public sealed class SessionMover : IDisposable
         // (second review, finding 2): it is ended first, by him.
         if (task.Sessions.FirstOrDefault(s => s.IsLive && s.Id != session.Id) is { } other)
             return Result.Failure<Begun>($"Session {Short(other.Id)} of this task still runs{(other.Hosted ? $" on {MachineOf(other)}" : "")}. End it first, then restart.");
-        var target = SessionMove.Resolve(where, session.Host, link.Servers);
+        // This PC's own machine name means this PC, as "here" does (Deskbar-reports #140): a session on a server that was
+        // told to move to DESKTOP-X typed that name and was refused with "No paired server is called DESKTOP-X".
+        var target = SessionMove.Resolve(where, session.Host, link.Servers, ThisPc.Running([]));
         if (target.IsFailure) return Result.Failure<Begun>(target.Error);
         if (session.IsLive && working(task, session)) return Result.Failure<Begun>(SessionMove.InTurnRefusal);
         // From a server, that server must be there to check its folder and end the session; from here, the folder must be.
@@ -535,9 +566,12 @@ public sealed class SessionMover : IDisposable
                     : Result.Failure<string>($"it was ended on {from}, but its work did not come from there ({fetched.Error}). " +
                                              $"The work is still in the session's folder on {from}: restart it there to go on.");
         }
+        // The words that still waited for it on the server (HostedActDone.Unread, Deskbar-reports #140) go into its resume
+        // message, so a comment that reached it there before the move is read on the machine it moved to.
+        var unread = left.IsSuccess ? Maybe.From(left.Value.Unread).Where(text => !string.IsNullOrWhiteSpace(text)).Map(text => text!) : Maybe<string>.None;
         return target.Here
-            ? await ToHere(taskId, session, transcript.Value, from, carried: carried, auto: auto)
-            : await ToServer(taskId, session, target, transcript.Value, hosted.Value, session.Folder, from, carried, auto);
+            ? await ToHere(taskId, session, transcript.Value, from, carried: carried, auto: auto, unread: unread)
+            : await ToServer(taskId, session, target, transcript.Value, hosted.Value, session.Folder, from, carried, auto, unread);
     }
 
     // The work a server packed when the session left, a part at a time into `package` (one ask in flight, each answered).
@@ -602,7 +636,8 @@ public sealed class SessionMover : IDisposable
     //      the new one and no comment goes to it there.
     async Task<Result<string>> HereAnyway(Guid taskId, TaskSession session, string from, string why)
     {
-        var ended = await askServer(taskId, session, HostedActKind.End, "", LeaveWithin);
+        // TakeUnread: the words still waiting for it there come back with the answer (Deskbar-reports #140), as a leave's do.
+        var ended = await askServer(taskId, session, HostedActKind.End, HostedActKind.TakeUnread, LeaveWithin);
         if (ended.IsFailure)
             return Result.Failure<string>($"{from} did not let it go: {why} It could not be ended there either, so nothing started here: {ended.Error}");
         tasks.SessionEnded(session.Id);
@@ -612,7 +647,8 @@ public sealed class SessionMover : IDisposable
         starts.FileRefusal(taskId, from, why, RefusedAct.Leave);
         var transcript = await mirror.CatchUp(taskId, session, CatchUpWithin);
         if (transcript.IsSuccess)
-            return await ToHere(taskId, session, transcript.Value, from, SessionMove.ResumeAgainstRefusal(taskId, from, stayed));
+            return await ToHere(taskId, session, transcript.Value, from, SessionMove.ResumeAgainstRefusal(taskId, from, stayed),
+                unread: Maybe.From(ended.Value.Unread).Where(text => !string.IsNullOrWhiteSpace(text)).Map(text => text!));
         if (transcript.Error != HostedTranscripts.NoTranscript)
             return Result.Failure<string>($"it was ended on {from}, but {transcript.Error}. Restart it on this PC again to retry.");
         var fresh = tasks.EndedByUser(taskId, session.Id)
@@ -713,7 +749,7 @@ public sealed class SessionMover : IDisposable
     // auto: a move off a busy machine (Deskbar task 06a12c6c): the task keeps its StartOn (HostedStarts places a resume on
     // its target whatever the pin says), and the session is told the move was Deskbar's and its wait is over.
     async Task<Result<string>> ToServer(Guid taskId, TaskSession session, MoveTarget target, string transcript, HostedFolder hosted, string folder, string from,
-        Maybe<(string Package, CarriedWork Work)> carried = default, bool auto = false)
+        Maybe<(string Package, CarriedWork Work)> carried = default, bool auto = false, Maybe<string> unread = default)
     {
         var server = target.Server.Value;
         var sent = await Upload(server, taskId, session.Id, transcript);
@@ -735,9 +771,9 @@ public sealed class SessionMover : IDisposable
             .Bind(() => auto ? Result.Success() : tasks.SetStartOn(taskId, target.Word))
             .Map(() => tasks.Board.Tasks.First(t => t.Id == taskId))
             .Tap(pinned => starts.Resume(pinned, folder, hosted,
-                session.Id, SessionMove.ResumeArguments(session.Id, SessionMove.ResumeMessage(taskId, from, target.Label,
+                session.Id, SessionMove.ResumeArguments(session.Id, SessionMove.ResumeWithUnread(SessionMove.ResumeMessage(taskId, from, target.Label,
                     hosted.Fresh && hosted.Branch is { } branch ? branch : Maybe<string>.None, carried.Map(c => c.Work).GetValueOrDefault(),
-                    How(auto, from, target.Label)), model()), server,
+                    How(auto, from, target.Label)), taskId, from, unread), model()), server,
                 session.Host, carriesWork: carried.HasValue))
             .Tap(_ => MovedLine(auto, taskId, target.Label))
             .Map(_ => auto
@@ -796,7 +832,7 @@ public sealed class SessionMover : IDisposable
     // `pin`: whether the task's later sessions start here (his Restart on); ContinueHere's comment for an away server does
     // not pin (Deskbar task b7135fd2), and is resumed as his comment, the wake it carries.
     async Task<Result<string>> ToHere(Guid taskId, TaskSession session, string mirrored, string from, string? message = null,
-        Maybe<(string Package, CarriedWork Work)> carried = default, bool auto = false, bool pin = true)
+        Maybe<(string Package, CarriedWork Work)> carried = default, bool auto = false, bool pin = true, Maybe<string> unread = default)
     {
         var folder = session.Folder;
         // The work came by origin: fetched here, so the session can bring its branch up to date (its message says how). A
@@ -850,7 +886,8 @@ public sealed class SessionMover : IDisposable
         if (approveAccounts is { } approve) await Task.Run(approve);
         // Woken as the busy hold's carry-on would have woken it, for an automatic move: Deskbar's own wake, not his.
         var resumed = await sessions.ResumeWith(taskId, here,
-            message ?? SessionMove.ResumeMessage(taskId, from, "this PC", startsFrom, applied.GetValueOrDefault(), How(auto, from, "this PC")),
+            SessionMove.ResumeWithUnread(message ?? SessionMove.ResumeMessage(taskId, from, "this PC", startsFrom, applied.GetValueOrDefault(), How(auto, from, "this PC")),
+                taskId, from, unread),
             reason: auto ? WakeReason.MachineBusyResume : pin ? WakeReason.UserStart : WakeReason.UserComment);
         if (resumed.IsSuccess) MovedLine(auto, taskId, "this PC");
         return resumed.IsFailure

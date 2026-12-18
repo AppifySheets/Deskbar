@@ -114,9 +114,12 @@ public sealed partial class CommentInbox
     // One look, in the order the header gives. Null: nothing has happened yet, wait on. The gen file is read SHARED, as
     // Orphans reads it (its comment has the measurement): a plain read holds it against Register's write and Retire's
     // delete, and a hold looks on every change, so it would collide with exactly the write that set it off.
+    // A session leaving this machine once its turn ends (CommentInbox.Leaving.cs, Deskbar-reports #140) is not woken here:
+    // its inbox is left for the move, and only the process checks go on, so the leave act's End still ends this hold. The
+    // hold is bounded (LeaveGrace), and the tick brings the next look once it is up, which claims as before.
     Held? Look(string name, long generation, Func<bool> claudeRuns, Func<bool> deskbarRuns) =>
         !SharedGenerationOf(GenPath(name)).Map(found => found == generation).GetValueOrDefault(false) ? NotTheSessions
-        : Claimed(name, generation) is { HasValue: true } words ? new Held(HoldEnd.Woke, words.Value)
+        : !HeldForMove(name, generation, now()) && Claimed(name, generation) is { HasValue: true } words ? new Held(HoldEnd.Woke, words.Value)
         : !claudeRuns() ? ClaudeGone
         : !deskbarRuns() ? new Held(HoldEnd.Away, [])
         : null;

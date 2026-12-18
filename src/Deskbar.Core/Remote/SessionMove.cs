@@ -74,15 +74,20 @@ public static class SessionMove
             : server.Id.ToString();
 
     /// <summary>
-    /// What `task restart &lt;id&gt; --on &lt;where&gt;` names: "here" (any case) for this PC, or a paired server by any of its
-    /// machine names (SessionPlacement.NamesOf, case ignored) or its id. Labels do not count: a move goes to one machine. A
-    /// failure says why the move cannot go there now, before anything is stopped.
+    /// What `task restart &lt;id&gt; --on &lt;where&gt;` names: "here" (any case) or this PC's own machine name for this PC, or
+    /// a paired server by any of its machine names (SessionPlacement.NamesOf, case ignored) or its id. Labels do not count:
+    /// a move goes to one machine. A failure says why the move cannot go there now, before anything is stopped.
     /// </summary>
-    public static Result<MoveTarget> Resolve(string where, Maybe<Guid> from, IReadOnlyList<ServerLink> servers)
+    // THIS PC BY ITS NAME (Deskbar-reports #140 and #142). The briefing of a session on a server names the PC that keeps the
+    // task list ("Deskbar moves this conversation to DESKTOP-X"), so a session that read it typed `--on DESKTOP-X` and was
+    // refused with "No paired server is called DESKTOP-X". The name means this PC, as it does for a pin
+    // (SessionPlacement's "THIS PC BY NAME OR LABEL"), and wins over a paired server of the same name the same way.
+    // `thisPc` is null in the callers that know no name, where only "here" names this PC.
+    public static Result<MoveTarget> Resolve(string where, Maybe<Guid> from, IReadOnlyList<ServerLink> servers, ThisPc? thisPc = null)
     {
         var word = where.Trim();
         if (word.Length == 0) return Result.Failure<MoveTarget>("Say where to restart it: a server's machine name, or here.");
-        if (word.Equals(SessionHosting.Here, StringComparison.OrdinalIgnoreCase))
+        if (word.Equals(SessionHosting.Here, StringComparison.OrdinalIgnoreCase) || (thisPc ?? ThisPc.Unknown).IsNamed(word))
             return from.HasValue ? HereTarget : Result.Failure<MoveTarget>("The session already runs on this PC.");
         var named = servers.Where(s => Guid.TryParse(word, out var id)
                 ? s.Id == id
@@ -446,6 +451,24 @@ public static class SessionMove
                       $"your own from origin/{branch}, or from the branch you pushed, before you change anything.",
             () => "") +
         $"\n{SessionKeeper.TaskLine(taskId)}";
+
+    /// <summary>
+    /// The resume message with the words that still waited unread for the session on the machine it left (HostedActDone.
+    /// Unread, Deskbar-reports #140), put before its closing task line; the message as it is when there were none.
+    /// </summary>
+    public static string ResumeWithUnread(string message, Guid taskId, string from, Maybe<string> unread) =>
+        unread.Where(text => text.Trim().Length > 0).Match(
+            text => UntilTaskLine(message, taskId) +
+                    $"\n\nThese messages reached you on {from} before the move, and you had not read them yet. Read them now and " +
+                    $"answer them here:\n\n{text.Trim()}\n{SessionKeeper.TaskLine(taskId)}",
+            () => message);
+
+    // The message without its closing task line, which ResumeWithUnread puts back last: the prompt hook reads the line that
+    // every resume message ends with (SessionKeeper.TaskLine).
+    static string UntilTaskLine(string message, Guid taskId) =>
+        message.TrimEnd() is var trimmed && trimmed.EndsWith(SessionKeeper.TaskLine(taskId), StringComparison.Ordinal)
+            ? trimmed[..^SessionKeeper.TaskLine(taskId).Length].TrimEnd()
+            : trimmed;
 
     /// <summary>
     /// The message a session whose work came with it wakes to (Deskbar task 203b7362): its commits and changes are in this

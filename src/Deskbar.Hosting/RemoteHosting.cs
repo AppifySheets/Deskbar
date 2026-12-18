@@ -51,8 +51,10 @@ public sealed record HostedActRequest(string Kind, string SessionId, Maybe<strin
 // StoppedTurn: for a Stop, the id of the turn it ended (HostedActDone.StoppedTurn, task 1d876eae); null when unknown.
 // Screen: the session's screen, for a Screen act or after a ScreenPress (HostedActDone.Screen, Deskbar task a1580e20).
 // Link: the session's claude.ai page once Remote Control is on in it (HostedActDone.Link, Deskbar task c1c2d155).
+// Unread: for an End sent with HostedActKind.TakeUnread (a leave), the words that still waited for the session here
+// (HostedActDone.Unread, Deskbar-reports #140).
 public sealed record HostedActOutcome(string Road, UsageCall? Reply = null, bool WithUnread = false, CarriedWork? Carried = null, string? StoppedTurn = null,
-    string? Screen = null, string? Link = null);
+    string? Screen = null, string? Link = null, string? Unread = null);
 
 // A question's Run button for a hosted session (server-first placement PR 3b), as RemoteHosting hands it to the app that
 // runs it: the shell's name (a CommandShell), the command as written, and the session's folder on this PC.
@@ -616,11 +618,15 @@ public sealed class RemoteHosting : IDisposable
             ? Result.Failure<HostedActOutcome>("the server has no record of this session any more")
             // PR 3b: the session moves to another machine. Its work must be on origin first (SessionMove.NotPushed, read in
             // this PC's folder); then it is ended as End ends it, so two copies never run.
+            // The End a leave makes takes the session's unread words with it (HostedActKind.TakeUnread, Deskbar-reports #140):
+            // the session goes to another machine, and words left in its inbox here would never reach it there.
             : request.Kind == HostedActKind.Leave
                 ? await Leave(new HostedActRequest(HostedActKind.End, known.Value.SessionId ?? request.SessionId,
-                    known.Value.ShortId.AsMaybe(), known.Value.Folder, ""), carry: request.Text == HostedActKind.CarryWork).ConfigureAwait(false)
+                    known.Value.ShortId.AsMaybe(), known.Value.Folder, HostedActKind.TakeUnread), carry: request.Text == HostedActKind.CarryWork).ConfigureAwait(false)
+            // HoldForMove (Deskbar-reports #140): the session's waiter here leaves its inbox for the queued move.
             : request.Kind is HostedActKind.Comment or HostedActKind.Stop or HostedActKind.End or HostedActKind.KeepWarm or HostedActKind.KeepWarmEnd
                     or HostedActKind.AnswerStart or HostedActKind.Screen or HostedActKind.ScreenPress or HostedActKind.RemoteControl
+                    or HostedActKind.HoldForMove
                 ? await Carry(new HostedActRequest(request.Kind, known.Value.SessionId ?? request.SessionId,
                     known.Value.ShortId.AsMaybe(), known.Value.Folder, request.Text, request.TurnAgeMs,
                     request.IntoTurnOnly, request.StopsTurn,
@@ -641,7 +647,7 @@ public sealed class RemoteHosting : IDisposable
                 await RemoveFresh(request.TaskId, known.Value.Folder, "its session left for another machine").ConfigureAwait(false);
             });
         var reply = done.IsSuccess
-            ? new HostedActDone(request.Id, done.Value.Road, null) { Reply = done.Value.Reply, WithUnread = done.Value.WithUnread, Carried = done.Value.Carried, StoppedTurn = done.Value.StoppedTurn, Screen = done.Value.Screen, Link = done.Value.Link }
+            ? new HostedActDone(request.Id, done.Value.Road, null) { Reply = done.Value.Reply, WithUnread = done.Value.WithUnread, Carried = done.Value.Carried, StoppedTurn = done.Value.StoppedTurn, Screen = done.Value.Screen, Link = done.Value.Link, Unread = done.Value.Unread }
             : new HostedActDone(request.Id, HostedActRoad.None, done.Error);
         acts.Finish(reply);
         await Answer(reply).ConfigureAwait(false);

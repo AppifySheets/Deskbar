@@ -67,6 +67,21 @@ public sealed class SessionMoveTests : IDisposable
         Assert.Equal("The session already runs on this PC.", SessionMove.Resolve("here", Maybe<Guid>.None, [server]).Error);
     }
 
+    // Deskbar-reports #140 and #142: a session on a server told to move to the PC keeping the task list typed that PC's
+    // name, and was refused with "No paired server is called ...". The name means this PC, as "here" does, and wins over
+    // a server of the same name, as a pin's does. Without a name (ThisPc.Unknown) only "here" names this PC.
+    [Fact]
+    public void This_pcs_own_machine_name_means_here()
+    {
+        var server = Server("IT-PC094");
+        var me = new ThisPc("DESKTOP-EUMPUNP", []);
+
+        Assert.Equal(SessionMove.HereTarget, SessionMove.Resolve("desktop-eumpunp", server.Id, [server], me).Value);
+        Assert.Equal("The session already runs on this PC.", SessionMove.Resolve("DESKTOP-EUMPUNP", Maybe<Guid>.None, [server], me).Error);
+        Assert.Equal(SessionMove.HereTarget, SessionMove.Resolve("IT-PC094", server.Id, [server], new ThisPc("IT-PC094", [])).Value);
+        Assert.StartsWith("No paired server is called DESKTOP-EUMPUNP", SessionMove.Resolve("DESKTOP-EUMPUNP", server.Id, [server]).Error);
+    }
+
     [Fact]
     public void A_server_is_found_by_its_machine_name_in_any_case_or_its_id()
     {
@@ -221,6 +236,24 @@ public sealed class SessionMoveTests : IDisposable
         Assert.Contains("from IT-PC094 to this PC", message);
         Assert.EndsWith(SessionKeeper.TaskLine(task), message);
         Assert.DoesNotContain("make a worktree of your own", message);
+    }
+
+    // Deskbar-reports #140: words that waited unread on the machine the session left come in its resume, before the task's
+    // line, which stays last for the prompt hook. Nothing unread leaves the message as it was.
+    [Fact]
+    public void Unread_words_from_the_server_go_into_the_resume_before_the_tasks_line()
+    {
+        var message = SessionMove.ResumeMessage(task, "IT-PC094", "this PC");
+
+        var with = SessionMove.ResumeWithUnread(message, task, "IT-PC094", "Deskbar: the user commented on your task:\n\nand build it\n");
+
+        Assert.StartsWith("Deskbar moved this session from IT-PC094 to this PC", with);
+        Assert.Contains("reached you on IT-PC094 before the move", with);
+        Assert.Contains("and build it", with);
+        Assert.EndsWith(SessionKeeper.TaskLine(task), with);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(with, SessionKeeper.TaskLine(task)));
+        Assert.Equal(message, SessionMove.ResumeWithUnread(message, task, "IT-PC094", Maybe<string>.None));
+        Assert.Equal(message, SessionMove.ResumeWithUnread(message, task, "IT-PC094", "  \n"));
     }
 
     // Task 12bb31f2, review of PR 1209 finding 3: a session that began fresh resumes in a main checkout (or a fresh worktree)
