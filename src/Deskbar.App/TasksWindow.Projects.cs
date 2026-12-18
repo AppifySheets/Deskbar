@@ -16,7 +16,8 @@ namespace Deskbar.App;
 //     a chevron, the name, how many lines the project has in this tab, and what waits on him ("2 questions · 1 to merge");
 //   * the do-next list: the first tasks that wait on him, in the Inbox's section order, each a click away from its page
 //     (step 2's assistant writes this list; until then Core's fallback picks it);
-//   * the actions row, always there so the row does not jump around: the assistant's actions (step 2). Step 1's Merge
+//   * the actions row, always there so the row does not jump around: the assistant's actions (step 2) and Close finished
+//     (Deskbar task d1e06aa0), with an Undo beside it while what it closed can still come back. Step 1's Merge
 //     commands button became the user's merge-commands skill on 2026-12-16 (Core's MergeCommands says why).
 public partial class TasksWindow
 {
@@ -155,32 +156,58 @@ public partial class TasksWindow
         return button;
     }
 
-    // The actions row (Core's ProjectAction): a small outlined button per action. None counts anything since Merge commands
-    // left the row, so each draws in full ink.
+    // The actions row (Core's ProjectAction): a small outlined button per action. The assistant's two count nothing and draw
+    // in full ink. Close finished (Deskbar task d1e06aa0) shows how many tasks it would close beside its label; with none it
+    // stays on the row, quiet and disabled, so the row does not jump around. While tasks it closed are in their undo window
+    // an Undo button follows it: the project is usually folded, so its lines' own Undo is out of sight.
     UIElement ProjectActions(InboxProjectSummary project)
     {
         var row = new WrapPanel { Margin = new Thickness(14, 3, 0, 0) };
         project.Actions.ToList().ForEach(action =>
         {
+            var quiet = action.Kind == ProjectActionKind.CloseFinished && action.Count == 0;
             var label = new StackPanel { Orientation = Orientation.Horizontal };
             // The Assistant action is never quiet (it always opens something), and carries the woken dot (step 2).
             if (action.Kind == ProjectActionKind.Assistant && project.AssistantUnread)
                 label.Children.Add(new System.Windows.Shapes.Ellipse { Width = 6, Height = 6, Fill = InboxLook.Amber, Margin = new Thickness(0, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center });
-            label.Children.Add(Text(action.Label, 11.5, InboxLook.Ink));
-            var button = InboxButton(label, $"{project.Name}: {action.Label}", () => RunProjectAction(project, action),
-                new Thickness(8, 2, 8, 2), Brushes.Transparent, 8, InboxLook.StrongLine);
-            button.Margin = new Thickness(0, 0, 6, 0);
-            button.Tag = "task-group";
-            button.ToolTip = ActionTip(project, action);
-            row.Children.Add(button);
+            label.Children.Add(Text(action.Label, 11.5, quiet ? InboxLook.Ink3 : InboxLook.Ink));
+            if (action.Count > 0) label.Children.Add(Text($"{action.Count}", 11.5, InboxLook.Ink3, FontWeights.Normal, new Thickness(5, 0, 0, 0)));
+            row.Children.Add(ActionButton(label, $"{project.Name}: {action.Label}", () => RunProjectAction(project, action),
+                ActionTip(project, action), enabled: !quiet));
+            if (action.Kind == ProjectActionKind.CloseFinished && project.Closing.Count > 0)
+            {
+                var undo = new StackPanel { Orientation = Orientation.Horizontal };
+                undo.Children.Add(Text(UndoText, 11.5, InboxLook.Blue));
+                undo.Children.Add(Text($"{project.Closing.Count}", 11.5, InboxLook.Ink3, FontWeights.Normal, new Thickness(5, 0, 0, 0)));
+                row.Children.Add(ActionButton(undo, $"{project.Name}: {UndoText} close finished", () => Actions?.UndoClosing?.Invoke(project.Project),
+                    $"Bring back the {TaskCount(project.Closing.Count)} Close finished just closed", enabled: true));
+            }
         });
         return row;
     }
+
+    // One small outlined button of the actions row.
+    Button ActionButton(UIElement label, string name, Action click, string tip, bool enabled)
+    {
+        var button = InboxButton(label, name, click, new Thickness(8, 2, 8, 2), Brushes.Transparent, 8, InboxLook.StrongLine);
+        button.Margin = new Thickness(0, 0, 6, 0);
+        button.Tag = "task-group";
+        button.ToolTip = tip;
+        button.IsEnabled = enabled;
+        // A disabled button shows no tooltip unless told to; the quiet Close finished still says why it does nothing.
+        ToolTipService.SetShowOnDisabled(button, true);
+        return button;
+    }
+
+    static string TaskCount(int count) => count == 1 ? "1 task" : $"{count} tasks";
 
     static string ActionTip(InboxProjectSummary project, ProjectAction action) => action.Kind switch
     {
         ProjectActionKind.Assistant => $"Open {project.Name}'s assistant: it coordinates {project.Name}'s tasks and writes its do-next list",
         ProjectActionKind.WhatElse => $"Ask {project.Name}'s assistant what else you need to do here; its answer shows on this line",
+        ProjectActionKind.CloseFinished => action.Count == 0
+            ? $"Nothing in {project.Name} to close: no finished task that is not pinned and waits on nothing"
+            : $"Close {TaskCount(action.Count)} in {project.Name} that are finished, not pinned and wait on nothing (each can be undone for a few seconds)",
         _ => action.Label,
     };
 
@@ -195,6 +222,9 @@ public partial class TasksWindow
             case ProjectActionKind.WhatElse:
                 Actions?.AskAssistant?.Invoke(project.Project);
                 break;
+            case ProjectActionKind.CloseFinished:
+                Actions?.CloseFinished?.Invoke(project.Project, project.FinishedToClose);
+                break;
         }
     }
 
@@ -203,5 +233,7 @@ public partial class TasksWindow
         $"{project.Project}{project.Name}{project.Questions}/{project.Merges}/{project.Deploys}"
         + $"[{string.Join(';', project.DoNext.Select(l => $"{l.Id}{l.Section}{l.Mark}"))}]"
         + project.Next.Map(n => $"[{n.At:O}{n.Text}]").GetValueOrDefault("")
-        + $"[{project.AssistantSays.GetValueOrDefault("")}{project.AssistantAsks}{project.AssistantUnread}]";
+        + $"[{project.AssistantSays.GetValueOrDefault("")}{project.AssistantAsks}{project.AssistantUnread}]"
+        // Close finished's count and its Undo (Deskbar task d1e06aa0).
+        + $"[{string.Join(';', project.FinishedToClose)}|{string.Join(';', project.Closing)}]";
 }

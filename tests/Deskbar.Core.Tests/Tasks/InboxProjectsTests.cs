@@ -217,7 +217,44 @@ public class InboxProjectsTests
         Assert.Equal([
             new ProjectAction(ProjectActionKind.Assistant, "Assistant", 0),
             new ProjectAction(ProjectActionKind.WhatElse, "What else do I need to do here", 0),
+            new ProjectAction(ProjectActionKind.CloseFinished, "Close finished", 0),
         ], summary.Actions);
+    }
+
+    // --- Close finished (Deskbar task d1e06aa0) ------------------------------------------------------------------------
+
+    TaskItem Done(Guid workspace, bool pinned = false) => Task(workspace) with { Status = TaskStatus.Done, PinnedOnTop = pinned };
+
+    // Done, not pinned, plain Finished mark: closed. Merged but not running yet, deploy unchecked, at work, or pinned: kept.
+    [Fact]
+    public void Close_finished_takes_only_the_plain_finished_tasks_that_are_not_pinned()
+    {
+        var finished = Line(InboxSection.Finished, Services, InboxMark.Finished, Done(Services));
+        var nested = Line(InboxSection.Idle, Services, InboxMark.Finished, Done(Services)) with { Nested = true };
+        var notRunning = Line(InboxSection.Finished, Services, InboxMark.FinishedNotRunning, Done(Services));
+        var deployUnchecked = Line(InboxSection.Finished, Services, InboxMark.DeployUnchecked, Done(Services));
+        var working = Line(InboxSection.Finished, Services, InboxMark.Working, Done(Services));
+        var pinned = Line(InboxSection.Finished, Services, InboxMark.Finished, Done(Services, pinned: true));
+        var asks = Line(InboxSection.Questions, Services, InboxMark.Asks);
+
+        var summary = InboxProjects.Summaries([finished, nested, notRunning, deployUnchecked, working, pinned, asks, finished], TaskOf, Projects)[1];
+
+        Assert.Equal([finished.Id, nested.Id], summary.FinishedToClose);
+        Assert.Equal(2, summary.Actions.Single(a => a.Kind == ProjectActionKind.CloseFinished).Count);
+    }
+
+    // A task counts for its own workspace's project only; another project's finished task is not swept with it.
+    [Fact]
+    public void Close_finished_stays_inside_its_own_project()
+    {
+        var gepha = Line(InboxSection.Finished, Gph, InboxMark.Finished, Done(Gph));
+        var euro = Line(InboxSection.Finished, Services, InboxMark.Finished, Done(Services));
+        var loose = Line(InboxSection.Finished, Loose, InboxMark.Finished, Done(Loose));
+
+        var summaries = InboxProjects.Summaries([gepha, euro, loose], TaskOf, Projects);
+
+        Assert.Equal([gepha.Id], summaries[0].FinishedToClose);
+        Assert.Equal([euro.Id], summaries[1].FinishedToClose);
     }
 
     // --- Merge commands (the merge-commands skill reads them through `task merge-commands`) ---------------------------
