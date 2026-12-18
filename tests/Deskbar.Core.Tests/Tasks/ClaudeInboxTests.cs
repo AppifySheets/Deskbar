@@ -899,6 +899,23 @@ public sealed class ClaudeInboxTests
         Assert.Contains(Issue3.Key, inbox.LeftAlone);
     }
 
+    // Review of Deskbar task 443a40f4: a colleague took the intake issue between the click and the press (assigned
+    // themselves and claimed). It is no longer this login's to give, so their claim still stops Start, with nothing posted.
+    [Fact]
+    public void Claim_for_start_loses_to_a_colleague_who_took_the_intake_issue_since_the_click()
+    {
+        using var inbox = new Inbox(ClickMade(), h =>
+        {
+            h.Facts = h.Facts with { Assignees = [Colleague] };
+            h.RivalLogin = Colleague;
+            h.On(Issue3).Add(h.Claim(OtherPc, 7));
+        });
+        inbox.First();
+
+        Assert.Equal(new ClaimOutcome.Lost(Colleague), ClaimForStart(inbox));
+        Assert.DoesNotContain(inbox.GitHub.Calls, c => c.StartsWith("post ", StringComparison.Ordinal));
+    }
+
     // Deskbar task 443a40f4: a thread assigned to this login by name is this person's to answer, whoever else it is
     // assigned to. A colleague's claim on it (the other assignee's PC was faster) does not stop Start: it posts its own claim
     // and wins, and nothing of the colleague's is touched.
@@ -1106,6 +1123,24 @@ public sealed class ClaudeInboxTests
         Assert.Single(inbox.Tasks.Board.Tasks);
         Assert.DoesNotContain(Pull5.Key, inbox.LeftAlone);
         Assert.DoesNotContain(inbox.GitHub.Calls, c => c.StartsWith("delete ", StringComparison.Ordinal));
+    }
+
+    // Review of Deskbar task 443a40f4: a thread this login assigned ITSELF to is an intake issue it took (after a restart,
+    // or a lost race whose unassignSelf failed, nothing in memory says so), so a colleague's earlier claim still wins it.
+    [Fact]
+    public void A_self_assigned_thread_still_loses_to_a_colleagues_claim()
+    {
+        using var inbox = new Inbox(hub: h =>
+        {
+            h.Assigned = Threads(Thread(Issue3, Made));
+            h.AssignedBy = Maybe.From(Me);
+            h.RivalLogin = Colleague;
+            h.On(Issue3).Add(h.Claim(OtherPc, 7));
+        });
+        inbox.First();
+        Assert.Empty(inbox.Tasks.Board.Tasks);
+        Assert.DoesNotContain(inbox.GitHub.Calls, c => c.StartsWith("post ", StringComparison.Ordinal));
+        Assert.Contains(Issue3.Key, inbox.LeftAlone);
     }
 
     // The same race on an assigned thread, both claims posted in one minute and the colleague's lower: neither PC loses,
