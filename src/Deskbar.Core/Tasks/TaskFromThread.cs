@@ -20,15 +20,17 @@ public sealed record ThreadFacts(string Title, string Body, string Author, strin
     /// </summary>
     // One rule for both ends of a click-made task, so they cannot drift: the click marks the task Unclaimed with it
     // (TaskFromThread), and Start's claim reads the thread again with it (ClaudeInbox.ClaimForStart), since the thread may
-    // have moved between the click and the press. A thread shared with someone else is theirs too, and Start must not claim
-    // it over them. A pull request with no assignees is not free: the inbox never takes an unassigned pull request as intake.
+    // have moved between the click and the press. A thread assigned to this login is free for it however many others it is
+    // assigned to (Deskbar task 443a40f4: every assignee's inbox takes such a thread, since another login's claim counts only
+    // on an intake issue, InboxRules.EarliestClaim), so Start claims it as the inbox would. A thread assigned only to others
+    // is theirs. A pull request with no assignees is not free: the inbox never takes an unassigned pull request as intake.
     // Assignees are lower case in the facts; the login is compared the same way.
     // Final review of PR 2, M4: a closed thread is nobody's to take (the inbox lists open threads only), so it is never
     // free, and a click on it never marks its task Unclaimed.
     public bool FreeForClaude(IssueLink thread, Maybe<string> login) =>
         Open
         && Labels.Contains(ClaudeLabel)
-        && (IsIntake(thread) || login.Match(me => Assignees.Count == 1 && Assignees[0] == me.ToLowerInvariant(), () => false));
+        && (IsIntake(thread) || login.Match(me => Assignees.Contains(me.ToLowerInvariant()), () => false));
 
     /// <summary>
     /// Whether the thread reads as a team intake issue: an issue with no assignee, which a claim assigns this login to first

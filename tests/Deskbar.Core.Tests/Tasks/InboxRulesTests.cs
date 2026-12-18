@@ -147,6 +147,24 @@ public sealed class InboxRulesTests
         Assert.True(InboxRules.EarliestClaim(comments, "q").HasNoValue);
     }
 
+    // Deskbar task 443a40f4: on a thread assigned by name (otherLogins false) a colleague's trusted claim does not count,
+    // so every assignee takes it; the claims of this login's own PCs still rank as before. On an intake issue (the
+    // default) the colleague's earlier claim wins.
+    [Fact]
+    public void Another_logins_claim_counts_only_on_an_intake_issue()
+    {
+        var comments = new[]
+        {
+            Comment(30, "colleague", InboxRules.ClaimBody(Guid.NewGuid(), "colleague", "PC Z")),
+            Comment(50, "p", InboxRules.ClaimBody(Guid.NewGuid(), "p", "PC A")),
+            Comment(40, "p", InboxRules.ClaimBody(Guid.NewGuid(), "p", "PC B")),
+        };
+
+        Assert.Equal(30, InboxRules.EarliestClaim(comments, "p").Value.Id);
+        Assert.Equal(40, InboxRules.EarliestClaim(comments, "p", otherLogins: false).Value.Id);
+        Assert.True(InboxRules.EarliestClaim([comments[0]], "p", otherLogins: false).HasNoValue);
+    }
+
     // Review Focus 2: only the receiving side holds a thread. Asking one's own other Claude (Filed or Asked on this
     // login's task) still takes it, so a receiving session starts rather than the asker waking.
     [Fact]
