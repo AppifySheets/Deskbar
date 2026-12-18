@@ -668,8 +668,15 @@ public static partial class RepoWatch
                         // A merge whose commit is main's head takes main's checks (task 3a29edc2): only those carry the
                         // steps that make a self-aborted run red (RepoWatch.RedMain.cs, MainChecksFragment), so Breaking
                         // still finds the merge that broke main when its run shows cancelled.
-                        MergeChecks = main.HasValue && facts.MergeCommit.HasValue && facts.MergeCommit.Value == main.Value.Head
-                            ? main.Value.Checks
+                        // Since task b2b6e226 main's last few commits carry steps too (MainFacts.Recent), so a merge a little
+                        // below the head is read the same way, and from its OWN checks only: main's Checks borrow a check
+                        // the head did not run from a commit below, which must not make a docs-only merge the culprit.
+                        MergeChecks = main.HasValue && facts.MergeCommit.HasValue
+                            && main.Value.Recent.FirstOrDefault(c => c.Oid == facts.MergeCommit.Value) is { } own
+                                ? own.Checks
+                            // An answer without history (MainFacts made by hand): the head's checks, as before.
+                            : main.HasValue && facts.MergeCommit.HasValue && facts.MergeCommit.Value == main.Value.Head
+                                ? main.Value.Checks
                             : facts.MergeChecks,
                     })
                     : Result.Failure<PullFacts>($"gh's answer has nothing for {link.Label}: {json}"))
