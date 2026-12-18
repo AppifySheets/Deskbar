@@ -795,7 +795,14 @@ public partial class TasksWindow
     {
         inboxTimes.Values.ToList().ForEach(time => time.Text.Text = TaskAge.Format(now - time.Since));
         // The project lines' items (TasksWindow.Projects.cs, Deskbar task e72c3610).
-        projectTimes.ForEach(time => time.Text.Text = TaskAge.Format(now - time.Since));
+        // The brightness too, so an item crossing a day brightens without a redraw (review finding).
+        projectTimes.ForEach(time =>
+        {
+            var old = InboxProjects.IsOld(time.Since, now);
+            time.Text.Text = TaskAge.Format(now - time.Since);
+            time.Text.Foreground = old ? InboxLook.Ink : InboxLook.Ink3;
+            time.Text.FontWeight = old ? FontWeights.SemiBold : FontWeights.Normal;
+        });
     }
 
     /// <summary>For the tests: the time an Inbox line shows.</summary>
