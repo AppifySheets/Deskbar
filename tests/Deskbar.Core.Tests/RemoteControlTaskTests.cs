@@ -1809,6 +1809,7 @@ public partial class RemoteControlTaskTests
              "pin <id>", "unpin <id>",
              // Deskbar task 861bbb5a: the page's "Priority" checkbox.
              "priority <id> on|off",
+             "evergreen <id> on|off",
              "repeat <id> <schedule>|off [--model <model>] [--folder <path>]",
              // Task 3dd07539: the Reevaluate button's twin.
              "reevaluate <id>",
