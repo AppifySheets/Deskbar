@@ -82,6 +82,11 @@ public partial class FloatingBar
     // Any other line ignores clicks, as before.
     bool usageSignsIn;
 
+    // Whether the left button went down on the usage line itself, once (a single press, not the second of a double click):
+    // only such a press's release signs in. Review of the branch: the shared click guard reads press counts only TaskButton
+    // writes, so a double click on the line started two sign-ins, the second killing the first one's callback.
+    bool usagePressed;
+
     /// <summary>Signs Claude Code in again with no terminal (ClaudeAccountSwitch.SignInAnother); left null, the red login line is not clickable.</summary>
     internal Action? SignInClaude { get; init; }
 
@@ -358,9 +363,12 @@ public partial class FloatingBar
         // A click on the red login line signs in (A CLICK ON THE RED LOGIN LINE SIGNS IN above). MouseLeftButtonUp is not
         // raised here for a release a Button inside the line already handled (the stepper, the audit), so those keep
         // their own clicks; the click guard drops the tail of a double click and a release right after a repaint.
+        inboxUsage.PreviewMouseLeftButtonDown += (_, e) => usagePressed = e.ClickCount == 1;
         inboxUsage.MouseLeftButtonUp += (_, e) =>
         {
-            if (!usageSignsIn || SignInClaude is null || TaskClickIgnored()) return;
+            var pressed = usagePressed;
+            usagePressed = false;
+            if (!pressed || !usageSignsIn || SignInClaude is null || TaskClickIgnored()) return;
             e.Handled = true;
             SignInClaude();
         };

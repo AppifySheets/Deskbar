@@ -153,11 +153,15 @@ public sealed class ClaudeAccountSwitch(string store, Action<string>? trace = nu
         var ended = new TaskCompletionSource();
         process.Exited += (_, _) => ended.TrySetResult();
 
+        // Started first, then swapped in under the lock in one step, so two starts at the same moment (the pipe and a click)
+        // can never both miss the other and leave a claude.exe nothing stops (review of the branch). Two callback servers
+        // on two ports for a moment are harmless.
+        process.Start();
         Process? replaced;
         lock (signInGate)
         {
             replaced = signingIn;
-            signingIn = null;
+            signingIn = process;
             if (!exitHooked)
             {
                 // A sign-in still waiting when Deskbar exits is stopped with it, so no hidden claude.exe is left behind.
@@ -170,8 +174,6 @@ public sealed class ClaudeAccountSwitch(string store, Action<string>? trace = nu
             trace?.Invoke("claude accounts: a newer sign-in replaces the one still waiting on the browser");
             Stop(replaced);
         }
-        process.Start();
-        lock (signInGate) signingIn = process;
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
         trace?.Invoke("claude accounts: `claude auth login` started with no window; the browser finishes it");
