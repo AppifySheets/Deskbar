@@ -2487,10 +2487,11 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// <summary>
     /// A task's session takes main's fix because its own merge broke main (Deskbar-reports #135, `task red-main take`,
     /// RepoWatch.TakeRedMain): stores the red main's new owner (saved through RedMainsChanged) and tells the previous owner
-    /// to leave it. The text is the taking session's reply.
+    /// to leave it; with <paramref name="share"/> (`task red-main share`, report #139) the task fixes a part alongside the
+    /// owner instead. The text is the taking session's reply.
     /// </summary>
-    public Result<string> TakeRedMain(Guid taskId, Maybe<string> repository) =>
-        RepoWatch.TakeRedMain(watch, Board, taskId, repository)
+    public Result<string> TakeRedMain(Guid taskId, Maybe<string> repository, bool share = false) =>
+        RepoWatch.TakeRedMain(watch, Board, taskId, repository, share)
             .Tap(taken => StoreWatch(taken.State))
             .Tap(taken => taken.Nudges.ToList().ForEach(watchNudges.OnNext))
             .Map(taken => taken.Text);

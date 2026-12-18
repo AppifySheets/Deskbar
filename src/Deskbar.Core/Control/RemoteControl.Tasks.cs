@@ -195,7 +195,7 @@ public sealed partial class RemoteControl
             // A session's form typed without its --session: it cannot know whose task is meant.
             ["done"] or ["answered"] or ["join", _] or ["new", _] or ["status-line", _] or ["ask", _] or ["ask", _, "--deploy"] or ["ask", "--deploy", _] or ["later", ..] or ["subtask", ..] or ["pr", _] or ["pr", _, "--deploy"] or ["pr", _, "--remove"]
                 or ["issue", _] or ["issue", _, "--filed"] or ["duplicate-of", _] or ["relate", _] or ["unrelate", _] or ["deployed", _]
-                or ["fixes", _] or ["fixed-by", _] or ["red-main", "take", ..]
+                or ["fixes", _] or ["fixed-by", _] or ["red-main", "take", ..] or ["red-main", "share", ..]
                 or ["batch"] or ["batch", "--off"]
                 // The sort-out session's hand-off (SessionHandOff) is only ever a session's: it hands off the session's task.
                 or ["hand-off", ..] =>

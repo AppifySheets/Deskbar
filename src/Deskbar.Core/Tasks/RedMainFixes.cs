@@ -21,17 +21,18 @@ public sealed record RedMainFix(string Repository, int Waiting);
 public static class RedMainFixes
 {
     /// <summary>
-    /// The owner task of each red main, with the fix's repository and the number of open tasks (other than the owner)
+    /// The owner task of each red main, and each task sharing its fix (report #139), with the fix's repository and the number of open tasks (other than the owner)
     /// told to wait for it. A task owning red mains in two repositories keeps the one more tasks wait on.
     /// </summary>
     public static IReadOnlyDictionary<Guid, RedMainFix> Of(RepoWatchState watch, TaskBoard board)
     {
         // Only open tasks count as waiting: a closed one waits on nothing any more.
         var open = board.Tasks.Where(t => t.IsOpen).Select(t => t.Id).ToHashSet();
+        // Every task fixing a red main counts: the owner and the tasks fixing a part of it alongside (RedMain.Sharers,
+        // Deskbar-reports #139), since main is green only once each of their fixes merged.
         return watch.RedMains
-            .Where(kv => kv.Value.Owner.HasValue)
-            .Select(kv => (Owner: kv.Value.Owner.Value, Fix: new RedMainFix(kv.Key,
-                kv.Value.Told.Select(s => s.TaskId).Distinct().Count(id => id != kv.Value.Owner.Value && open.Contains(id)))))
+            .SelectMany(kv => kv.Value.Fixers.Select(fixer => (Owner: fixer, Fix: new RedMainFix(kv.Key,
+                kv.Value.Told.Select(s => s.TaskId).Distinct().Count(id => !kv.Value.Fixers.Contains(id) && open.Contains(id))))))
             .GroupBy(x => x.Owner)
             .ToDictionary(g => g.Key, g => g.MaxBy(x => x.Fix.Waiting).Fix);
     }

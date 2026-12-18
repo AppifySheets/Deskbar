@@ -20,6 +20,9 @@ namespace Deskbar.Core.Tasks;
 /// </summary>
 public sealed record RedMainNotice(string Repository, RedMain Red, TaskItem Owner, IReadOnlyList<RedMainFixPull> Pulls)
 {
+    /// <summary>The tasks in flight that fix a part of this red main alongside the owner (RedMain.Sharers, Deskbar-reports #139).</summary>
+    public IReadOnlyList<TaskItem> Sharers { get; init; } = [];
+
     /// <summary>Whether the owner only waits on the user's merge (RedMainNotices.WaitsOnMerge).</summary>
     public bool WaitsOnMerge { get; init; }
 }
@@ -41,7 +44,8 @@ public static class RedMainNotices
         var ownRepos = task.PullRequests.Select(RepositoryOf).ToHashSet();
         return watch.RedMains
             .Select(kv => (Repository: kv.Key, Red: kv.Value, OwnerId: kv.Value.Owner.HasValue ? kv.Value.Owner : kv.Value.Awaits))
-            .Where(x => x.OwnerId.HasValue && x.OwnerId.Value != task.Id)
+            // A task fixing a part of it (a sharer, report #139) hears about it from the watch too, as the owner does.
+            .Where(x => x.OwnerId.HasValue && x.OwnerId.Value != task.Id && !x.Red.Sharers.Contains(task.Id))
             .Select(x => (x.Repository, x.Red, Owner: board.Tasks.TryFirst(t => t.Id == x.OwnerId.Value)))
             // Only an owner still at work (RepoWatch.Flying: open, Claude's, not done, not between runs). The red mains
             // outlive restarts (RedMainsFile), and a repository with nothing in flight is not polled, so a record can keep
@@ -51,6 +55,12 @@ public static class RedMainNotices
             .Select(x => new RedMainNotice(x.Repository, x.Red, x.Owner.Value, OpenPulls(x.Owner.Value, watch))
             {
                 WaitsOnMerge = WaitsOnMerge(x.Owner.Value, watch),
+                Sharers = x.Red.Sharers
+                    .Where(id => id != x.Owner.Value.Id)
+                    .Select(id => board.Tasks.FirstOrDefault(t => t.Id == id))
+                    .Where(t => t is not null && RepoWatch.Flying(t))
+                    .Select(t => t!)
+                    .ToArray(),
             })
             .ToArray();
     }

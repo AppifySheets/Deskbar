@@ -221,7 +221,7 @@ public partial class FloatingBar
         // and its tooltip names them first, since every other task on that repository waits for them. The panel lists
         // them in a section of their own above To merge, where the button's press lands (BarKinds.SectionsOf).
         var owners = kind.Kind == BarKind.ToMerge && taskService is { } service
-            ? service.Watch.RedMains.Values.Where(red => red.Owner.HasValue).Select(red => red.Owner.Value).ToHashSet()
+            ? service.Watch.RedMains.Values.SelectMany(red => red.Fixers).ToHashSet()
             : new HashSet<Guid>();
         var redWords = BarKinds.RedMainWords(lines.Count(l => owners.Contains(l.Id)));
         lines = lines.OrderBy(l => owners.Contains(l.Id) ? 0 : 1).ToArray();

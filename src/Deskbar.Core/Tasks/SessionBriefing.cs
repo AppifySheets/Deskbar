@@ -1224,7 +1224,9 @@ public static class SessionBriefing
         $"Main of {n.Repository} is red ({string.Join(", ", n.Red.Checks)} failed, first seen {n.Red.At.UtcDateTime:yyyy-MM-dd HH:mm} UTC: {n.Red.Url}).",
         $"  Task {Brief(n.Owner)} {(n.Red.Owner.HasValue ? "owns the fix" : "gets the fix next")}"
             + (n.Pulls.Count > 0 ? ", with " + string.Join(", ", n.Pulls.Select(p => $"[{p.Link.Label}]({p.Link.Url}){ChecksWords(p.Checks)}")) + " open" : ", with no pull request open yet")
-            + (n.WaitsOnMerge ? "; it waits only on the user's merge." : "."),
+            + (n.WaitsOnMerge ? "; it waits only on the user's merge." : ".")
+            // Report #139: one red run can have more than one cause, each fixed by the task whose merge caused it.
+            + (n.Sharers.Count > 0 ? $" Task{(n.Sharers.Count > 1 ? "s" : "")} {string.Join(", ", n.Sharers.Select(Brief))} fix{(n.Sharers.Count > 1 ? "" : "es")} a part of it alongside." : ""),
         $"  Do not fix that main yourself, even when your task asks why it is red: read that task ({Shim} task show {n.Owner.Id.ToString()[..8]}) and its session, and build on its fix. If your own work needs a green main, wait for it.",
     ];
 

@@ -1615,6 +1615,10 @@ public sealed partial class RemoteControl
             // only; --repo picks the repository when main is red in more than one of the task's.
             ["red-main", "take"] => Own().Bind(t => service.TakeRedMain(t.Id, Maybe<string>.None)).Match(Said, ControlReply.Fail),
             ["red-main", "take", "--repo", var repository] => Own().Bind(t => service.TakeRedMain(t.Id, repository)).Match(Said, ControlReply.Fail),
+            // A RED RUN WITH MORE THAN ONE CAUSE (Deskbar-reports #139): the session whose merge broke a PART of what fails
+            // fixes that part alongside the owner, which keeps the rest; neither is told to drop its fix.
+            ["red-main", "share"] => Own().Bind(t => service.TakeRedMain(t.Id, Maybe<string>.None, share: true)).Match(Said, ControlReply.Fail),
+            ["red-main", "share", "--repo", var repository] => Own().Bind(t => service.TakeRedMain(t.Id, repository, share: true)).Match(Said, ControlReply.Fail),
             // A session splits its work: a subtask of its own task, or a sibling when its task is already a subtask, and
             // a Claude session starts on it at once unless --no-start says not to (SessionSubtask, task fa056b2f).
             ["subtask", .. var rest] => SessionSubtask(service, session, folder, rest),

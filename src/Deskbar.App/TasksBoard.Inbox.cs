@@ -157,7 +157,8 @@ public sealed partial class TasksBoard
     IReadOnlyDictionary<Guid, RedMainFix> RedFixes() => RedMainFixes.Of(tasks.Watch, tasks.Board);
 
     // Asked per line, so it only looks for the owner (a handful of red mains at most) and leaves the counting to RedFixes.
-    bool FixesRedMain(TaskItem task) => tasks.Watch.RedMains.Values.Any(red => red.Owner.HasValue && red.Owner.Value == task.Id);
+    // The owner and the tasks sharing its fix (RedMain.Fixers, Deskbar-reports #139).
+    bool FixesRedMain(TaskItem task) => tasks.Watch.RedMains.Values.Any(red => red.Fixers.Contains(task.Id));
 
     TasksView WithInbox(TasksView view, IReadOnlyList<TaskGroup> listed, IReadOnlySet<Guid> nested, bool foundById,
         IReadOnlyDictionary<Guid, TaskGroupKind> ownKinds, IReadOnlyList<TaskGroup> unfolded,

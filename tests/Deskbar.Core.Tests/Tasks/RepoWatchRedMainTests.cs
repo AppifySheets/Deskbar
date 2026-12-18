@@ -280,7 +280,7 @@ public sealed class RepoWatchRedMainTests
         {
             [Repository] = new RedMain("main", "bad0000001", ["build", "test"], "https://run/1", Now)
             {
-                Head = "bad0000002", Owner = owner, Held = "Main is red", Told = [new StoodDown(waiter, Pr2), new StoodDown(waiter, Pr3) { Merged = true }], Landed = [Pr1.Key],
+                Head = "bad0000002", Owner = owner, Held = "Main is red", Told = [new StoodDown(waiter, Pr2), new StoodDown(waiter, Pr3) { Merged = true }], Landed = [Pr1.Key], Sharers = [Guid.NewGuid()],
             },
         };
 
@@ -455,6 +455,80 @@ public sealed class RepoWatchRedMainTests
         Assert.Contains("You own main's fix already", again.Text);
         Assert.Contains("knows of no red main in other/repo",
             RepoWatch.TakeRedMain(owned.State, board, ids[0], "other/repo").Error);
+    }
+
+    // RED MAIN WITH MORE THAN ONE CAUSE (Deskbar-reports #139): one run failed two tests, each broken by another merge.
+    // The task that takes the fix does not make the previous owner close its own fix outright: that one is told to keep
+    // it and share if its merge broke a part too. Sharing keeps the owner, takes the sharer off the waiting list, tells
+    // the owner to leave that part alone, and both hear when main is green.
+    [Fact]
+    public void ARedRunWithTwoCausesIsFixedByBothTasks()
+    {
+        var (board, ids) = Board(Pr1, Pr2, Pr3);
+        var head = new FollowedMerge(ids[0], Pr1, "merge1", Now.AddMinutes(-20)) { Base = "main" };
+        var earlier = new FollowedMerge(ids[1], Pr2, "merge2", Now.AddMinutes(-25)) { Base = "main" };
+        var run = new RunFacts("Build", "https://run/9", true, "failure");
+        var first = RepoWatch.Follow(RepoWatchState.Empty with { Following = [head, earlier] }, head, [run], Now, board: board);
+        var red = Poll(RepoWatch.Follow(first.State, earlier, [run], Now, board: board).State, board, Open(Pr3, HeadChecks.Pending, RedMain));
+        var taken = RepoWatch.TakeRedMain(red.State, board, ids[1], Maybe<string>.None).Value;
+
+        var toldBefore = Assert.Single(taken.Nudges).Text;
+        Assert.Contains("If your merge broke none of it", toldBefore);
+        Assert.Contains("task red-main share", toldBefore);
+
+        var shared = RepoWatch.TakeRedMain(taken.State, board, ids[0], Maybe<string>.None, share: true).Value;
+
+        var now = shared.State.RedMains[Repository];
+        Assert.Equal(ids[1], now.Owner.Value);
+        Assert.Equal([ids[0]], now.Sharers);
+        Assert.Equal([ids[1], ids[0]], now.Fixers);
+        Assert.DoesNotContain(now.Told, s => s.TaskId == ids[0]);
+        Assert.Contains("You fix a part of main's red now", shared.Text);
+        var owner = Assert.Single(shared.Nudges);
+        Assert.Equal(ids[1], owner.TaskId);
+        Assert.Contains($"task {ids[0].ToString()[..8]} \"Task for 1\" fixes a part of main's red", owner.Text);
+        Assert.Contains("You fix a part of main's red already", RepoWatch.TakeRedMain(shared.State, board, ids[0], Maybe<string>.None, share: true).Value.Text);
+
+        // Both fixes count as red-main fixes in the Inbox; the waiting task (Pr3's) waits on each.
+        var fixes = RedMainFixes.Of(shared.State, board);
+        Assert.Equal(new[] { ids[0], ids[1] }.Order(), fixes.Keys.Order());
+
+        var green = Poll(shared.State, board, Open(Pr3, HeadChecks.Pending, GreenMain));
+        Assert.Contains("You owned its fix", Assert.Single(green.Nudges, n => n.TaskId == ids[1]).Text);
+        Assert.Contains("You fixed a part of it", Assert.Single(green.Nudges, n => n.TaskId == ids[0]).Text);
+    }
+
+    // Sharing a red main nobody owns is taking it: someone must own the rest of the fix.
+    [Fact]
+    public void SharingARedMainNobodyOwnsTakesIt()
+    {
+        var (board, ids) = Board(Pr1, Pr2);
+        var unowned = Poll(RepoWatchState.Empty, board, Open(Pr1, HeadChecks.Pending, RedMain));
+        Assert.True(unowned.State.RedMains[Repository].Owner.HasNoValue);
+
+        var shared = RepoWatch.TakeRedMain(unowned.State, board, ids[1], Maybe<string>.None, share: true).Value;
+
+        Assert.Equal(ids[1], shared.State.RedMains[Repository].Owner.Value);
+        Assert.Empty(shared.State.RedMains[Repository].Sharers);
+        Assert.Contains("You own main's fix now", shared.Text);
+    }
+
+    // An owner that leaves flight hands the fix to a sharer before any waiting task: the sharer already works on main.
+    [Fact]
+    public void ASharerInheritsTheFixBeforeTheWaitingTasks()
+    {
+        var (board, ids) = Board(Pr1, Pr2, Pr3);
+        var state = OwnedRed(ids[0], new StoodDown(ids[2], Pr3)) is var owned
+            ? owned with { RedMains = new Dictionary<string, RedMain> { [Repository] = owned.RedMains[Repository] with { Sharers = [ids[1]] } } }
+            : owned;
+        var closed = board.SetStatus(ids[0], TaskStatus.Done, Now).Value;
+
+        var next = Poll(state, closed, Open(Pr3, HeadChecks.Pending, StillRed));
+
+        var red = next.State.RedMains[Repository];
+        Assert.Equal(ids[1], red.Owner.Value);
+        Assert.Empty(red.Sharers);
+        Assert.Contains("so you do now", Assert.Single(next.Nudges, n => n.TaskId == ids[1]).Text);
     }
 
     // A merge followed only after main was already red landed on a red main, so it is not told it may have broke it.
