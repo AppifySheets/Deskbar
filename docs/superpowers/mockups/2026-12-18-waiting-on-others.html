@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Waiting on others: a task state for when a colleague has the next move</title>
+<meta name="claude:search" content="A Deskbar mockup of a new task state, Waiting on others, for a task whose own work is finished while a colleague still has to answer or close the GitHub thread. Two placements in the tasks panel, the task page header, and the rules for how the state starts and ends.">
+<style>
+:root{--bg:#0b0d12;--ink:#eef1f6}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Segoe UI",system-ui,sans-serif}
+main{max-width:1400px;margin:auto;padding:20px 16px 48px}
+a{color:#8ab4ff}
+h1{font-size:28px;line-height:1.15;margin:6px 0 10px;font-weight:700}
+h2{font-size:19px;margin:30px 0 8px}
+p,li{max-width:92ch;color:#c9d0db}
+p{margin:0 0 8px}
+.top{font-size:13px;color:#8a94a6}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:18px;margin-top:14px;align-items:start}
+.opt h3{margin:0;font-size:17px}.opt .why{font-size:13px;color:#aab4c4;margin:2px 0 8px;min-height:60px}
+.opt.rec .pn{outline:2px solid #4dd4ff}
+.tag{display:inline-block;background:#4dd4ff;color:#06222c;font-size:12px;font-weight:600;border-radius:99px;padding:0 8px;margin-left:6px;vertical-align:2px}
+
+/* The panel, after TasksWindow.InboxLine and InboxMarks */
+.pn{background:#0f1218;border-radius:10px;padding:6px 0 10px;width:440px;max-width:100%;overflow:hidden}
+.tabs{display:flex;gap:4px;padding:4px 8px 8px;border-bottom:1px solid #1c222d}
+.tabs span{font-size:12px;padding:3px 9px;border-radius:99px;background:#171c25;color:#aab4c4}
+.tabs span.on{background:#2a3242;color:#eef1f6;font-weight:600}
+.tabs span i{font-style:normal;color:#8a94a6;margin-left:4px}
+.sec{font-size:11px;font-weight:600;color:#8a94a6;letter-spacing:.02em;margin:10px 10px 5px}
+.sec i{font-style:normal;font-weight:400;margin-left:7px;letter-spacing:0;font-size:12px}
+.sec.new{color:#d9a3ff}
+.ln{display:grid;grid-template-columns:36px 1fr auto;margin:0 6px 1px;padding:8px;border-radius:12px}
+.ln.rose{box-shadow:inset 3px 0 0 #e86a92;background:#15121a}
+.ln.fade{opacity:.45}
+.tile{width:36px;height:36px;border-radius:11px;background:#1f2531;display:grid;place-items:center;font-size:15px;color:#8a94a6}
+.tile.ask{background:#3a2c12;color:#ffc25a}
+.tile.run{background:#12283a;color:#4dd4ff}
+.tile.wait{background:#2a1d36;color:#d9a3ff}
+.mid{margin:0 11px;overflow:hidden}
+.t{font-size:13.5px;line-height:18px;font-weight:500}
+.t .who{color:#e86a92;font-weight:600;margin-right:5px}
+.s{font-size:12.5px;line-height:17px;color:#b6becc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+.s.wait{color:#d9a3ff}
+.r{font-size:12px;color:#8a94a6;text-align:right;padding-top:2px;white-space:nowrap}
+.note{font-size:12.5px;color:#8a94a6;margin:8px 12px 0}
+
+/* The task page header */
+.page{background:#0f1218;border-radius:10px;padding:14px 16px;max-width:760px;margin-top:10px}
+.page .tt{font-size:18px;font-weight:600}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 6px;align-items:center}
+.chip{font-size:12.5px;padding:3px 10px;border-radius:99px;background:#1f2531;color:#c9d0db}
+.chip.wait{background:#2a1d36;color:#e4c4ff;font-weight:600}
+.btn{font-size:12.5px;padding:4px 11px;border-radius:7px;background:#1c2330;border:1px solid #2c3546;color:#dde2ea}
+.thread{font-size:12.5px;color:#aab4c4;border-top:1px solid #1c222d;margin-top:10px;padding-top:8px}
+.thread div{margin:3px 0}
+.thread b{color:#d9a3ff;font-weight:600}
+
+table{border-collapse:collapse;margin-top:8px;max-width:1100px}
+td,th{border-top:1px solid #232a36;padding:7px 10px;text-align:left;vertical-align:top;font-size:14px;color:#c9d0db}
+th{color:#8a94a6;font-weight:600;font-size:12.5px}
+code{background:#1a1f29;border-radius:4px;padding:0 4px;font-size:13px}
+.q{background:#13202a;border-left:3px solid #4dd4ff;padding:10px 14px;border-radius:6px;margin-top:10px;max-width:92ch}
+</style></head>
+<body><main>
+<p class="top"><a href="https://deskbar.app/task#99d102ec-08d4-4a46-9cbd-8f9845d01e12">Deskbar task 99d102ec</a> · report <a href="https://github.com/AppifySheets/Deskbar-reports/issues/137">Deskbar-reports #137</a> · mockup, nothing built yet</p>
+<h1>Waiting on others</h1>
+<p>A session answered a colleague's issue. Its own work is finished, but the colleague still has to confirm or close the thread and may come back with more. Today the task can only be <b>Done</b>, which reads as "nothing left" and sits in Needs you until you close it, or <b>In progress</b>, which reads as "Claude is still working". This adds a third answer: <b>Waiting on</b> the person at the other end of the thread.</p>
+<p>The names below are made up. Colours and sizes follow the tasks panel as it is today.</p>
+
+<h2>Where the line sits</h2>
+<div class="cols">
+  <div class="opt rec">
+    <h3>A. A section of its own in the Claude tab <span class="tag">recommended</span></h3>
+    <div class="why">Shown under "Waiting for merge", the other wait on someone else, and in All. Not in Needs you and not in its count, since the move is not yours. You can see at a glance what is parked with whom.</div>
+    <div class="pn">
+      <div class="tabs"><span>Needs you<i>2</i></span><span class="on">Claude<i>9</i></span><span>Notes<i>14</i></span><span>All<i>25</i></span></div>
+      <div class="sec">Working now<i>2</i></div>
+      <div class="ln"><div class="tile run">&#9679;</div><div class="mid"><div class="t">Deploy check gaps</div><div class="s">Building Release with -warnaserror</div></div><div class="r">3m</div></div>
+      <div class="ln"><div class="tile run">&#9679;</div><div class="mid"><div class="t">Stop a command started from Run</div><div class="s">Reading the run's output</div></div><div class="r">1m</div></div>
+      <div class="sec">Waiting for merge<i>1</i></div>
+      <div class="ln"><div class="tile">&#8644;</div><div class="mid"><div class="t">Red main given to the wrong merge</div><div class="s">PR open, waits for a reviewer</div></div><div class="r">2h</div></div>
+      <div class="sec new">Waiting on others<i>2</i></div>
+      <div class="ln rose"><div class="tile wait">&#8987;</div><div class="mid"><div class="t"><span class="who">dana-k</span>Loan limit endpoint returns 500</div><div class="s wait">Waiting on dana-k · answered BackendAPITasks#16</div></div><div class="r">since 10:42</div></div>
+      <div class="ln rose"><div class="tile wait">&#8987;</div><div class="mid"><div class="t"><span class="who">ops-team</span>Rotate the staging certificate</div><div class="s wait">Waiting on ops-team · they confirm on infra#88</div></div><div class="r">yesterday</div></div>
+      <div class="sec">Idle<i>4</i></div>
+      <div class="ln"><div class="tile">&#10073;&#10073;</div><div class="mid"><div class="t">Compact task list</div><div class="s">Claude is idle</div></div><div class="r">5h</div></div>
+    </div>
+  </div>
+
+  <div class="opt">
+    <h3>B. Out of view, like a snooze</h3>
+    <div class="why">Only at the bottom of All, in each workspace, next to Snoozed, and under the status filter. Closer to what you said about a task waiting on a colleague before (Deskbar task a5dbeef0: "out of my view, until they respond"). It comes back to the Claude tab when they answer.</div>
+    <div class="pn">
+      <div class="tabs"><span>Needs you<i>2</i></span><span>Claude<i>7</i></span><span>Notes<i>14</i></span><span class="on">All<i>25</i></span></div>
+      <div class="sec">Someday<i>3</i></div>
+      <div class="ln"><div class="tile">&#9675;</div><div class="mid"><div class="t">Look at a dark tray icon</div><div class="s">Your note</div></div><div class="r">Dec 9</div></div>
+      <div class="sec new">Waiting on others<i>2</i></div>
+      <div class="ln rose fade"><div class="tile wait">&#8987;</div><div class="mid"><div class="t"><span class="who">dana-k</span>Loan limit endpoint returns 500</div><div class="s wait">Waiting on dana-k · answered BackendAPITasks#16</div></div><div class="r">since 10:42</div></div>
+      <div class="ln rose fade"><div class="tile wait">&#8987;</div><div class="mid"><div class="t"><span class="who">ops-team</span>Rotate the staging certificate</div><div class="s wait">Waiting on ops-team · they confirm on infra#88</div></div><div class="r">yesterday</div></div>
+      <div class="sec">Snoozed<i>1</i></div>
+      <div class="ln fade"><div class="tile">&#9790;</div><div class="mid"><div class="t">Store listing screenshots</div><div class="s">Snoozed until Monday</div></div><div class="r"></div></div>
+      <p class="note">The Claude tab's count drops by two: these lines are not counted there while they wait.</p>
+    </div>
+  </div>
+</div>
+
+<h2>The task page</h2>
+<p>The status reads "Waiting on dana-k" with the thread it waits on. Two buttons let you end the wait by hand.</p>
+<div class="page">
+  <div class="tt">Loan limit endpoint returns 500</div>
+  <div class="chips"><span class="chip wait">&#8987; Waiting on dana-k since 10:42</span><span class="chip">BackendAPITasks#16</span><span class="btn">Back to in progress</span><span class="btn">Done</span></div>
+  <div class="thread">
+    <div>10:41 Claude: answered on BackendAPITasks#16, the 500 came from a null limit on new accounts; fix is in PR #212.</div>
+    <div>10:42 <b>Deskbar: waiting on dana-k to confirm or close BackendAPITasks#16. Their comment wakes this task; the issue closing makes it done.</b></div>
+  </div>
+</div>
+
+<h2>How it starts and ends</h2>
+<table>
+<tr><th>When</th><th>What happens</th></tr>
+<tr><td>A session finishes its side</td><td>It runs <code>task waiting - --session &lt;id&gt;</code>, saying on stdin what the other side has to do. Refused unless the task has an open GitHub thread with someone at the other end (a colleague's issue it picked up, one it filed for a colleague, or a colleague's PR it asked on). The person comes from that thread. The briefing tells sessions to use it instead of <code>task done</code> in that case.</td></tr>
+<tr><td>You set it by hand</td><td>The status menu gets "Waiting on others", with the same rule about the thread.</td></tr>
+<tr><td>The other side comments</td><td>Back to In progress, and the session is woken with the comment. The wake already exists today; only the status change is new.</td></tr>
+<tr><td>The thread closes</td><td>Done, with a Deskbar line naming who closed it. The session is not woken: its work was already finished. If a comment came with the close, it is woken as above.</td></tr>
+<tr><td>You comment on the task</td><td>Back to In progress, as a reply to a question does today.</td></tr>
+<tr><td>You close the task</td><td>Closed, as any task.</td></tr>
+</table>
+
+<h2>A real status, not a flag</h2>
+<p>I would add it as a fifth status beside In progress, Waiting on you and Done, rather than a mark on one of them. A flag on In progress would still look like running work to the parts that resume sessions after a restart, and a flag on Done would still sit in Needs you's Finished block asking you to close it, which is the problem in the report. A status also gives the filter and <code>task list</code> a word for it. The cost is a wider change: every place that reads the status has to say what this one means, which I would do in one pull request with tests.</p>
+
+<div class="q">Which placement, A or B? Anything to change in the rules above before I build it?</div>
+</main></body></html>
