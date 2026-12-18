@@ -1103,6 +1103,27 @@ public sealed class RepoWatchRedMainTests
         Assert.Empty(Poll(red.State, board, redAgain).Nudges);
     }
 
+    // Review finding: a head that never runs the red check again (a docs-only merge last in a burst skips the build) must
+    // not leave a merge onto the red main untold. After OntoWait it hears that its release waits, without the hint, since
+    // no red run is known to have tested it.
+    [Theory]
+    [InlineData(10, false)]
+    [InlineData(40, true)]
+    public void AMergeOntoTheRedMainIsToldAnywayOnceItWaitedLongEnough(int minutesAgo, bool told)
+    {
+        var (board, ids) = Board(Pr1, Pr2);
+        var skipped = MainAt("docs000001", ("plan", CheckState.Passed));
+        var merge = Merged(Pr2, Now.AddMinutes(-minutesAgo), "merge00002", ("build", CheckState.Other)) with { Main = skipped };
+
+        var step = Poll(OwnedRed(ids[0]), board, merge);
+
+        Assert.Equal(told, step.Nudges.Any(n => n.TaskId == ids[1]));
+        if (!told) return;
+        var text = Assert.Single(step.Nudges, n => n.TaskId == ids[1]).Text;
+        Assert.Contains("Deskbar #2 merged onto that red main, so its release waits until main is green again", text);
+        Assert.DoesNotContain("Your merge landed after main went red", text);
+    }
+
     // The owner's "still red after your fix" no longer tells it to fix what another merge broke (task 60b2b3bd): a merge
     // onto the red main is told how to take its own break, and the owner leaves it to that task once it does.
     [Fact]
@@ -1136,17 +1157,19 @@ public sealed class RepoWatchRedMainTests
         Assert.Equal(followed, step.Nudges.Any(n => n.TaskId == ids[1] && n.Text.Contains("its release waits")));
     }
 
-    // Review finding: a waiter told about its open pull request, which then merges onto the red main, hears nothing more
-    // now, and at green is told to carry on after its merge rather than to rerun a merged pull request's checks.
+    // Review finding: a waiter told about its open pull request, which then merges onto the red main, is asked once to check
+    // whether its merge broke what fails now (task 60b2b3bd: it was only told to compare its pull request's failure), and
+    // at green is told to carry on after its merge rather than to rerun a merged pull request's checks.
     [Fact]
-    public void AnOpenWaiterWhoseMergeLandsIsToldToCarryOnAtGreen()
+    public void AnOpenWaiterWhoseMergeLandsIsAskedToCheckAndToldToCarryOnAtGreen()
     {
         var (board, ids) = Board(Pr1, Pr2);
         var merge = Merged(Pr2, Now.AddMinutes(-5), "merge00002") with { Main = StillRed };
 
         var red = Poll(OwnedRed(ids[0], new StoodDown(ids[1], Pr2)), board, merge);
-        Assert.DoesNotContain(red.Nudges, n => n.TaskId == ids[1]);
+        Assert.Contains("Your merge landed after main went red", Assert.Single(red.Nudges, n => n.TaskId == ids[1]).Text);
         Assert.Equal([new StoodDown(ids[1], Pr2) { Merged = true }], red.State.RedMains[Repository].Told);
+        Assert.Empty(Poll(red.State, board, merge).Nudges);
 
         var green = Poll(red.State, board, merge with { Main = GreenMain });
         Assert.Contains("Deskbar #2 is merged, so the green main carries it", Assert.Single(green.Nudges, n => n.TaskId == ids[1]).Text);
