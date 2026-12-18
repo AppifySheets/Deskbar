@@ -34,6 +34,71 @@ public sealed partial class TasksBoard
         return summary with { AssistantSays = says, AssistantAsks = permission || record.Question is not null, AssistantUnread = record.Unread };
     }
 
+    // CLOSE FINISHED ON A PROJECT'S LINE (Deskbar task d1e06aa0, Petre: "add a button to close all done, finished, not
+    // pinned, not waiting tasks"). Core picks the tasks (InboxProjects.ClosesWithFinished); the board closes them the way a
+    // tick closes one (Close), so each keeps the usual undo window. The project is usually folded, its lines out of sight,
+    // so the row offers its own Undo while what the press closed is still in its undo window.
+    //
+    // WHICH TASKS THE UNDO IS FOR: the ones this project's press closed, remembered in closedByFinished, and only while
+    // each is still pending. Not read back from Core's list (review finding): Core sees the real board, where a task just
+    // closed is Closed already, so it drops out of FinishedToClose at once and could never be found there again.
+    readonly Dictionary<Guid, IReadOnlyList<Guid>> closedByFinished = [];
+
+    // The project's summary with Close finished's count and Undo as the board knows them (see the comment above):
+    //   * Closing: what its last press closed, still in the undo window;
+    //   * FinishedToClose without a task the press would skip anyway, so the count never promises a close that does not
+    //     happen (review finding: a Done parent whose open subtask holds its close, CloseHeldByCount, was counted, and the
+    //     button pressed did nothing).
+    InboxProjectSummary WithClosing(InboxProjectSummary summary)
+    {
+        var closing = closedByFinished.GetValueOrDefault(summary.Project, []).Where(pendingCloses.ContainsKey).ToArray();
+        if (closing.Length == 0) closedByFinished.Remove(summary.Project);
+        var rest = summary.FinishedToClose.Where(id => !pendingCloses.ContainsKey(id) && tasks.Board.CloseHeldByCount(id) == 0).ToArray();
+        return summary with
+        {
+            FinishedToClose = rest,
+            Closing = closing,
+            Actions = summary.Actions.Select(a => a.Kind == ProjectActionKind.CloseFinished ? a with { Count = rest.Length } : a).ToArray(),
+        };
+    }
+
+    /// <summary>
+    /// A project line's Close finished (Deskbar task d1e06aa0): closes each of <paramref name="ids"/>, with its undo
+    /// window, skipping any the board would refuse or ask about first (see the comment).
+    /// </summary>
+    // A tick on one task may open a menu instead of closing (Close: a task Claude still works on, one not finished, a
+    // parent with an open subtask). A bulk press asks nothing: those are left as they are, and so is anything that moved
+    // on since the row was drawn (no longer Done, pinned meanwhile, already closing). The filter runs per task after the
+    // previous close, so a done subtask its parent's close already carried is seen closed and skipped. The rest close one
+    // by one through Close; its own report of each is overwritten by one report of them all at the end, so a refusal in
+    // the middle is not wiped by the success after it (review finding).
+    public Result CloseFinished(Guid project, IReadOnlyList<Guid> ids)
+    {
+        var results = ids.Distinct()
+            .Select(id => tasks.Board.Tasks.FirstOrDefault(t => t.Id == id))
+            .Where(task => task is { IsOpen: true, Status: TaskStatus.Done, PinnedOnTop: false }
+                && !pendingCloses.ContainsKey(task.Id)
+                && tasks.Board.CloseHeldByCount(task.Id) == 0
+                && !TaskBoard.ClaudeStillWorking(task)
+                && !tasks.Unfinished(task))
+            .Select(task => (task!.Id, Closed: Close(task.Id)))
+            .ToArray();
+        // Every task the press closed (a refused one stays open and has no undo window).
+        closedByFinished[project] = results.Where(r => r.Closed.IsSuccess).Select(r => r.Id).ToArray();
+        var combined = Result.Combine(results.Select(r => r.Closed).ToArray());
+        // Redrawn once more so the row's Undo shows (Close's own redraws ran before closedByFinished was set).
+        Refresh();
+        return Report(combined);
+    }
+
+    /// <summary>The Undo beside Close finished (Deskbar task d1e06aa0): every task its press closed that is still in its undo window comes back.</summary>
+    public Result UndoClosing(Guid project)
+    {
+        var ids = closedByFinished.GetValueOrDefault(project, []).Where(pendingCloses.ContainsKey).ToArray();
+        closedByFinished.Remove(project);
+        return Report(Result.Combine(ids.Select(Undo).ToArray()));
+    }
+
     // The Inbox is on show: chosen, and Stats is not over it.
     bool InboxShown => PanelState.Inbox && !statsShown;
 
@@ -307,7 +372,7 @@ public sealed partial class TasksBoard
                 ? InboxProjects.Summaries(inbox.Lines, id => byId.TryGetValue(id, out var task) ? task : Maybe<TaskItem>.None, projects,
                     // The assistants' own do-next lists (step 2, `task project-next`), only today's.
                     nextOf: id => InboxProjects.CurrentNext(manager.State.ProjectNext?.GetValueOrDefault(id), DateOnly.FromDateTime(DateTime.Now)))
-                    .Select(WithAssistant).ToArray()
+                    .Select(WithAssistant).Select(WithClosing).ToArray()
                 : [],
             ProjectOfWorkspace = byProject
                 ? projects.SelectMany(p => p.Workspaces.Select(w => (w, p.Id))).DistinctBy(x => x.w).ToDictionary(x => x.w, x => x.Id)

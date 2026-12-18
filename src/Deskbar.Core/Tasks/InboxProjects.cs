@@ -26,7 +26,8 @@ namespace Deskbar.Core.Tasks;
 // "existing per-task pins still work". The Recent tab keeps its own flat list (InboxRecent).
 //
 // THE ACTIONS ROW ("it should also have frequently used actions accessible all the time - generate merge commands"): a
-// list of ProjectAction, drawn as buttons on the project's line: the assistant's two (step 2). Each action is always on
+// list of ProjectAction, drawn as buttons on the project's line: the assistant's two (step 2), and Close finished (Deskbar
+// task d1e06aa0), which closes the project's finished tasks that are not pinned and wait on nothing. Each action is always on
 // the row, so the row does not jump around. Step 1's Merge commands button left the row on 2026-12-16 (Petre: "make this
 // a skill, userlevel, for each repo, instead of this button"): Deskbar writes it as the user's merge-commands skill
 // (ClaudeSkill.MergeCommandsText), which prints the same list for the repo a session works in (`task merge-commands`).
@@ -106,10 +107,18 @@ public static class InboxProjects
             .Select(x => (x.Line, Task: x.Task.Value, Section: x.Section.Value, Project: x.Task.Value.WorkspaceId.Bind(projectOf)))
             .Where(x => x.Project.HasValue)
             .ToArray();
+        // The finished tasks Close finished would close (see FinishedToClose): its own count on the row, by project.
+        var finished = lines.DistinctBy(l => l.Id)
+            .Select(line => (Line: line, Task: taskOf(line.Id)))
+            .Where(x => x.Task.HasValue && ClosesWithFinished(x.Line, x.Task.Value))
+            .Select(x => (x.Line.Id, Project: x.Task.Value.WorkspaceId.Bind(projectOf)))
+            .Where(x => x.Project.HasValue)
+            .ToArray();
         return projects.Select(project =>
         {
             // In the Inbox's section order; inside a section the lines' own order (OrderBy is stable).
             var mine = waiting.Where(x => x.Project.Value == project.Id).OrderBy(x => x.Section).ToArray();
+            var toClose = finished.Where(x => x.Project.Value == project.Id).Select(x => x.Id).ToArray();
             return new InboxProjectSummary(project.Id, project.Name,
                 mine.Count(x => x.Section is InboxSection.Permissions or InboxSection.Questions or InboxSection.WentQuiet),
                 mine.Count(x => x.Section is InboxSection.Merges or InboxSection.FixesRedMain),
@@ -120,10 +129,35 @@ public static class InboxProjects
                 [
                     new ProjectAction(ProjectActionKind.Assistant, "Assistant", 0),
                     new ProjectAction(ProjectActionKind.WhatElse, "What else do I need to do here", 0),
+                    // Deskbar task d1e06aa0: closes the project's finished tasks in one press; its count is how many.
+                    new ProjectAction(ProjectActionKind.CloseFinished, CloseFinishedLabel, toClose.Length),
                 ],
-                (nextOf ?? (_ => Maybe<ProjectNext>.None))(project.Id));
+                (nextOf ?? (_ => Maybe<ProjectNext>.None))(project.Id))
+            {
+                FinishedToClose = toClose,
+            };
         }).ToArray();
     }
+
+    /// <summary>The label of the project line's Close finished action.</summary>
+    public const string CloseFinishedLabel = "Close finished";
+
+    /// <summary>
+    /// Whether the project line's Close finished closes this line's task (Deskbar task d1e06aa0, Petre: "add a button to
+    /// close all done, finished, not pinned, not waiting tasks"): its mark is the plain Finished one, and it is not pinned.
+    /// </summary>
+    // WHY THE MARK DECIDES. The Finished mark (InboxTabs.MarkOf) is given only to a Done task that is not closed, not
+    // snoozed, asks no permission, has no turn under way (DoneAtWork, and the turn override in InboxTabs) and whose change
+    // is running already. The other Done marks are left out on purpose, as "not waiting":
+    //   * FinishedNotRunning: merged, but its release or deploy is still to come, so it still waits on that;
+    //   * DeployUnchecked: its session said it cannot tell whether it was deployed, so it waits on him to look;
+    //   * Working: Claude is at it right now.
+    // A pinned task (TaskItem.PinnedOnTop) stays even when finished: a pin is his own "keep this in view", and a task with
+    // others is pinned by its first thread (TaskBoard.AddIssue), so neither is swept away by a bulk press. The mark is the
+    // task's own wherever the line is drawn, so a finished subtask under its parent counts too (TasksBoard.CloseFinished
+    // still skips any task the board would refuse or ask about, such as a parent with an open subtask).
+    public static bool ClosesWithFinished(InboxLine line, TaskItem task) =>
+        line.Mark == InboxMark.Finished && task.Status == TaskStatus.Done && !task.PinnedOnTop;
 
     /// <summary>
     /// The assistant's do-next list while it is current: written on <paramref name="today"/>, the local day. A list from an
@@ -158,6 +192,18 @@ public sealed record InboxProjectSummary(Guid Project, string Name, int Question
 
     /// <summary>Everything that waits on him in the project.</summary>
     public int Waiting => Questions + Merges + Deploys;
+
+    /// <summary>
+    /// Deskbar task d1e06aa0: the project's tasks its Close finished action closes (InboxProjects.ClosesWithFinished), in
+    /// the lines' order. The app takes out any its press would skip (TasksBoard.WithClosing).
+    /// </summary>
+    public IReadOnlyList<Guid> FinishedToClose { get; init; } = [];
+
+    /// <summary>
+    /// Deskbar task d1e06aa0: the tasks the project's last Close finished closed that are still in their undo window,
+    /// filled by the app (TasksBoard.WithClosing); the row offers Undo for them while there are any.
+    /// </summary>
+    public IReadOnlyList<Guid> Closing { get; init; } = [];
 }
 
 /// <summary>
@@ -171,6 +217,12 @@ public enum ProjectActionKind
 
     /// <summary>Step 2: asks the project's assistant what else the user needs to do; its answer shows on the line.</summary>
     WhatElse,
+
+    /// <summary>
+    /// Deskbar task d1e06aa0: closes every finished task of the project that is not pinned and waits on nothing
+    /// (InboxProjects.ClosesWithFinished), each with the usual undo window. Its count is how many it would close.
+    /// </summary>
+    CloseFinished,
 }
 
 /// <summary>An action on a project's line: what it does, its label, and the count shown beside it (0 draws it quiet).</summary>

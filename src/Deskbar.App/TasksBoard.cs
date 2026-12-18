@@ -727,6 +727,9 @@ public sealed partial class TasksBoard : IDisposable
             // A project line's assistant actions (step 2 of the project assistant design; App.OpenAssistant, AskAssistant).
             OpenAssistant = id => Report(OpenAssistant?.Invoke(id) ?? Result.Failure("The assistant is not available.")),
             AskAssistant = id => Report(AskAssistant?.Invoke(id) ?? Result.Failure("The assistant is not available.")),
+            // A project line's Close finished and its Undo (Deskbar task d1e06aa0; TasksBoard.Inbox.cs).
+            CloseFinished = (project, ids) => CloseFinished(project, ids),
+            UndoClosing = project => UndoClosing(project),
             // The Inbox's "Open in windows" checkbox (task 2d8215a1; OpenTasksInWindows).
             OpenTasksInWindows = OpenTasksInWindows,
             // The Inbox's "Claude lines on the bar" checkbox (task a0dabf4c; ShowClaudeLinesOnBar).
@@ -4463,6 +4466,12 @@ internal sealed partial record TasksWindowActions(
 
     /// <summary>Step 2: a project line's "What else do I need to do here", by the project's id.</summary>
     public Action<Guid>? AskAssistant { get; init; }
+
+    /// <summary>Deskbar task d1e06aa0: a project line's Close finished, the project and the tasks it closes (TasksBoard.CloseFinished).</summary>
+    public Action<Guid, IReadOnlyList<Guid>>? CloseFinished { get; init; }
+
+    /// <summary>Deskbar task d1e06aa0: the Undo beside it, by the project's id (TasksBoard.UndoClosing).</summary>
+    public Action<Guid>? UndoClosing { get; init; }
 
     /// <summary>The Inbox's "Open in windows" checkbox (task 2d8215a1): true opens tasks in windows of their own, false as pages in the panel. None, no checkbox.</summary>
     public Action<bool>? OpenTasksInWindows { get; init; }
