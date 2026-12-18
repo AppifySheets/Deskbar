@@ -75,7 +75,8 @@ public partial class TasksWindow
         // with no text (a long note) is a row taller than it was, the price of a title that never moves on hover.
         var text = InboxText(row, line);
         var chipRow = new DockPanel { LastChildFill = text is not null };
-        var chip = (FrameworkElement)WithHostChip(row, InboxChip(row));
+        // Both chips take this line's own click guard (LineGuard, Deskbar task 1e599374), as the hover buttons do.
+        var chip = (FrameworkElement)WithHostChip(row, InboxChip(row, LineGuard(row.Id)), LineGuard(row.Id));
         DockPanel.SetDock(chip, Dock.Right);
         chipRow.Children.Add(chip);
         if (text is not null) chipRow.Children.Add(text);
@@ -360,11 +361,12 @@ public partial class TasksWindow
     // session runs on a paired server says so with that server's machine name, left of the workspace chip, and a click lists
     // only the tasks running there (TasksBoard.ShowOnServer). The two chips go to KeepChipClearOfButtons as one element,
     // so the hover buttons push both alike. A line with no hosted session gets the workspace chip alone, unchanged.
-    UIElement WithHostChip(TaskRowView row, UIElement place)
+    // `ignoredWhen`: the server chip's click guard, the line's own (LineGuard).
+    UIElement WithHostChip(TaskRowView row, UIElement place, Func<bool> ignoredWhen)
     {
         if (row.Host.HasNoValue || row.HostMachine is not { } machine) return place;
         var pair = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        pair.Children.Add(HostChip(row.Host.Value, machine, row.Closing, new Thickness(8, 0, 0, 0)));
+        pair.Children.Add(HostChip(row.Host.Value, machine, row.Closing, new Thickness(8, 0, 0, 0), ignoredWhen: ignoredWhen));
         pair.Children.Add(place);
         return pair;
     }
@@ -374,7 +376,8 @@ public partial class TasksWindow
     // BRIGHT (Deskbar task f5789254, "bright, everywhere"): a live chip is cyan on a cyan tint (InboxLook.ServerCyan), so the
     // machine a session runs on stands out on every line; a quiet one (an ended session, a line in its undo window) keeps
     // the grey outline, because it runs nowhere now. fontSize: 11 on lines, the page's header passes its state words' 12.
-    internal FrameworkElement HostChip(Guid host, string machine, bool quiet, Thickness margin, double fontSize = 11)
+    // `ignoredWhen`: the click guard, the whole list's (ClickIgnored) unless a line passes its own (LineGuard).
+    internal FrameworkElement HostChip(Guid host, string machine, bool quiet, Thickness margin, double fontSize = 11, Func<bool>? ignoredWhen = null)
     {
         var name = Text(machine, fontSize, quiet ? InboxLook.Ink2 : InboxLook.ServerCyan);
         var tip = $"Runs on {machine}. Click to list only the tasks running there.";
@@ -387,7 +390,7 @@ public partial class TasksWindow
                 BorderBrush = edge, Background = fill, Margin = margin, VerticalAlignment = VerticalAlignment.Center, ToolTip = $"Runs on {machine}",
             };
         var chip = InboxButton(name, HostChipName, () => Actions?.ShowOnServer?.Invoke(host), new Thickness(6, 0, 6, 0),
-            fill, 9, edge, ClickIgnored);
+            fill, 9, edge, ignoredWhen ?? ClickIgnored);
         chip.Margin = margin;
         chip.VerticalAlignment = VerticalAlignment.Center;
         chip.ToolTip = tip;
@@ -395,7 +398,8 @@ public partial class TasksWindow
     }
 
     // The workspace chip: the full name and a dot in its colour, in a quiet pill; a click opens the move menu.
-    UIElement InboxChip(TaskRowView row)
+    // `ignoredWhen`: its click guard, the whole list's (ClickIgnored) on a page, the line's own (LineGuard) on a line.
+    UIElement InboxChip(TaskRowView row, Func<bool>? ignoredWhen = null)
     {
         var named = row.Place.Workspace.HasValue;
         var pill = new StackPanel { Orientation = Orientation.Horizontal };
@@ -412,7 +416,7 @@ public partial class TasksWindow
             return new Border { Child = pill, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         Button? chip = null;
         chip = InboxButton(pill, PlaceChipName, () => OpenMoveMenu(row.Id, row.Place.Workspace, chip), new Thickness(7, 0, 8, 0),
-            InboxLook.Surface, 10, InboxLook.StrongLine, ClickIgnored);
+            InboxLook.Surface, 10, InboxLook.StrongLine, ignoredWhen ?? ClickIgnored);
         chip.Margin = new Thickness(8, 0, 0, 0);
         chip.VerticalAlignment = VerticalAlignment.Center;
         chip.ToolTip = $"{row.Place.Name}: move it to another workspace";
@@ -585,14 +589,22 @@ public partial class TasksWindow
 
     // The buttons over the line's right end while the pointer is on it or it is selected (spec, "A line"): each calls
     // what the List's line or its menu calls.
+    //
+    // EACH TAKES THE LINE'S OWN CLICK GUARD (LineGuard, Deskbar task 1e599374; Petre: "clicking the pin button does nothing,
+    // i think other do nothing too. clicking in general on tasks is flaky"). They took the whole list's guard
+    // (ClickIgnored), which drops a click for half a second after ANY line on show moved. With sessions at work some line
+    // moves every few seconds, so Pin, Snooze, Close and the rest lost clicks on a line that had not moved at all, with no
+    // trace line to show it. The line's own click had the same fault and was moved to its own guard (LineClickIgnored,
+    // task 929c1ed3); the buttons sit on the same line, so they move only when it does and take the same guard.
     FrameworkElement LineButtonsOf(TaskRowView row)
     {
         var strip = new StackPanel { Orientation = Orientation.Horizontal };
         var open = row.Status != TaskStatus.Closed && !row.Closing;
+        var guard = LineGuard(row.Id);
         void Add(string icon, string name, Action<Button> press, string tip)
         {
             Button? button = null;
-            button = GlyphButton(icon, name, () => press(button!), tip, size: 26, ignoredWhen: ClickIgnored);
+            button = GlyphButton(icon, name, () => press(button!), tip, size: 26, ignoredWhen: guard);
             strip.Children.Add(button);
         }
         if (OpensClaude(row)) Add("terminal", OpenClaudeText, _ => Actions?.Go(row.Id), "Go to this task's Claude session, resuming it first if it has ended");

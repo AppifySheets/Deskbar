@@ -392,6 +392,11 @@ public partial class TasksWindow : Window
     // last half second (LineMovedLately).
     bool LineClickIgnored(Guid id) => DoubleClickIgnored() || LineMovedLately(id);
 
+    // The same guard as a button's `ignoredWhen`, for the buttons and chips drawn on an Inbox line (LineButtonsOf,
+    // InboxChip, HostChip; Deskbar task 1e599374): they move only when their line does. Only for a line in the notes
+    // (NoteLinesMoved); an id the notes do not cover falls back to the whole list's change (LineMovedLately).
+    Func<bool> LineGuard(Guid id) => () => LineClickIgnored(id);
+
     // Whether a line moved in the last half second (NoteLinesMoved). A line the notes do not cover (a subtask's line drawn
     // inside its parent's thread) takes the whole list's change instead, as every click did before.
     bool LineMovedLately(Guid id) =>
@@ -4649,7 +4654,13 @@ public partial class TasksWindow : Window
         {
             // Inside a line, a small button's click must not also go to the line.
             e.Handled = true;
-            if (ignoredWhen?.Invoke() == true) return;
+            if (ignoredWhen?.Invoke() == true)
+            {
+                // Named in the trace, as a dropped line click is (Deskbar task 1e599374): a button that "does nothing"
+                // was a click the guard dropped, and until this line nothing recorded it.
+                if (ClickTrace.On) ClickTrace.Write($"tasks window: button click dropped (guard) {name}");
+                return;
+            }
             press();
         };
         return button;

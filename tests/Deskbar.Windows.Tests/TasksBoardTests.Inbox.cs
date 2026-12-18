@@ -908,6 +908,30 @@ public partial class TasksBoardTests
         Assert.Equal(lines[0], t.Window.InboxPageShown);
     });
 
+    // Deskbar task 1e599374 ("clicking the pin button does nothing, i think other do nothing too"): a line's own buttons
+    // take the line's guard too. Right after a line BELOW it changed, the pin button of a line that sat still pins its
+    // task; the same button on the line that slid up waits out the half second. Fails on the whole list's guard.
+    [Fact]
+    public void A_pin_button_on_a_line_that_did_not_move_pins_right_after_a_change_below_it() => StaThread.Run(() =>
+    {
+        var clock = ClickStart;
+        using var t = Build(clickClock: () => clock);
+        new[] { "Buy stamps", "Call the bank", "Water the plants", "Return the book" }.ToList().ForEach(title => t.Tasks.AddNote(title, t.Gepha));
+        t.Controller.Show();
+        ChooseInbox(t);
+        t.Window.ChooseInboxTab(InboxTab.Notes);
+        var lines = t.Window.Keys.ToArray();
+        Assert.True(lines.Length >= 3, $"{lines.Length} lines on show");
+        clock = clock.AddSeconds(2);
+
+        Assert.True(t.Tasks.Snooze(lines[1], DateTimeOffset.Now.AddDays(2)).IsSuccess);
+        Assert.Equal(lines[2], t.Window.Keys[1]);
+        Click(ButtonNamed(LineOf(t.Window, lines[2]), TasksWindow.PinToTopText));
+        Assert.False(t.Tasks.Board.Tasks.Single(x => x.Id == lines[2]).PinnedOnTop);
+        Click(ButtonNamed(LineOf(t.Window, lines[0]), TasksWindow.PinToTopText));
+        Assert.True(t.Tasks.Board.Tasks.Single(x => x.Id == lines[0]).PinnedOnTop);
+    });
+
     // Criterion 7, its list half: a click picks the task and opens its page; a double-click goes to its workspace.
     [Fact]
     public void A_click_opens_the_tasks_page_and_a_double_click_goes_there() => StaThread.Run(() =>
