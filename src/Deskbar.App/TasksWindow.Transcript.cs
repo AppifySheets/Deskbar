@@ -212,6 +212,8 @@ public partial class TasksWindow
         var scroller = pageScroller;
         // What the page is held at wins over where the scroller is now: a stream that was empty has pulled its offset to the top.
         var pinned = pageHold is { } held ? held.AtEnd : scroller is null || AtPageEnd(scroller.VerticalOffset, scroller.ScrollableHeight);
+        // The page's size before the news, to tell below whether a page held at its end moved (pageMovedAt).
+        var sizeWas = scroller is null ? default : (scroller.ExtentHeight, scroller.ViewportHeight);
         stream.Apply(transcript.Latest?.Items ?? [], NoteOf(transcript), transcript.Source.Kind == ChatSourceKind.Live, transcript.Latest?.Progress);
         // The working line and to-do card above the box follow every page that has them, the manager's too (task 0ee8fd8a,
         // the owner: "manager working should show as do the regular tasks"; ManagerBoxArea docks it there). The Terminal
@@ -242,6 +244,10 @@ public partial class TasksWindow
         {
             scroller.UpdateLayout();
             scroller.ScrollToEnd();
+            // A page held at its end that grew (new steps) or whose docked parts changed height (the working line, the
+            // to-do card) slides everything on it, so its buttons take their half second from now (pageMovedAt, Deskbar
+            // task 3593544c), as they do after a redraw that moved the page. A poll that brought nothing moves nothing.
+            if ((scroller.ExtentHeight, scroller.ViewportHeight) != sizeWas) pageMovedAt = ClickClock();
         }
     }
 

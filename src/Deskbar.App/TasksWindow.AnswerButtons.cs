@@ -14,7 +14,8 @@ namespace Deskbar.App;
 // A CLICK posts that answer as the user's comment (TasksBoard.AnswerWithOption), passing the very list the button was
 // drawn from, so a click on buttons a newer question has replaced is refused instead of answering the wrong question; the
 // refusal is one line under the buttons. The page's guard after a redraw applies (ClickIgnored), so a click meant for
-// something the redraw moved does not land on an answer.
+// something the redraw moved does not land on an answer. Only the PAGE's moves start it (pageMovedAt, Deskbar task
+// 3593544c): the list's lines moving behind the page used to, and a click on an answer took three tries.
 //
 // THE LOOK: a rounded, edged button per answer, its text in full and wrapped inside the button, never cut (an answer is at
 // most AnswerOptions' limit, 40 characters, which fits on one line of a narrow panel); the buttons wrap onto more rows
