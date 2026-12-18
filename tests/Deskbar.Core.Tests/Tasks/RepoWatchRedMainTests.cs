@@ -902,13 +902,17 @@ public sealed class RepoWatchRedMainTests
     // --- A RUN THAT ABORTS ITSELF (task 3a29edc2, report #85) -------------------------------------------------------------
 
     [Fact]
-    public void QueryAsksForStepsOnMainsHeadOnly()
+    public void QueryAsksForStepsOnMainsLastCommitsOnly()
     {
         var query = RepoWatch.Query([Pr1]);
         Assert.Contains("defaultBranchRef { name target { oid ... on Commit { statusCheckRollup { contexts(first: 50) { nodes { __typename "
             + "... on CheckRun { name status conclusion detailsUrl steps(first: 50) { nodes { conclusion } } }", query);
-        // One steps connection only: the merge commits' checks do not ask for steps (GraphQL cost 1 to 8, measured).
-        Assert.Equal(1, query.Split("steps(").Length - 1);
+        // The commits below the head (task b2b6e226), at the size measured to keep the query at 1 point.
+        Assert.Contains("history(first: 4) { nodes { oid statusCheckRollup { contexts(first: 15) { nodes { __typename "
+            + "... on CheckRun { name status conclusion detailsUrl steps(first: 50) { nodes { conclusion } } }", query);
+        // Two steps connections only, main's head and its history: the merge commits' checks do not ask for steps (GraphQL
+        // cost 1 to 8, measured).
+        Assert.Equal(2, query.Split("steps(").Length - 1);
     }
 
     // The shape measured on personalized-health's run 49083336923 (2026-12-13): the tests job CANCELLED with its Test step
@@ -952,6 +956,92 @@ public sealed class RepoWatchRedMainTests
 
         Assert.Equal([new MainCheck("tests / Tests", "https://x/tests", CheckState.Failed)], facts[0].MergeChecks);
         Assert.Equal([new MainCheck("tests / Tests", "https://x/old", CheckState.Passed)], facts[1].MergeChecks);
+    }
+
+    // --- A HEAD THAT DID NOT RUN THE BUILD (task b2b6e226) -------------------------------------------------------------
+
+    // personalized-health on 2026-12-18 (shapes cut down from the answer for 6d89721f and 48b489f6): main's head is a
+    // rules-only merge, #1752, that ran no Build, only "Prune staged images"; the commit below it, the owner's fix #1749,
+    // has the tests job that aborted itself after its Test step failed.
+    const string DocsOnlyHeadOnARedBuild = """
+        {"data":{"repository":{
+        "p1":{"state":"MERGED","mergeable":"UNKNOWN","baseRefName":"main","baseRef":{"target":{"oid":"6d89721f"}},
+        "createdAt":"2026-12-18T07:59:44Z","mergedAt":"2026-12-18T08:37:58Z","mergeCommit":{"oid":"48b489f6","statusCheckRollup":{"contexts":{"nodes":[
+        {"__typename":"CheckRun","name":"tests / Tests","status":"COMPLETED","conclusion":"CANCELLED","detailsUrl":"https://x/tests"}]}}}},
+        "p2":{"state":"MERGED","mergeable":"UNKNOWN","baseRefName":"main","baseRef":{"target":{"oid":"6d89721f"}},
+        "createdAt":"2026-12-18T08:30:00Z","mergedAt":"2026-12-18T08:38:01Z","mergeCommit":{"oid":"6d89721f","statusCheckRollup":{"contexts":{"nodes":[
+        {"__typename":"CheckRun","name":"Prune staged images","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://x/prune"}]}}}},
+        "defaultBranchRef":{"name":"main","target":{"oid":"6d89721f",
+        "statusCheckRollup":{"contexts":{"nodes":[
+        {"__typename":"CheckRun","name":"Prune staged images","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://x/prune","steps":{"nodes":[{"conclusion":"SUCCESS"}]}}]}},
+        "history":{"nodes":[
+        {"oid":"6d89721f","statusCheckRollup":{"contexts":{"nodes":[
+        {"__typename":"CheckRun","name":"Prune staged images","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://x/prune","steps":{"nodes":[{"conclusion":"SUCCESS"}]}}]}}},
+        {"oid":"48b489f6","statusCheckRollup":{"contexts":{"nodes":[
+        {"__typename":"CheckRun","name":"Changes","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://x/changes","steps":{"nodes":[{"conclusion":"SUCCESS"}]}},
+        {"__typename":"CheckRun","name":"tests / Tests","status":"COMPLETED","conclusion":"CANCELLED","detailsUrl":"https://x/tests","steps":{"nodes":[{"conclusion":"SUCCESS"},{"conclusion":"FAILURE"}]}}]}}},
+        {"oid":"df5d47b8","statusCheckRollup":{"contexts":{"nodes":[
+        {"__typename":"CheckRun","name":"Changes","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://x/older-changes","steps":{"nodes":[{"conclusion":"SUCCESS"}]}},
+        {"__typename":"CheckRun","name":"tests / Tests","status":"COMPLETED","conclusion":"CANCELLED","detailsUrl":"https://x/older-tests","steps":{"nodes":[{"conclusion":"FAILURE"}]}}]}}},
+        {"oid":"7ed7bd6b","statusCheckRollup":null}]}}}}}}
+        """;
+
+    // A check the head did not run is the nearest commit's below it that ran it: main is red, on the newer run's job, and
+    // the head's own checks come first. Each merge keeps its own commit's checks: the docs-only head is not red, the fix's
+    // merge commit is, read with its steps.
+    [Fact]
+    public void ACheckTheHeadDidNotRunComesFromTheCommitBelow()
+    {
+        var facts = RepoWatch.ParseRepository([Pr1, Pr2], DocsOnlyHeadOnARedBuild).Value;
+        var main = facts[0].Main.Value;
+
+        Assert.Equal("6d89721f", main.Head);
+        Assert.Equal(
+            [
+                new MainCheck("Prune staged images", "https://x/prune", CheckState.Passed),
+                new MainCheck("Changes", "https://x/changes", CheckState.Passed),
+                new MainCheck("tests / Tests", "https://x/tests", CheckState.Failed),
+            ],
+            main.Checks);
+        Assert.Equal(["6d89721f", "48b489f6", "df5d47b8", "7ed7bd6b"], main.Recent.Select(c => c.Oid));
+        Assert.Equal([new MainCheck("tests / Tests", "https://x/tests", CheckState.Failed)], facts[0].MergeChecks.Where(c => c.Name == "tests / Tests"));
+        Assert.Equal([new MainCheck("Prune staged images", "https://x/prune", CheckState.Passed)], facts[1].MergeChecks);
+    }
+
+    // The case itself: main red since an earlier run, owned by the task whose fix (#1749 here Pr1) then merged, with a
+    // docs-only merge on top. The poll now sees the fix's run fail and tells the owner at once that main is still red after
+    // its fix, instead of waiting for the next Build (74 minutes on 2026-12-18).
+    [Fact]
+    public void TheOwnerHearsMainIsStillRedWhenADocsOnlyMergeSitsOnItsFix()
+    {
+        var (board, ids) = Board(Pr1);
+        var facts = RepoWatch.ParseRepository([Pr1], DocsOnlyHeadOnARedBuild).Value;
+        var state = RepoWatchState.Empty with
+        {
+            LastSuccess = new Dictionary<string, DateTimeOffset> { [Repository] = new DateTimeOffset(2026, 12, 18, 8, 46, 0, TimeSpan.Zero) },
+            RedMains = new Dictionary<string, RedMain>
+            {
+                [Repository] = new RedMain("main", "df5d47b8", ["tests / Tests"], "https://x/older-tests",
+                    new DateTimeOffset(2026, 12, 18, 7, 56, 26, TimeSpan.Zero)) { Head = "df5d47b8", Owner = ids[0] },
+            },
+        };
+
+        var step = RepoWatch.Poll(state, board, Repository, facts, new DateTimeOffset(2026, 12, 18, 8, 47, 0, TimeSpan.Zero));
+
+        var text = Assert.Single(step.Nudges, n => n.TaskId == ids[0]).Text;
+        Assert.Contains("Main is still red after your fix: Deskbar #1 merged into main", text);
+        Assert.Contains("https://x/tests", text);
+        Assert.Equal([Pr1.Key], step.State.RedMains[Repository].Landed);
+    }
+
+    // And the same answer without history (an older shape, or MainFacts made by hand) reads only the head, as before.
+    [Fact]
+    public void AnAnswerWithoutHistoryReadsTheHeadAlone()
+    {
+        var main = RepoWatch.ParseRepository([Pr1, Pr2], DocsOnlyHeadOnARedBuild.Replace("\"history\"", "\"unasked\"")).Value[0].Main.Value;
+
+        Assert.Equal([new MainCheck("Prune staged images", "https://x/prune", CheckState.Passed)], main.Checks);
+        Assert.Equal(["6d89721f"], main.Recent.Select(c => c.Oid));
     }
 
     // A merge that landed after main was already seen red did not break it (task 3a29edc2's review): with a run that aborts

@@ -865,7 +865,31 @@ public static partial class RepoWatch
 
     // The default branch's head commit and its check runs and statuses, asked once per repository in the same request as
     // the pull requests. detailsUrl / targetUrl is the page of the failed job, which the texts link.
-    const string MainQuery = "defaultBranchRef { name target { oid ... on Commit { " + MainChecksFragment + " } } }";
+    const string MainQuery = "defaultBranchRef { name target { oid ... on Commit { " + MainChecksFragment + " " + RecentFragment + " } } }";
+
+    // A HEAD THAT DID NOT RUN THE BUILD (Deskbar task b2b6e226, 2026-12-18). personalized-health's Build runs only on a
+    // push that touches src/ or its workflows. At 08:37:57Z the owner's red-main fix (#1749, 48b489f6) merged, and two
+    // seconds later a rules-only merge (#1752, 6d89721f, .claude/skills/.../rules.md) landed on top of it. The Build on
+    // 48b489f6 failed at 08:46 (a new failure, its tests job aborting itself), but main's HEAD was 6d89721f, which ran
+    // no Build at all, so the watch, reading the head's checks only, saw nothing fail. The red main from 07:56 was carried
+    // unchanged, FixLanded never ran, and the owner heard nothing until the next Build, on 47082006 at 10:00, went red:
+    // main was red and unowned for 74 minutes while a dozen merges landed on it.
+    //
+    // So the poll also reads the last few commits of the branch (RecentFragment), and a check the head did not run takes
+    // its state from the nearest of those that did (ParseMain): "is main's Build red" means "is the newest Build on main
+    // red". A docs-only head on a red Build is red; one on a green Build is green, the same as before. Each commit's own
+    // checks stay apart (MainFacts.Recent), so a merged pull request is only ever judged by its own merge commit's runs
+    // (ParseRepository's MergeChecks): the docs-only merge must not be blamed for the run below it.
+    //
+    // THE COST, MEASURED 2026-12-19 on personalized-health with 15 pull requests in the same query: the query cost 1
+    // point; adding history(first: 4) with contexts(first: 20) made it 2, with contexts(first: 15) it stays 1. The most
+    // checks one commit carried in the watched repositories was 7 (personalized-health), so 15 is room enough. The head is
+    // the first of the four, so three commits below it are read: a burst of docs-only merges deeper than that is not
+    // looked through, which is accepted (it was one commit on 12-18).
+    const string RecentFragment =
+        "history(first: 4) { nodes { oid statusCheckRollup { contexts(first: 15) { nodes { __typename "
+        + "... on CheckRun { name status conclusion detailsUrl steps(first: 50) { nodes { conclusion } } } "
+        + "... on StatusContext { context state targetUrl } } } } } }";
 
     // A RUN THAT ABORTS ITSELF (Deskbar task 3a29edc2, problem report #85). personalized-health's Build ends a failing
     // run with an "Abort the run" step that cancels the whole run, so the job whose Test step failed finishes with the
@@ -900,8 +924,31 @@ public static partial class RepoWatch
         repository.TryGetProperty("defaultBranchRef", out var branch) && branch.ValueKind == JsonValueKind.Object
         && branch.TryGetProperty("target", out var target) && target.ValueKind == JsonValueKind.Object
         && Text(branch, "name") is { Length: > 0 } name
-            ? Maybe.From(new MainFacts(name, Text(target, "oid"), ChecksOn(target)))
+            ? Maybe.From(MainOf(name, Text(target, "oid"), ChecksOn(target), RecentOf(target)))
             : Maybe<MainFacts>.None;
+
+    // Main as the red main judges it (task b2b6e226, RecentFragment): the head's own checks, then each check the head did
+    // not run, taken from the nearest commit below it that ran it. Recent keeps every commit's own checks, the head's
+    // first, for the merged pull requests (ParseRepository). An answer without history (an older shape) gives the head's
+    // checks alone, as before.
+    static MainFacts MainOf(string branch, string head, ValueList<MainCheck> own, IReadOnlyList<RecentCommit> below) =>
+        new(branch, head, own
+            .Concat(below.SelectMany(c => c.Checks).Where(c => own.All(o => o.Name != c.Name)).DistinctBy(c => c.Name))
+            .ToValueList())
+        {
+            Recent = below.Prepend(new RecentCommit(head, own)).ToValueList(),
+        };
+
+    // The commits below main's head from history(first: 4), newest first, each with its own checks. History's first node
+    // is the head itself, which is left out here (MainOf puts the head first with the checks asked for it above).
+    static IReadOnlyList<RecentCommit> RecentOf(JsonElement commit) =>
+        commit.TryGetProperty("history", out var history) && history.ValueKind == JsonValueKind.Object
+        && history.TryGetProperty("nodes", out var nodes) && nodes.ValueKind == JsonValueKind.Array
+            ? nodes.EnumerateArray()
+                .Where(n => n.ValueKind == JsonValueKind.Object && Text(n, "oid") is { Length: > 0 } oid && oid != Text(commit, "oid"))
+                .Select(n => new RecentCommit(Text(n, "oid"), ChecksOn(n)))
+                .ToArray()
+            : [];
 
     static ValueList<MainCheck> ChecksOn(JsonElement commit) =>
         commit.TryGetProperty("statusCheckRollup", out var rollup) && rollup.ValueKind == JsonValueKind.Object
@@ -940,7 +987,18 @@ public static partial class RepoWatch
 }
 
 /// <summary>The repository's default branch as one poll saw it: its name, head commit and that commit's checks (task fdf06e82).</summary>
-public sealed record MainFacts(string Branch, string Head, ValueList<MainCheck> Checks);
+public sealed record MainFacts(string Branch, string Head, ValueList<MainCheck> Checks)
+{
+    /// <summary>
+    /// The head and the few commits below it, newest first, each with ITS OWN checks (task b2b6e226). <see cref="Checks"/>
+    /// is main as the red main judges it, where a check the head did not run comes from the nearest commit below that ran
+    /// it; a merged pull request is judged by its own merge commit's entry here, never by those borrowed checks.
+    /// </summary>
+    public ValueList<RecentCommit> Recent { get; init; } = [];
+}
+
+/// <summary>One commit near main's head and the check runs and statuses on that commit itself (task b2b6e226).</summary>
+public sealed record RecentCommit(string Oid, ValueList<MainCheck> Checks);
 
 /// <summary>One check run or commit status on main's head; <see cref="Url"/> is the failed job's page.</summary>
 public sealed record MainCheck(string Name, string Url, CheckState State);
