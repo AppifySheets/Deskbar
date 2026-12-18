@@ -1044,6 +1044,9 @@ public sealed partial class RemoteControl
         // The red mains another task owns (Deskbar task cc516790): a session joining mid-life never saw the SessionStart
         // briefing, so the join reply carries them too.
         json["redMains"] = RedMainsOf(service, task).Map(text => (System.Text.Json.Nodes.JsonNode?)text).GetValueOrDefault();
+        // The other tasks being built in the same workspace (Deskbar task b696b252): two sessions built competing pull
+        // requests on the same lines because the second never looked. Null when there are none, like the blocks above.
+        json["underWay"] = SessionBriefing.UnderWay(service.Board.UnderWayBeside(task.Id)) is { Length: > 0 } underWay ? underWay : null;
         return Sealed(json, task);
     }
 

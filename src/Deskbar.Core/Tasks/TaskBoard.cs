@@ -2763,6 +2763,43 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
                 ? Maybe.From(links)
                 : Maybe<TaskLinks>.None);
 
+    // UNDER WAY BESIDE A TASK (Deskbar task b696b252, 2026-12-18). Two iam.ge tasks made 17 minutes apart asked for the
+    // same pill wording in different words; nothing linked them, each session built its own pull request on the same five
+    // lines, and the second one conflicted in the merge loop. The briefing already told the second session to look through
+    // `task list` for the same work, and the skill tells it when to fold; it skipped the look. So Deskbar now does the
+    // look for it: the `task join` reply lists the other tasks whose sessions are building in the same workspace, with
+    // their pull requests, and the session only has to read the list before it writes code (SessionBriefing.UnderWay).
+
+    /// <summary>How many tasks <see cref="UnderWayBeside"/> lists at most: the newest, which are the likeliest overlap.</summary>
+    public const int UnderWayList = 12;
+
+    /// <summary>
+    /// The tasks under way beside <paramref name="id"/>: in its workspace, in progress or waiting on the user (a pull request
+    /// waiting on the merge is the case that conflicted), with a live session or a pull request of their own (a task whose sessions all ended, such as one the joining session just
+    /// left, is not being built), newest first, at
+    /// most <see cref="UnderWayList"/>. Left out: the task itself, its family and its links (the join reply lists those
+    /// already), duplicates, and repeating tasks (standing jobs, not a change being built). Empty for an unknown task and
+    /// for one in no workspace, since then nothing says which tasks share its code.
+    /// </summary>
+    public IReadOnlyList<TaskItem> UnderWayBeside(Guid id) =>
+        Tasks.TryFirst(t => t.Id == id) is { HasValue: true } own && own.Value.WorkspaceId.HasValue
+            ? Family(id).Map(f => f.Parent.ToList().Concat(f.Siblings).Concat(f.Subtasks))
+                .GetValueOrDefault(Enumerable.Empty<TaskItem>())
+                .Concat(Links(id).Map(l => l.DuplicateOf.ToList().Concat(l.Duplicates).Concat(l.Related).Concat(l.FixedBy.ToList()).Concat(l.Fixes))
+                    .GetValueOrDefault(Enumerable.Empty<TaskItem>()))
+                .Select(t => t.Id).ToHashSet() is var around
+                ? Tasks.Where(t => t.Id != id
+                        && !around.Contains(t.Id)
+                        && t.WorkspaceId.Equals(own.Value.WorkspaceId)
+                        && t.Status is TaskStatus.InProgress or TaskStatus.WaitingOnYou
+                        && t.Repeat.HasNoValue
+                        && (t.HasLiveSession || t.PullRequests.Count > 0))
+                    .OrderByDescending(t => t.Created)
+                    .Take(UnderWayList)
+                    .ToArray()
+                : []
+            : [];
+
     /// <summary>
     /// The tasks a picker offers for linking <paramref name="id"/> (the panel's "Duplicate of…" and "Related to…"): every
     /// task but itself whose title holds each of the typed words (any case), open ones first in the pile's order, then

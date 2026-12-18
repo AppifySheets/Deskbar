@@ -1205,6 +1205,29 @@ public static class SessionBriefing
         return Bounded(lines, more);
     }
 
+    // --- the tasks under way beside it (Deskbar task b696b252, TaskBoard.UnderWayBeside) -----------------------------
+    //
+    // Two sessions built competing pull requests on the same five lines because the second never looked at what the
+    // first was building. The `task join` reply carries the list itself (as `underWay`), so the look costs the session a
+    // read, not a command it can skip. What it does with an overlap is what the skill's "Folding into work still being
+    // built" says; the one thing added here is the case that bit: two tasks asking for DIFFERENT wording of the same text
+    // go to the user as one question before either pull request is opened.
+
+    /// <summary>
+    /// What a session joining a task reads about the other tasks being built in its workspace
+    /// (TaskBoard.UnderWayBeside): one line each with its pull requests, under the instruction to check for overlap
+    /// before writing code. "" when there are none. No trailing newline.
+    /// </summary>
+    public static string UnderWay(IReadOnlyList<TaskItem> others) =>
+        others.Count == 0
+            ? ""
+            : string.Join("\n",
+            [
+                $"Before you write code, check that your task does not overlap one of these, under way in the same workspace (the same screen, strings or files; `gh pr diff <n> --name-only` lists a pull request's files). If it does: fold it in with {Shim} task duplicate-of <id> --session <your session> when the skill's folding rules hold, else relate it with task relate <id> and build on its branch's state. If the two ask for different results on the same text, ask the user which one with task ask before either pull request goes further. A waiting task's pull request may be merged already: then its change is on main, not in your way.",
+                .. others.Select(t => $"  {Brief(t)}"
+                    + (t.PullRequests.Count > 0 ? ", " + string.Join(", ", t.PullRequests.Select(p => $"[{p.Label}]({p.Url})")) : "")),
+            ]);
+
     // --- the red mains around the task (Deskbar task cc516790, RedMainNotices) ---------------------------------------
     //
     // A session that took up "why are mains red?" rebuilt two fixes another task already had open, green, waiting on the

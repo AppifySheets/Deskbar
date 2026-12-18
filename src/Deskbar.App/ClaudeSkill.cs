@@ -875,6 +875,7 @@ static class ClaudeSkill
         - Folding into work still being built. The user tries every pull request by hand, so two pull requests on one
           screen cost them two rounds of testing. Before you build, look for a task in your repository that a session
           is still building: in progress, not waiting on the user, its pull request (if it has one yet) not merged.
+          The `task join` reply lists the tasks under way in your workspace as `underWay`: read it before you write code.
           Fold your task into it only when both hold. Overlap: your change lands in code or a screen its pull request
           already touches (`gh pr diff <number> --name-only` lists its files), or it adjusts that feature before it
           ships, so the user would check both in one sitting. Size: it fits as part of that pull request, needs no
@@ -949,7 +950,12 @@ static class ClaudeSkill
         2. Run `deskbar.cmd task merge-commands --repo <owner/name>` (or without `--repo` for every repo):
            - PowerShell: `& "$env:APPDATA\Deskbar\deskbar.cmd" task merge-commands --repo <owner/name>`
            - Git Bash: `"$APPDATA/Deskbar/deskbar.cmd" task merge-commands --repo <owner/name>`
-        3. Put the commands where the user can run them, never only in your reply, where nothing runs them (the
+        3. When two or more pull requests of one repository are listed, check whether any two change the same files:
+           `gh pr diff <n> --repo <owner/name> --name-only` for each. Name every such pair in the ask: the later one
+           will likely fail on a conflict once the earlier one merges. When both change the same lines toward
+           different results (two wordings of one text, say), leave both out of the commands and ask which one to
+           keep instead.
+        4. Put the commands where the user can run them, never only in your reply, where nothing runs them (the
            user: "always generate it inside the task so i can run it here"). If your briefing gave you a Deskbar task
            (a `--session` id), ask with them: `deskbar.cmd task ask - --session <id>`, the text on stdin, starting
            "Run these to merge", then each pull request as a link `[<repo> #<n>](<url>)` with its task's title, then
@@ -957,7 +963,7 @@ static class ClaudeSkill
            Run button runs the block and sends you the output; then run `task answered`. If your task already has an
            open question, put the block under it in the same ask. Without a Deskbar task, show the same text in your
            reply.
-        4. When nothing in this repo waits on their merge, say so in one line, then run it once without `--repo` and
+        5. When nothing in this repo waits on their merge, say so in one line, then run it once without `--repo` and
            say how many wait elsewhere, if any.
 
         If that fails (the file is missing, or any exit code but 0: 2 means Deskbar is not running, 1 that it cannot
