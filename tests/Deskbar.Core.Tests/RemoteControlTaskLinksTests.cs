@@ -180,6 +180,53 @@ public class RemoteControlTaskLinksTests
         Assert.Contains("Before you start, read what the tasks linked to this one did", linked);
     }
 
+    // Deskbar task b696b252: two tasks asked for the same wording, and the second session built a competing pull request
+    // because it never looked at what the first was building. The join reply now lists that work itself.
+    [Fact]
+    public void The_join_reply_lists_the_work_under_way_in_the_same_workspace()
+    {
+        var manager = Started();
+        var building = tasks.Create("Pill wording", Deskbar(manager), tasks.NewSession("first", Repo)).Value;
+        Assert.True(tasks.AddPullRequest(building.Id, new PullRequestLink("owner", "app", 1700)).IsSuccess);
+        var related = tasks.Create("Related work", Deskbar(manager), tasks.NewSession("other", Repo)).Value;
+        var untouched = tasks.AddNote("Nobody on it yet", Deskbar(manager)).Value;
+        var elsewhere = tasks.Create("Another workspace", Maybe<Guid>.None, tasks.NewSession("away", Repo)).Value;
+        var mine = tasks.AddNote("Same wording, other words", Deskbar(manager)).Value;
+        Assert.True(tasks.Relate(mine.Id, related.Id).IsSuccess);
+
+        var underWay = Json(Said(manager, "s2", "join", Short(mine))).GetProperty("underWay").GetString()!;
+
+        Assert.Contains("Before you write code, check that your task does not overlap", underWay);
+        Assert.Contains($"{Short(building)} \"Pill wording\"", underWay);
+        Assert.Contains("[app #1700](https://github.com/owner/app/pull/1700)", underWay);
+        // A linked task is in `linked` already; a task nobody is on, one in another workspace and the task itself are not work under way beside it.
+        Assert.DoesNotContain(Short(related), underWay);
+        Assert.DoesNotContain(Short(untouched), underWay);
+        Assert.DoesNotContain(Short(elsewhere), underWay);
+        Assert.DoesNotContain(Short(mine), underWay);
+    }
+
+    // Review: the task a session walks away from keeps its status and its (now ended) session, so it must not read as work
+    // under way beside the task that session joins, or the session folds its new task into one nobody builds.
+    [Fact]
+    public void The_join_reply_leaves_out_the_task_the_session_just_left()
+    {
+        var manager = Started();
+        tasks.Create("Left behind", Deskbar(manager), tasks.NewSession("s1", Repo));
+        var next = tasks.AddNote("Next", Deskbar(manager)).Value;
+
+        Assert.Equal(JsonValueKind.Null, Json(Said(manager, "s1", "join", Short(next))).GetProperty("underWay").ValueKind);
+    }
+
+    [Fact]
+    public void The_join_reply_has_no_work_under_way_when_the_workspace_has_none()
+    {
+        var manager = Started();
+        var mine = tasks.AddNote("Alone", Deskbar(manager)).Value;
+
+        Assert.Equal(JsonValueKind.Null, Json(Said(manager, "s2", "join", Short(mine))).GetProperty("underWay").ValueKind);
+    }
+
     [Fact]
     public void Family_prints_the_links_for_a_task_without_a_family()
     {
