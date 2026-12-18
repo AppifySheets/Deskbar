@@ -336,7 +336,9 @@ public static class UsageInvestigator
             ManagerSession.PicturesRule(projectsDir), ManagerSession.PicturesRule(ownFolder),
             .. new[] { "task show", "task cost", "task costs", "task family", "task comment", "task ask", "task status-line",
                 // task link (task 26df738f): the brief's TaskLink.BriefLine sends the session to it to link a task it names.
-                "task done", "task close", "task add", "task link", "usage alert", "usage-hold" }.Select(verb => $"Bash({shim} {verb}:*)"),
+                "task done", "task close", "task add", "task link", "usage alert", "usage-hold",
+                // Task 3b07b250: Deskbar's own bugs it finds, reported unasked (SessionBriefing.InvestigatorReportLine).
+                "report" }.Select(verb => $"Bash({shim} {verb}:*)"),
             $"Bash({shim} usage)",
             "Bash(claude agents --json)",
             "--disallowedTools", .. ManagerSession.DisallowedTools,
@@ -397,6 +399,8 @@ public static class UsageInvestigator
             // Task 26df738f: the memory investigator, briefed like this one, linked a task it added with a link it made
             // up (http://deskbar/task/<id>), which opened a dead browser tab. Both briefs now say how to link a task.
             TaskLink.BriefLine(shim),
+            // Task 3b07b250: every briefing invites reports of Deskbar's own bugs.
+            SessionBriefing.InvestigatorReportLine(shim),
         });
     }
 }

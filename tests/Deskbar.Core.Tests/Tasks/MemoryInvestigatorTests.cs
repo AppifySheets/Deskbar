@@ -32,7 +32,9 @@ public sealed class MemoryInvestigatorTests
     {
         var allowed = Between(Args(), "--allowedTools", "--disallowedTools");
         var verbs = new[] { "task show", "task comment", "task ask", "task status-line", "task done", "task add", "task close",
-            "task link", "memory processes", "memory stop", "memory alert" };
+            "task link", "memory processes", "memory stop", "memory alert",
+            // Task 3b07b250: its own reports of Deskbar's bugs (the brief's InvestigatorReportLine).
+            "report" };
 
         verbs.ToList().ForEach(verb => Assert.Contains($"Bash({Shim} {verb}:*)", allowed));
         Assert.Contains("Bash(claude agents --json)", allowed);
@@ -106,6 +108,18 @@ public sealed class MemoryInvestigatorTests
         // user may pick must be written without --session (as the usage brief writes it) or it is refused.
         Assert.Contains($"{Shim} task close <task id> --stop-claude`", brief);
         Assert.DoesNotContain("--stop-claude --session", brief);
+    }
+
+    // Task 3b07b250: every briefing invites reports of Deskbar's own bugs, and says they get filed and fixed.
+    [Fact]
+    public void Brief_invites_reports_of_deskbars_own_bugs()
+    {
+        var brief = MemoryInvestigator.Brief(Task(), Trip(MemoryInvestigations.BusySignal), Shim, TimeZoneInfo.Utc);
+
+        Assert.Contains(SessionBriefing.InvestigatorReportLine(Shim), brief);
+        Assert.Contains($"`{Shim} report - --session <your session id>`", brief);
+        Assert.Contains("report it unasked, once", brief);
+        Assert.Contains("filed and fixed", brief);
     }
 
     // Task 26df738f: this session linked a task it added as http://deskbar/task/<id>, a form it made up. The brief now

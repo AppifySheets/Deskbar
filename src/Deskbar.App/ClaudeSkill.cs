@@ -898,7 +898,8 @@ static class ClaudeSkill
           background, with no window and no debug dump, and Deskbar puts its reference on your task as a folded line
           the user opens if they want to know. Report each problem once,
           not again on later turns. Not a report: your own mistakes, problems in other programs, or the user's choices.
-          Fixing it is the developers' job, unless your task is about Deskbar itself.
+          Every report gets filed and fixed; fixing it is the developers' job, unless your task is about Deskbar
+          itself.
         - Leave the user's own notes alone unless they ask you to change one.
         """;
 

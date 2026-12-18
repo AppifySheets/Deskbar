@@ -835,6 +835,19 @@ public static class SessionBriefing
         return Joined([.. head, .. around.Length > 0 ? [around] : Array.Empty<string>(), .. tail]);
     }
 
+    /// <summary>
+    /// The report invitation for a brief Deskbar writes for a session it starts for its own work (the usage and memory
+    /// investigators), whose allow list carries `report`. Same promise as the task briefing's line.
+    /// </summary>
+    // Deskbar task 3b07b250 ("give all briefings invitation to report problems to deskbar automatically, which will be
+    // filed and fixed"). The investigators read Deskbar's own figures and the roads that woke sessions, so they are the
+    // likeliest to find a Deskbar road that fired when it should not. They run in dontAsk, so their StartArguments allow
+    // `report` too, or the call would be refused. The --session form sends no dump and opens no window
+    // (RemoteControl.ReportBySession), and it works before Deskbar has joined the session to its task.
+    public static string InvestigatorReportLine(string shim) =>
+        $"A bug or inconsistency in Deskbar itself (a command that answers untruly, a road that fired when it should not): report it unasked, once, "
+        + $"with `{shim} report - --session <your session id>`, on stdin what you saw and what you expected, none of the user's data. It gets filed and fixed; carry on.";
+
     // What a resume that still holds its earlier briefing reads in place of the commands (Start, `held`).
     internal const string HeldLine =
         "The task commands and rules from Deskbar's earlier briefing in this conversation still apply, with this session's id.";
@@ -890,6 +903,10 @@ public static class SessionBriefing
             $"5. If the ask duplicates another task, run {shim} task duplicate-of <id> {session} and stop. If it belongs under another task, make it that task's subtask with {shim} task parent {id} <parent-id> and stop. Either way start nothing. If it is merely related to another task, run {shim} task relate <id> {session} and carry on to step 6.",
             $"6. Otherwise run {shim} task hand-off <workspace> --folder <repo> {session}, with the repo's full path. It moves the task, starts a fresh session in that repo and takes you off the task. Then end.",
             "You never edit files, never run git and never build, whatever the task asks: the session the hand-off starts does all of that.",
+            // Deskbar task 3b07b250: every briefing invites reports, this one too. A sort-out session drives more of
+            // Deskbar's verbs than most (task show, workspaces, brief, parent, hand-off), so it is well placed to see
+            // one answer wrongly. Same form and limits as the task briefing's line (SessionReportLimit), no window, no dump.
+            $"If Deskbar itself goes wrong (a command answers untruly, a rule here contradicts another), report it unasked, once: {shim} report - {session}, the text on stdin. It gets filed and fixed in the background; carry on.",
         ]);
     }
 
@@ -1610,7 +1627,13 @@ public static class SessionBriefing
         // The skill's "Your task" has the longer form (what counts, what to write). Paid for with cuts on the free-text,
         // pull request, "Keep your conversation short", duplicate-of and "Before you start" lines, each keeping every rule
         // it stated: the worst case (fifty offered tasks) measured 9,988 characters afterwards, 12 to spare.
-        $"  {Shim} report - --session {sessionId}   (a Deskbar bug or inconsistency: report it unasked, once)",
+        // FILED AND FIXED (Deskbar task 3b07b250, Petre: "give all briefings invitation to report problems to deskbar
+        // automatically, which will be filed and fixed"). The line used to say only that a session may report, so a
+        // session weighing its own task against a detour had no reason to think a report goes anywhere. It now says what
+        // becomes of one: the relay files it in Deskbar-reports and the check-and-fix task works through them. Costs 24
+        // characters, taken from the offered list's budget (Start cuts that list to fit under StartLength), never from
+        // a session on its own task, whose briefing is far under the bound.
+        $"  {Shim} report - --session {sessionId}   (a Deskbar bug or inconsistency: report it unasked, once; it gets filed and fixed)",
         // Task 5016d533: the link for a pull request or issue, for a session that joined after its start briefing.
         // Task ba216ac9: and never in what shows in the task's own chat (LinkLine's comment).
         $"  {Shim} task link <id>   (your task's link as markdown, atop each pull request, issue, mockup or document; never in the task's own chat)",

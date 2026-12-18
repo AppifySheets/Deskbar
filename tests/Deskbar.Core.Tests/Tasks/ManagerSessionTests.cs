@@ -468,6 +468,10 @@ public class ManagerSessionTests
         var text = ManagerSession.Briefing(Shim);
 
         Assert.Contains($"{Shim} report -", text);
+        // Task 3b07b250: what it finds wrong on its own goes unasked through the --session form, which sends no dump.
+        Assert.Contains($"{Shim} report - --session <your session id>", text);
+        Assert.Contains("report it unasked, once", text);
+        Assert.Contains("filed and fixed", text);
     }
 
     [Fact]

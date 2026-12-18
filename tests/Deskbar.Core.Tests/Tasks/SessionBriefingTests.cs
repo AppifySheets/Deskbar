@@ -331,7 +331,8 @@ public sealed class SessionBriefingTests
         Assert.All(new[] { onTask, choosing }, text =>
         {
             Assert.Contains($"deskbar.cmd report - --session {Sid}", text);
-            Assert.Contains("(a Deskbar bug or inconsistency: report it unasked, once)", text);
+            // Task 3b07b250: the invitation says what becomes of a report.
+            Assert.Contains("(a Deskbar bug or inconsistency: report it unasked, once; it gets filed and fixed)", text);
         });
     }
 
@@ -875,6 +876,10 @@ public sealed class SessionBriefingTests
         Assert.Contains($"task parent {task.Id.ToString()[..8]} <parent-id> and stop", text);
         Assert.Contains($"task relate <id> --session {Sid} and carry on to step 6", text);
         Assert.Contains("Fix the tray icon", text);
+        // Task 3b07b250: a sort-out session is invited to report Deskbar's own bugs too, as every briefing does.
+        Assert.Contains($"report - --session {Sid}", text);
+        Assert.Contains("report it unasked, once", text);
+        Assert.Contains("filed and fixed", text);
         Assert.DoesNotContain("Keep working on it", text);
         Assert.DoesNotContain(Dashes, text.Contains);
         Assert.True(text.Length < 4000, $"{text.Length} characters");
