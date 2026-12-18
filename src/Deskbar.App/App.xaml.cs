@@ -3209,12 +3209,14 @@ public partial class App : Application
 
         // HOW A HIDDEN SIGN-IN ENDED (Deskbar task 69214298, ClaudeAccountSwitch.SignInAnother): with no terminal left open,
         // this box is where the user reads it, the account now signed in or claude.exe's reason. On the UI thread.
+        // DefaultDesktopOnly: the browser has the foreground when the sign-in ends, and Windows keeps a background tray
+        // app's plain box behind it; this one comes to the front (review of the branch).
         claudeAccounts.SignInEnded
             .ObserveOn(new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)))
             .Subscribe(ended => ended.Match(
                 account => MessageBox.Show($"Claude Code is signed in as {account}. New sessions use it, and sessions stopped on an expired login resume within a few minutes.",
-                    "Deskbar", MessageBoxButton.OK, MessageBoxImage.Information),
-                error => MessageBox.Show(error, "Deskbar", MessageBoxButton.OK, MessageBoxImage.Warning)));
+                    "Deskbar", MessageBoxButton.OK, MessageBoxImage.Information, MessageBoxResult.OK, MessageBoxOptions.DefaultDesktopOnly),
+                error => MessageBox.Show(error, "Deskbar", MessageBoxButton.OK, MessageBoxImage.Warning, MessageBoxResult.OK, MessageBoxOptions.DefaultDesktopOnly)));
 
         // DESKBAR REMOVES THE WORKTREES CLOSED TASKS LEFT BEHIND (Deskbar task f3a15645, WorktreeCleanup.cs): a sweep 10
         // minutes after start, every 6 hours, and whenever ClaudeSessions announces a Closed task's repos (repoClosed above),
