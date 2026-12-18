@@ -2568,10 +2568,11 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     static bool SameRedMains(IReadOnlyDictionary<string, RedMain> a, IReadOnlyDictionary<string, RedMain> b) =>
         a.Count == b.Count && a.All(kv => b.TryGetValue(kv.Key, out var other) && kv.Value == other);
 
-    // The red mains' owners and who waits on each, as one comparable string (see StoreWatch).
+    // The red mains' owners, the tasks sharing their fix (report #139) and who waits on each, as one comparable string
+    // (see StoreWatch). The sharers count: a share moves the sharer's merge ask to Fixes red main.
     static string RedFixesOf(RepoWatchState state) =>
         string.Join(';', state.RedMains.OrderBy(kv => kv.Key, StringComparer.Ordinal)
-            .Select(kv => $"{kv.Key}:{kv.Value.Owner.Map(o => o.ToString()).GetValueOrDefault("")}:{string.Join(',', kv.Value.Told.Select(t => t.TaskId).Distinct().Order())}"));
+            .Select(kv => $"{kv.Key}:{kv.Value.Owner.Map(o => o.ToString()).GetValueOrDefault("")}:{string.Join(',', kv.Value.Sharers)}:{string.Join(',', kv.Value.Told.Select(t => t.TaskId).Distinct().Order())}"));
 
     // What a task's page says it waits for, as one comparable string (the words and the run's link), or null for none.
     static string? RunWaitOf(RepoWatchState state, Guid id) =>

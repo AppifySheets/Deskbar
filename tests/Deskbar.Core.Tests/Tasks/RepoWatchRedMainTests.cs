@@ -513,6 +513,25 @@ public sealed class RepoWatchRedMainTests
         Assert.Contains("You own main's fix now", shared.Text);
     }
 
+    // Sharing while the culprit is awaited (snoozed, report #70) keeps the culprit for the rest of the fix: the sharer
+    // fixes its part only, and nobody is nudged while the culprit sleeps (review finding).
+    [Fact]
+    public void SharingWhileTheCulpritIsAwaitedKeepsTheCulprit()
+    {
+        var (board, ids) = Board(Pr1, Pr2);
+        var owned = OwnedRed(ids[0]);
+        var awaited = owned with { RedMains = new Dictionary<string, RedMain> { [Repository] = owned.RedMains[Repository] with { Owner = Maybe<Guid>.None, Awaits = ids[0] } } };
+
+        var shared = RepoWatch.TakeRedMain(awaited, board, ids[1], Maybe<string>.None, share: true).Value;
+
+        var red = shared.State.RedMains[Repository];
+        Assert.Equal(ids[0], red.Awaits.Value);
+        Assert.True(red.Owner.HasNoValue);
+        Assert.Equal([ids[1]], red.Sharers);
+        Assert.Empty(shared.Nudges);
+        Assert.Contains("You fix a part of main's red now", shared.Text);
+    }
+
     // An owner that leaves flight hands the fix to a sharer before any waiting task: the sharer already works on main.
     [Fact]
     public void ASharerInheritsTheFixBeforeTheWaitingTasks()
