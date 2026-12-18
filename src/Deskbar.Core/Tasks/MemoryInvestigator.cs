@@ -35,6 +35,8 @@ public static class MemoryInvestigator
         // task link (task 26df738f): the brief's TaskLink.BriefLine sends the session to it to link a task it names.
         "task show", "task comment", "task ask", "task status-line", "task done", "task add", "task close", "task link",
         "memory processes", "memory stop", "memory alert",
+        // Task 3b07b250: Deskbar's own bugs it finds, reported unasked (SessionBriefing.InvestigatorReportLine).
+        "report",
     ];
 
     // What the session must never read, on top of ManagerSession.DisallowedTools: Claude Code's credentials and any .env file
@@ -123,6 +125,8 @@ public static class MemoryInvestigator
             // Task 26df738f: this session once linked the backlog task it added as http://deskbar/task/<id>, a form it
             // made up, and the click opened a dead browser tab. TaskLink now reads that form too, but say the real one.
             TaskLink.BriefLine(shim),
+            // Task 3b07b250: every briefing invites reports of Deskbar's own bugs.
+            SessionBriefing.InvestigatorReportLine(shim),
         });
     }
 

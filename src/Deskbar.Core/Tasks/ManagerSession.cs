@@ -781,7 +781,14 @@ public static class ManagerSession
         // may not be at the screen to fill in. Only when asked, because the report carries a debug dump that lists every
         // window title on the user's screens. The window it opens shows the reference, so the manager does not wait on it.
         $"When the user asks you to report a problem with Deskbar itself to its developers: {shim} report - with what happened",
-        "  on stdin, in the user's words, then what you saw. It sends at once with a debug dump; a window on their screen shows the result.",
+        // Deskbar task 3b07b250 ("give all briefings invitation to report problems to deskbar automatically, which will be
+        // filed and fixed"): what the manager finds wrong in Deskbar ON ITS OWN goes too, unasked, through the --session
+        // form, which sends no debug dump and opens no window (RemoteControl.ReportBySession). The dump is why the asked
+        // form above stays the user's call; this one carries only the text. Its session id is in its SessionStart line
+        // (SessionBriefing.Manager). The `report:*` allow rule already covers it. Joined onto this line, under the 40 line cap.
+        "  on stdin, in the user's words, then what you saw. It sends at once with a debug dump; a window on their screen shows the result. "
+            + $"A Deskbar bug or inconsistency you find yourself: report it unasked, once, with {shim} report - --session <your session id>, the text on stdin "
+            + "and none of the user's data; it sends no dump and no window, and gets filed and fixed.",
         // Task fcdf47f1: the two lines below were one pair before, joined to make room for the "current task" line under
         // the 40 line cap. The user's message carries OpenTaskLine when a task's page was open in the Inbox.
         // Task a30c951a (the user: "i want you to be able to read those figures and pretty much anything else as well ...
