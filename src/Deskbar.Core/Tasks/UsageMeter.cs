@@ -116,9 +116,11 @@ public enum UsageLevel
 /// <see cref="WeekLevel"/>) followed by <see cref="WeekRest"/> (" · 2d4h" once the week is coloured, else empty). A
 /// record, so two lines with the same words and levels are equal and the App repaints only when one of them changes.
 /// The week's level and rest come last with defaults, so a line built without them is a calm week with no countdown.
+/// <see cref="SignIn"/>: a click on the line signs Claude Code in again, with no terminal (ClaudeLogin.ExpiredLine, Deskbar
+/// task 69214298); false for every reading of the meter.
 /// </summary>
 public sealed record UsageLine(string Figure, string Rest, string WeekFigure, string Tip, UsageLevel Level,
-    UsageLevel WeekLevel = UsageLevel.Calm, string WeekRest = "")
+    UsageLevel WeekLevel = UsageLevel.Calm, string WeekRest = "", bool SignIn = false)
 {
     /// <summary>The whole left side as shown: "5h 72% · 4h33m".</summary>
     public string Left => Figure + Rest;

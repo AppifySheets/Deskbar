@@ -10,7 +10,8 @@ namespace Deskbar.Core.Control;
 //                                        when its sign-in holds); listing remembers the signed-in one first
 //   claude-account use <number|email>    sign Claude Code in to that one, as /login would, from the stored copy
 //   claude-account forget <number|email> drop a stored account (not the signed-in one)
-//   claude-account sign-in               a terminal running `claude auth login`, for an account not stored yet
+//   claude-account sign-in               `claude auth login` with no window: the browser opens and finishes the sign-in
+//                                        (Deskbar task 69214298), for an account not stored yet or an expired login
 //
 // Replies never carry a token (ClaudeAccounts.Describe).
 public sealed partial class RemoteControl
@@ -36,7 +37,7 @@ public sealed partial class RemoteControl
 
     ControlReply ClaudeAccountSignIn() =>
         WithClaudeAccounts(accounts => accounts.SignInAnother().Match(
-            () => Success(new { note = "a terminal runs `claude auth login`; the account is remembered the next time the accounts are listed or switched" }),
+            () => Success(new { note = "the browser opens on Claude's sign-in page; once signed in there, Deskbar remembers the account and says so" }),
             ControlReply.Fail));
 
     static object[] DescribeAccounts(ClaudeAccountList list) =>

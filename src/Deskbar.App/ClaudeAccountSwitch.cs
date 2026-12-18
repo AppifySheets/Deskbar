@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Reactive;
 using System.Reactive.Linq;
@@ -8,7 +9,6 @@ using CSharpFunctionalExtensions;
 using Deskbar.Core.Control;
 using Deskbar.Core.Tasks;
 using Deskbar.Windows.Claude;
-using Deskbar.Windows.Control;
 
 namespace Deskbar.App;
 
@@ -89,16 +89,152 @@ public sealed class ClaudeAccountSwitch(string store, Action<string>? trace = nu
                     return account;
                 }, e => $"Could not forget {account.Email}: {e.Message}")));
 
-    // `claude auth login` in a PowerShell window that stays open, so the browser's outcome ("Login successful" or why
-    // not) can be read before closing it. Started at the user's request only (the "no launching" rule's exception, as
-    // `start` is); claude.exe found the way every Deskbar start finds it (ClaudeLocator). The account it signs in to is
-    // remembered at the next list or switch; the one signed in before is already stored by the list that showed the menu.
+    // SIGNING IN WITH NO TERMINAL (Deskbar task 69214298, "add /login without having to open the terminal"; Petre picked
+    // "This PC only"). Until then this opened a PowerShell window running `claude auth login` and left it open for its last
+    // words. Now claude.exe runs hidden, with its three streams redirected, and Deskbar watches it to the end.
+    //
+    // Measured on 2026-12-18 with Claude Code 2.1.352, on a scratch CLAUDE_CONFIG_DIR: with no console `claude auth login`
+    // still opens the browser itself (it honours the BROWSER variable, so the link it opens could be captured: a
+    // http://localhost:<port>/callback redirect). The sign-in page sends the browser back to that local port, so a browser
+    // on this PC finishes the sign-in with nothing typed anywhere. It also prints a second, manual link and waits on
+    // "Paste code here if prompted >" on its input; that is only for a browser on another machine, which this PC-only
+    // sign-in does not need, so nothing is ever written to its input. The input stays open all the same: closed, the
+    // prompt would read the end of it as an empty code ("That doesn't look like the full code").
+    //
+    // THE END IS SAID ONCE, on SignInEnded: success names the account now signed in (remembered at once by List, and the
+    // usage meter told through Switched, so the bar's red "Claude login expired" line goes as soon as the probe answers),
+    // failure gives claude.exe's own last words. The app shows either in a box. Two ends say nothing: a sign-in replaced
+    // by a newer click (the user clicked again, say after closing the browser tab), and one given up after SignInLimit
+    // with no answer from the browser, which is only traced (a box ten minutes later would only puzzle).
+    //
+    // Started at the user's request only (the "no launching" rule's exception, as `start` is): the tray's and the bar's
+    // "Sign in to another account…", a click on the bar's red login line, and `deskbar.cmd claude-account sign-in`.
     public Result SignInAnother() =>
         ClaudeLocator.Find().ToResult(ClaudeLocator.NotFound)
-            .Bind(exe => ProgramStarter.Start(new ProgramLaunch("powershell.exe",
-                ["-NoExit", "-NoProfile", "-Command", $"& '{exe.Replace("'", "''")}' auth login"],
-                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile))))
-            .Bind(_ => Result.Success());
+            .Bind(exe => Result.Try(() => StartSignIn(exe), e => $"Could not start the Claude sign-in: {e.Message}"));
+
+    // How long a hidden sign-in may wait on the browser before it is stopped (see SIGNING IN WITH NO TERMINAL).
+    static readonly TimeSpan SignInLimit = TimeSpan.FromMinutes(10);
+
+    // The sign-in running now, at most one: a second click stops the first, whose browser tab may be long closed.
+    readonly object signInGate = new();
+    Process? signingIn;
+    bool exitHooked;
+
+    readonly Subject<Result<string>> signInEnded = new();
+
+    /// <summary>
+    /// The end of each hidden sign-in the user is told about (see SIGNING IN WITH NO TERMINAL): the account's label once
+    /// signed in, or why not. From a pool thread.
+    /// </summary>
+    public IObservable<Result<string>> SignInEnded => signInEnded.AsObservable();
+
+    void StartSignIn(string exe)
+    {
+        var info = new ProcessStartInfo(exe)
+        {
+            ArgumentList = { "auth", "login" },
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+            WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+        };
+        // claude.exe's words, both streams, line by line. Events rather than ReadToEnd: the browser it starts can inherit
+        // the pipes and hold them open after claude.exe itself has ended, and a read to the end would then never finish.
+        var words = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var process = new Process { StartInfo = info, EnableRaisingEvents = true };
+        process.OutputDataReceived += (_, e) => { if (e.Data is { } line) words.Enqueue(line); };
+        process.ErrorDataReceived += (_, e) => { if (e.Data is { } line) words.Enqueue(line); };
+        // Exited, not WaitForExitAsync: that one also waits for the end of the redirected streams (see above).
+        var ended = new TaskCompletionSource();
+        process.Exited += (_, _) => ended.TrySetResult();
+
+        Process? replaced;
+        lock (signInGate)
+        {
+            replaced = signingIn;
+            signingIn = null;
+            if (!exitHooked)
+            {
+                // A sign-in still waiting when Deskbar exits is stopped with it, so no hidden claude.exe is left behind.
+                AppDomain.CurrentDomain.ProcessExit += (_, _) => { lock (signInGate) Stop(signingIn); };
+                exitHooked = true;
+            }
+        }
+        if (replaced is not null)
+        {
+            trace?.Invoke("claude accounts: a newer sign-in replaces the one still waiting on the browser");
+            Stop(replaced);
+        }
+        process.Start();
+        lock (signInGate) signingIn = process;
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
+        trace?.Invoke("claude accounts: `claude auth login` started with no window; the browser finishes it");
+        _ = Task.Run(() => WatchSignIn(process, ended.Task, words));
+    }
+
+    async Task WatchSignIn(Process process, Task ended, System.Collections.Concurrent.ConcurrentQueue<string> words)
+    {
+        var inTime = await Task.WhenAny(ended, Task.Delay(SignInLimit)) == ended;
+        bool current;
+        lock (signInGate)
+        {
+            // Not the current one any more: a newer click replaced (and stopped) it, and that one will say how it ended.
+            current = ReferenceEquals(signingIn, process);
+            if (current) signingIn = null;
+        }
+        if (!inTime)
+        {
+            Stop(process);
+            trace?.Invoke($"claude accounts: the sign-in was given up after {SignInLimit.TotalMinutes:0} minutes with no answer from the browser");
+            process.Dispose();
+            return;
+        }
+        // The last lines arrive on the stream events a moment after the exit.
+        await Task.Delay(300);
+        var code = process.ExitCode;
+        process.Dispose();
+        if (!current) return;
+        trace?.Invoke($"claude accounts: `claude auth login` ended with {code}");
+        signInEnded.OnNext(code == 0 ? SignedInNow() : Result.Failure<string>(SignInFailed(words)));
+    }
+
+    // After a sign-in that succeeded: the new account remembered (List copies it into the store and approves the moves to
+    // it), the meter told (Switched), and its label answered for the box.
+    Result<string> SignedInNow()
+    {
+        switched.OnNext(Unit.Default);
+        return List().Map(list => list.Accounts.TryFirst(a => a.Key == list.CurrentKey)
+            .Map(ClaudeAccounts.Label)
+            .GetValueOrDefault("Claude"));
+    }
+
+    // claude.exe's own reason, its last few lines; the sign-in links and the paste prompt are left out (the links are
+    // long and one-use).
+    static string SignInFailed(IEnumerable<string> words)
+    {
+        var said = words.Select(line => line.Trim())
+            .Where(line => line.Length > 0 && !line.StartsWith("http", StringComparison.OrdinalIgnoreCase)
+                && !line.StartsWith("Paste code", StringComparison.OrdinalIgnoreCase)
+                && !line.StartsWith("If the browser didn't open", StringComparison.OrdinalIgnoreCase)
+                && !line.StartsWith("Opening browser", StringComparison.OrdinalIgnoreCase))
+            .TakeLast(4)
+            .ToList();
+        return said.Count == 0 ? "The Claude sign-in did not finish." : "The Claude sign-in did not finish: " + string.Join("\n", said);
+    }
+
+    // Stops a hidden sign-in: claude.exe alone, which holds the local callback server. Never its tree, which can hold the
+    // browser it started. A process already gone is fine.
+    static void Stop(Process? process)
+    {
+        if (process is null) return;
+        Result.Try(() => { if (!process.HasExited) process.Kill(); }, e => e.Message);
+    }
 
     // The signed-in account, copied into the store; None when Claude Code is not signed in to a subscription here (an
     // API key, logged out, or a sign-in halfway done), which is not an error for a list.

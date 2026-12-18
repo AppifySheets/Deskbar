@@ -3207,6 +3207,15 @@ public partial class App : Application
             .ObserveOn(new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)))
             .Subscribe(_ => claudeSessions?.AccountMayHaveChanged(force: true));
 
+        // HOW A HIDDEN SIGN-IN ENDED (Deskbar task 69214298, ClaudeAccountSwitch.SignInAnother): with no terminal left open,
+        // this box is where the user reads it, the account now signed in or claude.exe's reason. On the UI thread.
+        claudeAccounts.SignInEnded
+            .ObserveOn(new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)))
+            .Subscribe(ended => ended.Match(
+                account => MessageBox.Show($"Claude Code is signed in as {account}. New sessions use it, and sessions stopped on an expired login resume within a few minutes.",
+                    "Deskbar", MessageBoxButton.OK, MessageBoxImage.Information),
+                error => MessageBox.Show(error, "Deskbar", MessageBoxButton.OK, MessageBoxImage.Warning)));
+
         // DESKBAR REMOVES THE WORKTREES CLOSED TASKS LEFT BEHIND (Deskbar task f3a15645, WorktreeCleanup.cs): a sweep 10
         // minutes after start, every 6 hours, and whenever ClaudeSessions announces a Closed task's repos (repoClosed above),
         // unless `deskbar.cmd worktree-cleanup off`. Built here because it reads the sessions' transcripts and the latest agent
@@ -4151,6 +4160,10 @@ public partial class App : Application
                 // ClaudeSessions kept in state.json, in words as of now. Repainted by the subscription after the bar is up.
                 // Step 3 adds the pace to it ("pace 3 of 5 · 4 wait", UsageLineNow).
                 UsageLine = UsageLineNow,
+                // A click on the red "Claude login expired" line (Deskbar task 69214298): the same hidden sign-in as the
+                // tray's "Sign in to another account…"; how it ends is said by the SignInEnded subscription.
+                SignInClaude = () => claudeAccounts.SignInAnother()
+                    .TapError(error => MessageBox.Show(error, "Deskbar", MessageBoxButton.OK, MessageBoxImage.Warning)),
                 // ...and the session cap's stepper on that line (task c7e0f4d4): the running task sessions, counted by the same
                 // rule as ClaudeSessions.Slots (the panel's Claude card used it until it counted working lines), over the SETTING, AppState.ClaudeMaxSessions, which minus
                 // and plus change through the method Settings' box and `claude-max-sessions` use. Not over Slots().Cap: since

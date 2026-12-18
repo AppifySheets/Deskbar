@@ -23,8 +23,9 @@ namespace Deskbar.Core.Tasks;
 //   * THE WAKE is the keeper's, as after a usage limit: an idle background session is stopped and resumed with
 //     SessionKeeper.LoginContinueMessage, a missing one resumed, a few at a time under the cap. An interactive one (a
 //     VS Code panel, a terminal) cannot be restarted from outside, so its line asks Petre to type in it.
-//   * ONE PLACE TELLS PETRE: the bar's usage line turns into a bold red "Claude login expired · run /login" while the probe
-//     says the login is dead (ExpiredLine). Each stopped task's status line says so too (StatusLine), as a usage limit's
+//   * ONE PLACE TELLS PETRE: the bar's usage line turns into a bold red "Claude login expired · click to sign in" while the
+//     probe says the login is dead (ExpiredLine). A click on it signs in with no terminal (Deskbar task 69214298,
+//     ClaudeAccountSwitch.SignInAnother: `claude auth login` runs hidden and opens the browser itself). Each stopped task's status line says so too (StatusLine), as a usage limit's
 //     does, and Deskbar takes the line back once the session is woken. No notification (Petre's pick, 2026-12-07).
 //   * STARTS NOBODY CLICKED FOR WAIT (Petre's pick, 2026-12-07): a capped start would only fail at its first request, so
 //     it waits in the start queue with StartReason on its line and goes once the probe answers again. His own click goes.
@@ -69,13 +70,13 @@ public static class ClaudeLogin
     public const string StatusLine = "Stopped: Claude login expired";
 
     /// <summary>What follows "Waits to start: " on a start held while the login is dead.</summary>
-    public const string StartReason = "the Claude login expired, it starts once you run /login";
+    public const string StartReason = "the Claude login expired, it starts once you sign in again";
 
     /// <summary>The thread's line once per login stop: what Deskbar will do, or for an interactive session, what Petre can.</summary>
     public static string StoppedNote(bool interactive, bool resuming) =>
-        interactive ? "Stopped: Claude Code's login expired. It runs in a window Deskbar cannot restart, so type in it once you have run /login."
-        : resuming ? "Stopped: Claude Code's login expired. Deskbar resumes it once you have run /login."
-        : "Stopped: Claude Code's login expired. Run /login, then type in it or open it to carry on.";
+        interactive ? "Stopped: Claude Code's login expired. It runs in a window Deskbar cannot restart, so type in it once you have signed in again (click the bar's red line)."
+        : resuming ? "Stopped: Claude Code's login expired. Deskbar resumes it once you have signed in again (click the bar's red line)."
+        : "Stopped: Claude Code's login expired. Sign in again (click the bar's red line), then type in it or open it to carry on.";
 
     /// <summary>The thread's line when the keeper resumed a session after the login came back.</summary>
     public const string ResumedNote = "Resumed, since the Claude login works again. It was told to continue.";
@@ -84,9 +85,11 @@ public static class ClaudeLogin
     /// The bar's usage line while the login is dead (the one place Petre is told, see the header): bold red words in place
     /// of the five-hour figure, nothing on the week's side, and a tooltip saying since when, how many tasks wait and what
     /// to do. <paramref name="stopped"/>: the open tasks whose session stopped on it.
+    /// SignIn is set (Deskbar task 69214298, "add /login without having to open the terminal"): a click on the line signs
+    /// Claude Code in again with no terminal (ClaudeAccountSwitch.SignInAnother), so the words say "click to sign in".
     /// </summary>
     public static UsageLine ExpiredLine(DateTimeOffset since, int stopped, TimeZoneInfo zone) =>
-        new("Claude login expired · run /login", "", "", Tip(since, stopped, zone), UsageLevel.Near);
+        new("Claude login expired · click to sign in", "", "", Tip(since, stopped, zone), UsageLevel.Near, SignIn: true);
 
     static string Tip(DateTimeOffset since, int stopped, TimeZoneInfo zone) =>
         $"Claude Code's login has not worked since {TimeZoneInfo.ConvertTime(since, zone):HH:mm}."
@@ -96,6 +99,6 @@ public static class ClaudeLogin
             1 => " 1 task stopped on it and waits.",
             _ => $" {stopped} tasks stopped on it and wait.",
         })
-        + "\nRun /login in any Claude window, or claude /login in a terminal. Deskbar notices within a few minutes and "
-        + "resumes the stopped sessions, a few at a time.";
+        + "\nClick to sign in: your browser opens on Claude's sign-in page, and no terminal is needed (/login in any Claude "
+        + "window works too). Deskbar notices within a few minutes and resumes the stopped sessions, a few at a time.";
 }

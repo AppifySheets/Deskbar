@@ -864,7 +864,8 @@ public static class ControlUsage
                 "sign Claude Code in to a stored account, as /login would, with no browser. New sessions use it"),
             new("claude-account", "forget <number|email>", "drop a stored account; the signed-in one cannot be dropped"),
             new("claude-account", "sign-in",
-                "open a terminal running `claude auth login`, to add an account; it is remembered once signed in"),
+                "sign in to Claude with no terminal: the browser opens and finishes it. Adds an account,\n"
+                + "      or signs in again after the login expired; the account is remembered once signed in"),
         ]),
         new("Diagnostics", [
             new("dump", "", "Save debug dump: write a diagnostics file (screens, the bar, every window in z-order) and print its path"),

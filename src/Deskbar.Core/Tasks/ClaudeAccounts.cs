@@ -328,6 +328,9 @@ public interface IClaudeAccounts
     /// <summary>Drops a stored account. The signed-in one is refused: it would be remembered again at once.</summary>
     Result<ClaudeAccount> Forget(string named);
 
-    /// <summary>Opens a terminal running `claude auth login`, for an account not stored yet.</summary>
+    /// <summary>
+    /// Starts `claude auth login` with no window (Deskbar task 69214298): the browser opens on Claude's sign-in page and
+    /// finishes it. For an account not stored yet, or one whose login expired. Fails only when it cannot start.
+    /// </summary>
     Result SignInAnother();
 }
