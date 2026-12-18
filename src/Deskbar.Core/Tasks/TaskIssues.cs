@@ -591,16 +591,22 @@ public static class TaskIssues
     // the thread on such a side (`othersAsk` false), every asker-marked comment of this login on it is this task's own.
     // The one case this gives up is the same login asking from a second PC that keeps its own task list: rare, and that
     // PC's own task still hears the answer to its question.
+    //
+    // ONLY THE AUTHOR SIDE (review of the fix, finding 1). A PICKED thread on this login's own pull request writes the author
+    // marker too (OwnMarker: the inbox took a same-login ask, InboxRules.Asks), and there the asker-marked comments under
+    // this login are exactly the asks it was taken to answer, posted by the author's session on another PC or by a closed
+    // Author task taken again. Keyed on the marker, those follow-ups would be swallowed; keyed on the side, they are told.
+    // Line comments count as conversation comments do (finding 2): Step judges both with the same posted set.
     /// <summary>
     /// The comments on <paramref name="issue"/> that are this task's own asks although the hook never said so: under
-    /// <paramref name="me"/>, carrying <see cref="AskerMarker"/>, on a thread where this task writes
-    /// <see cref="AuthorMarker"/>, while no other task on the board writes the asker marker there
+    /// <paramref name="me"/>, carrying <see cref="AskerMarker"/>, conversation or line comments, on a thread the task holds
+    /// as its own pull request (<see cref="IssueSide.Author"/>), while no other task on the board writes the asker marker there
     /// (<paramref name="othersAsk"/> false). Empty otherwise. Added to the posted ids for the look (TaskService.IssueLooked).
     /// </summary>
     public static IReadOnlySet<long> OwnAsks(TaskIssue issue, IssueFacts facts, string me, bool othersAsk) =>
-        othersAsk || OwnMarker(issue) != AuthorMarker
+        othersAsk || issue.Side != IssueSide.Author
             ? new HashSet<long>()
-            : facts.Comments
+            : facts.Comments.Concat(facts.LineComments ?? [])
                 .Where(c => string.Equals(c.Login, me, StringComparison.OrdinalIgnoreCase) && HasMarker(c.Body, AskerMarker))
                 .Select(c => c.Id)
                 .ToHashSet();
