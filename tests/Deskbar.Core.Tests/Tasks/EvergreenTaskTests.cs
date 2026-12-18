@@ -196,4 +196,38 @@ public sealed class EvergreenTaskTests : IDisposable
         Assert.Equal(TaskBoard.EvergreenNotDone, done.Error);
         Assert.False(service.Board.Tasks.Single(t => t.Id == parent).WaitsForSubtasks);
     }
+    // Review finding 1: a batch's Done finishes its subtasks, but never an evergreen one.
+    [Fact]
+    public void A_batch_done_leaves_an_evergreen_subtask_open()
+    {
+        var batch = Note("Batch");
+        var child = Note("Standing piece");
+        board = board.SetParent(child, Maybe<Guid>.From(batch), clock).Value;
+        board = board.SetBatch(batch, true, clock).Value;
+        board = board.SetStatus(child, TaskStatus.InProgress, clock).Value;
+        board = board.SetEvergreen(child, true, clock).Value;
+
+        board = board.MarkDone(batch, clock).Value;
+
+        Assert.Equal(TaskStatus.Done, Task(batch).Status);
+        Assert.Equal(TaskStatus.InProgress, Task(child).Status);
+    }
+
+    // Review finding 2: taking the repeat off an evergreen task between runs leaves it open, not Done.
+    [Fact]
+    public void Clearing_the_repeat_of_an_evergreen_task_between_runs_puts_it_in_progress()
+    {
+        var id = Note("Round");
+        var zone = TimeZoneInfo.Utc;
+        board = board.SetRepeat(id, new TaskRepeat(TaskRepeats.Parse("every 1h").Value, "sonnet", @"C:\repos\TaskSpaces"), clock, zone).Value;
+        board = board.SetEvergreen(id, true, clock).Value;
+        // A run's done between runs (the repeat's own path) puts it in Backlog until the next run.
+        board = board.MarkDone(id, clock, zone).Value;
+        Assert.True(Task(id).IsBetweenRuns);
+
+        board = board.ClearRepeat(id, clock).Value;
+
+        Assert.Equal(TaskStatus.InProgress, Task(id).Status);
+        Assert.False(Task(id).Repeat.HasValue);
+    }
 }

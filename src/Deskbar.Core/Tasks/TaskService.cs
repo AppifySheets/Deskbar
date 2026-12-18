@@ -936,7 +936,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         var facts = arrivals.ToImmutableDictionary().SetItems(confirmed.Select(key => KeyValuePair.Create(key, new PullRequestArrival(PullRequestState.Merged, false))));
         var stamped = Board.RecipeDeployed(id, confirmed, evidence, settle: false, at);
         var waiting = DeployRecipes.Unreported(stamped.Tasks.Single(t => t.Id == id), facts, NeedsNoDeployReport);
-        var finish = DeployRecipes.FinishesOnMatch(task) && waiting.Count == 0;
+        // An evergreen task (Deskbar task 8e5b3ab2) is never finished by a match: the match is recorded on its thread, and its
+        // session is not woken to run a task done it may not run.
+        var finish = DeployRecipes.FinishesOnMatch(task) && waiting.Count == 0 && !task.Evergreen;
         // THE SESSION FINISHES THE TASK, NOT DESKBAR (Deskbar-reports #131). A match used to mark the task done itself, so a
         // step its description puts after the deploy and before done (answer the reporter, close their thread) never ran:
         // nothing woke the session. A Claude task's session is now woken once to finish it (DeployRecipes.FinishNudge); only

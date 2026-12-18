@@ -95,7 +95,8 @@ public static class SubtaskWait
     /// hook does not send it the parked nudge. Once no subtask holds it, it is under the usual rules again.
     /// </summary>
     public static bool Waits(TaskBoard board, TaskItem task) =>
-        task is { IsOpen: true } && task.Status != TaskStatus.Done
+        // An evergreen parent never waits (TaskItem.NeverFinishes, Deskbar task 8e5b3ab2); a recurring one is between runs.
+        task is { IsOpen: true, Evergreen: false } && task.Status != TaskStatus.Done
         && Unfinished(board, task.Id) is var unfinished && unfinished.Count > 0
         && (task.WaitsForSubtasks || unfinished.Any(InFlight));
 
@@ -129,7 +130,8 @@ public static class SubtaskWait
     public static IReadOnlyList<TaskItem> NowFinished(TaskBoard before, TaskBoard after) =>
         ReferenceEquals(before, after) ? []
         : after.Tasks
-            .Where(p => p.IsOpen && !p.Status.IsSettled() && !p.Repeat.HasValue && !p.IsSnoozed && p.Sessions.Count > 0
+            // Not an evergreen parent either (Deskbar task 8e5b3ab2): the wake tells it to run task done, which it never may.
+            .Where(p => p.IsOpen && !p.Status.IsSettled() && !p.NeverFinishes && !p.IsSnoozed && p.Sessions.Count > 0
                 && Unfinished(before, p.Id).Count > 0 && Unfinished(after, p.Id).Count == 0
                 && (p.WaitsForSubtasks
                     // A helper's close is its session ending (Deskbar task 2cac9192), not work finished: it wakes only a
@@ -152,7 +154,7 @@ public static class SubtaskWait
     // Each subtask with how it finished: "\"A\" (done), \"B\" (closed), \"C\" (recurring)". A recurring one is open and
     // not Done between runs, so "done" would be wrong for it; it is listed as recurring, not waited on (the header).
     static string Listed(IReadOnlyList<TaskItem> tasks) =>
-        string.Join(", ", tasks.Select(t => $"{Quoted(t)} ({(t.Repeat.HasValue && t.IsOpen ? "recurring" : t.IsOpen ? "done" : "closed")})"));
+        string.Join(", ", tasks.Select(t => $"{Quoted(t)} ({(t.Repeat.HasValue && t.IsOpen ? "recurring" : t.Evergreen && t.IsOpen ? "evergreen" : t.IsOpen ? "done" : "closed")})"));
 
     static string Quoted(TaskItem task) =>
         task.Title.Split('\n', 2)[0].Trim() is var first && first.Length > TitleLength
