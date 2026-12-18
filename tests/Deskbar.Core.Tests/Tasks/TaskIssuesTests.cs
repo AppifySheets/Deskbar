@@ -606,6 +606,12 @@ public sealed class TaskIssuesTests
         Assert.Empty(TaskIssues.OwnAsks(new TaskIssue(Pr7, IssueSide.Author, 4, false), facts, "maiko", othersAsk: true));
         // A side that writes the asker marker itself (an asked thread) gains nothing: its own marker settles it already.
         Assert.Empty(TaskIssues.OwnAsks(new TaskIssue(Pr7, IssueSide.Asked, 4, false), facts, "maiko", othersAsk: false));
+        // A picked thread on this login's own pull request writes the author marker too, but its asker-marked comments are
+        // the asks it was taken to answer (the author's session on another PC): told, never taken for its own.
+        Assert.Empty(TaskIssues.OwnAsks(new TaskIssue(Pr7, IssueSide.Picked, 4, false), facts, "maiko", othersAsk: false));
+        // An ask left on a line of the code counts as a conversation comment does.
+        var onLine = facts with { LineComments = [Comment(900, "maiko", "Why this?\n" + TaskIssues.AskerMarker)] };
+        Assert.Equal([5L, 900L], TaskIssues.OwnAsks(new TaskIssue(Pr7, IssueSide.Author, 4, false), onLine, "maiko", othersAsk: false).Order());
     }
 
     // Deskbar-reports #114: the look that lands before the post's hook holds such a comment back as it holds an unmarked
