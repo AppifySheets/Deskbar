@@ -246,8 +246,10 @@ public static class DeployNotices
 
     // Who can be waiting on a deploy at all (see WHO WAITS above).
     // A task with a live deploy recipe is Deskbar's to check, never its session's (see the header).
+    // Nor a task waiting on others (Deskbar-reports #137): put aside until a colleague answers, as a snoozed one is, so
+    // another task's deploy never resumes its session (and its join would end the wait).
     static bool Waits(TaskItem task) =>
-        task.Sessions.Count > 0 && task.Status is not (TaskStatus.Done or TaskStatus.Closed) && !task.IsSnoozed && !task.IsBetweenRuns
+        task.Sessions.Count > 0 && task.Status is not (TaskStatus.Done or TaskStatus.Closed or TaskStatus.WaitingOnOthers) && !task.IsSnoozed && !task.IsBetweenRuns
         && !task.HasLiveRecipe
         // Reopened by his message and not picked up yet (TaskItem.ReopenedByReply, Deskbar task f1168835): the work was
         // done, and the comment, not a deploy, is what wakes it.

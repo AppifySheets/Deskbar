@@ -123,10 +123,12 @@ public static class SubtaskWait
     /// or a refused Done waiting for exactly this (<see cref="TaskItem.WaitsForSubtasks"/>). The first part keeps a subtask
     /// moved out or deleted from waking a parent that never asked to wait: no work finished.
     /// </summary>
+    // A parent waiting on others (Deskbar-reports #137, IsSettled) is not woken: the colleague has its next move, and the
+    // wake's join would end the wait.
     public static IReadOnlyList<TaskItem> NowFinished(TaskBoard before, TaskBoard after) =>
         ReferenceEquals(before, after) ? []
         : after.Tasks
-            .Where(p => p.IsOpen && p.Status != TaskStatus.Done && !p.Repeat.HasValue && !p.IsSnoozed && p.Sessions.Count > 0
+            .Where(p => p.IsOpen && !p.Status.IsSettled() && !p.Repeat.HasValue && !p.IsSnoozed && p.Sessions.Count > 0
                 && Unfinished(before, p.Id).Count > 0 && Unfinished(after, p.Id).Count == 0
                 && (p.WaitsForSubtasks
                     // A helper's close is its session ending (Deskbar task 2cac9192), not work finished: it wakes only a

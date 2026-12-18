@@ -636,15 +636,21 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         // its other end closing with nothing new said is the end of the wait: the task is Done, and nobody is woken, since
         // its own side was finished already. A parent whose Done its open subtasks hold back stays waiting (MarkDone's
         // refusal), and so does a task with another open thread with someone: it still waits on that one.
-        if (Board.Tasks.First(t => t.Id == taskId).Status == TaskStatus.WaitingOnOthers)
+        // Only a thread with someone at its other end ends the wait (review finding 1): a remark on the task's own pull
+        // request (side Author) is not the colleague's answer, so it stays waiting and only the quiet nudge below goes out.
+        // Any other look at a waiting task that brings no new comment from them (a close that does not end the wait, a
+        // withdrawal) is only its lines, never a nudge (review finding 2): a nudge that starts a session would join it and
+        // end the wait, and one with an outcome would hand it to the user as a question.
+        if (Board.Tasks.First(t => t.Id == taskId).Status == TaskStatus.WaitingOnOthers && TaskItem.IsWithOthers(issue.Side))
         {
             if (step.NewComments.Count > 0)
                 ApplyIfChanged(Result.Success(Board.OthersAnswered(taskId, AnsweredLine(link, step.NewComments), now())));
-            else if (step.ClosedReason.HasValue && TaskItem.IsWithOthers(issue.Side)
-                     && TaskBoard.OpenThreadsWithOthers(Board.Tasks.First(t => t.Id == taskId)).Count == 0
-                     && Board.MarkDone(taskId, now(), Zone) is { IsSuccess: true } done)
+            else
             {
-                Apply(done);
+                if (step.ClosedReason.HasValue
+                    && TaskBoard.OpenThreadsWithOthers(Board.Tasks.First(t => t.Id == taskId)).Count == 0
+                    && Board.MarkDone(taskId, now(), Zone) is { IsSuccess: true } done)
+                    Apply(done);
                 return;
             }
         }
