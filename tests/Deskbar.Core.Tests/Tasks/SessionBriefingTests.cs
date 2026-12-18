@@ -476,6 +476,8 @@ public sealed class SessionBriefingTests
         Assert.Single(open.Trim().Split('\n'));
         Assert.Contains("Deskbar watches briefs#3", open);
         Assert.Contains("do not poll it yourself", open);
+        // Deskbar task 7137cf83: a single timed look did not read as polling to a session, so it is named.
+        Assert.Contains("not even with one sleep or background command to look again later", open);
         Assert.DoesNotContain("Deskbar watches", closed);
     }
 

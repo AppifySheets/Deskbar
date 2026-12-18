@@ -434,6 +434,16 @@ public static class SessionBriefing
         + "and a background command you had running (a watch, a build) ended with it.\n";
 
     /// <summary>
+    /// The last line when a message restarted a session whose turn was over but whose own background job still ran, with no
+    /// waiter to hand the message over (Deskbar task 7137cf83, WakePlan.StopThenResume.EndsJob). Neutral about who sent it:
+    /// a reply on a watched issue takes this road as well as the user's comment.
+    /// </summary>
+    public const string RestartedOverJob =
+        "Deskbar: this session's turn was over, but a background command of its own still ran and nothing could hand it the message above, so Deskbar restarted the session with it. "
+        + "Read it before anything else and let it decide what you do next. "
+        + "That background command (a sleep, a watch, a monitor) ended with the restart; start it again only if you still need it, and never to look at an issue or pull request Deskbar already watches for you.\n";
+
+    /// <summary>
     /// The same last line when the session was idle (task b237f02f): the user's ticked comment restarted it rather than
     /// waiting for it to pick the comment up, so there was no turn to cut off. Also after the comments, for the same reason.
     /// </summary>
@@ -968,6 +978,9 @@ public static class SessionBriefing
     // EXECUTOR SESSIONS ANNOUNCE THEIR WORK (Deskbar task ea466083): `picked` are the task's open colleague issues
     // (ColleagueIssues). Right after `gh pr create` is the moment the colleague most wants to hear of, and a session that
     // opens its pull request often ends its turn straight after, before any prompt line could remind it.
+    // NO SLEEP TO LOOK AGAIN (Deskbar task 7137cf83). On 2026-12-18 a requester's session filed intra-db#12, read "do not
+    // poll it yourself", and still ran `sleep 540; gh issue view 12` in the background "to look again in about 9 minutes"
+    // in case nobody picked it up: a single timed look did not read to it as polling. So the issue lines name that too.
     public static string Opened(IReadOnlyList<PullRequestLink> pullRequests, IReadOnlyList<IssueLink> issues, IReadOnlyList<IssueLink>? asked = null,
         IReadOnlyList<IssueLink>? picked = null) =>
         string.Join(" ", new[]
@@ -980,10 +993,10 @@ public static class SessionBriefing
                       : "")
                 : "",
             issues.Count > 0
-                ? $"Deskbar watches {string.Join(", ", issues.Select(i => i.Label))} and wakes you with the other side's new comments: do not poll it yourself, and end your turn while you wait on them."
+                ? $"Deskbar watches {string.Join(", ", issues.Select(i => i.Label))} and wakes you with the other side's new comments: do not poll it yourself, not even with one sleep or background command to look again later, and end your turn while you wait on them."
                 : "",
             asked is { Count: > 0 }
-                ? $"Deskbar watches {string.Join(", ", asked.Select(i => i.Label))} and wakes you with replies. End every comment you write on it with the line `{TaskIssues.AskerMarker}`, and end your turn while you wait."
+                ? $"Deskbar watches {string.Join(", ", asked.Select(i => i.Label))} and wakes you with replies (no sleep or background command to look again later). End every comment you write on it with the line `{TaskIssues.AskerMarker}`, and end your turn while you wait."
                 : "",
             // Deskbar task 6fa3e0a8: what the session just wrote on GitHub is read by the other side's Claude (ForClaude).
             issues.Count > 0 || asked is { Count: > 0 } ? ForClaude : "",
@@ -1007,7 +1020,7 @@ public static class SessionBriefing
             // so does another login's one the inbox took for review (TaskIssue.Reviews, task 7e033766).
             .Select(i => $"{i.Link.Label} (end your comments with the line `{TaskIssues.OwnMarker(i)}`)")
             .ToArray() is { Length: > 0 } open
-            ? $" Deskbar watches {string.Join(", ", open)} and wakes you with the other side's new comments: do not poll it yourself, and end your turn while you wait on them.{ColleagueHint(task)} {ForClaude}"
+            ? $" Deskbar watches {string.Join(", ", open)} and wakes you with the other side's new comments: do not poll it yourself, not even with one sleep or background command to look again later, and end your turn while you wait on them.{ColleagueHint(task)} {ForClaude}"
             : "";
 
     // GITHUB IS THE TRANSPORT BETWEEN DESKBARS (Deskbar task 6fa3e0a8; the user, 2026-12-14: "we're now communicating with
