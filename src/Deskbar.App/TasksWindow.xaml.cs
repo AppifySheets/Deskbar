@@ -349,8 +349,9 @@ public partial class TasksWindow : Window
     // move started the guard below for every button on the page: the answer buttons, Close task, the header's icons, the
     // links. With many sessions at work that dropped click after click on a page where nothing had moved. A page's
     // buttons move only when the page does, so while one is open the guard reads when the PAGE last changed
-    // (pageMovedAt): its own task's drawn state or layout (PagePlacesKey, in DrawRows), or the transcript poll growing
-    // the chat or the docked parts under a page held at its end (ApplyTranscript).
+    // (pageMovedAt): its own task's drawn state or layout (PagePlacesKey, in DrawRows), or the transcript poll changing
+    // the height of the docked parts under a page held at its end (ApplyTranscript). The manager's docked window
+    // (ManagerOnly) never had a repaint guard and still has none: pageMovedAt is never stamped there.
     DateTime pageMovedAt = DateTime.MinValue;
     string pagePlaces = "";
 
@@ -364,7 +365,8 @@ public partial class TasksWindow : Window
     string PagePlacesKey(TasksView view) =>
         !OnInboxPage ? ""
         : string.Join('\u0001',
-            $"{inboxPage}{managerPage}{inboxTab}",
+            // The search row above the page (PaintSearchRow) shifts the whole page when it shows or goes.
+            $"{inboxPage}{managerPage}{inboxTab}{inboxSearchOpen}{SearchBox.Text.Length > 0}",
             string.Join('\u0002', AllRows(view).Where(r => r.Id == inboxPage).Select(r => ListRowSignature(r) + "\u0003" + ThreadLayoutKey(r))),
             InboxPageSignature(view),
             ManagerPageSignature(),
@@ -721,9 +723,9 @@ public partial class TasksWindow : Window
         keyboardWasIn = commentBoxes.FirstOrDefault(pair => pair.Value.IsKeyboardFocusWithin).Key;
         caretWas = keyboardWasIn != Guid.Empty ? commentBoxes[keyboardWasIn].CaretIndex : 0;
         RememberDialogFocus();
-        // The open page's own half second (pageMovedAt, Deskbar task 3593544c): before either path below, so the manager's
-        // docked window, whose page is all it draws, keys on its page's signature the same way.
-        NotePageMoved(ManagerOnly ? ManagerOnlySignature() : PagePlacesKey(view));
+        // The open page's own half second (pageMovedAt, Deskbar task 3593544c). Not in the manager's docked window, which
+        // had no repaint guard before (see below) and keeps none: there every message sent would start one.
+        if (!ManagerOnly) NotePageMoved(PagePlacesKey(view));
         // The manager's docked window (task 71aae045, TasksWindow.ManagerPage.cs): its page and nothing else, before any of
         // the list's work below. The click guard's key in particular (review finding): computed from rows this window never
         // shows, it would restart the half second in which the chat's buttons ignore clicks.
