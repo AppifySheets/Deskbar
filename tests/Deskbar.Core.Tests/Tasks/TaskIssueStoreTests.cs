@@ -191,6 +191,31 @@ public sealed class TaskIssueStoreTests : IDisposable
         Assert.Equal(12, service.Board.Tasks.Single().Issues.Single().LastComment);
     }
 
+    // Deskbar-reports #136: the author session asked a colleague on its own pull request with the asker marker and the hook
+    // never reported the comment's id. The look still knows it as the task's own; a second task on this board that asked
+    // on the same pull request makes such a comment the other side's again, since it may be that task's.
+    [Fact]
+    public void An_own_ask_on_ones_own_pull_request_does_not_wake_without_the_hook()
+    {
+        var pull = new IssueLink("o", "r", 7, IssueKind.PullRequest);
+        IssueComment Ask(long n, string text) =>
+            new(n, "jane", text + "\n" + TaskIssues.AskerMarker, $"https://github.com/o/r/pull/7#issuecomment-{n}", null, "MEMBER");
+        var (board, task) = Made();
+        var owned = board.AddIssue(task.Id, pull, IssueSide.Author, clock).Value
+            .RememberIssue(task.Id, new TaskIssue(pull, IssueSide.Author, 10, false)).Value;
+
+        var (service, id, nudges) = Service(owned, task.Id);
+        service.IssueLooked(id, pull, new IssueFacts(false, "", [Ask(11, "Please merge this.")]), "jane");
+        Assert.Empty(nudges);
+        Assert.Equal(11, service.Board.Tasks.Single().Issues.Single().LastComment);
+
+        var asker = owned.Create("Asking task", Maybe<Guid>.None, new TaskSession("s2", @"C:\other", clock, Maybe<DateTimeOffset>.None), clock, Guid.NewGuid()).Value;
+        var both = asker.Board.AddIssue(asker.Task.Id, pull, IssueSide.Asked, clock).Value;
+        var (shared, sharedId, sharedNudges) = Service(both, task.Id);
+        shared.IssueLooked(sharedId, pull, new IssueFacts(false, "", [Ask(11, "Why this way?")]), "jane");
+        Assert.Contains("Why this way?", Assert.Single(sharedNudges).Text);
+    }
+
     [Fact]
     public void The_issues_survive_a_save_and_a_load()
     {

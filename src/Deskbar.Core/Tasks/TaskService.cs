@@ -596,7 +596,14 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         var key = PostedKey(taskId, link);
         // Final review of PR 2, M1: an Unclaimed task (click-made, waiting for Start) hears claims on its Picked thread.
         var unclaimed = Board.Tasks.First(t => t.Id == taskId).Unclaimed;
-        var step = TaskIssues.Step(issue, facts, me, posted.TryGetValue(key, out var ids) ? ids : null, now(), unclaimed, machine);
+        // Deskbar-reports #136: this task's own asks on its own pull request count as posted even when the hook never said
+        // so (TaskIssues.OwnAsks), unless another task on this board asks on the same thread with the asker marker. Only for
+        // this look: the posted set itself still holds what the hook reported, and ForgetPosted below forgets from it.
+        var othersAsk = Board.Tasks.Any(t => t.Id != taskId && t.Issues.Any(i => i.Link.Key == link.Key && TaskIssues.OwnMarker(i) == TaskIssues.AskerMarker));
+        var asks = TaskIssues.OwnAsks(issue, facts, me, othersAsk);
+        var known = posted.TryGetValue(key, out var ids) ? ids : null;
+        var own = asks.Count == 0 ? known : (known ?? []).Union(asks).ToHashSet();
+        var step = TaskIssues.Step(issue, facts, me, own, now(), unclaimed, machine);
         ForgetPosted(key, TaskIssues.Passed(step.Issue, facts));
         ApplyIfChanged(Board.RememberIssue(taskId, step.Issue));
         // Deskbar task 6808d744: the author, the assignees and everyone who wrote on a thread with someone at its other end
