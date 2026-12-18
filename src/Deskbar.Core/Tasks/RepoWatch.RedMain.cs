@@ -206,7 +206,7 @@ public static partial class RepoWatch
     // poll; should main go green first it is never told, and its own follow carries on as on a green main.
     static (Maybe<RedMain> Red, IReadOnlyList<WatchNudge> Nudges) ReleaseBlocked(RepoWatchState state, TaskBoard board, string repository,
         RedMain red, IReadOnlyList<(TaskItem Task, PullRequestLink Link)> flying, IReadOnlyList<PullFacts> facts, IReadOnlySet<Guid> nudgedNow,
-        bool redNow = true)
+        bool redNow = true, DateTimeOffset? now = null)
     {
         // NOBODY OWNS THE FIX YET (review finding): "leave it to the owner" would name nobody, and a merged waiter on the
         // list could then be handed the fix by the heir rule though its merge came after the red (task 3a29edc2). Told
@@ -224,6 +224,12 @@ public static partial class RepoWatch
             .Where(f => f.State == PullRequestState.Merged && f.BaseRef == red.Branch && f.MergedAt is { } at && at < red.At)
             .Select(f => f.Link.Key)
             .ToHashSet();
+        // WHEN A MERGE ONTO THE RED MAIN IS TOLD (task 60b2b3bd, review findings): once main's head is red (redNow), or
+        // once OntoWait has passed since it merged. A head that never runs the red check again (a docs-only merge last in a
+        // burst skips the build) must not leave the merge untold, its release silently waiting; then it hears the plain
+        // "its release waits", without the hint, since no red run is known to have tested it.
+        bool Due(PullFacts f) => redNow || now is not { } at || f.MergedAt is not { } merged || at - merged >= OntoWait;
+        var due = facts.Where(f => f.State == PullRequestState.Merged && f.BaseRef == red.Branch && Due(f)).Select(f => f.Link.Key).ToHashSet();
         var blocked = facts
             .Where(f => f.State == PullRequestState.Merged && f.BaseRef == red.Branch && f.ViewerDidAuthor)
             .SelectMany(f => flying
@@ -231,16 +237,18 @@ public static partial class RepoWatch
                     && (f.MergedAt is { } at && at >= red.At || followed.Contains((x.Task.Id, f.Link.Key))))
                 .Select(x => new StoodDown(x.Task.Id, x.Link) { Merged = true }))
             .Where(s => s.TaskId != red.Owner.GetValueOrDefault() && s.TaskId != red.Awaits.GetValueOrDefault() && !red.Sharers.Contains(s.TaskId)
-                && !red.Told.Any(t => t.TaskId == s.TaskId && t.Link.Key == s.Link.Key))
+                // A waiter told about its OPEN pull request, which has merged since (review finding): it was told to compare
+                // a pull request's failure, never that its merge may have broken main, so it is told now as a merge onto
+                // the red main. Its entry is marked merged below in the same poll, so it hears this once.
+                && !red.Told.Any(t => t.TaskId == s.TaskId && t.Link.Key == s.Link.Key && (t.Merged || !due.Contains(t.Link.Key))))
             .DistinctBy(s => (s.TaskId, s.Link.Key))
             // A merge onto the red main waits until a red run on main's head has tested it (task 60b2b3bd, above): only
             // then can it be told whether what fails may be its own. One the red run already carried is told at once.
-            .Where(s => redNow || carried.Contains(s.Link.Key))
+            .Where(s => due.Contains(s.Link.Key) || carried.Contains(s.Link.Key))
             .ToArray();
-        // A waiter told about its open pull request, which merged since (review finding): it already waits, so it hears
-        // nothing now, but at green it is told to carry on after its merge, not to rerun a merged pull request's checks.
-        var mergedKeys = facts.Where(f => f.State == PullRequestState.Merged && f.BaseRef == red.Branch).Select(f => f.Link.Key).ToHashSet();
-        red = red with { Told = red.Told.Select(t => !t.Merged && mergedKeys.Contains(t.Link.Key) ? t with { Merged = true } : t).Distinct().ToValueList() };
+        // A waiter told about its open pull request, which merged since (review finding): at green it is told to carry on
+        // after its merge, not to rerun a merged pull request's checks. Marked when it is due (above), the poll it is told.
+        red = red with { Told = red.Told.Select(t => !t.Merged && due.Contains(t.Link.Key) ? t with { Merged = true } : t).Distinct().ToValueList() };
         if (blocked.Length == 0) return (red, []);
         var owner = OwnerWords(board, red);
         var nudges = blocked
@@ -250,18 +258,19 @@ public static partial class RepoWatch
                 Onto: g.Where(s => !carried.Contains(s.Link.Key)).Select(s => s.Link.Label).Distinct().ToArray()))
             .Select(x => new WatchNudge(x.g.Key,
                 $"Main is red: {RedWords(red)}, and {owner} owns its fix. "
-                + (x.Onto.Length > 0 ? $"{Joined(x.Onto)} merged onto that red {red.Branch}, and the run that is red now carries it, so its release waits until main is green again. " : "")
+                + (x.Onto.Length > 0 ? $"{Joined(x.Onto)} merged onto that red {red.Branch}, {(redNow ? "and the run that is red now carries it, " : "")}so its release waits until main is green again. " : "")
                 + (x.Carried.Length > 0 ? $"{Joined(x.Carried)} merged just before main went red, so the run that went red may carry it, and its release waits until main is green again. " : "")
                 + "Leave main's failure to that task "
                 + "and say on your task's status line that it waits for the red main; Deskbar tells you when main is green again."
                 // Carried: the run that went red may hold it (report #135). Only onto the red main: the run that is red now
                 // tested it, and what fails may have changed since main first went red (task 60b2b3bd).
-                + (x.Carried.Length > 0 ? TakeHint(owner) : OntoHint(owner, red)))
+                + (x.Carried.Length > 0 ? TakeHint(owner) : redNow ? OntoHint(owner, red) : ""))
             {
                 PullRequests = x.g.Select(s => s.Link.Key).Distinct().Order(StringComparer.Ordinal).ToValueList(),
             })
             .ToArray();
-        return (red with { Told = red.Told.Concat(blocked).ToValueList() }, nudges);
+        // Distinct: a waiter whose open pull request merged is on Told already, marked merged above.
+        return (red with { Told = red.Told.Concat(blocked).Distinct().ToValueList() }, nudges);
     }
 
     /// <summary>
@@ -279,7 +288,7 @@ public static partial class RepoWatch
         if (step.Red.HasNoValue) return step;
         // redNow: main's head failed in this poll, so the run that is red tested every merge this answer reports (task 60b2b3bd).
         var redNow = main.HasValue && FailedOn(main.Value).Count > 0;
-        var (red, blocked) = ReleaseBlocked(state, board, repository, step.Red.Value, flying, facts, step.Nudges.Select(n => n.TaskId).ToHashSet(), redNow);
+        var (red, blocked) = ReleaseBlocked(state, board, repository, step.Red.Value, flying, facts, step.Nudges.Select(n => n.TaskId).ToHashSet(), redNow, now);
         return new(red, [.. step.Nudges, .. blocked], step.Breakers);
     }
 
@@ -702,6 +711,10 @@ public static partial class RepoWatch
         + $"all of them, the fix is yours: run task red-main take --session <your session id>, and Deskbar tells {owner} to leave it "
         + "to you. If yours broke only some of them and the owner's merge broke the others, run task red-main share --session "
         + $"<your session id> instead: you fix your part and {owner} keeps its own.";
+
+    // How long a merge onto the red main waits for a red run on main's head to test it before it is told anyway (task
+    // 60b2b3bd's review): a Build takes minutes, and a head that skips the build never turns red.
+    static readonly TimeSpan OntoWait = TimeSpan.FromMinutes(30);
 
     // What a task whose merge landed on a main that was already red is told (Deskbar task 60b2b3bd): its merge cannot have
     // caused the first red, but the run that is red now tested it, and a merge onto a red main can break another test (PR
