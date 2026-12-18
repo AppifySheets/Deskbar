@@ -167,7 +167,11 @@ public static partial class RepoWatch
         $"Main is still red after your fix: {Joined(landed.Select(f => f.Link.Label).ToArray())} merged into {red.Branch}, and the run "
         + $"on {Short(red.Head)}, which carries it, failed: {RedWords(red)}. Compare these failures with what your fix fixed "
         + "(gh run view <run id> --log-failed). You still own main's fix, and the other tasks still leave it to you: fix what "
-        + $"fails now in another pull request of its own off {red.Branch}, even when another merge caused it. Update your task's "
+        // Not "even when another merge caused it" any more (Deskbar task 60b2b3bd): the merges that landed on the red main
+        // are told how to take what they broke (OntoHint), so the owner leaves that to them once one does.
+        + $"fails now in another pull request of its own off {red.Branch}. If a failure is new and a merge that landed on the red "
+        + "main caused it, its task is told how to take it (task red-main take): leave it to that task once it does; until then "
+        + "it stays yours. Update your task's "
         + "status line, which no longer waits for main's build."
         // Report #139: a failure a sharer's merge caused is that task's to fix, not the owner's to redo.
         + (sharers.Length > 0 ? $" Leave to {sharers} the failures its merge caused: it fixes that part (task red-main share)." : "");
@@ -186,8 +190,23 @@ public static partial class RepoWatch
     // to carry on after its merge (GreenNudges). Not the owner or the awaited culprit (the fix is theirs), not a pull
     // request someone else opened, not a deploy pull request (a deploy is not released from main). A snoozed task goes on
     // the list without the red nudge, so it hears the green; a task already nudged in this poll hears no second message.
+    //
+    // A MERGE ONTO A RED MAIN CAN BREAK IT AGAIN (Deskbar task 60b2b3bd, 2026-12-18). personalized-health's main had been
+    // red since 07:10Z, owned by task 9ba1060d, on tests that changed from run to run. At 09:55Z thirteen merges landed in
+    // one burst; each was told at once that it merged onto the red main and to leave main's failure to 9ba1060d, since a
+    // merge after the red "cannot have broken it". The run that carried the burst (50271019561, Build aborts itself) then
+    // failed on a NEW test, EnumBadgeTests, broken by PR 1781's SymptomSeverity enum (task 45fc8be9). The red main was
+    // carried to that head with its old owner, so 9ba1060d fixed another task's break (PR 1784) and 45fc8be9, which had
+    // the context, was never asked to look. A merge after the red cannot have caused the FIRST red, but it can cause what
+    // fails now.
+    // So a merge onto the red main is told only once main's head is red again (redNow): main's head at that poll contains
+    // every merge the same answer reports merged, so the run that is red there tested it. The text then asks it to
+    // compare what fails with what its merge changed, and to take or share the fix if its merge broke it (OntoHint). Still
+    // one message per merge, only later: while main's head is still building (or cancelled by a newer merge) it waits a
+    // poll; should main go green first it is never told, and its own follow carries on as on a green main.
     static (Maybe<RedMain> Red, IReadOnlyList<WatchNudge> Nudges) ReleaseBlocked(RepoWatchState state, TaskBoard board, string repository,
-        RedMain red, IReadOnlyList<(TaskItem Task, PullRequestLink Link)> flying, IReadOnlyList<PullFacts> facts, IReadOnlySet<Guid> nudgedNow)
+        RedMain red, IReadOnlyList<(TaskItem Task, PullRequestLink Link)> flying, IReadOnlyList<PullFacts> facts, IReadOnlySet<Guid> nudgedNow,
+        bool redNow = true)
     {
         // NOBODY OWNS THE FIX YET (review finding): "leave it to the owner" would name nobody, and a merged waiter on the
         // list could then be handed the fix by the heir rule though its merge came after the red (task 3a29edc2). Told
@@ -196,6 +215,14 @@ public static partial class RepoWatch
         var followed = state.Following
             .Where(m => RepositoryOf(m.Link) == repository && m.Base == red.Branch)
             .Select(m => (m.TaskId, m.Link.Key))
+            .ToHashSet();
+        // A MERGE THE RED RUN CARRIED (Deskbar-reports #135): one merged BEFORE main went red and still followed is in the
+        // run that went red, when the workflow cancels older runs for newer merges (personalized-health's Build, which also
+        // aborts itself, so its follow sees "cancelled" and never ends red). It may be the merge that broke main, so it is
+        // told how to take the fix, not that it merged onto a red main.
+        var carried = facts
+            .Where(f => f.State == PullRequestState.Merged && f.BaseRef == red.Branch && f.MergedAt is { } at && at < red.At)
+            .Select(f => f.Link.Key)
             .ToHashSet();
         var blocked = facts
             .Where(f => f.State == PullRequestState.Merged && f.BaseRef == red.Branch && f.ViewerDidAuthor)
@@ -206,20 +233,15 @@ public static partial class RepoWatch
             .Where(s => s.TaskId != red.Owner.GetValueOrDefault() && s.TaskId != red.Awaits.GetValueOrDefault() && !red.Sharers.Contains(s.TaskId)
                 && !red.Told.Any(t => t.TaskId == s.TaskId && t.Link.Key == s.Link.Key))
             .DistinctBy(s => (s.TaskId, s.Link.Key))
+            // A merge onto the red main waits until a red run on main's head has tested it (task 60b2b3bd, above): only
+            // then can it be told whether what fails may be its own. One the red run already carried is told at once.
+            .Where(s => redNow || carried.Contains(s.Link.Key))
             .ToArray();
         // A waiter told about its open pull request, which merged since (review finding): it already waits, so it hears
         // nothing now, but at green it is told to carry on after its merge, not to rerun a merged pull request's checks.
         var mergedKeys = facts.Where(f => f.State == PullRequestState.Merged && f.BaseRef == red.Branch).Select(f => f.Link.Key).ToHashSet();
         red = red with { Told = red.Told.Select(t => !t.Merged && mergedKeys.Contains(t.Link.Key) ? t with { Merged = true } : t).Distinct().ToValueList() };
         if (blocked.Length == 0) return (red, []);
-        // A MERGE THE RED RUN CARRIED (Deskbar-reports #135): one merged BEFORE main went red and still followed is in the
-        // run that went red, when the workflow cancels older runs for newer merges (personalized-health's Build, which also
-        // aborts itself, so its follow sees "cancelled" and never ends red). It may be the merge that broke main, so it is
-        // told how to take the fix, not that it merged onto a red main.
-        var carried = facts
-            .Where(f => f.State == PullRequestState.Merged && f.BaseRef == red.Branch && f.MergedAt is { } at && at < red.At)
-            .Select(f => f.Link.Key)
-            .ToHashSet();
         var owner = OwnerWords(board, red);
         var nudges = blocked
             .Where(s => !nudgedNow.Contains(s.TaskId) && board.Tasks.FirstOrDefault(t => t.Id == s.TaskId) is { IsSnoozed: false })
@@ -228,11 +250,13 @@ public static partial class RepoWatch
                 Onto: g.Where(s => !carried.Contains(s.Link.Key)).Select(s => s.Link.Label).Distinct().ToArray()))
             .Select(x => new WatchNudge(x.g.Key,
                 $"Main is red: {RedWords(red)}, and {owner} owns its fix. "
-                + (x.Onto.Length > 0 ? $"{Joined(x.Onto)} merged onto that red {red.Branch}, so its release waits until main is green again. " : "")
+                + (x.Onto.Length > 0 ? $"{Joined(x.Onto)} merged onto that red {red.Branch}, and the run that is red now carries it, so its release waits until main is green again. " : "")
                 + (x.Carried.Length > 0 ? $"{Joined(x.Carried)} merged just before main went red, so the run that went red may carry it, and its release waits until main is green again. " : "")
                 + "Leave main's failure to that task "
                 + "and say on your task's status line that it waits for the red main; Deskbar tells you when main is green again."
-                + (x.Carried.Length > 0 ? TakeHint(owner) : ""))
+                // Carried: the run that went red may hold it (report #135). Only onto the red main: the run that is red now
+                // tested it, and what fails may have changed since main first went red (task 60b2b3bd).
+                + (x.Carried.Length > 0 ? TakeHint(owner) : OntoHint(owner, red)))
             {
                 PullRequests = x.g.Select(s => s.Link.Key).Distinct().Order(StringComparer.Ordinal).ToValueList(),
             })
@@ -253,7 +277,9 @@ public static partial class RepoWatch
         // after this poll tells each task whose merge waits on it, once, and puts it on the waiting list for the green.
         var step = RedStep(state, board, repository, main, flying, facts, toldNow, now);
         if (step.Red.HasNoValue) return step;
-        var (red, blocked) = ReleaseBlocked(state, board, repository, step.Red.Value, flying, facts, step.Nudges.Select(n => n.TaskId).ToHashSet());
+        // redNow: main's head failed in this poll, so the run that is red tested every merge this answer reports (task 60b2b3bd).
+        var redNow = main.HasValue && FailedOn(main.Value).Count > 0;
+        var (red, blocked) = ReleaseBlocked(state, board, repository, step.Red.Value, flying, facts, step.Nudges.Select(n => n.TaskId).ToHashSet(), redNow);
         return new(red, [.. step.Nudges, .. blocked], step.Breakers);
     }
 
@@ -611,7 +637,9 @@ public static partial class RepoWatch
             return (state with { RedMains = Updated(state.RedMains, [KeyValuePair.Create(repository, told)]) },
                 $" Main was red already ({RedWords(red)}) and {owner} owns its fix: "
                 + "if this is the same failure, leave it to that task; Deskbar tells you when main is green again."
-                + (merge.Since <= red.At ? TakeHint(owner) : ""));
+                // One followed only after main was red landed on a red main, but its run failed, and that failure may be a new
+                // one its merge caused (task 60b2b3bd): it is asked to compare, and to take or share what is its own.
+                + (merge.Since <= red.At ? TakeHint(owner) : OntoHint(owner, red)));
         }
         if (merge.Base.Length == 0) return (state, "");
         // A RUN THAT CARRIES SEVERAL MERGES (report #135): every follow of the merges that run carried ends red with it, one
@@ -674,6 +702,17 @@ public static partial class RepoWatch
         + $"all of them, the fix is yours: run task red-main take --session <your session id>, and Deskbar tells {owner} to leave it "
         + "to you. If yours broke only some of them and the owner's merge broke the others, run task red-main share --session "
         + $"<your session id> instead: you fix your part and {owner} keeps its own.";
+
+    // What a task whose merge landed on a main that was already red is told (Deskbar task 60b2b3bd): its merge cannot have
+    // caused the first red, but the run that is red now tested it, and a merge onto a red main can break another test (PR
+    // 1781's new enum on personalized-health, 2026-12-18). Main's first red head is named, so the session can tell whether
+    // the failures changed since; the same failures as then are not its own.
+    static string OntoHint(string owner, RedMain red) =>
+        $" Your merge landed after main went red, but the run that is red now tested it, and what fails may have changed since main "
+        + $"first went red at {Short(red.Since)}: compare the failing tests (gh run view <run id> --log-failed) with what your merge changed "
+        + "(git log on those tests and the code they test). If your merge broke all of what fails now, the fix is yours: run task "
+        + $"red-main take --session <your session id>, and Deskbar tells {owner} to leave it to you. If it broke only some of it, run "
+        + "task red-main share --session <your session id> instead and fix that part.";
 
     // RED MAIN WITH MORE THAN ONE CAUSE (Deskbar-reports #139, task 8fd4af32, 2026-12-18). Main's run 50104397080 failed
     // two tests broken by two different merges: ProfileNotesLinkTests (task d4941857's merge) and PersonChartsMemoryTests
