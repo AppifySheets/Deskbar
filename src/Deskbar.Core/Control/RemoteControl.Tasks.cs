@@ -996,6 +996,8 @@ public sealed partial class RemoteControl
         {
             urls = r.Urls,
             repository = r.Repository,
+            // The named commits (`--commit`, Deskbar-reports #144), so a session can hand the same check over again.
+            commits = r.Commits,
             setAt = r.SetAt,
             state = r.State switch { DeployRecipeState.Matched => "matched", DeployRecipeState.Dropped => "dropped", _ => "live" },
             at = r.State switch { DeployRecipeState.Matched m => (DateTimeOffset?)m.At, DeployRecipeState.Dropped d => d.At, _ => null },
