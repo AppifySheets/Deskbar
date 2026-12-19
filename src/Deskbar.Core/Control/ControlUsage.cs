@@ -285,8 +285,10 @@ public static class ControlUsage
             new("task", "waiting <text>|- --session <session>",
                 "a session's own side is finished and a colleague has the next move on a GitHub thread with someone at its\n"
                 + "      other end: the task waits on others, out of view, with the text (what they have to do) as its status\n"
-                + "      line; their comment brings it back to in progress and wakes the session, the thread closing makes it\n"
-                + "      done. Refused with no such open thread, or while the task asks you something; - reads stdin"),
+                + "      line; their comment brings it back to in progress and wakes the session, as does a pull request\n"
+                + "      marked ready, asking for your review or getting new commits (Deskbar-reports #143); the thread\n"
+                + "      closing makes it done. Refused with no such open thread, or while the task asks you something;\n"
+                + "      - reads stdin. To put a task aside until a colleague moves, use this, not a timed snooze"),
             new("task", "hand-off <workspace> --folder <path> --session <session>", "a sort-out session files its task in a workspace and starts its session in that folder"),
             new("task", "comment <markdown>|- --session <session>", "a comment on the session's own task, signed by the session"),
             new("task", "later <title>|- [--on <where>] --session <session>",

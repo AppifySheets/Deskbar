@@ -209,15 +209,24 @@ public static partial class GitHubCli
     /// <see cref="TaskIssues.LineCommentsJq"/>: a remark left on a line of the diff is a comment on the pull request as much
     /// as one in its conversation, and it woke nobody. Each of the two optional reads fails on its own: what could not be
     /// read stays null, so its mark does not move, and the rest is watched as before.
+    ///
+    /// The pull request ITSELF is read too (Deskbar-reports #143), from <c>pulls/N</c> through <see cref="TaskIssues.PullJq"/>:
+    /// its head commit and requested reviewers, which the issues API does not carry, so a push or a review request ends a
+    /// wait on others. Optional like the other two: unread, IssueFacts.PullRead stays false and nothing reads as a change.
+    /// A push moves the thread's updated_at (one field for issue and pull request, measured 2026-12-19 on cli/cli), so the
+    /// poll's Changed list brings it to a look.
     public static Task<Result<IssueFacts>> Issue(IssueLink link) =>
         Find() is { HasValue: true } gh
             ? new ClaudeCli(gh.Value).Run(["api", $"repos/{link.Owner}/{link.Repo}/issues/{link.Number}"], null, Timeout)
                 .Bind(issue => new ClaudeCli(gh.Value)
                     .Run(["api", "--paginate", $"repos/{link.Owner}/{link.Repo}/issues/{link.Number}/comments?per_page=100", "--jq", TaskIssues.CommentsJq], null, Timeout)
                     .Bind(async comments => TaskIssues.IsPullRequest(issue)
-                        ? TaskIssues.Parse(issue, comments,
-                            await Optional(gh.Value, $"repos/{link.Owner}/{link.Repo}/pulls/{link.Number}/reviews?per_page=100", TaskIssues.ReviewsJq),
-                            await Optional(gh.Value, $"repos/{link.Owner}/{link.Repo}/pulls/{link.Number}/comments?per_page=100", TaskIssues.LineCommentsJq))
+                        ? await TaskIssues.Parse(issue, comments,
+                                await Optional(gh.Value, $"repos/{link.Owner}/{link.Repo}/pulls/{link.Number}/reviews?per_page=100", TaskIssues.ReviewsJq),
+                                await Optional(gh.Value, $"repos/{link.Owner}/{link.Repo}/pulls/{link.Number}/comments?per_page=100", TaskIssues.LineCommentsJq))
+                            .Map(async facts => TaskIssues.WithPull(facts,
+                                (await new ClaudeCli(gh.Value).Run(["api", $"repos/{link.Owner}/{link.Repo}/pulls/{link.Number}", "--jq", TaskIssues.PullJq], null, Timeout))
+                                    .Match(json => (string?)json, _ => null)))
                         : TaskIssues.Parse(issue, comments)))
             : Task.FromResult(Result.Failure<IssueFacts>("gh.exe is not on the PATH or in %ProgramFiles%\\GitHub CLI"));
 

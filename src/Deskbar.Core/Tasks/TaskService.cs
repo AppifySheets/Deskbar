@@ -620,13 +620,20 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         // takes the thread, is one line on the asking task and never a nudge: it answers nothing, so a step whose only
         // news is claims ends here, before any wake or start.
         step.Claims.ToList().ForEach(c => Note(taskId, TaskIssues.ClaimNote(link, c)));
-        if (!step.Tells) return;
+        // Deskbar-reports #143: a task waiting on others (TaskStatus.WaitingOnOthers) also hears a push to a pull request
+        // with someone at its other end, which no other task hears (IssueStep.Moves).
+        var waits = Board.Tasks.First(t => t.Id == taskId).Status == TaskStatus.WaitingOnOthers && TaskItem.IsWithOthers(issue.Side);
+        if (!step.Tells && !(waits && step.Pushed)) return;
         if (step.Reopened) Note(taskId, TaskIssues.ReopenedNote(link));
         step.NewComments.ToList().ForEach(c => Note(taskId, TaskIssues.Note(link, c)));
         if (step.ClosedReason.HasValue) Note(taskId, TaskIssues.ClosedNote(link, step.ClosedReason.Value, step.Merged));
         // Deskbar-reports #138: a picked pull request back in draft or unassigned from the user, or back again.
         if (step.Withdrew) Note(taskId, TaskIssues.WithdrawnNote(link, step));
         if (step.Returned) Note(taskId, TaskIssues.ReturnedNote(link));
+        // Deskbar-reports #143: the other side's silent moves on a pull request.
+        if (step.Readied) Note(taskId, TaskIssues.ReadiedNote(link));
+        if (step.ReviewRequested) Note(taskId, TaskIssues.ReviewRequestedNote(link, me));
+        if (waits && step.Pushed) Note(taskId, TaskIssues.PushedNote(link));
         // Review of the first cut: on a Done task a withdrawal or return is only a line. The nudge below reaches a Done
         // task (ReachesDone) and would resume its finished session just to tell it to stop, or to review again work its
         // user already ruled on; the user reads the line and reopens the task if it matters.
@@ -641,10 +648,16 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         // Any other look at a waiting task that brings no new comment from them (a close that does not end the wait, a
         // withdrawal) is only its lines, never a nudge (review finding 2): a nudge that starts a session would join it and
         // end the wait, and one with an outcome would hand it to the user as a question.
-        if (Board.Tasks.First(t => t.Id == taskId).Status == TaskStatus.WaitingOnOthers && TaskItem.IsWithOthers(issue.Side))
+        // Deskbar-reports #143: on a pull request the other side can answer without a word, and that ends the wait too: it
+        // marked the draft ready, asked for the user's review again, pushed, or gave a withdrawn one back (IssueStep.
+        // MovedSilently). The report's case: a draft assigned to the user, put aside until its author marked it ready or
+        // answered; a snooze until 09:00 brought it back with nothing changed. The session is then started as for a reply.
+        var endsWait = waits && (step.NewComments.Count > 0 || step.MovedSilently);
+        if (waits)
         {
-            if (step.NewComments.Count > 0)
-                ApplyIfChanged(Result.Success(Board.OthersAnswered(taskId, AnsweredLine(link, step.NewComments), now())));
+            if (endsWait)
+                ApplyIfChanged(Result.Success(Board.OthersAnswered(taskId,
+                    step.NewComments.Count > 0 ? AnsweredLine(link, step.NewComments) : MovedLine(link, step), now())));
             else
             {
                 if (step.ClosedReason.HasValue
@@ -682,8 +695,10 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
             // its user about the review must be taken back and the task shown as waiting for the author; out of draft, the
             // review is due again. A return by re-assignment alone does not: the inbox sees it as a new arrival and wakes
             // the task itself, and two wakes for one event would be paid twice. Never on a Done task (returned above).
-            StartsNew = step.Issue.Side != IssueSide.Author && (step.NewComments.Count > 0 || finishes
-                || ((step.Withdrew || step.ReturnedFromDraft) && !isDone)),
+            // Deskbar-reports #143: a pull request marked ready or asking for the user's review again starts one as leaving
+            // draft after a withdrawal does (the review is due), and so does anything that ended a wait on others.
+            StartsNew = step.Issue.Side != IssueSide.Author && (step.NewComments.Count > 0 || finishes || endsWait
+                || ((step.Withdrew || step.ReturnedFromDraft || step.Readied || step.ReviewRequested) && !isDone)),
             Outcome = finishes ? TaskIssues.OutcomeLine(link, step) : null,
         });
     }
@@ -1020,11 +1035,18 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         $"{string.Join(", ", comments.Select(c => c.Login).Distinct(StringComparer.OrdinalIgnoreCase))} answered on {link.Label}; Claude picks it up next.";
 
     /// <summary>
+    /// The status line when the other side moved on a pull request without a comment and that ended a wait on others
+    /// (Deskbar-reports #143, IssueStep.MovedSilently): what it did, then that Claude picks it up.
+    /// </summary>
+    public static string MovedLine(IssueLink link, IssueStep step) =>
+        $"{link.Label} {(step.Readied || step.ReturnedFromDraft ? "is ready for review" : step.ReviewRequested ? "asks for your review" : step.Returned ? "is assigned to you again" : "has new commits")}; Claude picks it up next.";
+
+    /// <summary>
     /// Deskbar's line when a task starts waiting on others: the threads it waits on, as links, and what ends the wait.
     /// </summary>
     public static string WaitingNote(TaskItem task) =>
         $"Waiting on others: {string.Join(", ", TaskBoard.OpenThreadsWithOthers(task).Select(i => $"[{i.Link.Label}]({i.Link.Url})"))}. "
-        + "A comment from the other side brings it back to in progress and wakes its session; the thread closing makes it done.";
+        + "A comment from the other side brings it back to in progress and wakes its session, and so does a pull request being marked ready, asking for your review or getting new commits; the thread closing makes it done.";
 
     // `stoppingClaude`: past the refusal for a task Claude is still working on (TaskBoard.Close, task 37cd7081), for
     // "Stop Claude and close", which stops the sessions right after. `anyway`: past the refusal for a task that is not

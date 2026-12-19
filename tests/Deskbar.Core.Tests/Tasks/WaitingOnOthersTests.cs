@@ -117,6 +117,73 @@ public sealed class WaitingOnOthersTests
         Assert.True(nudge.StartsNew);
     }
 
+    // Deskbar-reports #143: on a colleague's pull request the other side can answer without a word. A draft assigned to
+    // the user waits until its author marks it ready, asks for the review again or pushes; each brings it back and
+    // starts the session, as a comment does.
+    static readonly IssueLink TheirPull = new("octo-org", "db-scripts", 12, IssueKind.PullRequest);
+
+    static IssueFacts Pull(bool draft = true, string head = "aaa", params string[] requested) =>
+        new(false, "", []) { Draft = draft, Author = Colleague, Assignees = [Me], AssigneesRead = true, PullRead = true, Head = head, RequestedReviewers = requested };
+
+    static (TaskService Service, Guid Id, List<WatchNudge> Nudges) WaitingOnTheirDraft()
+    {
+        var made = TaskBoard.Empty.Create("GH-12 Add the index scripts", Maybe<Guid>.None,
+            new TaskSession("s1", @"C:\db-scripts", clock, Maybe<DateTimeOffset>.None), clock, Guid.NewGuid()).Value;
+        var board = made.Board.AddIssue(made.Task.Id, TheirPull, IssueSide.Picked, clock).Value;
+        var service = new TaskService(new MemoryStore { Stored = board }, () => clock);
+        service.Load();
+        service.IssueLooked(made.Task.Id, TheirPull, Pull(), Me);
+        Assert.True(service.WaitOnOthers(made.Task.Id, "Its author marks it ready for review").IsSuccess);
+        var nudges = new List<WatchNudge>();
+        service.WatchNudges.Subscribe(nudges.Add);
+        return (service, made.Task.Id, nudges);
+    }
+
+    [Theory]
+    [InlineData("ready", "is ready for review")]
+    [InlineData("requested", "asks for your review")]
+    [InlineData("pushed", "has new commits")]
+    public void Their_pull_request_moving_without_a_word_brings_it_back(string move, string line)
+    {
+        var (service, id, nudges) = WaitingOnTheirDraft();
+
+        service.IssueLooked(id, TheirPull, move switch
+        {
+            "ready" => Pull(draft: false),
+            "requested" => Pull(requested: Me),
+            _ => Pull(head: "bbb"),
+        }, Me);
+
+        var task = Task(service, id);
+        Assert.Equal(TaskStatus.InProgress, task.Status);
+        Assert.Contains(line, task.StatusLine);
+        Assert.True(Assert.Single(nudges).StartsNew);
+    }
+
+    [Fact]
+    public void Nothing_moving_keeps_it_waiting_and_quiet()
+    {
+        var (service, id, nudges) = WaitingOnTheirDraft();
+
+        service.IssueLooked(id, TheirPull, Pull(), Me);
+
+        Assert.Equal(TaskStatus.WaitingOnOthers, Task(service, id).Status);
+        Assert.Empty(nudges);
+    }
+
+    // A push to a colleague's pull request while the session still works on it is no news: it reads the pull request as
+    // it stands when it next looks.
+    [Fact]
+    public void A_push_to_a_task_not_waiting_wakes_nobody()
+    {
+        var (service, id, nudges) = WaitingOnTheirDraft();
+        Assert.True(service.SetStatus(id, TaskStatus.InProgress).IsSuccess);
+
+        service.IssueLooked(id, TheirPull, Pull(head: "bbb"), Me);
+
+        Assert.Empty(nudges);
+    }
+
     [Fact]
     public void The_thread_closing_makes_it_done_and_wakes_nobody()
     {
