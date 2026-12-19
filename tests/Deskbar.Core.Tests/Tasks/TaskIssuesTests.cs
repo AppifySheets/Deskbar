@@ -267,6 +267,31 @@ public sealed class TaskIssuesTests
         Assert.False(step.Readied || step.ReviewRequested || step.Pushed);
     }
 
+    // Review of the first cut: a return by re-assignment alone ends no wait here (the inbox wakes it), and marked ready
+    // with the review asked for in the same breath is one line in the nudge.
+    [Fact]
+    public void A_re_assignment_is_no_silent_move_and_ready_with_a_request_is_said_once()
+    {
+        var lost = TaskIssues.Step(new TaskIssue(Pr5, IssueSide.Picked, 7, false, Draft: false), Pull(draft: false) with { Assignees = ["bob"] }, "jane");
+        var back = TaskIssues.Step(lost.Issue, Pull(draft: false), "jane");
+        Assert.True(back.Returned);
+        Assert.False(back.MovedSilently);
+
+        var first = TaskIssues.Step(new TaskIssue(Pr5, IssueSide.Picked, 7, false), Pull(draft: true), "jane");
+        var both = TaskIssues.Step(first.Issue, Pull(draft: false, requested: "jane"), "jane");
+        Assert.True(both.Readied && both.ReviewRequested);
+        Assert.DoesNotContain("review is asked for", TaskIssues.Nudge(Pr5, both));
+    }
+
+    [Fact]
+    public void WithHeadAuthor_reads_who_made_the_head_commit()
+    {
+        var facts = TaskIssues.WithHeadAuthor(new IssueFacts(false, "", []), """{"login":"dependabot[bot]","bot":true}""");
+        Assert.Equal("dependabot[bot]", facts.HeadBy);
+        Assert.True(facts.HeadByBot);
+        Assert.Equal("", TaskIssues.WithHeadAuthor(new IssueFacts(false, "", []), null).HeadBy);
+    }
+
     [Fact]
     public void WithPull_reads_the_head_and_the_requested_reviewers()
     {

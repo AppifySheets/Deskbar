@@ -227,6 +227,10 @@ public static partial class GitHubCli
                             .Map(async facts => TaskIssues.WithPull(facts,
                                 (await new ClaudeCli(gh.Value).Run(["api", $"repos/{link.Owner}/{link.Repo}/pulls/{link.Number}", "--jq", TaskIssues.PullJq], null, Timeout))
                                     .Match(json => (string?)json, _ => null)))
+                            // Who made the head commit, so a push by this login or a bot ends no wait (TaskIssues.Step).
+                            .Map(async facts => facts.Head.Length == 0 ? facts : TaskIssues.WithHeadAuthor(facts,
+                                (await new ClaudeCli(gh.Value).Run(["api", $"repos/{link.Owner}/{link.Repo}/commits/{facts.Head}", "--jq", TaskIssues.CommitJq], null, Timeout))
+                                    .Match(json => (string?)json, _ => null)))
                         : TaskIssues.Parse(issue, comments)))
             : Task.FromResult(Result.Failure<IssueFacts>("gh.exe is not on the PATH or in %ProgramFiles%\\GitHub CLI"));
 

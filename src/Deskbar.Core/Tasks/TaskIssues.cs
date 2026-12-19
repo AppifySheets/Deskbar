@@ -557,7 +557,15 @@ public static class TaskIssues
         // Out of draft and still the user's: not a return (that one is told as Returned, with its own words).
         var readied = moving && issue.Draft == true && !facts.Draft && !withdrawn && !returned;
         var reviewRequested = moving && issue.Requested == false && requestedNow;
-        var pushed = moving && facts.PullRead && facts.Head.Length > 0 && issue.Head is { Length: > 0 } head && !head.Equals(facts.Head, StringComparison.OrdinalIgnoreCase);
+        // A push counts only on a pull request out of draft and still the user's (review of the first cut): pushes to a
+        // draft are its author's work in progress, which a wait "until it is marked ready" must sleep through, and a
+        // withdrawn one is not the user's (#138). Nor one this side made, or a bot (review of the first cut): the session
+        // pushing a fix to the colleague's branch just before `task waiting`, the user's "Update branch" (authored by
+        // them), or a Dependabot rebase is not the other side's move. A head whose author GitHub did not say counts as
+        // theirs: the cost of being wrong is one wake of a session that sees nothing to do.
+        var pushedByOther = !facts.HeadByBot && !(me.Length > 0 && facts.HeadBy.Equals(me, StringComparison.OrdinalIgnoreCase));
+        var pushed = moving && !facts.Draft && !withdrawn && pushedByOther && facts.PullRead && facts.Head.Length > 0
+            && issue.Head is { Length: > 0 } head && !head.Equals(facts.Head, StringComparison.OrdinalIgnoreCase);
         var requestedSeen = withOthersPull && facts.PullRead && !facts.Closed ? requestedNow : issue.Requested;
         var headSeen = withOthersPull && facts.PullRead && facts.Head.Length > 0 ? facts.Head : issue.Head;
         var withdrawnWords = string.Join(" and ", new[] { facts.Draft ? "is a draft" : "", unassigned ? $"is no longer assigned to {me}" : "" }.Where(w => w.Length > 0));
@@ -761,7 +769,7 @@ public static class TaskIssues
             .Concat(step.Returned ? [ReturnedNote(link) + " " + ReturnedHint] : [])
             // Deskbar-reports #143: the silent moves. "your user" since the nudge is read by the session, not the person.
             .Concat(step.Readied ? [ReadiedNote(link) + " " + ReturnedHint] : [])
-            .Concat(step.ReviewRequested ? [$"Your user's review is asked for on [{link.Label}]({link.Url}). {ReturnedHint}"] : [])
+            .Concat(step.ReviewRequested && !step.Readied ? [$"Your user's review is asked for on [{link.Label}]({link.Url}). {ReturnedHint}"] : [])
             .Concat(step.Pushed ? [PushedNote(link)] : []))
         + (step.Finished
             ? FinishedHint(link, step, kind)
@@ -971,6 +979,35 @@ public static class TaskIssues
     /// review it asks for, as one JSON object, read by <see cref="WithPull"/>.
     /// </summary>
     public const string PullJq = "{head: .head.sha, requested: [.requested_reviewers[]?.login]}";
+
+    /// <summary>
+    /// gh's --jq for the head commit (<c>repos/o/r/commits/sha</c>, Deskbar-reports #143): who it is by, read by
+    /// <see cref="WithHeadAuthor"/>.
+    /// </summary>
+    public const string CommitJq = "{login: (.author.login // \"\"), bot: (.author.type == \"Bot\")}";
+
+    /// <summary>
+    /// <paramref name="facts"/> with the head commit's author through <see cref="CommitJq"/>; the same facts when it was
+    /// not read (null) or does not read, so the push counts as the other side's.
+    /// </summary>
+    public static IssueFacts WithHeadAuthor(IssueFacts facts, string? commitJson)
+    {
+        if (string.IsNullOrWhiteSpace(commitJson)) return facts;
+        try
+        {
+            using var commit = JsonDocument.Parse(commitJson);
+            var root = commit.RootElement;
+            return facts with
+            {
+                HeadBy = root.TryGetProperty("login", out var l) && l.ValueKind == JsonValueKind.String ? l.GetString()! : "",
+                HeadByBot = root.TryGetProperty("bot", out var b) && b.ValueKind == JsonValueKind.True,
+            };
+        }
+        catch (JsonException)
+        {
+            return facts;
+        }
+    }
 
     /// <summary>
     /// <paramref name="facts"/> with the pull request's own answer through <see cref="PullJq"/> (Deskbar-reports #143); the
@@ -1243,6 +1280,15 @@ public sealed record IssueFacts(bool Closed, string StateReason, IReadOnlyList<I
     /// up here again is a new request.
     /// </summary>
     public IReadOnlyList<string> RequestedReviewers { get; init; } = [];
+
+    /// <summary>
+    /// The login GitHub links the head commit's author to (<c>commits/sha</c> through <see cref="TaskIssues.CommitJq"/>,
+    /// Deskbar-reports #143), "" when not read or not linked: a push by this login is not the other side's move.
+    /// </summary>
+    public string HeadBy { get; init; } = "";
+
+    /// <summary>Whether that author is a bot (Dependabot, Renovate): its push is not the other side's move either.</summary>
+    public bool HeadByBot { get; init; }
 }
 
 /// <summary>One look's outcome: the issue to remember, the other side's new comments, and the close reason when it just closed.</summary>
@@ -1285,7 +1331,9 @@ public sealed record IssueStep(TaskIssue Issue, IReadOnlyList<IssueComment> NewC
     /// The other side moved on a pull request with someone at its other end without a word (Deskbar-reports #143): out of
     /// draft, the user's review asked for again, or a push. What ends a wait on others besides a comment.
     /// </summary>
-    public bool MovedSilently => Readied || ReviewRequested || Pushed || Returned;
+    // ReturnedFromDraft, not Returned (review of the first cut): a return by re-assignment alone is a new arrival the
+    // inbox wakes the task for itself (InboxRules), and two wakes for one event would be paid twice.
+    public bool MovedSilently => Readied || ReviewRequested || Pushed || ReturnedFromDraft;
 
     /// <summary>Such a pull request left draft since the last look, still the user's (Deskbar-reports #143).</summary>
     public bool Readied { get; init; }
