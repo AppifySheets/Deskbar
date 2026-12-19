@@ -3443,7 +3443,9 @@ public partial class App : Application
         deployRecipeWatch = new Core.Tasks.DeployRecipeWatch(tasks!, url => Core.Tasks.DeployPages.ReadAsync(deployPageClient, url),
             Deskbar.Windows.Claude.GitHubCli.Arrival,
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
-            trace: ClickTrace.On ? ClickTrace.Write : null);
+            trace: ClickTrace.On ? ClickTrace.Write : null,
+            // A recipe's named commits (`--commit`, Deskbar-reports #144) are compared with the page's commit here.
+            holds: Deskbar.Windows.Claude.GitHubCli.Holds);
 
         // DESKBAR WATCHES THE PULL REQUESTS (task c8e6967d, spec docs/superpowers/specs/2026-11-27-repo-watcher-design.md):
         // once a minute it asks GitHub about every repository with a task in flight and nudges the sessions through

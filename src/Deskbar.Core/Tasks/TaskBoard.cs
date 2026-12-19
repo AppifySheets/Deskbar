@@ -603,7 +603,9 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     /// </summary>
     public TaskBoard RecipeDeployed(Guid id, IReadOnlyList<string> keys, string note, bool settle, DateTimeOffset now) =>
         Tasks.FirstOrDefault(t => t.Id == id) is { } task
-        && task.PullRequests.Where(p => keys.Contains(p.Key) && task.Deployed.All(d => d.Key != p.Key)).DistinctBy(p => p.Key).ToArray() is var fresh
+        // Its deploy pull requests too (Deskbar-reports #144): a match on the commit a deploy pull request pins confirms it.
+        && task.PullRequests.Concat(task.DeployPullRequests)
+            .Where(p => keys.Contains(p.Key) && task.Deployed.All(d => d.Key != p.Key)).DistinctBy(p => p.Key).ToArray() is var fresh
         && (fresh.Length > 0 || (settle && (task.AwaitsDeploy || HandOverAside(task))))
             ? Replaced((settle ? HandOverSettled(task, now) : task) with
             {

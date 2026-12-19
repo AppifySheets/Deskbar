@@ -395,8 +395,10 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
 
     // TaskItem.DeployRecipe as stored (see the field above). Every part is nullable: the reader fills what it finds and
     // RecipeOf decides whether that is a recipe.
+    // Commits (Deskbar-reports #144) is left out of the file when empty (TolerantRecipeConverter writes it), so a recipe
+    // without one is stored as before.
     sealed record DeployRecipeDto(IReadOnlyList<string>? Urls, string? Repository, DateTimeOffset? SetAt, string? State,
-        DateTimeOffset? At, string? Note);
+        DateTimeOffset? At, string? Note, IReadOnlyList<string>? Commits = null);
 
     // TaskItem.Cost as stored: one part per session. Read through TolerantCostConverter.
     sealed record CostDto(IReadOnlyList<SessionCostDto?>? Sessions);
@@ -618,12 +620,12 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
 
     // A recipe as stored: its state by name, with the time and note of a match or a drop.
     static DeployRecipeDto RecipeDtoOf(DeployRecipe r) =>
-        r.State switch
+        (r.State switch
         {
-            DeployRecipeState.Matched m => new(r.Urls, r.Repository, r.SetAt.ToUniversalTime(), "matched", m.At.ToUniversalTime(), m.Evidence),
-            DeployRecipeState.Dropped d => new(r.Urls, r.Repository, r.SetAt.ToUniversalTime(), "dropped", d.At.ToUniversalTime(), d.Reason),
-            _ => new(r.Urls, r.Repository, r.SetAt.ToUniversalTime(), "live", null, null),
-        };
+            DeployRecipeState.Matched m => new DeployRecipeDto(r.Urls, r.Repository, r.SetAt.ToUniversalTime(), "matched", m.At.ToUniversalTime(), m.Evidence),
+            DeployRecipeState.Dropped d => new DeployRecipeDto(r.Urls, r.Repository, r.SetAt.ToUniversalTime(), "dropped", d.At.ToUniversalTime(), d.Reason),
+            _ => new DeployRecipeDto(r.Urls, r.Repository, r.SetAt.ToUniversalTime(), "live", null, null),
+        }) with { Commits = r.Commits.Count > 0 ? r.Commits : null };
 
     // A stored recipe as a DeployRecipe, or none (Deskbar task 30a1e404). It needs at least one URL, a repository and a
     // hand-over time; a matched or dropped one needs its time and note too. A state this build does not know (a newer
@@ -636,7 +638,11 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
                 "matched" when stored is { At: { } at, Note: { } note } => new DeployRecipeState.Matched(at.ToUniversalTime(), note),
                 "dropped" when stored is { At: { } at, Note: { } note } => new DeployRecipeState.Dropped(at.ToUniversalTime(), note),
                 _ => Maybe<DeployRecipeState>.None,
-            }).Map(state => new DeployRecipe(urls.ToArray(), repository.Trim().ToLowerInvariant(), setAt.ToUniversalTime(), state))
+            }).Map(state => new DeployRecipe(urls.ToArray(), repository.Trim().ToLowerInvariant(), setAt.ToUniversalTime(), state)
+            {
+                // The pinned commits (Deskbar-reports #144): only well-formed ones, lower case, as Words takes them.
+                Commits = (stored.Commits ?? []).Where(c => c is not null && DeployRecipes.IsCommit(c)).Select(c => c.ToLowerInvariant()).Distinct().ToArray(),
+            })
             : Maybe<DeployRecipe>.None;
 
     static CostDto CostDtoOf(TaskCost c) =>
@@ -1090,7 +1096,9 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             var root = document.RootElement;
             return root.ValueKind != JsonValueKind.Object
                 ? null
-                : new DeployRecipeDto(Urls(root), Text(root, "repository"), Time(root, "setAt"), Text(root, "state"), Time(root, "at"), Text(root, "note"));
+                : new DeployRecipeDto(Urls(root), Text(root, "repository"), Time(root, "setAt"), Text(root, "state"), Time(root, "at"), Text(root, "note"),
+                    // The named commits (Deskbar-reports #144), read as the pages are; RecipeOf keeps the well-formed ones.
+                    Strings(root, "commits"));
         }
 
         // The property by its name in any case, or none.
@@ -1104,8 +1112,11 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             Property(entry, name) is { ValueKind: JsonValueKind.String } value && value.TryGetDateTimeOffset(out var time) ? time : null;
 
         // The string entries of the `urls` array; any other entry is skipped, and anything but an array reads as none.
-        static IReadOnlyList<string>? Urls(JsonElement entry) =>
-            Property(entry, "urls") is { ValueKind: JsonValueKind.Array } array
+        static IReadOnlyList<string>? Urls(JsonElement entry) => Strings(entry, "urls");
+
+        // The string entries of the named array, as for `urls`.
+        static IReadOnlyList<string>? Strings(JsonElement entry, string name) =>
+            Property(entry, name) is { ValueKind: JsonValueKind.Array } array
                 ? array.EnumerateArray().Where(u => u.ValueKind == JsonValueKind.String).Select(u => u.GetString()!).Where(u => u.Length > 0).ToArray()
                 : null;
 
@@ -1125,6 +1136,13 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             writer.WriteString("state", value.State);
             if (value.At is { } at) writer.WriteString("at", at);
             if (value.Note is { } note) writer.WriteString("note", note);
+            // Only when there are some (Deskbar-reports #144), so a recipe without one is written as before.
+            if (value.Commits is { Count: > 0 } commits)
+            {
+                writer.WriteStartArray("commits");
+                commits.ToList().ForEach(writer.WriteStringValue);
+                writer.WriteEndArray();
+            }
             writer.WriteEndObject();
         }
     }

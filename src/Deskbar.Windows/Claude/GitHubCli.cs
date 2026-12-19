@@ -103,6 +103,16 @@ public static partial class GitHubCli
                     : Task.FromResult(Result.Success(new PullRequestArrival(pr.State, false) { Fixes = pr.Fixes, MergedAt = pr.MergedAt })))
             : Task.FromResult(Result.Failure<PullRequestArrival>("gh.exe is not on the PATH or in %ProgramFiles%\\GitHub CLI"));
 
+    /// <summary>
+    /// Whether, in <paramref name="repository"/> ("owner/name"), <paramref name="runningCommit"/> holds
+    /// <paramref name="commit"/>, by GitHub's compare (RunningChanges.Contains): a deploy recipe's named commit against
+    /// the commit its page shows (DeployRecipe.Commits, Deskbar-reports #144). A failure as for <see cref="Arrival"/>.
+    /// </summary>
+    public static Task<Result<bool>> Holds(string repository, string commit, string runningCommit) =>
+        Find() is { HasValue: true } gh && repository.Split('/') is [var owner, var repo]
+            ? Holds(gh.Value, new PullRequestLink(owner, repo, 0), commit, runningCommit)
+            : Task.FromResult(Result.Failure<bool>($"gh.exe is not on the PATH or in %ProgramFiles%\\GitHub CLI, or '{repository}' is not owner/name"));
+
     // Whether the running commit holds `commit`, by GitHub's compare (RunningChanges.Contains). `per_page=1` keeps the
     // compare's list of commits to one; only its status is read.
     static Task<Result<bool>> Holds(string gh, PullRequestLink link, string commit, string runningCommit) =>

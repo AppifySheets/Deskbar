@@ -274,6 +274,59 @@ public sealed class DeployRecipesTests : IDisposable
         Assert.Contains("--every", DeployRecipes.Words([Page, "--every", "5"]).Error);
     }
 
+    // Deskbar-reports #144: `--commit <sha>`, any number of them, lower case; a word that cannot be a commit is refused.
+    [Fact]
+    public void The_words_take_commits()
+    {
+        var words = DeployRecipes.Words([Page, "--commit", "98DCC4D", "--commit", "0123456789abcdef"]).Value;
+        Assert.Equal([Page], words.Urls);
+        Assert.Equal(["98dcc4d", "0123456789abcdef"], words.Commits);
+        Assert.Empty(DeployRecipes.Words([Page]).Value.Commits);
+        Assert.Contains("needs a commit", DeployRecipes.Words([Page, "--commit"]).Error);
+        Assert.Contains("7 to 40 hex digits", DeployRecipes.Words([Page, "--commit", "2026.12.18.9"]).Error);
+        Assert.Contains("7 to 40 hex digits", DeployRecipes.Words([Page, "--commit", "abc"]).Error);
+        // The client's own read of the pages skips the commit, as it skips --repo's value.
+        Assert.Equal([Page], ControlArguments.DeployCheckUrls(["task", "deploy-check", Page, "--commit", "98dcc4d", "--session", "s1"]).Value);
+    }
+
+    // Deskbar-reports #144: a pull request reported deployed before the hand-over is not evidence of this deploy; with
+    // nothing else to wait for, the hand-over is refused unless it names the commit the deploy brings.
+    [Fact]
+    public void A_recipe_with_only_live_pull_requests_needs_a_commit()
+    {
+        var live = Work(Portal) with { Deployed = [new DeployedPullRequest(Portal.Key, Now.AddDays(-2), "nothing to deploy")] };
+        Assert.Equal(DeployRecipes.AllLiveRefusal("appifysheets/iam.ge"), DeployRecipes.Make(live, [Page], Maybe<string>.None, Build, Now).Error);
+        var pinned = DeployRecipes.Make(live, [Page], Maybe<string>.None, ["98DCC4D"], Build, Now).Value;
+        Assert.Equal(["98dcc4d"], pinned.Commits);
+        Assert.Empty(DeployRecipes.LinksOf(live, pinned));
+        Assert.Equal($"Deskbar checks {Page} for this change (commit 98dcc4d) every 5 minutes.", DeployRecipes.SetLine(pinned));
+        // A second pull request with no report is still something to wait for, and the only one the pages are asked about.
+        var second = new PullRequestLink("AppifySheets", "iam.ge", 620);
+        var both = live with { PullRequests = [Portal, second] };
+        Assert.Equal([second], DeployRecipes.LinksOf(both, DeployRecipes.Make(both, [Page], Maybe<string>.None, Build, Now).Value));
+        // A report stamped after the hand-over (the recipe's own match) does not take a pull request out of its recipe.
+        var later = Work(Portal) with { Deployed = [new DeployedPullRequest(Portal.Key, Now.AddMinutes(5), "x")] };
+        Assert.Equal([Portal], DeployRecipes.LinksOf(later, Recipe()));
+    }
+
+    [Fact]
+    public void A_named_commit_must_be_held_by_every_page()
+    {
+        Result<PageLook> Pinned(string url, bool holds) =>
+            new PageLook(new PageCommit(url, "f1dab20", Body), new Dictionary<string, Result<PullRequestArrival>>())
+            { Pinned = new Dictionary<string, Result<bool>> { ["98dcc4d"] = holds } };
+
+        var outcome = Assert.IsType<RecipeOutcome.Match>(DeployRecipes.Judge([], [Pinned(Page, true)], ["98dcc4d"], [Stacks.Key]));
+        Assert.Equal($"Deskbar read {Body} at {Page}, which holds commit 98dcc4d", outcome.Evidence);
+        // The deploy pull request the commit stands for is what the match confirms.
+        Assert.Equal([Stacks.Key], outcome.Confirmed);
+        Assert.IsType<RecipeOutcome.NotYet>(DeployRecipes.Judge([], [Pinned(Page, true), Pinned(Page2, false)], ["98dcc4d"], [Stacks.Key]));
+        Assert.Contains("GitHub could not compare commit 98dcc4d",
+            Assert.IsType<RecipeOutcome.Failure>(DeployRecipes.Judge([], [Looked(Page)], ["98dcc4d"], [])).Reason);
+        // No pull request and no commit: nothing shows the deploy.
+        Assert.IsType<RecipeOutcome.NotYet>(DeployRecipes.Judge([], [Looked(Page)], [], []));
+    }
+
     // --- matching ------------------------------------------------------------------------------------------------------
 
     static Result<PageLook> Looked(string url, params (PullRequestLink Link, Result<PullRequestArrival> Answer)[] answers) =>
@@ -485,6 +538,17 @@ public sealed class DeployRecipesTests : IDisposable
 
     // --- tasks.json ----------------------------------------------------------------------------------------------------
 
+    // Deskbar-reports #144: a recipe's named commits are kept, and left out of the file while there are none.
+    [Fact]
+    public void A_recipes_commits_round_trip_through_tasks_json()
+    {
+        var pinned = Work(Portal) with { DeployRecipe = Recipe() with { Commits = ["98dcc4d"] } };
+        var store = new JsonTaskStore(dir);
+        Assert.True(store.Save(new TaskBoard([pinned, Work(Portal) with { DeployRecipe = Recipe() }])).IsSuccess);
+        Assert.Equal(["98dcc4d"], store.Load().Value.Tasks.Single(t => t.Id == pinned.Id).DeployRecipe.Value.Commits);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(Path.Combine(dir, "tasks.json")), "\"commits\""));
+    }
+
     [Fact]
     public void A_recipe_round_trips_through_tasks_json_in_each_state()
     {
@@ -502,6 +566,7 @@ public sealed class DeployRecipesTests : IDisposable
         Assert.Equal("appifysheets/iam.ge", Of(live).Repository);
         Assert.Equal(Now, Of(live).SetAt);
         Assert.IsType<DeployRecipeState.Live>(Of(live).State);
+        Assert.Empty(Of(live).Commits);
         Assert.Equal(new DeployRecipeState.Matched(Now.AddHours(1), "Deskbar read x"), Of(matched).State);
         Assert.Equal(new DeployRecipeState.Dropped(Now.AddHours(2), DeployRecipes.NoMatchReason), Of(dropped).State);
         Assert.True(loaded.Single(x => x.Id == none.Id).DeployRecipe.HasNoValue);
@@ -558,6 +623,9 @@ public sealed class DeployRecipesTests : IDisposable
         public TestScheduler Clock { get; } = new();
         public Dictionary<string, Result<string>> Pages { get; } = [];
         public Dictionary<string, Result<PullRequestArrival>> GitHub { get; } = [];
+        // Whether the page's commit holds a recipe's named commit, by that commit (Deskbar-reports #144).
+        public Dictionary<string, Result<bool>> Pins { get; } = [];
+        public List<(string Repository, string Commit, string PageCommit)> Pinned { get; } = [];
         public List<string> Read { get; } = [];
         public List<(string Key, Maybe<string> Commit)> Compared { get; } = [];
         public List<string> Wakes { get; } = [];
@@ -603,7 +671,12 @@ public sealed class DeployRecipesTests : IDisposable
                     if (Throws.Contains(link.Key)) throw new InvalidOperationException("gh crashed");
                     return System.Threading.Tasks.Task.FromResult(GitHub.TryGetValue(link.Key, out var answer) ? answer : Result.Failure<PullRequestArrival>("unknown"));
                 },
-                Clock, System.Reactive.Concurrency.Scheduler.Immediate, Traced.Add);
+                Clock, System.Reactive.Concurrency.Scheduler.Immediate, Traced.Add,
+                (repository, commit, pageCommit) =>
+                {
+                    Pinned.Add((repository, commit, pageCommit));
+                    return System.Threading.Tasks.Task.FromResult(Pins.TryGetValue(commit, out var answer) ? answer : Result.Failure<bool>("unknown"));
+                });
 
         public TaskItem Task => Tasks.Board.Tasks.Single(t => t.Id == Id);
 
@@ -649,6 +722,47 @@ public sealed class DeployRecipesTests : IDisposable
         Assert.True(nudge.StartsNew);
         Assert.Equal($"Live in {Body}", nudge.Outcome);
         Assert.Contains("Deskbar has reported it deployed", nudge.StartedNewLine, StringComparison.Ordinal);
+    }
+
+    // Deskbar-reports #144, as reported: the task's code pull request was reported deployed days before; the session asked
+    // for a redeploy of a stacks pull request pinning a newer build and handed the check over with that build's commit.
+    // The page still shows the old version, which holds the old pull request: no match until it holds the pinned commit.
+    [Fact]
+    public void A_redeploy_waits_for_the_commit_its_deploy_pull_request_pins()
+    {
+        using var watch = new Watch();
+        Assert.True(watch.Tasks.MarkDeployed(watch.Id, "nothing to deploy: skill text").IsSuccess);
+        watch.Clock.AdvanceBy(TimeSpan.FromMinutes(1).Ticks);
+        Assert.True(watch.Tasks.AddDeployPullRequest(watch.Id, Stacks).IsSuccess);
+        Assert.True(watch.Tasks.Ask(watch.Id, "Redeploy stacks #12", "s1", deploy: true).IsSuccess);
+        // Without the commit there is nothing to wait for.
+        Assert.Contains("--commit", watch.Tasks.SetDeployRecipe(watch.Id, [Page], Maybe<string>.None).Error);
+        Assert.True(watch.Tasks.SetDeployRecipe(watch.Id, [Page], Maybe<string>.None, ["98dcc4d"]).IsSuccess);
+        watch.Pages[Page] = "2026.12.17.98-6216bee";
+        watch.GitHub[Portal.Key] = Holds;
+        watch.Pins["98dcc4d"] = false;
+
+        watch.Start();
+        watch.Clock.AdvanceBy(TimeSpan.FromSeconds(1).Ticks);
+
+        // The old version: the hand-over stands, the old pull request is not even asked about.
+        Assert.True(watch.Task.Question.HasValue);
+        Assert.True(watch.Task.HasLiveRecipe);
+        Assert.Empty(watch.Compared);
+        Assert.Equal([("appifysheets/iam.ge", "98dcc4d", "6216bee")], watch.Pinned);
+
+        // The redeploy lands.
+        watch.Pages[Page] = "2026.12.18.9-98dcc4d";
+        watch.Pins["98dcc4d"] = true;
+        watch.Clock.AdvanceBy(DeployRecipes.Every.Ticks);
+
+        var task = watch.Task;
+        Assert.True(task.Question.HasNoValue);
+        Assert.IsType<DeployRecipeState.Matched>(task.DeployRecipe.Value.State);
+        var stacks = task.Deployed.Single(d => d.Key == Stacks.Key);
+        Assert.Equal("Deskbar read 2026.12.18.9-98dcc4d at https://app.iam.ge/version, which holds commit 98dcc4d", stacks.Note);
+        // The code pull request keeps its own, earlier report.
+        Assert.Equal("nothing to deploy: skill text", task.Deployed.Single(d => d.Key == Portal.Key).Note);
     }
 
     // Deskbar-reports #131: only a task no Claude session ever worked on is still marked done by the match itself.

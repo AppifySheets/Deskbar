@@ -44,6 +44,14 @@ public sealed record DeployRecipe(IReadOnlyList<string> Urls, string Repository,
     /// <summary>Whether Deskbar still checks it (<see cref="DeployRecipeState.Live"/>).</summary>
     public bool IsLive => State is DeployRecipeState.Live;
 
+    /// <summary>
+    /// The commits the pages must hold too, lower case, none for most recipes (`--commit`, Deskbar-reports #144): the build
+    /// a deploy pull request pins. A redeploy of a stacks pull request hands the check over while the task's own pull
+    /// requests are already live, so they prove nothing about the redeploy; the pinned commit does. Each is compared with
+    /// the page's commit in <see cref="Repository"/>, as a pull request's merge commit is.
+    /// </summary>
+    public IReadOnlyList<string> Commits { get; init; } = [];
+
     /// <summary>When Deskbar dropped it, or none while it is live or matched.</summary>
     public DateTimeOffset? DroppedAt => State is DeployRecipeState.Dropped dropped ? dropped.At : null;
 }

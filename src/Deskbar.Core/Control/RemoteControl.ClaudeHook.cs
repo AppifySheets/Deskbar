@@ -1765,7 +1765,7 @@ public sealed partial class RemoteControl
             // (DeployPages.Precheck); here only the words, the URLs' syntax and the repository rules are checked
             // (DeployRecipes.Make). The reply is the task, which carries the recipe.
             [ControlArguments.DeployCheckVerb, .. var rest] => DeployRecipes.Words(rest)
-                .Match(words => Changed(Own().Bind(t => service.SetDeployRecipe(t.Id, words.Urls, words.Repository).Map(() => t))), ControlReply.Fail),
+                .Match(words => Changed(Own().Bind(t => service.SetDeployRecipe(t.Id, words.Urls, words.Repository, words.Commits).Map(() => t))), ControlReply.Fail),
             _ =>ControlReply.Fail($"Wrong arguments for a session's task form.\n{TaskUsage()}"),
         };
     }
