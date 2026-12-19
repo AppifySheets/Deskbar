@@ -28,6 +28,9 @@ namespace Deskbar.Core.Tasks;
 //     as news). That is now said directly: an entry is dropped once its pull request is no longer in flight anywhere on
 //     the board (Pruned, run at every tick of RepoWatchPoll and inside Poll). A pull request still in flight keeps its
 //     entry however long the gap, so the first poll after it tells what finished meanwhile, once.
+//     The price, accepted: after a long spell of failed polls the prompt line had already told the session to watch for
+//     itself (RepoWatch.Watched), so the late nudge may tell it what it found out on its own. One wake, against a
+//     session that waits for ever.
 public static partial class RepoWatch
 {
     // Every pull request in flight on the board, across all repositories (the keys of InFlight's groups).
@@ -35,15 +38,22 @@ public static partial class RepoWatch
         InFlight(board, state).Values.SelectMany(g => g).Select(x => x.Link.Key).ToHashSet();
 
     /// <summary>
-    /// The memory without the checks of pull requests no longer in flight (their task Done, closed, between runs, or the
-    /// link gone). The same instance when nothing is dropped, so a tick with nothing to forget changes nothing.
+    /// The memory without the sightings of pull requests no longer in flight (their task Done, closed, between runs, or
+    /// the link gone): their checks, and their "seen Open", so a task that returns to flight after its pull request merged
+    /// meanwhile is not told a day-old merge (review finding). "Seen Closed" stays: it is what keeps a closed link out of
+    /// flight (FlightLinks). The same instance when nothing is dropped, so a tick with nothing to forget changes nothing.
     /// </summary>
     public static RepoWatchState Pruned(RepoWatchState state, TaskBoard board)
     {
         var flying = FlyingKeys(board, state);
-        return state.ChecksSeen.Keys.All(flying.Contains)
+        bool Stale(KeyValuePair<string, PullRequestState> kv) => kv.Value == PullRequestState.Open && !flying.Contains(kv.Key);
+        return state.ChecksSeen.Keys.All(flying.Contains) && !state.Seen.Any(Stale)
             ? state
-            : state with { ChecksSeen = state.ChecksSeen.Where(kv => flying.Contains(kv.Key)).ToDictionary() };
+            : state with
+            {
+                ChecksSeen = state.ChecksSeen.Where(kv => flying.Contains(kv.Key)).ToDictionary(),
+                Seen = state.Seen.Where(kv => !Stale(kv)).ToDictionary(),
+            };
     }
 
     /// <summary>
@@ -66,10 +76,13 @@ public static partial class RepoWatch
     /// <summary>
     /// The memory with the saved sightings taken back (TaskService.RestoreWatchMemory, at start, before the first poll):
     /// each becomes "seen Open" and, when it carries a head, "checks seen" as of <paramref name="now"/>. What the watch
-    /// already holds wins. A pull request whose task is gone or finished is harmless here: it is not in flight, so it is
-    /// never asked about, Pruned drops its checks at the first tick, and Remembered leaves it out of the next save.
+    /// already holds wins. Only pull requests in flight on <paramref name="board"/> now are taken back (review finding):
+    /// one whose task left flight since the save must be first seen again when the task comes back, not told as news.
     /// </summary>
-    public static RepoWatchState Restored(RepoWatchState state, IReadOnlyList<RememberedPull> pulls, DateTimeOffset now) =>
+    public static RepoWatchState Restored(RepoWatchState state, TaskBoard board, IReadOnlyList<RememberedPull> pulls, DateTimeOffset now) =>
+        Restored(state, pulls.Where(p => FlyingKeys(board, state).Contains(p.Key)).ToArray(), now);
+
+    static RepoWatchState Restored(RepoWatchState state, IReadOnlyList<RememberedPull> pulls, DateTimeOffset now) =>
         state with
         {
             Seen = Updated(state.Seen, pulls

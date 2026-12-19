@@ -2002,7 +2002,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         // A merge told here is remembered as seen merged when this task alone records it, so the minute poll, back from a
         // spell of failed looks with the link still seen Open, does not tell it again as a new merge (review finding).
         // When another task records it, that task's poll still has to see the merge itself, so nothing is marked.
-        watch = RepoWatch.SeenMerged(watch, untold.Where(e => e.State == PullRequestState.Merged && !OthersOwn(e.Link)).Select(e => e.Link));
+        // Through StoreWatch (review of Deskbar-reports #146/#152): watch-memory.json must drop the link too, or a restart
+        // would bring it back as seen Open and the first poll would tell the merge a second time.
+        StoreWatch(RepoWatch.SeenMerged(watch, untold.Where(e => e.State == PullRequestState.Merged && !OthersOwn(e.Link)).Select(e => e.Link)));
         Commit(recorded);
         // After the commit, as Watched does: the session reads a board that already shows the question settled.
         // Not a merge while Deskbar checks the task's deploy itself (task 30a1e404, NO WAKES above): the question is settled
@@ -2584,16 +2586,31 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// Takes back the sightings saved before a restart (RepoWatch.Restored), before the first poll: a pull request that
     /// merged, or whose checks finished, while Deskbar was off is told by that poll as if Deskbar had never stopped.
     /// </summary>
-    public void RestoreWatchMemory(IReadOnlyList<RememberedPull> pulls) => StoreWatch(RepoWatch.Restored(watch, pulls, now()));
+    public void RestoreWatchMemory(IReadOnlyList<RememberedPull> pulls) => StoreWatch(RepoWatch.Restored(watch, Board, pulls, now()));
 
     /// <summary>
-    /// Forgets the checks of pull requests no longer in flight (RepoWatch.Pruned), at every tick of the repository watch:
-    /// a task that comes back to flight later sees its pull request afresh, not checks that ended long ago told as news.
+    /// Forgets the sightings of pull requests no longer in flight (RepoWatch.Pruned), at every tick of the repository
+    /// watch: a task that comes back to flight later sees its pull request afresh, not news that ended long ago. Also
+    /// saves the file when only the board changed (a task left flight), since StoreWatch compares with the last save.
     /// </summary>
     public void PruneWatch()
     {
         var pruned = RepoWatch.Pruned(watch, Board);
         if (!ReferenceEquals(pruned, watch)) StoreWatch(pruned);
+        else SaveWatchMemoryIfChanged();
+    }
+
+    // What watch-memory.json holds now (the last RepoWatch.Remembered sent to WatchMemoryChanged). Compared with the
+    // memory as it is, not with the memory before one change, so a change of the board alone is saved too (review
+    // finding: a task leaving flight left its pull request in the file, and a restart brought it back).
+    IReadOnlyList<RememberedPull> lastRemembered = [];
+
+    void SaveWatchMemoryIfChanged()
+    {
+        var remembered = RepoWatch.Remembered(watch, Board);
+        if (remembered.SequenceEqual(lastRemembered)) return;
+        lastRemembered = remembered;
+        watchMemoryChanged.OnNext(remembered);
     }
 
     /// <summary>The messages the watch sends to sessions. They leave no thread line, delivered or not.</summary>
@@ -2643,10 +2660,8 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         // The red mains likewise (RedMainsFile, task 53e2e06b): only when one started, changed or ended, never per minute.
         if (!SameRedMains(before.RedMains, next.RedMains)) redMainsChanged.OnNext(next.RedMains);
         // The sightings of open pull requests likewise (WatchMemoryFile, Deskbar-reports #146 and #152): only when what is
-        // kept changed. Both sides read against the board as it is now, so a change of the board alone (a task leaving
-        // flight) is saved with the next change of the memory, and the restore filters by flight anyway.
-        var remembered = RepoWatch.Remembered(next, Board);
-        if (!RepoWatch.Remembered(before, Board).SequenceEqual(remembered)) watchMemoryChanged.OnNext(remembered);
+        // kept differs from the last save.
+        SaveWatchMemoryIfChanged();
         var changedWait = before.Following.Concat(next.Following)
             .Select(m => m.TaskId)
             .Distinct()
