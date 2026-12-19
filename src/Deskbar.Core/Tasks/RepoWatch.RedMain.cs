@@ -643,9 +643,11 @@ public static partial class RepoWatch
     /// adds to the follow's red text. Main already red on that branch: with no owner, or this task as owner, the task owns
     /// the fix; with another owner it is told to leave it and is remembered for green. Main not seen red yet (the poll
     /// reads main's head, which in a burst of merges may still be building): the task is kept as a breaker, which the poll
-    /// makes the owner once it sees main red.
+    /// makes the owner once it sees main red. Owns: the task owns the fix, shares it, or is the breaker the poll will make
+    /// the owner, so its news skips a full usage pace (WatchNudge.MainIsRed, task b2b6e226); a task told to leave the fix
+    /// to another waits its turn.
     /// </summary>
-    static (RepoWatchState State, string Words) RedRunOnMain(RepoWatchState state, TaskBoard? board, FollowedMerge merge, DateTimeOffset now)
+    static (RepoWatchState State, string Words, bool Owns) RedRunOnMain(RepoWatchState state, TaskBoard? board, FollowedMerge merge, DateTimeOffset now)
     {
         var repository = RepositoryOf(merge.Link);
         if (state.RedMains.TryGetValue(repository, out var red) && red.Branch == merge.Base)
@@ -660,7 +662,7 @@ public static partial class RepoWatch
                         // The merge that made it the owner is not its fix (review finding), so FixLanded skips it.
                         Landed = red.Landed.Append(merge.Link.Key).Distinct().ToValueList(),
                     })]) },
-                    $" Main is red with it ({RedWords(red)}) and you own its fix. {OwnerDuty(red.Branch)}{OwnerCheck}");
+                    $" Main is red with it ({RedWords(red)}) and you own its fix. {OwnerDuty(red.Branch)}{OwnerCheck}", true);
             // A sharer's merge (report #139) is most likely its fix for its part: it stays a sharer, not a waiter, and is
             // told to check whether its part still fails.
             // Its merge goes on Landed (review finding): should it inherit the whole fix, FixLanded must not tell it again.
@@ -669,7 +671,7 @@ public static partial class RepoWatch
                         red with { Landed = red.Landed.Append(merge.Link.Key).Distinct().ToValueList() })]) },
                     $" Main is red with it ({RedWords(red)}). You fix a part of main's red alongside "
                     + $"{(board is null ? "the owner" : OwnerWords(board, red with { Sharers = [] }))}: compare what fails (gh run view <run id> --log-failed) "
-                    + "with your part. If your part still fails, your fix did not fix it: fix it in another pull request. What the owner's merge caused, leave to it.");
+                    + "with your part. If your part still fails, your fix did not fix it: fix it in another pull request. What the owner's merge caused, leave to it.", true);
             // Merged (task 53e2e06b): its green nudge says to carry on after the merge, not to rerun a pull request's checks.
             var stood = new StoodDown(merge.TaskId, merge.Link) { Merged = true };
             var told = red with { Told = red.Told.Contains(stood) ? red.Told : red.Told.Append(stood).ToValueList() };
@@ -681,9 +683,9 @@ public static partial class RepoWatch
                 + "if this is the same failure, leave it to that task; Deskbar tells you when main is green again."
                 // One followed only after main was red landed on a red main, but its run failed, and that failure may be a new
                 // one its merge caused (task 60b2b3bd): it is asked to compare, and to take or share what is its own.
-                + (merge.Since <= red.At ? TakeHint(owner) : OntoHint(owner, red)));
+                + (merge.Since <= red.At ? TakeHint(owner) : OntoHint(owner, red)), false);
         }
-        if (merge.Base.Length == 0) return (state, "");
+        if (merge.Base.Length == 0) return (state, "", false);
         // A RUN THAT CARRIES SEVERAL MERGES (report #135): every follow of the merges that run carried ends red with it, one
         // after another, before the poll has seen main red. The first one stays the breaker (it used to be the last, which
         // was no better a guess) and the later ones are kept on it, so they join the waiting list once it owns the fix and
@@ -697,7 +699,7 @@ public static partial class RepoWatch
             return (state with { Breakers = Updated(state.Breakers, [KeyValuePair.Create(key, new Breaker(merge.TaskId, merge.Base, now)
                 {
                     Others = stale.Others.Where(s => s.TaskId != merge.TaskId).ToValueList(),
-                })]) }, "");
+                })]) }, "", true);
         if (state.Breakers.TryGetValue(key, out var first) && now - first.At <= BreakerFor && first.TaskId != merge.TaskId)
         {
             var other = new StoodDown(merge.TaskId, merge.Link) { Merged = true };
@@ -707,12 +709,12 @@ public static partial class RepoWatch
                 : "another task";
             return (state with { Breakers = Updated(state.Breakers, [KeyValuePair.Create(key, kept)]) },
                 $" The merge of {firstWords} failed on {merge.Base} just before this one, so that task takes main's fix once Deskbar sees "
-                + $"main red, and the others leave it to that task; Deskbar tells you when main is green again.{TakeHint(firstWords)}");
+                + $"main red, and the others leave it to that task; Deskbar tells you when main is green again.{TakeHint(firstWords)}", false);
         }
         // The same task again (a second merge of its own) keeps its first breaker, and the time it started.
         return state.Breakers.TryGetValue(key, out var mine) && now - mine.At <= BreakerFor && mine.TaskId == merge.TaskId
-            ? (state, "")
-            : (state with { Breakers = Updated(state.Breakers, [KeyValuePair.Create(key, new Breaker(merge.TaskId, merge.Base, now))]) }, "");
+            ? (state, "", true)
+            : (state with { Breakers = Updated(state.Breakers, [KeyValuePair.Create(key, new Breaker(merge.TaskId, merge.Base, now))]) }, "", true);
     }
 
     // ONE RUN, SEVERAL MERGES (Deskbar-reports #135, task 301bd60c, 2026-12-17). personalized-health's main Build run

@@ -246,6 +246,9 @@ public static partial class RepoWatch
             {
                 Rebase = g.Key.Rebase,
                 PullRequests = g.Select(x => x.Key).Distinct().Order(StringComparer.Ordinal).ToValueList(),
+                // A failure that makes the task main's owner, or tells the owner its own checks failed on the red main
+                // (FailureRoles' Took and Owns), skips a full usage pace with the rest of the nudge (task b2b6e226).
+                MainIsRed = !g.Key.Rebase && g.Any(x => roles.TryGetValue((x.Task.Id, x.Key), out var role) && role is RedRole.Took or RedRole.Owns),
             })
             // The red main's own news (main went red with checks already failing, or green again) goes as nudges of its own.
             .Concat(mainStep.Nudges)
@@ -490,7 +493,7 @@ public static partial class RepoWatch
         // A red run also speaks to the repository's red main (task fdf06e82, RedRunOnMain): this task owns its fix, or
         // waits for the task that does, or is kept as the breaker the poll makes the owner once it sees main red.
         FollowStep EndsRed(string text, RedRun red) =>
-            RedRunOnMain(state, board, merge, now) is var (withRed, words) ? EndsFollow(withRed, merge, text + words, [red], mainIsRed: true) : Ends(text, red);
+            RedRunOnMain(state, board, merge, now) is var (withRed, words, owns) ? EndsFollow(withRed, merge, text + words, [red], mainIsRed: owns) : Ends(text, red);
 
         // A failed run ends the follow at once, even while others still run: the session must look now, and the manager
         // hears of it too (RedRun). Only the first red run is reported, so one broken merge is one message.
