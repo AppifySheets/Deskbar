@@ -43,6 +43,9 @@ jobs:
     name: tests (${{ matrix.shard }} of 2)
     # MUST be Windows: WPF app targeting net10.0-windows, and the tests construct real windows.
     runs-on: windows-latest
+    # A cap on the whole job (normally about eight minutes), so a hang anywhere in it, restore and
+    # build included, cannot hold a runner for GitHub's default six hours.
+    timeout-minutes: 30
     strategy:
       # A failure in one half does not cancel the other, so one run reports every failing test.
       fail-fast: false
@@ -75,6 +78,9 @@ jobs:
         # virtual desktops, which on a CI runner is meaningless at best and hangs the agent at worst.
         # Same filter Petre runs locally. Shard 0 also runs Deskbar.Core.Tests and every window test
         # not dealt to shard 1, so no test can fall between the halves.
+        # A backstop for a hang the script's per-test --blame-hang-timeout cannot see (a test host
+        # that never starts or never exits): a shard normally takes about four minutes.
+        timeout-minutes: 20
         shell: pwsh
         run: ./scripts/Test-CiShard.ps1 -Shard ${{ matrix.shard }} -Of 2
 

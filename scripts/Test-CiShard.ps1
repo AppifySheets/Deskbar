@@ -47,7 +47,11 @@ $win = 'tests/Deskbar.Windows.Tests/Deskbar.Windows.Tests.csproj'
 # Runs `dotnet test` on one project with one filter, and stops the script if a test failed.
 function Invoke-Tests($project, $filter) {
   if ($DryRun) { "Would test $project with: $filter"; return }
-  dotnet test $project -c $Configuration --no-build --filter $filter --verbosity normal
+  # --blame-hang-timeout: a test still running after five minutes is killed and named in the log, so a
+  # hang fails the shard instead of holding the runner; dump type none because the name is all we need.
+  # Why: the Release run of 2026-12-19 sat in its Test step for over thirty minutes with no way to tell
+  # which test (.github/workflows/release.yml, the Test step, carries the same guard).
+  dotnet test $project -c $Configuration --no-build --filter $filter --verbosity normal --blame-hang-timeout 5m --blame-hang-dump-type none
   if ($LASTEXITCODE -ne 0) { throw "Tests failed in $project." }
 }
 

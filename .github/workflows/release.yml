@@ -162,6 +162,11 @@ jobs:
     # constructs real WPF windows. It cannot build or test on Linux.
     runs-on: windows-latest
 
+    # A CAP ON THE WHOLE JOB, so nothing in it can hold a runner for GitHub's default six hours.
+    # The job takes about ten minutes (build, six of test, publish, pack); forty-five is a hang,
+    # never a slow day. The Test step has its own tighter cap and a per-test hang guard, below.
+    timeout-minutes: 45
+
     # For `publish` (which exe to attach, under which version) and store-smoke (which Store
     # package to install, and which version it must report).
     outputs:
@@ -363,7 +368,20 @@ jobs:
         # REAL Windows virtual desktops. On a CI runner that is at best meaningless and at
         # worst hangs the agent. Everything else -- the whole domain, rules engine, roster,
         # placement memory, title tokens and the WPF surfaces -- does run here.
-        run: dotnet test Deskbar.sln -c Release --no-build --filter "Category!=Integration" --verbosity normal
+        #
+        # A HUNG TEST MUST FAIL, NOT WAIT. On 2026-12-19 this step, normally about six minutes,
+        # was still running after thirty (run 50462902026), and a job with no timeout of its own
+        # waits GitHub's six hours. GitHub also keeps a job's log back until the job ends, so the
+        # stuck run could not even say which test it was stuck in. Two guards:
+        #   --blame-hang-timeout 5m   any ONE test still running after five minutes (the slowest
+        #                             take seconds) is killed, and the log names it and the tests
+        #                             running beside it. --blame-hang-dump-type none: the name is
+        #                             what we need, a full dump of a WPF process is hundreds of MB.
+        #   timeout-minutes: 25       a backstop for a hang outside any test (the test host
+        #                             starting, or never exiting): about four times a normal run.
+        # The same guard is in scripts/Test-CiShard.ps1 for pull requests.
+        timeout-minutes: 25
+        run: dotnet test Deskbar.sln -c Release --no-build --filter "Category!=Integration" --verbosity normal --blame-hang-timeout 5m --blame-hang-dump-type none
 
       - name: Publish a self-contained executable
         # Choices here, and why:
