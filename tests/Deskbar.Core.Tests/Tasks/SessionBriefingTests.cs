@@ -509,9 +509,17 @@ public sealed class SessionBriefingTests
         var shared = SessionBriefing.Prompt(Sid, task with { Description = $"{TaskLink.Markdown(task.Id)}\n\nPlease look." }, Maybe<TaskItem>.None);
         var own = SessionBriefing.Prompt(Sid, task with { Description = $"{TaskLink.Markdown(Guid.NewGuid())}\n\nPlease look." }, Maybe<TaskItem>.None);
 
-        Assert.Contains("Your task has the same id as the task linked atop briefs#3, on purpose", shared);
+        var twoThreads = SessionBriefing.Prompt(Sid, task with
+        {
+            Description = $"{TaskLink.Markdown(task.Id)}\n\nPlease look.",
+            Issues = [.. task.Issues, new TaskIssue(new IssueLink("octo-org", "briefs", 4), IssueSide.Picked, 6, false)],
+        }, Maybe<TaskItem>.None);
+
+        Assert.Contains("Your task has the same id as the asker's task linked atop the thread it was made from, on purpose", shared);
         Assert.Single(shared.Trim().Split('\n'));
-        Assert.DoesNotContain("same id as the task linked", own);
+        // Review: said once per task, however many colleague threads it holds.
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(twoThreads, "same id as the asker's task"));
+        Assert.DoesNotContain("same id as the asker's task", own);
     }
 
     // Deskbar task ea466083: on a colleague's issue the session opens with a comment saying it has started and what it
