@@ -39,6 +39,7 @@ public sealed class DeployRecipeWatch : IDisposable
     readonly TaskService tasks;
     readonly Func<string, Task<Result<string>>> read;
     readonly Func<PullRequestLink, Maybe<string>, Task<Result<PullRequestArrival>>> compare;
+    readonly Func<string, string, string, Task<Result<bool>>> holds;
     readonly IScheduler scheduler;
     readonly IScheduler background;
     readonly Action<string>? trace;
@@ -62,13 +63,20 @@ public sealed class DeployRecipeWatch : IDisposable
     /// What GitHub says about one pull request against the page's commit (GitHubCli.Arrival in the app): its state, and
     /// for a merged one whether the commit holds the merge.
     /// </param>
+    /// <param name="holds">
+    /// Whether, in a repository ("owner/name"), the page's commit (the third argument) holds a commit a recipe names
+    /// (the second; DeployRecipe.Commits, Deskbar-reports #144): GitHubCli.Holds in the app. Left out, every such compare
+    /// fails, which only a recipe naming a commit ever asks.
+    /// </param>
     public DeployRecipeWatch(TaskService tasks, Func<string, Task<Result<string>>> read,
         Func<PullRequestLink, Maybe<string>, Task<Result<PullRequestArrival>>> compare,
-        IScheduler scheduler, IScheduler? background = null, Action<string>? trace = null)
+        IScheduler scheduler, IScheduler? background = null, Action<string>? trace = null,
+        Func<string, string, string, Task<Result<bool>>>? holds = null)
     {
         this.tasks = tasks;
         this.read = read;
         this.compare = compare;
+        this.holds = holds ?? ((_, _, _) => Task.FromResult(Result.Failure<bool>("this Deskbar cannot compare commits")));
         this.scheduler = scheduler;
         this.background = background ?? TaskPoolScheduler.Default;
         this.trace = trace;
@@ -88,7 +96,11 @@ public sealed class DeployRecipeWatch : IDisposable
         // watch knows of each pull request's state.
         var due = DeployRecipes.Due(tasks.Board, memory, hints, now)
             .Select(d => new Due(d.Task, d.Recipe, DeployRecipes.LinksOf(d.Task, d.Recipe),
-                memory.TryGetValue(DeployRecipes.KeyOf(d.Task, d.Recipe), out var m) ? m : Maybe<RecipeMemory>.None))
+                memory.TryGetValue(DeployRecipes.KeyOf(d.Task, d.Recipe), out var m) ? m : Maybe<RecipeMemory>.None)
+            {
+                // The deploy pull requests a match on a named commit reports deployed, read here on `scheduler` too.
+                DeployKeys = DeployRecipes.DeployKeysOf(d.Task, d.Recipe),
+            })
             .Select(d => d with { Known = d.Links.ToImmutableDictionary(l => l.Key, tasks.StateOf) })
             .ToArray();
         if (due.Length == 0) return;
@@ -130,7 +142,15 @@ public sealed class DeployRecipeWatch : IDisposable
                 DeployRecipes.Reused(due.Memory, url, page.Value.Commit, link, due.Known.GetValueOrDefault(link.Key)) is { HasValue: true } kept
                     ? Result.Success(kept.Value)
                     : await compare(link, page.Value.Commit)));
-        return new PageLook(page.Value, answers);
+        // The recipe's named commits (Deskbar-reports #144), each compared with the page's commit unless the last look
+        // answered it for the same page commit.
+        var pinned = await due.Recipe.Commits.Aggregate(
+            Task.FromResult(ImmutableDictionary<string, Result<bool>>.Empty),
+            async (sofar, commit) => (await sofar).SetItem(commit,
+                DeployRecipes.ReusedPin(due.Memory, url, page.Value.Commit, commit) is { HasValue: true } kept
+                    ? Result.Success(kept.Value)
+                    : await holds(due.Recipe.Repository, commit, page.Value.Commit)));
+        return new PageLook(page.Value, answers) { Pinned = pinned };
     }
 
     // One recipe's answers, back on `scheduler`: judged, remembered, and the verdict handed to TaskService. A recipe that
@@ -143,7 +163,7 @@ public sealed class DeployRecipeWatch : IDisposable
             || task.DeployRecipe.Value.SetAt != due.Recipe.SetAt) return;
         var key = DeployRecipes.KeyOf(task, due.Recipe);
         var before = memory.TryGetValue(key, out var m) ? m : Maybe<RecipeMemory>.None;
-        var outcome = DeployRecipes.Judge(due.Links, pages);
+        var outcome = DeployRecipes.Judge(due.Links, pages, due.Recipe.Commits, due.DeployKeys);
         var (next, verdict) = DeployRecipes.After(before, due.Recipe, task.QuestionIsDeploy, outcome, pages, lookedAt, scheduler.Now);
         memory = memory.SetItem(key, next);
         // The trace says why a look failed on the first of a run only, as RunningChangeWatch does.
@@ -165,6 +185,9 @@ public sealed class DeployRecipeWatch : IDisposable
     sealed record Due(TaskItem Task, DeployRecipe Recipe, IReadOnlyList<PullRequestLink> Links, Maybe<RecipeMemory> Memory)
     {
         public ImmutableDictionary<string, Maybe<PullRequestState>> Known { get; init; } = ImmutableDictionary<string, Maybe<PullRequestState>>.Empty;
+
+        /// <summary>The deploy pull requests a match on a named commit reports deployed (DeployRecipes.DeployKeysOf).</summary>
+        public IReadOnlyList<string> DeployKeys { get; init; } = [];
     }
 
     public void Dispose() => subscriptions.Dispose();

@@ -903,11 +903,12 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// <summary>
     /// The task's deploy is checked by Deskbar from now on (`task deploy-check`): the recipe is checked by
     /// DeployRecipes.Make against the task and the running build, put on the task (replacing any earlier one) and told in
-    /// the thread. A refusal changes nothing.
+    /// the thread. A refusal changes nothing. <paramref name="commits"/> are the `--commit`s the pages must hold too
+    /// (Deskbar-reports #144).
     /// </summary>
-    public Result SetDeployRecipe(Guid id, IReadOnlyList<string> urls, Maybe<string> repository) =>
+    public Result SetDeployRecipe(Guid id, IReadOnlyList<string> urls, Maybe<string> repository, IReadOnlyList<string>? commits = null) =>
         Board.Tasks.TryFirst(t => t.Id == id).ToResult($"No task with id {id}")
-            .Bind(task => DeployRecipes.Make(task, urls, repository, runningBuild, now()))
+            .Bind(task => DeployRecipes.Make(task, urls, repository, commits ?? [], runningBuild, now()))
             .Bind(recipe => Apply(Board.SetDeployRecipe(id, recipe, DeployRecipes.SetLine(recipe), recipe.SetAt, makeId())));
 
     /// <summary>

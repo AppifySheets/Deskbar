@@ -369,7 +369,7 @@ public sealed partial class RemoteControl
             [ControlArguments.DeployCheckVerb, var first, ..] when ControlArguments.Pages(first).Any(ControlArguments.IsWebAddress) => ControlReply.Fail(
                 "task deploy-check -|<url>... is a session's form and needs --session <id>; for a task by its id it is task deploy-check <id> -|<url>... [--repo owner/name]"),
             [ControlArguments.DeployCheckVerb, var id, .. var pages] => DeployRecipes.Words(pages)
-                .Match(words => TaskChange(service, id, t => service.SetDeployRecipe(t.Id, words.Urls, words.Repository)), ControlReply.Fail),
+                .Match(words => TaskChange(service, id, t => service.SetDeployRecipe(t.Id, words.Urls, words.Repository, words.Commits)), ControlReply.Fail),
             ["describe", var id, var markdown] => TaskChange(service, id, t => service.Describe(t.Id, markdown)),
             ["comment-edit", var comment, var markdown] => TaskCommentEdit(service, comment, markdown),
             ["assign", var id, var who] => ParseAssignee(who)

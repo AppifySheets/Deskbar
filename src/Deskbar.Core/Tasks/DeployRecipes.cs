@@ -18,6 +18,17 @@ namespace Deskbar.Core.Tasks;
 // recipe's repository, by GitHub's compare (GitHubCli.Arrival: ahead or identical). One still open means not yet; one
 // closed without a merge is left out; no merged one at all is not yet. The recipe matches when every page does.
 //
+// ONLY WHAT IS NOT LIVE YET IS EVIDENCE (Deskbar-reports #144, 2026-12-18). An iam.ge task that had reported its three
+// code pull requests deployed days before handed over the check of a REDEPLOY: stacks #438, pinning build 2026.12.18.9
+// (commit 98dcc4d). The page still showed 2026.12.17.98, which held those three old pull requests, so the first look
+// matched and settled the redeploy hand-over on a version that had not changed. So a pull request whose deploy was
+// reported before the recipe was handed over is not asked about (LinksOf): it was live already and says nothing about
+// this deploy. What such a hand-over waits for is the build its deploy pull request pins, which the session names with
+// `--commit <sha>` (DeployRecipe.Commits); every page must hold each named commit too, by the same compare. A recipe with
+// nothing left to wait for (every pull request reported deployed, no commit named) is refused when handed over (Make),
+// since it could only match on what is already live or never match at all. A match on a named commit reports the
+// task's deploy pull requests deployed too (Confirmed), since that is what the hand-over was for.
+//
 // WHEN A RECIPE IS DROPPED (After). A look that fails (a page with no answer or no commit, a compare GitHub cannot do)
 // starts a run of failures, kept in memory; once failures have run for an hour with no success between, the recipe is
 // dropped with the last reason. An automatic deploy (no deploy hand-over open, TaskItem.QuestionIsDeploy) that has not
@@ -58,6 +69,14 @@ public static class DeployRecipes
     /// </summary>
     public static Result<DeployRecipe> Make(TaskItem task, IReadOnlyList<string> urls, Maybe<string> repository,
         Maybe<RunningBuild> build, DateTimeOffset now) =>
+        Make(task, urls, repository, [], build, now);
+
+    /// <summary>
+    /// As above, with <paramref name="commits"/> the pages must hold too (`--commit`, see ONLY WHAT IS NOT LIVE YET IS
+    /// EVIDENCE): refused when there is none and every pull request of the task in the repository is reported deployed.
+    /// </summary>
+    public static Result<DeployRecipe> Make(TaskItem task, IReadOnlyList<string> urls, Maybe<string> repository,
+        IReadOnlyList<string> commits, Maybe<RunningBuild> build, DateTimeOffset now) =>
         Urls(urls)
             .Bind(pages => RepositoryFor(task, repository).Map(repo => (Pages: pages, Repository: repo)))
             // Deskbar's own repository by name too (review finding): the running build is not known in the first moments
@@ -65,7 +84,32 @@ public static class DeployRecipes
             .Ensure(r => !r.Repository.Equals($"{RunningBuild.DeskbarOwner}/{RunningBuild.DeskbarRepo}", StringComparison.OrdinalIgnoreCase)
                 && (!build.HasValue || !r.Repository.Equals($"{build.Value.Owner}/{build.Value.Repo}", StringComparison.OrdinalIgnoreCase)),
                 OwnRepositoryRefusal)
-            .Map(r => new DeployRecipe(r.Pages, r.Repository, now, new DeployRecipeState.Live()));
+            // Something must be left to wait for (see ONLY WHAT IS NOT LIVE YET IS EVIDENCE): a named commit, or a pull
+            // request of the repository whose deploy nobody has reported yet.
+            .Ensure(r => commits.Count > 0 || Fresh(task, r.Repository, now).Count > 0, r => AllLiveRefusal(r.Repository))
+            .Map(r => new DeployRecipe(r.Pages, r.Repository, now, new DeployRecipeState.Live())
+            {
+                Commits = commits.Select(c => c.ToLowerInvariant()).Distinct(StringComparer.Ordinal).ToArray(),
+            });
+
+    /// <summary>
+    /// Why a recipe with nothing left to wait for is refused (see ONLY WHAT IS NOT LIVE YET IS EVIDENCE): every pull
+    /// request of the task in <paramref name="repository"/> is reported deployed and no commit is named.
+    /// </summary>
+    public static string AllLiveRefusal(string repository) =>
+        $"Every pull request of this task in {repository} is reported deployed already, so the page holds them whether or not "
+        + "this deploy happened. Name the commit the deploy brings with --commit <sha> (the build a deploy pull request pins)";
+
+    // The task's pull requests in the repository with no deploy reported before `before` (see ONLY WHAT IS NOT LIVE YET IS
+    // EVIDENCE): the only ones a page can show this deploy by.
+    static IReadOnlyList<PullRequestLink> Fresh(TaskItem task, string repository, DateTimeOffset before) =>
+        task.PullRequests
+            .Where(p => DeployNotices.RepositoryOf(p.Key) == repository)
+            .Where(p => !task.Deployed.Any(d => d.Key == p.Key && d.At < before))
+            .ToArray();
+
+    /// <summary>Whether the word can be a commit `--commit` names: 7 to 40 hex digits.</summary>
+    public static bool IsCommit(string word) => word.Length is >= 7 and <= 40 && word.All(Uri.IsHexDigit);
 
     // The pages, each an absolute http(s) URL, each once; refused when there is none or one is not such a URL.
     static Result<IReadOnlyList<string>> Urls(IReadOnlyList<string> urls) =>
@@ -93,23 +137,27 @@ public static class DeployRecipes
     }
 
     /// <summary>The form's usage, for a refusal of its words.</summary>
-    public const string Usage = "task deploy-check -|<url>... [--repo owner/name] --session <session>, the pages on stdin for -";
+    public const string Usage = "task deploy-check -|<url>... [--repo owner/name] [--commit <sha>] --session <session>, the pages on stdin for -";
 
     /// <summary>
     /// The words of `task deploy-check` after the verb (and after the task id in the by-id form; --session is already off):
-    /// the pages and, anywhere among them, `--repo owner/name`. Any other option is refused with the usage line.
+    /// the pages and, anywhere among them, `--repo owner/name` and any number of `--commit <sha>` (see ONLY WHAT IS NOT
+    /// LIVE YET IS EVIDENCE). Any other option is refused with the usage line.
     /// </summary>
-    public static Result<(IReadOnlyList<string> Urls, Maybe<string> Repository)> Words(string[] words) =>
-        Words(words, ([], Maybe<string>.None));
+    public static Result<DeployCheckWords> Words(string[] words) =>
+        Words(words, new DeployCheckWords([], Maybe<string>.None, []));
 
-    static Result<(IReadOnlyList<string> Urls, Maybe<string> Repository)> Words(string[] words,
-        (IReadOnlyList<string> Urls, Maybe<string> Repository) so) => words switch
+    static Result<DeployCheckWords> Words(string[] words, DeployCheckWords so) => words switch
     {
         [] => so,
-        ["--repo"] => Result.Failure<(IReadOnlyList<string>, Maybe<string>)>($"--repo needs owner/name.\n{Usage}"),
+        ["--repo"] => Result.Failure<DeployCheckWords>($"--repo needs owner/name.\n{Usage}"),
         ["--repo", var repo, .. var rest] => Words(rest, so with { Repository = repo }),
+        ["--commit"] => Result.Failure<DeployCheckWords>($"--commit needs a commit sha.\n{Usage}"),
+        ["--commit", var commit, .. var rest] => IsCommit(commit.Trim())
+            ? Words(rest, so with { Commits = [.. so.Commits, commit.Trim().ToLowerInvariant()] })
+            : Result.Failure<DeployCheckWords>($"--commit takes a commit sha of 7 to 40 hex digits, not '{commit}'.\n{Usage}"),
         [var option, ..] when option.StartsWith("--", StringComparison.Ordinal) =>
-            Result.Failure<(IReadOnlyList<string>, Maybe<string>)>($"task deploy-check does not take '{option}'.\n{Usage}"),
+            Result.Failure<DeployCheckWords>($"task deploy-check does not take '{option}'.\n{Usage}"),
         // A word may hold several pages, whitespace or line separated: the `-` form's stdin arrives as one word.
         [var pages, .. var rest] => Words(rest, so with { Urls = [.. so.Urls, .. ControlArguments.Pages(pages)] }),
     };
@@ -118,7 +166,12 @@ public static class DeployRecipes
 
     /// <summary>Deskbar's line when a recipe is handed over (spec, "Handing it over").</summary>
     public static string SetLine(DeployRecipe recipe) =>
-        $"Deskbar checks {Joined(recipe.Urls)} for this change every {Every.TotalMinutes:0} minutes.";
+        $"Deskbar checks {Joined(recipe.Urls)} for this change"
+        + (recipe.Commits.Count > 0 ? $" (commit {Joined(recipe.Commits.Select(Short).ToArray())})" : "")
+        + $" every {Every.TotalMinutes:0} minutes.";
+
+    // A commit as people quote it: its first 7 digits.
+    static string Short(string commit) => commit.Length > 7 ? commit[..7] : commit;
 
     /// <summary>
     /// Deskbar's line when every page held the merge: the evidence, and what Deskbar did with it. <paramref name="waiting"/>
@@ -184,9 +237,20 @@ public static class DeployRecipes
 
     // --- which recipes to look at ----------------------------------------------------------------------------------------
 
-    /// <summary>The task's pull requests in the recipe's repository: the ones the pages must hold once merged.</summary>
-    public static IReadOnlyList<PullRequestLink> LinksOf(TaskItem task, DeployRecipe recipe) =>
-        task.PullRequests.Where(p => DeployNotices.RepositoryOf(p.Key) == recipe.Repository).ToArray();
+    /// <summary>
+    /// The task's pull requests in the recipe's repository whose deploy was not reported before the recipe was handed over:
+    /// the ones the pages must hold once merged (see ONLY WHAT IS NOT LIVE YET IS EVIDENCE).
+    /// </summary>
+    public static IReadOnlyList<PullRequestLink> LinksOf(TaskItem task, DeployRecipe recipe) => Fresh(task, recipe.Repository, recipe.SetAt);
+
+    /// <summary>
+    /// The keys of the task's deploy pull requests with no deploy reported yet: what a match on a named commit reports
+    /// deployed (see ONLY WHAT IS NOT LIVE YET IS EVIDENCE). None for a recipe that names no commit.
+    /// </summary>
+    public static IReadOnlyList<string> DeployKeysOf(TaskItem task, DeployRecipe recipe) =>
+        recipe.Commits.Count == 0
+            ? []
+            : task.DeployPullRequests.Select(p => p.Key).Where(k => task.Deployed.All(d => d.Key != k)).Distinct().ToArray();
 
     /// <summary>The memory's key for a task's recipe: a recipe set again is a new one, with no memory.</summary>
     public static RecipeKey KeyOf(TaskItem task, DeployRecipe recipe) => new(task.Id, recipe.SetAt);
@@ -247,6 +311,16 @@ public static class DeployRecipes
             ? Maybe.From(answer.Value)
             : Maybe<PullRequestArrival>.None);
 
+    /// <summary>
+    /// The answer for the named <paramref name="pinned"/> commit that need not be asked of GitHub again: the last look's,
+    /// when the page still reports <paramref name="commit"/> (a compare of two fixed commits is fixed) and it was answered.
+    /// </summary>
+    public static Maybe<bool> ReusedPin(Maybe<RecipeMemory> memory, string url, string commit, string pinned) =>
+        memory.Bind(m => m.Pages.TryGetValue(url, out var page) && page.Page.Commit == commit
+                && page.Pinned.TryGetValue(pinned, out var answer) && answer.IsSuccess
+            ? Maybe.From(answer.Value)
+            : Maybe<bool>.None);
+
     // --- judging a look --------------------------------------------------------------------------------------------------
 
     /// <summary>
@@ -255,27 +329,44 @@ public static class DeployRecipes
     /// iam.ge #618"). <paramref name="links"/> are the task's pull requests in the recipe's repository, the ones each
     /// page's answers were asked about.
     /// </summary>
-    public static RecipeOutcome Judge(IReadOnlyList<PullRequestLink> links, IReadOnlyList<Result<PageLook>> pages)
+    public static RecipeOutcome Judge(IReadOnlyList<PullRequestLink> links, IReadOnlyList<Result<PageLook>> pages) =>
+        Judge(links, pages, [], []);
+
+    /// <summary>
+    /// As above, with the recipe's named <paramref name="commits"/> each page must hold too (PageLook.Pinned), and
+    /// <paramref name="deployKeys"/>, the task's deploy pull requests a match on a named commit reports deployed (see ONLY
+    /// WHAT IS NOT LIVE YET IS EVIDENCE).
+    /// </summary>
+    public static RecipeOutcome Judge(IReadOnlyList<PullRequestLink> links, IReadOnlyList<Result<PageLook>> pages,
+        IReadOnlyList<string> commits, IReadOnlyList<string> deployKeys)
     {
         var failure = pages.Where(p => p.IsFailure).Select(p => p.Error)
             .Concat(pages.Where(p => p.IsSuccess).SelectMany(p => links
                 .Where(l => !p.Value.Answers.TryGetValue(l.Key, out var a) || a.IsFailure)
                 .Select(l => $"GitHub could not compare {l.Label} with {p.Value.Page.Commit} from {p.Value.Page.Url}: "
                     + (p.Value.Answers.TryGetValue(l.Key, out var a) ? a.Error : "not asked"))))
+            .Concat(pages.Where(p => p.IsSuccess).SelectMany(p => commits
+                .Where(c => !p.Value.Pinned.TryGetValue(c, out var a) || a.IsFailure)
+                .Select(c => $"GitHub could not compare commit {Short(c)} with {p.Value.Page.Commit} from {p.Value.Page.Url}: "
+                    + (p.Value.Pinned.TryGetValue(c, out var a) ? a.Error : "not asked"))))
             .TryFirst();
         if (failure.HasValue) return new RecipeOutcome.Failure(failure.Value);
         var looked = pages.Select(p => p.Value).ToArray();
         // One answer per link, the same state on every page (a page's commit changes only whether it holds the merge).
         var states = links.Select(l => (Link: l, State: looked.Select(p => p.Answers[l.Key].Value.State).DefaultIfEmpty(PullRequestState.Open).First())).ToArray();
         var merged = states.Where(s => s.State == PullRequestState.Merged).Select(s => s.Link).ToArray();
+        // Something must show this deploy: a merged pull request not live before, or a named commit (see ONLY WHAT IS NOT
+        // LIVE YET IS EVIDENCE). Every page must hold all of it.
         var matches = looked.Length > 0
             && states.All(s => s.State != PullRequestState.Open)
-            && merged.Length > 0
-            && looked.All(p => merged.All(l => p.Answers[l.Key].Value.Running));
+            && (merged.Length > 0 || commits.Count > 0)
+            && looked.All(p => merged.All(l => p.Answers[l.Key].Value.Running))
+            && looked.All(p => commits.All(c => p.Pinned[c].Value));
+        var held = merged.Select(l => l.Label).Concat(commits.Select(c => $"commit {Short(c)}")).ToArray();
         return matches
             ? new RecipeOutcome.Match(string.Join("; ", looked.Select(p =>
-                $"Deskbar read {p.Page.Shown} at {p.Page.Url}, which holds {Joined(merged.Select(l => l.Label).ToArray())}")),
-                merged.Select(l => l.Key).ToArray())
+                $"Deskbar read {p.Page.Shown} at {p.Page.Url}, which holds {Joined(held)}")),
+                merged.Select(l => l.Key).Concat(commits.Count > 0 ? deployKeys : []).Distinct().ToArray())
             {
                 // What each page showed, once each: the status line a match leaves on the task (LiveLine).
                 Shown = looked.Select(p => p.Page.Shown).Distinct(StringComparer.Ordinal).ToArray(),
@@ -351,7 +442,17 @@ public sealed record RecipeKey(Guid TaskId, DateTimeOffset SetAt);
 public sealed record RecipeMemory(DateTimeOffset LastLook, DateTimeOffset? FailingSince, ImmutableDictionary<string, PageLook> Pages);
 
 /// <summary>One page's look: the commit it reported and GitHub's answer per pull request, keyed by PullRequestLink.Key.</summary>
-public sealed record PageLook(PageCommit Page, IReadOnlyDictionary<string, Result<PullRequestArrival>> Answers);
+public sealed record PageLook(PageCommit Page, IReadOnlyDictionary<string, Result<PullRequestArrival>> Answers)
+{
+    /// <summary>
+    /// GitHub's answer per named commit of the recipe (DeployRecipe.Commits): whether the page's commit holds it. Empty for
+    /// a recipe that names none.
+    /// </summary>
+    public IReadOnlyDictionary<string, Result<bool>> Pinned { get; init; } = ImmutableDictionary<string, Result<bool>>.Empty;
+}
+
+/// <summary>The words of `task deploy-check` (DeployRecipes.Words): the pages, `--repo` and the `--commit`s.</summary>
+public sealed record DeployCheckWords(IReadOnlyList<string> Urls, Maybe<string> Repository, IReadOnlyList<string> Commits);
 
 /// <summary>What one look says about a recipe (DeployRecipes.Judge).</summary>
 public abstract record RecipeOutcome
