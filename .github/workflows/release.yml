@@ -373,9 +373,10 @@ jobs:
         # was still running after thirty (run 50462902026), and a job with no timeout of its own
         # waits GitHub's six hours. GitHub also keeps a job's log back until the job ends, so the
         # stuck run could not even say which test it was stuck in. Two guards:
-        #   --blame-hang-timeout 5m   any ONE test still running after five minutes (the slowest
-        #                             take seconds) is killed, and the log names it and the tests
-        #                             running beside it. --blame-hang-dump-type none: the name is
+        #   --blame-hang-timeout 5m   a test host in which no test starts or finishes for five
+        #                             minutes (the slowest test takes seconds) is killed, and the
+        #                             log names the tests it was running. Deskbar.Windows.Tests runs
+        #                             one test at a time, so there this is a per-test limit. --blame-hang-dump-type none: the name is
         #                             what we need, a full dump of a WPF process is hundreds of MB.
         #   timeout-minutes: 25       a backstop for a hang outside any test (the test host
         #                             starting, or never exiting): about four times a normal run.
