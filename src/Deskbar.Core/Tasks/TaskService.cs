@@ -2570,6 +2570,32 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
             .Tap(taken => taken.Nudges.ToList().ForEach(watchNudges.OnNext))
             .Map(taken => taken.Text);
 
+    // THE SIGHTINGS OF OPEN PULL REQUESTS OUTLIVE A RESTART TOO (Deskbar-reports #146 and #152, WatchMemoryFile,
+    // RepoWatch.Memory.cs): "merged" is told only of a pull request seen Open before, and "the checks finished" only on a
+    // head seen unfinished before, so a restart between the sighting and the event lost the nudge. Saved only when what
+    // RepoWatch.Remembered keeps changes (a pull request joins or leaves flight, a push, checks starting or ending), so
+    // the minute's poll by itself writes nothing.
+    readonly Subject<IReadOnlyList<RememberedPull>> watchMemoryChanged = new();
+
+    /// <summary>The open pull requests the watch has seen (RepoWatch.Remembered), each time that changes: the app saves them.</summary>
+    public IObservable<IReadOnlyList<RememberedPull>> WatchMemoryChanged => watchMemoryChanged;
+
+    /// <summary>
+    /// Takes back the sightings saved before a restart (RepoWatch.Restored), before the first poll: a pull request that
+    /// merged, or whose checks finished, while Deskbar was off is told by that poll as if Deskbar had never stopped.
+    /// </summary>
+    public void RestoreWatchMemory(IReadOnlyList<RememberedPull> pulls) => StoreWatch(RepoWatch.Restored(watch, pulls, now()));
+
+    /// <summary>
+    /// Forgets the checks of pull requests no longer in flight (RepoWatch.Pruned), at every tick of the repository watch:
+    /// a task that comes back to flight later sees its pull request afresh, not checks that ended long ago told as news.
+    /// </summary>
+    public void PruneWatch()
+    {
+        var pruned = RepoWatch.Pruned(watch, Board);
+        if (!ReferenceEquals(pruned, watch)) StoreWatch(pruned);
+    }
+
     /// <summary>The messages the watch sends to sessions. They leave no thread line, delivered or not.</summary>
     public IObservable<WatchNudge> WatchNudges => watchNudges;
 
@@ -2616,6 +2642,11 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         if (!before.Following.SequenceEqual(next.Following)) followsChanged.OnNext(next.Following);
         // The red mains likewise (RedMainsFile, task 53e2e06b): only when one started, changed or ended, never per minute.
         if (!SameRedMains(before.RedMains, next.RedMains)) redMainsChanged.OnNext(next.RedMains);
+        // The sightings of open pull requests likewise (WatchMemoryFile, Deskbar-reports #146 and #152): only when what is
+        // kept changed. Both sides read against the board as it is now, so a change of the board alone (a task leaving
+        // flight) is saved with the next change of the memory, and the restore filters by flight anyway.
+        var remembered = RepoWatch.Remembered(next, Board);
+        if (!RepoWatch.Remembered(before, Board).SequenceEqual(remembered)) watchMemoryChanged.OnNext(remembered);
         var changedWait = before.Following.Concat(next.Following)
             .Select(m => m.TaskId)
             .Distinct()

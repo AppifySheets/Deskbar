@@ -81,6 +81,9 @@ public sealed class RepoWatchPoll : IDisposable
     void Look()
     {
         if (looking || !enabled()) return;
+        // Forget the checks of pull requests no longer in flight first (Deskbar-reports #146, RepoWatch.Pruned): this runs
+        // every minute even when no repository is polled, so a task that leaves flight loses its entry within the minute.
+        tasks.PruneWatch();
         looking = true;
         lookCall.Disposable = Repositories()
             .Concat(Observable.Defer(Merges))

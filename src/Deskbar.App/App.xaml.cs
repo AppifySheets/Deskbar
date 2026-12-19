@@ -2465,6 +2465,13 @@ public partial class App : Application
         var redMainsPath = Path.Combine(stateDir, Core.Tasks.RedMainsFile.FileName);
         tasks.RestoreRedMains(Core.Tasks.RedMainsFile.Read(redMainsPath, ClickTrace.On ? ClickTrace.Write : null));
         tasks.RedMainsChanged.Subscribe(reds => saves.Write(redMainsPath, Core.Tasks.RedMainsFile.Serialize(reds)));
+        // THE WATCH'S SIGHTINGS OF OPEN PULL REQUESTS OUTLIVE A RESTART TOO (Deskbar-reports #146 and #152,
+        // Core.Tasks.WatchMemoryFile): a merge, or the end of a pull request's checks, that happened while Deskbar was off
+        // or updating itself is told by the first poll after the start instead of being lost. Taken back here, before the
+        // watch starts, and saved through the same deferred writes whenever a pull request or its checks change.
+        var watchMemoryPath = Path.Combine(stateDir, Core.Tasks.WatchMemoryFile.FileName);
+        tasks.RestoreWatchMemory(Core.Tasks.WatchMemoryFile.Read(watchMemoryPath, ClickTrace.On ? ClickTrace.Write : null));
+        tasks.WatchMemoryChanged.Subscribe(pulls => saves.Write(watchMemoryPath, Core.Tasks.WatchMemoryFile.Serialize(pulls)));
         // SNOOZED TASKS COME BACK BY THEMSELVES (task 6da8d7eb, TaskBoard.WakeDue): once now, for a snooze that ran out
         // while Deskbar was not running, then every SnoozeSweep on the UI thread, where every task change runs. A snooze
         // ends up to that much late, which nobody snoozing for an hour notices; a sweep that finds nothing due saves and

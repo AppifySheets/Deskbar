@@ -478,20 +478,126 @@ public sealed class RepoWatchTests
         Assert.Contains("head ccc", Assert.Single(Poll(again.State, board, Checked(Pr1, "ccc", HeadChecks.Failure)).Nudges).Text);
     }
 
-    // Review finding: a memory that went stale (the task left flight, so its pull request was not asked about) is no
-    // memory: when the task comes back, checks that finished meanwhile are not told as news.
+    // Review finding of task e741a4e0, said directly since Deskbar-reports #146: a pull request whose task left flight
+    // loses its checks memory (RepoWatch.Pruned), so when the task comes back, checks that finished meanwhile are not told
+    // as news.
     [Fact]
-    public void AStaleMemoryTellsNothing()
+    public void AMemoryOfATaskThatLeftFlightTellsNothing()
+    {
+        var (board, ids) = Board(Pr1);
+        var running = Poll(RepoWatchState.Empty, board, Checked(Pr1, "abc", HeadChecks.Pending));
+
+        var done = board.SetStatus(ids[0], TaskStatus.Done, Now).Value;
+        var pruned = RepoWatch.Pruned(running.State, done);
+        Assert.False(pruned.ChecksSeen.ContainsKey(Pr1.Key));
+
+        // Back in flight hours later: first seen again, so neither the old head's end nor a new head is told.
+        Assert.Empty(RepoWatch.Poll(pruned, board, Repository, [Checked(Pr1, "abc", HeadChecks.Success)], Now.AddHours(3)).Nudges);
+        Assert.Empty(RepoWatch.Poll(pruned, board, Repository, [Checked(Pr1, "def", HeadChecks.Failure)], Now.AddHours(3)).Nudges);
+        // Nothing to forget: the very same memory comes back, so a tick with nothing to prune stores nothing.
+        Assert.Same(running.State, RepoWatch.Pruned(running.State, board));
+    }
+
+    // Deskbar-reports #146: a pull request still in flight keeps its memory across any gap between polls (a PC asleep, a
+    // run of failed polls, the shared rate limit spent). The age limit of five minutes used to drop it, and the session,
+    // told to run no watch of its own, never heard its checks had finished.
+    [Fact]
+    public void AGapBetweenPollsStillTellsTheChecks()
     {
         var (board, _) = Board(Pr1);
         var running = Poll(RepoWatchState.Empty, board, Checked(Pr1, "abc", HeadChecks.Pending));
 
-        var later = RepoWatch.Poll(running.State, board, Repository, [Checked(Pr1, "abc", HeadChecks.Success)], Now.AddHours(3));
-        Assert.Empty(later.Nudges);
-        // A new head after the gap is first seen too.
-        Assert.Empty(RepoWatch.Poll(running.State, board, Repository, [Checked(Pr1, "def", HeadChecks.Failure)], Now.AddHours(3)).Nudges);
-        // Within the window a poll or two may have failed in between: still told.
         Assert.Single(RepoWatch.Poll(running.State, board, Repository, [Checked(Pr1, "abc", HeadChecks.Success)], Now.AddMinutes(4)).Nudges);
+        Assert.Contains("passed", Assert.Single(RepoWatch.Poll(running.State, board, Repository, [Checked(Pr1, "abc", HeadChecks.Success)], Now.AddHours(3)).Nudges).Text);
+        // A push during the gap is still a new head, told when its run has ended.
+        Assert.Contains("head def", Assert.Single(RepoWatch.Poll(running.State, board, Repository, [Checked(Pr1, "def", HeadChecks.Failure)], Now.AddHours(3)).Nudges).Text);
+    }
+
+    // --- THE MEMORY OUTLIVES A RESTART (Deskbar-reports #146 and #152, RepoWatch.Memory.cs) ----------------------------
+
+    // What the previous run saved, taken back into an empty memory as the app does at start.
+    static RepoWatchState Restarted(RepoWatchState before, TaskBoard board, DateTimeOffset at) =>
+        RepoWatch.Restored(RepoWatchState.Empty, WatchMemoryFile.Parse(WatchMemoryFile.Serialize(RepoWatch.Remembered(before, board))), at);
+
+    // #146: the checks finished while Deskbar was off or updating itself. The first poll after the start tells them once.
+    [Fact]
+    public void ChecksThatFinishedDuringARestartAreTold()
+    {
+        var (board, ids) = Board(Pr1);
+        var running = Poll(RepoWatchState.Empty, board, Checked(Pr1, "4edaf991", HeadChecks.Pending));
+
+        var restarted = Restarted(running.State, board, Now.AddHours(10));
+        var passed = RepoWatch.Poll(restarted, board, Repository, [Checked(Pr1, "4edaf991", HeadChecks.Success)], Now.AddHours(10));
+
+        var nudge = Assert.Single(passed.Nudges);
+        Assert.Equal(ids[0], nudge.TaskId);
+        Assert.Contains("The checks on Deskbar #1 passed (head 4edaf99)", nudge.Text);
+        Assert.Empty(Poll(passed.State, board, Checked(Pr1, "4edaf991", HeadChecks.Success)).Nudges);
+    }
+
+    // A restart that finds the checks finished as they were before it tells nothing: only a change is news.
+    [Fact]
+    public void ARestartAfterTheChecksWereToldTellsThemNotAgain()
+    {
+        var (board, _) = Board(Pr1);
+        var passed = Poll(Poll(RepoWatchState.Empty, board, Checked(Pr1, "abc", HeadChecks.Pending)).State, board, Checked(Pr1, "abc", HeadChecks.Success));
+
+        Assert.Empty(Poll(Restarted(passed.State, board, Now), board, Checked(Pr1, "abc", HeadChecks.Success)).Nudges);
+    }
+
+    // #152: the pull request merged while Deskbar was off. The first poll after the start tells the merge and follows the
+    // runs on its merge commit, as if Deskbar had never stopped.
+    [Fact]
+    public void AMergeDuringARestartIsToldAndFollowed()
+    {
+        var (board, ids) = Board(Pr1);
+        var open = Poll(RepoWatchState.Empty, board, Open(Pr1, "h1"));
+
+        var merged = Poll(Restarted(open.State, board, Now), board, Merged(Pr1));
+
+        Assert.Contains("Deskbar #1 merged", Assert.Single(merged.Nudges).Text);
+        var followed = Assert.Single(merged.State.Following);
+        Assert.Equal((ids[0], "merge1"), (followed.TaskId, followed.MergeCommit));
+    }
+
+    // Only pull requests in flight and last seen Open are kept: one merged, or whose task left flight, is not saved.
+    [Fact]
+    public void OnlyOpenPullRequestsInFlightAreRemembered()
+    {
+        var (board, ids) = Board(Pr1, Pr2);
+        var state = Poll(RepoWatchState.Empty, board, Checked(Pr1, "abc", HeadChecks.Pending), Open(Pr2, "h1")).State;
+
+        Assert.Equal(
+            [new RememberedPull(Pr1.Key, "abc", HeadChecks.Pending), new RememberedPull(Pr2.Key, "", HeadChecks.None)],
+            RepoWatch.Remembered(state, board).OrderBy(p => p.Key, StringComparer.Ordinal));
+        Assert.Equal([Pr2.Key], RepoWatch.Remembered(state, board.SetStatus(ids[0], TaskStatus.Done, Now).Value).Select(p => p.Key));
+        Assert.Equal([Pr1.Key], RepoWatch.Remembered(Poll(state, board, Merged(Pr2)).State, board).Select(p => p.Key));
+    }
+
+    // A restore never overrides what the watch already holds, and a pull request whose task is gone is harmless: it is
+    // not in flight, so it is never asked about and the next save leaves it out.
+    [Fact]
+    public void ARestoreKeepsWhatTheWatchAlreadyHolds()
+    {
+        var (board, _) = Board(Pr1);
+        var now = Poll(RepoWatchState.Empty, board, Checked(Pr1, "new", HeadChecks.Success)).State;
+
+        var restored = RepoWatch.Restored(now, [new RememberedPull(Pr1.Key, "old", HeadChecks.Pending), new RememberedPull("gone/repo#9", "x", HeadChecks.Pending)], Now);
+
+        Assert.Equal("new", restored.ChecksSeen[Pr1.Key].Head);
+        Assert.Equal([Pr1.Key], RepoWatch.Remembered(restored, board).Select(p => p.Key));
+        Assert.False(RepoWatch.Pruned(restored, board).ChecksSeen.ContainsKey("gone/repo#9"));
+    }
+
+    // The file reads back what it wrote; a broken entry is skipped and unknown checks read as None (quieter, never false).
+    [Fact]
+    public void TheWatchMemoryFileRoundTrips()
+    {
+        IReadOnlyList<RememberedPull> pulls = [new(Pr1.Key, "abc", HeadChecks.Failure), new(Pr2.Key, "", HeadChecks.None)];
+
+        Assert.Equal(pulls, WatchMemoryFile.Parse(WatchMemoryFile.Serialize(pulls)));
+        Assert.Equal([new RememberedPull("k", "h", HeadChecks.None)],
+            WatchMemoryFile.Parse("""[{"Key":"k","Head":"h","Checks":"Later"},{"Key":"","Head":"h","Checks":"Pending"}]"""));
     }
 
     // A pass waits for a snoozed task's snooze to end; a failure still reaches it, as a conflict does.

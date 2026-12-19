@@ -191,8 +191,10 @@ public static partial class RepoWatch
                 yield return (red.HasValue && roles.TryGetValue((task.Id, f.Link.Key), out var role)
                     ? RedFailureText(f, board, red.Value, role)
                     : ChecksText(f), false);
-            // MERGED, only if seen Open before: one first seen already merged (a link recorded late, Deskbar off while
-            // it merged) is left to its session under the old rule, since nothing says it is not already past this.
+            // MERGED, only if seen Open before: one first seen already merged (a link recorded late) is left to its
+            // session under the old rule, since nothing says it is not already past this. "Seen Open" outlives a restart
+            // (watch-memory.json, RepoWatch.Memory.cs, Deskbar-reports #152), so a merge made while Deskbar was off or
+            // updating itself is told by the first poll after the start, and its runs are followed as usual.
             if (IsNewMerge(f))
                 yield return ($"{label} merged. Deskbar follows the runs on its merge commit and nudges you with the result; you need not wait on them in a loop.", false);
         }
@@ -217,17 +219,18 @@ public static partial class RepoWatch
         // not the pull request's checks before the merge, so sessions still polled those themselves and spent the shared
         // REST budget doing it. Now a poll that finds the head commit's checks finished (Success or Failure) on the same
         // head the last poll saw unfinished (Pending, or None: checks not reported yet) tells the session once.
-        // The guard is a FRESH memory of the pull request (written within ChecksFresh, so by one of the last few polls):
-        // - a restart empties the memory, so a pull request whose CI finished while Deskbar was off is not told again on
-        //   every start (it would wake every session with a green pull request); one still running when Deskbar starts is
-        //   seen Pending first and told as usual;
+        // The guard is a memory of the pull request, kept while it is in flight (RepoWatch.Memory.cs, Deskbar-reports #146):
+        // - a pull request first seen with its CI already finished is not told (it would wake every session with a green
+        //   pull request the first time it is put on a task); the memory outlives a restart (watch-memory.json), so one
+        //   whose CI finished while Deskbar was off or updating IS told, by the first poll after the start;
         // - a push the watch saw (the memory holds another head) is told even when its checks already finished by the
         //   first poll after it (review finding: a 30-second suite, or a push whose workflows all skip, finishes inside
         //   the minute between polls, and the session, told to run no watch of its own, would wait for nothing);
-        // - a memory that went stale is no memory (review finding): a pull request whose task left flight (Done, closed,
-        //   between runs) is no longer asked about, so its entry stops being refreshed, and when the task comes back
-        //   hours later the pull request is "first seen" again rather than told about checks that ended long ago. A date
-        //   rather than pruning by repository, because a repository with nothing else in flight is not polled at all;
+        // - a pull request whose task left flight (Done, closed, between runs) loses its entry (review finding of task
+        //   e741a4e0: when the task comes back hours later it is "first seen" again, not told about checks that ended
+        //   long ago). That used to be an age limit of five minutes, which also dropped the entry of a pull request still
+        //   in flight across a sleep or a run of failed polls, so its checks' end was never told (#146). Now it is said
+        //   directly: RepoWatch.Pruned drops entries no longer in flight anywhere on the board, at every tick and below;
         // - a re-run of a failed check goes Pending again on the same head, so its end is told as well;
         // - a failure is told as soon as GitHub's rollup says FAILURE, even while other checks still run: the session can
         //   read the failure and fix it at once.
@@ -235,7 +238,7 @@ public static partial class RepoWatch
             f.State == PullRequestState.Open && f.HeadCommit.Length > 0
             && f.Checks is HeadChecks.Success or HeadChecks.Failure
             && state.ChecksSeen.TryGetValue(f.Link.Key, out var was)
-            && now - was.At <= ChecksFresh && was.Head.Length > 0
+            && was.Head.Length > 0
             && (was.Head != f.HeadCommit || was.Checks is HeadChecks.Pending or HeadChecks.None);
 
         // One nudge per task and kind: the rebase texts apart from the rest, so the rebase nudge can skip the usage pace (WatchNudge.Rebase) without taking a merge's news along with it.
@@ -252,6 +255,8 @@ public static partial class RepoWatch
             .ToArray();
 
         var open = facts.Where(f => f.State == PullRequestState.Open).ToArray();
+        // Every pull request in flight on the board, in any repository: the checks memory keeps only these (#146).
+        var flyingAnywhere = FlyingKeys(board, state);
         // A deploy pull request's merge is not followed (DEPLOY ENDED above): only the tasks it is their own work for.
         var newMerges = facts.Where(IsNewMerge)
             .SelectMany(f => tasksOf(f.Link).Where(task => !IsDeployOf(task, f.Link)).Select(task => new FollowedMerge(task.Id, f.Link, f.MergeCommit.Value, now) { Base = f.BaseRef }))
@@ -284,8 +289,9 @@ public static partial class RepoWatch
             Following = [.. state.Following, .. newMerges],
             LastSuccess = Updated(state.LastSuccess, [KeyValuePair.Create(repository.ToLowerInvariant(), now)]),
             // Task e741a4e0: each open pull request's head and checks as seen now; a merged or closed one is forgotten, and
-            // so is any entry gone stale (ChecksFinished ignores those anyway), which keeps the memory small.
-            ChecksSeen = Updated(state.ChecksSeen.Where(kv => !endingNow.Contains(kv.Key) && now - kv.Value.At <= ChecksFresh).ToDictionary(),
+            // so is one no longer in flight anywhere on the board (Deskbar-reports #146, RepoWatch.Pruned), which keeps the
+            // memory small. Never by age: a pull request still in flight keeps its entry across any gap between polls.
+            ChecksSeen = Updated(state.ChecksSeen.Where(kv => !endingNow.Contains(kv.Key) && flyingAnywhere.Contains(kv.Key)).ToDictionary(),
                 open.Select(f => KeyValuePair.Create(f.Link.Key, new SeenChecks(f.HeadCommit, f.Checks, now)))),
             // Task fdf06e82: the repository's red main after this poll (gone once main is green), and the breakers left.
             RedMains = red.HasValue
@@ -300,10 +306,6 @@ public static partial class RepoWatch
             .ToArray();
         return new RepoWatchStep(nextState, nudges) { DeployEnded = deployEnded };
     }
-
-    // How recent a pull request's entry in RepoWatchState.ChecksSeen must be to count (see ChecksFinished): the polls come
-    // once a minute, so five minutes rides out a few failed looks, and it is the window Covers uses for "watched" too.
-    static readonly TimeSpan ChecksFresh = TimeSpan.FromMinutes(5);
 
     /// <summary>
     /// What the session hears when its task's deploy pull request is merged (task 1565789d). The merge is the step before
@@ -994,9 +996,10 @@ public sealed record RepoWatchState(
 
     /// <summary>
     /// Per open pull request (link key), its head commit and that commit's checks as the last poll saw them (Deskbar task
-    /// e741a4e0): the CI-finished nudge fires when a poll finds the checks finished on a head this fresh memory holds as
+    /// e741a4e0): the CI-finished nudge fires when a poll finds the checks finished on a head this memory holds as
     /// unfinished, or on a new head (a push the watch saw). An entry leaves once its pull request is seen merged or
-    /// closed, or once it is more than five minutes old (its pull request left flight, or its repository's polls fail).
+    /// closed, or is no longer in flight (RepoWatch.Pruned); never by age (Deskbar-reports #146). Saved with the open
+    /// pull requests of Seen to watch-memory.json and taken back at start (RepoWatch.Memory.cs).
     /// </summary>
     public IReadOnlyDictionary<string, SeenChecks> ChecksSeen { get; init; } = new Dictionary<string, SeenChecks>();
 
