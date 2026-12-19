@@ -1067,7 +1067,7 @@ public static class SessionBriefing
     // the colleague still had to answer.
     static string WaitingHint(TaskItem task) =>
         TaskBoard.OpenThreadsWithOthers(task).Count > 0 && task.Status != TaskStatus.WaitingOnOthers
-            ? $" When your side is finished and the other side has the next move (to confirm, answer or close), run {Shim} task waiting - --session <your session id> with what they have to do on stdin, instead of task done: the task leaves the user's view, their comment brings it back and wakes you, and the thread closing makes it done."
+            ? $" When your side is finished and the other side has the next move (to confirm, answer or close), run {Shim} task waiting - --session <your session id> with what they have to do on stdin, instead of task done or a timed snooze: the task leaves the user's view, their comment (on a pull request also marking it ready, asking for your user's review or pushing) brings it back and wakes you, and the thread closing makes it done."
             : "";
 
     // GITHUB IS THE TRANSPORT BETWEEN DESKBARS (Deskbar task 6fa3e0a8; the user, 2026-12-14: "we're now communicating with

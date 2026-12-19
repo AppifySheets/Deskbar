@@ -175,9 +175,11 @@ public sealed class TaskIssuesTests
         Assert.True(gone.Issue.Withdrawn);
         // A draft never recorded (a task from before this) is not read as going back to draft.
         Assert.False(TaskIssues.Step(new TaskIssue(Pr5, IssueSide.Picked, 7, false), PrFacts(true, "jane"), "jane").Withdrew);
-        // Ready again after being taken as a draft, then back to draft: withdrawn.
+        // Ready again after being taken as a draft, then back to draft: withdrawn. Going ready is told (Deskbar-reports
+        // #143, Readied) but is no return from a withdrawal.
         var ready = TaskIssues.Step(first.Issue, PrFacts(false, "jane"), "jane");
-        Assert.False(ready.Tells);
+        Assert.True(ready.Readied);
+        Assert.False(ready.Returned);
         Assert.True(TaskIssues.Step(ready.Issue, PrFacts(true, "jane"), "jane").Withdrew);
         // The user's own pull request, self-assigned for their Claude: never a review, so never withdrawn.
         var own = new IssueFacts(false, "", []) { Draft = true, Assignees = [], AssigneesRead = true, Author = "jane" };
@@ -186,6 +188,94 @@ public sealed class TaskIssuesTests
         Assert.False(TaskIssues.Step(new TaskIssue(Pr5, IssueSide.Picked, 7, false, Clicked: true), PrFacts(true), "jane").Withdrew);
         Assert.False(TaskIssues.Step(new TaskIssue(Pr5, IssueSide.Asked, 7, false), PrFacts(true), "jane").Withdrew);
         Assert.False(TaskIssues.Step(new TaskIssue(Issue3, IssueSide.Picked, 7, false), PrFacts(false, "bob"), "jane").Withdrew);
+    }
+
+    // Deskbar-reports #143: a pull request with someone at its other end moving without a word (out of draft, the user's
+    // review asked for, a push) is told once, only against a state an earlier look recorded.
+    static IssueFacts Pull(bool draft = false, string head = "aaa", params string[] requested) =>
+        new(false, "", []) { Draft = draft, Assignees = ["jane"], AssigneesRead = true, PullRead = true, Head = head, RequestedReviewers = requested };
+
+    [Fact]
+    public void A_draft_assigned_as_a_draft_is_told_once_when_marked_ready()
+    {
+        var since = DateTimeOffset.Parse("2026-12-18T10:00:00Z");
+        var first = TaskIssues.Step(new TaskIssue(Pr5, IssueSide.Picked, null, false, since), Pull(draft: true), "jane");
+        Assert.False(first.Tells);
+
+        var ready = TaskIssues.Step(first.Issue, Pull(draft: false), "jane");
+
+        Assert.True(ready.Readied);
+        Assert.True(ready.Tells);
+        Assert.True(ready.MovedSilently);
+        Assert.Contains("was marked ready for review", TaskIssues.Nudge(Pr5, ready));
+        Assert.False(TaskIssues.Step(ready.Issue, Pull(draft: false), "jane").Tells);
+    }
+
+    [Fact]
+    public void An_asked_pull_request_leaving_draft_is_told_too()
+    {
+        var first = TaskIssues.Step(new TaskIssue(Pr5, IssueSide.Asked, 7, false), Pull(draft: true), "jane");
+        Assert.False(first.Tells);
+        Assert.True(TaskIssues.Step(first.Issue, Pull(draft: false), "jane").Readied);
+    }
+
+    [Fact]
+    public void A_review_request_is_told_once_and_only_after_one_was_seen_missing()
+    {
+        // First reading: adopted silently, whatever it says.
+        var first = TaskIssues.Step(new TaskIssue(Pr5, IssueSide.Picked, 7, false), Pull(), "Jane");
+        Assert.False(first.Tells);
+        Assert.False(first.Issue.Requested);
+        Assert.False(TaskIssues.Step(new TaskIssue(Pr5, IssueSide.Picked, 7, false), Pull(requested: "jane"), "Jane").ReviewRequested);
+
+        var asked = TaskIssues.Step(first.Issue, Pull(requested: "JANE"), "Jane");
+
+        Assert.True(asked.ReviewRequested);
+        Assert.True(asked.Tells);
+        Assert.Contains("review is asked for", TaskIssues.Nudge(Pr5, asked));
+        Assert.False(TaskIssues.Step(asked.Issue, Pull(requested: "jane"), "Jane").ReviewRequested);
+        // Someone else's review asked for is not the user's.
+        Assert.False(TaskIssues.Step(first.Issue, Pull(requested: "bob"), "Jane").ReviewRequested);
+    }
+
+    [Fact]
+    public void A_push_moves_the_thread_but_tells_nothing_on_its_own()
+    {
+        var first = TaskIssues.Step(new TaskIssue(Pr5, IssueSide.Picked, 7, false), Pull(head: "aaa"), "jane");
+        Assert.Equal("aaa", first.Issue.Head);
+
+        var pushed = TaskIssues.Step(first.Issue, Pull(head: "bbb"), "jane");
+
+        Assert.True(pushed.Pushed);
+        Assert.False(pushed.Tells);
+        Assert.True(pushed.Moves);
+        Assert.Equal("bbb", pushed.Issue.Head);
+        // The pull request not read this time: no change, and the last head is kept.
+        var unread = TaskIssues.Step(pushed.Issue, PrFacts(false, "jane"), "jane");
+        Assert.False(unread.Pushed);
+        Assert.Equal("bbb", unread.Issue.Head);
+    }
+
+    [Fact]
+    public void Silent_moves_are_not_told_on_the_users_own_pull_request_an_author_side_or_a_closed_one()
+    {
+        var own = Pull(draft: false) with { Author = "jane", Head = "bbb" };
+        Assert.False(TaskIssues.Step(new TaskIssue(Pr5, IssueSide.Picked, 7, false, Draft: true, Head: "aaa"), own, "jane").Moves);
+        Assert.False(TaskIssues.Step(new TaskIssue(Pr5, IssueSide.Author, 7, false, Draft: true, Head: "aaa", Requested: false), Pull(head: "bbb", requested: "jane"), "jane").Moves);
+        var closed = Pull(head: "bbb", requested: "jane") with { Closed = true };
+        var step = TaskIssues.Step(new TaskIssue(Pr5, IssueSide.Picked, 7, false, Draft: true, Head: "aaa", Requested: false), closed, "jane");
+        Assert.False(step.Readied || step.ReviewRequested || step.Pushed);
+    }
+
+    [Fact]
+    public void WithPull_reads_the_head_and_the_requested_reviewers()
+    {
+        var facts = TaskIssues.WithPull(new IssueFacts(false, "", []), """{"head":"abc123","requested":["jane","bob"]}""");
+        Assert.True(facts.PullRead);
+        Assert.Equal("abc123", facts.Head);
+        Assert.Equal(["jane", "bob"], facts.RequestedReviewers);
+        Assert.False(TaskIssues.WithPull(new IssueFacts(false, "", []), null).PullRead);
+        Assert.False(TaskIssues.WithPull(new IssueFacts(false, "", []), "not json").PullRead);
     }
 
     [Fact]

@@ -536,11 +536,30 @@ public static class TaskIssues
         var ownPull = me.Length > 0 && facts.Author.Equals(me, StringComparison.OrdinalIgnoreCase);
         var judged = issue.IsAssignedReview && !ownPull;
         var lookedBefore = issue.LastComment is not null;
+        // A PULL REQUEST WITH SOMEONE AT ITS OTHER END MOVED WITHOUT A WORD (Deskbar-reports #143). A colleague's draft was
+        // assigned to the user as a draft (so going ready was no "return" from a withdrawal) and its task was put aside
+        // until its author marked it ready or answered; she could mark it ready without a comment, and the look, which
+        // told only comments, closes and the #138 withdrawals, would never have noticed. Now the look also tells, on such a
+        // pull request (a Picked, Filed or Asked side, not the user's own): leaving draft (Readied), the user's review
+        // being asked for again (ReviewRequested), and a new head commit (Pushed). Each is told once, only after a look
+        // that recorded the state before (Draft, Requested, Head; null until one did), so an upgrade adopts what it finds
+        // silently. A closed pull request tells none of them (Closed already says what matters). A push is not told on
+        // its own outside a wait on others (TaskService.IssueLooked): it is the other side's move only when this side has
+        // finished; while the session still works on it, it reads the pull request as it stands anyway.
+        var withOthersPull = issue.Link.Kind == IssueKind.PullRequest && TaskItem.IsWithOthers(issue.Side) && !ownPull;
+        var moving = withOthersPull && lookedBefore && !facts.Closed;
+        var requestedNow = facts.PullRead && me.Length > 0 && facts.RequestedReviewers.Any(r => r.Equals(me, StringComparison.OrdinalIgnoreCase));
         var wentDraft = facts.Draft && (issue.Withdrawn || issue.Draft == false);
         var withdrawn = judged && (facts.Closed ? issue.Withdrawn : unassigned || wentDraft);
-        var draftSeen = judged && !facts.Closed ? facts.Draft : issue.Draft;
+        var draftSeen = (judged || withOthersPull) && !facts.Closed ? facts.Draft : issue.Draft;
         var withdrew = lookedBefore && withdrawn && !issue.Withdrawn;
         var returned = lookedBefore && !withdrawn && issue.Withdrawn;
+        // Out of draft and still the user's: not a return (that one is told as Returned, with its own words).
+        var readied = moving && issue.Draft == true && !facts.Draft && !withdrawn && !returned;
+        var reviewRequested = moving && issue.Requested == false && requestedNow;
+        var pushed = moving && facts.PullRead && facts.Head.Length > 0 && issue.Head is { Length: > 0 } head && !head.Equals(facts.Head, StringComparison.OrdinalIgnoreCase);
+        var requestedSeen = withOthersPull && facts.PullRead && !facts.Closed ? requestedNow : issue.Requested;
+        var headSeen = withOthersPull && facts.PullRead && facts.Head.Length > 0 ? facts.Head : issue.Head;
         var withdrawnWords = string.Join(" and ", new[] { facts.Draft ? "is a draft" : "", unassigned ? $"is no longer assigned to {me}" : "" }.Where(w => w.Length > 0));
         // Comments, reviews and comments on lines of the code told together, in the order they were written.
         var told = fresh.Concat(freshReviews).Concat(freshLines).OrderBy(c => c.Created ?? DateTimeOffset.MinValue).ToArray();
@@ -559,7 +578,8 @@ public static class TaskIssues
         var finished = (done is not null || closedByOther) && (reopened || !issue.FinishTold);
         var finishTold = finished || (issue.FinishTold && !reopened);
         return new IssueStep(issue with { LastComment = newest, Closed = facts.Closed, LastReview = newestReview,
-                LastLineAt = lineAt, LastLineComment = lineId, FinishTold = finishTold, Withdrawn = withdrawn, Draft = draftSeen },
+                LastLineAt = lineAt, LastLineComment = lineId, FinishTold = finishTold, Withdrawn = withdrawn, Draft = draftSeen,
+                Head = headSeen, Requested = requestedSeen },
             told, closed)
         {
             Reopened = reopened,
@@ -571,6 +591,9 @@ public static class TaskIssues
             Returned = returned,
             ReturnedFromDraft = returned && issue.Draft == true,
             WithdrawnWords = withdrew ? withdrawnWords : "",
+            Readied = readied,
+            ReviewRequested = reviewRequested,
+            Pushed = pushed,
         };
     }
 
@@ -694,6 +717,15 @@ public static class TaskIssues
     public static string ReturnedNote(IssueLink link) =>
         $"[{link.Label}]({link.Url}) is ready for review and assigned again.";
 
+    /// <summary>The thread line a pull request leaving draft becomes on the task (Deskbar-reports #143, IssueStep.Readied).</summary>
+    public static string ReadiedNote(IssueLink link) => $"[{link.Label}]({link.Url}) was marked ready for review.";
+
+    /// <summary>The thread line the user's review being asked for becomes on the task (Deskbar-reports #143).</summary>
+    public static string ReviewRequestedNote(IssueLink link, string me) => $"[{link.Label}]({link.Url}) asks for {(me.Length > 0 ? me : "your")}'s review.";
+
+    /// <summary>The thread line a push to the pull request becomes on a task waiting on others (Deskbar-reports #143).</summary>
+    public static string PushedNote(IssueLink link) => $"[{link.Label}]({link.Url}) has new commits.";
+
     // What the session is asked to do about it (Deskbar-reports #138). Withdrawn: the session there had already asked its
     // user about the pull request, so it is told to take any such question back and to stop, not to close the task: the
     // author may well mark it ready again, and then the task is the place the review goes on. Returned: back to the work.
@@ -726,7 +758,11 @@ public static class TaskIssues
             .Concat(step.NewComments.Select(c => $"New on the {kind} [{link.Label}]({c.Url}), from the other side ({c.Login}{(c.Path.Length > 0 ? $", on {LineWords(c)}" : c.Review.Length == 0 ? "" : $", {ReviewWords(c)}")}):\n\n{Text(c)}"))
             .Concat(step.ClosedReason.HasValue ? [$"The {kind} [{link.Label}]({link.Url}) {ClosedWords(step.ClosedReason.Value, step.Merged)}."] : [])
             .Concat(step.Withdrew ? [WithdrawnNote(link, step) + " It is not your user's to review for now. " + WithdrawnHint] : [])
-            .Concat(step.Returned ? [ReturnedNote(link) + " " + ReturnedHint] : []))
+            .Concat(step.Returned ? [ReturnedNote(link) + " " + ReturnedHint] : [])
+            // Deskbar-reports #143: the silent moves. "your user" since the nudge is read by the session, not the person.
+            .Concat(step.Readied ? [ReadiedNote(link) + " " + ReturnedHint] : [])
+            .Concat(step.ReviewRequested ? [$"Your user's review is asked for on [{link.Label}]({link.Url}). {ReturnedHint}"] : [])
+            .Concat(step.Pushed ? [PushedNote(link)] : []))
         + (step.Finished
             ? FinishedHint(link, step, kind)
             : $"\n\nDeskbar watches this {kind} for you: carry on as your instructions for it say, and end your turn when you are waiting on the other side again.")
@@ -931,6 +967,35 @@ public static class TaskIssues
     public const string CommentsJq = ".[] | {id, login: .user.login, body, url: .html_url, created: .created_at, association: .author_association, bot: (.user.type == \"Bot\")}";
 
     /// <summary>
+    /// gh's --jq for one pull request (<c>repos/o/r/pulls/n</c>, Deskbar-reports #143): its head commit and the logins whose
+    /// review it asks for, as one JSON object, read by <see cref="WithPull"/>.
+    /// </summary>
+    public const string PullJq = "{head: .head.sha, requested: [.requested_reviewers[]?.login]}";
+
+    /// <summary>
+    /// <paramref name="facts"/> with the pull request's own answer through <see cref="PullJq"/> (Deskbar-reports #143); the
+    /// same facts when it was not read (null) or does not read, so the look goes on as it did before.
+    /// </summary>
+    public static IssueFacts WithPull(IssueFacts facts, string? pullJson)
+    {
+        if (string.IsNullOrWhiteSpace(pullJson)) return facts;
+        try
+        {
+            using var pull = JsonDocument.Parse(pullJson);
+            var root = pull.RootElement;
+            var head = root.TryGetProperty("head", out var h) && h.ValueKind == JsonValueKind.String ? h.GetString()! : "";
+            var requested = root.TryGetProperty("requested", out var r) && r.ValueKind == JsonValueKind.Array
+                ? r.EnumerateArray().Where(l => l.ValueKind == JsonValueKind.String).Select(l => l.GetString()!).ToArray()
+                : [];
+            return facts with { PullRead = head.Length > 0, Head = head, RequestedReviewers = requested };
+        }
+        catch (JsonException)
+        {
+            return facts;
+        }
+    }
+
+    /// <summary>
     /// gh's --jq for a pull request's reviews (<c>repos/o/r/pulls/n/reviews</c>, Deskbar-reports #109): the comment shape of
     /// <see cref="CommentsJq"/> plus the review's state. A PENDING review is a draft only its writer sees, left out. A
     /// COMMENTED review with no text is read (its submission dates its line comments, task 384cf3ad) but never told:
@@ -1083,7 +1148,7 @@ public enum IssueSide { Filed, Picked, Author, Asked, Briefing }
 // (LastComment set) only learns where they stand on that look, so an upgrade wakes nobody with old line comments.
 public sealed record TaskIssue(IssueLink Link, IssueSide Side, long? LastComment, bool Closed, DateTimeOffset? Since = null, bool Clicked = false,
     bool Reviews = false, long? LastReview = null, bool Announced = false, DateTimeOffset? LastLineAt = null, long? LastLineComment = null,
-    bool FinishTold = false, bool Withdrawn = false, bool? Draft = null)
+    bool FinishTold = false, bool Withdrawn = false, bool? Draft = null, string? Head = null, bool? Requested = null)
 {
     /// <summary>
     /// Whether this thread is a pull request the Claude inbox took because it was assigned to the user (Picked, not
@@ -1096,7 +1161,13 @@ public sealed record TaskIssue(IssueLink Link, IssueSide Side, long? LastComment
 // user" (SessionBriefing.ColleagueHint) and the look tells the session once when it changes either way
 // (IssueStep.Withdrew, IssueStep.Returned). Persisted (JsonTaskStore writes it only when true).
 // Draft: whether the last look saw such a pull request as a draft, null until one recorded it (or on any other thread), so
-// that only going back to draft withdraws it (TaskIssues.Step). Persisted when set.
+// that only going back to draft withdraws it (TaskIssues.Step). Persisted when set. Deskbar-reports #143: recorded on every
+// pull request with someone at its other end too (not only an assigned review), so its leaving draft is seen
+// (IssueStep.Readied).
+// Head and Requested (Deskbar-reports #143): on a pull request with someone at its other end, the head commit's sha the last
+// look saw and whether the user was among its requested reviewers then; null until a look that read the pull request
+// recorded them, so an upgrade never mistakes the first reading for a change. Their changes are IssueStep.Pushed and
+// IssueStep.ReviewRequested. Persisted when set.
 // FinishTold (Deskbar task f1539add, review finding 3): a look already told the task that the other side finished this
 // thread (IssueStep.Finished), so a second sign of it (the Done comment, then a close by another login or GitHub's own
 // close on a merge) does not wake the session again while it waits on a deploy or on its user. Reopening the thread
@@ -1155,6 +1226,23 @@ public sealed record IssueFacts(bool Closed, string StateReason, IReadOnlyList<I
     /// request (measured 2026-12-18 on cli/cli, true on a draft and false otherwise). Always false for an issue.
     /// </summary>
     public bool Draft { get; init; }
+
+    /// <summary>
+    /// Whether the pull request itself was read (<c>pulls/N</c> through <see cref="TaskIssues.PullJq"/>, Deskbar-reports #143):
+    /// only then do <see cref="Head"/> and <see cref="RequestedReviewers"/> say anything. False for an issue, a token that
+    /// cannot read pull requests, and facts made without it (tests, older paths), which then never read as a change.
+    /// </summary>
+    public bool PullRead { get; init; }
+
+    /// <summary>The pull request's head commit sha (Deskbar-reports #143), "" when not read: a new one is a push.</summary>
+    public string Head { get; init; } = "";
+
+    /// <summary>
+    /// The logins whose review the pull request asks for now (its requested_reviewers, Deskbar-reports #143), empty when none
+    /// or not read. GitHub takes a login off once it submits a review and puts it back on a re-request, so the user turning
+    /// up here again is a new request.
+    /// </summary>
+    public IReadOnlyList<string> RequestedReviewers { get; init; } = [];
 }
 
 /// <summary>One look's outcome: the issue to remember, the other side's new comments, and the close reason when it just closed.</summary>
@@ -1185,7 +1273,28 @@ public sealed record IssueStep(TaskIssue Issue, IReadOnlyList<IssueComment> NewC
     public Maybe<IssueComment> DoneComment { get; init; }
 
     /// <summary>Whether the task's session has anything to hear. Claims are not: a claim answers nothing.</summary>
-    public bool Tells => NewComments.Count > 0 || ClosedReason.HasValue || Reopened || Withdrew || Returned;
+    public bool Tells => NewComments.Count > 0 || ClosedReason.HasValue || Reopened || Withdrew || Returned || Readied || ReviewRequested;
+
+    /// <summary>
+    /// Whether anything moved on the thread at all: <see cref="Tells"/>, or a push (Deskbar-reports #143), which only a task
+    /// waiting on others hears (TaskService.IssueLooked).
+    /// </summary>
+    public bool Moves => Tells || Pushed;
+
+    /// <summary>
+    /// The other side moved on a pull request with someone at its other end without a word (Deskbar-reports #143): out of
+    /// draft, the user's review asked for again, or a push. What ends a wait on others besides a comment.
+    /// </summary>
+    public bool MovedSilently => Readied || ReviewRequested || Pushed || Returned;
+
+    /// <summary>Such a pull request left draft since the last look, still the user's (Deskbar-reports #143).</summary>
+    public bool Readied { get; init; }
+
+    /// <summary>The user's review is asked for on such a pull request, where the last look found it was not (Deskbar-reports #143).</summary>
+    public bool ReviewRequested { get; init; }
+
+    /// <summary>Such a pull request's head commit changed since the last look: someone pushed (Deskbar-reports #143).</summary>
+    public bool Pushed { get; init; }
 
     /// <summary>
     /// A pull request the inbox took for its assignment went back to draft or lost this login as an assignee since the last
