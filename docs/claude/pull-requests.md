@@ -6,7 +6,8 @@ This file holds the full text moved out of [CLAUDE.md](../../CLAUDE.md) on 2026-
   without being asked.** Once a session has opened a pull request, it watches it until it is
   merged or closed, and runs the `refresh-pr` skill when GitHub says it cannot land it: it
   conflicts (`mergeable` CONFLICTING), its commits cannot be replayed onto the base
-  (`canBeRebased` false), or the repository requires it to be up to date and it is not
+  (`canBeRebased` false, not counted while the branch's first commit sits right on the base's
+  head: a rebase there changes nothing, Deskbar-reports #150), or the repository requires it to be up to date and it is not
   (`mergeStateStatus` BEHIND). While GitHub is still computing (UNKNOWN), wait for its answer.
   Right before the rebase, and again right before the push, check that it is still open and
   still blocked, with the GraphQL query in the `refresh-pr` skill's step 2 (`gh pr view` has no

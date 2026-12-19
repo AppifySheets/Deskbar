@@ -354,7 +354,21 @@ public static partial class RepoWatch
     // canBeRebased false is a block only in a repository that merges by rebasing at all. Measured 2026-12-12 through
     // GraphQL: deskbar-site and gpc-backend-api answer rebaseMergeAllowed false (squash only), and every pull request
     // there reads canBeRebased false, merged ones included.
-    static bool CannotRebase(PullFacts f) => f.RebaseMergeAllowed && !f.CanBeRebased;
+    // ALREADY ON THE BASE'S TIP (Deskbar-reports #150): gepha-geo/intra-db #20, one commit whose parent was main's head
+    // (0 behind, MERGEABLE, BLOCKED by a code owner review ruleset that also requires approval of the last push), got the
+    // nudge because GitHub answered canBeRebased false. Rebasing onto the tip it already sits on changes nothing, so the
+    // nudge could only send its session through a no-op rebase and a pointless force-push. So canBeRebased false does
+    // not count while the pull request's first commit has the base's head as its only parent (SitsOnBaseHead).
+    // Measured 2026-12-19 on the reporter's other repositories: BLOCKED by itself does not make the flag false
+    // (db-scripts #12 and #13, stock #812 read BLOCKED with canBeRebased true), so the rule keys on where the branch
+    // sits, not on mergeStateStatus.
+    // Why the first commit and not baseRef.compare's behindBy (review findings): compare errors when GitHub cannot
+    // resolve refs/pull/N/head, and an error fails the poll of every pull request in the repository; and a branch that
+    // merged main in to resolve a conflict reads behindBy 0 while "Rebase and merge" really is blocked and a rebase
+    // (which linearises it) is what lands it. Such a branch started on an older base, so its first commit's parent is
+    // not the base's head and the nudge stays. Left out on purpose: a branch started on the tip that merged in some
+    // OTHER branch with conflicts; rare, and the user's merge button still offers merge or squash there.
+    static bool CannotRebase(PullFacts f) => f.RebaseMergeAllowed && !f.CanBeRebased && !f.SitsOnBaseHead;
 
     // GitHub has said it can land it: open, mergeable known and nothing in CannotLand. Clears the nudge memory.
     static bool CanLand(PullFacts f) => f.State == PullRequestState.Open && f.Mergeable == Mergeable.Mergeable && CannotLand(f).HasNoValue;
@@ -367,8 +381,8 @@ public static partial class RepoWatch
         $"GitHub cannot rebase and merge {f.Link.Label} by itself: {why}. Right before you rebase, and again right before you push, "
         // Review finding: gh pr view has no canBeRebased, so a check through it reads MERGEABLE and CLEAN for a pull request
         // GitHub cannot rebase, and the session stood down. The check is the watch's own GraphQL question instead.
-        + $"check it is still open and still blocked (gh api graphql -f query='{{ repository(owner: \"{f.Link.Owner}\", name: \"{f.Link.Repo}\") {{ rebaseMergeAllowed pullRequest(number: {f.Link.Number}) {{ state mergeable mergeStateStatus canBeRebased }} }} }}'): "
-        + "blocked is mergeable CONFLICTING, canBeRebased false with mergeable MERGEABLE where rebaseMergeAllowed is true, or mergeStateStatus BEHIND. "
+        + $"check it is still open and still blocked (gh api graphql -f query='{{ repository(owner: \"{f.Link.Owner}\", name: \"{f.Link.Repo}\") {{ rebaseMergeAllowed pullRequest(number: {f.Link.Number}) {{ state mergeable mergeStateStatus canBeRebased baseRef {{ target {{ oid }} }} {FirstCommitFragment} }} }} }}'): "
+        + "blocked is mergeable CONFLICTING, canBeRebased false with mergeable MERGEABLE where rebaseMergeAllowed is true, unless firstCommit's only parent is baseRef's oid (then a rebase changes nothing), or mergeStateStatus BEHIND. "
         + $"If it merged, closed or GitHub can now land it, leave it alone. Otherwise rebase it onto the latest {f.BaseRef}, resolve and push it now, by the repository's own rules.";
 
     // The CI-finished nudge (Deskbar task e741a4e0). It names the head commit, so a session that pushed again since knows the
@@ -609,6 +623,11 @@ public static partial class RepoWatch
     // THE GH ANSWERS (Query, ParseRepository, ParseRuns)
     // ------------------------------------------------------------------------------------------------------------------
 
+    // The pull request's first commit's parents (Deskbar-reports #150, CannotRebase): one parent equal to the base's head
+    // means the branch already sits on the base's tip. Aliased, because the query asks for commits(last: 1) too. Plain
+    // fields of the pull request, so unlike a compare it cannot fail the request; measured 2026-12-19, cost stays 1.
+    const string FirstCommitFragment = "firstCommit: commits(first: 1) { nodes { commit { parents(first: 2) { totalCount nodes { oid } } } } }";
+
     // One alias per pull request ("p12") so a single request answers them all. The alias is the pull request's number,
     // which is unique within a repository, and ParseRepository finds each link's answer by it.
     static string Alias(PullRequestLink link) => $"p{link.Number}";
@@ -632,7 +651,7 @@ public static partial class RepoWatch
             // mergedAt and the merge commit's check runs (report #70, RepoWatch.RedMain.cs's Breaking): which tracked merge
             // broke main, when no merge follow is left to say so. GitHub gives a merge commit only once merged, so an open
             // pull request adds nothing but the null.
-            $"{Alias(l)}: pullRequest(number: {l.Number}) {{ state mergeable canBeRebased mergeStateStatus viewerDidAuthor baseRefName baseRef {{ target {{ oid }} }} "
+            $"{Alias(l)}: pullRequest(number: {l.Number}) {{ state mergeable canBeRebased mergeStateStatus viewerDidAuthor baseRefName baseRef {{ target {{ oid }} }} {FirstCommitFragment} "
             + $"createdAt mergedAt mergeCommit {{ oid {ChecksFragment} }} "
             + "commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } } }"))
         // Main's head and its checks, once per repository (task fdf06e82, RepoWatch.RedMain.cs).
@@ -700,6 +719,20 @@ public static partial class RepoWatch
             ? Text(target, "oid")
             : "";
 
+    // Whether the first commit (FirstCommitFragment) has exactly one parent and it is the base's head. False whenever
+    // anything is missing (a deleted base, an older answer shape), which keeps the old reading of canBeRebased.
+    static bool SitsOnBaseHead(JsonElement pull) =>
+        BaseHead(pull) is { Length: > 0 } head
+        && pull.TryGetProperty("firstCommit", out var commits) && commits.ValueKind == JsonValueKind.Object
+        && commits.TryGetProperty("nodes", out var nodes) && nodes.ValueKind == JsonValueKind.Array
+        && nodes.EnumerateArray().FirstOrDefault() is { ValueKind: JsonValueKind.Object } node
+        && node.TryGetProperty("commit", out var commit) && commit.ValueKind == JsonValueKind.Object
+        && commit.TryGetProperty("parents", out var parents) && parents.ValueKind == JsonValueKind.Object
+        && parents.TryGetProperty("totalCount", out var count) && count.ValueKind == JsonValueKind.Number && count.TryGetInt32(out var total) && total == 1
+        && parents.TryGetProperty("nodes", out var parentNodes) && parentNodes.ValueKind == JsonValueKind.Array
+        && parentNodes.EnumerateArray().FirstOrDefault() is { ValueKind: JsonValueKind.Object } parent
+        && Text(parent, "oid") == head;
+
     // commits(last: 1).nodes[0].commit: the pull request's head commit (Deskbar task e741a4e0), None when the answer has
     // no such node (an older answer shape, or GitHub nulling what it cannot show).
     static Maybe<JsonElement> HeadCommitOf(JsonElement pull) =>
@@ -751,6 +784,7 @@ public static partial class RepoWatch
                 // Only an explicit false (Deskbar-reports #59): an answer without the field still gets its rebase nudge.
                 ViewerDidAuthor = !(pull.TryGetProperty("viewerDidAuthor", out var mine) && mine.ValueKind == JsonValueKind.False),
                 Behind = Text(pull, "mergeStateStatus").Equals("BEHIND", StringComparison.OrdinalIgnoreCase),
+                SitsOnBaseHead = SitsOnBaseHead(pull),
                 HeadCommit = HeadCommitOf(pull).Match(commit => Text(commit, "oid"), () => ""),
                 Checks = HeadCommitOf(pull).Match(ChecksOf, () => HeadChecks.None),
                 // The merge commit's runs and when it merged (report #70): read only for a merged pull request, so
@@ -828,6 +862,12 @@ public sealed record PullFacts(PullRequestLink Link, PullRequestState State, Mer
 
     /// <summary>mergeStateStatus BEHIND: the repository requires it to be up to date before it merges, and it is not.</summary>
     public bool Behind { get; init; }
+
+    /// <summary>
+    /// The pull request's first commit has the base's head as its only parent: the branch already sits on the base's tip,
+    /// a rebase changes nothing, so canBeRebased false is no reason to ask for one (Deskbar-reports #150).
+    /// </summary>
+    public bool SitsOnBaseHead { get; init; }
 
     /// <summary>
     /// The pull request's head commit (its last commit's oid), "" when gh did not say. The checks below are this
