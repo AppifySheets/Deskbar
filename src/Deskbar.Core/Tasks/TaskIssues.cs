@@ -707,7 +707,7 @@ public static class TaskIssues
 
     /// <summary>
     /// The thread line another PC's claim becomes on the asking task (<see cref="IssueStep.Claims"/>): "Taken on GitHub:"
-    /// and the claim's visible line ("Taken by {login}'s Claude on {machine}."), then the claim's link, so the person can
+    /// and the claim's visible line ("Taken by {login}'s Deskbar on {machine}."), then the claim's link, so the person can
     /// click through to the thread.
     /// </summary>
     public static string ClaimNote(IssueLink link, IssueComment comment) =>

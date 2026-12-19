@@ -104,7 +104,7 @@ public sealed class InboxRulesTests
         var body = InboxRules.ClaimBody(g, "p", "PC1");
 
         Assert.Equal(g, InboxRules.ClaimOf(body).Value);
-        Assert.Equal("Taken by p's Claude on PC1.", body.Split('\n')[1]);
+        Assert.Equal("Taken by p's Deskbar on PC1.", body.Split('\n')[1]);
         Assert.True(InboxRules.ClaimOf("just a comment").HasNoValue);
         // The marker counts only on the first line: a comment quoting a claim further down is no claim.
         Assert.True(InboxRules.ClaimOf("see this:\n" + body).HasNoValue);

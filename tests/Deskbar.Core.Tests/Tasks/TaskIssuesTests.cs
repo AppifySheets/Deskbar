@@ -544,7 +544,7 @@ public sealed class TaskIssuesTests
         Assert.False(step.Tells);
         Assert.Equal(2, step.Issue.LastComment);
         Assert.False(TaskIssues.FromOtherSide(claim, IssueSide.Asked, "jane"));
-        Assert.Equal("Taken on GitHub: Taken by bob's Claude on PC1. ([briefs#3](https://github.com/octo-org/briefs/issues/3#issuecomment-2))",
+        Assert.Equal("Taken on GitHub: Taken by bob's Deskbar on PC1. ([briefs#3](https://github.com/octo-org/briefs/issues/3#issuecomment-2))",
             TaskIssues.ClaimNote(Issue3, claim));
     }
 

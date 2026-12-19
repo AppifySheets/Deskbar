@@ -450,7 +450,7 @@ public sealed class TaskFromThreadTests
         click.Tasks.IssueLooked(made.Value, Thread, new IssueFacts(false, "", [own, claim]), Me, thisPc);
 
         var comments = click.Tasks.Board.Tasks.Single().Comments;
-        Assert.Contains(comments, c => c.Markdown.StartsWith("Taken on GitHub: Taken by bob's Claude on PC1.", StringComparison.Ordinal));
+        Assert.Contains(comments, c => c.Markdown.StartsWith("Taken on GitHub: Taken by bob's Deskbar on PC1.", StringComparison.Ordinal));
         Assert.DoesNotContain(comments, c => c.Markdown.Contains("THIS-PC", StringComparison.Ordinal));
     }
 
