@@ -80,10 +80,11 @@ public sealed class RepoWatchPoll : IDisposable
     // One tick: the repositories first, then the followed merges, all on the board as it stands now.
     void Look()
     {
-        if (looking || !enabled()) return;
-        // Forget the checks of pull requests no longer in flight first (Deskbar-reports #146, RepoWatch.Pruned): this runs
-        // every minute even when no repository is polled, so a task that leaves flight loses its entry within the minute.
+        // Forget the sightings of pull requests no longer in flight first (Deskbar-reports #146, RepoWatch.Pruned): this
+        // runs every minute, even when no repository is polled or the watch is off, so a task that leaves flight loses its
+        // entries within the minute (review finding: not behind `enabled`).
         tasks.PruneWatch();
+        if (looking || !enabled()) return;
         looking = true;
         lookCall.Disposable = Repositories()
             .Concat(Observable.Defer(Merges))

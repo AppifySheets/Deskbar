@@ -31,13 +31,18 @@ public static class WatchMemoryFile
     public static string Serialize(IReadOnlyList<RememberedPull> pulls) =>
         JsonSerializer.Serialize(pulls.Select(p => new Entry(p.Key, p.Head, p.Checks.ToString())).ToArray());
 
-    // An entry without a key is skipped, and checks with a name this build does not know read as None (no checks seen),
-    // which can only make the watch quieter, never tell a session something false.
+    // An entry without a key is skipped. Checks with a name this build does not know (a file from a newer build) keep
+    // only "seen Open": no head, so no checks memory, because None would count as unfinished and tell checks already
+    // told (review finding). A number is not a name, so it counts as unknown too.
     public static IReadOnlyList<RememberedPull> Parse(string json) =>
         (JsonSerializer.Deserialize<Entry[]>(json) ?? [])
             .Where(e => !string.IsNullOrEmpty(e.Key))
             .DistinctBy(e => e.Key)
-            .Select(e => new RememberedPull(e.Key, e.Head ?? "",
-                Enum.TryParse<HeadChecks>(e.Checks, out var checks) ? checks : HeadChecks.None))
+            .Select(e => Known(e.Checks) is { } checks
+                ? new RememberedPull(e.Key, e.Head ?? "", checks)
+                : new RememberedPull(e.Key, "", HeadChecks.None))
             .ToArray();
+
+    static HeadChecks? Known(string? name) =>
+        Enum.GetValues<HeadChecks>().Where(c => c.ToString() == name).Select(c => (HeadChecks?)c).FirstOrDefault();
 }

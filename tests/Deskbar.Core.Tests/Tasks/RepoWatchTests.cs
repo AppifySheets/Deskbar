@@ -517,7 +517,7 @@ public sealed class RepoWatchTests
 
     // What the previous run saved, taken back into an empty memory as the app does at start.
     static RepoWatchState Restarted(RepoWatchState before, TaskBoard board, DateTimeOffset at) =>
-        RepoWatch.Restored(RepoWatchState.Empty, WatchMemoryFile.Parse(WatchMemoryFile.Serialize(RepoWatch.Remembered(before, board))), at);
+        RepoWatch.Restored(RepoWatchState.Empty, board, WatchMemoryFile.Parse(WatchMemoryFile.Serialize(RepoWatch.Remembered(before, board))), at);
 
     // #146: the checks finished while Deskbar was off or updating itself. The first poll after the start tells them once.
     [Fact]
@@ -582,22 +582,44 @@ public sealed class RepoWatchTests
         var (board, _) = Board(Pr1);
         var now = Poll(RepoWatchState.Empty, board, Checked(Pr1, "new", HeadChecks.Success)).State;
 
-        var restored = RepoWatch.Restored(now, [new RememberedPull(Pr1.Key, "old", HeadChecks.Pending), new RememberedPull("gone/repo#9", "x", HeadChecks.Pending)], Now);
+        var restored = RepoWatch.Restored(now, board, [new RememberedPull(Pr1.Key, "old", HeadChecks.Pending), new RememberedPull("gone/repo#9", "x", HeadChecks.Pending)], Now);
 
         Assert.Equal("new", restored.ChecksSeen[Pr1.Key].Head);
         Assert.Equal([Pr1.Key], RepoWatch.Remembered(restored, board).Select(p => p.Key));
-        Assert.False(RepoWatch.Pruned(restored, board).ChecksSeen.ContainsKey("gone/repo#9"));
+        Assert.False(restored.ChecksSeen.ContainsKey("gone/repo#9"));
+        Assert.False(restored.Seen.ContainsKey("gone/repo#9"));
     }
 
-    // The file reads back what it wrote; a broken entry is skipped and unknown checks read as None (quieter, never false).
+    // Review finding: a pull request whose task left flight is forgotten, seen Open included, so when the task comes back
+    // after the pull request merged meanwhile it is first seen merged and told nothing, also across a restart.
+    [Fact]
+    public void ATaskBackInFlightIsNotToldAMergeFromWhileItWasAway()
+    {
+        var (board, ids) = Board(Pr1);
+        var open = Poll(RepoWatchState.Empty, board, Open(Pr1, "h1")).State;
+        var done = board.SetStatus(ids[0], TaskStatus.Done, Now).Value;
+
+        var pruned = RepoWatch.Pruned(open, done);
+        Assert.False(pruned.Seen.ContainsKey(Pr1.Key));
+        Assert.Empty(Poll(pruned, board, Merged(Pr1)).Nudges);
+        // A file saved before the task left flight is not taken back while it is out of flight.
+        var file = RepoWatch.Remembered(open, board);
+        Assert.Empty(RepoWatch.Restored(RepoWatchState.Empty, done, file, Now).Seen);
+        // A closed link stays seen Closed, which is what keeps it out of flight.
+        var closed = open with { Seen = new Dictionary<string, PullRequestState> { [Pr1.Key] = PullRequestState.Closed } };
+        Assert.Equal(PullRequestState.Closed, RepoWatch.Pruned(closed, done).Seen[Pr1.Key]);
+    }
+
+    // The file reads back what it wrote; a broken entry is skipped.
     [Fact]
     public void TheWatchMemoryFileRoundTrips()
     {
         IReadOnlyList<RememberedPull> pulls = [new(Pr1.Key, "abc", HeadChecks.Failure), new(Pr2.Key, "", HeadChecks.None)];
 
         Assert.Equal(pulls, WatchMemoryFile.Parse(WatchMemoryFile.Serialize(pulls)));
-        Assert.Equal([new RememberedPull("k", "h", HeadChecks.None)],
-            WatchMemoryFile.Parse("""[{"Key":"k","Head":"h","Checks":"Later"},{"Key":"","Head":"h","Checks":"Pending"}]"""));
+        // Unknown checks (a newer build's, or a number) keep only "seen Open": no head, so no checks are told again.
+        Assert.Equal([new RememberedPull("k", "", HeadChecks.None), new RememberedPull("n", "", HeadChecks.None)],
+            WatchMemoryFile.Parse("""[{"Key":"k","Head":"h","Checks":"Later"},{"Key":"","Head":"h","Checks":"Pending"},{"Key":"n","Head":"h","Checks":"2"}]"""));
     }
 
     // A pass waits for a snoozed task's snooze to end; a failure still reaches it, as a conflict does.
