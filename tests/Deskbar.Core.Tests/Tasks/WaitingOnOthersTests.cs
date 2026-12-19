@@ -125,14 +125,14 @@ public sealed class WaitingOnOthersTests
     static IssueFacts Pull(bool draft = true, string head = "aaa", params string[] requested) =>
         new(false, "", []) { Draft = draft, Author = Colleague, Assignees = [Me], AssigneesRead = true, PullRead = true, Head = head, RequestedReviewers = requested };
 
-    static (TaskService Service, Guid Id, List<WatchNudge> Nudges) WaitingOnTheirDraft()
+    static (TaskService Service, Guid Id, List<WatchNudge> Nudges) WaitingOnTheirDraft(bool draft = true)
     {
         var made = TaskBoard.Empty.Create("GH-12 Add the index scripts", Maybe<Guid>.None,
             new TaskSession("s1", @"C:\db-scripts", clock, Maybe<DateTimeOffset>.None), clock, Guid.NewGuid()).Value;
         var board = made.Board.AddIssue(made.Task.Id, TheirPull, IssueSide.Picked, clock).Value;
         var service = new TaskService(new MemoryStore { Stored = board }, () => clock);
         service.Load();
-        service.IssueLooked(made.Task.Id, TheirPull, Pull(), Me);
+        service.IssueLooked(made.Task.Id, TheirPull, Pull(draft), Me);
         Assert.True(service.WaitOnOthers(made.Task.Id, "Its author marks it ready for review").IsSuccess);
         var nudges = new List<WatchNudge>();
         service.WatchNudges.Subscribe(nudges.Add);
@@ -145,13 +145,14 @@ public sealed class WaitingOnOthersTests
     [InlineData("pushed", "has new commits")]
     public void Their_pull_request_moving_without_a_word_brings_it_back(string move, string line)
     {
-        var (service, id, nudges) = WaitingOnTheirDraft();
+        // A push counts on a pull request out of draft only, so that case waits on a ready one.
+        var (service, id, nudges) = WaitingOnTheirDraft(draft: move != "pushed");
 
         service.IssueLooked(id, TheirPull, move switch
         {
             "ready" => Pull(draft: false),
             "requested" => Pull(requested: Me),
-            _ => Pull(head: "bbb"),
+            _ => Pull(draft: false, head: "bbb"),
         }, Me);
 
         var task = Task(service, id);
@@ -169,6 +170,27 @@ public sealed class WaitingOnOthersTests
 
         Assert.Equal(TaskStatus.WaitingOnOthers, Task(service, id).Status);
         Assert.Empty(nudges);
+    }
+
+    // Review of the first cut: work-in-progress pushes to a draft, a push of this login's own and a bot's rebase are not
+    // the other side's move.
+    [Fact]
+    public void A_push_to_a_draft_its_own_or_a_bots_keeps_it_waiting()
+    {
+        var (draftService, draftId, draftNudges) = WaitingOnTheirDraft();
+        draftService.IssueLooked(draftId, TheirPull, Pull(head: "bbb"), Me);
+        Assert.Equal(TaskStatus.WaitingOnOthers, Task(draftService, draftId).Status);
+        Assert.Empty(draftNudges);
+
+        var (ownService, ownId, ownNudges) = WaitingOnTheirDraft(draft: false);
+        ownService.IssueLooked(ownId, TheirPull, Pull(draft: false, head: "bbb") with { HeadBy = Me.ToUpperInvariant() }, Me);
+        Assert.Equal(TaskStatus.WaitingOnOthers, Task(ownService, ownId).Status);
+        Assert.Empty(ownNudges);
+
+        var (botService, botId, botNudges) = WaitingOnTheirDraft(draft: false);
+        botService.IssueLooked(botId, TheirPull, Pull(draft: false, head: "bbb") with { HeadBy = "dependabot[bot]", HeadByBot = true }, Me);
+        Assert.Equal(TaskStatus.WaitingOnOthers, Task(botService, botId).Status);
+        Assert.Empty(botNudges);
     }
 
     // A push to a colleague's pull request while the session still works on it is no news: it reads the pull request as

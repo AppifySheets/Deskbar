@@ -632,7 +632,8 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         if (step.Returned) Note(taskId, TaskIssues.ReturnedNote(link));
         // Deskbar-reports #143: the other side's silent moves on a pull request.
         if (step.Readied) Note(taskId, TaskIssues.ReadiedNote(link));
-        if (step.ReviewRequested) Note(taskId, TaskIssues.ReviewRequestedNote(link, me));
+        // Marked ready usually requests reviewers in the same breath (CODEOWNERS): one line for the one event.
+        if (step.ReviewRequested && !step.Readied) Note(taskId, TaskIssues.ReviewRequestedNote(link, me));
         if (waits && step.Pushed) Note(taskId, TaskIssues.PushedNote(link));
         // Review of the first cut: on a Done task a withdrawal or return is only a line. The nudge below reaches a Done
         // task (ReachesDone) and would resume its finished session just to tell it to stop, or to review again work its
@@ -649,7 +650,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         // withdrawal) is only its lines, never a nudge (review finding 2): a nudge that starts a session would join it and
         // end the wait, and one with an outcome would hand it to the user as a question.
         // Deskbar-reports #143: on a pull request the other side can answer without a word, and that ends the wait too: it
-        // marked the draft ready, asked for the user's review again, pushed, or gave a withdrawn one back (IssueStep.
+        // marked the draft ready, asked for the user's review again, pushed, or took a withdrawn one out of draft (IssueStep.
         // MovedSilently). The report's case: a draft assigned to the user, put aside until its author marked it ready or
         // answered; a snooze until 09:00 brought it back with nothing changed. The session is then started as for a reply.
         var endsWait = waits && (step.NewComments.Count > 0 || step.MovedSilently);
