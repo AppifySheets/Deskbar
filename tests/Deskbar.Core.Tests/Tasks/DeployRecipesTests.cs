@@ -309,6 +309,29 @@ public sealed class DeployRecipesTests : IDisposable
         Assert.Equal([Portal], DeployRecipes.LinksOf(later, Recipe()));
     }
 
+    // Review finding on Deskbar-reports #144: a named commit stands for one build, so a match confirms a deploy pull
+    // request only when exactly one has ended with no deploy reported.
+    [Fact]
+    public void A_match_on_a_commit_confirms_only_the_one_ended_deploy_pull_request()
+    {
+        var api = new PullRequestLink("AppifySheets", "stacks", 13);
+        var pinned = Recipe() with { Commits = ["98dcc4d"] };
+        var one = Work(Portal) with { DeployPullRequests = [Stacks], DeployPullRequestsEnded = [Stacks.Key] };
+        Assert.Equal([Stacks.Key], DeployRecipes.DeployKeysOf(one, pinned));
+        Assert.Empty(DeployRecipes.DeployKeysOf(one, Recipe()));
+        // Still open: it cannot run yet.
+        Assert.Empty(DeployRecipes.DeployKeysOf(one with { DeployPullRequestsEnded = [] }, pinned));
+        // Two ended pins: the commit stands for one of them, and which one is the session's to say.
+        Assert.Empty(DeployRecipes.DeployKeysOf(one with { DeployPullRequests = [Stacks, api], DeployPullRequestsEnded = [Stacks.Key, api.Key] }, pinned));
+        // One already reported is out of the count.
+        var reported = one with
+        {
+            DeployPullRequests = [Stacks, api], DeployPullRequestsEnded = [Stacks.Key, api.Key],
+            Deployed = [new DeployedPullRequest(api.Key, Now.AddDays(-1), "x")],
+        };
+        Assert.Equal([Stacks.Key], DeployRecipes.DeployKeysOf(reported, pinned));
+    }
+
     [Fact]
     public void A_named_commit_must_be_held_by_every_page()
     {
@@ -323,8 +346,8 @@ public sealed class DeployRecipesTests : IDisposable
         Assert.IsType<RecipeOutcome.NotYet>(DeployRecipes.Judge([], [Pinned(Page, true), Pinned(Page2, false)], ["98dcc4d"], [Stacks.Key]));
         Assert.Contains("GitHub could not compare commit 98dcc4d",
             Assert.IsType<RecipeOutcome.Failure>(DeployRecipes.Judge([], [Looked(Page)], ["98dcc4d"], [])).Reason);
-        // No pull request and no commit: nothing shows the deploy.
-        Assert.IsType<RecipeOutcome.NotYet>(DeployRecipes.Judge([], [Looked(Page)], [], []));
+        // No pull request and no commit: nothing can ever show the deploy, a failure that drops the recipe in an hour.
+        Assert.Equal(DeployRecipes.NothingLeftReason, Assert.IsType<RecipeOutcome.Failure>(DeployRecipes.Judge([], [Looked(Page)], [], [])).Reason);
     }
 
     // --- matching ------------------------------------------------------------------------------------------------------
@@ -344,7 +367,10 @@ public sealed class DeployRecipesTests : IDisposable
         // One still open, one merged but not in the commit, or none merged at all: not yet.
         Assert.IsType<RecipeOutcome.NotYet>(DeployRecipes.Judge([Portal, second], [Looked(Page, (Portal, Holds), (second, StillOpen))]));
         Assert.IsType<RecipeOutcome.NotYet>(DeployRecipes.Judge([Portal], [Looked(Page, (Portal, NotYetThere))]));
-        Assert.IsType<RecipeOutcome.NotYet>(DeployRecipes.Judge([Portal], [Looked(Page, (Portal, ClosedUnmerged))]));
+        // Every one closed without a merge leaves nothing to wait for (review finding on Deskbar-reports #144): a failure, so
+        // the recipe is dropped in an hour instead of sitting live for ever on a deploy the user owes.
+        Assert.Equal(DeployRecipes.NothingLeftReason,
+            Assert.IsType<RecipeOutcome.Failure>(DeployRecipes.Judge([Portal], [Looked(Page, (Portal, ClosedUnmerged))])).Reason);
         // Every page must hold it.
         Assert.IsType<RecipeOutcome.NotYet>(DeployRecipes.Judge([Portal], [Looked(Page, (Portal, Holds)), Looked(Page2, (Portal, NotYetThere))]));
     }
@@ -758,9 +784,10 @@ public sealed class DeployRecipesTests : IDisposable
 
         var task = watch.Task;
         Assert.True(task.Question.HasNoValue);
-        Assert.IsType<DeployRecipeState.Matched>(task.DeployRecipe.Value.State);
-        var stacks = task.Deployed.Single(d => d.Key == Stacks.Key);
-        Assert.Equal("Deskbar read 2026.12.18.9-98dcc4d at https://app.iam.ge/version, which holds commit 98dcc4d", stacks.Note);
+        Assert.Equal("Deskbar read 2026.12.18.9-98dcc4d at https://app.iam.ge/version, which holds commit 98dcc4d",
+            Assert.IsType<DeployRecipeState.Matched>(task.DeployRecipe.Value.State).Evidence);
+        // The stacks pull request was never heard to end here, so the match does not claim it (DeployKeysOf).
+        Assert.DoesNotContain(task.Deployed, d => d.Key == Stacks.Key);
         // The code pull request keeps its own, earlier report.
         Assert.Equal("nothing to deploy: skill text", task.Deployed.Single(d => d.Key == Portal.Key).Note);
     }

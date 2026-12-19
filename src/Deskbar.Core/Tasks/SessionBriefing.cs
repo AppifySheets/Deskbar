@@ -674,7 +674,7 @@ public static class SessionBriefing
     // is named as not this check's, so the session leaves it for the user.
     static string DroppedRecipe(TaskItem task) =>
         Dropped(task) && task.DeployRecipe.Value.State is DeployRecipeState.Dropped dropped
-            ? $"You handed this check to Deskbar ({Shim} task deploy-check - --session <your session id>, the pages on stdin: {string.Join(" ", task.DeployRecipe.Value.Urls)}; for {task.DeployRecipe.Value.Repository}); "
+            ? $"You handed this check to Deskbar ({Shim} task deploy-check - --session <your session id>, the pages on stdin: {string.Join(" ", task.DeployRecipe.Value.Urls)}; for {task.DeployRecipe.Value.Repository}{string.Concat(task.DeployRecipe.Value.Commits.Select(c => $"; --commit {c}"))}); "
               + $"it stopped checking: {dropped.Reason.TrimEnd('.')}. If the page answers with the running commit again, hand it over again the same way and end your turn; otherwise check as below.\n"
               + (task.Question.HasValue && !task.QuestionIsDeploy ? "Your question is not about this deploy: leave it to the user and do not settle it.\n" : "")
             : "";

@@ -53,6 +53,10 @@ public static class DeployRecipes
     /// <summary>How long an automatic deploy (nobody owes it) may go unmatched before the recipe is dropped.</summary>
     public static readonly TimeSpan NoMatchLimit = TimeSpan.FromHours(24);
 
+    /// <summary>Why a look of a recipe with nothing left to wait for fails (Judge, NOTHING LEFT TO WAIT FOR).</summary>
+    public const string NothingLeftReason =
+        "nothing left to wait for: no pull request of the task in the repository is open or merged without a deploy report, and no commit is named";
+
     /// <summary>The reason of a drop for <see cref="NoMatchLimit"/>.</summary>
     public const string NoMatchReason = "no match after 24 hours";
 
@@ -244,13 +248,18 @@ public static class DeployRecipes
     public static IReadOnlyList<PullRequestLink> LinksOf(TaskItem task, DeployRecipe recipe) => Fresh(task, recipe.Repository, recipe.SetAt);
 
     /// <summary>
-    /// The keys of the task's deploy pull requests with no deploy reported yet: what a match on a named commit reports
-    /// deployed (see ONLY WHAT IS NOT LIVE YET IS EVIDENCE). None for a recipe that names no commit.
+    /// The deploy pull request a match on a named commit reports deployed (see ONLY WHAT IS NOT LIVE YET IS EVIDENCE):
+    /// the task's ONE deploy pull request that has ended (merged, or closed) with no deploy reported, or none. Two such
+    /// (a portal pin and an api pin) leave it to the session (review finding): the commit stands for one build, and
+    /// stamping both would report a pin deployed that no page was ever checked for. An open one cannot run yet.
+    /// None for a recipe that names no commit.
     /// </summary>
     public static IReadOnlyList<string> DeployKeysOf(TaskItem task, DeployRecipe recipe) =>
         recipe.Commits.Count == 0
             ? []
-            : task.DeployPullRequests.Select(p => p.Key).Where(k => task.Deployed.All(d => d.Key != k)).Distinct().ToArray();
+            : task.DeployPullRequests.Select(p => p.Key).Distinct()
+                .Where(k => task.DeployPullRequestsEnded.Contains(k) && task.Deployed.All(d => d.Key != k))
+                .ToArray() is [var only] ? [only] : [];
 
     /// <summary>The memory's key for a task's recipe: a recipe set again is a new one, with no memory.</summary>
     public static RecipeKey KeyOf(TaskItem task, DeployRecipe recipe) => new(task.Id, recipe.SetAt);
@@ -355,6 +364,12 @@ public static class DeployRecipes
         // One answer per link, the same state on every page (a page's commit changes only whether it holds the merge).
         var states = links.Select(l => (Link: l, State: looked.Select(p => p.Answers[l.Key].Value.State).DefaultIfEmpty(PullRequestState.Open).First())).ToArray();
         var merged = states.Where(s => s.State == PullRequestState.Merged).Select(s => s.Link).ToArray();
+        // NOTHING LEFT TO WAIT FOR (review finding): no pull request open or merged and no named commit (every one closed
+        // unmerged, or removed after the hand-over) can never match, and a deploy owed has no 24-hour limit, so the recipe
+        // would sit live for ever with no session woken. A failure instead: after an hour of them it is dropped and the
+        // task waits on its session's check again (DeployWaits).
+        if (looked.Length > 0 && commits.Count == 0 && states.All(s => s.State == PullRequestState.Closed))
+            return new RecipeOutcome.Failure(NothingLeftReason);
         // Something must show this deploy: a merged pull request not live before, or a named commit (see ONLY WHAT IS NOT
         // LIVE YET IS EVIDENCE). Every page must hold all of it.
         var matches = looked.Length > 0
