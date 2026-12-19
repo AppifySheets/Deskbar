@@ -90,10 +90,15 @@ public static class InboxRules
 
     /// <summary>
     /// The claim comment this PC posts on a thread before it makes a task for it: a hidden marker line naming the PC, then
-    /// the line people read on GitHub, "Taken by {login}'s Claude on {machine}.".
+    /// the line people read on GitHub, "Taken by {login}'s Deskbar on {machine}.".
     /// </summary>
+    // DESKBAR, NOT CLAUDE (Deskbar-reports #149, gepha-geo/intra-db#12): the line said "Taken by petre-c's Claude on
+    // DESKTOP-EUMPUNP", and the session's own reply a minute later said it ran on IT-PC094, a server. Both were true: the
+    // machine named here is the PC whose inbox claimed the thread and keeps the task, while the task's Claude session may
+    // run on any paired server (HostedStarts). Naming the Deskbar keeps the line true wherever the session runs. Only the
+    // marker line above is ever parsed (ClaimOf reads the first line), so the wording is free to change.
     public static string ClaimBody(Guid machineId, string login, string machine) =>
-        $"{ClaimPrefix}{machineId:D}{ClaimSuffix}\nTaken by {login}'s Claude on {machine}.";
+        $"{ClaimPrefix}{machineId:D}{ClaimSuffix}\nTaken by {login}'s Deskbar on {machine}.";
 
     /// <summary>
     /// The PC a claim comment names, read from its FIRST line only (leading blank space aside): a comment that quotes a

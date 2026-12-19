@@ -1001,6 +1001,17 @@ public static class SessionBriefing
     // first comment, before it writes the next one. It also ends its turn while it waits, as for an issue.
     // The pull request half (spec "Where it shows", whole-branch review Minor 5) says too that colleagues' comments on it
     // now wake the session, and that its answers carry TaskIssues.AuthorMarker, for the same reason as the asker's.
+    // ONE ID ON BOTH SIDES, SAID ON THE THREAD (Deskbar-reports #149, gepha-geo/intra-db#12). A task taken from a thread
+    // whose body links the asker's task is made with that very id (TaskIssueBody.SharedIdFor, Deskbar task 5af45e5c), so
+    // one link opens the work in both Deskbars. The executor's reply then said "Deskbar task 3f26ece0 took this", the id
+    // already atop the asker's own issue, and the asker's side read it as the replier naming the asker's task instead of
+    // its own. The task took the shared id exactly when the description, copied from the thread, carries this task's own
+    // link, so only then is the session told to say the id is shared on purpose.
+    static string SharedIdHint(TaskItem task, TaskIssue issue) =>
+        task.Description.Contains(TaskLink.Web(task.Id), StringComparison.OrdinalIgnoreCase)
+            ? $" Your task has the same id as the task linked atop {issue.Link.Label}, on purpose: one id names this work in every Deskbar it is in. When you name your task on the thread, say it is the same task as theirs, now also in your user's Deskbar, so nobody reads it as a mix-up."
+            : "";
+
     // EXECUTOR SESSIONS ANNOUNCE THEIR WORK (Deskbar task ea466083): `picked` are the task's open colleague issues
     // (ColleagueIssues). Right after `gh pr create` is the moment the colleague most wants to hear of, and a session that
     // opens its pull request often ends its turn straight after, before any prompt line could remind it.
@@ -1129,6 +1140,7 @@ public static class SessionBriefing
                         ? $" {i.Link.Label} is a pull request your user clicked to ask its owner about: put your questions on the thread, and ask your user with task ask before changing code, pushing, closing or merging."
                         : $" {i.Link.Label} is a pull request assigned to your user: if the request asks a question, answer it on the thread from the code and history; otherwise have a subagent on the strongest model you can use review its diff at high effort, and tell your user with task ask what to do next (approve, ask for changes, or what to check first), with buttons; approving, requesting changes, changing code, pushing, closing or merging waits for their answer.{(i.Reviews ? $" A review you then submit (gh pr review) starts with the line {TaskLink.Markdown(task.Id)}, so your user can reach this task from the pull request (a task link in its description is its author's, and names this task too only when this task took its id), and ends with the line `{TaskIssues.OwnMarker(i)}`, as your comments do, so the pull request's own session is woken with it." : "")}"
                     : $" {i.Link.Label} is a colleague's request, not your user's: answer it on the thread from the code and history, and ask your user with task ask before changing code, pushing, closing or merging." + KeepsTold(i))
+                + SharedIdHint(task, i)
                 + (TaskIssueBody.TaskIdOf(task.Description).HasValue
                     ? $" {i.Link.Label} is the briefing of a colleague's Deskbar task: put questions about it there as comments, and end them with the line `{TaskIssues.OwnMarker(i)}`, which wakes the owner's session."
                     : "")));

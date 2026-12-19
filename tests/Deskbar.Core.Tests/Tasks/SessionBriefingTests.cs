@@ -499,6 +499,21 @@ public sealed class SessionBriefingTests
     }
 
 
+    // Deskbar-reports #149: a task that took the asker's task id from the thread (its description, copied from the thread,
+    // carries its own link) is told to say on the thread that the id is shared on purpose; one with its own id is not.
+    [Fact]
+    public void PromptSaysASharedTaskIdIsTheSameTask()
+    {
+        var link = new IssueLink("octo-org", "briefs", 3);
+        var task = Task("Shop task") with { Issues = [new TaskIssue(link, IssueSide.Picked, 5, false)] };
+        var shared = SessionBriefing.Prompt(Sid, task with { Description = $"{TaskLink.Markdown(task.Id)}\n\nPlease look." }, Maybe<TaskItem>.None);
+        var own = SessionBriefing.Prompt(Sid, task with { Description = $"{TaskLink.Markdown(Guid.NewGuid())}\n\nPlease look." }, Maybe<TaskItem>.None);
+
+        Assert.Contains("Your task has the same id as the task linked atop briefs#3, on purpose", shared);
+        Assert.Single(shared.Trim().Split('\n'));
+        Assert.DoesNotContain("same id as the task linked", own);
+    }
+
     // Deskbar task ea466083: on a colleague's issue the session opens with a comment saying it has started and what it
     // understood, until it has posted there (TaskIssue.Announced), and keeps the thread told where the work stands after.
     // A picked pull request hears neither: it is a review or a question.
