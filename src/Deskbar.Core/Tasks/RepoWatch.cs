@@ -490,7 +490,7 @@ public static partial class RepoWatch
         // A red run also speaks to the repository's red main (task fdf06e82, RedRunOnMain): this task owns its fix, or
         // waits for the task that does, or is kept as the breaker the poll makes the owner once it sees main red.
         FollowStep EndsRed(string text, RedRun red) =>
-            RedRunOnMain(state, board, merge, now) is var (withRed, words) ? EndsFollow(withRed, merge, text + words, red) : Ends(text, red);
+            RedRunOnMain(state, board, merge, now) is var (withRed, words) ? EndsFollow(withRed, merge, text + words, [red], mainIsRed: true) : Ends(text, red);
 
         // A failed run ends the follow at once, even while others still run: the session must look now, and the manager
         // hears of it too (RedRun). Only the first red run is reported, so one broken merge is one message.
@@ -534,8 +534,9 @@ public static partial class RepoWatch
     }
 
     // The end of a follow: the merge leaves Following and the session gets one nudge (and the red runs, if any).
-    static FollowStep EndsFollow(RepoWatchState state, FollowedMerge merge, string text, params RedRun[] red) =>
-        new(Unfollowed(state, merge), [new WatchNudge(merge.TaskId, text)], red);
+    // mainIsRed: a red run on the merge commit, which skips a full pace (WatchNudge.MainIsRed, task b2b6e226).
+    static FollowStep EndsFollow(RepoWatchState state, FollowedMerge merge, string text, RedRun[] red, bool mainIsRed = false) =>
+        new(Unfollowed(state, merge), [new WatchNudge(merge.TaskId, text) { MainIsRed = mainIsRed }], red);
 
     static RepoWatchState Unfollowed(RepoWatchState state, FollowedMerge merge) =>
         state with
@@ -594,7 +595,7 @@ public static partial class RepoWatch
     /// </summary>
     public static FollowStep GiveUp(RepoWatchState state, FollowedMerge merge, DateTimeOffset now) =>
         now - merge.Since >= GiveUpAfter
-            ? EndsFollow(state, merge, $"Deskbar stopped following the runs on the merge commit of {merge.Link.Label} after 3 hours; check them yourself.")
+            ? EndsFollow(state, merge, $"Deskbar stopped following the runs on the merge commit of {merge.Link.Label} after 3 hours; check them yourself.", [])
             : new FollowStep(state, [], []);
 
     /// <summary>
@@ -909,6 +910,16 @@ public sealed record WatchNudge(Guid TaskId, string Text)
     /// inbox rule and the user's hold apply to it as well.
     /// </summary>
     public bool Rebase { get; init; }
+
+    /// <summary>
+    /// It tells a task that main is red and the fix is its own (Deskbar task b2b6e226): the owner told afresh, told its fix
+    /// did not turn main green, an heir, or a followed merge whose run failed. Like a rebase nudge it skips a full usage
+    /// pace, but not a pace of 0 (CommentWaker's PastFullPace). Measured on 2026-12-18: personalized-health's main went red
+    /// at 10:00:05Z, the watch saw it at 10:00:29, and the owner's nudge then waited until 10:11:57 for a free slot, behind
+    /// 25 other held messages, while every merge on that repository waited on the red main. Petre picked this on the task.
+    /// The waiting tasks' "leave it to the owner" and the green news still wait their turn: nothing waits on those.
+    /// </summary>
+    public bool MainIsRed { get; init; }
 
     /// <summary>
     /// The pull requests (PullRequestLink.Key, ordered) the nudge is about: a rebase nudge held for a task is held once per

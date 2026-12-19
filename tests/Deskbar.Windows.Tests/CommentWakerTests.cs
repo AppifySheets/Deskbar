@@ -857,6 +857,23 @@ public sealed partial class CommentWakerTests : IDisposable
         Assert.Equal(1, waker.HeldCount);
     }
 
+    // Deskbar task b2b6e226 (2026-12-18): the owner of a red main's fix waited 11.5 minutes for a slot behind 25 held
+    // messages. Its news (WatchNudge.MainIsRed) skips a full pace as a rebase nudge does; other watch news still waits.
+    [Fact]
+    public void At_the_cap_a_red_main_owner_nudge_goes_at_once_while_other_watch_news_is_held()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        atCap = true;
+        live.OnNext([]);
+        using var waker = Waker();
+
+        tasks.SendWatchNudge(new WatchNudge(id, "your merge's runs finished"));
+        tasks.SendWatchNudge(new WatchNudge(id, "Main is red: you own its fix") { MainIsRed = true });
+
+        Assert.Contains("you own its fix", Assert.Single(resumed).Message);
+        Assert.Equal(1, waker.HeldCount);
+    }
+
     // The rebase nudge skips the pace, not the usage limit's inbox rule (A5): a session stopped on a limit gets it in its
     // inbox, where the keeper's resume after the reset reads it, as a relay of the user's words does.
     [Fact]
