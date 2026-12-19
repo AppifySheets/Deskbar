@@ -11,6 +11,8 @@
 #   - mergeable MERGEABLE but canBeRebased false (its commits do not replay one by one),
 #     Only where the repository allows rebase merging: a squash-only repository answers
 #     canBeRebased false for every pull request (Deskbar-reports #61, #71), so it is ignored there.
+#     Nor while the branch already sits on the base's tip (its first commit's only parent is the
+#     base's head, Deskbar-reports #150): a rebase there changes nothing, whatever the flag says.
 #   - mergeStateStatus BEHIND (the repository requires it to be up to date before it merges;
 #     a repository without that rule reports CLEAN however far behind it is, measured 2026-12-04).
 # UNKNOWN means GitHub is still computing: nothing is printed until it answers.
@@ -34,13 +36,17 @@ base=; was=
 while true; do
   # One GraphQL call gives every fact the loop reacts to (gh pr view has no canBeRebased);
   # on a network hiccup, try again next minute.
+  # ontip is true when the first commit's only parent is the base's head (see the header); false
+  # when anything is missing, which keeps the canBeRebased rule as it was.
   info=$(gh api graphql -F number="$pr" -f owner="$owner" -f name="$name" -f query='
     query($owner: String!, $name: String!, $number: Int!) {
       repository(owner: $owner, name: $name) {
         rebaseMergeAllowed
-        pullRequest(number: $number) { state baseRefName mergeable mergeStateStatus canBeRebased }
+        pullRequest(number: $number) { state baseRefName mergeable mergeStateStatus canBeRebased
+          baseRef { target { oid } }
+          commits(first: 1) { nodes { commit { parents(first: 2) { totalCount nodes { oid } } } } } }
       }
-    }' --jq '.data.repository | .rebaseMergeAllowed as $r | .pullRequest | "\(.state) \(.baseRefName) \(.mergeable) \(.mergeStateStatus) \(.canBeRebased) \($r)"') \
+    }' --jq '.data.repository | .rebaseMergeAllowed as $r | .pullRequest | "\(.state) \(.baseRefName) \(.mergeable) \(.mergeStateStatus) \(.canBeRebased) \($r) \((.commits.nodes[0].commit.parents // {}) as $p | .baseRef.target.oid as $b | $b != null and $p.totalCount == 1 and $p.nodes[0].oid == $b)"') \
     || { sleep 60; continue; }
   set -- $info
 
@@ -53,7 +59,7 @@ while true; do
   # Why GitHub cannot land it, or nothing when it can (or has not decided yet).
   why=
   if [ "$3" = CONFLICTING ]; then why="conflicts with $base"
-  elif [ "$3" = MERGEABLE ] && [ "$5" = false ] && [ "$6" != false ]; then why="cannot be rebased onto $base by GitHub"
+  elif [ "$3" = MERGEABLE ] && [ "$5" = false ] && [ "$6" != false ] && [ "$7" != true ]; then why="cannot be rebased onto $base by GitHub"
   elif [ "$3" = MERGEABLE ] && [ "$4" = BEHIND ]; then why="is behind $base, which must be up to date to merge"
   fi
 

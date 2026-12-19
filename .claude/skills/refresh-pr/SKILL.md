@@ -70,11 +70,14 @@ Tell the user afterwards that the other worktree's copy of the branch is now beh
 
 ```bash
 gh api graphql -F n={number} -f query='query($n: Int!) { repository(owner: "AppifySheets", name: "Deskbar") {
-  pullRequest(number: $n) { state mergeable mergeStateStatus canBeRebased } } }' --jq .data.repository.pullRequest
+  pullRequest(number: $n) { state mergeable mergeStateStatus canBeRebased
+    baseRef { target { oid } } commits(first: 1) { nodes { commit { parents(first: 2) { totalCount nodes { oid } } } } } } } }' --jq .data.repository.pullRequest
 ```
 
 - `mergeable` UNKNOWN: GitHub is still computing. Ask again in a minute; do not rebase on a guess.
-- `mergeable` CONFLICTING, or MERGEABLE with `canBeRebased` false, or `mergeStateStatus` BEHIND
+- `mergeable` CONFLICTING, or MERGEABLE with `canBeRebased` false unless the first commit's only
+  parent is `baseRef`'s oid (then the branch already sits on the base's tip and a rebase changes
+  nothing, Deskbar-reports #150), or `mergeStateStatus` BEHIND
   (only a repository that requires branches to be up to date reports it): GitHub cannot land it,
   so rebase.
 - Anything else, behind its base or not: GitHub can land it. Nothing to do; skip to step 6 if a

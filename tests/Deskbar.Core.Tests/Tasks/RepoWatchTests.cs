@@ -105,6 +105,28 @@ public sealed class RepoWatchTests
         Assert.Empty(Poll(first.State, board, blocked).Nudges);
     }
 
+    // Deskbar-reports #150: gepha-geo/intra-db #20 sat on main's tip (its one commit's parent was main's head, MERGEABLE,
+    // BLOCKED by a review ruleset) and GitHub still answered canBeRebased false. A rebase there changes nothing, so the
+    // flag asks for nothing.
+    [Fact]
+    public void CannotRebaseWhileOnBaseTipNudgesNobody()
+    {
+        var (board, _) = Board(Pr1);
+
+        Assert.Empty(Twice(RepoWatchState.Empty, board, Open(Pr1, "h1") with { CanBeRebased = false, SitsOnBaseHead = true }).Nudges);
+    }
+
+    // Off the base's tip (behind it, or a merge of main resolved in the branch), the same flag still asks for the rebase.
+    [Fact]
+    public void CannotRebaseOffBaseTipStillNudges()
+    {
+        var (board, _) = Board(Pr1);
+
+        var step = Twice(RepoWatchState.Empty, board, Open(Pr1, "h1") with { CanBeRebased = false, SitsOnBaseHead = false });
+
+        Assert.Contains("GitHub cannot rebase its commits onto main", Assert.Single(step.Nudges).Text);
+    }
+
     // Deskbar-reports #61, #71: a squash-only repository (rebaseMergeAllowed false) answers canBeRebased false for every
     // pull request, and its squash button lands a clean one anyway, so that flag asks for nothing there.
     [Fact]
@@ -166,7 +188,8 @@ public sealed class RepoWatchTests
         var text = Assert.Single(Twice(RepoWatchState.Empty, board, Open(Pr1, "h1", Mergeable.Conflicting)).Nudges).Text;
 
         // Review finding: the check is GraphQL with canBeRebased, which gh pr view cannot show.
-        Assert.Contains("pullRequest(number: 1) { state mergeable mergeStateStatus canBeRebased }", text);
+        // Deskbar-reports #150: and with where the branch sits, since canBeRebased false on the base's tip is no block.
+        Assert.Contains("pullRequest(number: 1) { state mergeable mergeStateStatus canBeRebased baseRef { target { oid } } firstCommit: commits(first: 1)", text);
         Assert.Contains("repository(owner: \"AppifySheets\", name: \"Deskbar\")", text);
         Assert.Contains("If it merged, closed or GitHub can now land it, leave it alone", text);
     }

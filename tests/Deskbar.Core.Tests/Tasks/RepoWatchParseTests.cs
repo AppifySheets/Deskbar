@@ -79,6 +79,33 @@ public sealed class RepoWatchParseTests
         Assert.Contains("viewerDidAuthor", query);
     }
 
+    // Deskbar-reports #150: a pull request sits on its base's tip when its first commit's only parent is the base's head.
+    // Another parent, a second parent (a merge) or a missing base all read as not on the tip, the old reading.
+    [Fact]
+    public void ParsesSitsOnBaseHead()
+    {
+        const string json = """
+            {"data":{"repository":{
+            "p12":{"state":"OPEN","mergeable":"MERGEABLE","baseRefName":"main","baseRef":{"target":{"oid":"abc"}},"mergeCommit":null,
+              "firstCommit":{"nodes":[{"commit":{"parents":{"totalCount":1,"nodes":[{"oid":"abc"}]}}}]}},
+            "p13":{"state":"OPEN","mergeable":"MERGEABLE","baseRefName":"main","baseRef":{"target":{"oid":"abc"}},"mergeCommit":null,
+              "firstCommit":{"nodes":[{"commit":{"parents":{"totalCount":1,"nodes":[{"oid":"old"}]}}}]}},
+            "p14":{"state":"OPEN","mergeable":"MERGEABLE","baseRefName":"main","baseRef":{"target":{"oid":"abc"}},"mergeCommit":null,
+              "firstCommit":{"nodes":[{"commit":{"parents":{"totalCount":2,"nodes":[{"oid":"abc"},{"oid":"other"}]}}}]}},
+            "p15":{"state":"OPEN","mergeable":"MERGEABLE","baseRefName":"main","baseRef":null,"mergeCommit":null,
+              "firstCommit":{"nodes":[{"commit":{"parents":{"totalCount":1,"nodes":[{"oid":"abc"}]}}}]}}}}}
+            """;
+        PullRequestLink[] links = [Pr12, Pr13, new("AppifySheets", "Deskbar", 14), new("AppifySheets", "Deskbar", 15)];
+
+        var facts = RepoWatch.ParseRepository(links, json).Value;
+
+        Assert.Equal([true, false, false, false], facts.Select(f => f.SitsOnBaseHead));
+    }
+
+    [Fact]
+    public void QueryAsksForTheFirstCommitsParents() =>
+        Assert.Contains("baseRef { target { oid } } firstCommit: commits(first: 1) { nodes { commit { parents(first: 2) { totalCount nodes { oid } } } } }", RepoWatch.Query([Pr12]));
+
     [Fact]
     public void QueryAsksForCanBeRebasedAndMergeStateStatus() =>
         Assert.Contains("canBeRebased mergeStateStatus", RepoWatch.Query([Pr12]));
