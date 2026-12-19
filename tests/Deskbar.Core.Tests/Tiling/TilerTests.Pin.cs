@@ -7,7 +7,8 @@ namespace Deskbar.Core.Tests.Tiling;
 
 // PINNED TILES through the whole Tiler (Tiler.Lock.cs, TilePin.cs; task 124d6d06 "Pin here: a tile nothing resizes").
 // Petre: "one option should be to pin that window there", "not let other windows resize it". A pinned tile keeps its
-// exact rectangle while windows arrive, close and have their separators dragged; it is no drop target; and the user
+// exact rectangle while windows arrive and close (a separator dragged by hand along its edge moves it and pins it
+// again there, task ea5b8ab0); it is no drop target; and the user
 // moving the pinned window itself pins it again where it lands.
 public sealed partial class TilerTests
 {
@@ -59,10 +60,39 @@ public sealed partial class TilerTests
         AssertArranged([W(1), W(2), W(3)], Tree(Across(C(L, 0.25), C(L, 0.25), C(L, 0.5))));
     }
 
-    // W1 | W2 with W1 pinned. W2's left edge, the separator, is dragged into W1 by hand: the separator stops at the
-    // pinned tile's edge, so W2 goes back to its slot and W1 does not move.
+    // W1 | W2 with W1 pinned. W2's left edge, the separator, is dragged 300 px into W1 by hand. That separator is W1's
+    // edge too, and the drag is the user's own hand on it (task ea5b8ab0: "pinned window should let me resize it in all
+    // directions"), so W1 narrows, W2 widens, and W1 is pinned at its new width: a window arriving next keeps it there.
+    // Before, the hold pushed the separator straight back to W1's old edge.
     [Fact]
-    public void A_separator_dragged_against_a_pinned_tile_stops_at_its_edge()
+    public void A_separator_dragged_by_hand_against_a_pinned_tile_resizes_it_and_pins_it_there()
+    {
+        new[] { 1, 2 }.ToList().ForEach(n => Exists(W(n), alpha));
+        Start();
+        var slots = Grid(2);
+        Assert.True(tiler.SetTileLocked(W(1), true).IsSuccess);
+        // The echoes of Start's own placements, so W2's next Settle is read as the user's and not as one of them.
+        surface.Placed.Select(p => p.Window).Distinct().ToList().ForEach(w => surface.SettledSubject.OnNext(w));
+
+        surface.MovedByHand.Add(W(2));
+        Settles(W(2), slots[1] with { Left = slots[1].Left - 300 });
+        surface.MovedByHand.Remove(W(2));
+
+        var narrowed = surface.Frames[W(1)];
+        Assert.Equal(slots[1].Left - 300, surface.Frames[W(2)].Left);
+        Assert.True(narrowed.Right < slots[0].Right - 250, $"W1 should have narrowed, it is {narrowed}");
+        Assert.Equal(Maybe.From(true), tiler.TileLockOf(W(1)));
+        Uses(W(2));
+
+        Opens(W(3), alpha);
+
+        Assert.Equal(narrowed, surface.Frames[W(1)]);
+    }
+
+    // The same change made by no hand (the app resizing itself) is no drag of the separator: W2 goes back to its slot,
+    // and W1 keeps its pinned rectangle.
+    [Fact]
+    public void A_neighbour_resizing_itself_against_a_pinned_tile_goes_back()
     {
         new[] { 1, 2 }.ToList().ForEach(n => Exists(W(n), alpha));
         Start();
@@ -73,6 +103,7 @@ public sealed partial class TilerTests
 
         Assert.Equal(slots[0], surface.Frames[W(1)]);
         Assert.Equal(slots[1], surface.Frames[W(2)]);
+        Assert.Equal(Maybe.From(true), tiler.TileLockOf(W(1)));
     }
 
     // A window dropped on the middle of a pinned tile would swap with it, which moves the pinned tile: it goes back to

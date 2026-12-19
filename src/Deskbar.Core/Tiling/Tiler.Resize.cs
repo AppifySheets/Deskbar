@@ -428,6 +428,15 @@ public sealed partial class Tiler
                 // Open is given its leaf in the NEW tree (SplitMoved.LeafOf).
                 var next = TileArrange.Open(split, windows.Count, screen.WorkArea, GapOn(screen), result.LeafOf(leaf), moved, frame)
                     .GetValueOrDefault(split);
+                // A PINNED NEIGHBOUR WHOSE EDGE THIS DRAG MOVED (Tiler.Lock.cs, task ea5b8ab0). The split this window's
+                // edge dragged is an edge of every tile along it, so a pinned tile there is being resized by the user's
+                // own hand too. Petre: "pinned window should let me resize it in all directions". Without this the
+                // re-tile below held the pin and pushed the separator straight back (the trace showed `resized by its
+                // Left edge` and then `pinned tiles held` at the old shares), so the edge a pinned window shares with a
+                // neighbour could not be moved from the neighbour's side. Only tiles whose span the move itself changed
+                // (basis to split) are let go: a pinned tile elsewhere on the screen, or one a stretched screen's
+                // DragBasis merely redrew, stays held. Each is pinned again where the drag left it, after the re-tile.
+                var released = TakePins(PinnedAlongTheMove(windows, window, basis, result));
                 // A drag held against the 10% clamp, or one that comes out at the split there already, changes
                 // nothing: no store (final review, item 3). The re-tile below still runs and puts the window back.
                 if (next == basis)
@@ -438,6 +447,7 @@ public sealed partial class Tiler
                         .TapError(error => trace?.Invoke($"tile: {workspace.Name} screen {screen.Number}: storing the moved split failed: {error}"));
                 // One placement per window whose slot changed; the resized window is usually in its new slot already.
                 Retile(workspace, [screenNow]);
+                RepinnedAll(released);
             },
             // Only outer edges moved: there is no split behind them. The spec snapped the tile back; now the room it
             // gave up stays open for the next window (TileArrange.Open). Petre: "if i resize a window in a tiled
@@ -457,6 +467,22 @@ public sealed partial class Tiler
                 () => PutBack(window, slot, frame)));
         return true;
     }
+
+    // The pinned windows among `windows` (the screen's, in slot order for `basis`), other than the dragged `window`, whose
+    // tile has a different span after the split move than before it: the tiles along the dragged split. A regroup at a
+    // crossing renumbers the leaves, so each is looked up by its new leaf (SplitMoved.LeafOf).
+    IReadOnlyList<WindowHandle> PinnedAlongTheMove(IReadOnlyList<WindowHandle> windows, WindowHandle window,
+        TileLayout basis, SplitMoved result) =>
+        windows
+            .Select((w, slot) => (Window: w, Leaf: TileArrange.LeafOf(basis, slot, windows.Count)))
+            .Where(p => p.Window != window && IsPinned(p.Window) && result.LeafOf(p.Leaf) >= 0)
+            .Where(p => !SameSpan(TilePin.SpanOf(basis, p.Leaf), TilePin.SpanOf(result.Layout, result.LeafOf(p.Leaf))))
+            .Select(p => p.Window)
+            .ToList();
+
+    static bool SameSpan(TilePin.PinSpan a, TilePin.PinSpan b) =>
+        Math.Abs(a.Left - b.Left) < 1e-6 && Math.Abs(a.Top - b.Top) < 1e-6
+        && Math.Abs(a.Right - b.Right) < 1e-6 && Math.Abs(a.Bottom - b.Bottom) < 1e-6;
 
     // A layout for the trace: the tree in the text form the tests use, "A[L 0.5, D[L 0.5, L 0.5] 0.5]" (A splits
     // across, D down, L is a leaf, each child followed by its share to three places), then the opening's leaf.

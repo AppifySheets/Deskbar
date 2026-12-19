@@ -3,8 +3,8 @@ using Deskbar.Core.Domain;
 namespace Deskbar.Core.Tiling;
 
 // PINNED TILES, the arithmetic (the Tiler's side is Tiler.Lock.cs). Petre: "one option should be to pin that window
-// there", "not let other windows resize it". A pinned tile keeps its exact rectangle: new windows, closing windows and
-// dragged separators tile around it in the rest of its screen.
+// there", "not let other windows resize it". A pinned tile keeps its exact rectangle: new windows and closing windows
+// tile around it in the rest of its screen, and only the user's own hand moves its edges.
 //
 // The rectangle is kept as a PinSpan, the leaf's edges as fractions of the screen's inner area (0 is the left or top
 // edge, 1 the right or bottom one), read off the layout when the pin is set (SpanOf). Fractions rather than pixels,
@@ -17,7 +17,8 @@ namespace Deskbar.Core.Tiling;
 //   - a new window that halved a neighbour (or added a column) leaves the pinned tile's size alone: the others in
 //     its split shrink instead;
 //   - a neighbour that closed hands its share to the pinned tile's OTHER siblings, not to the pinned tile;
-//   - a separator dragged against the pinned tile's edge is pushed back to that edge.
+//   - a separator moved by anything but the user's hand is pushed back to the pinned tile's edge. A drag by hand is not held: the
+//     Tiler takes the pin off for it and pins the tile again where the drag left it (Tiler.Lock.cs, task ea5b8ab0).
 // The deepest split along an axis on the leaf's path sets the leaf's interval on that axis exactly; a split higher up
 // along the same axis only has to CONTAIN it (Across[Down[Across[P, X], Y], Z]: the outer column must hold P's
 // width, but setting it to exactly P's width would squeeze X to nothing), so it keeps its interval when that already

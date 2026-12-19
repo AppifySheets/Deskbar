@@ -1056,9 +1056,10 @@ P1. Three tiles: A on the left half, B over C on the right. Pin A. Open a new wi
     A keeps its exact rectangle. The trace may have `pinned tiles held`.
 P2. Close B and C one after the other: A keeps its half until it is the only tile, then it fills the screen. Open a
     new window: A goes back to its half.
-P3. Four tiles in a 2x2 grid, pin the top left one. Drag the vertical separator between the two bottom tiles to the
-    left past the pinned tile's edge: when you let go, the separator stops at the pinned tile's edge. Drag the top
-    tile beside it by its left edge: it goes back, the pinned tile does not move.
+P3. Two tiles side by side, pin the left one (task ea5b8ab0). Drag the right tile by its left edge, the separator,
+    300 px to the left and let go: the pinned tile narrows and the right one widens, and they stay that way (the trace
+    has `had its edge dragged by hand, pinned again at ...`). Open a new window from the right tile: the pinned tile
+    keeps its new width. Drag the separator back: it follows again.
 P4. Drag another window onto the pinned tile's middle (a swap) and onto its edge (a split): both times the dragged
     window goes back where it was, and the drag's preview shows it going back.
 P5. Drag the pinned tile itself onto another tile: they swap, and the pin follows it (the trace has `moved by hand,

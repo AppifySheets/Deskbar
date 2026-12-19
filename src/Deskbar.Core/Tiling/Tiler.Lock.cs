@@ -5,9 +5,10 @@ using static Deskbar.Core.Tiling.TilePin;
 namespace Deskbar.Core.Tiling;
 
 // PINNED TILES. Petre, on task 44994962: "one option should be to pin that window there", "not let other windows
-// resize it". A pinned tile keeps its exact rectangle. New windows, closing windows and dragged separators tile around
-// it in the rest of its screen and never resize it; a separator dragged against it stops at its edge (it is put back
-// there). Set from the bar's window icon menu ("Pin here" / "Unpin", FloatingBar.Tiling.cs) and from the control pipe
+// resize it". A pinned tile keeps its exact rectangle. New windows and closing windows tile around it in the rest of
+// its screen and never resize it. A separator the user drags by hand along its edge DOES move it, from either side
+// (task ea5b8ab0, "pinned window should let me resize it in all directions"): until then it was put back at the
+// pinned edge, so a boundary shared with a neighbour could not be moved from the neighbour's side. Set from the bar's window icon menu ("Pin here" / "Unpin", FloatingBar.Tiling.cs) and from the control pipe
 // (`pin-tile <hwnd> on|off`, with `lock-tile` kept as its old name).
 //
 // This replaced the LOCKED tile of docs/superpowers/specs/2026-11-22-tile-lock-and-other-screens-design.md ("Don't
@@ -24,6 +25,10 @@ namespace Deskbar.Core.Tiling;
 // What the pin does NOT stop, on purpose:
 //   - the user moving or resizing the pinned window ITSELF by hand. That is a new place for the pin: OnSettled takes
 //     the pin off for that Settled and puts it back read from where the window ended up (Repinned).
+//   - the user dragging a NEIGHBOUR's edge where it is the pinned tile's edge too (the separator between them). When
+//     MovedASplit (Tiler.Resize.cs) moves a split by hand, the pins of the tiles whose span that move changed come off
+//     for the re-tile (TakePins) and go back on where the drag left them (RepinnedAll). Closing or making an opening,
+//     and every other change, still holds them.
 //   - "Even out tiles" and "Reset to grid": both still run, and the hold then keeps the pinned tile as close to its
 //     span as the new shape allows.
 // What it refuses: a pinned tile is no drop target. A window dropped on it to swap, or on its edge to split it, goes
@@ -98,14 +103,29 @@ public sealed partial class Tiler
     // After that Settled: a window that was pinned is pinned again where it is now, so a move or resize by hand is a new
     // place for the pin. When its new place cannot be read (it left the board: dropped on another workspace, minimized,
     // maximized) it keeps the span it had.
-    void Repinned(WindowHandle window, Maybe<PinSpan> taken)
+    void Repinned(WindowHandle window, Maybe<PinSpan> taken, string how = "moved by hand")
     {
         if (!taken.TryGetValue(out var before)) return;
         var after = SpanNow(window).GetValueOrDefault(before);
         pins = With(window, after);
         if (after != before)
-            trace?.Invoke($"tile: {window.Value:X} moved by hand, pinned again at {Show(after)}");
+            trace?.Invoke($"tile: {window.Value:X} {how}, pinned again at {Show(after)}");
     }
+
+    // The pins of the pinned windows among `windows`, taken off for one split moved by hand by ANOTHER tile on their
+    // screen (MovedASplit): the separator that tile drags is these tiles' edge too, and the user's drag of it is a new
+    // place for their pins, as a drag of the pinned window's own edge is. Handed back by RepinnedAll after the re-tile.
+    IReadOnlyDictionary<WindowHandle, PinSpan> TakePins(IEnumerable<WindowHandle> windows)
+    {
+        var taken = windows.Where(pins.ContainsKey).ToDictionary(w => w, w => pins[w]);
+        pins = pins.Where(p => !taken.ContainsKey(p.Key)).ToDictionary();
+        return taken;
+    }
+
+    // After a resize by hand: each pin TakePins took is pinned again where its tile is now. A tile whose edge the drag
+    // did not touch reads the span it had, so nothing changes for it.
+    void RepinnedAll(IReadOnlyDictionary<WindowHandle, PinSpan> taken) =>
+        taken.ToList().ForEach(p => Repinned(p.Key, p.Value, "had its edge dragged by hand"));
 
     // Where the tile of `window` sits now, as a span of its screen: its leaf in the layout the screen shows. None when it
     // is not on the board of the workspace being looked at, or its screen is not reported.
