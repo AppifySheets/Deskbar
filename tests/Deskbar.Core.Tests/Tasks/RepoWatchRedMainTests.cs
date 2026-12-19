@@ -1157,6 +1157,8 @@ public sealed class RepoWatchRedMainTests
         Assert.Equal(ids[0], red.Owner.Value);
         Assert.Equal([Pr1.Key], red.Landed);
         Assert.Empty(Poll(step.State, board, fix).Nudges);
+        // The owner's news skips a full usage pace (task b2b6e226); nothing else in this poll does.
+        Assert.True(Assert.Single(step.Nudges, n => n.TaskId == ids[0]).MainIsRed);
     }
 
     // Not a fix: a merge from before main went red, or a pull request somebody else opened. And a fix whose run is still

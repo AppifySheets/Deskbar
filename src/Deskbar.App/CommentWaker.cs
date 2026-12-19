@@ -689,7 +689,8 @@ sealed class CommentWaker : IDisposable
         HeldOnce = nudge.Rebase ? "watch-rebase:" + string.Join(",", nudge.PullRequests) : "watch:" + nudge.Text,
         // A PULL REQUEST GITHUB CANNOT LAND WAITS ON THE SESSION (Deskbar tasks ce120532, cf33474c; WatchNudge.Rebase): the rebase nudge
         // skips a full pace, but not a pace of 0 (PastFullPace). The usage limit's inbox rule still applies.
-        PastFullPace = nudge.Rebase,
+        // A red main's owner news goes the same way (WatchNudge.MainIsRed, task b2b6e226): every merge waits on its fix.
+        PastFullPace = nudge.Rebase || nudge.MainIsRed,
         // The machine-busy pause (task c454d19a, WatchNudge.MidTurnOnly) rides the running turn and starts none, so it
         // takes no slot and goes into the mid-turn file, or nowhere.
         SlotTaken = nudge.SlotTaken || nudge.MidTurnOnly,

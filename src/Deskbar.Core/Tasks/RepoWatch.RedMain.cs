@@ -378,7 +378,7 @@ public static partial class RepoWatch
                 return text.HasNoValue ? new(marked, [], breakers)
                     // An owner asking the user hears it once the question is answered (HeldWhileAsking).
                     : Asking(board, ownerId) ? new(marked with { Held = text }, [], breakers)
-                    : new(marked with { Held = Maybe<string>.None }, [new WatchNudge(ownerId, text.Value)], breakers);
+                    : new(marked with { Held = Maybe<string>.None }, [new WatchNudge(ownerId, text.Value) { MainIsRed = true }], breakers);
             }
             // The owner left flight (closed, Done, between runs), or nobody owned it: the task whose merge broke main takes
             // the fix if one can be found now (report #70: its task may have been snoozed when main went red), or else a
@@ -408,7 +408,7 @@ public static partial class RepoWatch
             // An heir that is asking the user hears it once the question is answered (HeldWhileAsking).
             return Asking(board, next)
                 ? new(inherited with { Held = heirText }, [], breakers)
-                : new(inherited, [new WatchNudge(next, heirText)], breakers);
+                : new(inherited, [new WatchNudge(next, heirText) { MainIsRed = true }], breakers);
         }
 
         if (failed.Count == 0) return new(was, [], breakers);
@@ -462,7 +462,7 @@ public static partial class RepoWatch
                 : broke.HasValue
                 ? $"Main is red: {RedWords(started)}, and {BrokeWords(broke.Value.Merge)}, so you own its fix. {OwnerDuty(head.Branch)}{OwnerCheck}"
                 : $"Main is red: {RedWords(started)}, and no task owned its fix yet, so you do; your pull request's checks failed earlier, "
-                  + $"maybe on the same failure. {OwnerDuty(head.Branch)}"))
+                  + $"maybe on the same failure. {OwnerDuty(head.Branch)}") { MainIsRed = true })
             .ToList();
         var waitNudges = waiting
             .GroupBy(x => x.Task.Id)
