@@ -2598,7 +2598,7 @@ sealed class CommentWaker : IDisposable
         // Only the ones Deliver held cold (ColdReason): one held for a slot gets its plan when it goes, and Deliver holds it
         // cold then if its plan wakes a cold session, with the right words in the usage log (review of the branch).
         var coldHeld = held.Where(h => h.ColdReason is not null && HeldCold(h, ChosenSession(h.TaskId)).HasValue).ToList();
-        // A rebase nudge (PastFullPace) skips the pace but not the line: one held cold goes with intoTurn below, or waits.
+        // A rebase nudge or a red main's owner news (PastFullPace) skips the pace but not the line: one held cold goes with intoTurn below, or waits.
         var relays = held.Where(h => SkipsPace(h) && !heldByYou(h.TaskId) && !coldHeld.Contains(h)).ToList();
         // INTO A TURN ALREADY RUNNING (Deskbar-reports #20, 2026-12-03). A message held while its session was idle stayed
         // held after the user's comments woke that session: two watch nudges waited behind a pace of 0 while the very

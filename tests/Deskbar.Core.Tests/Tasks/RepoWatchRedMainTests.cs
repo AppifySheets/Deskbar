@@ -80,6 +80,9 @@ public sealed class RepoWatchRedMainTests
         Assert.Contains("Main is red too: build failed on main at bad0000 (https://github.com/AppifySheets/Deskbar/actions/runs/1/job/build)", owner);
         Assert.Contains("no task owned its fix yet, so you do", owner);
         Assert.Contains("in a pull request of its own off main", owner);
+        // The task that takes the fix by failing first skips a full usage pace; the one told to compare waits its turn.
+        Assert.True(Assert.Single(failed.Nudges, n => n.TaskId == ids[0]).MainIsRed);
+        Assert.False(Assert.Single(failed.Nudges, n => n.TaskId == ids[1]).MainIsRed);
 
         var waiter = Assert.Single(failed.Nudges, n => n.TaskId == ids[1]).Text;
         Assert.Contains($"task {ids[0].ToString()[..8]} \"Task for 1\" owns that fix", waiter);
@@ -374,6 +377,8 @@ public sealed class RepoWatchRedMainTests
         var unowned = RepoWatch.Follow(running.State with { Following = [merge] }, merge, [red], Now, board: board);
         Assert.Contains("Main is red with it", Assert.Single(unowned.Nudges).Text);
         Assert.Equal(ids[2], unowned.State.RedMains[Repository].Owner.Value);
+        // The owner's news skips a full usage pace; a task told to leave it to the owner waits its turn (task b2b6e226).
+        Assert.True(Assert.Single(unowned.Nudges).MainIsRed);
 
         var owned = running.State with
         {
@@ -383,6 +388,7 @@ public sealed class RepoWatchRedMainTests
         var waits = RepoWatch.Follow(owned, merge, [red], Now, board: board);
         Assert.Contains($"task {ids[1].ToString()[..8]} \"Task for 2\" owns its fix", Assert.Single(waits.Nudges).Text);
         Assert.Equal([new StoodDown(ids[2], Pr3) { Merged = true }], waits.State.RedMains[Repository].Told);
+        Assert.False(Assert.Single(waits.Nudges).MainIsRed);
     }
 
     // ONE RUN, SEVERAL MERGES (Deskbar-reports #135): a run that carries two merges ends both follows red before the poll
