@@ -2840,7 +2840,10 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         // A red main's owner or the tasks told to wait for it changed (task ac76f81c, RedMainFixes): the Inbox moves the
         // owner's merge to Fixes red main, or back, and its line's count, so the board repaints as for a changed wait.
         // A repository's watch going blind or coming back (task a009b01f): the bar's line about it appears or goes.
-        if (changedWait || RedFixesOf(before) != RedFixesOf(next) || BlindOf(before) != BlindOf(next)) changed.OnNext(Unit.Default);
+        // A pull request turning green, or a green one merged or closed (Deskbar task 626a3527): the project line's merge
+        // chip counts the green open ones (InboxProjects.GreenPulls), so the board repaints for it too.
+        if (changedWait || RedFixesOf(before) != RedFixesOf(next) || BlindOf(before) != BlindOf(next)
+            || InboxProjects.GreenKeys(before) != InboxProjects.GreenKeys(next)) changed.OnNext(Unit.Default);
     }
 
     // The blind repositories' spells as one comparable string (see StoreWatch). Their start and who was told: the bar's line

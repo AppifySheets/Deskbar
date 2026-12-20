@@ -294,6 +294,8 @@ public sealed partial class TasksBoard
         // THE RECENT TAB'S LINES (Deskbar task 21476d41, InboxRecent): picked from each split's own lines, so the totals'
         // split gets its own Recent count for the card's "of N" too. The local calendar decides today and yesterday.
         var byId = tasks.Board.Tasks.ToDictionary(t => t.Id);
+        // The GitHub watch's last look, read once for the project lines' merge chips (InboxProjects.GreenPulls).
+        var watch = tasks.Watch;
         var at = now();
         // THE TASKS OF THE PROJECTS ASLEEP NOW (Deskbar task a371fff4, InboxLine.Asleep has the why): their lines stay where
         // they are drawn, but no card counts them, in this split and in the totals' split alike. A snoozed task's own line
@@ -442,7 +444,9 @@ public sealed partial class TasksBoard
             Projects = byProject
                 ? InboxProjects.Summaries(inbox.Lines, id => byId.TryGetValue(id, out var task) ? task : Maybe<TaskItem>.None, projects,
                     // The assistants' own do-next lists (step 2, `task project-next`), only today's.
-                    nextOf: id => InboxProjects.CurrentNext(manager.State.ProjectNext?.GetValueOrDefault(id), DateOnly.FromDateTime(DateTime.Now)))
+                    nextOf: id => InboxProjects.CurrentNext(manager.State.ProjectNext?.GetValueOrDefault(id), DateOnly.FromDateTime(DateTime.Now)),
+                    // Deskbar task 626a3527: the merge chip counts every green open pull request, asked or not.
+                    greenOf: task => InboxProjects.GreenPulls(task, watch))
                     .Select(WithAssistant).Select(WithClosing).ToArray()
                 : [],
             // Deskbar task c6dc34b6: the projects asleep now, each a quiet line, and the ones that sleep every weekend.

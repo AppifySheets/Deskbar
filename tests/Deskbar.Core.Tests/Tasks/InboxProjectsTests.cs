@@ -343,6 +343,75 @@ public class InboxProjectsTests
         Assert.Equal(1, summary.CountOf(WaitKind.Deploy));
     }
 
+    // --- The merge chip counts every green open pull request (Deskbar task 626a3527) -----------------------------------
+
+    static PullRequestLink Pull(int number) => new("AppifySheets", "Deskbar", number);
+
+    static TaskItem WithPulls(TaskItem task, params int[] numbers) => task with { PullRequests = numbers.Select(Pull).ToArray() };
+
+    // The screenshot's moment: two tasks asked for their merge, a third's pull request was green before its session asked,
+    // a fourth's was still on CI. He merged three, so the chip says 3, and pressed it lists the green one too.
+    [Fact]
+    public void The_merge_chip_counts_every_green_open_pull_request_asked_or_not()
+    {
+        var asked = Line(InboxSection.Merges, Gph, InboxMark.ReadyToMerge,
+            WithPulls(AsksToMerge(Gph, "Merge [Deskbar #1507](https://github.com/AppifySheets/Deskbar/pull/1507) once CI is green."), 1507));
+        var redMain = Line(InboxSection.FixesRedMain, Gph, InboxMark.ReadyToMerge,
+            WithPulls(AsksToMerge(Gph, "Merge [Deskbar #1503](https://github.com/AppifySheets/Deskbar/pull/1503): main is red."), 1503));
+        var greenNotAsked = Line(InboxSection.WorkingNow, Gph, InboxMark.Working, WithPulls(Task(Gph), 1505));
+        var onCi = Line(InboxSection.WorkingNow, Gph, InboxMark.Working, WithPulls(Task(Gph), 1506));
+        // Put away: neither a snoozed task's nor an asleep project's green pull request counts.
+        var snoozed = Line(InboxSection.Snoozed, Gph, InboxMark.Snoozed, WithPulls(Task(Gph), 1508));
+        var asleep = Line(InboxSection.WorkingNow, Gph, InboxMark.Working, WithPulls(Task(Gph), 1509)) with { Asleep = true };
+        IReadOnlySet<int> green = new HashSet<int> { 1503, 1505, 1507, 1508, 1509 };
+
+        var summary = InboxProjects.Summaries([asked, redMain, greenNotAsked, onCi, snoozed, asleep], TaskOf, Projects,
+            greenOf: task => task.PullRequests.Where(l => green.Contains(l.Number)).ToArray())[0];
+
+        Assert.Equal(3, summary.CountOf(WaitKind.Merge));
+        Assert.Equal([redMain, asked, greenNotAsked], InboxProjects.Shown(summary, WaitKind.Merge));
+    }
+
+    // A green pull request of a task that asks a question counts as a merge too, and the task stays a question.
+    [Fact]
+    public void A_green_pull_request_of_a_task_that_asks_counts_as_a_merge_and_it_stays_a_question()
+    {
+        var question = Line(InboxSection.Questions, Gph, InboxMark.Asks, WithPulls(Task(Gph), 12));
+        var merge = Line(InboxSection.Merges, Gph, InboxMark.ReadyToMerge,
+            WithPulls(AsksToMerge(Gph, "Merge [Deskbar #12](https://github.com/AppifySheets/Deskbar/pull/12) and [Deskbar #13](https://github.com/AppifySheets/Deskbar/pull/13)."), 13));
+        var noLink = Line(InboxSection.Merges, Gph, InboxMark.ReadyToMerge, AsksToMerge(Gph, "Merge the release pull request."));
+
+        var summary = InboxProjects.Summaries([question, merge, noLink], TaskOf, Projects,
+            greenOf: task => task.PullRequests.Where(l => l.Number == 12).ToArray())[0];
+
+        // #12 (asked and green, once), #13 (asked), the question naming none (one).
+        Assert.Equal(3, summary.Merges);
+        Assert.Equal(1, summary.Questions);
+        Assert.Equal([question], InboxProjects.Shown(summary, WaitKind.Answer));
+        Assert.Equal([question, merge, noLink], InboxProjects.Shown(summary, WaitKind.Merge));
+    }
+
+    [Fact]
+    public void Green_pulls_are_the_tasks_own_open_ones_whose_checks_passed()
+    {
+        var watch = RepoWatchState.Empty with
+        {
+            Seen = new Dictionary<string, PullRequestState>
+            {
+                [Pull(1).Key] = PullRequestState.Open, [Pull(2).Key] = PullRequestState.Open,
+                [Pull(3).Key] = PullRequestState.Merged, [Pull(4).Key] = PullRequestState.Open,
+            },
+            ChecksSeen = new Dictionary<string, SeenChecks>
+            {
+                [Pull(1).Key] = new("a", HeadChecks.Success, At), [Pull(2).Key] = new("b", HeadChecks.Pending, At),
+                [Pull(3).Key] = new("c", HeadChecks.Success, At), [Pull(5).Key] = new("e", HeadChecks.Success, At),
+            },
+        };
+
+        Assert.Equal([1], InboxProjects.GreenPulls(WithPulls(Task(Gph), 1, 2, 3, 4, 5), watch).Select(l => l.Number));
+        Assert.Equal(Pull(1).Key, InboxProjects.GreenKeys(watch));
+    }
+
     [Fact]
     public void A_line_is_old_once_it_has_waited_more_than_a_day()
     {

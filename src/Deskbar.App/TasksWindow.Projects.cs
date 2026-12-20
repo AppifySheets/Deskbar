@@ -387,6 +387,8 @@ public partial class TasksWindow
         // Every waiting line, since a pressed chip lists any of them (Deskbar task e72c3610), with its time.
         + $"[{string.Join(';', project.WaitingLines.Select(l => $"{l.Id}{l.Since:O}"))}]"
         + $"[{string.Join(';', project.DoNext.Select(l => $"{l.Id}{l.Section}{l.Mark}"))}]"
+        // The lines a pressed merge chip lists for their green pull request (Deskbar task 626a3527).
+        + $"[{string.Join(';', project.WithGreenPull.Order())}]"
         + project.Next.Map(n => $"[{n.At:O}{n.Text}]").GetValueOrDefault("")
         + $"[{project.AssistantSays.GetValueOrDefault("")}{project.AssistantAsks}{project.AssistantUnread}]"
         // Close finished's count and its Undo (Deskbar task d1e06aa0).
