@@ -352,6 +352,17 @@
                             <TextBox x:Name="TileGapBox" Width="80" Margin="8,0,0,0"/>
                             <Button x:Name="TileGapApply" Content="Apply" Margin="8,0,0,0" Padding="12,0" Click="OnApplyTileGap"/>
                         </StackPanel>
+                        <!-- Spill-over past a limit (AppState.SpillLimit, task ee23c798, WorkspaceManager.SpillOver.cs): a new
+                             window that lands in a workspace already this full goes to "<name> 2" instead. Applied with its
+                             button like the tile gap, so a half-typed number is never stored. `spill-limit` is its twin. -->
+                        <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                            <TextBlock Text="Spill to a new workspace past" VerticalAlignment="Center"/>
+                            <TextBox x:Name="SpillLimitBox" Width="80" Margin="8,0,0,0"/>
+                            <TextBlock Text="windows" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                            <Button Content="Apply" Margin="8,0,0,0" Padding="12,0" Click="OnApplySpillLimit"/>
+                        </StackPanel>
+                        <TextBlock TextWrapping="Wrap" Margin="0,2,0,0" Opacity="0.75"
+                                   Text="A new window in a workspace this full opens in &quot;its name 2&quot;, made beside it and removed once empty. 0 turns it off."/>
                     </StackPanel>
                     </ScrollViewer>
                 </DockPanel>

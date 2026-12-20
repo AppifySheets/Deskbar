@@ -104,6 +104,8 @@ public partial class ManageWindow : Window
         ShowQuietTaskbarNote();
         // Tiling's one setting, the gap: the box shows the stored number, and nothing is written until Apply.
         TileGapBox.Text = manager.State.TileGap.ToString();
+        // The spill-over limit (task ee23c798), the same way.
+        SpillLimitBox.Text = manager.State.SpillLimitInEffect.ToString();
         // The cap on running task sessions, the same way: the box shows the cap in force, nothing is written until Apply.
         ClaudeMaxSessionsBox.Text = manager.State.ClaudeMaxSessionsInEffect.ToString();
         // The pace and its reserves (usage pacing step 3). Setting the box raises its handler, and SetUsagePace writes
@@ -568,6 +570,19 @@ public partial class ManageWindow : Window
             {
                 Complain(err);
                 TileGapBox.Text = manager.State.TileGap.ToString();
+            });
+
+    // The spill-over limit (AppState.SpillLimit, task ee23c798), applied with its button like the tile gap. A word that is
+    // not a whole number is refused here, one out of range by SetSpillLimit; either way the box goes back to the limit in
+    // force.
+    void OnApplySpillLimit(object s, RoutedEventArgs e) =>
+        (int.TryParse(SpillLimitBox.Text.Trim(), out var limit)
+                ? manager.SetSpillLimit(limit)
+                : Result.Failure("The spill-over limit must be a whole number of windows, 0 for off."))
+            .TapError(err =>
+            {
+                Complain(err);
+                SpillLimitBox.Text = manager.State.SpillLimitInEffect.ToString();
             });
 
     // The cap on running task sessions (AppState.ClaudeMaxSessions; C1 of the limit-resume fix), applied with its button

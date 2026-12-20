@@ -578,6 +578,10 @@ public sealed partial class WorkspaceManager(
                     if (decided.Screen is { } screen) PutOnStartedScreen(window, screen);
                 });
 
+        // After every placement tier, so the workspace asked about is the one they chose, and before KeepNewWindowOff,
+        // which clears the back-from-the-tray mark this reads (WorkspaceManager.SpillOver.cs, task ee23c798).
+        SpillIfFull(window);
+
         // After every placement tier, so a window placed on a kept-clear screen by memory or a rule is still taken off
         // it, and a start that named that screen (PutOnStartedScreen above) is not (WorkspaceManager.KeptClear.cs).
         KeepNewWindowOff(window);
@@ -1160,13 +1164,14 @@ public sealed partial class WorkspaceManager(
         if (appsOwnTitle && !IsOurs(window.Handle) && !detached.Contains(window.Handle)
             && !desktops.IsPinned(window.Handle).GetValueOrDefault(false))
             ContainerPlacement(window)
-                .Tap(decided => { ApplyPlacement(window, decided.Placement, decided.Roster); }); // fire-and-forget, as above
+                // A late placement into a full workspace spills over as an arrival does (task ee23c798).
+                .Tap(decided => { ApplyPlacement(window, decided.Placement, decided.Roster).Tap(() => SpillIfFull(window)); }); // fire-and-forget, as above
 
         // Rules keep the eligibility they always had: a placed window is never re-placed by a rule,
         // because browsers rewrite their titles on every tab switch.
         if (appsOwnTitle && AutoPlaceable(window.Handle))
             RulesEngine.MatchWorkspace(window, State.WorkspaceRules)
-                .Tap(workspaceId => { Place(window, workspaceId); }); // fire-and-forget, as above
+                .Tap(workspaceId => { Place(window, workspaceId).Tap(() => SpillIfFull(window)); }); // fire-and-forget, as above
     }
 
     // Finding 3 (reviewer, Important): a window that merely left the taskbar (e.g.
@@ -1817,10 +1822,11 @@ public sealed partial class WorkspaceManager(
                 .Map(() => w))
             .Tap(w => { if (w.DesktopId is { } d) desktops.Rename(d, name); })
             // A rename also ends a break-out's throwaway status (Workspace.BrokenOut, task 8299224a): naming it is
-            // "make it a proper thing", so it stays once its last window closes.
+            // "make it a proper thing", so it stays once its last window closes. A spill-over workspace (Workspace.Spill,
+            // task ee23c798) stops being iam.ge's overflow with it: renamed, it is a workspace of its own.
             .Tap(w => Persist(State with
             {
-                Workspaces = State.Workspaces.Select(x => x.Id == id ? x with { Name = name, BrokenOut = false, BrokenOutFrom = null } : x).ToList(),
+                Workspaces = State.Workspaces.Select(x => x.Id == id ? x with { Name = name, BrokenOut = false, BrokenOutFrom = null, Spill = false } : x).ToList(),
             }));
 
     // Names a virtual desktop that ALREADY EXISTS, which is the one thing the app could not do
@@ -3469,7 +3475,9 @@ public sealed partial class WorkspaceManager(
     {
         tookHome.Add((window.Handle, container));
 
-        if (WorkspaceHolding(window) == home) return Maybe<Decision>.None;
+        // A window in iam.ge 2, iam.ge's spill-over workspace, is home too (SpillHome, task ee23c798): taking it "home"
+        // would put it back in the full workspace it spilled out of.
+        if (WorkspaceHolding(window) is { } holding && SpillHome(holding) == home) return Maybe<Decision>.None;
 
         trace?.Invoke($"container {window.ProcessName}/{container} -> {Workspace(home).GetValueOrDefault()?.Name ?? "?"}");
         return new Decision(Placement.In(home), Roster: false);
@@ -3663,7 +3671,8 @@ public sealed partial class WorkspaceManager(
             [
                 .. State.ContainerHomes.Where(existing =>
                     !homes.Any(h => IsHomeFor(existing, h.ProcessName, h.Container))),
-                .. homes.Select(h => new ContainerHome(h.ProcessName, h.Container, h.WorkspaceId)),
+                // A folder seen in iam.ge 2 lives in iam.ge (SpillHome, task ee23c798).
+                .. homes.Select(h => new ContainerHome(h.ProcessName, h.Container, SpillHome(h.WorkspaceId))),
             ],
         });
 
@@ -3739,7 +3748,7 @@ public sealed partial class WorkspaceManager(
             .Where(group => group.Select(fact => fact.Workspace).Distinct().Count() == 1)
             .Select(group => (group.First().Window.ProcessName, group.First().Container, group.First().Workspace))
             .Where(home => !State.ContainerHomes.Any(existing =>
-                IsHomeFor(existing, home.ProcessName, home.Container) && existing.WorkspaceId == home.Workspace))
+                IsHomeFor(existing, home.ProcessName, home.Container) && existing.WorkspaceId == SpillHome(home.Workspace)))
             .ToList();
 
         if (learned.Count == 0) return;
@@ -5605,7 +5614,9 @@ public sealed partial class WorkspaceManager(
         // opened, so a drag moves the one window and teaches nothing about the next (see
         // RosterIdentity.StaysWhereOpened).
         if (RosterIdentity.StaysWhereOpened(window.ProcessPath, window.CommandLine)) return;
-        AddEntry(workspaceId, new InventoryEntry(window.ProcessPath, window.CommandLine,
+        // A spill-over workspace is remembered as the workspace it is the overflow of (SpillHome, task ee23c798): a
+        // window put in iam.ge 2 by hand still belongs to iam.ge, and opens there next time.
+        AddEntry(SpillHome(workspaceId), new InventoryEntry(window.ProcessPath, window.CommandLine,
             ledger.OriginalTitle(window.Handle).GetValueOrDefault(window.Title)));
     }
 
