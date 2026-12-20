@@ -47,12 +47,18 @@ public static partial class RepoWatch
     {
         var flying = FlyingKeys(board, state);
         bool Stale(KeyValuePair<string, PullRequestState> kv) => kv.Value == PullRequestState.Open && !flying.Contains(kv.Key);
+        // A repository no longer asked about forgets its run of failed looks and its blind spell (task a009b01f): nothing
+        // would end them otherwise, and a failure months later would count from the old start and tell at once.
+        var asked = InFlight(board, state).Keys.ToHashSet();
         return state.ChecksSeen.Keys.All(flying.Contains) && !state.Seen.Any(Stale)
+            && state.FailingSince.Keys.All(asked.Contains) && state.BlindTold.Keys.All(asked.Contains)
             ? state
             : state with
             {
                 ChecksSeen = state.ChecksSeen.Where(kv => flying.Contains(kv.Key)).ToDictionary(),
                 Seen = state.Seen.Where(kv => !Stale(kv)).ToDictionary(),
+                FailingSince = state.FailingSince.Where(kv => asked.Contains(kv.Key)).ToDictionary(),
+                BlindTold = state.BlindTold.Where(kv => asked.Contains(kv.Key)).ToDictionary(),
             };
     }
 

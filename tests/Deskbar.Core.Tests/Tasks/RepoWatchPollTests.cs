@@ -318,4 +318,86 @@ public sealed class RepoWatchPollTests
         Assert.Single(poll.Nudges);
         Assert.Single(poll.Tasks.Watch.Following);
     }
+
+    // Deskbar task a009b01f: looks that keep failing for five minutes tell the task's session, once, to watch its pull
+    // request itself, and the bar's list names the repository; nothing is said before the five minutes.
+    [Fact]
+    public void LooksFailingForFiveMinutesTellTheSessionOnce()
+    {
+        using var poll = new Poll();
+        poll.Clock.AdvanceBy(TimeSpan.FromSeconds(1).Ticks);
+
+        poll.Clock.AdvanceBy(RepoWatchPoll.Every.Ticks * 4);
+        Assert.Empty(poll.Nudges);
+        Assert.Empty(poll.Tasks.BlindWatch);
+
+        poll.Clock.AdvanceBy(RepoWatchPoll.Every.Ticks);
+        var nudge = Assert.Single(poll.Nudges);
+        Assert.Equal(poll.Tasks.Board.Tasks.Single().Id, nudge.TaskId);
+        Assert.Contains("cannot read GitHub for appifysheets/deskbar", nudge.Text);
+        Assert.Contains("gh is signed out", nudge.Text);
+        Assert.Equal("appifysheets/deskbar", Assert.Single(poll.Tasks.BlindWatch).Repository);
+
+        // An hour more of failed looks tells nobody again.
+        poll.Clock.AdvanceBy(TimeSpan.FromHours(1).Ticks);
+        Assert.Single(poll.Nudges);
+    }
+
+    // Deskbar task a009b01f: the first look that works again tells the session the watch is back, and the bar's line goes.
+    [Fact]
+    public void TheLookThatWorksAgainSaysTheWatchIsBack()
+    {
+        var failing = true;
+        using var poll = new Poll
+        {
+            Answer = links => failing ? Result.Failure<IReadOnlyList<PullFacts>>("gh timed out") : Open(links, "h1"),
+        };
+        poll.Clock.AdvanceBy(TimeSpan.FromSeconds(1).Ticks + RepoWatchPoll.Every.Ticks * 6);
+        Assert.Single(poll.Nudges);
+
+        failing = false;
+        poll.Clock.AdvanceBy(RepoWatchPoll.Every.Ticks);
+
+        Assert.Equal(2, poll.Nudges.Count);
+        Assert.Contains("again", poll.Nudges[1].Text);
+        Assert.Empty(poll.Tasks.BlindWatch);
+        Assert.Empty(poll.Tasks.Watch.FailingSince);
+        Assert.Empty(poll.Tasks.Watch.BlindTold);
+        Assert.True(poll.Tasks.IsWatched(poll.Tasks.Board.Tasks.Single()));
+    }
+
+    // Deskbar task a009b01f: a failed look or two between good ones is common and tells nobody, and a good look starts the
+    // count afresh, so short failures spread over an hour never add up to a blind spell.
+    [Fact]
+    public void ShortFailuresBetweenGoodLooksTellNobody()
+    {
+        var minute = 0;
+        using var poll = new Poll
+        {
+            // Every third look works.
+            Answer = links => minute++ % 3 == 0 ? Open(links, "h1") : Result.Failure<IReadOnlyList<PullFacts>>("gh timed out"),
+        };
+
+        poll.Clock.AdvanceBy(TimeSpan.FromHours(1).Ticks);
+
+        Assert.Empty(poll.Nudges);
+        Assert.Empty(poll.Tasks.BlindWatch);
+    }
+
+    // Deskbar task a009b01f: a task that opens a pull request in a repository already blind is told on the next failed look.
+    [Fact]
+    public void APullRequestOpenedDuringABlindSpellIsToldToo()
+    {
+        using var poll = new Poll();
+        poll.Clock.AdvanceBy(TimeSpan.FromSeconds(1).Ticks + RepoWatchPoll.Every.Ticks * 6);
+        Assert.Single(poll.Nudges);
+
+        Assert.True(poll.Tasks.Create("Later", Maybe<Guid>.None, new TaskSession("s3", @"C:\z", Made, Maybe<DateTimeOffset>.None)) is { IsSuccess: true });
+        var later = poll.Tasks.Board.Tasks.Single(t => t.Title == "Later");
+        Assert.True(poll.Tasks.AddPullRequest(later.Id, new PullRequestLink("AppifySheets", "Deskbar", 2)).IsSuccess);
+        poll.Clock.AdvanceBy(RepoWatchPoll.Every.Ticks);
+
+        Assert.Equal(2, poll.Nudges.Count);
+        Assert.Equal(later.Id, poll.Nudges[1].TaskId);
+    }
 }

@@ -2692,8 +2692,20 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
             .Any(id => RunWaitOf(before, id) != RunWaitOf(next, id));
         // A red main's owner or the tasks told to wait for it changed (task ac76f81c, RedMainFixes): the Inbox moves the
         // owner's merge to Fixes red main, or back, and its line's count, so the board repaints as for a changed wait.
-        if (changedWait || RedFixesOf(before) != RedFixesOf(next)) changed.OnNext(Unit.Default);
+        // A repository's watch going blind or coming back (task a009b01f): the bar's line about it appears or goes.
+        if (changedWait || RedFixesOf(before) != RedFixesOf(next) || BlindOf(before) != BlindOf(next)) changed.OnNext(Unit.Default);
     }
+
+    // The blind repositories' spells as one comparable string (see StoreWatch). Their start and who was told: the bar's line
+    // shows only past BlindAfter, which is when the first tasks are told, so a change of BlindTold is when it should appear.
+    static string BlindOf(RepoWatchState state) =>
+        string.Join(';', state.BlindTold.Keys.Order(StringComparer.Ordinal).Select(k => $"{k}:{state.FailingSince.GetValueOrDefault(k):O}"));
+
+    /// <summary>
+    /// The repositories whose pull request watch cannot read GitHub (RepoWatch.Blind, task a009b01f), with when its looks
+    /// began failing: the bar says so while any is listed.
+    /// </summary>
+    public IReadOnlyList<(string Repository, DateTimeOffset Since)> BlindWatch => RepoWatch.Blind(watch, Board, now());
 
     static bool SameRedMains(IReadOnlyDictionary<string, RedMain> a, IReadOnlyDictionary<string, RedMain> b) =>
         a.Count == b.Count && a.All(kv => b.TryGetValue(kv.Key, out var other) && kv.Value == other);

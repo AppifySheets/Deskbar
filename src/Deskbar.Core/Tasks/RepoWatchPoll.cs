@@ -22,10 +22,12 @@ namespace Deskbar.Core.Tasks;
 // all at once, and a tick that comes while a look is still out is skipped, so a slow or hung gh never piles calls up
 // (the reasoning of RunningChangeWatch's header; Petre's gh limit is shared with every session).
 //
-// A FAILED LOOK CHANGES NOTHING. gh missing, signed out, offline or an answer that cannot be read is traced (once per run
-// of failures of a repository, not every minute) and skipped: the repository's LastSuccess is not renewed, so after five
-// minutes TaskService.IsWatched turns false and the sessions' prompt line tells them to watch for themselves again (the
-// spec's fallback, Review Focus 2).
+// A FAILED LOOK CHANGES NOTHING the watch knows about the pull requests. gh missing, signed out, offline or an answer that
+// cannot be read is traced (once per run of failures of a repository, not every minute) and skipped: the repository's
+// LastSuccess is not renewed, so after five minutes TaskService.IsWatched turns false and the sessions' prompt line drops
+// "Deskbar watches your pull request" (the spec's fallback, Review Focus 2). A dropped sentence tells a waiting session
+// nothing, though, so the run of failures is also counted (RepoWatch.Failed, task a009b01f): five minutes into it the
+// sessions relying on the watch are told outright to watch for themselves, and the look that ends it tells them it is back.
 //
 // Threads: `scheduler` is where the board is read and TaskService is told (the UI thread in the app, a TestScheduler in
 // the tests); `background` is where the lookups are started (the thread pool unless a test says otherwise).
@@ -119,7 +121,15 @@ public sealed class RepoWatchPoll : IDisposable
                     x.Answer
                         .Tap(facts => tasks.Watched(RepoWatch.Poll(tasks.Watch, tasks.Board, x.Repository, facts, scheduler.Now)))
                         .Tap(() => failing.Remove(x.Repository))
-                        .TapError(error => Failed(x.Repository, error));
+                        // A blind spell ends with this look (Deskbar task a009b01f): the sessions told to watch for themselves hear
+                        // that the watch is back.
+                        .Tap(() => tasks.Watched(RepoWatch.Recovered(tasks.Watch, tasks.Board, x.Repository)))
+                        .TapError(error =>
+                        {
+                            Failed(x.Repository, error);
+                            // Looks that keep failing tell the sessions relying on the watch to watch for themselves (task a009b01f).
+                            tasks.Watched(RepoWatch.Failed(tasks.Watch, tasks.Board, x.Repository, error, scheduler.Now));
+                        });
                 }
                 catch (Exception e)
                 {
