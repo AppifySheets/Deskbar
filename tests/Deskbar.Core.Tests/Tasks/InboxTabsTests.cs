@@ -1118,6 +1118,20 @@ public class InboxTabsTests
         Assert.Same(before, before.WithAsleep(new HashSet<Guid>()));
     }
 
+    // UNDER THE SNOOZED FILTER THE CARDS COUNT THE MATCHES (review finding on Deskbar task a371fff4): the tabs do not apply
+    // there, every line is snoozed, and skipping asleep lines made every card read 0 beside the list.
+    [Fact]
+    public void Without_tabs_a_snoozed_line_still_counts()
+    {
+        var snoozed = Note("Renew the domain");
+        Change(b => b.Snooze(snoozed, clock.AddDays(3), clock));
+
+        var inbox = InboxTabs.Split(TaskViews.Grouped(board, TaskFilter.Snoozed, TaskWorkspaceFilter.All), new HashSet<Guid>(), board, Limited, tabbed: false);
+
+        Assert.True(inbox.Lines.Single(l => l.Id == snoozed).Asleep);
+        Assert.Equal(1, inbox.Count(InboxTab.All));
+    }
+
     // A pin does not lift a snoozed task to the top: the snooze put it away, so it waits under Snoozed with the others.
     [Fact]
     public void A_pinned_snoozed_task_stays_under_snoozed()

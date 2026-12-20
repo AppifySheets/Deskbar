@@ -359,7 +359,10 @@ public sealed partial class TasksBoard
             // Every tab, not only Claude's: a nested subtask's line goes to its parent's tab, so one held under a parent in
             // Notes or Needs you would be missed (TasksWindow.ClaudeHeld counts the lines on show the same way).
             // An asleep one (snoozed, or in a sleeping project, Deskbar task a371fff4) is not counted, as Marked skips it.
-            : SplitOnly(unfolded, nested, ownKinds).WithAsleep(asleep).Lines.Where(l => unlined.Contains(l.Id) && !l.Asleep).ToList();
+            : SplitOnly(unfolded, nested, ownKinds).WithAsleep(asleep) switch
+            {
+                var split => split.Lines.Where(l => unlined.Contains(l.Id) && split.Counts(l)).ToList(),
+            };
         var foldedHeld = foldedLines.Count == 0 ? TasksWindow.HeldCounts.None
             : foldedLines switch
             {
@@ -422,12 +425,12 @@ public sealed partial class TasksBoard
             // opens its task (TasksWindow.HeldCount). The lines on show first, in drawn order, then the folded ones.
             HeldTasks = inbox.Lines.Concat(foldedLines)
                 // Not an asleep line (Deskbar task a371fff4): the counts skip it, so the names must too.
-                .Where(l => !l.Asleep && TasksWindow.HeldMarks.Contains(l.Mark) && byId.ContainsKey(l.Id))
+                .Where(l => inbox.Counts(l) && TasksWindow.HeldMarks.Contains(l.Mark) && byId.ContainsKey(l.Id))
                 .DistinctBy(l => l.Id)
                 .Select(l => new HeldTask(l.Id, l.Mark, byId[l.Id].Title))
                 .ToArray(),
             // Of the lines under the usage limit's mark, those the usage alarm holds rather than the limit (task 45dfd9b3).
-            AlarmHeld = inbox.Lines.Count(l => !l.Asleep && l.Mark == InboxMark.UsageLimit
+            AlarmHeld = inbox.Lines.Count(l => inbox.Counts(l) && l.Mark == InboxMark.UsageLimit
                 && byId.TryGetValue(l.Id, out var held) && UsagePace.HeldByAlarm(held.StatusLine)),
             // The "By workspace" checkbox, drawn in the Filter sheet while the Inbox shows (TasksWindow.DrawFilters).
             GroupsByWorkspace = !PanelState.UngroupWorkspaces,
