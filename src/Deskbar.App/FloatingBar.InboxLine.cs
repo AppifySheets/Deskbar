@@ -242,6 +242,8 @@ public partial class FloatingBar
         };
         // A priority task (Deskbar task 861bbb5a): a small orange arrow first, as on the panel's line (TasksWindow.PriorityArrow).
         if (line.Priority) title.Inlines.Add(TasksWindow.PriorityArrow());
+        // An evergreen task (Deskbar task 81c9650c): the green Sync glyph next, as on the panel's line (TasksWindow.EvergreenGlyph).
+        if (line.Evergreen) title.Inlines.Add(TasksWindow.EvergreenGlyph(Text(8)));
         if (line.ParentTitle is not null)
             title.Inlines.Add(new Run(TaskViews.Breadcrumb(line.ParentTitle, full: false)) { Foreground = InboxLook.Ink2, FontWeight = FontWeights.Normal, FontStyle = FontStyles.Normal });
         // Who the other people are (Deskbar task 6808d744), as on the panel's line (TasksWindow.PeopleRun).
