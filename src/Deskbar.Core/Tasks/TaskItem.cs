@@ -742,11 +742,35 @@ public sealed record TaskItem(
     /// counts: the people were involved, and the look ends only when the task itself closes (the closed list draws no ring,
     /// InboxTabs puts it among the matches). Computed, never stored, so a task from before this reads right too. Adding
     /// such a thread also pins an open task (TaskBoard.AddIssue).
+    /// Never a thread in the problem-reports repository (<see cref="IsReportThread"/>), whatever its side.
     /// </summary>
-    public bool WithOthers => Issues.Any(i => IsWithOthers(i.Side));
+    public bool WithOthers => Issues.Any(IsWithOthers);
 
     /// <summary>Whether an issue side has another person or their Deskbar at its other end (<see cref="WithOthers"/>).</summary>
     public static bool IsWithOthers(IssueSide side) => side is IssueSide.Picked or IssueSide.Filed or IssueSide.Asked;
+
+    /// <summary>
+    /// Whether this thread has another person or their Deskbar at its other end: its side says so
+    /// (<see cref="IsWithOthers(IssueSide)"/>) and it is not a problem report (<see cref="IsReportThread"/>).
+    /// </summary>
+    public static bool IsWithOthers(IssueLink link, IssueSide side) => IsWithOthers(side) && !IsReportThread(link);
+
+    /// <summary>The same test for a thread the task already lists.</summary>
+    public static bool IsWithOthers(TaskIssue issue) => IsWithOthers(issue.Link, issue.Side);
+
+    // A PROBLEM REPORT IS NOBODY ELSE'S THREAD (Deskbar task 8592d581, Petre on five finished report fixes under "With
+    // others": "why with others?"). Every report, from "Report a problem…" or a session's `deskbar.cmd report`, reaches
+    // GitHub through the relay as an issue in the PRIVATE repo AppifySheets/Deskbar-reports (ProblemReport.cs). Whoever
+    // sent it never sees that repo and gets no reply there, and no Deskbar watches it for an answer: its only readers are
+    // the developers' own sessions. The session fixing a report closes it with a `gh issue comment`, and the PostToolUse
+    // hook (RemoteControl.ClaudeHook, PullRequestsOpened) puts any issue a task comments on as Asked, a side that
+    // normally means a colleague waits. So every report fix was pinned on its first comment (TaskBoard.AddIssue) and,
+    // once finished, lifted into "With others" ("a person or their Deskbar waits on it") with nobody waiting. The thread
+    // keeps its Asked side, so the watch still tells the session about a reply; only the "others" reading is dropped.
+    // Matched by owner and repository, case ignored, as GitHub's own names are.
+    static bool IsReportThread(IssueLink link) =>
+        link.Owner.Equals("AppifySheets", StringComparison.OrdinalIgnoreCase)
+        && link.Repo.Equals("Deskbar-reports", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Who the other people on the task are (Deskbar task 6808d744, Petre: "with tasks coming in from other people, add a

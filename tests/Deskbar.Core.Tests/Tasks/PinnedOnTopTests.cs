@@ -178,6 +178,23 @@ public sealed class PinnedOnTopTests : IDisposable
         Assert.Equal(InboxSection.Questions, Inbox().Lines.Single(l => l.Id == asked).Section);
     }
 
+    // Deskbar task 8592d581 ("why with others?"): a session that fixed a problem report comments on the report's issue in
+    // the private AppifySheets/Deskbar-reports repo, and the hook puts that issue on its task as Asked. Nobody waits
+    // there, so the thread neither pins the task nor counts it as with others, and finished it is a plain finished line.
+    [Fact]
+    public void A_problem_report_thread_is_not_with_others_and_pins_nothing()
+    {
+        var fix = Claudes("Rebase nudge on a blocked pull request", "s1");
+        Change(b => b.AddIssue(fix, new IssueLink("appifysheets", "deskbar-reports", 150), IssueSide.Asked, clock));
+        Assert.False(Task(fix).WithOthers);
+        Assert.False(Task(fix).PinnedOnTop);
+        Assert.Empty(TaskBoard.OpenThreadsWithOthers(Task(fix)));
+        // A colleague's thread in any other repository of the same owner still is.
+        Change(b => b.AddIssue(fix, new IssueLink("AppifySheets", "Deskbar", 151), IssueSide.Asked, clock));
+        Assert.True(Task(fix).WithOthers);
+        Assert.True(Task(fix).PinnedOnTop);
+    }
+
     [Fact]
     public void A_pinned_task_that_asks_keeps_its_mark_and_counts_under_Needs_you()
     {
