@@ -105,4 +105,30 @@ public class TasksPanelClearTests
         var shortPanel = RightPanel with { Top = 1000 };
         Assert.Null(TasksPanelClear.Clear(new WindowRect(2000, 100, 3100, 900), PanelEdge.Right, Screen, shortPanel, RightWork, Tolerance));
     }
+
+    // The night of 2026-12-19 (task d5bcab67): the shell granted a strip at -686..992 on a 0..3840 screen, partly off it.
+    // Cleared against it, a Run box at 11..890 was sent to 0..-686, right edge left of the left one, and Windows left it
+    // 4 px wide. A strip that is not inside its screen clears nothing.
+    [Fact]
+    public void A_strip_off_its_screen_clears_nothing()
+    {
+        var offScreen = new WindowRect(-686, 54, 992, 2160);
+        Assert.Null(TasksPanelClear.Clear(new WindowRect(11, 1663, 890, 2172), PanelEdge.Right, Screen, offScreen, RightWork, Tolerance));
+        Assert.Null(TasksPanelClear.Clear(new WindowRect(0, 54, 1320, 2160), PanelEdge.Right, Screen, offScreen, new WindowRect(0, 0, 0, 0), Tolerance));
+    }
+
+    // A window already narrower than the minimum still slides off whole: sliding keeps its width, so nothing is squeezed.
+    [Fact]
+    public void A_narrow_window_still_slides_off_whole()
+    {
+        Assert.Equal(new WindowRect(2650, 100, 2800, 400), Right(new WindowRect(2900, 100, 3050, 400)));
+    }
+
+    // A window is never squeezed below MinimumWidthPx: with a panel almost as wide as the screen, a window under it stays.
+    [Fact]
+    public void A_window_is_never_narrowed_below_the_minimum()
+    {
+        var widePanel = new WindowRect(100, 0, 3490, 2160);
+        Assert.Null(TasksPanelClear.Clear(new WindowRect(0, 40, 3000, 1600), PanelEdge.Right, Screen, widePanel, new WindowRect(0, 36, 100, 2160), Tolerance));
+    }
 }

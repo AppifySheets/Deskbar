@@ -726,6 +726,13 @@ internal sealed class TasksPanel : IDisposable
     // process, a handle that died), is traced, so "why did my window jump" has its answer in the log.
     void ClearUnder(PanelPlacement at, WindowRect strip, double scale)
     {
+        // A strip the shell placed partly off its screen is not cleared for, and not remembered as cleared either, so the
+        // correct strip that follows still clears (TasksPanelClear, task d5bcab67).
+        if (!TasksPanelClear.StripOnScreen(at.Screen, strip))
+        {
+            Say(() => $"{Name}: strip {Format(strip)} is not inside its screen {Format(at.Screen)}, nothing moved off it");
+            return;
+        }
         if (clearedFor is { } last && Contains(last, strip)) return;
         clearedFor = strip;
         var work = WorkAreaOf(at.Screen);
