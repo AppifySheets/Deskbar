@@ -1719,6 +1719,39 @@ public class RemoteControlClaudeHookTests
         Assert.False(Titled("Tasks board").HasLiveSession);
     }
 
+    // Deskbar-reports #165: a poll whose list was read before a resumed session rejoined ends its entry again, and the
+    // resume's first prompt came a moment later. That prompt was told the session had no task. A prompt proves the
+    // session runs, so it puts the session back on its task (RemoteControl.Relapsed) and hears its own task's line.
+    [Fact]
+    public void A_prompt_puts_a_session_the_poll_just_ended_back_on_its_task()
+    {
+        var manager = Started();
+        Editor(manager, 0x10, "TaskSpaces", "Deskbar");
+        Said(manager, "s1", Repo, "new", "Usage alarm");
+        tasks.Reconcile([]);
+        Assert.False(Titled("Usage alarm").HasLiveSession);
+
+        var line = Hooked(manager, "UserPromptSubmit");
+
+        Assert.True(Titled("Usage alarm").HasLiveSession);
+        Assert.Contains("your task is", line);
+        Assert.DoesNotContain("no task yet", line);
+    }
+
+    // What keeps an entry ended keeps it ended under a prompt too: the user's End (Deskbar-reports #32).
+    [Fact]
+    public void A_prompt_does_not_put_a_session_the_user_ended_back_on_its_task()
+    {
+        var manager = Started();
+        Editor(manager, 0x10, "TaskSpaces", "Deskbar");
+        Said(manager, "s1", Repo, "new", "Usage alarm");
+        tasks.EndedByUser(Titled("Usage alarm").Id, "s1");
+
+        Hooked(manager, "UserPromptSubmit");
+
+        Assert.False(Titled("Usage alarm").HasLiveSession);
+    }
+
     // A SessionEnd whose job folder names ANOTHER session (a `claude -p` run from a background session's shell inherits
     // it) is not that background session's: it ends what it names, as any other SessionEnd does.
     [Fact]

@@ -3152,6 +3152,20 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             .TryFirst();
 
     /// <summary>
+    /// The open task whose entry for this session the poll would bring back live the moment `claude agents` lists the
+    /// session again (<see cref="Reconcile"/>): the session's NEWEST entry on any task, ended, on a task still open, and
+    /// ended by nothing that keeps it ended (the user's End, a move to another task, a /clear). None otherwise, and none
+    /// while the session is live anywhere. RemoteControl.Prompted uses it to put a session that is plainly running (it just
+    /// got a prompt) back on its task at once, instead of waiting for the next poll (Deskbar-reports #165).
+    /// </summary>
+    public Maybe<TaskItem> LapsedTaskOf(string sessionId) =>
+        Tasks.SelectMany(t => t.Sessions.Where(s => s.Id == sessionId).Select(s => (Task: t, Session: s)))
+            .OrderByDescending(x => x.Session.Joined)
+            .TryFirst()
+            .Where(x => x.Task.IsOpen && !x.Session.IsLive && !x.Session.EndedByUser && !x.Session.Moved && !x.Session.Replaced)
+            .Map(x => x.Task);
+
+    /// <summary>
     /// The workspace of the open task a session works on, found by the session's SHORT id (its first eight characters):
     /// a hidden session's process names only that (LaunchedBy.BackgroundSession), and a window it opens goes to this
     /// workspace (task e671709b). Live entries first, then the latest joined, as <see cref="TaskOf"/> and
