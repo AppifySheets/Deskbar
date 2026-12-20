@@ -162,10 +162,17 @@ public static partial class GitHubCli
     /// is a single argument of the argument list, so it needs no shell quoting. A failure when gh cannot be found or
     /// run, or answers with anything but the expected JSON.
     /// </summary>
+    // In batches of RepoWatch.BatchSize (Deskbar task ec45a034, RepoWatch.Batches has the why): one request per batch, one
+    // after another, stopping at the first that fails, which fails the whole look as a single request's failure did.
     public static Task<Result<IReadOnlyList<PullFacts>>> Repository(string repository, IReadOnlyList<PullRequestLink> links) =>
         Find() is { HasValue: true } gh
-            ? new ClaudeCli(gh.Value).Run(["api", "graphql", "-f", $"query={RepoWatch.Query(links)}"], null, Timeout)
-                .Bind(json => RepoWatch.ParseRepository(links, json))
+            ? RepoWatch.Batches(links).Aggregate(
+                Task.FromResult(Result.Success<IReadOnlyList<PullFacts>>([])),
+                async (soFar, batch) => await soFar is { IsSuccess: true } found
+                    ? (await new ClaudeCli(gh.Value).Run(["api", "graphql", "-f", $"query={RepoWatch.Query(batch)}"], null, Timeout)
+                        .Bind(json => RepoWatch.ParseRepository(batch, json)))
+                        .Map(more => (IReadOnlyList<PullFacts>)[.. found.Value, .. more])
+                    : await soFar)
             : Task.FromResult(Result.Failure<IReadOnlyList<PullFacts>>("gh.exe is not on the PATH or in %ProgramFiles%\\GitHub CLI"));
 
     /// <summary>

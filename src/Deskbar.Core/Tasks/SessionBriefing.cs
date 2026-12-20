@@ -1675,7 +1675,14 @@ public static class SessionBriefing
         // whole suites before opening its pull request: that morning three sessions held about 15 GB of testhost on his PC
         // between them and the rest waited for the machine to calm down. It now covers every push and is 18 characters
         // shorter. A repository whose CLAUDE.md says it has no CI still wins, as the last sentence says.
-        "While your pull request is open, unless your prompt line says Deskbar watches it, watch it; rebase it only when GitHub cannot rebase and merge it (CONFLICTING, canBeRebased false off the base's tip, or BEHIND): merely behind is GitHub's to rebase. Check it is still open and blocked just before the rebase and the push; push at once with --force-with-lease. Tests run on CI, not this machine: build before a push; test here only what CI failed. The repository's CLAUDE.md wins where it differs.",
+        // AT ONCE, EVEN WHILE ASKING (Deskbar task ec45a034, 2026-12-20). personalized-health #1956 sat on #1955; the user
+        // merged #1955 and #1956 turned CONFLICTING while its task asked "merge 1955, then 1956". The session took the open
+        // question for a reason to wait, and the user had to ask why it had not rebased. So the line says a question to the
+        // user does not hold the rebase, unless the question is about that rebase (Deskbar-reports #91: a rebase that would
+        // delete code main just added), and gives the command for the stacked case: the merged base's commits come back
+        // with new shas, and where git cannot match them (a squash, a merge that resolved conflicts) a plain rebase replays
+        // the old ones and conflicts; --onto drops them either way.
+        "While your pull request is open, unless your prompt line says Deskbar watches it, watch it; rebase it only when GitHub cannot rebase and merge it (CONFLICTING, canBeRebased false off the base's tip, or BEHIND): merely behind is GitHub's to rebase. Then rebase at once, unasked, even while a question to the user waits, unless it asks about this rebase; one whose base PR merged: git rebase --onto origin/<base> <old base branch>. Check it is still open and blocked just before the rebase and the push; push at once with --force-with-lease. Tests run on CI, not this machine: build before a push; test here only what CI failed. The repository's CLAUDE.md wins where it differs.",
         $"  {Shim} task answered --session {sessionId}   (when the user replies or you settle your question; run it at once; it also folds away your comments written since you asked)",
         $"  {Shim} task comment-settle <comment-id> --session {sessionId}   (one of your comments that no longer matters)",
         "A user's message never resolves your question by itself: you do, with task answered. Never leave a question open once resolved.",
