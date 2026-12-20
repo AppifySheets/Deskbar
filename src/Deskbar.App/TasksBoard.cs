@@ -181,6 +181,9 @@ public sealed partial class TasksBoard : IDisposable
     // (ClaudeSessions.CanHold with untilLimits) and the act (ClaudeTaskActions.Hold with untilLimits, the twin of `task
     // hold <id> --until-limits`). None (the tests): no item.
     readonly Func<TaskItem, bool> holdsUntilLimits;
+    // Opens one draw pass around View and RefreshTaskWindows (ClaudeSessions.DrawPass in the app, Deskbar task 2a1368dd):
+    // what every row asks of the whole app, the usage pace above all, is worked out once per draw instead of once per row.
+    readonly Func<IDisposable> drawPass;
     readonly Func<TaskItem, Result>? holdUntilLimits;
     // A session line's Compact and Clear (task 3cd6deba): the App's ClaudeTaskActions.CompactSession and ClearSession,
     // given the task and the session's id. None (the tests): no Compact or Clear buttons.
@@ -508,8 +511,10 @@ public sealed partial class TasksBoard : IDisposable
         Func<IReadOnlyList<Core.Remote.ServerLink>>? pairedServers = null,
         Func<Maybe<Guid>, bool>? claudeStartsOn = null, Func<TaskItem, bool>? throughAgents = null,
         Func<TaskItem, string?>? waitsInBackground = null,
-        Func<Guid, IReadOnlyList<string>>? mcpServers = null, Func<Guid, IReadOnlyList<string>, Result>? mcpPick = null)
+        Func<Guid, IReadOnlyList<string>>? mcpServers = null, Func<Guid, IReadOnlyList<string>, Result>? mcpPick = null,
+        Func<IDisposable>? drawPass = null)
     {
+        this.drawPass = drawPass ?? (() => Disposable.Empty);
         this.mcpServers = mcpServers ?? (_ => []);
         this.mcpPick = mcpPick ?? ((_, _) => Result.Failure("Deskbar cannot answer this question from here."));
         this.throughAgents = throughAgents ?? (_ => false);
@@ -1551,6 +1556,7 @@ public sealed partial class TasksBoard : IDisposable
     // the bar, from the same board (task 65ddc874, TasksBoard.WindowGlow.cs).
     void RefreshTaskWindows()
     {
+        using var pass = drawPass();
         taskWindows.ToList().ForEach(pair => tasks.Board.Tasks.TryFirst(t => t.Id == pair.Key).Match(
             task => pair.Value.Present(DetailOf(task)),
             () => pair.Value.CloseForGood()));
@@ -2716,6 +2722,7 @@ public sealed partial class TasksBoard : IDisposable
 
     TasksView View()
     {
+        using var pass = drawPass();
         ForgetReopened();
         // A task closed or deleted is not selected any more (ruling 21).
         selection.KeepOnly(tasks.Board);

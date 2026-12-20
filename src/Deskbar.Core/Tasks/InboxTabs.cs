@@ -400,13 +400,18 @@ public static class InboxTabs
         Func<TaskItem, bool>? waitsForMachine = null, Func<TaskItem, bool>? rechecking = null, Func<TaskItem, bool>? starting = null,
         Func<TaskItem, bool>? fixesRedMain = null, Func<TaskItem, bool>? freshStart = null)
     {
+        // Each task's subtasks, looked up once per split instead of scanning the whole board per line (Deskbar task
+        // 2a1368dd, "deskbar is sluggish": StillAsksUnder and CarriesSubtasks below each walked all 2,441 tasks per line).
+        var childrenOf = board.Tasks.Where(c => c.ParentId.HasValue).ToLookup(c => c.ParentId.Value);
+        // Which tasks have a link of any kind, worked out once for every line's HasLinks (TaskBoard.LinkedIds has why).
+        var linked = board.LinkedIds();
         // A BLOCK LEAVES QUESTIONS ONLY WHEN NOTHING IN IT STILL ASKS (task 1500626c, review finding). A line drawn under
         // its parent goes where its parent's block goes, so a parent he replied to would take a subtask's unanswered
         // question with it out of Needs you. A parent counts as replied only while no subtask drawn under it (at any depth)
         // still waits on him with a question his reply has not answered. The reverse case, a replied subtask under a
         // parent that still asks, stays in Questions with the block, its own mark showing it is Claude's turn there.
         bool StillAsksUnder(TaskItem parent, int depth) =>
-            depth < 16 && board.Tasks.Any(c => c.ParentId.HasValue && c.ParentId.Value == parent.Id && nested.Contains(c.Id)
+            depth < 16 && childrenOf[parent.Id].Any(c => nested.Contains(c.Id)
                 && (c is { IsOpen: true, Status: TaskStatus.WaitingOnYou } && !replied!(c) || StillAsksUnder(c, depth + 1)));
         var blockReplied = replied is null ? null : new Func<TaskItem, bool>(t => replied(t) && !StillAsksUnder(t, 0));
         // The tab a line under a pinned parent counts in: the one its own state gives it, from the group it was in before it
@@ -421,7 +426,7 @@ public static class InboxTabs
                 : TabOf(own);
         // Whether a block's first line has subtasks drawn under it (TaskViews.UnderParents): a pinned parent takes every one
         // of them, asking ones included, so it keeps its pinned place (TopOf).
-        bool CarriesSubtasks(TaskItem parent) => board.Tasks.Any(c => c.ParentId.HasValue && c.ParentId.Value == parent.Id && nested.Contains(c.Id));
+        bool CarriesSubtasks(TaskItem parent) => childrenOf[parent.Id].Any(c => nested.Contains(c.Id));
         var lines = new List<InboxLine>();
         foreach (var group in listed)
         {
@@ -444,7 +449,7 @@ public static class InboxTabs
                 // put away, so it counts in no tab but All: a snoozed pinned question must not make Needs you say 1.
                 var tab = IsPinned(section) && task.IsSnoozed ? InboxTab.All : under ? TabUnder(task, section, own, mark) : TabOf(own);
                 lines.Add(new InboxLine(task.Id, tab, section, mark, SinceOf(task, mark), nested.Contains(task.Id),
-                    board.Links(task.Id).Map(l => !l.IsEmpty).GetValueOrDefault(false)));
+                    linked.Contains(task.Id)));
             }
         }
         // OrderBy is stable, so inside a section the List's order stands.

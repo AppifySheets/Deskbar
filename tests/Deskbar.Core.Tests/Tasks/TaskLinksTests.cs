@@ -240,4 +240,35 @@ public class TaskLinksTests
         var board = Three().MarkDuplicate(copy, original, clock).Value;
         Assert.Equal([original], board.LinkCandidates(third, "", duplicate: true).Select(t => t.Id));
     }
+
+    // --- every linked task at once (Deskbar task 2a1368dd) -----------------------------------------------------------------
+
+    [Fact]
+    public void LinkedIds_names_exactly_the_tasks_Links_answers_for()
+    {
+        // Every kind of link, each with an end that left the board (a hand-edited file or a deleted task) and a task
+        // naming itself, since those are where the one-pass answer could drift from Links' own tests.
+        var fixer = Guid.Parse("bbbbbbbb-0000-0000-0000-000000000005");
+        var fixedOne = Guid.Parse("bbbbbbbb-0000-0000-0000-000000000006");
+        var lonely = Guid.Parse("bbbbbbbb-0000-0000-0000-000000000007");
+        var selfish = Guid.Parse("bbbbbbbb-0000-0000-0000-000000000008");
+        var orphanDup = Guid.Parse("bbbbbbbb-0000-0000-0000-000000000009");
+        var orphanFix = Guid.Parse("bbbbbbbb-0000-0000-0000-00000000000a");
+        var board = new[] { fixer, fixedOne, lonely, selfish, orphanDup, orphanFix }
+            .Aggregate(Three().MarkDuplicate(copy, original, clock).Value.Relate(third, original, clock).Value, (b, id) => Note(b, id, $"task {id}"));
+        board = board with
+        {
+            Tasks = board.Tasks.Select(t =>
+                t.Id == fixedOne ? t with { FixedBy = fixer }
+                : t.Id == selfish ? t with { Related = [selfish, unknown], FixedBy = selfish }
+                : t.Id == orphanDup ? t with { Status = TaskStatus.Closed, DuplicateOf = unknown }
+                : t.Id == orphanFix ? t with { FixedBy = unknown }
+                : t).ToArray(),
+        };
+
+        var linked = board.LinkedIds();
+
+        Assert.All(board.Tasks, t => Assert.Equal(board.Links(t.Id).HasValue, linked.Contains(t.Id)));
+        Assert.Equal(new[] { original, copy, third, fixer, fixedOne, selfish }.Order(), linked.Order());
+    }
 }

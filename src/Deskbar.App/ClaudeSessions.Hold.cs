@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Reactive.Disposables;
 using CSharpFunctionalExtensions;
 using Deskbar.Core.Tasks;
 
@@ -176,8 +177,39 @@ public sealed partial class ClaudeSessions
             || !untilLimits && pendingStarts.Any(pending => pending.TaskId == task.Id)
             || task.IsClaudes && SessionToStop(task, lastLive) is { HasValue: true } latest
                && !lastLive.Any(agent => agent.SessionId == latest.Value.Id && agent.HasProcess && !agent.Background))
-        // Last, since it works the pace out: asked only of the lines that pass the cheap tests (every row, every draw).
-        && (!untilLimits || LimitsHoldBack());
+        // Last, since it works the pace out: asked only of the lines that pass the cheap tests (every row, every draw), and
+        // once per draw inside a DrawPass.
+        && (!untilLimits || LimitsHoldBackInPass());
+
+    // ONE PACE PER DRAW (Deskbar task 2a1368dd, "deskbar is sluggish, why?"). CanHold with untilLimits is asked for every
+    // row of every redraw, and each answer worked the pace out twice (CurrentPace and Reserve both build PaceInputNow,
+    // which walks every keep-warm round and formats the alarm's hold line). Measured with dotnet-trace on 2026-12-20 with
+    // 2,754 keep-warm rounds and about 200 rows: 1.9 of every 30 seconds of the UI thread. The answer is the same for every
+    // row of one draw, so a draw opens a pass (TasksBoard.View and RefreshTaskWindows, through the drawPass the App hands
+    // it) and the first row's answer serves the rest. Outside a pass, and for the act itself (Hold refuses on
+    // LimitsHoldBack directly), it is worked out afresh as before. Passes nest; the answer is dropped when the outermost ends.
+    int drawPasses;
+    Maybe<bool> limitsHoldBackThisPass = Maybe<bool>.None;
+
+    /// <summary>
+    /// Opens a draw pass: until it is disposed, CanHold's "until the limits" test works the pace out once and reuses
+    /// it. Called on the UI thread by the board's redraws; nests.
+    /// </summary>
+    public IDisposable DrawPass()
+    {
+        drawPasses++;
+        return Disposable.Create(() =>
+        {
+            if (--drawPasses == 0) limitsHoldBackThisPass = Maybe<bool>.None;
+        });
+    }
+
+    bool LimitsHoldBackInPass()
+    {
+        if (drawPasses == 0) return LimitsHoldBack();
+        if (limitsHoldBackThisPass.HasNoValue) limitsHoldBackThisPass = LimitsHoldBack();
+        return limitsHoldBackThisPass.Value;
+    }
 
     /// <summary>
     /// Whether a task line's menu offers Start anyway: an open task Deskbar is holding back, by Petre's hold
