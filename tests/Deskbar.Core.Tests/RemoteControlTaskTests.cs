@@ -1747,7 +1747,7 @@ public partial class RemoteControlTaskTests
              "comment <id> <markdown>|-", "delete <id>", "flag <id> important|urgent on|off", "order <id> top|end|<n>",
              // Task 9: going to a task, starting Claude on it and opening one of its sessions.
              // Task dca4ebeb: `open` is the menus' "Open in window", between go and start.
-             "go <id>", "open <id>", "open <id> --new-workspace",
+             "go <id>", "open <id>", "open <id> --new-workspace", "own-workspace <id>",
              // Deskbar task 05f05836: the "Start a Deskbar task" button.
              "new-from <github issue or pull request url>",
              // Task 5016d533: "Copy link"'s twin.
