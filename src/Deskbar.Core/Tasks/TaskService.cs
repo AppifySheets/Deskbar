@@ -972,6 +972,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         // A recipe's match is a deploy report too: the tasks this one fixes close with it (CloseFixed, Deskbar task 29187cc1).
         Commit(CloseFixed(matched, id, matched.FixesOf(id).Select(t => t.Id)));
         Announce(before, id, facts);
+        if (wakes) SettledByDeskbar(id);
         // The wake rides the watch's quiet road (CommentWaker), after the match is saved, so the recipe is no longer live and
         // NO WAKES above does not hold it. StartsNew: a session that ended while Deskbar checked is started again, since the
         // task waits on it to finish. Outcome: with no session to resume or start, the task goes to the user with what the
@@ -1002,6 +1003,29 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
 
     // Whether the task has a live deploy recipe now: no watch nudge may wake its session (see NO WAKES above).
     bool RecipeLive(Guid id) => Board.Tasks.Any(t => t.Id == id && t.HasLiveRecipe);
+
+    // A QUESTION DESKBAR SETTLED BY ITSELF HOLDS "CLOSE WHEN FINISHED" UNTIL THE TURN IT WAKES (Deskbar task 9995a18c,
+    // review findings). The mark now outlives a question ("it shouldn't close if there's still a question"), and Deskbar
+    // settles some questions with no turn of the session behind it: a merged pull request (SettleQuestion), the running
+    // build (SettleRunning), a deploy check's match (RecipeMatchedNow). Each then wakes the session for its next step
+    // (release, deploy, done), and until that turn runs the work is not finished. Without this hold, the end of a turn
+    // that was already running when the merge landed, or the poll's safety net (ClaudeSessions.FinishedCloseTick), would
+    // close the task and stop Claude before that step. Kept in memory only, like turnsStarted: a restart forgets it, and
+    // the task then closes as it did before.
+    ImmutableDictionary<Guid, DateTimeOffset> settledByDeskbar = ImmutableDictionary<Guid, DateTimeOffset>.Empty;
+
+    void SettledByDeskbar(Guid id) => ImmutableInterlocked.Update(ref settledByDeskbar, map => map.SetItem(id, now()));
+
+    /// <summary>
+    /// Whether a question Deskbar settled by itself still waits for the turn it wakes (see settledByDeskbar): no live
+    /// session of the task has started a turn since. Unbounded while the task's deploy check is live, since its match is
+    /// what wakes the session; otherwise for <see cref="TaskItem.UnreadWaitLimit"/>, as an unread comment holds, so a wake
+    /// that never turns into a turn cannot keep a marked task out of view for good.
+    /// </summary>
+    public bool AwaitsDeskbarWake(TaskItem task) =>
+        settledByDeskbar.TryGetValue(task.Id, out var at)
+        && !task.Sessions.Any(s => s.IsLive && turnsStarted.TryGetValue(s.Id, out var started) && started > at)
+        && (task.HasLiveRecipe || now() - at < TaskItem.UnreadWaitLimit);
 
     readonly Subject<DeployReport> deployReported = new();
 
@@ -1403,6 +1427,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         if (ReferenceEquals(settled, Board)) return;
         trace?.Invoke($"running changes: settled the question of task {settlement.TaskId}: {settlement.Note}");
         Commit(settled);
+        SettledByDeskbar(settlement.TaskId);
         // After the commit, as SettleQuestion does: the session reads a board that already shows the question settled.
         // Not while Deskbar checks the task's deploy itself (task 30a1e404, NO WAKES above): the recipe finishes it.
         if (!RecipeLive(settlement.TaskId)) watchNudges.OnNext(new WatchNudge(settlement.TaskId, settlement.Wake));
@@ -2044,6 +2069,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         // would bring it back as seen Open and the first poll would tell the merge a second time.
         StoreWatch(RepoWatch.SeenMerged(watch, untold.Where(e => e.State == PullRequestState.Merged && !OthersOwn(e.Link)).Select(e => e.Link)));
         Commit(recorded);
+        SettledByDeskbar(settlement.TaskId);
         // After the commit, as Watched does: the session reads a board that already shows the question settled.
         // Not a merge while Deskbar checks the task's deploy itself (task 30a1e404, NO WAKES above): the question is settled
         // on the board all the same, and the recipe reports the deploy and finishes the task once the merge runs.
@@ -2388,7 +2414,14 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
             CommitIfChanged(Board.AnsweredInReply(sessionId, started, at));
         // "Close when finished" (Deskbar task 4283d685): a turn that ended with a reply settles its task's mark. An
         // interrupted turn (Esc, a stop, Deskbar's reserve stop) is no finish, so the mark waits for a turn that is.
-        if (replied) AsHis(() => CommitIfChanged(Board.FinishedTurn(sessionId, at, TurnPaused(sessionId), makeId(), Merged)));
+        // A turn that was running when Deskbar settled the task's question by itself is not the last either (Deskbar task
+        // 9995a18c, AwaitsDeskbarWake): the wake that settle sent starts the turn whose end closes it. Kept marked, as a
+        // paused turn is.
+        if (replied)
+        {
+            var held = TurnPaused(sessionId) || Board.TaskOf(sessionId).Map(AwaitsDeskbarWake).GetValueOrDefault(false);
+            AsHis(() => CommitIfChanged(Board.FinishedTurn(sessionId, at, held, makeId(), Merged)));
+        }
         turns.OnNext(sessionId);
     }
 
