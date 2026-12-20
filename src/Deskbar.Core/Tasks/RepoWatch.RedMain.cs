@@ -101,9 +101,12 @@ public static partial class RepoWatch
     //   * a passed run COVERS a red one (green, the green text, Breaking's "main was green after it", and a check a head
     //     did not run being taken from below, MainOf) when it is the same name, or the same job whose values include every
     //     value of the red one: "Tests (L3.1, L5.1, L6.2)" tested L6.2, "Tests (L3.1)" did not, so that one stays red;
-    //   * a failure is THE SAME CHECK as a red one (Breaking's culprit, a stale red seen afresh) when it is the same job,
-    //     whatever its values, since a test level failing in one run and another level in the next is one red job.
-    // A name without a trailing list is its own job with no values, and is covered only by itself.
+    //   * a failure is THE SAME CHECK as a red one (Breaking's culprit and its "failed none of them", a stale red seen
+    //     afresh) when it is the same name, or the same job sharing at least one matrix value: "Tests (L6.2)" and
+    //     "Tests (L3.1, L6.2)" failed the same level, while an ordinary os matrix's "build (ubuntu-latest)" and
+    //     "build (windows-latest)" are separate legs, and a flaky one must not make its merge the culprit of the other
+    //     (review finding: "same job, whatever its values" did exactly that).
+    // A name without a trailing list is its own job with no values, and is covered or overlapped only by itself.
     static (string Job, IReadOnlySet<string> Values) JobOf(string name) =>
         name.EndsWith(')') && name.LastIndexOf(" (", StringComparison.Ordinal) is var open && open > 0
             ? (name[..open], name[(open + 2)..^1].Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal))
@@ -113,8 +116,9 @@ public static partial class RepoWatch
     static bool Covers(string ran, string red) =>
         ran == red || JobOf(ran) is var r && JobOf(red) is var o && r.Job == o.Job && o.Values.Count > 0 && o.Values.IsSubsetOf(r.Values);
 
-    // Whether two failed runs are the same job, whatever matrix values each ran.
-    static bool SameJob(string a, string b) => a == b || JobOf(a).Job == JobOf(b).Job;
+    // Whether two failed runs failed the same check: the same name, or the same job with a matrix value in common.
+    static bool Overlaps(string a, string b) =>
+        a == b || JobOf(a) is var x && JobOf(b) is var y && x.Job == y.Job && x.Values.Overlaps(y.Values);
 
     // A task can own main's fix: open, a Claude task, not Done, not between runs (Flying), and not snoozed (nobody would
     // work on it until the snooze ends).
@@ -371,7 +375,7 @@ public static partial class RepoWatch
         var fresh = state.LastSuccess.TryGetValue(repository, out var last) && now - last <= RedMainFresh;
         var afresh = known.HasValue
             && (known.Value.Branch != head.Branch
-                || !fresh && failed.Count > 0 && (RedAt(head, failed) != known.Value.Head || !failed.Any(c => known.Value.Checks.Any(k => SameJob(c.Name, k)))));
+                || !fresh && failed.Count > 0 && (RedAt(head, failed) != known.Value.Head || !failed.Any(c => known.Value.Checks.Any(k => Overlaps(c.Name, k)))));
         var was = afresh ? Maybe<RedMain>.None : known;
         var earlier = afresh ? known.Value.Told : [];
         // A main seen passing with nothing failing clears its branch's breaker (review finding): a merge whose run failed
@@ -539,14 +543,14 @@ public static partial class RepoWatch
             .DistinctBy(f => f.Link.Key)
             .ToArray();
         var greenAfter = merged
-            // A pass covers a red check, a failure is the same job (JobOf, reports #160 and #161).
+            // A pass covers a red check, a failure overlaps one (JobOf, reports #160 and #161).
             .Where(f => f.MergeChecks.Any(c => c.State == CheckState.Passed && red.Any(n => Covers(c.Name, n)))
-                && !f.MergeChecks.Any(c => c.State == CheckState.Failed && red.Any(n => SameJob(c.Name, n))))
+                && !f.MergeChecks.Any(c => c.State == CheckState.Failed && red.Any(n => Overlaps(c.Name, n))))
             .Select(f => f.MergedAt!.Value)
             .DefaultIfEmpty(DateTimeOffset.MinValue)
             .Max();
         return merged
-            .Where(f => f.MergedAt!.Value > greenAfter && f.MergeChecks.Any(c => c.State == CheckState.Failed && red.Any(n => SameJob(c.Name, n))))
+            .Where(f => f.MergedAt!.Value > greenAfter && f.MergeChecks.Any(c => c.State == CheckState.Failed && red.Any(n => Overlaps(c.Name, n))))
             .OrderBy(f => f.MergedAt!.Value)
             .Take(1)
             .SelectMany(f => flying
@@ -1004,7 +1008,9 @@ public static partial class RepoWatch
             // "Tests (L3.1, L5.1, L6.2)" ran the L6.2 tests, so an older red "Tests (L6.2)" below it is not borrowed.
             .Concat(below.SelectMany(c => c.Checks.Select(check => check with { Commit = c.Oid }))
                 .Aggregate(ImmutableList<MainCheck>.Empty,
-                    (taken, c) => own.Concat(taken).Any(o => Covers(o.Name, c.Name)) ? taken : taken.Add(c)))
+                    // Never covered by a check of its own commit (review finding): an include: leg such as "test (ubuntu, true)"
+                    // runs beside "test (ubuntu)", and passing it says nothing of the other leg's failure in the same run.
+                    (taken, c) => own.Concat(taken).Any(o => o.Name == c.Name || o.Commit != c.Commit && Covers(o.Name, c.Name)) ? taken : taken.Add(c)))
             .ToValueList())
         {
             Recent = below.Prepend(new RecentCommit(head, own)).ToValueList(),
