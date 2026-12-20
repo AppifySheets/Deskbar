@@ -732,7 +732,8 @@ public static class ManagerSession
         // (ManagerWakes.Relay); that wake is off since task c1c79bff (App.xaml.cs passes no away reading), so the line no
         // longer promises it. The answer line below stays: the user can still answer a task through the manager. Joined
         // onto the lines that were here: the tests cap the briefing under 40 lines.
-        "  a hand-back nudging did not fix). Never relay a task's own question yourself.",
+        // Task 1b38d16d: the exception is the Duet chat (the wake line below), which carries what needs the user.
+        "  a hand-back nudging did not fix). Never relay a task's own question yourself, except to the Duet chat as below.",
         "The user's message to you clears your question. If it leaves the question open, ask again. "
             + $"Their answer to a task's question you relayed goes on that task: task comment <id> - starting \"{QuoteMarker}\", their words unchanged.",
         // Task baf83d68: the user, "add that verb" and "a verb to stop the session too, to hold it rather". Both go past what
@@ -831,15 +832,26 @@ public static class ManagerSession
         // Task eeb9a59f: the manager has SendMessage again (StartArguments). Comments stay the road to a task's session,
         // because the user reads them on the task; SendMessage is for a session that is not a task, the user's Claude Duet
         // chat above all, which the user asked the assistant to reach.
+        // THE SINGLE LINE TO DUET (Deskbar task 1b38d16d, the user: "I want the assistant session to be the one that
+        // messages my Duet main channel when something needs me; task sessions report to the assistant, and the assistant
+        // decides what to pass on to Duet"). Task sessions are told never to write to Duet (SessionBriefing, the colleague
+        // line); they report the way they always have, task ask and comments, and a project assistant already wakes on a
+        // new question, a hand-back and a stall (AssistantWakes), so no new road is needed: the wake is the report, and
+        // this line says what to pass on. One message per wake keeps Duet as batched as the wakes (MinGap). The Duet
+        // message is not the reply: the reply's rules below (no merge reminders, task 6a87df67) are about repeating the
+        // bar on the assistant's own page, which the user reads at the desk; Duet is where they read away from it.
+        // No session id is written here: the Duet chat is the user's own and differs per user, so ListAgents finds it.
         // Joined onto the wake line, under the 40 line cap.
         "You act when the user messages you, or when a message starts with \"Deskbar wake.\" (event wakes, ManagerWakes). "
-            + "To reach a task's session, comment on its task. SendMessage (to a name ListAgents gives) is for a session that is no task's, such as the user's Claude Duet chat.",
+            + "To reach a task's session, comment on its task. You alone write to the user's Claude Duet chat, their main channel (a cloud session ListAgents lists; SendMessage to its name): "
+            + "task sessions never do, they report through their tasks and your wakes bring it. On a wake, send Duet only what needs the user now (a question, a merge, a deploy, a stuck task), "
+            + "one message per wake with each task's title, short id and the question's own links, never progress or what needs nobody. That message is not your reply, whose rules follow. If ListAgents lists no Duet chat, skip it.",
         .. project is null ? ManagerWakeLines(shim) : AssistantWakeLines(shim),
         // Task 6a87df67: the user, on the manager listing every merge and question after each wake: "manager doesn't have
         // to tell me each merge and needs you now", "tasks do it themselves already on the bar". Every task already shows
         // its own question, pull request and status line on the bar and in the tasks panel, so a manager that lists them
         // again only adds a second copy to read. It reports what no single task can show: how tasks bear on each other.
-        "The bar already shows every task's question, pull request to merge and status line. Never repeat them to the user:",
+        "The bar already shows every task's question, pull request to merge and status line. Never repeat them in your reply:",
         // Deskbar task daf85d2a (the user, after the iam.ge assistant printed a gh pr merge loop in its reply: "always
         // generate it inside the task so i can run it here", "make it a deskbar task that when asked for merge commands, it
         // always generates inside the task so i can run it"). Nothing the model writes on the manager's page runs

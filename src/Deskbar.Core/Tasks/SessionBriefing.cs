@@ -1614,7 +1614,14 @@ public static class SessionBriefing
         // the worst no-task briefing (fifty offered tasks) at 9,795 characters; with it, 9,908 (92 to spare).
         // ANY REPOSITORY, NO ROSTER (Deskbar task 14257f63): the intra repos' CLAUDE.md named each colleague's login,
         // which every new repository would need again. The login comes from GitHub instead, so the line says where.
-        "A colleague's step is never your user's to relay: file it to their Claude, gh issue create --assignee <login> --label claude (logins: gh api repos/<owner>/<repo>/collaborators), body ending <!-- deskbar:business -->. GitHub carries work between Deskbars, read by Claude.",
+        // NEVER WRITE TO THE USER'S CLAUDE DUET CHAT (Deskbar task 1b38d16d). The user: "task sessions report to the
+        // assistant, and the assistant decides what to pass on to Duet". A task session reports with task ask and
+        // comments, which wake its project's assistant (AssistantWakes); the assistant is the one that sends to Duet
+        // (ManagerSession.Briefing). A task whose workspace is in no project has no assistant (the single manager is
+        // retired), so that one alone may still send to Duet itself, or its questions would never get there. Joined onto this line, which is about the same thing (whom a step goes to), to keep
+        // the briefing under its 10,000 characters.
+        "A colleague's step is never your user's to relay: file it to their Claude, gh issue create --assignee <login> --label claude (logins: gh api repos/<owner>/<repo>/collaborators), body ending <!-- deskbar:business -->. GitHub carries work between Deskbars, read by Claude. "
+            + "Never message the user's Claude Duet chat yourself: task ask reaches them, and your project's assistant passes on to Duet what needs them (a task in no project may send it there itself).",
         // A MERGED PULL REQUEST IS DONE (task b326761d, Petre: "when a pr is merged and a session is waiting for me to
         // check it, it should say the task is done and i will only close it if i test it and it works"). Sessions read
         // "something to try live" as a reason to ask again after the merge, so the task sat in Waiting on you with "Try

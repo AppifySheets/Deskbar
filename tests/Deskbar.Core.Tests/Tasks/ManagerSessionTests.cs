@@ -513,7 +513,7 @@ public class ManagerSessionTests
     {
         var text = ManagerSession.Briefing(Shim);
 
-        Assert.Contains("Never repeat them to the user", text);
+        Assert.Contains("Never repeat them in your reply", text);
         Assert.Contains("Report only what the bar cannot show", text);
         Assert.DoesNotContain("what waits on the user, oldest", text);
         Assert.DoesNotContain("Say what needs the user now", text);
@@ -559,6 +559,23 @@ public class ManagerSessionTests
         Assert.Contains("otherwise task add one with that title", text);
         Assert.Contains($"{Shim} project merge-commands {project ?? "<project>"}", text);
         Assert.Contains("Nobody but the user merges.", text);
+        Assert.True(text.Split('\n').Length < 40);
+    }
+
+    // Deskbar task 1b38d16d: the manager and every project assistant are the single line to the user's Claude Duet chat.
+    // Task sessions report through their tasks, the wake brings it, and the briefing says what to pass on, batched to one
+    // message per wake and kept apart from the reply's rules. Still under the 40 line cap.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("iam.ge")]
+    public void Briefing_makes_the_assistant_the_single_line_to_Duet(string? project)
+    {
+        var text = ManagerSession.Briefing(Shim, project);
+
+        Assert.Contains("You alone write to the user's Claude Duet chat", text);
+        Assert.Contains("task sessions never do, they report through their tasks and your wakes bring it.", text);
+        Assert.Contains("one message per wake", text);
+        Assert.Contains("If ListAgents lists no Duet chat, skip it.", text);
         Assert.True(text.Split('\n').Length < 40);
     }
 
