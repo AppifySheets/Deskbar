@@ -1854,6 +1854,10 @@ public sealed partial class TasksBoard : IDisposable
         if (manager.State.Projects.Any(p => p.Id == key))
         {
             var open = manager.State.InboxOpenProjects;
+            // A project is a bar group (Deskbar task 715d31b6): a fold of the group's caption saved before that would keep
+            // it folded under the group button, where projects do not apply, so opening the project clears it too.
+            if (!fold && manager.State.InboxFoldedWorkspaces.Contains(key))
+                _ = manager.SaveInboxFoldedWorkspaces(manager.State.InboxFoldedWorkspaces.Where(k => k != key).ToArray());
             if (open.Contains(key) != fold) return;
             _ = manager.SaveInboxOpenProjects(fold ? open.Where(k => k != key).ToArray() : [.. open, key]);
             Refresh();

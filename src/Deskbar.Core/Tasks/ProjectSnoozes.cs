@@ -154,6 +154,9 @@ public static class ProjectSnoozing
     /// <summary>The sweep: every project's sleep and wake put on the board, the snoozes saved.</summary>
     public static void Sweep(WorkspaceManager manager, TaskService tasks, DateTimeOffset now, Func<DateTime, TimeSpan> offsetAt)
     {
+        // First the tasks still marked with a project id that is gone (an upgrade from Settings' list, a group made
+        // again), so the sweep below sees them as asleep with their project (TaskBoard.RemarkProjectSleepers).
+        tasks.RemarkProjectSleepers(manager.State.Projects);
         var sweep = ProjectSnoozes.Sweep(manager.State.Projects, manager.State.ProjectSnoozes ?? new Dictionary<Guid, ProjectSnooze>(),
             sleep => tasks.Board.Takes(sleep).Count > 0, now, offsetAt);
         tasks.SleepProjects(sweep.Sleeps, sweep.Wakes);

@@ -1318,6 +1318,11 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// Run by the app's snooze sweep and right after each change to a project's snooze; nearly always nothing changes,
     /// and then it saves and pulses nothing.
     /// </summary>
+    public void RemarkProjectSleepers(IReadOnlyList<TaskProject> projects) =>
+        // TaskBoard.RemarkProjectSleepers: marks naming a project id that is gone move to the workspace's project now.
+        Automatically("with its project's snooze", () => CommitIfChanged(Board.RemarkProjectSleepers(TaskProjects.ProjectOf(projects),
+            projects.Select(p => p.Id).ToHashSet())));
+
     public void SleepProjects(IReadOnlyList<ProjectSleep> sleeps, IReadOnlyList<Guid> wakes) =>
         Automatically("with its project's snooze", () => CommitIfChanged(Board.SleepProjects(sleeps, wakes, now())));
 

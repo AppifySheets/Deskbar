@@ -202,4 +202,85 @@ public sealed class ProjectSnoozeTests
             if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
         }
     }
+
+    // --- tasks marked with a project id that is gone (TaskBoard.RemarkProjectSleepers) ---------------------------------
+
+    static readonly Guid goneProject = Guid.Parse("d0000000-0000-0000-0000-000000000001");
+
+    // A task put to sleep by hand-built marks: asleep until a day from now with the given project mark.
+    Guid Asleep(string title, Guid workspace, Guid? mark)
+    {
+        var id = Note(title, workspace);
+        board = new TaskBoard(board.Tasks.Select(t => t.Id == id
+            ? t with { SnoozedUntil = clock.AddDays(1), SleepsWithProject = mark is { } m ? m : Maybe<Guid>.None }
+            : t).ToArray());
+        return id;
+    }
+
+    static Maybe<Guid> InEuro(Guid workspace) => workspace == services ? euro : Maybe<Guid>.None;
+    static readonly IReadOnlySet<Guid> projects = new HashSet<Guid> { euro };
+
+    // Protects: tasks that slept with an old project id (the upgrade from Settings' list) never being woken by the new one.
+    [Fact]
+    public void A_task_marked_with_a_gone_project_gets_the_mark_of_the_project_its_workspace_is_in()
+    {
+        var id = Asleep("old mark", services, goneProject);
+
+        var moved = board.RemarkProjectSleepers(InEuro, projects);
+
+        Assert.Equal(euro, moved.Tasks.Single(t => t.Id == id).SleepsWithProject.Value);
+        Assert.Equal(Get(id).SnoozedUntil, moved.Tasks.Single(t => t.Id == id).SnoozedUntil);
+    }
+
+    // Protects: a task of a live project being re-marked.
+    [Fact]
+    public void A_task_marked_with_a_current_project_is_left_alone()
+    {
+        Asleep("current", services, euro);
+
+        Assert.Same(board, board.RemarkProjectSleepers(InEuro, projects));
+    }
+
+    // Protects: a task whose workspace is in no project losing the only thing that wakes it (its mark and own time stay).
+    [Fact]
+    public void A_task_in_no_project_keeps_its_old_mark()
+    {
+        var id = Asleep("loose", other, goneProject);
+
+        var moved = board.RemarkProjectSleepers(InEuro, projects);
+
+        Assert.Equal(goneProject, moved.Tasks.Single(t => t.Id == id).SleepsWithProject.Value);
+    }
+
+    // Protects: a save and a refresh on every sweep when nothing moves.
+    [Fact]
+    public void Nothing_to_move_returns_the_same_board()
+    {
+        Note("awake", services);
+        Asleep("unmarked", services, null);
+
+        Assert.Same(board, board.RemarkProjectSleepers(InEuro, projects));
+    }
+
+    // The upgrade case end to end on the pure parts: the snooze kept its applied marks, one task still carries the old id and
+    // one was woken by hand (no mark, no snooze). After the re-mark the sweep takes nothing, so the woken task stays awake.
+    // Protects: the sweep putting a hand-woken task back to sleep after the migration.
+    [Fact]
+    public void A_task_woken_by_hand_is_not_put_back_to_sleep_after_the_remark()
+    {
+        clock = At(19, 0, 1);
+        var until = At(21, 9);
+        var marked = Asleep("still marked", services, goneProject);
+        board = new TaskBoard(board.Tasks.Select(t => t.Id == marked ? t with { SnoozedUntil = until } : t).ToArray());
+        var woken = Note("woken by hand", services);
+        // Applied at the woken task's creation, as it would have been: a task CREATED after the last sweep joins the sleep by design.
+        var applied = new ProjectSnooze(Weekends: true, AppliedUntil: until, AppliedAt: clock);
+
+        board = board.RemarkProjectSleepers(InEuro, projects);
+        var sweep = ProjectSnoozes.Sweep([project], new Dictionary<Guid, ProjectSnooze> { [euro] = applied }, sleep => board.Takes(sleep).Count > 0, clock, OffsetAt);
+        board = board.SleepProjects(sweep.Sleeps, sweep.Wakes, clock);
+
+        Assert.Equal(euro, Get(marked).SleepsWithProject.Value);
+        Assert.False(Get(woken).IsSnoozed);
+    }
 }

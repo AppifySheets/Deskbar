@@ -147,9 +147,10 @@ public sealed class HostedOutboxTests : IDisposable
         // Projects and goals (Deskbar-reports #132 and #133): a project read says the PC is away and a project change
         // queues; every goal call says the PC is away, since a queued one would work out "this week" when it replays.
         Assert.Equal(HostedAway.Road.Read, HostedAway.RoadOf(["project", "list"]));
-        Assert.Equal(HostedAway.Road.Read, HostedAway.RoadOf(["project", "suggest"]));
-        Assert.Equal(HostedAway.Road.Queue, HostedAway.RoadOf(["project", "suggest", "--apply"]));
-        Assert.Equal(HostedAway.Road.Queue, HostedAway.RoadOf(["project", "set", "Gepha", "ecom"]));
+        // set and suggest only fail since projects became the bar's groups (task 715d31b6): read road, so the session hears why.
+        Assert.Equal(HostedAway.Road.Read, HostedAway.RoadOf(["project", "suggest", "--apply"]));
+        Assert.Equal(HostedAway.Road.Read, HostedAway.RoadOf(["project", "set", "Gepha", "ecom"]));
+        Assert.Equal(HostedAway.Road.Queue, HostedAway.RoadOf(["project", "snooze", "Gepha", "monday"]));
         Assert.Equal(HostedAway.Road.Read, HostedAway.RoadOf(["goal", "list", "--week"]));
         Assert.Equal(HostedAway.Road.Read, HostedAway.RoadOf(["goal", "prompt"]));
         Assert.Equal(HostedAway.Road.Read, HostedAway.RoadOf(["goal", "add", "Ship", "--week"]));
