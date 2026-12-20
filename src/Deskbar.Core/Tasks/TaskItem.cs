@@ -794,19 +794,6 @@ public sealed record TaskItem(
         || Comments.Where(IsHisToDeliver).Any(c => c.Delivery is { HasValue: true } d && d.Value.Mark == CommentMark.Read
             && d.Value.At > turnEnded && now - d.Value.At < UnreadWaitLimit);
 
-    /// <summary>
-    /// Whether a question of the task was settled after <paramref name="turnEnded"/>, the last turn end its hooks reported,
-    /// and not longer ago than <see cref="UnreadWaitLimit"/> (Deskbar task 9995a18c, for the app's FinishedCloseTick).
-    /// Deskbar settles a question by itself (TaskBoard.SettleQuestion for a merged pull request, the deploy report's
-    /// HandOverSettled, the running build) and then wakes the session for its next step; until that turn comes, the work
-    /// is not finished, so "Close when finished" must not close the task from the poll. A session's own `task answered`
-    /// runs inside its turn, before the turn end, and holds nothing. Bounded as a Sent comment is, so a nudge that never
-    /// turns into a turn cannot keep a marked task out of view for good.
-    /// </summary>
-    public bool QuestionSettledAwaitsTurn(DateTimeOffset now, DateTimeOffset turnEnded) =>
-        Comments.Any(c => c.Asks && c.Settled is { HasValue: true } settled
-            && settled.Value > turnEnded && now - settled.Value < UnreadWaitLimit);
-
     // His own comment, the kind CommentWaker hands to Claude (TaskBoard.MarkComments marks only these).
     static bool IsHisToDeliver(TaskComment c) => c.SessionId.HasNoValue && !c.FromClaude;
 

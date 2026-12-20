@@ -462,21 +462,36 @@ public sealed class CloseWhenFinishedTests : IDisposable
         Assert.True(InOpenView(id));
     }
 
-    // Review finding 3: a question Deskbar settled after the last turn end holds the poll's close until its turn comes,
-    // for no longer than the unread limit.
+    // Review findings: a question Deskbar settles by itself (here a pull request merged on GitHub) holds the close until a
+    // turn that starts after it, so the turn already running when the merge landed does not close the task and stop
+    // Claude before the step the merge's wake is for. The woken turn's end closes it.
     [Fact]
-    public void A_question_settled_after_the_last_turn_end_holds_the_poll()
+    public void A_question_Deskbar_settled_holds_the_close_until_the_turn_it_wakes()
     {
-        var id = Working("Merge the pull request");
-        board = board.Ask(id, "Merge it?", clock, Maybe.From((Session, Guid.NewGuid()))).Value;
-        var turnEnded = clock;
+        var service = new TaskService(new JsonTaskStore(dir), () => clock);
+        var id = service.AddNote("Merge the pull request", Free).Value.Id;
+        Assert.True(service.Join(id, new TaskSession(Session, @"E:\repo", clock, Maybe<DateTimeOffset>.None)).IsSuccess);
+        Assert.True(service.Ask(id, "Merge it?").IsSuccess);
+        Assert.True(service.SetCloseWhenFinished(id, true, turnRunning: false).IsSuccess);
+        service.TurnStarted(Session);
         clock = clock.AddMinutes(1);
-        board = board.SetCloseWhenFinished(id, true).Value;
-        board = board.SettleQuestion(id, "Merge it?", "Merged on GitHub", clock, Guid.NewGuid());
 
-        Assert.True(Task(id).AwaitsFinishedClose);
-        Assert.True(Task(id).QuestionSettledAwaitsTurn(clock, turnEnded));
-        Assert.False(Task(id).QuestionSettledAwaitsTurn(clock, clock.AddSeconds(1)));
-        Assert.False(Task(id).QuestionSettledAwaitsTurn(clock + TaskItem.UnreadWaitLimit, turnEnded));
+        service.SettleQuestion(new Settlement(id, "Merge it?", "Merged.", []));
+        var task = service.Board.Tasks.Single(t => t.Id == id);
+        Assert.False(task.AsksYou);
+        Assert.True(service.AwaitsDeskbarWake(task));
+
+        // The turn that was running ends: held.
+        service.TurnEnded(Session);
+        Assert.True(service.Board.Tasks.Single(t => t.Id == id).IsOpen);
+        Assert.True(service.Board.Tasks.Single(t => t.Id == id).CloseWhenFinished);
+
+        // The woken turn runs and ends: closed.
+        clock = clock.AddMinutes(1);
+        service.TurnStarted(Session);
+        Assert.False(service.AwaitsDeskbarWake(service.Board.Tasks.Single(t => t.Id == id)));
+        clock = clock.AddMinutes(1);
+        service.TurnEnded(Session);
+        Assert.Equal(TaskStatus.Closed, service.Board.Tasks.Single(t => t.Id == id).Status);
     }
 }
