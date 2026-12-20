@@ -1631,14 +1631,19 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// or the triage's note, both naming it by its link) Deskbar wrote into this task's chat after the session last
     /// wrote, set its status line or asked. Empty when there are none.
     /// </summary>
-    // "The session's last turn" is read from the task, since Deskbar keeps no clock of turns: the newest of its sessions'
-    // own comments, the status changes a session made, and when it began waiting on the user. A session that has done none
-    // of these is shown every related line in the chat, which is what a fresh reader of the thread would see.
+    // "The session's last turn" is the newest of: when one of the task's sessions last started a turn (turnsStarted, kept
+    // in memory only), its sessions' own comments, the status changes a session made, and when it began waiting on the
+    // user. The saved ones stand in after a restart has emptied turnsStarted. A session that has done none of these is
+    // shown every related line in the chat, which is what a fresh reader of the thread would see. A task with no session
+    // of its own (a batch's subtask, whose comments go to the batch's session) lists nothing: it has no turn to measure
+    // from, and every comment would list every link again (review of this change).
     public IReadOnlyList<TaskItem> RelatedSince(Guid id) =>
         Board.Tasks.TryFirst(t => t.Id == id).Map(task =>
         {
+            if (task.Sessions.Count == 0) return (IReadOnlyList<TaskItem>)[];
             var sessions = task.Sessions.Select(s => s.Id).ToHashSet();
-            var since = task.Comments.Where(c => c.SessionId.HasValue && sessions.Contains(c.SessionId.Value)).Select(c => c.At)
+            var since = task.Sessions.SelectMany(s => turnsStarted.TryGetValue(s.Id, out var started) ? [started] : Array.Empty<DateTimeOffset>())
+                .Concat(task.Comments.Where(c => c.SessionId.HasValue && sessions.Contains(c.SessionId.Value)).Select(c => c.At))
                 .Concat(task.StatusLog.Where(s => s.Session.HasValue).Select(s => s.At))
                 .Concat(task.WaitingSince.ToList())
                 .DefaultIfEmpty(DateTimeOffset.MinValue).Max();
