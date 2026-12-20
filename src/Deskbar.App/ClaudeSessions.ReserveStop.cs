@@ -335,6 +335,12 @@ public sealed partial class ClaudeSessions
         tasks.Board.Tasks
             .Where(task => task.AwaitsFinishedClose && task.HasLiveSession)
             .Where(task => !task.CommentAwaitsTurn(scheduler.Now, LastTurnEnd(task)) && !task.Sessions.Any(s => TakingMessage(s.Id)))
+            // NOR WHILE A QUESTION SETTLED SINCE THAT TURN ENDED WAITS FOR ITS TURN (Deskbar task 9995a18c, review finding
+            // 3; TaskItem.QuestionSettledAwaitsTurn). The mark now outlives a question, and Deskbar can settle one by itself
+            // (a merged pull request, a deploy report, the running build) with no turn of the session behind it, while the
+            // nudge that wakes the session for its next step may still wait for a slot. Closing then would cut that step
+            // off: the task waits for the turn the nudge starts, whose end settles it (FinishedTurn).
+            .Where(task => !task.QuestionSettledAwaitsTurn(scheduler.Now, LastTurnEnd(task)))
             .Where(task => task.Sessions.Where(s => s.IsLive)
                 .All(s => TurnOverByHooks(s.Id) && !PausedByDeskbar(s.Id) && !BackgroundOf(s.Id).AgentsOut))
             .Select(task => task.Id)

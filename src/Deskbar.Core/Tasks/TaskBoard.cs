@@ -1896,8 +1896,9 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     /// <list type="bullet">
     /// <item><paramref name="paused"/>: Deskbar itself asked the session to stop for now (the machine-busy pause, the usage
     /// reserve), so the work is not finished and will go on after "carry on". The mark stays for the turn after.</item>
-    /// <item>The task asks Petre something (waiting on him, or a question set): the mark goes and the task is back in view
-    /// with its question. That is the "it has a question, then show it again" case, and nothing is closed.</item>
+    /// <item>The task asks Petre something (TaskItem.AsksYou): the task is in view with its question, and nothing is
+    /// closed. That is the "it has a question, then show it again" case. The mark stays (Deskbar task 9995a18c: "it
+    /// shouldn't close if there's still a question"), so the first turn end after the question is gone closes it.</item>
     /// <item>Otherwise it closes, as "Stop Claude and close" does (the session is idle now, and the keeper stops a Closed
     /// task's session once its turn is over), past the "not finished" refusal because he asked for this close in so many
     /// words. Done counts as finished too: he asked for closed, not Done. A close the board still refuses (an open
@@ -1929,12 +1930,15 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             ? SettledClose(task, now, lineId, merged)
             : this;
 
-    // The settling both of the above share: a task that asks keeps its question and comes back into view with the mark
-    // dropped; otherwise it closes, and a refused close comes back with the refusal as Deskbar's thread line.
+    // The settling both of the above share: a task that asks stays as it is, in view with its question AND its mark
+    // (Deskbar task 9995a18c, the user: "it shouldn't close if there's still a question"), so the first turn end after
+    // the question is gone closes it and Keep open still takes the mark back. Dropping the mark here made the button seem
+    // dead on a task that already asked: pressed with no turn running, it was set and dropped in the same step. Otherwise
+    // it closes, and a refused close comes back with the refusal as Deskbar's thread line, the mark dropped.
     TaskBoard SettledClose(TaskItem task, DateTimeOffset now, Guid lineId, Func<TaskItem, bool>? merged)
     {
         var kept = Replaced(task with { CloseWhenFinished = false });
-        return task.AsksYou ? kept
+        return task.AsksYou ? this
             : Close(task.Id, now, stoppingClaude: true, anyway: true, merged).Match(
                 closed => closed,
                 refusal => kept.Comment(task.Id, Maybe.From(TaskComment.DeskbarAuthor), FinishedCloseRefused + refusal, now, lineId, reply: false)
