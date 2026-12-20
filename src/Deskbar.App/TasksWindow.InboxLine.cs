@@ -478,6 +478,10 @@ public partial class TasksWindow
         // plain question is not a merge to make first. Asked of the mark, not the section: a subtask drawn under its parent,
         // or a pinned task, keeps its block's section but is still the merge the bar's "to merge" button names (review).
         if (line.Mark == InboxMark.ReadyToMerge && row.RedMainFix is { } fix) held = held.Length > 0 ? $"{fix} · {held}" : fix;
+        // A PULL REQUEST RED WITH MAIN (Deskbar-reports #169, RedMainWaits): its line leads with "Red with main · fix
+        // Deskbar #1994 waits for your merge" in the same orange, whatever its mark, so a red pull request whose session
+        // rightly leaves main's failure to the task fixing it does not read as a session that ignored its CI.
+        if (row.RedWithMain is { } redWithMain) held = held.Length > 0 ? $"{redWithMain.Words} · {held}" : redWithMain.Words;
         if (words.Length == 0 && held.Length == 0) return null;
         var text = new TextBlock
         {

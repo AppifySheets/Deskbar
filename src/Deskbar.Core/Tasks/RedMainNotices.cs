@@ -84,9 +84,11 @@ public static class RedMainNotices
         (task.WorkspaceId.HasValue && owner.WorkspaceId.HasValue && task.WorkspaceId.Value == owner.WorkspaceId.Value)
         || ownRepos.Contains(repository);
 
-    // The owner's pull requests the watch last saw open, with their checks; one it has not seen is left out, since it may
-    // long be merged.
-    static IReadOnlyList<RedMainFixPull> OpenPulls(TaskItem owner, RepoWatchState watch) =>
+    /// <summary>
+    /// The owner's pull requests the watch last saw open, with their checks; one it has not seen is left out, since it may
+    /// long be merged. Also the fix a waiting task's line names (RedMainWaits, Deskbar-reports #169).
+    /// </summary>
+    public static IReadOnlyList<RedMainFixPull> OpenPulls(TaskItem owner, RepoWatchState watch) =>
         owner.PullRequests
             .Where(link => watch.Seen.TryGetValue(link.Key, out var state) && state == PullRequestState.Open)
             .Select(link => new RedMainFixPull(link,
