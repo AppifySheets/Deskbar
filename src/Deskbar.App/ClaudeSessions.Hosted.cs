@@ -24,8 +24,14 @@ public sealed partial class ClaudeSessions
         {
             var last = ResumeCompaction.LastCall(tail);
             var now = DateTimeOffset.Now;
+            // A hosted session runs on THIS PC's Claude account, so this PC's switch is the one that turns its cache cold
+            // (task f6fc30fc; the client's own switch does not touch it, ClaudeAccountSwitch). Said as a block, so the
+            // client's JudgeHosted refuses the round. State is an immutable snapshot, so reading it on the pool is safe.
+            var switched = manager.State.UsageAccountSince is { } since && last.HasValue && last.Value.At < since
+                ? $"its cache was this server's Claude account's before the switch at {since.ToLocalTime():ddd HH:mm}"
+                : null;
             return new HostedWarmth(last.GetValueOrDefault(), (long)ResumeCompaction.CacheLifeOf(tail).TotalMilliseconds,
-                KeepWarm.Blocked(tail, [], now).GetValueOrDefault())
+                switched ?? KeepWarm.Blocked(tail, [], now).GetValueOrDefault())
             {
                 // The call's age, not only its moment: the client's clock may not agree with this one (LastAgoMs).
                 LastAgoMs = last.HasValue ? (long)Math.Max(0, (now - last.Value.At).TotalMilliseconds) : null,

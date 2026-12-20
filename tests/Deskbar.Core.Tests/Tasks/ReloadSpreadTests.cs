@@ -51,7 +51,6 @@ public class ReloadSpreadTests
         Assert.Equal(0.75, ReloadSpread.Of(Maybe.From(Last(10, 300_000, lifetime: FiveMinutes)), Now, Two).Points, 6);
     }
 
-    // Inside the cache's lifetime the wake reads its cache, which the reckoning does not count.
     // Task f6fc30fc: a last call before a Claude account switch is a cold reload, however recent.
     [Fact]
     public void A_last_call_before_an_account_switch_reloads_cold()
@@ -62,6 +61,7 @@ public class ReloadSpreadTests
         Assert.Equal(1.2, cost.Points, 6);
     }
 
+    // Inside the cache's lifetime the wake reads its cache, which the reckoning does not count.
     [Fact]
     public void A_warm_wake_costs_nothing()
     {

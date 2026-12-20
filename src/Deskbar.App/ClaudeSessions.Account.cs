@@ -90,10 +90,12 @@ public sealed partial class ClaudeSessions
             accountLooked = true;
             accountKey = key;
             if (key.HasNoValue) return;
-            // A switch while Deskbar was closed: the usage kept is another account's (AppState.UsageAccount).
-            if (manager.State.UsageAccount is { } kept && kept != key.Value && manager.State.Usage is not null)
+            // A switch while Deskbar was closed: the account recorded (AppState.UsageAccount) is another. Whether a usage
+            // reading is kept does not matter (review of task f6fc30fc): the old account's prompt caches end here either
+            // way. The switch is timed by the credentials' write, not by this start (SwitchMomentOf).
+            if (SwitchedFromRecorded(key.Value))
             {
-                AccountSwitched(key.Value);
+                AccountSwitched(key.Value, SwitchMomentOf(stamp.Item1));
                 return;
             }
             manager.NoteUsageAccount(key.Value);
@@ -106,9 +108,12 @@ public sealed partial class ClaudeSessions
         accountKey = key;
         // The first account seen after starting signed out is no switch away from anything: the meter's own schedule reads
         // it, as it did before this task.
+        // Review of task f6fc30fc: unless it is not the account recorded last (a start signed out, or halfway through a
+        // /login, then a sign-in to another account), whose sessions' caches this one cannot read.
         if (!hadOne)
         {
-            manager.NoteUsageAccount(key.Value);
+            if (SwitchedFromRecorded(key.Value)) AccountSwitched(key.Value, SwitchMomentOf(stamp.Item1));
+            else manager.NoteUsageAccount(key.Value);
             return;
         }
         AccountSwitched(key.Value);
@@ -116,10 +121,12 @@ public sealed partial class ClaudeSessions
 
     // The reckoning held here goes whole, the rate the window before taught included: a Max plan's points cost a
     // different share of dollars than a Pro plan's, so the new account learns its own rate rather than borrow the old one.
-    void AccountSwitched(string account)
+    // `seenAt`: when the switch happened, if better known than now (SwitchMomentOf); now otherwise, which a poll sees within
+    // its 15 seconds.
+    void AccountSwitched(string account, DateTimeOffset? seenAt = null)
     {
         accountGeneration++;
-        var at = scheduler.Now;
+        var at = seenAt ?? scheduler.Now;
         manager.ForgetUsage(account, at);
         // The kept plans were judged under the old account (task f6fc30fc): none goes, and the next poll's scan judges every
         // candidate again with CacheSince, which leaves out each one last called before the switch.
@@ -137,6 +144,22 @@ public sealed partial class ClaudeSessions
             + "and every session's prompt cache counts as cold from now");
         ReadUsageIfDue(scheduler.Now, manager.State.ClaudeResumeInEffect);
     }
+
+    // Whether the signed-in account is not the one state.json recorded last. None recorded (an older state.json) is no
+    // switch: the first look only records it, as before.
+    bool SwitchedFromRecorded(string account) => manager.State.UsageAccount is { } kept && kept != account;
+
+    // WHEN A SWITCH DESKBAR DID NOT WATCH HAPPENED (review of task f6fc30fc): one made while Deskbar was closed, or while it
+    // saw no account. The sign-in wrote .credentials.json, so its last write is no earlier than the switch; Claude Code may
+    // have rewritten it since (a token refresh), which only moves the moment later, and a later moment errs on the safe
+    // side (more calls counted cold, none of the old account's counted warm). Never later than now, and now when the file
+    // has no write time (a Claude Code that keeps its credentials elsewhere).
+    DateTimeOffset SwitchMomentOf((DateTime WrittenUtc, long Length) credentials) =>
+        credentials.WrittenUtc == default
+            ? scheduler.Now
+            : new DateTimeOffset(DateTime.SpecifyKind(credentials.WrittenUtc, DateTimeKind.Utc)) is var written && written < scheduler.Now
+                ? written
+                : scheduler.Now;
 
     // Both files are read off nothing but the disk, and any failure (a file mid-write, no access) is "not known now",
     // which AccountMayHaveChanged waits out: the next stamp change, or the next poll after a forced look, tries again.
