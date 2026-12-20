@@ -412,6 +412,77 @@ public class InboxProjectsTests
         Assert.Equal(Pull(1).Key, InboxProjects.GreenKeys(watch));
     }
 
+    // --- The red mains on a project's line (Deskbar task f4561130, "show red main somewhere clear") ------------------------
+
+    static RedMain Red(string url = "https://github.com/AppifySheets/Deskbar/actions/runs/1") =>
+        new("main", "abc", ["Build"], url, At);
+
+    // A red main of a repository the project has a pull request in shows, with its owner in flight named; one in a
+    // repository only another project works in does not; one the watch has not looked at for over an hour does not, as
+    // its record may be days stale (RedMainsFile keeps it across restarts and nothing polls a repository with no flight).
+    [Fact]
+    public void A_project_line_shows_the_red_mains_of_its_repositories_the_watch_saw_lately()
+    {
+        var owner = WithPulls(Task(Gph, "Fix main"), 7) with { Sessions = [new TaskSession("s", @"C:\repos\Deskbar", At, Maybe<DateTimeOffset>.None)] };
+        var closedInShop = Task(Ecom, "old shop work") with
+        {
+            Status = TaskStatus.Closed, PullRequests = [new PullRequestLink("AppifySheets", "shop", 3)],
+        };
+        var otherProject = Task(Services, "credit work") with { PullRequests = [new PullRequestLink("AppifySheets", "credit", 9)] };
+        var watch = RepoWatchState.Empty with
+        {
+            RedMains = new Dictionary<string, RedMain>
+            {
+                ["appifysheets/deskbar"] = Red() with { Owner = owner.Id },
+                ["appifysheets/shop"] = Red("https://github.com/AppifySheets/shop/actions/runs/2"),
+                ["appifysheets/credit"] = Red(),
+                ["appifysheets/stale"] = Red(),
+            },
+            LastSuccess = new Dictionary<string, DateTimeOffset>
+            {
+                ["appifysheets/deskbar"] = At, ["appifysheets/shop"] = At.AddMinutes(-50),
+                ["appifysheets/credit"] = At, ["appifysheets/stale"] = At.AddHours(-2),
+            },
+        };
+        var stale = Task(Gph, "stale repo work") with { PullRequests = [new PullRequestLink("AppifySheets", "stale", 1)] };
+
+        var reds = InboxProjects.RedMainsOf(Gepha, watch, [owner, closedInShop, otherProject, stale], At);
+
+        Assert.Equal(["appifysheets/deskbar", "appifysheets/shop"], reds.Select(r => r.Repository));
+        Assert.Equal("Fix main", reds[0].OwnerTitle.Value);
+        Assert.Equal(owner.Id, reds[0].Anchor);
+        // Nobody owns the shop's fix: no owner named, and the run opens from the project's own task in that repository.
+        Assert.True(reds[1].OwnerTitle.HasNoValue);
+        Assert.Equal(closedInShop.Id, reds[1].Anchor);
+    }
+
+    // A red main whose owner is one of the project's tasks shows even when no task of the project has a pull request there
+    // yet (the owner has just taken the fix up), and an owner that is done is not named.
+    [Fact]
+    public void A_red_main_owned_by_a_project_task_shows_and_a_done_owner_is_not_named()
+    {
+        var owner = Task(Gph, "Fix main");
+        var done = Task(Services, "Fixed credit") with { Status = TaskStatus.Done };
+        var watch = RepoWatchState.Empty with
+        {
+            RedMains = new Dictionary<string, RedMain>
+            {
+                ["appifysheets/deskbar"] = Red() with { Owner = owner.Id },
+                ["appifysheets/credit"] = Red() with { Owner = done.Id },
+            },
+            LastSuccess = new Dictionary<string, DateTimeOffset> { ["appifysheets/deskbar"] = At, ["appifysheets/credit"] = At },
+        };
+
+        var gepha = InboxProjects.RedMainsOf(Gepha, watch, [owner, done], At);
+        var credit = InboxProjects.RedMainsOf(EuroCredit, watch, [owner, done], At);
+
+        Assert.Equal(["appifysheets/deskbar"], gepha.Select(r => r.Repository));
+        // The owner has no session, so it is not in flight and not named.
+        Assert.True(gepha[0].OwnerTitle.HasNoValue);
+        Assert.Equal(["appifysheets/credit"], credit.Select(r => r.Repository));
+        Assert.True(credit[0].OwnerTitle.HasNoValue);
+    }
+
     [Fact]
     public void A_line_is_old_once_it_has_waited_more_than_a_day()
     {

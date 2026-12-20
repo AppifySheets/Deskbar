@@ -255,6 +255,59 @@ public static class InboxProjects
             .Select(kv => kv.Key)
             .Order(StringComparer.Ordinal));
 
+    // THE RED MAINS ON A PROJECT'S LINE (Deskbar task f4561130, "show red main somewhere clear"). A red main used to show
+    // only through the tasks it touches: the owner's merge under Fixes red main, a waiting task's RED WITH MAIN band. With
+    // nothing of the project in those places, a glance at the project's line said nothing about main being red. Now the
+    // head carries a red chip per red main of the project's repositories, ahead of the kind chips.
+    //
+    // A project's repositories are those any of its tasks (open or closed) has a pull request in, plus the repository of a
+    // red main whose owner, awaited owner or sharer is one of its tasks. A red main is shown only while the watch has
+    // looked at that repository lately (RedMainFreshFor): the records outlive restarts (RedMainsFile) and a repository with
+    // nothing in flight is not polled, so a saved red main can be days stale and long green. Red runs in a repository
+    // nobody watches are Deskbar task 4511d667's (the CI webhook), not this.
+
+    /// <summary>How long after the watch's last successful look at a repository its red main still shows on a project's line.</summary>
+    public static readonly TimeSpan RedMainFreshFor = TimeSpan.FromHours(1);
+
+    /// <summary>
+    /// The red mains of <paramref name="project"/>'s repositories that the watch saw lately (see RedMainFreshFor), ordered by
+    /// repository, each with the task in flight that owns its fix (or, while nobody owns it, the one it waits for) when there
+    /// is one, and a task of the project to open the run's link from.
+    /// </summary>
+    public static IReadOnlyList<ProjectRedMain> RedMainsOf(TaskProject project, RepoWatchState watch, IReadOnlyCollection<TaskItem> tasks,
+        DateTimeOffset now)
+    {
+        var workspaces = project.Workspaces.ToHashSet();
+        var mine = tasks.Where(t => t.WorkspaceId.HasValue && workspaces.Contains(t.WorkspaceId.Value)).ToArray();
+        var ids = mine.Select(t => t.Id).ToHashSet();
+        var repositories = mine.SelectMany(t => t.PullRequests.Select(RepositoryOf)).ToHashSet();
+        return watch.RedMains
+            .Where(kv => watch.LastSuccess.TryGetValue(kv.Key, out var at) && now - at <= RedMainFreshFor)
+            .Where(kv => repositories.Contains(kv.Key)
+                || kv.Value.Owner.HasValue && ids.Contains(kv.Value.Owner.Value)
+                || kv.Value.Awaits.HasValue && ids.Contains(kv.Value.Awaits.Value)
+                || kv.Value.Sharers.Any(ids.Contains))
+            .OrderBy(kv => kv.Key, StringComparer.Ordinal)
+            .Select(kv =>
+            {
+                var ownerId = kv.Value.Owner.HasValue ? kv.Value.Owner : kv.Value.Awaits;
+                // Only an owner still at work is named (RepoWatch.Flying), as RedMainNotices does: a saved record can keep
+                // a done or closed owner.
+                var owner = ownerId.HasValue
+                    ? tasks.TryFirst(t => t.Id == ownerId.Value && RepoWatch.Flying(t))
+                    : Maybe<TaskItem>.None;
+                // The task the run's link is opened for (TasksBoard.OpenLink goes to its workspace): the owner, else the
+                // project's newest task with a pull request in that repository, else any of its tasks.
+                var anchor = owner.HasValue
+                    ? owner.Value.Id
+                    : mine.Where(t => t.PullRequests.Any(l => RepositoryOf(l) == kv.Key)).Select(t => t.Id).LastOrDefault(mine.FirstOrDefault()?.Id ?? Guid.Empty);
+                return new ProjectRedMain(kv.Key, kv.Value, anchor, owner.Map(t => t.Title));
+            })
+            .ToArray();
+    }
+
+    static string RepositoryOf(PullRequestLink link) => $"{link.Owner}/{link.Repo}".ToLowerInvariant();
+
     /// <summary>The label of the project line's Close finished action.</summary>
     public const string CloseFinishedLabel = "Close finished";
 
@@ -305,6 +358,12 @@ public sealed record InboxProjectSummary(Guid Project, string Name, int Question
 
     /// <summary>Step 2: the assistant was woken and he has not opened it since (ManagerRecord.Unread).</summary>
     public bool AssistantUnread { get; init; }
+
+    /// <summary>
+    /// Deskbar task f4561130: the red mains of the project's repositories, each a red chip on the line's head. The app fills
+    /// it (TasksBoard.Inbox, InboxProjects.RedMainsOf); none by default.
+    /// </summary>
+    public IReadOnlyList<ProjectRedMain> RedMains { get; init; } = [];
 
     /// <summary>Everything that waits on him in the project.</summary>
     public int Waiting => Questions + Merges + Deploys;
@@ -426,3 +485,10 @@ public static class MergeCommands
 /// answer, a merge or a deploy.
 /// </summary>
 public enum WaitKind { Answer, Merge, Deploy }
+
+/// <summary>
+/// A red main on a project's line (Deskbar task f4561130, InboxProjects.RedMainsOf): the repository ("owner/repo" lower
+/// case), the watch's record, the task the run's link is opened for, and the title of the task in flight that owns the fix,
+/// none while nobody does.
+/// </summary>
+public sealed record ProjectRedMain(string Repository, RedMain Red, Guid Anchor, Maybe<string> OwnerTitle);

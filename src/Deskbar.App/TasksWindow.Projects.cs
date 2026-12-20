@@ -86,6 +86,8 @@ public partial class TasksWindow
         AutomationProperties.SetItemStatus(button, folded ? "collapsed" : "expanded");
         AutomationProperties.SetAutomationId(button, $"inbox-project-{project.Project}");
         var chips = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        // The red mains first (Deskbar task f4561130): the one thing on the line that blocks every merge of the project.
+        project.RedMains.ToList().ForEach(red => chips.Children.Add(RedMainChip(project, red)));
         new[] { WaitKind.Answer, WaitKind.Merge, WaitKind.Deploy }.Where(k => project.CountOf(k) > 0).ToList()
             .ForEach(kind => chips.Children.Add(KindChip(project, kind)));
         var dock = new DockPanel { LastChildFill = true, Tag = "task-group" };
@@ -121,6 +123,36 @@ public partial class TasksWindow
         chip.ToolTip = pressed ? $"Back to {project.Name}'s do-next list" : $"List only {project.Name}'s tasks waiting {(kind == WaitKind.Answer ? "for your answer" : words)}";
         AutomationProperties.SetItemStatus(chip, pressed ? "pressed" : "");
         AutomationProperties.SetAutomationId(chip, $"inbox-project-{project.Project}-{kind}");
+        return chip;
+    }
+
+    // THE RED MAIN CHIP (Deskbar task f4561130, "show red main somewhere clear"; Core's InboxProjects.RedMainsOf picks which).
+    // Drawn louder than the kind chips on purpose: a dark red fill with a red edge, the warning mark and the words in the
+    // usage-limit red, "main red" (the branch's own name when it is not main). A project spanning several repositories
+    // names the repository too, so two chips can be told apart. A press opens the red run on GitHub, the way a link in
+    // the owning task's text opens (TasksBoard.OpenLink: that task's workspace first). The tooltip says since when, which
+    // checks failed, and who owns the fix, or that nobody does yet.
+    static readonly Brush RedMainFill = Frozen(0xFF, 0x3A, 0x16, 0x1A);
+
+    Button RedMainChip(InboxProjectSummary project, ProjectRedMain red)
+    {
+        var repo = red.Repository.Split('/').Last();
+        var words = project.RedMains.Count > 1 ? $"{repo} {red.Red.Branch} red" : $"{red.Red.Branch} red";
+        var content = new StackPanel { Orientation = Orientation.Horizontal };
+        content.Children.Add(Text("⚠ ", 11.5, InboxLook.UsageRed, FontWeights.Bold));
+        content.Children.Add(Text(words, 11.5, InboxLook.UsageRed, FontWeights.SemiBold));
+        var run = Uri.TryCreate(red.Red.Url, UriKind.Absolute, out var uri) ? uri : null;
+        var chip = InboxButton(content, $"{project.Name}: {red.Repository} {words}",
+            () => { if (run is not null) Actions?.OpenLink?.Invoke(red.Anchor, run); },
+            new Thickness(7, 1, 8, 1), RedMainFill, 9, InboxLook.UsageRed);
+        chip.Margin = new Thickness(5, 0, 0, 0);
+        chip.Tag = "task-group";
+        var since = red.Red.At.ToLocalTime().ToString("d MMM, HH:mm");
+        var checks = red.Red.Checks.Count > 0 ? $"\nFailing: {string.Join(", ", red.Red.Checks)}" : "";
+        var owner = red.OwnerTitle.HasValue ? $"\nFix owned by: {red.OwnerTitle.Value}" : "\nNo task owns the fix yet";
+        chip.ToolTip = $"{red.Repository}'s {red.Red.Branch} is red since {since}{checks}{owner}"
+            + (run is not null ? "\nClick to open the red run on GitHub" : "");
+        AutomationProperties.SetAutomationId(chip, $"inbox-project-{project.Project}-redmain-{repo}");
         return chip;
     }
 
