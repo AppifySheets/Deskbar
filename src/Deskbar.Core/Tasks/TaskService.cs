@@ -1225,6 +1225,12 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // A priority task (Deskbar task 861bbb5a, TaskBoard.SetPriority): its session runs past the queue's holds.
     public Result SetPriority(Guid id, bool on) => ApplyIfChanged(Board.SetPriority(id, on, now()));
 
+    // A task's own workspace (Deskbar task 683b662c, TaskBoard.SetOwnWorkspace), recorded or cleared.
+    public Result SetOwnWorkspace(Guid id, Maybe<Guid> workspace) => ApplyIfChanged(Board.SetOwnWorkspace(id, workspace));
+
+    // The bar line's "own workspace" offer hidden for the task (Deskbar task 683b662c, TaskBoard.HideOwnWorkspaceOffer).
+    public Result HideOwnWorkspaceOffer(Guid id) => ApplyIfChanged(Board.HideOwnWorkspaceOffer(id));
+
     // Evergreen (Deskbar task 8e5b3ab2, TaskBoard.SetEvergreen): the page's "Evergreen" checkbox, the line menu's item and
     // `task evergreen id on|off`. A Done task marked evergreen goes back In progress.
     public Result SetEvergreen(Guid id, bool on) => ApplyIfChanged(Board.SetEvergreen(id, on, now(), Zone));

@@ -700,6 +700,27 @@ public sealed record TaskItem(
     public bool Priority { get; init; }
 
     /// <summary>
+    /// The task's OWN WORKSPACE (Deskbar task 683b662c, layer 2 of 3 against crowded workspaces; Petre picked B from the
+    /// mockup: "you ask, bar offers at 3"). Set by "Own workspace" on the task's line menu, the bar line's offer chip and
+    /// `task own-workspace <id>` (TasksBoard.MakeOwnWorkspace in the app): a throwaway workspace right below the task's
+    /// own workspace, in its group, named after the task, holding the task's page, its session's VS Code window and the
+    /// windows its session moved. While it exists, the task's page opens there and a session's `deskbar move` aimed at
+    /// the task's workspace lands there. When the task closes its windows go back to the task's workspace and the
+    /// emptied throwaway goes (App.OwnWorkspaces). None for a task that has none. An id naming a workspace that is gone
+    /// (emptied by hand, deleted) reads as none wherever it is used (OwnWorkspace.Live), and is cleared at the close.
+    /// An init property, stored as an optional `ownWorkspace` written only when set.
+    /// </summary>
+    public Maybe<Guid> OwnWorkspace { get; init; }
+
+    /// <summary>
+    /// Whether Petre dismissed the bar line's "own workspace" offer for this task (Deskbar task 683b662c, the chip's x),
+    /// or the task's own workspace went away while the task was open: either way the offer stays hidden for this task
+    /// (OwnWorkspace.Offers), as the mockup he picked says. The menu item stays. Stored as an optional
+    /// `ownWorkspaceOfferHidden` written only when true.
+    /// </summary>
+    public bool OwnWorkspaceOfferHidden { get; init; }
+
+    /// <summary>
     /// Whether the task is evergreen (Deskbar task 8e5b3ab2, Petre: "evergreen tasks - they shouldn't close or offer me
     /// such an option"): a standing task the user keeps sending work to, like an hourly round, which is never finished.
     /// Set by the "Evergreen" checkbox at the top of its page, the line menu's item or `task evergreen id on|off` (a

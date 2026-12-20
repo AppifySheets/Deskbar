@@ -331,7 +331,10 @@ public class HostedCallsTests
     {
         Assert.Equal(["task", "list", "--from", "x", ControlArguments.CallerSessionOption, Session],
             ControlArguments.WithCallerSession(["task", "list", "--from", "x"], Session));
-        Assert.Equal(["move", "w"], ControlArguments.WithCallerSession(["move", "w"], Session));
+        // `move` carries it too (Deskbar task 683b662c, a task's own workspace), but is never carried to the other PC:
+        // HostedCommand still reads AboutTheCallerSession, which leaves it out.
+        Assert.Equal(["move", "w", ControlArguments.CallerSessionOption, Session], ControlArguments.WithCallerSession(["move", "w"], Session));
+        Assert.DoesNotContain("move", ControlArguments.AboutTheCallerSession);
         // The task list's projects and goals are the owning PC's too (Deskbar-reports #132 and #133); the bar's are not.
         Assert.Equal(["project", "suggest", ControlArguments.CallerSessionOption, Session],
             ControlArguments.WithCallerSession(["project", "suggest"], Session));

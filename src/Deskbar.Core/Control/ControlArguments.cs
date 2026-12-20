@@ -221,8 +221,14 @@ public static class ControlArguments
     // every workspace of the user's tasks reported as "no such workspace". RemoteControl.HostedCommand carries exactly these.
     public static readonly IReadOnlyList<string> AboutTheCallerSession = ["task", "report", "project", "goal"];
 
+    // The verbs the client sends the caller's session with: those above, carried to the PC that owns the tasks, and
+    // `move` (Deskbar task 683b662c, a task's own workspace), which is about this PC's windows and runs here, never
+    // carried: RemoteControl.Move reads the caller to note the moved windows as its task's and to land them in the
+    // task's own workspace (Tasks/OwnWorkspace.cs). RemoteControl.HostedCommand still carries only AboutTheCallerSession.
+    public static readonly IReadOnlyList<string> CarriesCallerSession = [.. AboutTheCallerSession, "move"];
+
     public static IReadOnlyList<string> WithCallerSession(IReadOnlyList<string> args, string? sessionId) =>
-        args.Count > 0 && AboutTheCallerSession.Contains(args[0], StringComparer.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(sessionId)
+        args.Count > 0 && CarriesCallerSession.Contains(args[0], StringComparer.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(sessionId)
             ? [.. args, CallerSessionOption, sessionId.Trim()]
             : args;
 

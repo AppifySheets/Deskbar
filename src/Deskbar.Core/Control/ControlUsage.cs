@@ -178,6 +178,11 @@ public static class ControlUsage
             new("task", "open <id> --new-workspace",
                 "open a task's window in a new workspace right below the one in front, in its group (a group is made\n"
                 + "      for that one when it has none), and go there; the workspace goes when the window closes, unless renamed"),
+            // Deskbar task 683b662c: the twin of the line menu's "Own workspace" and the bar line's offer chip.
+            new("task", "own-workspace <id>",
+                "give a task its own workspace, right below the task's workspace and in its group, move the task's\n"
+                + "      window, its sessions' VS Code windows and the windows they moved there, and go there; the windows\n"
+                + "      go back and the workspace goes when the task closes"),
             // Deskbar task 05f05836: the "Start a Deskbar task" button on a GitHub issue or pull request.
             new("task", "new-from <github issue or pull request url>",
                 "open the task that holds a GitHub issue or pull request, or make one from it, assigned to you, and open\n"

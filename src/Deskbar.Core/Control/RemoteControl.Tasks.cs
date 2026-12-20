@@ -45,6 +45,7 @@ namespace Deskbar.Core.Control;
 //   task go <id>
 //   task open <id>                    (task dca4ebeb: the task in a window of its own, the menus' "Open in window")
 //   task open <id> --new-workspace    (task fdbc8832: the same in a new throwaway workspace, "Open in a new workspace")
+//   task own-workspace <id>           (task 683b662c: the task's own workspace, its windows moved in, "Own workspace")
 //   task link <id>                    (task 5016d533: a markdown link that opens the task in Deskbar, "Copy link")
 //   task start <id> [--folder <path>] [--model <model>]
 //   task sort-out <id>                (the line menu's "Sort it out (again)": the sort-out session on a free task, TaskSortOut)
@@ -443,6 +444,9 @@ public sealed partial class RemoteControl
             // workspace" on a line's menu does.
             ["open", var id, "--new-workspace"] => TaskInNewWorkspace(service, id),
             ["open", "--new-workspace", var id] => TaskInNewWorkspace(service, id),
+            // Deskbar task 683b662c: the twin of "Own workspace" on a line's menu and of the bar line's offer chip.
+            ["own-workspace", var id] => TaskChange(service, id,
+                task => makeOwnWorkspace is { } make ? make(task) : Result.Failure(TaskWindowUnavailable)),
             // Task 5016d533: the line menus' "Copy link", as markdown for a pull request or an issue. The link is the web form
             // (TaskLink.Web), the one GitHub keeps; clicked, it opens the task in Deskbar through the deskbar: protocol.
             ["link", var id] => service.Board.Find(id).Match(t => Said(TaskLink.Markdown(t.Id)), ControlReply.Fail),

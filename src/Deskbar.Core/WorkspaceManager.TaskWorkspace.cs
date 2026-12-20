@@ -56,9 +56,25 @@ public sealed partial class WorkspaceManager
     /// page in. Fails when the workspace cannot be made; a group made for it is then taken apart again.
     /// </summary>
     /// <param name="title">The task's title, which names the workspace.</param>
-    public Result<Workspace> NewThrowawayBesideCurrent(string title)
+    public Result<Workspace> NewThrowawayBesideCurrent(string title) =>
+        NewThrowaway(title, WorkspaceInFront(), () => BesideCurrent().Index);
+
+    /// <summary>
+    /// A new throwaway workspace for a task's OWN WORKSPACE (Deskbar task 683b662c, TaskItem.OwnWorkspace): the same as
+    /// <see cref="NewThrowawayBesideCurrent"/>, but right below <paramref name="anchor"/>, the task's own workspace, and in
+    /// its group (one made for it when it has none), whichever desktop is in front. An anchor that names no workspace
+    /// (a task on none, or one deleted since) falls back to below the workspace in front. Nothing moves and nothing
+    /// switches: the caller brings the task's windows in.
+    /// </summary>
+    public Result<Workspace> NewThrowawayBelow(Guid anchor, string title) =>
+        State.Workspaces.TryFirst(w => w.Id == anchor) is { HasValue: true } found
+            ? NewThrowaway(title, found, () => State.Workspaces.Select((w, i) => (w.Id, i)).Where(x => x.Id == anchor).Select(x => x.i + 1).DefaultIfEmpty(State.Workspaces.Count).First())
+            : NewThrowawayBesideCurrent(title);
+
+    // The two doors' one body: `front` is the workspace the new one goes below and takes its group and settings from (the
+    // one in front, or a task's own); `index` says where it goes, read after step 1, which may have persisted a new state.
+    Result<Workspace> NewThrowaway(string title, Maybe<Workspace> front, Func<int> index)
     {
-        var front = WorkspaceInFront();
         var name = BreakOutName.For(title, "Task", State.Workspaces.Select(w => w.Name));
         // Step 1: the group, made only when the workspace in front is in none.
         var madeGroup = front.HasValue && front.Value.GroupId is null;
@@ -67,10 +83,10 @@ public sealed partial class WorkspaceManager
             : Result.Success(front.HasValue ? front.Value.GroupId : null);
         if (group.IsFailure) return Result.Failure<Workspace>(group.Error);
         // Step 2, read after step 1, which may have persisted a new state.
-        var (index, _, _) = BesideCurrent();
+        var at = index();
         trace?.Invoke($"task workspace: '{name}' below '{front.Map(w => w.Name).GetValueOrDefault("an unnamed desktop")}'" +
                       (madeGroup ? ", grouping it" : ""));
-        var made = InsertWorkspace(name, index, group.Value)
+        var made = InsertWorkspace(name, at, group.Value)
             .Map(workspace => TakeSettings(workspace, front))
             .Map(workspace => MarkThrowaway(workspace, front));
         // A group made for a workspace that never came is undone: the one in front leaves it, which dissolves it.

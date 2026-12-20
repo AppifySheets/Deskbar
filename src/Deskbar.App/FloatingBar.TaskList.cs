@@ -687,7 +687,7 @@ public partial class FloatingBar
     internal static IReadOnlyList<TaskLine> Lines(TaskBoard board, Func<Guid, Maybe<string>> workspaceName,
         Func<Guid, Brush?> colour, Func<string, Maybe<nint>> sessionWindow, Func<TaskItem, Maybe<string>>? goalTitle = null,
         Func<TaskItem, TaskDelivery>? delivery = null, Func<TaskItem, bool>? opensSession = null,
-        Func<Guid, Maybe<string>>? machineOf = null) =>
+        Func<Guid, Maybe<string>>? machineOf = null, Func<TaskItem, Maybe<int>>? ownWorkspaceOffer = null) =>
         // A snoozed task is off the bar until it comes back (task 6da8d7eb, TaskItem.SnoozedUntil); the tasks panel's
         // "Snoozed" filter is where it can be found meanwhile.
         // So is a task waiting for its "Close when finished" (Deskbar task 4283d685, TaskItem.AwaitsFinishedClose): out of
@@ -736,6 +736,11 @@ public partial class FloatingBar
             // the line menu offers "Sort it out" or "Sort it out again" only where SortOutSession.MenuText says so.
             SortingOut = t.SortingOut,
             SortOutMenuText = SortOutSession.MenuText(t).GetValueOrDefault(),
+            // The own workspace offer's window count (Deskbar task 683b662c), null while the line offers none.
+            OwnWorkspaceOffer = (ownWorkspaceOffer?.Invoke(t) ?? Maybe<int>.None).Map(n => (int?)n).GetValueOrDefault(),
+            // Only while it still exists (review of this change): one emptied by hand reads as none, so the menu offers
+            // to make one rather than to go to a workspace that is gone.
+            HasOwnWorkspace = t.OwnWorkspace.Bind(workspaceName).HasValue,
         }).ToArray();
 
     // SUBTASKS UNDER THEIR PARENT (follow-up to the subtasks spec; Petre's screenshot of "↳ test1" four lines above its
@@ -1357,7 +1362,12 @@ public partial class FloatingBar
                 // Asked only of the lines the bar keeps (NeedsYou): the others are dropped below, so their folders and
                 // transcripts are not looked up on every paint (task 6a57f59b review).
                 OpensClaudeSession is { } opens ? t => t.Assignee.IsMe && opens(t) : null,
-                MachineOf)
+                MachineOf,
+                // The own workspace offers (Deskbar task 683b662c), read once for this draw, kept only for the lines the
+                // bar keeps, as above.
+                OwnWorkspaceOffers?.Invoke() is { Count: > 0 } offers
+                    ? t => t.Assignee.IsMe && offers.TryGetValue(t.Id, out var count) ? count : Maybe<int>.None
+                    : null)
             .ToArray();
         var mine = everyLine.Where(NeedsYou).ToArray();
         // The tasks panel's "Subtasks" checkbox applies here too (task 173ef268; Petre, with a screenshot of the bar's
@@ -1743,6 +1753,46 @@ public partial class FloatingBar
                 ToolTip = TaskRepeats.MarkTip(label, line.NextRun, line.RepeatModel ?? TaskRepeat.DefaultModel, DateTimeOffset.Now),
             }];
 
+    // THE OWN WORKSPACE OFFER (Deskbar task 683b662c; Petre picked B from the mockup, "you ask, bar offers at 3"). A
+    // second exception to NOTHING RIGHT OF THE TITLE below, picked from the same kind of mockup: once a task has
+    // OwnWorkspace.OfferAt windows of its own and no own workspace, its line carries a small chip, "3 windows · own
+    // workspace", whose click makes it (MakeOwnWorkspace, the line menu's item) and whose x hides the offer for this task
+    // for good (TaskService.HideOwnWorkspaceOffer). Nothing moves until he clicks. Empty for a line that offers none, and
+    // for a line in its undo window.
+    IReadOnlyList<UIElement> OwnWorkspaceOfferOf(TaskLine line)
+    {
+        if (line.OwnWorkspaceOffer is not { } count || line.Closing || MakeOwnWorkspace is not { } make) return [];
+        var words = new TextBlock
+        {
+            Text = OwnWorkspace.OfferText(count), FontSize = Text(7.5), Foreground = TaskOfferInk,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var accept = TaskButton("Own workspace", words, () => Dispatcher.BeginInvoke(() => make(line.Id),
+                System.Windows.Threading.DispatcherPriority.Input),
+            "Give this task a workspace of its own, below its workspace, and move its windows there", ignoredWhen: TaskClickIgnored);
+        var dismiss = TaskButton("Hide the offer", new TextBlock
+            {
+                Text = "\uE711", FontFamily = IconFont, FontSize = Text(7), Foreground = TaskOfferInk,
+                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(5, 0, 0, 0),
+            },
+            () => taskService?.HideOwnWorkspaceOffer(line.Id), "Don't offer this task a workspace of its own again",
+            ignoredWhen: TaskClickIgnored);
+        return [new Border
+        {
+            Tag = "task-own-workspace-offer",
+            Background = TaskOfferFill,
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(7, 0, 5, 1),
+            Margin = new Thickness(4, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { accept, dismiss } },
+        }];
+    }
+
+    // The offer chip's colours: the mockup's warm yellow, with dark ink so it reads on any lane. Frozen (statics).
+    static readonly Brush TaskOfferFill = Frozen(0xFF, 0xFF, 0xD1, 0x5C);
+    static readonly Brush TaskOfferInk = Frozen(0xFF, 0x3A, 0x2A, 0x00);
+
     // One task's line: a button the width of the list, so a click anywhere on it goes to the task.
     Button TaskLineButton(TaskLine line)
     {
@@ -1758,7 +1808,7 @@ public partial class FloatingBar
         // recurring task (task 0b78269e, Task 9; Petre picked it from a mockup). It is a fact about the task, not a
         // control or a flag, and the title's weight cannot say it. It takes the Right slot: a glyph's width, beside the
         // title's first row, so the chip and the title keep their rules. A plain task hands the slot nothing, as before.
-        var face = new TaskLineFace(LeftOf(line).ToList(), TitleOrEditor(line), RepeatMarkOf(line), WorkspaceChipButton(line),
+        var face = new TaskLineFace(LeftOf(line).ToList(), TitleOrEditor(line), [.. RepeatMarkOf(line), .. OwnWorkspaceOfferOf(line)], WorkspaceChipButton(line),
             WorkspaceDot(line), null);
         // A closed line in its undo window is dimmed, all but its Undo, which is the one thing on it to press.
         if (line.Closing)
@@ -3342,6 +3392,15 @@ internal sealed record TaskLine(Guid Id, string Title, string Detail, TaskStatus
 
     /// <summary>Whether the task is evergreen (Deskbar task 8e5b3ab2, TaskItem.Evergreen): the line menu's checked "Evergreen".</summary>
     public bool Evergreen { get; init; }
+
+    /// <summary>
+    /// The number of the task's own windows while its line offers it a workspace of its own (Deskbar task 683b662c,
+    /// TasksBoard.OwnWorkspaceOffer), drawn as the offer chip; null while it offers none.
+    /// </summary>
+    public int? OwnWorkspaceOffer { get; init; }
+
+    /// <summary>Whether the task has an own workspace (TaskItem.OwnWorkspace): the line menu's item then says "Go to own workspace".</summary>
+    public bool HasOwnWorkspace { get; init; }
 
     /// <summary>
     /// Whether the line menu's Open Claude can open anything (task 6a57f59b): a Claude task whose session to go to runs or

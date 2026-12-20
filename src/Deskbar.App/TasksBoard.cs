@@ -762,6 +762,8 @@ public sealed partial class TasksBoard : IDisposable
             OpenWindow = id => OpenWindow(id),
             // "Open in a new workspace" (Deskbar task fdbc8832): the task's page in a new throwaway workspace (OpenInNewWorkspace).
             OpenInNewWorkspace = id => OpenInNewWorkspace(id),
+            // "Own workspace" (Deskbar task 683b662c, TasksBoard.OwnWorkspace.cs).
+            MakeOwnWorkspace = id => MakeOwnWorkspace(id),
             ShowStats = ShowStats,
             OpenFromStats = OpenFromStats,
             // "Subtask of" in a subtask's thread and "Open parent" in its line's menu (task 54b39c4c).
@@ -1302,7 +1304,10 @@ public sealed partial class TasksBoard : IDisposable
         // Where the window belongs: the task's workspace (task 6fd73502, see WHERE THEY OPEN above), read from the board
         // now, so a task moved to another workspace since its window opened brings the window along on the next open. A
         // reopened window goes back to the workspace it was left on, while that workspace still exists.
+        // A task with an own workspace that still exists (Deskbar task 683b662c, TasksBoard.OwnWorkspace.cs) opens its
+        // window there, over both the task's workspace and the one a reopened window was left on.
         var home = into.HasValue ? into
+            : OwnWorkspaceOf(task.Value) is { HasValue: true } own ? own
             : restore is { Workspace: { } left } && manager.State.Workspaces.Any(w => w.Id == left)
                 ? Maybe<Guid>.From(left)
                 : task.Value.WorkspaceId;
@@ -4587,6 +4592,12 @@ internal sealed partial record TasksWindowActions(
     /// in front (TasksBoard.OpenInNewWorkspace). None, the menu item and the buttons do not show.
     /// </summary>
     public Action<Guid>? OpenInNewWorkspace { get; init; }
+
+    /// <summary>
+    /// "Own workspace" (Deskbar task 683b662c): the task's windows gathered in a workspace of its own below its workspace
+    /// (TasksBoard.MakeOwnWorkspace). None, the menu item does not show.
+    /// </summary>
+    public Action<Guid>? MakeOwnWorkspace { get; init; }
     /// <summary>The toolbar's Stats switch (task 521d2b07): the Stats view in place of the List or the Matrix (TasksBoard.ShowStats).</summary>
     public Action? ShowStats { get; init; }
 
