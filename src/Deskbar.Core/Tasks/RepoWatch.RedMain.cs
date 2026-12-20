@@ -125,6 +125,10 @@ public static partial class RepoWatch
     static bool CanOwn(TaskBoard board, Guid id) =>
         board.Tasks.FirstOrDefault(t => t.Id == id) is { } task && Flying(task) && !task.IsSnoozed;
 
+    // A task that is still work to do: on the board, open and not Done (a fix task Deskbar made is awaited while this holds).
+    static bool Unfinished(TaskBoard board, Guid id) =>
+        board.Tasks.FirstOrDefault(t => t.Id == id) is { IsOpen: true } task && task.Status != TaskStatus.Done;
+
     static bool IsFlying(TaskBoard board, Guid id) => board.Tasks.FirstOrDefault(t => t.Id == id) is { } task && Flying(task);
 
     static string Short(string sha) => sha[..Math.Min(7, sha.Length)];
@@ -421,7 +425,17 @@ public static partial class RepoWatch
                 return new(carried with { Owner = Maybe<Guid>.None, Awaits = culprit.Value.TaskId }, [], breakers);
             // A sharer (report #139) comes before the waiting tasks: it already works on main's red.
             var sharer = carried.Sharers.Where(id => CanOwn(board, id)).Select(id => (Guid?)id).FirstOrDefault();
-            var heir = culprit.HasValue ? culprit.Value.TaskId : sharer ?? carried.Told.FirstOrDefault(s => CanOwn(board, s.TaskId))?.TaskId;
+            // THE FIX TASK DESKBAR STARTED (task adf1e10d, FixTasksWanted) comes after the culprit and a sharer, which know
+            // the merge, and before the tasks told to wait, which were told to push nothing about it. Its session takes a
+            // minute or so to join: until then it is awaited (Awaits), so neither a waiting task nor the first new failure
+            // (FailureRoles) takes the fix from under it. One that was closed or marked Done is not awaited any more, and
+            // no second one is made for the same red main (FixTask stays set).
+            var fixTask = carried.FixTask.Where(id => Unfinished(board, id));
+            var fixer = fixTask.Where(id => CanOwn(board, id));
+            if (culprit.HasNoValue && sharer is null && fixTask.HasValue && fixer.HasNoValue)
+                return new(carried with { Owner = Maybe<Guid>.None, Awaits = fixTask.Value }, [], breakers);
+            var heir = culprit.HasValue ? culprit.Value.TaskId
+                : sharer ?? (fixer.HasValue ? fixer.Value : carried.Told.FirstOrDefault(s => CanOwn(board, s.TaskId))?.TaskId);
             if (heir is not { } next) return new(carried with { Owner = Maybe<Guid>.None, Awaits = Maybe<Guid>.None }, [], breakers);
             var inherited = carried with
             {
@@ -432,6 +446,9 @@ public static partial class RepoWatch
             };
             var heirText = culprit.HasValue
                 ? $"Main is still red: {RedWords(inherited)}, and {BrokeWords(culprit.Value.Merge)}, so you own its fix. {OwnerDuty(head.Branch)}"
+                : fixer.HasValue && fixer.Value == next
+                ? $"Main is red: {RedWords(inherited)}. Deskbar started your task to fix it, since no task could own the fix, and your "
+                  + $"task owns it now. {OwnerDuty(head.Branch)}"
                 : $"Main is still red: {RedWords(inherited)}, and no task owns its fix any more, so you do now. {OwnerDuty(head.Branch)}";
             // The sharers left (report #139) keep their parts, so the heir leaves those to them.
             heirText += SharerWords(board, inherited) is { Length: > 0 } left ? $" Leave to {left} the failures its merge caused: it fixes that part." : "";
@@ -1132,6 +1149,12 @@ public sealed record RedMain(string Branch, string Since, ValueList<string> Chec
     /// "main is still red after your fix" per fix, however many polls see main red afterwards.
     /// </summary>
     public ValueList<string> Landed { get; init; } = [];
+
+    /// <summary>
+    /// The task Deskbar made and started to fix this red main because no task could own it (Deskbar task adf1e10d,
+    /// RepoWatch.FixTasksWanted): made once per red main, awaited (Awaits) until its session has joined, then the owner.
+    /// </summary>
+    public Maybe<Guid> FixTask { get; init; }
 }
 
 /// <summary>

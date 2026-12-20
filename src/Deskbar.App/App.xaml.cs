@@ -3875,6 +3875,11 @@ public partial class App : Application
         // the menus use (a session of the task listed by `claude agents`), and nothing runs while Claude sessions do not
         // keep their tasks.
         var actions = claudeActions;
+        // A red main nobody could own gets a fix task of its own (Deskbar task adf1e10d, RepoWatch.RedMainFixTask.cs): the
+        // task is made when the poll is applied, and its session starts here the quiet way `task subtask` starts one (no
+        // window, no message box), in the repo of the task it was filed beside. A failed start lands in its thread
+        // (SaidOnTask), and pickup can still start it later, since it is Claude's backlog task.
+        tasks!.RedMainFixStarts.Subscribe(fix => actions.SaidOnTask(fix.Task.Id, actions.Start(fix.Task, fix.Folder, Maybe<string>.None, quiet: true)));
         // Task c4e6d782: a session whose conversation no longer fits ("Autocompact is thrashing") is replaced the way the
         // session line's Clear replaces one: its sessions stopped and a fresh one started on the task.
         claudeSessions.ClearForTurnError = (task, sessionId, failed) => actions.ClearSession(task, sessionId, failed: failed);

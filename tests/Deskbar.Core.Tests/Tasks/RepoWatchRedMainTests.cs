@@ -284,6 +284,7 @@ public sealed class RepoWatchRedMainTests
             [Repository] = new RedMain("main", "bad0000001", ["build", "test"], "https://run/1", Now)
             {
                 Head = "bad0000002", Owner = owner, Held = "Main is red", Told = [new StoodDown(waiter, Pr2), new StoodDown(waiter, Pr3) { Merged = true }], Landed = [Pr1.Key], Sharers = [Guid.NewGuid()],
+                FixTask = Guid.NewGuid(),
             },
         };
 
@@ -1436,5 +1437,67 @@ public sealed class RepoWatchRedMainTests
         var main = RepoWatch.ParseRepository([Pr1], IncludeLegBesideAFailedLeg).Value[0].Main.Value;
 
         Assert.Contains(new MainCheck("test (ubuntu)", "https://x/plain", CheckState.Failed) { Commit = "code0001" }, main.Checks);
+    }
+
+    // A RED MAIN NOBODY CAN OWN GETS A FIX TASK (Deskbar task adf1e10d, RepoWatch.RedMainFixTask.cs). Main went red with no
+    // merge to blame and nothing failing yet: after the short grace a fix task is wanted, filed beside the task with a pull
+    // request there and started in its repo. Made, it is awaited (no failing pull request takes the fix from under it) and
+    // no second one is wanted; once its session has joined, the next poll makes it the owner and tells it so.
+    [Fact]
+    public void ARedMainNobodyCanOwnGetsAFixTaskThatOwnsItOnceItsSessionJoins()
+    {
+        var (board, ids) = Board(Pr1);
+        var seen = Poll(RepoWatchState.Empty, board, Open(Pr1, HeadChecks.Pending, RedMain)).State;
+        var state = seen with { LastSuccess = new Dictionary<string, DateTimeOffset> { [Repository] = Now } };
+        Assert.True(state.RedMains[Repository].Owner.HasNoValue);
+
+        // Within the grace a merge's follow or a pending pull request may still take it.
+        Assert.Empty(RepoWatch.FixTasksWanted(state, board, Now));
+        var later = Now + RepoWatch.FixTaskAfter;
+        var wanted = Assert.Single(RepoWatch.FixTasksWanted(state, board, later));
+        Assert.Equal(Repository, wanted.Repository);
+        Assert.Equal(ids[0], wanted.Anchor.Id);
+        Assert.Equal(@"C:\x", wanted.Folder);
+        Assert.Equal("Fix red main in AppifySheets/Deskbar", wanted.Title);
+        Assert.Contains("build failed on main at bad0000", wanted.Description);
+        Assert.Contains("in a pull request of its own off main", wanted.Description);
+
+        // Made: Claude's, related to the anchor, awaited, and wanted no more.
+        var fixId = Guid.NewGuid();
+        var made = board.AddRedMainFix(wanted.Title, wanted.Anchor.Id, later, fixId).Value;
+        Assert.Equal(Assignee.Claude, made.Task.Assignee);
+        Assert.Contains(ids[0], made.Task.Related);
+        var awaiting = RepoWatch.WithFixTask(state, Repository, fixId);
+        Assert.Equal(fixId, awaiting.RedMains[Repository].Awaits.Value);
+        Assert.Empty(RepoWatch.FixTasksWanted(awaiting, made.Board, later));
+
+        // Its session has not joined yet: Pr1 failing now does not take the fix, and the fix task stays awaited.
+        var failing = RepoWatch.Poll(awaiting, made.Board, Repository, [Open(Pr1, HeadChecks.Failure, RedMain)], later);
+        Assert.True(failing.State.RedMains[Repository].Owner.HasNoValue);
+        Assert.Equal(fixId, failing.State.RedMains[Repository].Awaits.Value);
+        Assert.DoesNotContain(failing.Nudges, n => n.TaskId == ids[0] && n.Text.Contains("so you do"));
+
+        // Joined: it owns the fix and is told so.
+        var joined = made.Board.Join(fixId, new TaskSession("sfix", @"C:\x", later, Maybe<DateTimeOffset>.None), later).Value;
+        var owned = RepoWatch.Poll(failing.State, joined, Repository, [Open(Pr1, HeadChecks.Failure, RedMain)], later.AddMinutes(1));
+        Assert.Equal(fixId, owned.State.RedMains[Repository].Owner.Value);
+        Assert.Contains("Deskbar started your task to fix it", Assert.Single(owned.Nudges, n => n.TaskId == fixId).Text);
+    }
+
+    // A fix task closed before main is green is not replaced: FixTask stays set, so nothing more is wanted for that red main.
+    [Fact]
+    public void AClosedFixTaskIsNotReplaced()
+    {
+        var (board, _) = Board(Pr1);
+        var seen = Poll(RepoWatchState.Empty, board, Open(Pr1, HeadChecks.Pending, RedMain)).State;
+        var fixId = Guid.NewGuid();
+        var made = board.AddRedMainFix("Fix red main", board.Tasks[0].Id, Now, fixId).Value;
+        var closed = made.Board.Close(fixId, Now).Value;
+        var state = RepoWatch.WithFixTask(seen, Repository, fixId) with { LastSuccess = new Dictionary<string, DateTimeOffset> { [Repository] = Now } };
+
+        var after = RepoWatch.Poll(state, closed, Repository, [Open(Pr1, HeadChecks.Pending, RedMain)], Now.AddMinutes(5));
+
+        Assert.True(after.State.RedMains[Repository].Awaits.HasNoValue);
+        Assert.Empty(RepoWatch.FixTasksWanted(after.State with { LastSuccess = state.LastSuccess.ToDictionary(kv => kv.Key, _ => Now.AddMinutes(5)) }, closed, Now.AddMinutes(5)));
     }
 }
