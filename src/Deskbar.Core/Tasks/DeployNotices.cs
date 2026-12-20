@@ -209,9 +209,12 @@ public static class DeployNotices
     public static IReadOnlyList<PullRequestLink> Recorded(TaskItem task) =>
         task.PullRequests.Concat(task.DeployPullRequests).DistinctBy(p => p.Key).ToArray();
 
-    // Whether the pull request has gone out as far as Deskbar knows (see SHIPPED above): a deploy pull request the
-    // repository watch saw end, unless GitHub says it closed without a merge; any other one merged by GitHub's answer.
-    static bool Shipped(TaskItem task, PullRequestLink link, IReadOnlyDictionary<string, PullRequestArrival> pullRequests) =>
+    /// <summary>
+    /// Whether the pull request has gone out as far as Deskbar knows (see SHIPPED above): a deploy pull request the
+    /// repository watch saw end, unless GitHub says it closed without a merge; any other one merged by GitHub's answer.
+    /// DeployRecipes.Unreported reads it too, so a recipe's match and the waits agree on a deploy pull request.
+    /// </summary>
+    public static bool Shipped(TaskItem task, PullRequestLink link, IReadOnlyDictionary<string, PullRequestArrival> pullRequests) =>
         task.DeployPullRequestsEnded.Contains(link.Key)
             ? !(pullRequests.TryGetValue(link.Key, out var told) && told.State == PullRequestState.Closed)
             : pullRequests.TryGetValue(link.Key, out var arrival) && arrival.State == PullRequestState.Merged;

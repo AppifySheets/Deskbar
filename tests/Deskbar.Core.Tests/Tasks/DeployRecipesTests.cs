@@ -1036,6 +1036,60 @@ public sealed class DeployRecipesTests : IDisposable
         Assert.Equal([$"watch nudge {second.Id}"], second.Wakes);
     }
 
+    // Deskbar-reports #157, as reported: the session handed over the redeploy of a merged stacks pull request with a recipe
+    // naming no commit. The page holds the code pull request, so the match reports that one, but the stacks pull request
+    // has no report, and DeployWaits still counts it. The match used to call the task finished and wake its session to
+    // close it, after which every question that mentioned a deploy was woken to check one. Now the match leaves it
+    // unfinished, says which deploy pull request is unreported, and the hand-over stands for DeployWaits' check.
+    [Fact]
+    public void A_match_with_a_merged_deploy_pull_request_unreported_does_not_finish_the_task()
+    {
+        using var watch = new Watch();
+        Assert.True(watch.Tasks.AddDeployPullRequest(watch.Id, Stacks).IsSuccess);
+        // The repository watch saw the stacks pull request merge (task 1565789d, DeployPullRequestsEnded).
+        watch.Tasks.Watched(new RepoWatchStep(RepoWatchState.Empty, []) { DeployEnded = [new DeployEnd(watch.Id, Stacks.Key)] });
+        Assert.True(watch.Tasks.Ask(watch.Id, "Redeploy the portal stack", "s1", deploy: true).IsSuccess);
+        Assert.True(watch.Tasks.SetDeployRecipe(watch.Id, [Page], Maybe<string>.None).IsSuccess);
+        watch.Pages[Page] = Body;
+        watch.GitHub[Portal.Key] = Holds;
+
+        watch.Start();
+        watch.Clock.AdvanceBy(TimeSpan.FromSeconds(1).Ticks);
+
+        var task = watch.Task;
+        Assert.IsType<DeployRecipeState.Matched>(task.DeployRecipe.Value.State);
+        Assert.Equal([Portal.Key], task.Deployed.Select(d => d.Key));
+        Assert.True(task.AwaitsDeploy);
+        Assert.Contains(task.Comments, c => c.ByDeskbar && c.Markdown.EndsWith("Marked deployed. Not done yet: no deploy is reported for stacks #12.", StringComparison.Ordinal));
+        // No finish nudge: the session is not told the task is done while DeployWaits still counts the stacks pull request.
+        Assert.Empty(watch.Wakes);
+        Assert.True(DeployWaits.WaitsOnDeploy(task, new Dictionary<string, PullRequestArrival>(), _ => false));
+
+        // The session's own report then covers it, and nothing waits any more.
+        Assert.True(watch.Tasks.MarkDeployed(watch.Id, "the portal runs 2026.11.29.14").IsSuccess);
+        Assert.Empty(DeployRecipes.Unreported(watch.Task, new Dictionary<string, PullRequestArrival>(), _ => false));
+        Assert.False(DeployWaits.WaitsOnDeploy(watch.Task, new Dictionary<string, PullRequestArrival>(), _ => false));
+    }
+
+    [Fact]
+    public void Unreported_counts_ended_deploy_pull_requests_unless_closed_unmerged()
+    {
+        var task = Work(Portal) with
+        {
+            Deployed = [new DeployedPullRequest(Portal.Key, Now, "seen")],
+            DeployPullRequests = [Stacks],
+        };
+        bool None(PullRequestLink _) => false;
+
+        // Open (never heard to end): nothing of it can run yet.
+        Assert.Empty(DeployRecipes.Unreported(task, new Dictionary<string, PullRequestArrival>(), None));
+        var ended = task with { DeployPullRequestsEnded = [Stacks.Key] };
+        Assert.Equal([Stacks], DeployRecipes.Unreported(ended, new Dictionary<string, PullRequestArrival>(), None));
+        Assert.Empty(DeployRecipes.Unreported(ended, new Dictionary<string, PullRequestArrival> { [Stacks.Key] = ClosedUnmerged }, None));
+        Assert.Empty(DeployRecipes.Unreported(ended with { Deployed = [.. ended.Deployed, new DeployedPullRequest(Stacks.Key, Now, "x")] },
+            new Dictionary<string, PullRequestArrival>(), None));
+    }
+
     [Fact]
     public void Unreported_counts_merged_and_unknown_pull_requests_of_every_repository_but_deskbars()
     {
