@@ -1276,7 +1276,11 @@ public sealed partial class TasksBoard : IDisposable
     /// passed it from task 2d3ccb8d until task bb7c200c, when that start stopped opening any window; the windows reopened
     /// at start use the same no-activation path (RestoreWindows). Every click on "Open in window" activates, as before.
     /// </param>
-    public Result OpenWindow(Guid id, bool activate = true) => OpenWindow(id, activate, restore: null);
+    // His touch (Deskbar task acca670c): an open by hand is stamped (TaskService.Opened), which puts the task on top of the
+    // Recent tab. Only this entry stamps: the private one below also reopens the windows of the last run at start, which
+    // he did not open now.
+    public Result OpenWindow(Guid id, bool activate = true) =>
+        OpenWindow(id, activate, restore: null).Tap(() => tasks.Opened(id));
 
     // OpenWindow, or with `restore` a window reopened at start where it was left (RestoreWindows, Deskbar task de17bc89):
     // its own place instead of the shared one, never cascaded, minimized again when it was, on the workspace it was on
@@ -1398,7 +1402,9 @@ public sealed partial class TasksBoard : IDisposable
             (NewThrowawayWorkspace is { } make
                 ? make(task.Value.Title)
                 : Result.Failure<Guid>("Opening a task in a new workspace is not available here."))
-            .Bind(workspace => OpenWindow(id, activate: true, restore: null, into: Maybe.From(workspace))), id);
+            .Bind(workspace => OpenWindow(id, activate: true, restore: null, into: Maybe.From(workspace)))
+            // His touch (Deskbar task acca670c), as the public OpenWindow stamps it.
+            .Tap(() => tasks.Opened(id)), id);
     }
 
     // REOPENED AT START (Deskbar task de17bc89, Petre: "open tasks should return to their places after deskbar is
@@ -2021,6 +2027,9 @@ public sealed partial class TasksBoard : IDisposable
         window.PaintSelection(selection.Current);
         Refresh();
         window.ScrollToSelected();
+        // His touch (Deskbar task acca670c): stamped last, so the inline redraw its save pulses comes after the panel is
+        // open on the task, never before (as TasksBoard.OpenPage).
+        tasks.Opened(id);
     }
 
     /// <summary>

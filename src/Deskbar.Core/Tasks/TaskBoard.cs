@@ -2018,6 +2018,16 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
                 : task with { Evergreen = false })
             : this;
 
+    // --- his opens (Deskbar task acca670c; TaskItem.Opened) ---------------------------------------------------------------
+
+    /// <summary>
+    /// Petre opened the task's page (Deskbar task acca670c; TaskItem.Opened): the time is kept, which puts the task on top
+    /// of the Inbox's Recent tab (InboxRecent.TouchedAt). A closed task is stamped too, since he did open it. Nothing else
+    /// changes: not UpdatedAt, not the adopted mark, since opening a task reads it and edits nothing.
+    /// </summary>
+    public Result<TaskBoard> Opened(Guid id, DateTimeOffset now) =>
+        Lookup(id).Map(task => task.Opened == Maybe.From(now) ? this : Replaced(task with { Opened = now }));
+
     // --- where its sessions start (server-first placement PR 3; TaskItem.StartOn) -------------------------------------------
 
     /// <summary>

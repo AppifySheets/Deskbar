@@ -617,6 +617,16 @@ public sealed record TaskItem(
     public Maybe<Guid> SleepsWithProject { get; init; }
 
     /// <summary>
+    /// When Petre last opened the task's page, or none (Deskbar task acca670c, Petre: "in the recent tab, give me an order
+    /// of items i interacted with, so the last one i interacted at the top"). Stamped by TaskBoard.Opened when a click opens
+    /// the task (its Inbox line, a bar line, a task link, its own window), never by a session or a redraw. The Recent tab
+    /// orders by his last touch (InboxRecent.TouchedAt): the latest of this, his own last comment and, for a task he added,
+    /// when he added it. Changing it never moves UpdatedAt (opening a task changes nothing about the work, and moving it
+    /// would cancel a standing stall ask). Stored as an optional `opened`; absent in a file means never opened.
+    /// </summary>
+    public Maybe<DateTimeOffset> Opened { get; init; }
+
+    /// <summary>
     /// Whether Petre pinned the task to the top of the Inbox (task be98c892, "add pinned tasks, which will always show at
     /// the top of the inbox"). While set, the Inbox draws the task's line in a "Pinned" section above every tab's own
     /// lines, on every tab, whatever state the task is in (InboxTabs.Split); its mark still says that state. Nothing else

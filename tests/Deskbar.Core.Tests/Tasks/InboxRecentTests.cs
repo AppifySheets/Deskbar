@@ -7,8 +7,8 @@ namespace Deskbar.Core.Tests.Tasks;
 
 // The Inbox's Recent tab (InboxRecent, Deskbar task 21476d41): the tasks Petre added in the last week, newest first, under
 // a caption per day, and the flag that keeps the tasks a session files out of it (TaskItem.FiledBySession). Since task
-// 2a38121c the tab is ordered by activity: running lines on top whatever their age, then questions, then the rest by
-// their latest activity (added, state change, his comment), which is also the time the line shows.
+// acca670c the tab is one list by Petre's last touch (InboxRecent.TouchedAt): when he added the task, his last comment,
+// when he last opened its page (TaskItem.Opened). What a session does (it runs, asks, finishes) moves nothing.
 public sealed class InboxRecentTests : IDisposable
 {
     // A zone two hours ahead of UTC, so "today" is decided by the local calendar and not by UTC's.
@@ -27,10 +27,14 @@ public sealed class InboxRecentTests : IDisposable
     // A line for a task made at `created`, in the section the other tabs put it in, with the mark and state time given
     // (a note's: the time it was made), and the comments given.
     InboxLine Line(DateTimeOffset created, InboxSection section = InboxSection.Someday, bool filed = false, bool nested = false,
-        InboxMark mark = InboxMark.Note, DateTimeOffset? since = null, params TaskComment[] comments)
+        InboxMark mark = InboxMark.Note, DateTimeOffset? since = null, DateTimeOffset? opened = null, params TaskComment[] comments)
     {
         var task = new TaskItem(Guid.NewGuid(), "A task", Maybe<Guid>.None, TaskStatus.Backlog, "", Maybe<string>.None,
-            created, created, created, [], comments) { FiledBySession = filed };
+            created, created, created, [], comments)
+        {
+            FiledBySession = filed,
+            Opened = opened is { } at ? at : Maybe<DateTimeOffset>.None,
+        };
         tasks[task.Id] = task;
         return new InboxLine(task.Id, InboxTabs.TabOf(section), section, mark, since ?? created, nested, false) { Group = Maybe<Guid>.None };
     }
@@ -75,58 +79,42 @@ public sealed class InboxRecentTests : IDisposable
         Assert.Equal([InboxSection.AddedToday, InboxSection.AddedYesterday, InboxSection.AddedEarlier], view.Recent.Select(l => l.Section));
     }
 
-    // Petre (task 2a38121c): "if it asked me a question 10 minutes ago and there's something else that's currently
-    // running, currently running goes to the top, doesn't matter if it was added a month ago".
+    // Petre (task acca670c) picked "One list by my last touch": a running line and a question lead nothing. A month-old
+    // task whose session runs or asks, untouched since, is not in the tab at all; one he opened a while ago sits where
+    // that open puts it, below what he touched since.
     [Fact]
-    public void Running_lines_lead_whatever_their_age_then_questions_then_the_rest()
+    public void Running_and_asking_lines_take_their_place_by_his_touch_only()
     {
         var fresh = Line(Now.AddMinutes(-1));
-        var question = Line(Now.AddDays(-3), InboxSection.Questions, mark: InboxMark.Asks, since: Now.AddMinutes(-10));
-        var running = Line(Now.AddDays(-30), InboxSection.WorkingNow, mark: InboxMark.Working, since: Now.AddHours(-2));
-        var filedRunning = Line(Now.AddDays(-40), InboxSection.WorkingNow, filed: true, mark: InboxMark.Working, since: Now.AddMinutes(-5));
+        var runningOpened = Line(Now.AddDays(-30), InboxSection.WorkingNow, mark: InboxMark.Working, since: Now.AddSeconds(-5),
+            opened: Now.AddHours(-2));
+        var askedUntouched = Line(Now.AddDays(-30), InboxSection.Questions, mark: InboxMark.Asks, since: Now.AddMinutes(-1));
+        var runningUntouched = Line(Now.AddDays(-30), InboxSection.WorkingNow, mark: InboxMark.Working, since: Now.AddSeconds(-1));
 
-        var view = Recent(fresh, question, running, filedRunning);
+        var view = Recent(runningOpened, askedUntouched, runningUntouched, fresh);
 
-        Assert.Equal([filedRunning.Id, running.Id, question.Id, fresh.Id], view.Recent.Select(l => l.Id));
-        Assert.Equal([InboxSection.WorkingNow, InboxSection.WorkingNow, InboxSection.Questions, InboxSection.AddedToday],
-            view.Recent.Select(l => l.Section));
+        Assert.Equal([fresh.Id, runningOpened.Id], view.Recent.Select(l => l.Id));
+        Assert.Equal(Now.AddHours(-2), view.Recent[1].Since);
+        Assert.Equal(InboxSection.AddedToday, view.Recent[1].Section);
     }
 
-    // Task 03b603f9 ("put working and pending at the top ... and in recents too"): a start in flight leads the tab, then the
-    // running lines, then a start the cap holds, then questions, however old the task and whoever filed it.
+    // "the last one i interacted at the top": opening a task's page is a touch, and the latest one leads.
     [Fact]
-    public void Starting_running_and_slot_waiting_lines_lead_the_tab()
+    public void Opening_a_task_puts_it_on_top_and_dates_its_line()
     {
-        var question = Line(Now.AddDays(-1), InboxSection.Questions, mark: InboxMark.Asks, since: Now.AddMinutes(-1));
-        var queued = Line(Now.AddDays(-20), InboxSection.WaitingForSlot, filed: true, mark: InboxMark.WaitsForSlot, since: Now.AddMinutes(-30));
-        var running = Line(Now.AddDays(-30), InboxSection.WorkingNow, mark: InboxMark.Working, since: Now.AddHours(-2));
-        var added = Line(Now.AddSeconds(-5), InboxSection.Starting, mark: InboxMark.NotStarted);
-        // A month-old subtask drawn under a starting parent wears its section, yet is not starting itself: not in the tab.
-        var underIt = Line(Now.AddDays(-30), InboxSection.Starting, filed: true, nested: true, mark: InboxMark.NotStarted);
+        var addedJustNow = Line(Now.AddMinutes(-10));
+        var openedJustNow = Line(Now.AddDays(-20), opened: Now.AddMinutes(-1));
+        var openedYesterday = Line(Now.AddDays(-20), opened: Now.AddDays(-1));
+        var openedLongAgo = Line(Now.AddDays(-20), opened: Now.AddDays(-9));
 
-        var view = InboxRecent.With(new InboxView(true, [question, queued, running, added, underIt]),
-            id => tasks.TryGetValue(id, out var task) ? task : Maybe<TaskItem>.None, Now, Zone, starting: t => t.Id == added.Id);
+        var view = Recent(openedLongAgo, addedJustNow, openedYesterday, openedJustNow);
 
-        Assert.Equal([added.Id, running.Id, queued.Id, question.Id], view.Recent.Select(l => l.Id));
-        Assert.Equal([InboxSection.Starting, InboxSection.WorkingNow, InboxSection.WaitingForSlot, InboxSection.Questions],
-            view.Recent.Select(l => l.Section));
+        Assert.Equal([openedJustNow.Id, addedJustNow.Id, openedYesterday.Id], view.Recent.Select(l => l.Id));
+        Assert.Equal(Now.AddMinutes(-1), view.Recent[0].Since);
+        Assert.Equal([InboxSection.AddedToday, InboxSection.AddedToday, InboxSection.AddedYesterday], view.Recent.Select(l => l.Section));
     }
 
-    // "tasks that have a question should go to the top and change their time mark to now": a task added a month ago that
-    // asked this morning is in Recent, dated by its question; one that asked eight days ago is not.
-    [Fact]
-    public void A_question_dates_the_line_by_when_it_was_asked()
-    {
-        var asked = Line(Now.AddDays(-30), InboxSection.Questions, mark: InboxMark.Asks, since: Now.AddMinutes(-3));
-        var stale = Line(Now.AddDays(-30), InboxSection.Questions, mark: InboxMark.Asks, since: Now.AddDays(-8));
-
-        var line = Recent(asked, stale).Recent.Single();
-
-        Assert.Equal(asked.Id, line.Id);
-        Assert.Equal(Now.AddMinutes(-3), line.Since);
-    }
-
-    // "or what i added a comment to": his comment is activity, and becomes the line's time; a session's comment is not his.
+    // His comment (an answer included) is a touch and becomes the line's time; a session's comment is not his.
     [Fact]
     public void His_comment_brings_a_task_back_and_is_its_time()
     {
@@ -141,14 +129,17 @@ public sealed class InboxRecentTests : IDisposable
         Assert.Equal(InboxSection.AddedToday, view.Recent[0].Section);
     }
 
-    // A state change is activity too: a task added days ago that finished a minute ago sits above one added an hour ago.
+    // A state change is not his touch: a task added days ago that finished a minute ago stays where his own touch puts it.
     [Fact]
-    public void The_lines_state_time_counts_as_activity()
+    public void The_lines_state_time_does_not_move_it()
     {
         var addedAnHourAgo = Line(Now.AddHours(-1));
         var finishedJustNow = Line(Now.AddDays(-4), InboxSection.Finished, mark: InboxMark.Finished, since: Now.AddMinutes(-1));
 
-        Assert.Equal([finishedJustNow.Id, addedAnHourAgo.Id], Recent(addedAnHourAgo, finishedJustNow).Recent.Select(l => l.Id));
+        var view = Recent(addedAnHourAgo, finishedJustNow);
+
+        Assert.Equal([addedAnHourAgo.Id, finishedJustNow.Id], view.Recent.Select(l => l.Id));
+        Assert.Equal(Now.AddDays(-4), view.Recent[1].Since);
     }
 
     [Fact]
@@ -159,13 +150,54 @@ public sealed class InboxRecentTests : IDisposable
         Assert.Equal(InboxSection.AddedToday, Recent(ahead).Recent.Single().Section);
     }
 
+    // Filing is the session's touch, not his: a task a session filed is out until he opens it or writes to it.
     [Fact]
-    public void Tasks_a_session_filed_are_left_out()
+    public void Tasks_a_session_filed_are_left_out_until_he_touches_them()
     {
         var mine = Line(Now.AddMinutes(-5));
         var filed = Line(Now.AddMinutes(-1), filed: true);
+        var filedOpened = Line(Now.AddDays(-3), filed: true, opened: Now.AddMinutes(-3));
 
-        Assert.Equal([mine.Id], Recent(mine, filed).Recent.Select(l => l.Id));
+        Assert.Equal([filedOpened.Id, mine.Id], Recent(mine, filed, filedOpened).Recent.Select(l => l.Id));
+    }
+
+    // A task waiting on others (71acc6ac) is out of view until they answer, even right after he opened it.
+    [Fact]
+    public void A_task_waiting_on_others_stays_out_even_when_opened()
+    {
+        var mine = Line(Now.AddMinutes(-5));
+        var waits = Line(Now.AddDays(-2), InboxSection.WaitingOnOthers, opened: Now.AddMinutes(-1));
+
+        Assert.Equal([mine.Id], Recent(mine, waits).Recent.Select(l => l.Id));
+    }
+
+    // TaskBoard.Opened stamps the time and nothing else: UpdatedAt stays, so a standing stall ask is not cancelled.
+    [Fact]
+    public void Opening_stamps_the_time_and_leaves_updated_alone()
+    {
+        var id = Guid.NewGuid();
+        var board = TaskBoard.Empty.AddNote("Mine", Maybe<Guid>.None, Now.AddDays(-2), id).Value.Item1;
+
+        var opened = board.Opened(id, Now).Value.Tasks.Single();
+
+        Assert.Equal(Now, opened.Opened.Value);
+        Assert.Equal(Now.AddDays(-2), opened.UpdatedAt);
+        Assert.True(board.Opened(Guid.NewGuid(), Now).IsFailure);
+    }
+
+    [Fact]
+    public void The_open_time_survives_a_save_and_a_load()
+    {
+        var opened = new TaskItem(Guid.NewGuid(), "Opened", Maybe<Guid>.None, TaskStatus.Backlog, "", Maybe<string>.None,
+            Now, Now, Now, [], []) { Opened = Now.AddMinutes(-7) };
+        var never = opened with { Id = Guid.NewGuid(), Opened = Maybe<DateTimeOffset>.None };
+        var store = new JsonTaskStore(dir);
+
+        Assert.True(store.Save(new TaskBoard([opened, never])).IsSuccess);
+        var loaded = new JsonTaskStore(dir).Load().Value.Tasks;
+
+        Assert.Equal(Now.AddMinutes(-7), loaded.Single(t => t.Id == opened.Id).Opened.Value);
+        Assert.True(loaded.Single(t => t.Id == never.Id).Opened.HasNoValue);
     }
 
     [Fact]

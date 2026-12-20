@@ -1229,6 +1229,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // `task evergreen id on|off`. A Done task marked evergreen goes back In progress.
     public Result SetEvergreen(Guid id, bool on) => ApplyIfChanged(Board.SetEvergreen(id, on, now(), Zone));
 
+    /// <summary>Petre opened the task's page (Deskbar task acca670c): its Opened time, which orders the Recent tab.</summary>
+    public Result Opened(Guid id) => ApplyIfChanged(Board.Opened(id, now()));
+
     // Where the task's sessions start (server-first placement PR 3, TaskBoard.SetStartOn): a machine, a label, "here", or none.
     public Result SetStartOn(Guid id, Maybe<string> on) => ApplyIfChanged(Board.SetStartOn(id, on));
 

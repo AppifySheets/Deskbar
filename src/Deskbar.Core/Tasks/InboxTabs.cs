@@ -64,9 +64,9 @@ namespace Deskbar.Core.Tasks;
 // want to open the task i just added and i want to see them easily"), is another way of looking, like All: the lines of
 // the tasks he added in the last week, newest first, whichever tab each one's state puts it in (InboxRecent has the
 // rules). Its lines are copies kept apart in InboxView.Recent, so a line's own Tab is still one of the first three, and
-// All and the other counts are untouched. Since task 2a38121c it means recently ACTIVE (running lines first, then
-// questions, then the rest by latest activity: added, state change, his comment). The Pinned section does not come with
-// it: the tab's top is what is happening now, and a pin above it would take that place. Declared last, so it is the row's
+// All and the other counts are untouched. Since task acca670c it is one list by his last TOUCH (added, his comment, his
+// last open of the task's page), latest first; task 2a38121c's running-and-questions tiers are gone. The Pinned section
+// does not come with it: the tab's top is what he touched last, and a pin above it would take that place. Declared last, so it is the row's
 // last card and no other tab's place on the row (or in the Left / Right keys' walk) changes.
 public enum InboxTab { NeedsYou, Claude, Notes, All, Recent }
 
@@ -350,9 +350,9 @@ public static class InboxTabs
         InboxSection.Someday => ("Someday", "neither"),
         InboxSection.WaitingOnOthers => ("Waiting on others", "back when they answer"),
         InboxSection.Snoozed => ("Snoozed", "back when the snooze ends"),
-        // The Recent tab's days (task 21476d41): by the line's latest activity since task 2a38121c (it was when the task
-        // was added, hence the names), on the local clock. "Today", not "Added today": a task added last month that asked
-        // something this morning sits here too.
+        // The Recent tab's days (task 21476d41): by his last touch of the task since task acca670c (it was when the task
+        // was added, hence the names), on the local clock. "Today", not "Added today": a task added last month that he
+        // opened this morning sits here too.
         InboxSection.AddedToday => ("Today", ""),
         InboxSection.AddedYesterday => ("Yesterday", ""),
         InboxSection.AddedEarlier => ("Earlier", $"the last {InboxRecent.Days} days"),
