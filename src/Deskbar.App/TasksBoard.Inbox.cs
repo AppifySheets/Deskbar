@@ -189,13 +189,12 @@ public sealed partial class TasksBoard
     /// </summary>
     public void OpenPage(Guid id)
     {
+        // His touch (Deskbar task acca670c): the open is stamped, which puts the task on top of the Recent tab. Quietly
+        // (TaskService.Opened has why), so the one Refresh below draws it.
+        tasks.Opened(id);
         selection.Select(id);
         expanded.Add(id);
         Refresh();
-        // His touch (Deskbar task acca670c): the open is stamped, which puts the task on top of the Recent tab. LAST, after
-        // the thread is expanded: the stamp's save pulses TaskService.Changed, which redraws inline, and a redraw before
-        // expanded.Add saw the page's row folded and dropped the page, so a first click left the list showing (review).
-        tasks.Opened(id);
     }
 
     // Whether a waiting task's last word is Petre's reply, a comment or a prompt typed in its terminal (task 1500626c,

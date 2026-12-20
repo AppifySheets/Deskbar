@@ -1229,8 +1229,20 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // `task evergreen id on|off`. A Done task marked evergreen goes back In progress.
     public Result SetEvergreen(Guid id, bool on) => ApplyIfChanged(Board.SetEvergreen(id, on, now(), Zone));
 
-    /// <summary>Petre opened the task's page (Deskbar task acca670c): its Opened time, which orders the Recent tab.</summary>
-    public Result Opened(Guid id) => ApplyIfChanged(Board.Opened(id, now()));
+    /// <summary>
+    /// Petre opened the task's page (Deskbar task acca670c): its Opened time, which orders the Recent tab. Saved QUIETLY,
+    /// without the Changed pulse: the caller (TasksBoard.OpenPage, ShowTask, OpenWindow) is in the middle of drawing that
+    /// very open, and the pulse's inline Refresh was one redraw too many. Before the open had its thread expanded it closed
+    /// the page again; after it, it drew the page's chat twice over and lost its scroll place (CI on Deskbar #1494). The
+    /// caller's own redraw shows the new order; a window opened outside the panel shows it at the next pulse.
+    /// </summary>
+    public Result Opened(Guid id) => Board.Opened(id, now()).Tap(board =>
+    {
+        if (ReferenceEquals(board, Board)) return;
+        Board = board;
+        var saved = store.Save(Board);
+        if (saved.IsFailure) trace?.Invoke($"tasks: save failed: {saved.Error}");
+    });
 
     // Where the task's sessions start (server-first placement PR 3, TaskBoard.SetStartOn): a machine, a label, "here", or none.
     public Result SetStartOn(Guid id, Maybe<string> on) => ApplyIfChanged(Board.SetStartOn(id, on));

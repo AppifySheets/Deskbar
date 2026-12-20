@@ -2018,6 +2018,8 @@ public sealed partial class TasksBoard : IDisposable
         // THE PANEL OPENS FIRST: a hidden panel opens fresh (OpenFresh), which puts every filter back to its default,
         // "Current workspace" included, so filters let through before it were reset again and the task stayed hidden
         // (review of task acd76fbe). Let through after the open, they hold for the Refresh below.
+        // His touch (Deskbar task acca670c): stamped quietly (TaskService.Opened has why), so the Refresh below draws it.
+        tasks.Opened(id);
         selection.Select(id);
         Show();
         LetPastFilters(id);
@@ -2027,9 +2029,6 @@ public sealed partial class TasksBoard : IDisposable
         window.PaintSelection(selection.Current);
         Refresh();
         window.ScrollToSelected();
-        // His touch (Deskbar task acca670c): stamped last, so the inline redraw its save pulses comes after the panel is
-        // open on the task, never before (as TasksBoard.OpenPage).
-        tasks.Opened(id);
     }
 
     /// <summary>
