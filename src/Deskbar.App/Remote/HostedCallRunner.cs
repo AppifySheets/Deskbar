@@ -49,6 +49,10 @@ public sealed class HostedCallRunner : IDisposable
     static readonly TimeSpan RememberReplies = TimeSpan.FromHours(1);
     // How quiet the board must be before the mirror is sent: one burst of changes sends each task once.
     static readonly TimeSpan MirrorQuiet = TimeSpan.FromSeconds(2);
+    // How often every mirrored task is read again whether or not its record changed (Deskbar task 0a237a4a). Between sweeps
+    // a board change reads only the tasks whose TaskItem is a new instance; a sweep catches what a task's `task show` takes
+    // from the rest of the board (its order, its parent's or duplicate's title, its subtasks, the start queue's waitsToStart).
+    static readonly TimeSpan MirrorSweep = TimeSpan.FromMinutes(5);
 
     readonly TaskService tasks;
     readonly IRemoteLink link;
@@ -65,6 +69,11 @@ public sealed class HostedCallRunner : IDisposable
     // The task records last sent to each server, by server and task (UI thread only); a server's are emptied on each new
     // connection to it, so all go again.
     ImmutableDictionary<(Guid Server, Guid Task), string> mirrored = ImmutableDictionary<(Guid Server, Guid Task), string>.Empty;
+    // The TaskItem each mirrored task was read from last, by server and task (UI thread only), emptied with `mirrored`.
+    // The board is immutable and replaces only the tasks a change touches, so the same instance means the task itself did
+    // not change and its `task show` need not run again until the next sweep (Deskbar task 0a237a4a: every board change
+    // used to read every hosted task, about 1,000 `task show` calls an hour on the UI thread, in bursts of one per task).
+    ImmutableDictionary<(Guid Server, Guid Task), TaskItem> readFrom = ImmutableDictionary<(Guid Server, Guid Task), TaskItem>.Empty;
 
     // What a prepared call is: run these arguments, answer this at once (a repeat, a refusal), or drop it (too late).
     sealed record Prepared(Maybe<IReadOnlyList<string>> Args, Maybe<ControlReply> Answer);
@@ -110,11 +119,14 @@ public sealed class HostedCallRunner : IDisposable
             .Subscribe(arrived =>
             {
                 mirrored = mirrored.RemoveRange(mirrored.Keys.Where(k => arrived.Contains(k.Server)));
+                readFrom = readFrom.RemoveRange(readFrom.Keys.Where(k => arrived.Contains(k.Server)));
                 arrived.ToList().ForEach(server => Ask(server, applied.SeqOf(server)));
-                _ = MirrorTasks();
+                _ = MirrorTasks(sweep: true);
             }));
-        // Sample, not Throttle: a board that changes every second still sends the mirror every MirrorQuiet.
-        subscriptions.Add(tasks.Changed.Sample(MirrorQuiet, ui).ObserveOn(ui).Subscribe(changed => _ = MirrorTasks()));
+        // Sample, not Throttle: a board that changes every second still sends the mirror every MirrorQuiet. Only the tasks
+        // the change touched are read (readFrom); the sweep below reads the rest now and then.
+        subscriptions.Add(tasks.Changed.Sample(MirrorQuiet, ui).ObserveOn(ui).Subscribe(changed => _ = MirrorTasks(sweep: false)));
+        subscriptions.Add(Observable.Interval(MirrorSweep, ui).Subscribe(tick => _ = MirrorTasks(sweep: true)));
     }
 
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -297,37 +309,58 @@ public sealed class HostedCallRunner : IDisposable
     // Every task a hosted session of a connected server works for, or a start waits for, sent to that server as `task show`
     // prints it, when that text changed since it was last sent to it. The server answers the session's reads and its SessionStart
     // from it while this PC is away. Started on the UI thread; the texts are read through `run`, behind the gate.
-    async Task MirrorTasks()
+    // Each `task show` runs RemoteControl on the UI thread, so a task is read only when it could have changed: its TaskItem
+    // is a new instance since it was last read for this server (readFrom), or `sweep` asks for every task (the periodic
+    // sweep, a new connection). A board change that touched no hosted task reads nothing.
+    async Task MirrorTasks(bool sweep)
     {
         // One at a time (review of PR B): two runs interleaved could send an older text after a newer one. A run asked for
-        // while one is going runs once that one ends.
+        // while one is going runs once that one ends, as a sweep if any of the runs asked for meanwhile was one.
         if (!mirroring.Wait(0))
         {
-            Interlocked.Exchange(ref mirrorAgain, 1);
-            return;
+            Interlocked.Or(ref mirrorAgain, sweep ? AgainSweep : AgainChanged);
+            // The run may have released and read mirrorAgain between the Wait and the Or (its finally runs on a pool
+            // thread), which would leave the flag set with no run to see it. Try once more: still held means the run's
+            // finally has yet to read the flag; free means take the run here, with every request waiting.
+            if (!mirroring.Wait(0)) return;
+            sweep |= (Interlocked.Exchange(ref mirrorAgain, 0) & AgainSweep) != 0;
         }
         try
         {
             foreach (var server in OutboxServers())
             {
                 // Read on the UI thread: the board and the waiting starts live there.
-                var ids = await Observable.Start(() => tasks.Board.Tasks
+                // Each task is taken with the instance it is read from, recorded in readFrom once its text is read. A task
+                // that changes after this read is a new instance again, so the next run reads it once more.
+                var due = await Observable.Start(() => tasks.Board.Tasks
                     .Where(t => starts.WaitsFor(t.Id, server) || t.Sessions.Any(s => s.IsLive && s.Host.HasValue && s.Host.Value == server))
-                    .Select(t => t.Id)
+                    .Where(t => sweep || !readFrom.TryGetValue((server, t.Id), out var last) || !ReferenceEquals(last, t))
+                    .Select(t => (t.Id, Item: t))
                     .ToList(), ui);
-                foreach (var id in ids)
+                foreach (var (id, item) in due)
                 {
                     var shown = await run(["task", "show", id.ToString("D")]).ConfigureAwait(false);
                     if (shown.ExitCode != ControlReply.Ok) continue;
                     var changed = await Observable.Start(() =>
                     {
+                        readFrom = readFrom.SetItem((server, id), item);
                         if (mirrored.TryGetValue((server, id), out var last) && last == shown.Output) return false;
                         mirrored = mirrored.SetItem((server, id), shown.Output);
                         return true;
                     }, ui);
                     if (!changed) continue;
                     var sent = await link.ToServer(server, new HostedTask(id, shown.Output)).ConfigureAwait(false);
-                    if (sent.IsFailure) trace($"hosted calls: task {id} not mirrored to {server}: {sent.Error}");
+                    if (sent.IsFailure)
+                    {
+                        trace($"hosted calls: task {id} not mirrored to {server}: {sent.Error}");
+                        // Forget it was sent, so the next run reads and sends it again rather than waiting for a change or
+                        // the sweep (the record and the instance were both marked done before the send).
+                        await Observable.Start(() =>
+                        {
+                            mirrored = mirrored.Remove((server, id));
+                            readFrom = readFrom.Remove((server, id));
+                        }, ui);
+                    }
                 }
             }
         }
@@ -338,12 +371,16 @@ public sealed class HostedCallRunner : IDisposable
         finally
         {
             mirroring.Release();
-            if (Interlocked.Exchange(ref mirrorAgain, 0) == 1) ui.Schedule(() => _ = MirrorTasks());
+            var again = Interlocked.Exchange(ref mirrorAgain, 0);
+            if (again != 0) ui.Schedule(() => _ = MirrorTasks(sweep: (again & AgainSweep) != 0));
         }
     }
 
     readonly SemaphoreSlim mirroring = new(1, 1);
+    // The runs asked for while one was going, as flags: any (AgainChanged) and whether one of them was a sweep.
     int mirrorAgain;
+    const int AgainChanged = 1;
+    const int AgainSweep = 2;
 
     public void Dispose() => subscriptions.Dispose();
 }
