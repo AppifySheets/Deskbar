@@ -47,16 +47,52 @@ public static class MergeLoop
     static readonly Regex FailedLine = new(@"^FAILED (?<repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(?<n>\d+)\b.*$", RegexOptions.Compiled | RegexOptions.Multiline);
 
     /// <summary>
-    /// The repositories the loop covers: every "owner/name" the given tasks (one project's, open or closed) have a pull
-    /// request or a deploy pull request in, lower-cased, each once, sorted.
+    /// Every "owner/name" the given tasks (open or closed) have a pull request or a deploy pull request in, lower-cased,
+    /// each once, sorted. Not yet the loop's list: <see cref="Repositories(TaskBoard, IReadOnlyList{TaskProject}, TaskProject)"/>
+    /// keeps only those the project owns.
     /// </summary>
     public static IReadOnlyList<string> Repositories(IEnumerable<TaskItem> tasks) =>
-        tasks.SelectMany(t => t.PullRequests.Concat(t.DeployPullRequests))
-            .Select(p => p.Repository)
-            .Where(r => RepositoryShape.IsMatch(r))
+        tasks.SelectMany(RepositoriesOf)
             .Distinct()
             .Order(StringComparer.Ordinal)
             .ToArray();
+
+    // Deskbar task 20813a7f ("iam.ge assistant should not be merging deskbar prs"): the iam.ge project's loop listed
+    // appifysheets/deskbar because one iam.ge task once opened a Deskbar pull request, and its Run here merged Deskbar's
+    // pull requests. A repository a project's tasks only visited is not the project's to merge. So each repository
+    // belongs to the project (or projects, on a tie) whose tasks have the most pull requests there, counted as TASKS (a
+    // task with five pull requests in one repository counts once), and a project's loop covers only the repositories it
+    // owns. A repository no other project has tasks in stays with the project that has any, so nothing a project's
+    // tasks work in alone drops out.
+    /// <summary>
+    /// The repositories the loop covers for <paramref name="project"/>: of those its tasks have pull requests in
+    /// (<see cref="Repositories(IEnumerable{TaskItem})"/>), the ones no other project in <paramref name="projects"/> has
+    /// more tasks in. A tie keeps the repository in every tied project.
+    /// </summary>
+    public static IReadOnlyList<string> Repositories(TaskBoard board, IReadOnlyList<TaskProject> projects, TaskProject project)
+    {
+        // Tasks per repository, per project. Workspaces belong to one project at most (TaskProjects.Set refuses a second),
+        // so no task is counted for two projects. The asked-for project is added if the list does not hold it.
+        var perProject = projects.Append(project).DistinctBy(p => p.Id)
+            .Select(p => (p.Id, Counts: TaskProjects.Scope(board, p).Tasks
+                .SelectMany(t => RepositoriesOf(t).Distinct())
+                .GroupBy(r => r)
+                .ToDictionary(g => g.Key, g => g.Count())))
+            .ToArray();
+        var own = perProject.First(p => p.Id == project.Id).Counts;
+        return own
+            .Where(mine => perProject.All(other => other.Counts.GetValueOrDefault(mine.Key) <= mine.Value))
+            .Select(mine => mine.Key)
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+    }
+
+    // The repositories one task has a pull request or a deploy pull request in, lower-cased (PullRequestLink.Repository),
+    // only those shaped like owner/name.
+    static IEnumerable<string> RepositoriesOf(TaskItem task) =>
+        task.PullRequests.Concat(task.DeployPullRequests)
+            .Select(p => p.Repository)
+            .Where(r => RepositoryShape.IsMatch(r));
 
     /// <summary>
     /// The bash script: for each repository, every open pull request that is not a draft, oldest first, merged with Rebase

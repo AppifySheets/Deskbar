@@ -92,7 +92,7 @@ public partial class App
 
     /// <summary>
     /// Deskbar task e9aff00f: the project line's Merge loop. The project's assistant opens (OpenAssistant) with Deskbar's
-    /// card on its page: MergeLoop.Message over the repositories the project's tasks have pull requests in, written here
+    /// card on its page: MergeLoop.Message over the repositories the project owns (its tasks have the most pull requests in), written here
     /// with no model turn (ManagerActions.Post), its bash block drawn with Run here alone (TasksWindow.RunnerOf).
     /// </summary>
     Result MergeLoop(Guid project)
@@ -100,7 +100,9 @@ public partial class App
         if (!assistants.TryGetValue(project, out var assistant) || tasks is not { } service || manager is null)
             return Result.Failure(ClaudeActionsNotReady);
         if (manager.State.Projects.FirstOrDefault(p => p.Id == project) is not { } found) return Result.Failure("That project is gone.");
-        var repositories = Core.Tasks.MergeLoop.Repositories(TaskProjects.Scope(service.Board, found).Tasks);
+        // Only the repositories this project owns (Deskbar task 20813a7f): one its tasks merely visited stays with the
+        // project that works in it, so the iam.ge loop no longer merges Deskbar's pull requests.
+        var repositories = Core.Tasks.MergeLoop.Repositories(service.Board, manager.State.Projects, found);
         if (repositories.Count == 0) return Result.Failure(Core.Tasks.MergeLoop.NoRepositories(found.Name));
         // The card first, so the page OpenAssistant shows already has it.
         return assistant.Post(Core.Tasks.MergeLoop.Message(found.Name, repositories)).Bind(() => OpenAssistant(project));

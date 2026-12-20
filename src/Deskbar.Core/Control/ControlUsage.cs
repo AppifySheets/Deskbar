@@ -493,8 +493,8 @@ public static class ControlUsage
                 + "      Prints them; merges nothing (task merge-commands gives one repository's)"),
             new("project", "merge-loop <name>",
                 "the loop the Merge loop button on the project's line posts on its assistant's page: every open pull\n"
-                + "      request that is not a draft, in the repositories the project's tasks have pull requests in, merged\n"
-                + "      one at a time with Rebase and merge. Prints it; merges nothing"),
+                + "      request that is not a draft, in the repositories the project owns (those its tasks have the most pull\n"
+                + "      requests in), merged one at a time with Rebase and merge. Prints it; merges nothing"),
             new("project", "snooze <name> <when>|--weekends on|off|--wake",
                 "snooze a project with every open task under it, as its line's Snooze menu: until <when> (1h, 3h,\n"
                 + "      tomorrow, monday, or a time); --weekends on puts it to sleep every Saturday 00:00 to Monday 09:00;\n"
