@@ -316,6 +316,26 @@ public partial class TasksWindow
     internal static Run PriorityArrow() =>
         new("\u2191 ") { Foreground = PriorityInk, FontWeight = FontWeights.Bold, FontStyle = FontStyles.Normal };
 
+    // THE EVERGREEN MARK (Deskbar task 81c9650c, Petre: "always show that a task is evergreen on the list as well"). An
+    // evergreen task (Deskbar task 8e5b3ab2, TaskItem.Evergreen) said so only on its page's checkbox, in its menu and in
+    // its tile's tooltip, so on the list it read as an ordinary task whose tick had gone faint. Now its line's title
+    // opens with the evergreen glyph, the same Sync arrows its menu item wears (TaskMenuIcons.Evergreen), in the green
+    // of the page's ticked checkbox (EvergreenInk), the way a priority task's opens with the orange arrow (PriorityArrow).
+    // On the panel's and the bar's Inbox lines alike, always, not only under the pointer: it says what the task IS.
+    // Upright and normal weight whatever the title's own style; the tooltip on the glyph says what it means.
+    // `fontSize`: the glyph's size, a little under the title's so it sits inside the line box: 11 against the panel
+    // title's 13, and the bar passes its own, scaled with its text-size setting (FloatingBar.InboxBarTitle).
+    internal static Run EvergreenGlyph(double fontSize = 11) =>
+        new(TaskMenuIcons.Evergreen + " ")
+        {
+            Foreground = EvergreenInk, FontFamily = FloatingBar.IconFont, FontSize = fontSize,
+            FontWeight = FontWeights.Normal, FontStyle = FontStyles.Normal,
+            ToolTip = EvergreenMarkTip,
+        };
+
+    /// <summary>The evergreen glyph's tooltip on a list line (EvergreenGlyph).</summary>
+    internal const string EvergreenMarkTip = "Evergreen: this task is never done; close it from its menu";
+
     // The title: two rows at most, ending in "…" when it needs more (the task's page, a click away, shows it whole).
     /// <summary>
     /// The names of a task's other people as its line's title opens with them (Deskbar task 6808d744, TaskPeople.Label):
@@ -346,6 +366,8 @@ public partial class TasksWindow
         };
         // A priority task (Deskbar task 861bbb5a): a small orange arrow first (PriorityArrow).
         if (row.Priority) title.Inlines.Add(PriorityArrow());
+        // An evergreen task (Deskbar task 81c9650c): the green Sync glyph next (EvergreenGlyph).
+        if (row.Evergreen) title.Inlines.Add(EvergreenGlyph());
         if (row.Nested || row.ParentTitle is not null)
             title.Inlines.Add(new Run(row.Nested ? "↳ " : $"↳ {row.ParentTitle} › ") { Foreground = InboxLook.Ink3, FontWeight = FontWeights.Normal, FontStyle = FontStyles.Normal });
         // Who the other people are (Deskbar task 6808d744): their names in rose, the with-others colour, before the title.
