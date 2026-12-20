@@ -1430,6 +1430,7 @@ public class RemoteControlClaudeHookTests
         var manager = Started();
         var source = tasks.AddNote("Fix the strip", IdOf(manager, "iam.ge")).Value;
         Said(manager, "s1", @"C:\scratch\probe", "join", source.Id.ToString());
+        Editor(manager, 0x10, "TaskSpaces", "Deskbar");
 
         Assert.Equal(ControlReply.Ok, Said(manager, "s1", @"C:\scratch\probe", "later", "Rename the guard").ExitCode);
         Assert.Equal(ControlReply.Ok, Said(manager, "s2", Repo, "later", "Rename the strip").ExitCode);
@@ -1440,15 +1441,51 @@ public class RemoteControlClaudeHookTests
         Assert.Equal(TaskStatus.Backlog, Titled("Rename the guard").Status);
     }
 
-    // A session with no open task has nothing to link to: `later` still adds the plain note, as before.
+    // A session with no open task has nothing to link to: `later` still adds the plain note, as before, on the workspace
+    // its folder's editor window is in.
     [Fact]
     public void A_note_for_later_from_a_session_without_a_task_is_a_plain_note()
     {
         var manager = Started();
+        Editor(manager, 0x10, "TaskSpaces", "Deskbar");
 
         Assert.Equal(ControlReply.Ok, Said(manager, "s1", Repo, "later", "Rename the guard").ExitCode);
 
         Assert.Empty(Titled("Rename the guard").Related);
+        Assert.Equal(IdOf(manager, "Deskbar"), Titled("Rename the guard").WorkspaceId.Value);
+    }
+
+    // Deskbar task 017f912b: a subagent filed 25 tasks with its caller's session id mistyped, from a script running in
+    // %TEMP%. No window, no own task and no repo answered, and every task went on no workspace without a word. Now that
+    // is refused, nothing is filed, and the reply says what to check.
+    [Fact]
+    public void A_note_for_later_with_no_task_and_no_workspace_is_refused()
+    {
+        var manager = Started();
+        var source = tasks.AddNote("Read the reports", IdOf(manager, "iam.ge")).Value;
+        Said(manager, "s1", @"C:\repos\personalized-health", "join", source.Id.ToString());
+
+        // s1 mistyped as s7, run from a temp folder: neither names a workspace.
+        var reply = Said(manager, "s7", @"C:\Users\me\AppData\Local\Temp\filer", "later", "Help button: each page's own help");
+
+        Assert.NotEqual(ControlReply.Ok, reply.ExitCode);
+        Assert.Contains("--session", reply.Output);
+        Assert.DoesNotContain(tasks.Board.Tasks, t => t.Title == "Help button: each page's own help");
+    }
+
+    // The refusal is only for a session Deskbar knows no open task of: one working on a free task (no workspace) still
+    // files its follow-up, free like its source, from any folder.
+    [Fact]
+    public void A_note_for_later_from_a_session_on_a_free_task_is_still_filed()
+    {
+        var manager = Started();
+        var source = tasks.AddNote("Personal errand", Maybe<Guid>.None).Value;
+        Said(manager, "s1", @"C:\scratch\probe", "join", source.Id.ToString());
+
+        Assert.Equal(ControlReply.Ok, Said(manager, "s1", @"C:\scratch\probe", "later", "Pay the bill").ExitCode);
+
+        Assert.False(Titled("Pay the bill").WorkspaceId.HasValue);
+        Assert.Equal([source.Id], Titled("Pay the bill").Related);
     }
 
     // `task add` with --session is `later` with the script form's flags: the note keeps its flags and workspace and is
