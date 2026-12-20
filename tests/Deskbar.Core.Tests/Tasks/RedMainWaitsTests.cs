@@ -90,6 +90,36 @@ public sealed class RedMainWaitsTests
     }
 
     [Fact]
+    public void A_green_pull_request_of_the_fixer_in_another_repository_is_not_named_as_the_fix()
+    {
+        var elsewhere = new PullRequestLink("AppifySheets", "Deskbar", 2000);
+        var owner = Owner with { PullRequests = [Fix, elsewhere] };
+        var watch = Watch(fixChecks: HeadChecks.Pending);
+        watch = watch with
+        {
+            Seen = new Dictionary<string, PullRequestState>(watch.Seen) { [elsewhere.Key] = PullRequestState.Open },
+            ChecksSeen = new Dictionary<string, SeenChecks>(watch.ChecksSeen) { [elsewhere.Key] = new("fff000", HeadChecks.Success, At) },
+        };
+        var wait = RedMainWaits.Of(Waiter, watch, new TaskBoard([owner, Waiter])).Value;
+        Assert.False(wait.WaitsOnMerge);
+        Assert.Equal("Red with main · fix personalized-health #1994 is open", RedMainWaits.WordsOf(wait));
+    }
+
+    [Fact]
+    public void A_pull_request_no_longer_the_tasks_shows_nothing()
+    {
+        var moved = Waiter with { PullRequests = [] };
+        Assert.True(RedMainWaits.Of(moved, Watch(), new TaskBoard([Owner, moved])).HasNoValue);
+    }
+
+    [Fact]
+    public void The_signature_changes_when_a_waiting_pull_request_goes_from_red_to_running()
+    {
+        Assert.NotEqual(RedMainWaits.SignatureOf(Watch()), RedMainWaits.SignatureOf(Watch(waiterChecks: HeadChecks.Pending)));
+        Assert.NotEqual(RedMainWaits.SignatureOf(Watch()), RedMainWaits.SignatureOf(Watch(fixChecks: HeadChecks.Failure)));
+    }
+
+    [Fact]
     public void A_fixer_no_longer_at_work_is_not_pointed_at()
     {
         var done = Owner with { Status = TaskStatus.Done };

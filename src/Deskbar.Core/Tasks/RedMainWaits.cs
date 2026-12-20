@@ -48,15 +48,44 @@ public static class RedMainWaits
             .Select(x => (x.Repository, x.Red, Fixer: board.Tasks.TryFirst(t => t.Id == x.FixerId.Value),
                 // The task's pull request on the waiting list, still open and red as the watch last saw it.
                 Pull: x.Red.Told
-                    .Where(s => s.TaskId == task.Id && !s.Merged && RedAndOpen(s.Link, watch))
+                    // Still one of the task's own: a pull request moved to another task leaves its entry behind (review).
+                    .Where(s => s.TaskId == task.Id && !s.Merged && task.PullRequests.Any(l => l.Key == s.Link.Key) && RedAndOpen(s.Link, watch))
                     .Select(s => s.Link)
                     .TryFirst()))
             // Only a fixer still at work (RepoWatch.Flying): the red main outlives restarts (RedMainsFile), and pointing
             // at a done or closed task would send the user to a task that fixes nothing.
             .Where(x => x.Pull.HasValue && x.Fixer.HasValue && RepoWatch.Flying(x.Fixer.Value))
-            .Select(x => new RedMainWait(x.Repository, x.Pull.Value, x.Red, x.Fixer.Value,
-                RedMainNotices.OpenPulls(x.Fixer.Value, watch), RedMainNotices.WaitsOnMerge(x.Fixer.Value, watch)))
+            .Select(x => (x.Repository, x.Pull, x.Red, x.Fixer, Fixes: FixesIn(x.Repository, x.Fixer.Value, watch)))
+            .Select(x => new RedMainWait(x.Repository, x.Pull.Value, x.Red, x.Fixer.Value, x.Fixes, WaitsOnMerge(x.Fixer.Value, x.Fixes)))
             .TryFirst();
+
+    /// <summary>
+    /// What the lines and bands read from the watch, as one comparable string: each waiting pull request with whether it
+    /// is red and open now, and the checks of every pull request in the red repository (the fixes among them). TaskService.StoreWatch repaints the board when it changes,
+    /// since a waiting pull request going from red to running (its session pushed) changes no owner or waiting list, which
+    /// is all the red mains' own key (RedFixesOf) reads (review finding).
+    /// </summary>
+    public static string SignatureOf(RepoWatchState watch) =>
+        string.Join(';', watch.RedMains.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv =>
+            $"{kv.Key}:" + string.Join(',', kv.Value.Told.Select(t => $"{t.TaskId}{t.Link.Key}{(RedAndOpen(t.Link, watch) ? "!" : "")}"))
+            // Every pull request's checks in the red repository, the fixes among them: only while main is red, and only a
+            // change of checks (a few a minute at most) repaints.
+            + ":" + string.Join(',', watch.ChecksSeen.Where(c => c.Key.StartsWith(kv.Key + "#", StringComparison.Ordinal))
+                .Select(c => $"{c.Key}={c.Value.Checks}").Order(StringComparer.Ordinal))));
+
+    // The fixer's open pull requests in the red main's repository only: one of its pull requests in another repository
+    // is not this main's fix, and a green one there must not be named as it (review finding).
+    static IReadOnlyList<RedMainFixPull> FixesIn(string repository, TaskItem fixer, RepoWatchState watch) =>
+        RedMainNotices.OpenPulls(fixer, watch)
+            .Where(p => $"{p.Link.Owner}/{p.Link.Repo}".ToLowerInvariant() == repository)
+            .ToArray();
+
+    // RedMainNotices.WaitsOnMerge's rule over the fixes in this repository: the fixer waits on the user, with a green one
+    // and none red.
+    static bool WaitsOnMerge(TaskItem fixer, IReadOnlyList<RedMainFixPull> fixes) =>
+        fixer.Status == TaskStatus.WaitingOnYou
+        && fixes.Any(p => p.Checks == HeadChecks.Success)
+        && fixes.All(p => p.Checks != HeadChecks.Failure);
 
     /// <summary>
     /// The line's words: "Red with main · fix Deskbar #1994 waits for your merge" when the fixer waits only on the user's
