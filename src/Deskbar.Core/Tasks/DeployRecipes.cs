@@ -422,18 +422,35 @@ public static class DeployRecipes
         task.QuestionIsDeploy || (task.Question.HasNoValue && task.QuestionSetAside.HasNoValue);
 
     /// <summary>
-    /// The task's merged pull requests no deploy report covers yet, in any repository (review finding on the first build:
+    /// The task's merged pull requests no deploy report covers yet, its deploy ones included, in any repository (review finding on the first build:
     /// a match must not finish a task whose change in another repository nobody has seen running). A pull request of
     /// Deskbar's own repository is covered by the running build (<paramref name="selfChecked"/>), as everywhere else, and so
     /// is one GitHub says is open or closed unmerged (nothing of it can run). One whose state Deskbar does not know yet
-    /// counts as not covered: a task is not marked done on a guess.
+    /// counts as not covered: a task is not marked done on a guess. A deploy pull request counts as well once it has gone
+    /// out (DeployNotices.Shipped), as it does for the waits (see A DEPLOY PULL REQUEST STILL WAITS below).
     /// </summary>
     public static IReadOnlyList<PullRequestLink> Unreported(TaskItem task, IReadOnlyDictionary<string, PullRequestArrival> pullRequests,
         Func<PullRequestLink, bool> selfChecked) =>
-        task.PullRequests
+        DeployNotices.Recorded(task)
             .Where(p => !selfChecked(p) && task.Deployed.All(d => d.Key != p.Key))
-            .Where(p => !(pullRequests.TryGetValue(p.Key, out var arrival) && arrival.State != PullRequestState.Merged))
+            .Where(p => task.PullRequests.Any(own => own.Key == p.Key)
+                // The task's own: merged, or a state Deskbar does not know yet.
+                ? !(pullRequests.TryGetValue(p.Key, out var arrival) && arrival.State != PullRequestState.Merged)
+                // A deploy pull request only: ended and not closed unmerged by GitHub's word. An open one cannot run yet.
+                : DeployNotices.Shipped(task, p, pullRequests))
             .ToArray();
+
+    // A DEPLOY PULL REQUEST STILL WAITS (Deskbar-reports #157, 2026-12-19). An iam.ge task handed over the redeploy of
+    // stacks #445 with a recipe naming no commit. The page soon held the task's code pull request, so the match reported
+    // that one deployed and, since Unreported read the task's own pull requests alone, called the task finished and woke
+    // its session to close it. Stacks #445 got no report: a match reports a deploy pull request only on a named commit
+    // (DeployKeysOf). But DeployWaits and the deploy notices read the deploy pull requests too (DeployNotices.Recorded), so
+    // the merged stacks pull request kept the task waiting on a deploy. When the session asked its next question, which
+    // only mentioned a redeploy, DeployWaits woke it four times to check a deploy it had been told was done, and another
+    // task's stacks deploy woke it once more. Both sides now read the same pull requests: a match leaves such a task
+    // unfinished, its line names the deploy pull request still unreported, and the hand-over stands until the session,
+    // woken on DeployWaits' schedule, reports it. Claiming the stacks pull request on the code's match instead was
+    // weighed and left: without a commit nothing says which build it pins (the review finding under DeployKeysOf).
 
     /// <summary>
     /// Whether the task's recipe was dropped and no deploy was reported since (no report stamped at or after the drop, no
