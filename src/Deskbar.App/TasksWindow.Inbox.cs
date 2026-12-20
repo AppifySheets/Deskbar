@@ -403,7 +403,7 @@ public partial class TasksWindow
         // All is empty only when the other three are, which the view's own empty text says first (DrawInbox reads it when
         // no group has a row); this is for a filter that leaves the groups but none of their lines on show.
         // Recent (task 21476d41) lists only what he added in the last week, so an empty one says that, not "nothing here".
-        InboxTab.Recent => $"Nothing you added in the last {InboxRecent.Days} days. \"+ New\" writes a new task.",
+        InboxTab.Recent => $"Nothing you opened, wrote to or added in the last {InboxRecent.Days} days. \"+ New\" writes a new task.",
         _ => "Nothing here. \"+ New\" writes a new task.",
     };
 

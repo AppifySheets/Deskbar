@@ -192,6 +192,10 @@ public sealed partial class TasksBoard
         selection.Select(id);
         expanded.Add(id);
         Refresh();
+        // His touch (Deskbar task acca670c): the open is stamped, which puts the task on top of the Recent tab. LAST, after
+        // the thread is expanded: the stamp's save pulses TaskService.Changed, which redraws inline, and a redraw before
+        // expanded.Add saw the page's row folded and dropped the page, so a first click left the list showing (review).
+        tasks.Opened(id);
     }
 
     // Whether a waiting task's last word is Petre's reply, a comment or a prompt typed in its terminal (task 1500626c,
@@ -275,8 +279,7 @@ public sealed partial class TasksBoard
         var byId = tasks.Board.Tasks.ToDictionary(t => t.Id);
         var at = now();
         InboxView SplitOf(IReadOnlyList<TaskGroup> groups, IReadOnlySet<Guid> moved, IReadOnlyDictionary<Guid, TaskGroupKind> kinds) =>
-            InboxRecent.With(SplitOnly(groups, moved, kinds), id => byId.TryGetValue(id, out var task) ? task : Maybe<TaskItem>.None, at, TimeZoneInfo.Local,
-                starting, FreshStart);
+            InboxRecent.With(SplitOnly(groups, moved, kinds), id => byId.TryGetValue(id, out var task) ? task : Maybe<TaskItem>.None, at, TimeZoneInfo.Local);
         InboxView SplitOnly(IReadOnlyList<TaskGroup> groups, IReadOnlySet<Guid> moved, IReadOnlyDictionary<Guid, TaskGroupKind> kinds) =>
             InboxTabs.Split(groups, moved, tasks.Board, LimitWait(),
                 busy: knowsActivity() ? Busy : null,
