@@ -697,6 +697,13 @@ static class ClaudeSkill
     // script already reads (MailScript). It also says when to use it: only when asked, so a left-out session makes no
     // task unasked, while a session Deskbar started whose hook went unheard (Deskbar restarting, Deskbar-reports #23) is
     // asked by its first message and still joins (review of the branch: the sentence reaches every session).
+    // "Moving to another machine" (Deskbar task d119946c, 2026-12-20): asked to "move all personalized health tasks to
+    // the remote", sessions had no word on moving themselves. The start briefing tells a session on a server how to come
+    // back (ClaudeStart.OnServerLine) and this skill tells one to move for a command another PC must run, but nothing
+    // covered a session on the user's PC asked to go to a server, or one session asked to move a whole repository's.
+    // The bullet gives the self-move and says the others are asked rather than restarted from outside: only each
+    // session knows whether its work is pushed or needs this PC, and restarting them from a third session was refused
+    // over uncommitted changes that belonged to none of them.
     const string YourTask = """
         ## Your task
 
@@ -844,6 +851,19 @@ static class ClaudeSkill
           when the user asks, or when you see your own task is such a standing job (`off` clears it). An evergreen
           task's `task done` is refused: set the status line to where it stands and end your turn, and the user's next
           message wakes you. It ticks the "Evergreen" checkbox on the task's page; the user closes it from its menu.
+        - Moving to another machine. Your session can move with its conversation: commit and push your work, run
+          `deskbar.cmd task restart <task id> --on <machine> --after-turn --session <id>` and end your turn. Deskbar
+          resumes the conversation there, and the task's later sessions start there too. `<machine>` is a paired
+          server's machine name (`deskbar.cmd remote status` lists them with their memory and sessions) or `here` for
+          the user's PC. Move when the user asks you to ("move to the remote", "run this on the server"), or when they
+          ask that a repository's or a workspace's tasks move: then move yourself, and ask each of the other sessions
+          to move itself (Claude Code's SendMessage, or `deskbar.cmd task comment <task id> -` on its task), since only
+          that session knows whether its work is pushed and whether it needs this PC. Stay, and say why in your reply,
+          when the work needs this PC (its secrets or infisical, production access, a browser sign-in, files outside
+          the repository), when the server's memory is above about 90%, or when a build or test run would be cut off.
+          A refusal names what is not committed or pushed; never commit or stash another session's changes to get
+          past it. Where new sessions of a repository start is its run-on setting (`deskbar.cmd remote run-on`): the
+          user's to change, not yours.
         - Link your task. Put its link near the top of everything you make for it that the user opens outside
           Deskbar: pull requests, issues, published pages and mockups (artifacts), documents and reports.
           `deskbar.cmd task link <task id>` prints it as markdown, [Deskbar task 1a2b3c4d](https://deskbar.app/task#...);
