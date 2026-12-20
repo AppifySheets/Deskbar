@@ -2893,6 +2893,38 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
                 ? Maybe.From(links)
                 : Maybe<TaskLinks>.None);
 
+    // EVERY LINKED TASK AT ONCE (Deskbar task 2a1368dd, "deskbar is sluggish, why?"). The Inbox marks each line with
+    // whether its task has any link (InboxLine.HasLinks), and asked Links(id) per line for it: four scans of the whole
+    // board per line, and two of them (RelatedOf, FixesOf) went through Listed, which sorts the whole pile. With 2,441 tasks
+    // on Petre's board and the Inbox split twice or three times per redraw, that was 2.5 of every 30 seconds of the UI
+    // thread, measured with dotnet-trace on 2026-12-20. This answers the same question for every task in one pass.
+
+    /// <summary>
+    /// The ids of the tasks <see cref="Links"/> answers for: the board's tasks with at least one link of any kind, by the
+    /// same tests, worked out in one pass over the board. A task id here gives a Links with something in it; any other
+    /// board task gives none.
+    /// </summary>
+    public IReadOnlySet<Guid> LinkedIds()
+    {
+        var onBoard = Tasks.Select(t => t.Id).ToHashSet();
+        // Each link marks both of its ends where Links would list it at each end, so the conditions mirror
+        // DuplicateTarget/DuplicatesOf, RelatedOf (both ways) and FixedByTarget/FixesOf one for one.
+        return Tasks.SelectMany(t =>
+                (t.IsDuplicate
+                    // t names a target still on the board (DuplicateTarget), and the target lists t (DuplicatesOf).
+                    ? (onBoard.Contains(t.DuplicateOf.Value) ? new[] { t.Id, t.DuplicateOf.Value } : [t.DuplicateOf.Value])
+                    : [])
+                // RelatedOf(t) lists r when r is another task on the board; RelatedOf(r) lists t (on the board) when r is not t.
+                .Concat(t.Related.Where(r => r != t.Id).SelectMany(r => onBoard.Contains(r) ? new[] { t.Id, r } : [r]))
+                // FixedByTarget(t) when the fixer is on the board; FixesOf(fixer) lists t when t is not the fixer.
+                .Concat(t.FixedBy.HasValue
+                    ? (onBoard.Contains(t.FixedBy.Value) ? [t.Id] : Array.Empty<Guid>())
+                        .Concat(t.FixedBy.Value != t.Id ? [t.FixedBy.Value] : Array.Empty<Guid>())
+                    : []))
+            .Where(onBoard.Contains)
+            .ToHashSet();
+    }
+
     // UNDER WAY BESIDE A TASK (Deskbar task b696b252, 2026-12-18). Two iam.ge tasks made 17 minutes apart asked for the
     // same pill wording in different words; nothing linked them, each session built its own pull request on the same five
     // lines, and the second one conflicted in the merge loop. The briefing already told the second session to look through
@@ -2944,11 +2976,15 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             : [];
 
     // Open tasks in the pile's order, then closed ones latest closed first: how linked tasks are listed everywhere.
+    // Nothing to list skips the pile, which sorts every task on the board: most tasks have no related task and fix none, and
+    // RelatedOf and FixesOf are asked for every row of every redraw (Deskbar task 2a1368dd; LinkedIds has the measurement).
     IReadOnlyList<TaskItem> Listed(IEnumerable<TaskItem> tasks) =>
-        tasks.ToArray() is var all
-            ? Pile().Where(p => all.Any(t => t.Id == p.Id))
-                .Concat(all.Where(t => !t.IsOpen).OrderByDescending(t => t.UpdatedAt))
-                .ToArray()
+        tasks.ToArray() is { Length: > 0 } all
+            ? all.Select(t => t.Id).ToHashSet() is var ids
+                ? Pile().Where(p => ids.Contains(p.Id))
+                    .Concat(all.Where(t => !t.IsOpen).OrderByDescending(t => t.UpdatedAt))
+                    .ToArray()
+                : []
             : [];
 
     // --- reading -----------------------------------------------------------------------------------

@@ -4742,6 +4742,8 @@ public partial class App : Application
                 // Its checkbox card (Deskbar task 8495fd3e): the servers to tick, and the ticked ones carried out.
                 mcpServers: id => mcpQuestions?.ServersOf(id) ?? [],
                 mcpPick: (id, ticked) => mcpQuestions?.Pick(id, ticked) ?? Result.Failure(Core.Tasks.McpQuestion.NoLongerWaits),
+                // One usage pace per redraw instead of one per row (Deskbar task 2a1368dd, ClaudeSessions.DrawPass).
+                drawPass: () => claudeSessions?.DrawPass() ?? System.Reactive.Disposables.Disposable.Empty,
                 // The comment boxes' "/" list of skills (task 29bdd158): the skills where the task's session runs.
                 taskSkills: TaskSkillsOf,
                 taskMentions: TaskMentionsOf,
