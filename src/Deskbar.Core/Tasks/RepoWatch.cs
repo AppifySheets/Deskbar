@@ -613,14 +613,57 @@ public static partial class RepoWatch
 
     /// <summary>
     /// The three-hour limit of a follow: after it the follow ends with the nudge that tells the session to check the runs
-    /// itself; before it nothing changes. Review finding (Deskbar task c8e6967d): a runs look that kept FAILING (gh signed
-    /// out, the commit gone) never reached <see cref="Follow"/>, so its limit never came and the merge was looked at, and
+    /// itself; before it nothing changes. On a red main it ends quietly instead (report #163, Waits below): the task
+    /// goes on the red main's waiting list and hears when main is green. Review finding (Deskbar task c8e6967d): a runs
+    /// look that kept FAILING (gh signed out, the commit gone) never reached <see cref="Follow"/>, so its limit never came and the merge was looked at, and
     /// failed, every minute for ever. The poll calls this on a failed look, so the limit holds whatever gh says.
     /// </summary>
     public static FollowStep GiveUp(RepoWatchState state, FollowedMerge merge, DateTimeOffset now) =>
-        now - merge.Since >= GiveUpAfter
-            ? EndsFollow(state, merge, $"Deskbar stopped following the runs on the merge commit of {merge.Link.Label} after 3 hours; check them yourself.", [])
-            : new FollowStep(state, [], []);
+        now - merge.Since < GiveUpAfter ? new FollowStep(state, [], [])
+        // On a red main (report #163): no nudge; the red main's green nudge is the task's one wake.
+        : RedMainUnder(state, merge) is { HasValue: true } red ? Waits(Drop(state, merge), merge, red.Value)
+        : EndsFollow(state, merge, $"Deskbar stopped following the runs on the merge commit of {merge.Link.Label} after 3 hours; check them yourself.", []);
+
+    // A GIVE-UP ON A RED MAIN WOKE EVERY WAITING SESSION (Deskbar-reports #163, task dc47def0, 2026-12-20). Main was red, its
+    // Build aborting itself on one failing test (a "cancelled" run, which the follow skips while it looks for the run that
+    // took over, and none ever finished green). About a dozen merges had landed on it; three hours after each, its follow
+    // gave up with "check them yourself", so a dozen cold sessions were woken within minutes, each reloading over 100K
+    // tokens to learn the same fact: main is red, and nothing ships until it is green. The red main (RepoWatch.RedMain.cs)
+    // already keeps a waiting list (RedMain.Told) whose tasks hear once when main is green, told to carry on after their
+    // merge (GreenNudges). So a give-up on a merge whose base branch has a red main ends the follow WITHOUT a nudge and puts
+    // the merge on that list (a merged waiter), unless it is there already or its task fixes main (owner or sharer, who
+    // hear the green anyway). That green nudge is the wake the session needs: before it there is nothing to do.
+    //
+    // Considered and rejected (review of this change): following on past three hours while main is red. A follow kept
+    // past its limit ended at green with "after 3 hours; check them yourself" (the poll's GiveUp before the look runs after
+    // the repository look that already ended the red main), it kept one or two gh REST calls a minute per merge going for
+    // the whole red spell, and with no owner on the red main (ReleaseBlocked tells nobody then) every merge still woke at
+    // the end, only later.
+    //
+    // The trade: a merge put on the list here is not told later, when an owner appears, that its release waits on the red
+    // main (ReleaseBlocked skips a merged waiter already on the list). Its session sleeps through the red spell and wakes at
+    // green; that is the point. The awaited culprit (RedMain.Awaits, snoozed) goes on the list too: GreenNudges never
+    // tells Awaits, and the heir rule takes it off the list when it becomes the owner. A merge with no red main on its base
+    // gives up at three hours exactly as before.
+    static FollowStep Waits(FollowStep dropped, FollowedMerge merge, RedMain red)
+    {
+        var stood = new StoodDown(merge.TaskId, merge.Link) { Merged = true };
+        var listed = red.Fixers.Contains(merge.TaskId) || red.Told.Any(t => t.TaskId == merge.TaskId && t.Link.Key == merge.Link.Key);
+        // A waiter told about the pull request while it was open, marked merged now so the green nudge says carry on.
+        var told = listed
+            ? red with { Told = red.Told.Select(t => t.TaskId == merge.TaskId && t.Link.Key == merge.Link.Key ? t with { Merged = true } : t).Distinct().ToValueList() }
+            : red with { Told = red.Told.Append(stood).ToValueList() };
+        return dropped with
+        {
+            State = dropped.State with { RedMains = Updated(dropped.State.RedMains, [KeyValuePair.Create(RepositoryOf(merge.Link), told)]) },
+        };
+    }
+
+    // The repository's red main, when it is on the branch this merge went into.
+    static Maybe<RedMain> RedMainUnder(RepoWatchState state, FollowedMerge merge) =>
+        state.RedMains.TryGetValue(RepositoryOf(merge.Link), out var red) && merge.Base.Length > 0 && red.Branch == merge.Base
+            ? red
+            : Maybe<RedMain>.None;
 
     /// <summary>
     /// Ends a follow silently, no nudge: its task is no longer open or is Done, so there is nobody to tell (review finding,

@@ -36,6 +36,92 @@ public sealed class RepoWatchFollowTests
         Assert.Equal(TaskId, late.Nudges[0].TaskId);
     }
 
+    // REPORT #163 (task dc47def0): a give-up on a red main woke every waiting session to learn that main is red. Now it
+    // ends quietly and leaves the task on the red main's waiting list, whose green nudge is its one wake.
+    static readonly FollowedMerge OnMain = Merge with { Base = "main" };
+
+    static RepoWatchState RedUnder(Func<RedMain, RedMain> shape) =>
+        RepoWatchState.Empty with
+        {
+            Following = [OnMain],
+            RedMains = new Dictionary<string, RedMain>
+            {
+                ["appifysheets/deskbar"] = shape(new RedMain("main", "def456", ["Build"], "https://x/Build", Since.AddMinutes(-30))),
+            },
+        };
+
+    static RedMain RedOf(FollowStep step) => step.State.RedMains["appifysheets/deskbar"];
+
+    [Fact]
+    public void GiveUpOnARedMainEndsQuietlyAndPutsTheMergeOnTheWaitingList()
+    {
+        // Nobody owns the fix yet, so ReleaseBlocked told nobody: the give-up still wakes nobody.
+        var step = RepoWatch.GiveUp(RedUnder(red => red), OnMain, Since.AddHours(3));
+
+        Assert.Empty(step.State.Following);
+        Assert.Empty(step.Nudges);
+        Assert.Empty(step.Red);
+        var waiter = Assert.Single(RedOf(step).Told);
+        Assert.Equal(new StoodDown(TaskId, Pr) { Merged = true }, waiter);
+    }
+
+    [Fact]
+    public void GiveUpOnARedMainBeforeItsLimitChangesNothing()
+    {
+        var state = RedUnder(red => red);
+
+        var step = RepoWatch.GiveUp(state, OnMain, Since.AddHours(3).AddSeconds(-1));
+
+        Assert.Same(state, step.State);
+        Assert.Empty(step.Nudges);
+    }
+
+    [Fact]
+    public void GiveUpOnARedMainThatToldTheTaskAddsNoSecondEntry()
+    {
+        // Told about the pull request while it was open: marked merged, so the green nudge says carry on, not rerun checks.
+        var step = RepoWatch.GiveUp(RedUnder(red => red with { Owner = Guid.NewGuid(), Told = [new StoodDown(TaskId, Pr)] }), OnMain, Since.AddHours(3));
+
+        Assert.Empty(step.Nudges);
+        Assert.True(Assert.Single(RedOf(step).Told).Merged);
+    }
+
+    [Fact]
+    public void GiveUpOnARedMainTheTaskFixesLeavesTheWaitingListAlone()
+    {
+        var owner = RepoWatch.GiveUp(RedUnder(red => red with { Owner = TaskId }), OnMain, Since.AddHours(3));
+        var sharer = RepoWatch.GiveUp(RedUnder(red => red with { Owner = Guid.NewGuid(), Sharers = [TaskId] }), OnMain, Since.AddHours(3));
+
+        Assert.All(new[] { owner, sharer }, step =>
+        {
+            Assert.Empty(step.State.Following);
+            Assert.Empty(step.Nudges);
+            Assert.Empty(RedOf(step).Told);
+        });
+    }
+
+    [Fact]
+    public void GiveUpOnARedMainPutsTheAwaitedCulpritOnTheWaitingList()
+    {
+        // GreenNudges never tells Awaits, so without the list a green before its snooze ends would leave it untold.
+        var step = RepoWatch.GiveUp(RedUnder(red => red with { Awaits = TaskId }), OnMain, Since.AddHours(3));
+
+        Assert.Empty(step.Nudges);
+        Assert.Equal(TaskId, Assert.Single(RedOf(step).Told).TaskId);
+    }
+
+    [Fact]
+    public void GiveUpWithTheRedMainOnAnotherBranchIsTheUsualThreeHours()
+    {
+        var onRelease = OnMain with { Base = "release" };
+
+        var step = RepoWatch.GiveUp(RedUnder(red => red) with { Following = [onRelease] }, onRelease, Since.AddHours(3));
+
+        Assert.Empty(step.State.Following);
+        Assert.Contains("after 3 hours", Assert.Single(step.Nudges).Text);
+        Assert.Empty(RedOf(step).Told);
+    }
+
     [Fact]
     public void RedRunEndsFollowAndReportsIt()
     {
