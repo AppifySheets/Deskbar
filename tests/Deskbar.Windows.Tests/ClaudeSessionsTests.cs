@@ -765,6 +765,26 @@ public class ClaudeSessionsTests
         Assert.True(sessions.TranscriptExists(SessionOf(moved.TaskId)));
     }
 
+    // Task 68ad3647 (2026-12-20): a found transcript is not asked of the disk again for ConfirmFor (5 s), since the board
+    // and the ticks asked File.Exists for the same file hundreds of times a minute. A transcript deleted after it was found
+    // therefore still counts for up to those 5 s, and no longer once they have passed.
+    [Fact]
+    public void A_found_transcript_is_taken_on_its_word_for_five_seconds()
+    {
+        using var rig = new Rig();
+        var gone = rig.Dead("Worktree removed later", folder: @"E:\repos\Work", transcript: false);
+        var sessions = rig.Begin();
+        rig.WriteTranscript(gone.SessionId, @"E:\repos\Work", cutOff: false);
+        var session = rig.Task(gone.TaskId).Sessions.Single();
+        Assert.True(sessions.TranscriptExists(session));
+
+        File.Delete(ClaudeTranscript.PathOf(rig.Home, @"E:\repos\Work", gone.SessionId));
+
+        Assert.True(sessions.TranscriptExists(session));
+        rig.RunTo(Seconds(6));
+        Assert.False(sessions.TranscriptExists(session));
+    }
+
     // Task e7bad4ac: a session on a paired server keeps its transcript on that machine, so it is never looked for here.
     // A file under its folder on THIS PC (left from some other run) is not taken as its transcript, which is what shows
     // no disk lookup happened.

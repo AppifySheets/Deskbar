@@ -164,6 +164,8 @@ public sealed partial class ClaudeSessions
         var spell = manager.State.BusySettings.On ? load.BusySince : Maybe<DateTimeOffset>.None;
         var entries = WakeEntries();
         RecoverBusyTold(entries, now);
+        // Grouped once per tick (ReserveStop's BySession): each candidate below reads only its own session's entries.
+        var bySession = BySession(entries);
         var candidates = tasks.Board.Tasks
             // Not a helper (Deskbar task 2cac9192): its starter decides when it runs, and Deskbar never writes into it.
             .Where(task => task.IsClaudes && task.IsOpen && !task.IsHelper && !MovingTask(task.Id))
@@ -188,14 +190,14 @@ public sealed partial class ClaudeSessions
                         : item.Agent.Map(agent => ClaudeRunning.InTurn(agent, tasks.TurnsStarted, tasks.TurnsEnded)).GetValueOrDefault(false),
                     item.Task.StatusLine,
                     // As the reserve stop: a Deskbar terminal on it is where Petre types, his own work now.
-                    WindowOpenOn(item.Task.Id) ? Maybe.From(now) : ReserveStop.ExemptWakeAt(entries, item.Session.Id, now, TurnEndedOf(item.Session.Id)),
+                    WindowOpenOn(item.Task.Id) ? Maybe.From(now) : ReserveStop.ExemptWakeAt(bySession[item.Session.Id], item.Session.Id, now, TurnEndedOf(item.Session.Id)),
                     told,
-                    told.HasValue && LatestWake(entries, item.Session.Id, entry => entry.Reason == WakeReason.MachineBusyPause && entry.At >= toldAt).HasValue,
+                    told.HasValue && LatestWake(bySession[item.Session.Id], item.Session.Id, entry => entry.Reason == WakeReason.MachineBusyPause && entry.At >= toldAt).HasValue,
                     busyCarriedOn.ContainsKey(item.Session.Id),
                     busyCarriedOn.TryGetValue(item.Session.Id, out var sentAt)
-                        && LatestWake(entries, item.Session.Id, entry => entry.Reason == WakeReason.MachineBusyResume && entry.At >= sentAt).HasValue,
+                        && LatestWake(bySession[item.Session.Id], item.Session.Id, entry => entry.Reason == WakeReason.MachineBusyResume && entry.At >= sentAt).HasValue,
                     // The turn running is the pause's own when the pause is the session's latest wake (BusyCandidate.PauseTurn).
-                    entries.Where(entry => entry.SessionId == item.Session.Id).OrderByDescending(entry => entry.At).TryFirst()
+                    bySession[item.Session.Id].OrderByDescending(entry => entry.At).TryFirst()
                         .Map(entry => entry.Reason == WakeReason.MachineBusyPause).GetValueOrDefault(false),
                     item.Task.Status == Core.Tasks.TaskStatus.Done,
                     // Claude Code stopped its background command for low memory and it waits to be asked to run it again
@@ -251,7 +253,7 @@ public sealed partial class ClaudeSessions
         busyTold = busyTold
             .Where(pair => LatestOfOpenTask(pair.Key).HasValue
                 && (now - pair.Value < UnlandedPauseKept
-                    || LatestWake(entries, pair.Key, entry => entry.Reason == WakeReason.MachineBusyPause && entry.At >= pair.Value).HasValue))
+                    || LatestWake(bySession[pair.Key], pair.Key, entry => entry.Reason == WakeReason.MachineBusyPause && entry.At >= pair.Value).HasValue))
             .ToImmutableDictionary();
         busyCarriedOn = busyCarriedOn
             .Where(pair => LatestOfOpenTask(pair.Key).Map(task => task.StatusLine.StartsWith(BusyPause.CarryOnLine, StringComparison.Ordinal)).GetValueOrDefault(false))
