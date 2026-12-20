@@ -68,6 +68,13 @@ public class WorktreeOwnershipTests
             WorktreeOwnership.Key("e:/repos/T/.claude/worktrees/x"),
             WorktreeOwnership.Key(@"E:\repos\T\.claude\worktrees\x\"));
 
+    // Report Deskbar-reports#164: Path.GetFullPath("") throws; an empty or blank path keys to "" instead.
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void Empty_path_keys_to_empty(string path) =>
+        Assert.Equal("", WorktreeOwnership.Key(path));
+
     [Fact]
     public void Repo_root_cwd_is_not_a_worktree()
     {

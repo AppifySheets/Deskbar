@@ -606,7 +606,10 @@ public sealed class WorktreeCleanup : IDisposable
             // Before the removal, so a removal that fails half way still leaves a session pointing at the repo, which resumes.
             await OnUi(() => tasks.Refolder(facts.Path, facts.Repo)).ConfigureAwait(false);
         }
-        catch (Exception e) when (e is TimeoutException or InvalidOperationException)
+        // ArgumentException too (report Deskbar-reports#164): a path the board's sessions carry that Path cannot take used to
+        // escape this catch and abandon the removal as "failed unexpectedly". Key now takes an empty folder, but a bad
+        // path of another shape should still end here, with the sessions named as the step that failed.
+        catch (Exception e) when (e is TimeoutException or InvalidOperationException or ArgumentException)
         {
             return new WorktreeOutcome(facts, verdict, $"the sessions could not be moved to the repo: {e.Message}", bytes);
         }

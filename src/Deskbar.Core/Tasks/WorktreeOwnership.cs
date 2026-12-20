@@ -29,9 +29,17 @@ public static class WorktreeOwnership
 
     static string Slashes(string path) => path.Replace('/', '\\');
 
-    /// <summary>The compare key of a path: full path, backslashes, no trailing slash, upper-invariant.</summary>
+    /// <summary>
+    /// The compare key of a path: full path, backslashes, no trailing slash, upper-invariant. An empty (or blank) path
+    /// keys to "", which matches no real path.
+    /// </summary>
+    // Why the empty case (report Deskbar-reports#164, 2026-12-20): a hosted session can be on the board with Folder ""
+    // (the folder lives on the server, and a closed task's entry may never have learned it). Path.GetFullPath("") throws
+    // ArgumentException, and TaskBoard.Refolder keys EVERY session's folder, so one such session made every worktree
+    // removal of the sweep fail ("The path is empty") after its processes had already been ended. A session with no
+    // folder is in no worktree, so "" is the honest answer; callers that must not treat "" as a match check its length.
     public static string Key(string path) =>
-        Path.GetFullPath(Slashes(path)).TrimEnd('\\').ToUpperInvariant();
+        string.IsNullOrWhiteSpace(path) ? "" : Path.GetFullPath(Slashes(path)).TrimEnd('\\').ToUpperInvariant();
 
     // Index just past the marker, or -1 when the path is not inside <repo>\.claude\worktrees\<name>.
     static int NameStart(string slashed)

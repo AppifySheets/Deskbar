@@ -1003,10 +1003,12 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     /// is <paramref name="fromFolder"/> (compared by WorktreeOwnership.Key, so case and slashes do not matter) gets it.
     /// Why (task f3a15645): ClaudeSessions.Resumable looks at the session's joined folder, so a session started inside a
     /// worktree that the cleanup removes would stop being resumable and a comment would start afresh instead. Pointing it
-    /// at the repo keeps it resumable. No session there returns this same board.
+    /// at the repo keeps it resumable. No session there returns this same board. A session with no folder ("", a hosted
+    /// one) is never moved, and an empty <paramref name="fromFolder"/> moves nothing: its key "" would otherwise match
+    /// every such session (report Deskbar-reports#164).
     /// </summary>
     public TaskBoard Refolder(string fromFolder, string toFolder, DateTimeOffset now) =>
-        WorktreeOwnership.Key(fromFolder) is var key && Tasks.Any(t => t.Sessions.Any(s => WorktreeOwnership.Key(s.Folder) == key))
+        WorktreeOwnership.Key(fromFolder) is { Length: > 0 } key && Tasks.Any(t => t.Sessions.Any(s => WorktreeOwnership.Key(s.Folder) == key))
             ? new TaskBoard(Tasks.Select(t => t.Sessions.Any(s => WorktreeOwnership.Key(s.Folder) == key)
                 ? t with
                 {

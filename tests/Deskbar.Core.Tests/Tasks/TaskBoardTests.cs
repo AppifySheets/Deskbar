@@ -171,6 +171,23 @@ public class TaskBoardTests
         Assert.Same(board, board.Refolder(@"E:\repos\T\.claude\worktrees\none", @"E:\repos\T", clock));
     }
 
+    // Report Deskbar-reports#164: a hosted session with Folder "" made Key throw "The path is empty", so every worktree
+    // removal failed. It is now skipped, and an empty fromFolder moves nothing (not even the folderless session).
+    [Fact]
+    public void Refolder_skips_a_session_with_no_folder()
+    {
+        var worktree = @"E:\repos\T\.claude\worktrees\x";
+        var board = TaskBoard.Empty
+            .Create("Hosted", ws, new TaskSession("s1", "", clock, Maybe<DateTimeOffset>.None), clock, id1).Value.Item1
+            .Create("In worktree", ws, new TaskSession("s2", worktree, clock, Maybe<DateTimeOffset>.None), clock, id2).Value.Item1;
+
+        var moved = board.Refolder(worktree, @"E:\repos\T", clock);
+
+        Assert.Same(Get(board, id1), Get(moved, id1));
+        Assert.Equal(@"E:\repos\T", Assert.Single(Get(moved, id2).Sessions).Folder);
+        Assert.Same(board, board.Refolder("", @"E:\repos\T", clock));
+    }
+
     // Ruling 19: /clear marks the session replaced and ended, its task keeps its status, and a session starting with
     // source "clear" in the same folder within a minute finds that task; later, or in another folder, it does not.
     [Fact]
