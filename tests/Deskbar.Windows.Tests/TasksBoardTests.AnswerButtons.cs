@@ -188,7 +188,8 @@ public partial class TasksBoardTests
         Assert.True(t.Tasks.SetPriority(id, true).IsSuccess);
         PumpLoaded(t);
         var after = ButtonNamed(AnswerRow(t), Answers[0]);
-        Assert.NotSame(before, after);
+        // The page keeps the card that did not change (Deskbar task dba70eed, TasksWindow.PageReuse.cs): the same button.
+        Assert.Same(before, after);
         Assert.Equal(placeBefore, after.TranslatePoint(new Point(0, 0), t.Window));
 
         Click(after);
