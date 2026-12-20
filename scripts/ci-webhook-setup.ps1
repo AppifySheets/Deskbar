@@ -10,7 +10,11 @@
 #      or updates the existing one to the new secret, for the workflow_run and check_suite events.
 # Run it again at any time to rotate the secret: every step replaces what the last run left.
 #
-# Needs gh signed in as an owner of AppifySheets, and a browser for step 4's sign-in. Run it on your own PC.
+# Needs PowerShell 7.3 or newer (RandomNumberGenerator.Fill, and native arguments with quotes passed as written), gh
+# signed in as an owner of AppifySheets, and a browser for step 4's sign-in. Run it on your own PC. The admin:org_hook
+# scope is taken away from gh's token again at the end: the app sends that same token to the relay (CiNewsClient), so
+# it should carry no more than it needs.
+#Requires -Version 7.3
 [CmdletBinding()]
 param(
     [string]$Organisation = 'AppifySheets',
@@ -30,10 +34,19 @@ if ($LASTEXITCODE -ne 0) { throw 'gh secret set failed' }
 Write-Host 'Stored CI_WEBHOOK_SECRET.'
 
 # 3. Deploy the relay so the Worker has the new secret before GitHub signs anything with it.
+# The run is found by its creation time, so an older Relay run (a push or a pull request) is never the one waited on.
+$dispatched = (Get-Date).ToUniversalTime().AddSeconds(-5)
 gh workflow run relay.yml --repo $Repository --ref main
 if ($LASTEXITCODE -ne 0) { throw 'could not start the Relay workflow' }
-Start-Sleep -Seconds 5
-$run = gh run list --repo $Repository --workflow relay.yml --limit 1 --json databaseId --jq '.[0].databaseId'
+$run = $null
+foreach ($try in 1..24) {
+    Start-Sleep -Seconds 5
+    $runs = gh run list --repo $Repository --workflow relay.yml --event workflow_dispatch --limit 5 --json databaseId,createdAt | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0) { throw 'gh run list failed' }
+    $run = $runs | Where-Object { ([DateTimeOffset]$_.createdAt).UtcDateTime -ge $dispatched } | Select-Object -First 1 -ExpandProperty databaseId
+    if ($run) { break }
+}
+if (-not $run) { throw 'the Relay run did not show up within two minutes' }
 gh run watch $run --repo $Repository --exit-status | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "the Relay run failed: https://github.com/$Repository/actions/runs/$run" }
 Write-Host "Relay deployed: https://github.com/$Repository/actions/runs/$run"
@@ -52,7 +65,8 @@ $hook = @{
     config = @{ url = $Url; content_type = 'json'; secret = $secret; insecure_ssl = '0' }
 } | ConvertTo-Json -Depth 4
 
-$existing = gh api "orgs/$Organisation/hooks" --jq ".[] | select(.config.url == `"$Url`") | .id"
+$existing = gh api "orgs/$Organisation/hooks" --paginate --jq ".[] | select(.config.url == `"$Url`") | .id" | Select-Object -First 1
+if ($LASTEXITCODE -ne 0) { throw 'could not list the organisation webhooks' }
 if ($existing) {
     $hook | gh api "orgs/$Organisation/hooks/$existing" --method PATCH --input - | Out-Null
     Write-Host "Updated the webhook: https://github.com/organizations/$Organisation/settings/hooks/$existing"
@@ -61,4 +75,7 @@ if ($existing) {
     Write-Host "Created the webhook: https://github.com/organizations/$Organisation/settings/hooks/$created"
 }
 if ($LASTEXITCODE -ne 0) { throw 'creating the webhook failed' }
+
+# Give the scope back: gh's token is what the app shows the relay, and it needs no say over webhooks.
+gh auth refresh --hostname github.com --remove-scopes admin:org_hook
 Write-Host 'Done. GitHub sends a ping now; its Recent Deliveries tab should show it answered 200.'

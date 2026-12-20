@@ -23,8 +23,6 @@ import { LIMITS, attachmentPath, issueBody, issueLabels, issueTitle, validateAtt
 import { createIssue, putFile } from './github.js';
 import { EVENTS, checkToken, compact, verifySignature } from './ci.js';
 
-export { CiHub } from './hub.js';
-
 const json = (status, value) => new Response(JSON.stringify(value), {
   status,
   headers: { 'Content-Type': 'application/json' },
@@ -94,11 +92,16 @@ const hubOf = env => env.CI_HUB.get(env.CI_HUB.idFromName('ci'));
 // check suite of GitHub Actions) is still answered 202, so GitHub's delivery log stays green and shows it arrived.
 const handleWebhook = async (request, env) => {
   if (!env.GITHUB_WEBHOOK_SECRET) return error(503, 'webhook not configured yet');
+  // GitHub always declares the length; a post that does not (chunked) is refused before any of it is read, so an
+  // unsigned caller cannot make the Worker buffer an endless body.
+  if (!request.headers.has('Content-Length')) return error(411, 'length required');
   if (declaredTooLarge(request, WEBHOOK_LIMIT)) return error(413, 'delivery too large');
-  const raw = await request.text();
-  if (raw.length > WEBHOOK_LIMIT) return error(413, 'delivery too large');
-  if (!await verifySignature(env.GITHUB_WEBHOOK_SECRET, raw, request.headers.get('X-Hub-Signature-256')))
+  // The signature is over the BYTES GitHub sent, so it is checked on them, not on text decoded and encoded again.
+  const bytes = new Uint8Array(await request.arrayBuffer());
+  if (bytes.length > WEBHOOK_LIMIT) return error(413, 'delivery too large');
+  if (!await verifySignature(env.GITHUB_WEBHOOK_SECRET, bytes, request.headers.get('X-Hub-Signature-256')))
     return error(401, 'bad signature');
+  const raw = new TextDecoder().decode(bytes);
 
   const event = request.headers.get('X-GitHub-Event') ?? '';
   if (event === 'ping') return json(200, { pong: true });
@@ -130,9 +133,12 @@ const handleConnect = async (request, env, fetchImpl) => {
   const check = await checkToken(fetchImpl, token);
   if (!check.ok) return error(check.status === 401 ? 401 : 502, 'github did not accept the token');
   log('connect', { login: check.login, owners: check.owners.length });
-  return hubOf(env).fetch('https://hub/connect', {
-    headers: { Upgrade: 'websocket', 'X-Deskbar-Login': check.login, 'X-Deskbar-Owners': check.owners.join(',') },
-  });
+  // The app's own upgrade headers go on to the hub (Upgrade, Sec-WebSocket-Key and the rest), the token does not.
+  const headers = new Headers(request.headers);
+  headers.delete('Authorization');
+  headers.set('X-Deskbar-Login', check.login);
+  headers.set('X-Deskbar-Owners', check.owners.join(','));
+  return hubOf(env).fetch(new Request('https://hub/connect', { headers }));
 };
 
 /** The whole request path, with fetch passed in so the tests can stand in for GitHub. */

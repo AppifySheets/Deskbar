@@ -24,7 +24,8 @@ export const CHECK_HOLDS_MS = 12 * 60 * 60 * 1000;
 export const verifySignature = async (secret, body, header) => {
   if (!secret || typeof header !== 'string' || !header.startsWith('sha256=')) return false;
   const key = await crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(body)));
+  // The body as GitHub sent it (bytes); a string is encoded as UTF-8, for the tests.
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, typeof body === 'string' ? encoder.encode(body) : body));
   const expected = [...mac].map(b => b.toString(16).padStart(2, '0')).join('');
   const given = header.slice('sha256='.length).toLowerCase();
   if (given.length !== expected.length) return false;

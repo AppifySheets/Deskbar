@@ -30,6 +30,14 @@ public sealed class CiNewsTests
         Assert.False(news.Red);
     }
 
+    [Fact]
+    public void OnlyTheGreetingIsAHello()
+    {
+        Assert.True(CiNews.IsHello("""{"hello":{"owners":["appifysheets"]}}"""));
+        Assert.False(CiNews.IsHello("""{"news":{"repository":"a/b","branch":"hello"}}"""));
+        Assert.False(CiNews.IsHello("pong"));
+    }
+
     [Theory]
     [InlineData("""{"hello":{"owners":["appifysheets"]}}""")]
     [InlineData("pong")]

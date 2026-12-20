@@ -165,7 +165,8 @@ public sealed class CiNewsClient : IDisposable
     void Heard(string text)
     {
         if (text == "pong") return;
-        if (text.Contains("\"hello\"", StringComparison.Ordinal))
+        // The hello is told apart by parsing (CiNews.IsHello), not by a substring: a branch named "hello" is news.
+        if (CiNews.IsHello(text))
         {
             lastTraced = "";
             trace?.Invoke($"ci news: connected to {relay.Host}: {text}");
