@@ -270,7 +270,15 @@ public sealed record InboxView(bool Tabbed, IReadOnlyList<InboxLine> Lines)
     /// An asleep line (<see cref="InboxLine.Asleep"/>: snoozed, or in a sleeping project) counts in no tab, All included.
     /// </summary>
     public int Count(InboxTab tab) =>
-        tab == InboxTab.Recent ? Recent.Count(l => !l.Asleep) : Lines.Count(l => !l.Asleep && (tab == InboxTab.All || l.Tab == tab));
+        tab == InboxTab.Recent ? Recent.Count(Counts) : Lines.Count(l => Counts(l) && (tab == InboxTab.All || l.Tab == tab));
+
+    /// <summary>
+    /// Whether a line counts on the cards: any line while the tabs do not apply, else only one not asleep.
+    /// </summary>
+    // Only while the tabs apply (review finding on Deskbar task a371fff4): under the Snoozed filter, a search or a search
+    // by id the cards are dimmed and count the matches, and under Snoozed every match is asleep, so skipping them there
+    // made every card read 0 beside a list of snoozed lines.
+    public bool Counts(InboxLine line) => !Tabbed || !line.Asleep;
 
     /// <summary>
     /// How many of a tab's lines carry the working mark (<see cref="InboxMark.Working"/>), the lines whose icon spins: the
@@ -288,8 +296,8 @@ public sealed record InboxView(bool Tabbed, IReadOnlyList<InboxLine> Lines)
     /// </summary>
     // An asleep line is skipped here as in Count, so a card's held or working number never passes its own count.
     public int Marked(InboxTab tab, InboxMark mark) =>
-        tab == InboxTab.Recent ? Recent.Count(l => !l.Asleep && l.Mark == mark)
-        : Lines.Count(l => !l.Asleep && l.Mark == mark && (tab == InboxTab.All || l.Tab == tab));
+        tab == InboxTab.Recent ? Recent.Count(l => Counts(l) && l.Mark == mark)
+        : Lines.Count(l => Counts(l) && l.Mark == mark && (tab == InboxTab.All || l.Tab == tab));
 
     /// <summary>
     /// The view with every line of the tasks <paramref name="asleep"/> names marked <see cref="InboxLine.Asleep"/>, in
