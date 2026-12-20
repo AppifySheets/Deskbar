@@ -1415,4 +1415,26 @@ public sealed class RepoWatchRedMainTests
             ],
             main.Checks);
     }
+
+    // An include: leg beside the failed one, in the same run below a docs-only head, does not hide that failure (review
+    // finding): only a check from a nearer commit, or the head's own, covers one below it.
+    const string IncludeLegBesideAFailedLeg = """
+        {"data":{"repository":{
+        "p1":{"state":"OPEN","mergeable":"MERGEABLE","baseRefName":"main","baseRef":{"target":{"oid":"docs0001"}}},
+        "defaultBranchRef":{"name":"main","target":{"oid":"docs0001",
+        "statusCheckRollup":{"contexts":{"nodes":[]}},
+        "history":{"nodes":[
+        {"oid":"docs0001","statusCheckRollup":{"contexts":{"nodes":[]}}},
+        {"oid":"code0001","statusCheckRollup":{"contexts":{"nodes":[
+        {"__typename":"CheckRun","name":"test (ubuntu, true)","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://x/extra","steps":{"nodes":[{"conclusion":"SUCCESS"}]}},
+        {"__typename":"CheckRun","name":"test (ubuntu)","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://x/plain","steps":{"nodes":[{"conclusion":"FAILURE"}]}}]}}}]}}}}}}
+        """;
+
+    [Fact]
+    public void ALegOfTheSameRunDoesNotCoverAFailedLegBelowTheHead()
+    {
+        var main = RepoWatch.ParseRepository([Pr1], IncludeLegBesideAFailedLeg).Value[0].Main.Value;
+
+        Assert.Contains(new MainCheck("test (ubuntu)", "https://x/plain", CheckState.Failed) { Commit = "code0001" }, main.Checks);
+    }
 }
