@@ -51,13 +51,14 @@ public static partial class RepoWatch
         // would end them otherwise, and a failure months later would count from the old start and tell at once.
         var asked = InFlight(board, state).Keys.ToHashSet();
         return state.ChecksSeen.Keys.All(flying.Contains) && !state.Seen.Any(Stale)
-            && state.FailingSince.Keys.All(asked.Contains) && state.BlindTold.Keys.All(asked.Contains)
+            && state.FailingSince.Keys.All(asked.Contains) && state.LastFailed.Keys.All(asked.Contains) && state.BlindTold.Keys.All(asked.Contains)
             ? state
             : state with
             {
                 ChecksSeen = state.ChecksSeen.Where(kv => flying.Contains(kv.Key)).ToDictionary(),
                 Seen = state.Seen.Where(kv => !Stale(kv)).ToDictionary(),
                 FailingSince = state.FailingSince.Where(kv => asked.Contains(kv.Key)).ToDictionary(),
+                LastFailed = state.LastFailed.Where(kv => asked.Contains(kv.Key)).ToDictionary(),
                 BlindTold = state.BlindTold.Where(kv => asked.Contains(kv.Key)).ToDictionary(),
             };
     }
