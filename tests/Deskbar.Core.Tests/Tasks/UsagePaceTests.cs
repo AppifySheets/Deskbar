@@ -630,6 +630,19 @@ public class UsagePaceTests
         Assert.Equal("usage pace allows 3 sessions now, 5 at most", UsagePace.QueuedReason(pace, Maybe.From(Reset), Zone));
     }
 
+    // Task d5ffd8e0: in a busy spell the usage is asked alone. A pace at its ceiling holds nothing back, so the full slots
+    // are the cap's and no usage reason is given (the wakes stay under "Waiting for a slot"); a pace under it is the usage's.
+    [Fact]
+    public void Beside_a_busy_machine_only_a_pace_under_its_ceiling_is_the_usage()
+    {
+        var under = UsagePace.Target(Input(Read(20), Reckoned(null, 5)));
+        var ceiling = under with { Pace = under.Max };
+
+        Assert.Equal(Maybe.From("usage pace allows 3 sessions now, 5 at most"), UsagePace.UsageHoldsBesideBusy(under, Maybe.From(Reset), Zone));
+        Assert.Equal(Maybe<string>.None, UsagePace.UsageHoldsBesideBusy(ceiling, Maybe.From(Reset), Zone));
+        Assert.True(UsagePace.UsageHoldsBesideBusy(under with { Pace = 0, Mode = PaceMode.WeekReserve }, Maybe.From(Reset), Zone).HasValue);
+    }
+
     // Task ff885580: the Inbox reads a waiting line's reason to tell a wait for the usage from a wait for a slot. Every
     // mode's words but the busy machine's are a usage reason, with and without a time; the cap's and the reload spread's
     // words (ClaudeSessions', ReloadSpread's) are not.

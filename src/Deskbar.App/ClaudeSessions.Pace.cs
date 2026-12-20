@@ -158,8 +158,9 @@ public sealed partial class ClaudeSessions
     {
         if (CurrentPace().Mode != PaceMode.Busy) return MessagesHeldBecause().Where(UsagePace.IsUsageReason);
         var alone = UsagePace.Target(PaceInputNow() with { Busy = Maybe<string>.None });
+        // Full slots under a pace at its ceiling are the cap's, not the usage's (task d5ffd8e0, UsagePace.UsageHoldsBesideBusy).
         return ClaudeRunning.FreeSlots(alone.Pace, Running()) > 0 ? Maybe<string>.None
-            : Maybe.From(UsagePace.QueuedReason(alone, HeldUntil(alone.Mode), TimeZoneInfo.Local)).Where(UsagePace.IsUsageReason);
+            : UsagePace.UsageHoldsBesideBusy(alone, HeldUntil(alone.Mode), TimeZoneInfo.Local);
     }
 
     // The words for starts and resumes that take every free slot ahead of the messages (FreeSlotsForMessages).

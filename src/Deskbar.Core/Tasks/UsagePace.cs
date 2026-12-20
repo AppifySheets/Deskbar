@@ -576,6 +576,21 @@ public static class UsagePace
         UsageReasonStarts.Any(start => reason.StartsWith(start, StringComparison.Ordinal));
 
     /// <summary>
+    /// What holds Deskbar's messages in the usage's words, given the pace with the busy machine set aside (`alone`), once
+    /// its slots are known to be full: the pace's reason while the usage really keeps it under the setting
+    /// (<see cref="PaceDecision.Binds"/>), None while the pace is at its ceiling, since then only the cap fills the slots.
+    /// ClaudeSessions.MessagesHeldByUsage asks it in a busy spell; CommentWaker files a held wake under Usage limit by it.
+    /// </summary>
+    // A FULL CAP IS NOT THE USAGE LIMIT (Deskbar task d5ffd8e0, Petre on 2026-12-20 at 51% of the window: "what's that 5 for?
+    // i don't have that limit"). In a busy spell the machine's pace is set aside and the usage's asked alone, and its words
+    // were taken whatever they said. With ten sessions running against a cap of eight, "usage pace allows 8 sessions now, 8
+    // at most" filled the slots: the pace at its ceiling, the usage holding nothing back. Those words start with "usage
+    // pace", so IsUsageReason took them, and six waiting wakes wore the red usage-limit mark on the Claude card. They wait
+    // for a slot under the cap, and say so now: None here leaves them under "Waiting for a slot".
+    public static Maybe<string> UsageHoldsBesideBusy(PaceDecision alone, Maybe<DateTimeOffset> until, TimeZoneInfo zone) =>
+        alone.Binds ? Maybe.From(QueuedReason(alone, until, zone)).Where(IsUsageReason) : Maybe<string>.None;
+
+    /// <summary>
     /// The bar's usage line with the pace in it (section 7): " · pace 3 of 5" after the reset time, and " · 4 wait" while
     /// the pace holds work back, the tooltip told why. Unchanged while pacing is off or has no reading.
     /// </summary>
