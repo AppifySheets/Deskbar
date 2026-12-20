@@ -71,7 +71,7 @@ public static class MergeLoop
     /// </summary>
     public static IReadOnlyList<string> Repositories(TaskBoard board, IReadOnlyList<TaskProject> projects, TaskProject project)
     {
-        // Tasks per repository, per project. Workspaces belong to one project at most (TaskProjects.Set refuses a second),
+        // Tasks per repository, per project. Workspaces belong to one project at most (a workspace is in one bar group at most),
         // so no task is counted for two projects. The asked-for project is added if the list does not hold it.
         var perProject = projects.Append(project).DistinctBy(p => p.Id)
             .Select(p => (p.Id, Counts: TaskProjects.Scope(board, p).Tasks
