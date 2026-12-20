@@ -1,3 +1,4 @@
+using CSharpFunctionalExtensions;
 using System.Text.Json.Nodes;
 using Deskbar.Core.Control;
 using Deskbar.Core.Remote;
@@ -46,6 +47,29 @@ public class HostedCallsTests
         Assert.Equal(new ControlReply(0, "done"), calls.Poll(call.Id.ToString("N")));
         // Asked again a moment later, the same answer.
         Assert.Equal(new ControlReply(0, "done"), calls.Poll(call.Id.ToString("N")));
+    }
+
+    // Report Deskbar-reports #166: the server reads the session and task of the call an answer resolves, to record the wake
+    // a Stop nudge names, once: a repeated answer resolves nothing.
+    [Fact]
+    public void Resolve_gives_back_the_call_it_resolved_once()
+    {
+        var calls = Calls();
+        var call = Call();
+        calls.Open(call, Fallback, NotSent);
+
+        Assert.Equal(call, calls.Resolve(new ProxyReply(call.Id, 0, "done") { Wake = "parked" }).GetValueOrDefault());
+        Assert.True(calls.Resolve(new ProxyReply(call.Id, 0, "done") { Wake = "parked" }).HasNoValue);
+    }
+
+    // An older client's answer has no "wake" and reads as none; a newer one's carries the name across the link.
+    [Fact]
+    public void A_reply_carries_its_wake_across_the_link()
+    {
+        var named = new ProxyReply(Guid.NewGuid(), 0, "{}") { Wake = "parked" };
+
+        Assert.Equal("parked", ((ProxyReply)LinkJson.Read(LinkJson.Write(named)).Value).Wake);
+        Assert.Null(((ProxyReply)LinkJson.Read($"{{\"type\":\"proxy-reply\",\"id\":\"{Guid.NewGuid()}\",\"exitCode\":0,\"output\":\"\"}}").Value).Wake);
     }
 
     [Fact]

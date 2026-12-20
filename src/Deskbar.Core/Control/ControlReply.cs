@@ -32,4 +32,14 @@ public sealed record ControlReply(int ExitCode, string Output)
     /// continuations run there and may read the board.
     /// </summary>
     public Task<ControlReply>? Later { get; init; }
+
+    /// <summary>
+    /// The wake this reply starts, when it is a Stop hook's nudge (RemoteControl.Nudge: set-aside, closing question or
+    /// parked); null for every other reply. Report Deskbar-reports #166: a hosted session's Stop hook runs on the PC that
+    /// owns its task, which records the wake in ITS ledger, while the session's transcript is written on the server. The
+    /// server's usage digest, audit and alarm read the server's transcripts against the server's ledger, so they took the
+    /// nudged turns for the user's typing. HostedCallRunner carries this on the ProxyReply (ProxyReply.Wake), and the
+    /// server records the same wake in its own ledger (RemoteHosting). The pipe ignores it.
+    /// </summary>
+    public Tasks.WakeReason? Wake { get; init; }
 }

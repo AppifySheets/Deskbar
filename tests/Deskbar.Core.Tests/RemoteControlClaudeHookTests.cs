@@ -744,6 +744,19 @@ public class RemoteControlClaudeHookTests
         Assert.Equal(tasks.Board.TaskOf("s1").Map(t => t.Id), entry.TaskId);
     }
 
+    // Report Deskbar-reports #166: the reply names the wake it starts, so a hosted session's server can record it beside the
+    // session's transcript (HostedCallRunner sends it as ProxyReply.Wake); a Stop that nudges nothing names none.
+    [Fact]
+    public void A_parked_nudge_names_its_wake_on_the_reply()
+    {
+        var control = new RemoteControl(WithTask(), tasks: tasks, longPath: LongPath);
+        ControlReply Stop(string extra = "") => control.Execute(["claude-hook", "--entry", "claude-vscode", "--attended", "1", "--from", Repo,
+            "--json", HookOf("Stop", "s1", null, extra)]);
+
+        Assert.Equal(WakeReason.Parked, Stop().Wake);
+        Assert.Null(Stop(",\"stop_hook_active\":true").Wake);
+    }
+
     [Fact]
     public void Stop_after_a_nudge_lets_the_session_stop() =>
         Assert.Equal("", Hooked(WithTask(), "Stop", extra: ",\"stop_hook_active\":true"));

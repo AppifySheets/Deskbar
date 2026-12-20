@@ -892,9 +892,13 @@ public sealed partial class RemoteControl
         // A priority task's session (Deskbar task 861bbb5a) is nudged even so: its mark lets its work past the pace.
         if (automaticWorkStopped?.Invoke() == true && !(taskId.HasValue && priorityRuns?.Invoke(taskId.Value) == true)) return blinked;
         recordWake?.Invoke(new WakeEntry(DateTimeOffset.UtcNow, hook.SessionId, taskId, reason));
+        // The BLOCK road's reply names the wake too (ControlReply.Wake, report Deskbar-reports #166): for a hosted session this
+        // Stop came from a server, whose own ledger records it when the answer arrives there, since the session's transcript
+        // is there. Not the INBOX road's: a nudge left in this PC's inbox never reaches a session on a server (no waiter
+        // there reads it), so naming it would charge the server's next typed turn to a wake that did not happen.
         return inbox is { } box && !box.Lapsed(hook.SessionId) && box.Deliver(hook.SessionId, nudge).IsSuccess
             ? Delivered(hook.SessionId, blinked)
-            : Said(System.Text.Json.JsonSerializer.Serialize(new { decision = "block", reason = nudge }));
+            : Said(System.Text.Json.JsonSerializer.Serialize(new { decision = "block", reason = nudge })) with { Wake = reason };
     }
 
     // A STOP ENDS THE TURN (task 777a8519), and the task service hears so (TaskService.TurnEnded), which lets the cap on

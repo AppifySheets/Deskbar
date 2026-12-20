@@ -83,13 +83,20 @@ public sealed class HostedCalls(Func<DateTimeOffset> now)
             $"{t.Call.Id:N} {Math.Max(0, (long)(t.Deadline - now()).TotalMilliseconds)}"));
 
     /// <summary>The client's answer. False for a ticket that is unknown or already resolved (a late reply, which is dropped).</summary>
-    public bool Replied(ProxyReply reply)
+    public bool Replied(ProxyReply reply) => Resolve(reply).HasValue;
+
+    /// <summary>
+    /// The client's answer, as <see cref="Replied"/>, giving back the call it resolved; none for a ticket that is unknown or
+    /// already resolved. The server reads the call's session and task off it to record the wake a Stop hook's answer names
+    /// (ProxyReply.Wake, report Deskbar-reports #166), once, for the answer the session is handed.
+    /// </summary>
+    public Maybe<ProxyCall> Resolve(ProxyReply reply)
     {
         lock (gate)
         {
-            if (!tickets.TryGetValue(reply.Id, out var t) || t.Resolved is not null) return false;
+            if (!tickets.TryGetValue(reply.Id, out var t) || t.Resolved is not null) return Maybe<ProxyCall>.None;
             tickets = tickets.SetItem(reply.Id, t with { Reply = new ControlReply(reply.ExitCode, reply.Output), Resolved = now() });
-            return true;
+            return t.Call;
         }
     }
 

@@ -3312,7 +3312,10 @@ public partial class App : Application
             approveMoves: claudeAccounts.ApproveCarried,
             // And reports this PC's logins to the client with its rows (Deskbar task ca4f20b4), so a session started here
             // carries on when it moves back to the client or on to another server.
-            logins: claudeAccounts.Logins);
+            logins: claudeAccounts.Logins,
+            // And records in this PC's wake ledger the Stop nudges the client answers its hosted sessions' turn ends with
+            // (report Deskbar-reports #166), since their transcripts, which the usage digest reads, are on this PC.
+            recordWake: wakes!.Record);
         // And relays a hosted session's permission questions to the client's task page, applying the clicks that come back.
         hostedQuestionRelay = new Deskbar.Hosting.HostedQuestionRelay(PermissionDesk, remoteLink!, remoteHosting.TaskOfSession,
             manager.StateChanged.StartWith(System.Reactive.Unit.Default).Select(_ => manager.State.ClaudePermissionsInEffect),

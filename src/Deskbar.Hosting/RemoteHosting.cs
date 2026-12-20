@@ -87,6 +87,9 @@ public sealed class RemoteHosting : IDisposable
     // How many Claude sessions on this machine are in a turn now (ClaudeRunning.Count, the local cap's own count), for the
     // cap's refusal. Zero when the host gave no counter, which leaves the cap to the client's own pace as before.
     readonly Func<int> sessionsInTurn;
+    // This PC's wake ledger (WakeLog in the app): a hosted session's Stop nudge is recorded here when the client's answer
+    // names it (ProxyReply.Wake, report Deskbar-reports #166). Nothing is recorded when the host gave none.
+    readonly Action<WakeEntry> recordWake;
     readonly Action<string> trace;
     readonly string path;
     readonly object gate = new();
@@ -126,8 +129,12 @@ public sealed class RemoteHosting : IDisposable
         Func<string, string, string>? transcriptPathFor = null, Func<HostedRunRequest, IObservable<HostedRunPiece>>? run = null,
         Func<string, Maybe<HostedOutcome>>? outcomeOf = null, Func<string, Maybe<DateTimeOffset>>? jobBegan = null,
         Func<string, bool>? unread = null, string? picturesFolder = null,
-        Action<IReadOnlyCollection<string>>? approveMoves = null, Func<IReadOnlyList<string>>? logins = null)
+        Action<IReadOnlyCollection<string>>? approveMoves = null, Func<IReadOnlyList<string>>? logins = null,
+        Action<WakeEntry>? recordWake = null)
     {
+        // Report Deskbar-reports #166: the wake a hosted session's Stop nudge starts, recorded in this PC's ledger, where the
+        // session's transcript is (see the ProxyReply subscription below). None by default (a rig, the Linux host).
+        this.recordWake = recordWake ?? (_ => { });
         // Deskbar task ca4f20b4: this PC's Claude logins (ClaudeAccountSwitch.Logins, uuids only), sent with the rows
         // (HostedRows.Logins) so the client can approve this PC's account before a session started here resumes there or on
         // another server. None by default (a rig, the Linux host): the rows carry none, as before.
@@ -214,11 +221,31 @@ public sealed class RemoteHosting : IDisposable
             .Subscribe(held => _ = Task.Run(() => CheckPicture(held))));
         subscriptions.Add(fromClient.OfType<StartHosted>()
             .Subscribe(start => _ = Task.Run(() => Start(start))));
-        // The client's answers to hosted calls. Replied only takes a lock, so it runs on the receive loop as it is.
+        // The client's answers to hosted calls, on the receive loop as they come: Resolve only takes a lock, and a wake it
+        // records is one line appended to wakes.log and the usage log, as small as the trace line beside it.
+        //
+        // A STOP NUDGE'S WAKE (report Deskbar-reports #166). A hosted session's Stop hook runs on the client, which records
+        // the nudge it answers with (set-aside, closing question, parked) in the client's ledger. The session's transcript
+        // is written here, though, and this PC's usage digest, audit and alarm read this PC's transcripts against this PC's
+        // ledger (WakeLedger.Attribute): one server's transcripts held 278 nudged turns and its ledger 2 entries, so the rest
+        // read as typed. The answer names the wake (ProxyReply.Wake), and it is recorded here for the call's session and task,
+        // stamped as the answer arrives, on this PC's clock and before the ticket resolves: the session is handed the answer
+        // only after that (its proxy-wait polls the resolved ticket), so the entry falls before the turn the nudge begins,
+        // whatever the two clocks say. Only for the answer that resolves the call: a late or repeated one is dropped, and
+        // with it its wake.
         subscriptions.Add(fromClient.OfType<ProxyReply>()
             .Subscribe(reply =>
             {
-                if (!calls.Replied(reply)) trace($"remote hosting: a late or unknown answer {reply.Id:N} dropped");
+                var arrived = DateTimeOffset.UtcNow;
+                calls.Resolve(reply).Match(
+                    call =>
+                    {
+                        if (reply.Wake is { } name)
+                            WakeLedger.ReasonNamed(name).Match(
+                                reason => this.recordWake(new WakeEntry(arrived, call.SessionId, Maybe.From(call.TaskId), reason)),
+                                () => trace($"remote hosting: the answer to {reply.Id:N} names a wake this build does not know, {name}; not recorded"));
+                    },
+                    () => trace($"remote hosting: a late or unknown answer {reply.Id:N} dropped"));
             }));
         subscriptions.Add(live.Subscribe(Polled));
         // The client's comments, stops and ends for hosted sessions (step 5, part A). Carried out on the pool: the app's
