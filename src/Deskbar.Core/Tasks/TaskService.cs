@@ -2806,7 +2806,8 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
             .GroupBy(e => e.TaskId)
             .Aggregate(Board, (board, g) => board.DeployPullRequestsEnded(g.Key, g.Select(e => e.Key).ToArray())));
         step.Nudges.ToList().ForEach(watchNudges.OnNext);
-        StartRedMainFixes();
+        // Only after a poll's answer (RepoWatchStep.Polled), not the blind-spell steps applied before and after it.
+        if (step.Polled) StartRedMainFixes();
     }
 
     // A RED MAIN NOBODY CAN OWN GETS A TASK, STARTED AT ONCE (Deskbar task adf1e10d; the rules and their reasons are in
