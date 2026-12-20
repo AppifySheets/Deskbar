@@ -658,6 +658,18 @@ public static partial class GitHubCli
             : Task.FromResult(Result.Failure<string>("gh.exe is not on the PATH or in %ProgramFiles%\\GitHub CLI"));
 
     /// <summary>
+    /// The token gh is signed in with (<c>gh auth token</c>), for the relay's CI news (CiNewsClient, task 4c8b43d7): the
+    /// relay checks it with GitHub to learn the login and its organisations, and keeps neither the token nor anything
+    /// else of it. A failure when gh is missing or signed out.
+    /// </summary>
+    public static Task<Result<string>> Token() =>
+        Find() is { HasValue: true } gh
+            ? new ClaudeCli(gh.Value).Run(["auth", "token"], null, Timeout)
+                .Map(output => output.Trim())
+                .Ensure(token => token.Length > 0, "gh is not signed in")
+            : Task.FromResult(Result.Failure<string>("gh.exe is not on the PATH or in %ProgramFiles%\\GitHub CLI"));
+
+    /// <summary>
     /// The full path of gh.exe: on Deskbar's own PATH, then the user's and the machine's as the registry holds them now,
     /// then the folder GitHub's installer (and winget) puts it in, then the per-user folder Deskbar's own setup unpacks it
     /// into (ToolSetup, task eb28fb28), which a Deskbar started before that setup may not see on its PATH yet. None when

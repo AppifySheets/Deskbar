@@ -255,6 +255,9 @@ public partial class App : Application
     Core.Tasks.RunningChangeWatch? runningChangeWatch;
     Core.Tasks.DeployRecipeWatch? deployRecipeWatch;
     Core.Tasks.RepoWatchPoll? repoWatchPoll;
+    // GitHub's webhook, through the relay, making the repo watch look early (task 4c8b43d7); its subscription to the poll.
+    Core.Tasks.CiNewsClient? ciNews;
+    IDisposable? ciNewsHeard;
     Core.Tasks.IssueWatchPoll? issueWatchPoll;
 
     // Tiling (docs/superpowers/specs/2026-11-08-tiling-design.md): the Tiler decides, the surface does the
@@ -3471,6 +3474,19 @@ public partial class App : Application
             // A run a newer merge cancelled is followed to the run that took over (Deskbar task 08bafb3c).
             lookLater: Deskbar.Windows.Claude.GitHubCli.LaterRuns);
 
+        // CI NEWS (Deskbar task 4c8b43d7): GitHub's organisation webhook posts every finished run to the relay at
+        // report.deskbar.app, which passes a summary to every connected Deskbar whose GitHub user belongs to that
+        // organisation. A run finishing in a repository the watch cares about makes it look within seconds instead of at
+        // the next minute (RepoWatchPoll.Heard). The token is gh's own (gh auth token), sent only while sessions keep
+        // their tasks; with no gh, a refused token or the relay down, the minute poll above runs alone as before.
+        ciNews = new Core.Tasks.CiNewsClient(Deskbar.Windows.Claude.GitHubCli.Token, () => manager.State.ClaudeTasksInEffect,
+            $"Deskbar/{Core.Reporting.ReportVersion.Of(UpdateService.RunningVersion)}",
+            trace: ClickTrace.On ? ClickTrace.Write : null);
+        ciNewsHeard = ciNews.News
+            .ObserveOn(new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)))
+            .Subscribe(news => repoWatchPoll?.Heard(news));
+        ciNews.Start();
+
         // The issue watch (Deskbar task 4c1efc97, and the PR comment watch): once a minute it asks each repository with a
         // watched issue or pull request what changed (GitHubCli.Changed), looks only at those threads (GitHubCli.Issue),
         // writes the other side's new comments onto the task and wakes its session through the same WatchNudges
@@ -5158,6 +5174,8 @@ public partial class App : Application
             pullRequestWatch?.Dispose();
             runningChangeWatch?.Dispose();
             deployRecipeWatch?.Dispose();
+            ciNewsHeard?.Dispose();
+            ciNews?.Dispose();
             repoWatchPoll?.Dispose();
             issueWatchPoll?.Dispose();
             claudeInbox?.Dispose();
@@ -5743,6 +5761,8 @@ public partial class App : Application
         pullRequestWatch?.Dispose();
         runningChangeWatch?.Dispose();
         deployRecipeWatch?.Dispose();
+        ciNewsHeard?.Dispose();
+        ciNews?.Dispose();
         repoWatchPoll?.Dispose();
         issueWatchPoll?.Dispose();
         claudeInbox?.Dispose();

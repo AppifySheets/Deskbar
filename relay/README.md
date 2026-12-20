@@ -69,6 +69,37 @@ redeploys the relay.
 - Anything that gets past this lands in a private repository under a label. If it becomes a
   problem, rotating the token (below) stops it within a minute.
 
+## CI news
+
+The relay also passes GitHub's CI results on to the app, so Deskbar hears within seconds that a
+run finished instead of at its next minute's look (Deskbar task 4c8b43d7).
+
+1. An organisation webhook on AppifySheets posts `workflow_run` and `check_suite` events to
+   `POST /v1/github`. The Worker checks `X-Hub-Signature-256` against `GITHUB_WEBHOOK_SECRET`
+   over the raw body before it reads anything, and answers 401 to a wrong signature and 503 while
+   the secret is not set.
+2. A finished run becomes a short summary (`src/ci.js`, `compact`): repository, run name, branch,
+   commit, conclusion, link and pull request numbers. A check suite made by GitHub Actions is
+   dropped, because its workflow run says the same thing.
+3. The app keeps a WebSocket open to `GET /v1/ci` with its user's GitHub token (`gh auth token`)
+   as a Bearer header. The Worker asks GitHub who the token belongs to and which organisations it
+   is an active member of, then passes only that login and those names to the hub. The token is
+   not stored or passed on. Connections are rate limited to 6 a minute per address.
+4. The hub (`src/hub.js`) is one Durable Object holding every socket. It sends each summary to the
+   sockets whose user belongs to the repository's owner. After twelve hours a socket is closed
+   with 4001 and the app reconnects, which checks its token again. The app's `ping` every 30
+   seconds is answered by the runtime without waking the hub.
+
+The app uses a summary only as a reason to look (`RepoWatchPoll.Heard`): it asks GitHub at once
+through its usual lookups, and the usual rules run on that answer. Its minute poll stays, so a
+lost delivery or a sleeping PC loses nothing.
+
+Setting it up, once, on a PC where gh is signed in as an owner of AppifySheets:
+`pwsh scripts/ci-webhook-setup.ps1`. It makes a secret, stores it as the repository secret
+`CI_WEBHOOK_SECRET` (which `relay.yml` copies into the Worker on every deploy), deploys the relay,
+and creates the organisation webhook with the same secret. Creating it asks gh for the
+`admin:org_hook` scope, which means one browser sign-in. Run it again to rotate the secret.
+
 ## One-time setup
 
 The `Relay` workflow (`.github/workflows/relay.yml`) deploys on every merge to main that changes

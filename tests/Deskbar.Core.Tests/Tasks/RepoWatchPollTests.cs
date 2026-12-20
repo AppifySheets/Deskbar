@@ -81,6 +81,36 @@ public sealed class RepoWatchPollTests
     static Result<IReadOnlyList<PullFacts>> Open(IReadOnlyList<PullRequestLink> links, string head) =>
         Result.Success<IReadOnlyList<PullFacts>>([.. links.Select(l => new PullFacts(l, PullRequestState.Open, Mergeable.Mergeable, "main", head, Maybe<string>.None))]);
 
+    // CI news (Deskbar task 4c8b43d7): GitHub's webhook, through the relay, says a run finished.
+    static CiNews News(string repository) =>
+        new(repository, "run", "CI", "feat/x", "abc", "failure", "https://github.com/x/runs/1", [1]);
+
+    [Fact]
+    public void NewsForAWatchedRepositoryLooksWithinSeconds()
+    {
+        using var poll = new Poll { Answer = links => Open(links, "h1") };
+        poll.Clock.AdvanceBy(TimeSpan.FromSeconds(1).Ticks);
+        Assert.Single(poll.Repositories);
+
+        // A burst of three runs finishing together, named in GitHub's own case: one look, a few seconds later.
+        Enumerable.Range(0, 3).ToList().ForEach(_ => poll.Watcher.Heard(News("AppifySheets/Deskbar")));
+        poll.Clock.AdvanceBy(RepoWatchPoll.Settle.Ticks + 1);
+
+        Assert.Equal(2, poll.Repositories.Count);
+    }
+
+    [Fact]
+    public void NewsForAnotherRepositoryAsksNothing()
+    {
+        using var poll = new Poll { Answer = links => Open(links, "h1") };
+        poll.Clock.AdvanceBy(TimeSpan.FromSeconds(1).Ticks);
+
+        poll.Watcher.Heard(News("AppifySheets/personalized-health"));
+        poll.Clock.AdvanceBy(RepoWatchPoll.Settle.Ticks * 2);
+
+        Assert.Single(poll.Repositories);
+    }
+
     [Fact]
     public void PollLooksEachInFlightRepositoryOnce()
     {

@@ -13,6 +13,10 @@
 # SECRETS (repository secrets, set once, see relay/README.md)
 #   CLOUDFLARE_API_TOKEN   a Cloudflare API token that may edit Workers on the deskbar.app account
 #   CLOUDFLARE_ACCOUNT_ID  that account's id
+#   CI_WEBHOOK_SECRET      optional: the secret of the AppifySheets organisation webhook that posts
+#                          finished CI runs to /v1/github (task 4c8b43d7). After each deploy it is
+#                          copied into the Worker's secret GITHUB_WEBHOOK_SECRET; while it is unset
+#                          the webhook route answers 503 and the app keeps its minute poll.
 # The relay's own GitHub token is NOT here. It is set in the Worker's secrets on Cloudflare, so
 # this public repo's workflows never hold a token that can write to the private reports repo.
 name: Relay
@@ -95,6 +99,23 @@ jobs:
           workingDirectory: relay
           wranglerVersion: ${{ env.WRANGLER_VERSION }}
           command: deploy
+
+      - name: Give the Worker the webhook's secret
+        # wrangler secret put reads the value from stdin, so it never appears in the command line or
+        # the log. Skipped with a notice while CI_WEBHOOK_SECRET is not set (scripts/ci-webhook-setup.ps1
+        # sets it and creates the organisation webhook with the same value).
+        if: steps.secrets.outputs.ready == 'true'
+        working-directory: relay
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WEBHOOK_SECRET: ${{ secrets.CI_WEBHOOK_SECRET }}
+        run: |
+          if [ -z "$WEBHOOK_SECRET" ]; then
+            echo "::notice::CI_WEBHOOK_SECRET is not set; the CI webhook route stays off. See relay/README.md."
+            exit 0
+          fi
+          printf '%s' "$WEBHOOK_SECRET" | npx --yes wrangler@${{ env.WRANGLER_VERSION }} secret put GITHUB_WEBHOOK_SECRET
 
       - name: Check the relay answers
         # The custom domain can take a minute to get its certificate on the very first deploy, so
