@@ -4277,13 +4277,32 @@ public sealed partial class ClaudeSessions : IDisposable
     // A HOSTED SESSION'S LIMIT, READ FROM ITS MIRROR (Deskbar task 9c6fceac, HostedLimitResume). LastTurnError above reads
     // only this PC's transcripts (TranscriptOf is none for a hosted session, on purpose: nothing here may act on one by its
     // transcript). These two only READ the mirrored copy (TranscriptToRead), for HostedStarts, which starts a task again
-    // once the limit its hosted session stopped on lifts. Not cached: HostedStarts asks once a minute, for a few tasks.
+    // once the limit its hosted session stopped on lifts. HostedStarts asks once a minute on the UI thread, for every
+    // ended hosted session that is a task's last, so the limit is cached by the file's length and write time, as
+    // LastTurnError's is (an ended session's mirror no longer changes, so each is parsed once). The lift proof reads only
+    // live sessions, once per server per round.
+    readonly System.Collections.Concurrent.ConcurrentDictionary<string, (long Length, DateTime Written, Maybe<TurnError> Error)> hostedLimits = new();
 
     /// <summary>The usage-limit error a hosted session's last turn died on, from its mirror; none for any other end.</summary>
-    public Maybe<TurnError> HostedLimitOf(TaskSession session) =>
-        session.Hosted
-            ? HostedTail(session).Bind(lines => ClaudeTranscript.LastTurnError(lines)).Where(error => error.ResetsAt.HasValue)
-            : Maybe<TurnError>.None;
+    public Maybe<TurnError> HostedLimitOf(TaskSession session)
+    {
+        if (!session.Hosted) return Maybe<TurnError>.None;
+        try
+        {
+            if (TranscriptToRead(session).Where(File.Exists).GetValueOrDefault() is not { } path) return Maybe<TurnError>.None;
+            // Length and write time before the content, as in LastTurnError.
+            var file = new FileInfo(path);
+            var (length, written) = (file.Length, file.LastWriteTimeUtc);
+            if (hostedLimits.TryGetValue(path, out var known) && known.Length == length && known.Written == written) return known.Error;
+            var error = ClaudeTranscript.LastTurnError(Tail(path)).Where(e => e.ResetsAt.HasValue);
+            hostedLimits[path] = (length, written, error);
+            return error;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return Maybe<TurnError>.None;
+        }
+    }
 
     /// <summary>
     /// Whether a hosted session's mirror shows the API answering it after <paramref name="at"/> with no limit error since

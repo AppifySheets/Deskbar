@@ -3640,8 +3640,8 @@ public partial class App : Application
                 .SelectMany(t => t.Sessions)
                 .Where(s => s.IsLive && s.Host.HasValue && s.Host.Value == server)
                 .Any(s => claudeSessions.HostedAnsweredSince(s, since));
-            startsOnServers.StartAfterLimit = task => claudeActions is { } actions
-                ? actions.StartForReply(task)
+            startsOnServers.StartAfterLimit = (task, failedLater) => claudeActions is { } actions
+                ? actions.StartForReply(task, failedLater)
                 : Result.Failure(ClaudeActionsNotReady);
         }
         // A server's refusal of the answer lets the question be asked again at once.
