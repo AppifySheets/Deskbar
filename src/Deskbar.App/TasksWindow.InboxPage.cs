@@ -366,6 +366,7 @@ public partial class TasksWindow
             pageScroller = null;
             pageScrolledFor = null;
             StopTranscript();
+            ForgetPageComments();
             return;
         }
         var hold = HeldPlace(row.Id);
@@ -416,7 +417,18 @@ public partial class TasksWindow
             DockPanel.SetDock(tabs, Dock.Top);
             dock.Children.Add(tabs);
         }
-        var page = PageBody(row, mark);
+        // The chat's comments that did not change since the last draw are handed back as they were (TasksWindow.PageReuse.cs),
+        // so a redraw does not rebuild the question's card under the pointer.
+        FrameworkElement page;
+        BeginPageComments();
+        try
+        {
+            page = PageBody(row, mark);
+        }
+        finally
+        {
+            EndPageComments();
+        }
         page.VerticalAlignment = VerticalAlignment.Bottom;
         var body = PageContent(row.Id, page);
         // A FastScrollViewer like every other scroller in the panel (FastScrollViewer.cs, task 85df5e3f), so a page's chat

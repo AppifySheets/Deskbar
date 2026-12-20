@@ -308,10 +308,18 @@ public partial class TasksWindow
     {
         // A comment at its place in time order: on a task's page, the question the task waits on is the live card
         // (LiveQuestionCard) and a question it no longer waits on is a past card (PastQuestionCard), else a bubble.
-        UIElement DrawnInTime(TaskCommentView comment) =>
-            LiveQuestionCard(row, comment) ? CommentOf(comment, row.Id, AskCaption(row), LiveQuestionTag)
-            : PastQuestionCard(row, comment) ? CommentOf(comment, row.Id, AskCaption(row, past: true), PastQuestionTag)
-            : CommentOf(comment, row.Id);
+        // On the task's own page the element drawn last time is handed back when nothing it shows changed
+        // (KeptComment, TasksWindow.PageReuse.cs), so a redraw leaves the card and the bubbles as they are.
+        UIElement DrawnInTime(TaskCommentView comment, bool inStream)
+        {
+            var look = LiveQuestionCard(row, comment) ? CommentLook.LiveCard : PastQuestionCard(row, comment) ? CommentLook.PastCard : CommentLook.Bubble;
+            return KeptComment(row, comment, look, inStream, () => look switch
+            {
+                CommentLook.LiveCard => CommentOf(comment, row.Id, AskCaption(row), LiveQuestionTag),
+                CommentLook.PastCard => CommentOf(comment, row.Id, AskCaption(row, past: true), PastQuestionTag),
+                _ => CommentOf(comment, row.Id),
+            });
+        }
         // Nothing waits under the working line until this page says so below (DockBottom reads it right after). Only the
         // page's own thread clears it: another thread drawn on the page meanwhile (a subtask's) must not take it away.
         if (inboxPage == row.Id)
@@ -320,7 +328,7 @@ public partial class TasksWindow
             unreadDrawn = null;
         }
         if (inboxPage != row.Id || transcript is not { Task: { } followed } poll || followed != row.Id || poll.Source.Kind == ChatSourceKind.None)
-            return ChatThread.WithDays(shown, DrawnInTime);
+            return ChatThread.WithDays(shown, c => DrawnInTime(c, inStream: false));
         // His comments Claude has not read yet leave the stream for the docked area under the working line (UNREAD COMMENTS
         // WAIT UNDER THE WORKING LINE, below); the rest stay, each at its place in time (StreamAt).
         var open = row.Status != TaskStatus.Closed;
@@ -330,11 +338,11 @@ public partial class TasksWindow
         shown = Taken(shown, intakes);
         var unread = UnreadUnderWorking(shown, poll.Latest?.Progress, poll.Source.Kind == ChatSourceKind.Live, open, HostedAtWork(row.WakeStep));
         var unreadIds = unread.Select(c => c.Id).ToHashSet();
-        unreadDock = (ChatThread.Grouped(unread).Select(DrawnInTime).ToList(), row.Id);
+        unreadDock = (ChatThread.Grouped(unread).Select(c => DrawnInTime(c, inStream: false)).ToList(), row.Id);
         unreadDrawn = new UnreadDrawn(row.Id, row.Comments, open, UnreadKey(row.Id, row.Comments, open));
         placesDrawn = new PlacesDrawn(row.Id, row.Comments, PlacesKey(row.Comments, intakes));
         var comments = GroupedInStream(shown.Where(c => !unreadIds.Contains(c.Id)).ToList(), poll.Latest?.Items ?? [], earlierFolded, intakes)
-            .Select(c => ("comment:" + c.Id, StreamAt(c, intakes), DrawnInTime(c))).ToList();
+            .Select(c => ("comment:" + c.Id, StreamAt(c, intakes), DrawnInTime(c, inStream: true))).ToList();
         if (stream is null || streamTask != row.Id)
         {
             stream = new ChatStreamPanel(new ChatStreamDeps((ControlTemplate)FindResource("BareRichTextBox"), LinkOpener(row.Id),
