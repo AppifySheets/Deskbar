@@ -73,16 +73,35 @@ public sealed partial class TasksBoard
     /// The bar line offers (OwnWorkspace.Offers): each task offered a workspace of its own, with the windows counted.
     /// Asked ONCE per paint of the bar (review of this change): the editor windows and the folders in use are read once
     /// here for every task, not once per line.
+    /// <para>
+    /// A window waiting on a Parked workspace is not counted (Deskbar task 56053a5c, OwnWorkspace.Counted).
+    /// <paramref name="parked"/> is the bar's answer for any window, read from the overview it last drew, so a paint asks
+    /// Windows nothing more: WorkspaceOfWindow is a virtual-desktop COM call that pumps messages, and the bar's rebuild
+    /// must not be re-entered mid-paint. The board's own record of a page it parked (parkedFrom) is NOT used here: it
+    /// outlives the page's stay on Parked (Return keeps it until a pass finds the page off Parked, and no pass looks at
+    /// the desktop in front), so it would hide the offer on the very workspace the page crowds again (review of this
+    /// change). A parking move rebuilds the bar, so the overview catches up within a redraw. Unset (the tests that do
+    /// not ask about it), nothing counts as parked.
+    /// </para>
     /// </summary>
-    public IReadOnlyDictionary<Guid, int> OwnWorkspaceOffers()
+    public IReadOnlyDictionary<Guid, int> OwnWorkspaceOffers(Func<nint, bool>? parked = null)
     {
         var candidates = tasks.Board.Tasks.Where(t => t.IsOpen && !t.OwnWorkspaceOfferHidden && t.OwnWorkspace.HasNoValue).ToList();
         if (candidates.Count == 0) return new Dictionary<Guid, int>();
         var scene = Scene();
+        var onParked = parked ?? (_ => false);
         return candidates
-            .Select(t => (t.Id, Task: t, Count: (taskWindows.ContainsKey(t.Id) ? 1 : 0) + OtherOwnWindows(t, scene).Count))
+            .Select(t => (t.Id, Task: t, Count: CountedOwnWindows(t, scene, onParked)))
             .Where(x => OwnWorkspace.Offers(x.Task, x.Count, WorkspaceExists))
             .ToDictionary(x => x.Id, x => x.Count);
+    }
+
+    // The task's own windows that count toward the offer (OwnWorkspaceOffers): its page and OtherOwnWindows, less those
+    // the bar saw on a Parked workspace.
+    int CountedOwnWindows(TaskItem task, OwnWindowScene scene, Func<nint, bool> parked)
+    {
+        var pages = taskWindows.TryGetValue(task.Id, out var shown) ? new[] { shown.EnsureHandle() } : [];
+        return OwnWorkspace.Counted(pages.Concat(OtherOwnWindows(task, scene)), parked);
     }
 
     // The task's own workspace while it still exists (OwnWorkspace.Live).

@@ -115,9 +115,11 @@ public partial class FloatingBar
 
     /// <summary>
     /// The tasks whose line offers a workspace of their own, with the windows counted (Deskbar task 683b662c, the App's
-    /// TasksBoard.OwnWorkspaceOffers), asked once per draw. Unset, no line offers one.
+    /// TasksBoard.OwnWorkspaceOffers), asked once per draw. Unset, no line offers one. The bar hands in whether a window
+    /// waits on a Parked workspace, from the overview it last drew (ParkedInOverview), so a parked window is not counted
+    /// (Deskbar task 56053a5c) and the draw asks Windows nothing.
     /// </summary>
-    internal Func<IReadOnlyDictionary<Guid, int>>? OwnWorkspaceOffers { get; init; }
+    internal Func<Func<nint, bool>, IReadOnlyDictionary<Guid, int>>? OwnWorkspaceOffers { get; init; }
 
     /// <summary>
     /// "Open parent" on a subtask's line (task 54b39c4c): the App's TasksBoard.OpenParent, given the parent's id, which

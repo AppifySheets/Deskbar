@@ -1324,6 +1324,21 @@ public partial class FloatingBar
     // that changes what it shows. Cheap when nothing changed: the lines are compared, not redrawn (see the header).
     // `evenUnderPress` is the undock's (FoldTaskListForFloating): the bar is changing shape anyway, so the wait for a
     // press to end protects nothing there.
+    // Whether a window waits on a Parked workspace (task 878ffef8), as the overview the bar last drew shows it, for the
+    // own workspace offer's count (Deskbar task 56053a5c, TasksBoard.OwnWorkspaceOffers). Read from lastOverview, never
+    // fresh: a paint of this list must not ask Windows where every window is (a COM call per window, see OverviewFor).
+    // A parking move changes a desktop's windows, which rebuilds the bar, so the overview catches up within a redraw.
+    // Before the first rebuild nothing is parked.
+    Func<nint, bool> ParkedInOverview()
+    {
+        var parked = lastOverview?.Workspaces
+            .Where(group => group.Workspace.Parking)
+            .SelectMany(group => group.Running)
+            .Select(row => row.Window.Handle.Value)
+            .ToHashSet() ?? [];
+        return window => parked.Contains(window);
+    }
+
     internal void PaintTaskList(bool evenUnderPress = false)
     {
         // The rebuild paints the list itself once it has finished (Rebuild, Relayout).
@@ -1365,7 +1380,7 @@ public partial class FloatingBar
                 MachineOf,
                 // The own workspace offers (Deskbar task 683b662c), read once for this draw, kept only for the lines the
                 // bar keeps, as above.
-                OwnWorkspaceOffers?.Invoke() is { Count: > 0 } offers
+                OwnWorkspaceOffers?.Invoke(ParkedInOverview()) is { Count: > 0 } offers
                     ? t => t.Assignee.IsMe && offers.TryGetValue(t.Id, out var count) ? count : Maybe<int>.None
                     : null)
             .ToArray();

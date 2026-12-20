@@ -42,6 +42,36 @@ public sealed class OwnWorkspaceTests : IDisposable
         Assert.True(OwnWorkspace.Offers(task, 5, Exists));
     }
 
+    // Deskbar task 56053a5c: a window waiting on a Parked workspace crowds nothing, so it does not count. The mockup's
+    // three (page, VS Code, browser) with the page parked are two, and the offer does not show.
+    [Fact]
+    public void A_parked_window_does_not_count_toward_the_offer()
+    {
+        var task = Task(Note("Portal accounts last seen", project));
+        nint page = 0x101, editor = 0x202, browser = 0x303;
+        var windows = new[] { page, editor, browser };
+
+        var none = OwnWorkspace.Counted(windows, _ => false);
+        var pageParked = OwnWorkspace.Counted(windows, w => w == page);
+
+        Assert.Equal(3, none);
+        Assert.True(OwnWorkspace.Offers(task, none, Exists));
+        Assert.Equal(2, pageParked);
+        Assert.False(OwnWorkspace.Offers(task, pageParked, Exists));
+        // Any own window, not only the page: an editor Petre moved onto the Parked workspace is left out too.
+        Assert.Equal(1, OwnWorkspace.Counted(windows, w => w != browser));
+    }
+
+    // A window listed twice (the page also noted as a window its session moved) is one window, parked or not.
+    [Fact]
+    public void A_window_counts_once()
+    {
+        nint page = 0x101, editor = 0x202;
+
+        Assert.Equal(2, OwnWorkspace.Counted([page, editor, page], _ => false));
+        Assert.Equal(1, OwnWorkspace.Counted([page, editor, page], w => w == page));
+    }
+
     // Petre's x on the chip hides it for good, and a task that has one is not offered another.
     [Fact]
     public void The_offer_hides_once_dismissed_and_while_the_task_has_its_own()
