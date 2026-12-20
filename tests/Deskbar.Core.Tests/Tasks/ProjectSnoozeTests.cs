@@ -46,7 +46,7 @@ public sealed class ProjectSnoozeTests
     // One sweep, as the app runs it: the board takes the sleeps and wakes, the snoozes are what is saved.
     IReadOnlyDictionary<Guid, ProjectSnooze> Sweep(IReadOnlyDictionary<Guid, ProjectSnooze> snoozes)
     {
-        var sweep = ProjectSnoozes.Sweep([project], snoozes, clock, OffsetAt);
+        var sweep = ProjectSnoozes.Sweep([project], snoozes, sleep => board.Takes(sleep).Count > 0, clock, OffsetAt);
         board = board.SleepProjects(sweep.Sleeps, sweep.Wakes, clock);
         return sweep.Snoozes;
     }
@@ -75,6 +75,8 @@ public sealed class ProjectSnoozeTests
         // A once-only time past the weekend wins over it.
         Assert.Equal(At(22, 9), ProjectSnoozes.SleepsUntil(ProjectSnoozes.Snoozed(snooze, At(22, 9)), At(19, 12), OffsetAt).Value);
 
+        // With the switch off, Wake now skips no weekend, so turning it on later that weekend still puts it to sleep.
+        Assert.Null(ProjectSnoozes.Woken(new ProjectSnooze(Until: At(22, 9)), At(19, 12), OffsetAt).Skip);
         var woken = ProjectSnoozes.Woken(snooze, At(19, 12), OffsetAt);
         Assert.True(woken.Weekends);
         Assert.False(ProjectSnoozes.SleepsUntil(woken, At(20, 12), OffsetAt).HasValue);
@@ -131,6 +133,27 @@ public sealed class ProjectSnoozeTests
         Assert.False(Get(first).IsSnoozed);
         Assert.True(Get(later).IsSnoozed);
         Assert.Equal(euro, Get(later).SleepsWithProject.Value);
+
+        // The new one woken by hand stays awake too (review finding).
+        clock = clock.AddMinutes(1);
+        board = board.Wake(later, clock).Value;
+        clock = clock.AddSeconds(30);
+        Sweep(snoozes);
+        Assert.False(Get(later).IsSnoozed);
+    }
+
+    [Fact]
+    public void A_subtask_woken_with_its_parent_loses_the_project_mark()
+    {
+        var parent = Note("parent", services);
+        var child = Note("child", services);
+        board = board.SetParent(child, parent, clock).Value;
+        Sweep(new Dictionary<Guid, ProjectSnooze> { [euro] = new(Until: clock.AddDays(1)) });
+
+        board = board.Wake(parent, clock).Value;
+
+        Assert.False(Get(child).IsSnoozed);
+        Assert.False(Get(child).SleepsWithProject.HasValue);
     }
 
     [Fact]

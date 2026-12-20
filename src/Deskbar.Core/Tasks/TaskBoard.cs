@@ -1462,7 +1462,8 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
                     : Result.Success(b)
             : b.Tasks.Any(t => t.Id == was.Id && !t.IsOpen)
                 ? b.Change(was.Id, t => t with { Status = was.Status, UpdatedAt = now })
-                    .Bind(back => back.Change(was.Id, t => t with { SnoozedUntil = was.SnoozedUntil }))
+                    // Back on its own terms (Deskbar task c6dc34b6): its project may have woken since it was closed.
+                    .Bind(back => back.Change(was.Id, t => t with { SnoozedUntil = was.SnoozedUntil, SleepsWithProject = Maybe<Guid>.None }))
                 : Result.Success(b)));
 
     /// <summary>
@@ -1841,7 +1842,8 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
                     || (parent.SnoozedUntil.HasValue && t.SnoozedUntil.Value == parent.SnoozedUntil.Value && t.SnoozedUntil.Value != until)))
             .Select(t => t.Id).ToHashSet();
         return followers.Count == 0 ? snoozed
-            : new TaskBoard(snoozed.Tasks.Select(t => followers.Contains(t.Id) ? t with { SnoozedUntil = until, UpdatedAt = now } : t).ToArray());
+            // A follower sleeps with its parent now, on the parent's terms, no longer with a project (Deskbar task c6dc34b6).
+            : new TaskBoard(snoozed.Tasks.Select(t => followers.Contains(t.Id) ? t with { SnoozedUntil = until, SleepsWithProject = Maybe<Guid>.None, UpdatedAt = now } : t).ToArray());
     }
 
     // THE SUBTASKS THAT SLEPT WITH A PARENT WAKE WITH IT (task 66c04c3c). Whatever ends the parent's snooze, "Wake now",
@@ -1861,7 +1863,7 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
                 && !t.Repeat.HasValue && t.SnoozedUntil.HasValue && t.SnoozedUntil.Value == slept)
             .Select(t => t.Id).ToHashSet();
         return risers.Count == 0 ? this
-            : new TaskBoard(Tasks.Select(t => risers.Contains(t.Id) ? t with { SnoozedUntil = Maybe<DateTimeOffset>.None, UpdatedAt = after.UpdatedAt } : t).ToArray());
+            : new TaskBoard(Tasks.Select(t => risers.Contains(t.Id) ? t with { SnoozedUntil = Maybe<DateTimeOffset>.None, SleepsWithProject = Maybe<Guid>.None, UpdatedAt = after.UpdatedAt } : t).ToArray());
     }
 
     /// <summary>Petre wakes a snoozed task early ("Wake now"). A task that is not snoozed returns this same board.</summary>
@@ -1903,15 +1905,19 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     /// </summary>
     public TaskBoard SnoozeProject(ProjectSleep sleep, DateTimeOffset now)
     {
-        var takes = Tasks
+        var takes = Takes(sleep);
+        return takes.Count == 0 ? this
+            : new TaskBoard(Tasks.Select(t => takes.Contains(t.Id) ? t with { SnoozedUntil = sleep.Until, SleepsWithProject = sleep.Project, UpdatedAt = now } : t).ToArray());
+    }
+
+    /// <summary>The tasks SnoozeProject would put to sleep for <paramref name="sleep"/>, by id (the sweep moves its mark only when there are some).</summary>
+    public IReadOnlySet<Guid> Takes(ProjectSleep sleep) =>
+        Tasks
             .Where(t => t.IsOpen && !t.Repeat.HasValue && t.Created > sleep.CreatedAfter
                 && t.WorkspaceId.Map(sleep.Workspaces.Contains).GetValueOrDefault(false)
                 && !(t.SleepsWithProject.HasValue && t.SleepsWithProject.Value == sleep.Project && t.SnoozedUntil.HasValue && t.SnoozedUntil.Value == sleep.Until)
                 && !(!t.SleepsWithProject.HasValue && t.SnoozedUntil.HasValue && t.SnoozedUntil.Value > sleep.Until))
             .Select(t => t.Id).ToHashSet();
-        return takes.Count == 0 ? this
-            : new TaskBoard(Tasks.Select(t => takes.Contains(t.Id) ? t with { SnoozedUntil = sleep.Until, SleepsWithProject = sleep.Project, UpdatedAt = now } : t).ToArray());
-    }
 
     /// <summary>The project woke: every task still asleep with it wakes. None left returns this same board.</summary>
     public TaskBoard WakeProject(Guid project, DateTimeOffset now) =>
@@ -2224,7 +2230,7 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     // Done, with a repeat). Anything else is returned unchanged.
     TaskBoard SleepUntilNextRun(Guid id, DateTimeOffset now) =>
         Tasks.FirstOrDefault(t => t.Id == id) is { IsBetweenRuns: true, NextRun.HasValue: true } task
-            ? Replaced(task with { SnoozedUntil = task.NextRun, UpdatedAt = now })
+            ? Replaced(task with { SnoozedUntil = task.NextRun, SleepsWithProject = Maybe<Guid>.None, UpdatedAt = now })
             : this;
 
     // A SNOOZE ENDS WHEN SOMETHING HAPPENS THAT PETRE SHOULD SEE: the task's status changed (a session joined his note, a
@@ -2235,10 +2241,16 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     // ONE EXCEPTION: a task asleep with its project (Deskbar task c6dc34b6, TaskItem.SleepsWithProject). Petre put the whole
     // org away ("i'd hide eurocredit, gepha on the weekends") and chose that its tasks stay hidden until the org wakes; the
     // org's quiet line in the Inbox counts what waits on him meanwhile.
-    static TaskItem Woken(TaskItem was, TaskItem now) =>
-        now.IsSnoozed && !now.SleepsWithProject.HasValue && (now.Status != was.Status || now.Raised != was.Raised)
+    // The project mark means something only while the task sleeps, so any rewrite that leaves it awake drops the mark here,
+    // in the one place every rewrite passes (review of Deskbar task c6dc34b6): a stale mark would otherwise come back to
+    // life when the task is later snoozed some other way.
+    static TaskItem Woken(TaskItem was, TaskItem now)
+    {
+        var woken = now.IsSnoozed && !now.SleepsWithProject.HasValue && (now.Status != was.Status || now.Raised != was.Raised)
             ? now with { SnoozedUntil = Maybe<DateTimeOffset>.None }
             : now;
+        return !woken.IsSnoozed && woken.SleepsWithProject.HasValue ? woken with { SleepsWithProject = Maybe<Guid>.None } : woken;
+    }
 
     /// <summary>
     /// Deletes a task for good. Its subtasks stay and become plain tasks (their parent link goes, stamped), as

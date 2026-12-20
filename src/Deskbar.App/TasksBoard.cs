@@ -930,6 +930,9 @@ public sealed partial class TasksBoard : IDisposable
         string.Join('|', manager.State.Workspaces.Select(w => $"{w}"))
         + "|" + string.Join('|', manager.State.Groups.Select(g => $"{g}"))
         + $"|{manager.CurrentWorkspaceId}|{manager.State.TasksMatrix}|{manager.State.TasksInbox}"
+        // The projects' snoozes (Deskbar task c6dc34b6): the pipe's `project snooze` and the sweep change only these when
+        // the project has no open task, yet the quiet line and the weekend tick must follow.
+        + "|" + string.Join(',', (manager.State.ProjectSnoozes ?? new Dictionary<Guid, Deskbar.Core.Tasks.ProjectSnooze>()).Select(kv => $"{kv.Key}{kv.Value}"))
         // The manager's question (task 61e4d143): `task ask`, `task answered` and the user's reply change only
         // AppState.Manager, so without this the open panel would drop their pulse and show the line late.
         + $"|{ShownRecord?.Question}|{ShownRecord?.AskedAt}"

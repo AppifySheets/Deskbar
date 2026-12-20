@@ -20,8 +20,9 @@ namespace Deskbar.Core.Tasks;
 // which projects sleep until when (ProjectSleep) and which woke (Wakes). TaskBoard.SnoozeProject writes the snooze with
 // TaskItem.SleepsWithProject set, which is what keeps a task asleep when its session asks or finishes (Petre chose "Stays
 // hidden until the org wakes"; a task snoozed on its own comes back at once). The first sweep of a sleep takes every open
-// task; later sweeps only take tasks CREATED since (a new task filed into a sleeping org joins it), so a task Petre wakes
-// by hand while its org sleeps stays awake. The sleep ends by the tasks' own time (TaskBoard.WakeDue) or by Wake.
+// task; later sweeps only take tasks CREATED since the last sweep that took one (a new task filed into a sleeping org joins
+// it), so a task Petre wakes by hand while its org sleeps stays awake, a new one included. The mark (AppliedAt) moves only
+// when a sweep took a task, so a quiet sleep writes nothing to state.json every 30 seconds. The sleep ends by the tasks' own time (TaskBoard.WakeDue) or by Wake.
 public static class ProjectSnoozes
 {
     /// <summary>
@@ -58,7 +59,8 @@ public static class ProjectSnoozes
     /// weekend skipped (the switch stays on, so next Saturday it sleeps again).
     /// </summary>
     public static ProjectSnooze Woken(ProjectSnooze snooze, DateTimeOffset now, Func<DateTime, TimeSpan> offsetAt) =>
-        snooze with { Until = null, Skip = WeekendEnd(now, offsetAt).Map(e => (DateTimeOffset?)e).GetValueOrDefault(snooze.Skip) };
+        // Only with the switch on: a weekend skipped while it was off would keep it awake if the switch went on later that weekend.
+        snooze with { Until = null, Skip = snooze.Weekends ? WeekendEnd(now, offsetAt).Map(e => (DateTimeOffset?)e).GetValueOrDefault(snooze.Skip) : snooze.Skip };
 
     /// <summary>
     /// One sweep over every project: which sleep, until when and from which creation time on (<see cref="ProjectSleep"/>),
@@ -66,7 +68,7 @@ public static class ProjectSnoozes
     /// that are gone dropped). Pure: the caller applies the sleeps and wakes to the board and saves the map.
     /// </summary>
     public static ProjectSweep Sweep(IReadOnlyList<TaskProject> projects, IReadOnlyDictionary<Guid, ProjectSnooze> snoozes,
-        DateTimeOffset now, Func<DateTime, TimeSpan> offsetAt)
+        Func<ProjectSleep, bool> takesAny, DateTimeOffset now, Func<DateTime, TimeSpan> offsetAt)
     {
         var steps = projects.Where(p => snoozes.ContainsKey(p.Id)).Select(p =>
         {
@@ -78,7 +80,7 @@ public static class ProjectSnoozes
                 ? new ProjectSleep(p.Id, p.Workspaces, sleeps.Value, snooze.AppliedUntil == sleeps.Value && snooze.AppliedAt is { } at ? at : DateTimeOffset.MinValue)
                 : null;
             var kept = (sleeps.HasValue
-                    ? snooze.AppliedUntil == sleeps.Value ? snooze : snooze with { AppliedUntil = sleeps.Value, AppliedAt = now }
+                    ? snooze.AppliedUntil == sleeps.Value && !takesAny(sleep!) ? snooze : snooze with { AppliedUntil = sleeps.Value, AppliedAt = now }
                     : snooze with { AppliedUntil = null, AppliedAt = null })
                 // Times that ran out mean nothing any more; dropping them keeps state.json small and the map comparable.
                 with
@@ -152,7 +154,8 @@ public static class ProjectSnoozing
     /// <summary>The sweep: every project's sleep and wake put on the board, the snoozes saved.</summary>
     public static void Sweep(WorkspaceManager manager, TaskService tasks, DateTimeOffset now, Func<DateTime, TimeSpan> offsetAt)
     {
-        var sweep = ProjectSnoozes.Sweep(manager.State.Projects, manager.State.ProjectSnoozes ?? new Dictionary<Guid, ProjectSnooze>(), now, offsetAt);
+        var sweep = ProjectSnoozes.Sweep(manager.State.Projects, manager.State.ProjectSnoozes ?? new Dictionary<Guid, ProjectSnooze>(),
+            sleep => tasks.Board.Takes(sleep).Count > 0, now, offsetAt);
         tasks.SleepProjects(sweep.Sleeps, sweep.Wakes);
         manager.SaveProjectSnoozes(sweep.Snoozes);
     }
