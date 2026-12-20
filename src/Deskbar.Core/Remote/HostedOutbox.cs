@@ -205,7 +205,9 @@ public static class HostedAway
     // merge-commands is the merge-commands skill's read: queued, it would answer exit 0 with no list, and sit in the outbox.
     static readonly string[] Reads = ["show", "list", "link", "family", "overview", "stats", "cost", "costs", "merge-commands"];
     // The `project` verbs that only read (RemoteControl.Projects.cs); `suggest` is a read too, unless it says --apply.
-    static readonly string[] ProjectReads = ["list", "merge-commands", "merge-loop"];
+    // set, remove, rename and suggest only fail since Deskbar task 715d31b6 (projects are the bar's groups): on the read
+    // road an older session's call gets that answer now, instead of "queued" and a replay that fails where nobody sees it.
+    static readonly string[] ProjectReads = ["list", "merge-commands", "merge-loop", "set", "remove", "rename", "suggest"];
 
     /// <summary>Which road a call that cannot reach its PC takes, from its arguments (verb first).</summary>
     public static Road RoadOf(IReadOnlyList<string> args)
@@ -228,15 +230,12 @@ public static class HostedAway
             return args.Count > 1 && Reads.Contains(args[1], StringComparer.OrdinalIgnoreCase) ? Road.Read : Road.Queue;
         // `project` and `goal` (Deskbar-reports #132 and #133): their reads have no copy on this PC to answer from, so they
         // take the read road and say the PC that owns the tasks is away; queued, `project list` would answer "queued" with
-        // no list. A project's changes queue like a task's. (`project suggest` went with Settings' projects in Deskbar task
-        // 715d31b6; it is still read here so an older session's call gets the PC's answer saying so, not a queue.)
+        // no list. A project's changes (open, fold, snooze) queue like a task's.
         // EVERY `goal` call takes the read road, its changes included (review of the fix): `goal add` without a period,
         // `goal carry` and `goal prompt dismiss` work out "this week" when they run, so one queued on Sunday and replayed on
         // Monday would land in the wrong week. Refused while away, the session can make it again once the PC is back.
         if (args[0].Equals("project", StringComparison.OrdinalIgnoreCase))
-            return args.Count > 1 && (ProjectReads.Contains(args[1], StringComparer.OrdinalIgnoreCase)
-                                      || (args[1].Equals("suggest", StringComparison.OrdinalIgnoreCase) && !args.Contains("--apply", StringComparer.OrdinalIgnoreCase)))
-                ? Road.Read : Road.Queue;
+            return args.Count > 1 && ProjectReads.Contains(args[1], StringComparer.OrdinalIgnoreCase) ? Road.Read : Road.Queue;
         if (args[0].Equals("goal", StringComparison.OrdinalIgnoreCase))
             return Road.Read;
         return Road.Queue;

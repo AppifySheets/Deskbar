@@ -1926,6 +1926,25 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             ? new TaskBoard(Tasks.Select(t => SleepsWith(t, project) ? t with { SnoozedUntil = Maybe<DateTimeOffset>.None, SleepsWithProject = Maybe<Guid>.None, UpdatedAt = now } : t).ToArray())
             : this;
 
+    /// <summary>
+    /// Tasks asleep with a project that no longer exists, moved to the project their workspace is in now (Deskbar task
+    /// 715d31b6): projects are the bar's groups, so the upgrade from Settings' list, or a group ungrouped and made again,
+    /// changes the id a task's TaskItem.SleepsWithProject names. Without this such a task would never be woken by its
+    /// project's Wake (WakeProject looks for the new id), and the sweep's first pass would have to take every open task
+    /// again, putting back to sleep the ones Petre woke by hand. A task whose workspace is in no project keeps its old
+    /// mark and wakes when its own time runs out. None to move returns this same board.
+    /// </summary>
+    public TaskBoard RemarkProjectSleepers(Func<Guid, Maybe<Guid>> projectOf, IReadOnlySet<Guid> projects)
+    {
+        Maybe<Guid> NewMark(TaskItem t) =>
+            t.SnoozedUntil.HasValue && t.SleepsWithProject.HasValue && !projects.Contains(t.SleepsWithProject.Value)
+                ? t.WorkspaceId.Bind(projectOf)
+                : Maybe<Guid>.None;
+        return Tasks.Any(t => NewMark(t).HasValue)
+            ? new TaskBoard(Tasks.Select(t => NewMark(t) is { HasValue: true } mark ? t with { SleepsWithProject = mark.Value } : t).ToArray())
+            : this;
+    }
+
     static bool SleepsWith(TaskItem task, Guid project) =>
         task.SnoozedUntil.HasValue && task.SleepsWithProject.HasValue && task.SleepsWithProject.Value == project;
 

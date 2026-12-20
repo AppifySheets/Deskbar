@@ -1,4 +1,5 @@
-﻿using Deskbar.Core.Domain;
+﻿using CSharpFunctionalExtensions;
+using Deskbar.Core.Domain;
 using Deskbar.Core.Tasks;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -1140,37 +1141,58 @@ public sealed record AppState(
     public AppState Migrated() => GroupsFromParentIds().WithoutAnchors().ProjectsOntoGroups();
 
     // Moves what hung off each old project's id (LegacyProjects, from Settings) to the id of the group it becomes
-    // (TaskProjects.MatchGroup: same name, else most shared workspaces): open in the Inbox, its snooze, its assistant's
-    // day record, wake memory and do-next list. Then clears the old list, so a second run is a no-op.
+    // (TaskProjects.MatchGroup: same name, else most shared workspaces): open in the Inbox, its snooze and its do-next
+    // list. Then clears the old list, so a second run is a no-op.
     //
-    // A project no group matches (on Petre's machine Infra and Personal, which were never groups on the bar) is dropped
-    // with everything that hung off it. When two old projects match one group, the earlier in the old list wins and the
-    // later's entries are dropped, so one group never ends up with two records.
+    // ONLY THE OLD IDS MOVE: a key that is no old project's id passes through as it is. That matters because an OLDER
+    // build always wrote "Projects": [] (it had no ignore condition), so after this build saved group-keyed maps, an older
+    // build's save (the Store copy, a Debug build on the real profile) brings back an empty list; a migration that kept
+    // only mapped keys would then wipe every group's snooze and open state on the next start. An old project no group
+    // matches (on Petre's machine Infra and Personal, never groups on the bar) is dropped with what hung off it. On a
+    // clash (two old projects matching one group, or an entry under the group's id already) the entry already under the
+    // group's id wins, then the earlier old project.
     //
-    // THE SNOOZE comes over with its applied marks cleared (AppliedUntil, AppliedAt): its tasks carry the OLD id in
-    // TaskItem.SleepsWithProject, so the first sweep must take every open task again and write the group's id on them
-    // (TaskBoard.Takes skips only a task already marked with the same project and end). Tasks marked with a dropped
-    // project keep their own snooze time and wake when it runs out, as any snoozed task does.
+    // THE ASSISTANTS' day records and wake memory are NOT carried: a record names a Claude session that runs in a folder
+    // named by the OLD id (ManagerSession.AssistantFolderIn), so the group's assistant would resume and look for
+    // transcripts in the wrong folder. Dropped, each group's assistant starts a fresh record and seeds its wake memory
+    // silently, as on a new day. A session still running in an old folder is refused by the pipe ("no longer exists").
+    //
+    // THE SNOOZE keeps its applied marks: its tasks still carry the old id in TaskItem.SleepsWithProject, and the sweep
+    // moves those marks to the group's id first (TaskBoard.RemarkProjectSleepers), so the sweep does not take every open
+    // task again and a task Petre woke by hand stays awake.
+    //
+    // FOLDS: a group's id in InboxFoldedWorkspaces was its caption folded; it is a project now, folded by default through
+    // InboxOpenProjects, so the old mark is dropped (otherwise the group button's view would keep it folded for good).
     AppState ProjectsOntoGroups()
     {
         if (LegacyProjects is null) return this;
         var groups = Projects;
-        // Old id -> new id, first match wins for each group (see above).
+        var legacy = LegacyProjects.Select(p => p.Id).ToHashSet();
+        // Old id -> new id, for the old projects a group matches.
         var map = LegacyProjects
             .Select(p => (Old: p.Id, New: TaskProjects.MatchGroup(p, groups)))
             .Where(x => x.New.HasValue)
-            .DistinctBy(x => x.New.Value)
             .ToDictionary(x => x.Old, x => x.New.Value);
-        IReadOnlyDictionary<Guid, T>? Moved<T>(IReadOnlyDictionary<Guid, T>? byOld, Func<T, T> adapt) =>
-            byOld?.Where(kv => map.ContainsKey(kv.Key)).ToDictionary(kv => map[kv.Key], kv => adapt(kv.Value));
+        // A key as it is after the move: a mapped old id becomes its group's, another old id goes, anything else stays.
+        Maybe<Guid> KeyOf(Guid id) => map.TryGetValue(id, out var to) ? to : legacy.Contains(id) ? Maybe<Guid>.None : id;
+        IReadOnlyDictionary<Guid, T>? Moved<T>(IReadOnlyDictionary<Guid, T>? byOld) =>
+            byOld?
+                // Entries already under a current key first, so they win a clash (see above); then the old list's order.
+                .OrderBy(kv => legacy.Contains(kv.Key) ? 1 : 0)
+                .Select(kv => (Key: KeyOf(kv.Key), kv.Value))
+                .Where(x => x.Key.HasValue)
+                .DistinctBy(x => x.Key.Value)
+                .ToDictionary(x => x.Key.Value, x => x.Value);
+        var groupIds = groups.Select(g => g.Id).ToHashSet();
         return this with
         {
             LegacyProjects = null,
-            InboxOpenProjects = InboxOpenProjects.Where(map.ContainsKey).Select(id => map[id]).Distinct().ToArray(),
-            ProjectSnoozes = Moved(ProjectSnoozes, s => s with { AppliedUntil = null, AppliedAt = null }) is { Count: > 0 } snoozes ? snoozes : null,
-            Assistants = Moved(Assistants, r => r),
-            AssistantWatches = Moved(AssistantWatches, w => w),
-            ProjectNext = Moved(ProjectNext, n => n),
+            InboxOpenProjects = InboxOpenProjects.Select(KeyOf).Where(k => k.HasValue).Select(k => k.Value).Distinct().ToArray(),
+            InboxFoldedWorkspaces = InboxFoldedWorkspaces.Where(id => !groupIds.Contains(id)).ToArray(),
+            ProjectSnoozes = Moved(ProjectSnoozes) is { Count: > 0 } snoozes ? snoozes : null,
+            Assistants = Assistants?.Where(kv => !legacy.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value),
+            AssistantWatches = AssistantWatches?.Where(kv => !legacy.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value),
+            ProjectNext = Moved(ProjectNext),
         };
     }
 
