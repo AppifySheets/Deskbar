@@ -89,7 +89,7 @@ public partial class TasksBoardTests
     });
 
     [Fact]
-    public void The_inbox_sort_menu_sorts_each_caption_and_a_line_shows_its_cost_under_its_time() => StaThread.Run(() =>
+    public void The_inbox_sort_menu_sorts_each_caption_and_a_line_shows_its_cost_beside_its_time() => StaThread.Run(() =>
     {
         using var t = Build();
         var cheap = t.Tasks.Create("Cheap question", t.Gepha, Session("s1")).Value.Id;

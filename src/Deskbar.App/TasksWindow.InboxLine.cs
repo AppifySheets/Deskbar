@@ -24,7 +24,7 @@ namespace Deskbar.App;
 //                description's first line; "no live session" as the List says it (the row's Detail).
 //   the time     how long the state has lasted, in the panel's short form ("34m", "2h3m"; TaskAge), amber when the task
 //                needs you, rewritten once a minute (RefreshInboxTimes).
-//   the cost     under the time, what the task's sessions spent on it ("$25.69", task b6afd4f1), when any is recorded.
+//   the cost     left of the time, on its row, what the task's sessions spent on it ("$25.69", task b6afd4f1), when any is recorded.
 //   small marks  important, urgent, a pull request, the subtasks' count, a related or duplicate link, the comments' count.
 //   buttons      while the pointer is on the line, and while it is the selected one: Open Claude or Start Claude on this,
 //                Reevaluate, Open in window, Pin (or Unpin), Snooze, Close, and "⋯" for the line's whole menu (OpenMenuFor), which a
@@ -99,21 +99,29 @@ public partial class TasksWindow
             ToolTip = $"{LineWords(row, line.Mark)} since {line.Since.ToLocalTime():d MMM, HH:mm}",
         };
         inboxTimes[row.Id] = (time, line.Since);
-        right.Children.Add(time);
-        // THE COST UNDER THE TIME (task b6afd4f1, the Inbox board Petre picked): what the task's sessions spent on it, small
+        // THE COST BESIDE THE TIME (task b6afd4f1, the Inbox board Petre picked): what the task's sessions spent on it, small
         // and grey, with the chip's breakdown on hover; nothing for a task with no cost recorded. It is what "costliest
         // first" in the Sort menu orders by (TaskSorts.DollarsOf).
+        // It sat on a row of its own under the time until Deskbar task ab38177a ("reduce vertical whitespace between
+        // items"): time, cost and small marks stacked to about 54 DIP while the title and its text take about 37, so on
+        // every line with a cost the right column alone set the line's height and left a blank band under the text. On
+        // one row with the time, the column is time row plus marks row, about the middle's height, and a line is about
+        // 12 DIP shorter. The cost goes first, so the time keeps its place at the right end where the eye looks for it.
+        var top = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         if (row.Cost is { } cost)
-            right.Children.Add(new TextBlock
+            top.Children.Add(new TextBlock
             {
                 Tag = InboxCostTag,
                 Text = TaskCostText.Dollars(cost.Dollars),
                 FontSize = 10.5,
                 Foreground = InboxLook.Ink3,
-                HorizontalAlignment = HorizontalAlignment.Right,
-                Margin = new Thickness(0, 1, 0, 0),
+                // Baseline-ish with the 12 DIP time beside it: bottom-aligned, then 1 DIP up from the time's descent.
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(0, 0, 6, 1),
                 ToolTip = TaskCostText.Breakdown(cost),
             });
+        top.Children.Add(time);
+        right.Children.Add(top);
         right.Children.Add(SmallMarks(row, line));
         Grid.SetColumn(right, 2);
         grid.Children.Add(right);
@@ -593,7 +601,9 @@ public partial class TasksWindow
     // The small marks under the time: important, urgent, a pull request, subtasks, a link, comments.
     static StackPanel SmallMarks(TaskRowView row, InboxLine line)
     {
-        var marks = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 5, 0, 0), MinHeight = 13 };
+        // 3 DIP under the time (5 before Deskbar task ab38177a): with the cost now beside the time, time row and marks row
+        // together come to the title-and-text middle's height, so the right column no longer makes the line taller.
+        var marks = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 3, 0, 0), MinHeight = 13 };
         void Add(string icon, string tip, int? count = null)
         {
             var part = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(marks.Children.Count == 0 ? 0 : 6, 0, 0, 0), ToolTip = tip, Background = Brushes.Transparent };
