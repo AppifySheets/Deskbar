@@ -2842,7 +2842,10 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         // A repository's watch going blind or coming back (task a009b01f): the bar's line about it appears or goes.
         // A pull request turning green, or a green one merged or closed (Deskbar task 626a3527): the project line's merge
         // chip counts the green open ones (InboxProjects.GreenPulls), so the board repaints for it too.
+        // A pull request red with main going running or green, or red again, and its fix's checks (Deskbar-reports #169,
+        // RedMainWaits): the line's lead words and the page's band follow them.
         if (changedWait || RedFixesOf(before) != RedFixesOf(next) || BlindOf(before) != BlindOf(next)
+            || RedMainWaits.SignatureOf(before) != RedMainWaits.SignatureOf(next)
             || InboxProjects.GreenKeys(before) != InboxProjects.GreenKeys(next)) changed.OnNext(Unit.Default);
     }
 
