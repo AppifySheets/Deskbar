@@ -1975,6 +1975,30 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             : on && !task.IsOpen ? Result.Failure<TaskBoard>(TaskIsClosed)
             : Result.Success(Replaced(task with { Priority = on, Adopted = false })));
 
+    // --- own workspace (Deskbar task 683b662c; TaskItem.OwnWorkspace) --------------------------------------------------------
+
+    /// <summary>
+    /// Records the task's own workspace, or clears it with None (TaskItem.OwnWorkspace). Setting what is already set
+    /// returns this same board. Refused: giving a closed task one, which would have nothing to hold; clearing is always
+    /// allowed, so the close's clean-up (App.OwnWorkspaces) can take it off a task closed since. UpdatedAt is left alone,
+    /// as the priority mark leaves it: where the windows sit is not the work, and moving it would cancel a standing
+    /// stall ask. Not an edit only Petre makes (the chip and `task own-workspace` both set it), so Adopted is kept.
+    /// </summary>
+    public Result<TaskBoard> SetOwnWorkspace(Guid id, Maybe<Guid> workspace) =>
+        Lookup(id).Bind(task =>
+            task.OwnWorkspace == workspace ? Result.Success(this)
+            : workspace.HasValue && !task.IsOpen ? Result.Failure<TaskBoard>(TaskIsClosed)
+            : Result.Success(Replaced(task with { OwnWorkspace = workspace })));
+
+    /// <summary>
+    /// Hides the bar line's "own workspace" offer for the task for good (TaskItem.OwnWorkspaceOfferHidden): the chip's x,
+    /// and the close's clean-up when the task's own workspace went away by hand. Hiding a hidden one returns this board.
+    /// </summary>
+    public Result<TaskBoard> HideOwnWorkspaceOffer(Guid id) =>
+        Lookup(id).Bind(task =>
+            task.OwnWorkspaceOfferHidden ? Result.Success(this)
+            : Result.Success(Replaced(task with { OwnWorkspaceOfferHidden = true })));
+
     // --- evergreen (Deskbar task 8e5b3ab2; TaskItem.Evergreen) ---------------------------------------------------------------
 
     /// <summary>

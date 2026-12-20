@@ -108,6 +108,18 @@ public partial class FloatingBar
     internal Action<Guid>? OpenTaskInNewWorkspace { get; init; }
 
     /// <summary>
+    /// "Own workspace" (Deskbar task 683b662c): the App's TasksBoard.MakeOwnWorkspace, the task's own workspace below its
+    /// workspace with its windows moved in, or the one it has gone to. Also the offer chip's click. Unset, neither shows.
+    /// </summary>
+    internal Action<Guid>? MakeOwnWorkspace { get; init; }
+
+    /// <summary>
+    /// The tasks whose line offers a workspace of their own, with the windows counted (Deskbar task 683b662c, the App's
+    /// TasksBoard.OwnWorkspaceOffers), asked once per draw. Unset, no line offers one.
+    /// </summary>
+    internal Func<IReadOnlyDictionary<Guid, int>>? OwnWorkspaceOffers { get; init; }
+
+    /// <summary>
     /// "Open parent" on a subtask's line (task 54b39c4c): the App's TasksBoard.OpenParent, given the parent's id, which
     /// shows the parent in the tasks panel. Unset, the item is not shown.
     /// </summary>
@@ -147,6 +159,12 @@ public partial class FloatingBar
         if (OpenTaskInNewWorkspace is { } inNewWorkspace)
             menu.Items.Add(TaskMenuItem(TasksWindow.OpenInNewWorkspaceText, () => Dispatcher.BeginInvoke(() => inNewWorkspace(id),
                 System.Windows.Threading.DispatcherPriority.Input)).WithIcon(TaskMenuIcons.NewWorkspace));
+        // OWN WORKSPACE (Deskbar task 683b662c) after it: the task's windows gathered in a workspace of its own below its
+        // workspace, kept there until it closes; "Go to own workspace" once it has one. Run once the menu has closed.
+        if (MakeOwnWorkspace is { } own)
+            menu.Items.Add(TaskMenuItem(line.HasOwnWorkspace ? "Go to own workspace" : OwnWorkspace.MenuText,
+                () => Dispatcher.BeginInvoke(() => own(id), System.Windows.Threading.DispatcherPriority.Input))
+                .WithIcon(TaskMenuIcons.NewWorkspace));
         // OPEN CLAUDE (task 7f61af2e; Petre: "make it possible to open claude without opening the task first"). A line's
         // single click opens the task in the tasks panel (Ruling 54), so the double-click that reaches the session opened
         // the panel on its first press, and the panel's strip moved every window on the screen on the way. This item is

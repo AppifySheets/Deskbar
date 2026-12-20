@@ -376,7 +376,16 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
         // page, or null. Written only when set and read tolerantly like SnoozedUntil. Still version 2: an older build drops
         // it on its next save, which only costs the task its place in Recent until he opens it again, never a task.
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantTimeConverter))]
-        DateTimeOffset? Opened = null);
+        DateTimeOffset? Opened = null,
+        // TaskItem.OwnWorkspace (Deskbar task 683b662c, a task's own workspace): the workspace's id, or null. Written only
+        // when set. Still version 2: an older build drops it on its next save, which only leaves the workspace as an
+        // ordinary throwaway that goes once emptied, and never costs a task.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        Guid? OwnWorkspace = null,
+        // TaskItem.OwnWorkspaceOfferHidden (Deskbar task 683b662c). Written only when true and read tolerantly like the
+        // other flags; an older build drops it, which only lets the offer show again.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantFlagConverter))]
+        bool? OwnWorkspaceOfferHidden = null);
 
     // TaskItem.Brief as stored.
     sealed record BriefDto(string? Text, DateTimeOffset At);
@@ -628,7 +637,9 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             t.People.Count > 0 ? t.People.Select(p => p.Stored).ToArray() : null,
             t.Evergreen ? true : null,
             t.SleepsWithProject.HasValue ? t.SleepsWithProject.Value : null,
-            t.Opened.HasValue ? t.Opened.Value.ToUniversalTime() : null);
+            t.Opened.HasValue ? t.Opened.Value.ToUniversalTime() : null,
+            t.OwnWorkspace.HasValue ? t.OwnWorkspace.Value : null,
+            t.OwnWorkspaceOfferHidden ? true : null);
 
     // A recipe as stored: its state by name, with the time and note of a match or a drop.
     static DeployRecipeDto RecipeDtoOf(DeployRecipe r) =>
@@ -786,6 +797,9 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             Opened = d.Opened is { } opened ? opened.ToUniversalTime() : Maybe<DateTimeOffset>.None,
             // Deskbar task 4283d685: absent, or anything but true, reads as a task that stays in view.
             CloseWhenFinished = d.CloseWhenFinished == true,
+            // Deskbar task 683b662c: absent reads as a task with no own workspace, and a missing flag as an offer not hidden.
+            OwnWorkspace = d.OwnWorkspace is { } own ? own : Maybe<Guid>.None,
+            OwnWorkspaceOfferHidden = d.OwnWorkspaceOfferHidden == true,
             // Deskbar task f1168835: absent, or unreadable, reads as a task no message of his reopened.
             ReopenedByReply = d.ReopenedByReply is { } reopened ? reopened.ToUniversalTime() : Maybe<DateTimeOffset>.None,
             // The told keys kept as written, lower case, like DeployPullRequestsEnded (Deskbar task c5629563).

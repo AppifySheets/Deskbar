@@ -1,5 +1,6 @@
 using CSharpFunctionalExtensions;
 using Deskbar.Core.Domain;
+using Deskbar.Core.Tasks;
 
 namespace Deskbar.Core.Control;
 
@@ -43,9 +44,21 @@ public sealed partial class RemoteControl
             .Where(w => request.Handles.Contains(w.Handle) || request.Titles.Any(t => TitleContains(w, t)))
             .ToList();
 
-        return Ensure(request.Workspace, request.Create, request.Placement).Match(
+        // A TASK'S SESSION MOVING WINDOWS (Deskbar task 683b662c, Tasks/OwnWorkspace.cs). The client sends the caller's
+        // session with `move` (ControlArguments.CarriesCallerSession), so the windows a session moves are noted as its
+        // task's own (WorkspaceManager.NoteTaskWindow), and a move aimed at the task's workspace lands in the task's own
+        // workspace instead while it has one (OwnWorkspace.Redirect). A move from outside a session, or from a session on
+        // no open task, is the plain move it always was.
+        var callerTask = caller is { } session && tasks is { } service ? service.Board.TaskOf(session) : Maybe<TaskItem>.None;
+        return Ensure(request.Workspace, request.Create, request.Placement).Map(found =>
+                callerTask.Bind(task => OwnWorkspace.Redirect(task, found.Workspace.Id, id => manager.State.Workspaces.Any(w => w.Id == id)))
+                    .Bind(own => manager.State.Workspaces.TryFirst(w => w.Id == own))
+                    .Map(own => found with { Workspace = own })
+                    .GetValueOrDefault(found))
+            .Match(
             found =>
             {
+                callerTask.Tap(task => chosen.ForEach(w => manager.NoteTaskWindow(w.Handle, task.Id)));
                 var outcomes = chosen
                     .Select(w => (Window: w, Result: manager.AssignWindow(w.Handle, found.Workspace.Id, allowFollow: !request.NoFollow)))
                     .ToList();

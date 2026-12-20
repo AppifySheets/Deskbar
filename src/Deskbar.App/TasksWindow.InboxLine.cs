@@ -642,6 +642,10 @@ public partial class TasksWindow
         // Open in a new workspace (Deskbar task fdbc8832) right after its sibling, as on a List line's strip.
         if (open && Actions?.OpenInNewWorkspace is { } inNewWorkspace)
             Add("newWorkspace", OpenInNewWorkspaceText, _ => inNewWorkspace(row.Id), OpenInNewWorkspaceTip);
+        // Own workspace (Deskbar task 683b662c, TasksBoard.MakeOwnWorkspace) after it, as on the bar line's menu.
+        if (open && Actions?.MakeOwnWorkspace is { } own)
+            Add("ownWorkspace", Core.Tasks.OwnWorkspace.MenuText, _ => own(row.Id),
+                "Gather this task's windows in a workspace of its own, below its workspace, until the task closes");
         // Pin to top, or Unpin on a pinned task (task d1c64e12, Petre on a screenshot of these buttons: "add pin button
         // here"). It was only in the "⋯" menu and on the page's header (TasksWindow.PageButtons.cs), so pinning a task from
         // the list took the menu. Same rule as the header: a closed task keeps Unpin so a pin left from before it closed

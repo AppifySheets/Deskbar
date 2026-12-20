@@ -2735,6 +2735,8 @@ public partial class App : Application
             // `task open <id> --new-workspace` (Deskbar task fdbc8832), the twin of the line menus' "Open in a new workspace"
             // (TasksBoard.OpenInNewWorkspace), read at the command for the same reason.
             openTaskInNewWorkspace: task => tasksBoard?.OpenInNewWorkspace(task.Id) ?? Result.Failure(RemoteControl.TaskWindowUnavailable),
+            // `task own-workspace <id>` (Deskbar task 683b662c, TasksBoard.MakeOwnWorkspace), read at the command likewise.
+            makeOwnWorkspace: task => tasksBoard?.MakeOwnWorkspace(task.Id) ?? Result.Failure(RemoteControl.TaskWindowUnavailable),
             // `task new-from <url>` (the "Start a Deskbar task" button, App.TaskIssues.cs): started in the background.
             openThreadTask: OpenThreadTask,
             // The button atop a pull request newly put on a task (App.TaskIssues.cs, PullRequestButtons).
@@ -3519,6 +3521,10 @@ public partial class App : Application
         // reopens it with the task. Silent while ClaudeTasksInEffect is off, and without gh it calls nothing else.
         StartTaskIssues(manager, tasks!,
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)));
+        // A task's own workspace's close (App.OwnWorkspaces.cs, Deskbar task 683b662c): its windows back to the task's
+        // workspace and the throwaway deleted when the task closes.
+        StartOwnWorkspaces(manager, tasks!,
+            new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)));
         // The "Start a Deskbar task" button's task maker (App.TaskIssues.cs, control command `task new-from`).
         StartTaskFromThread(manager, tasks!);
         // The button atop a recorded pull request's description (App.TaskIssues.cs, PullRequestButtons).
@@ -4232,6 +4238,10 @@ public partial class App : Application
                 OpenTaskWindow = id => tasksBoard?.OpenWindow(id),
                 // A line menu's "Open in a new workspace" (Deskbar task fdbc8832, TasksBoard.OpenInNewWorkspace), read the same way.
                 OpenTaskInNewWorkspace = id => tasksBoard?.OpenInNewWorkspace(id),
+                // The line menu's "Own workspace" and the offer chip (Deskbar task 683b662c, TasksBoard.OwnWorkspace.cs),
+                // and which lines offer it, read once per draw.
+                MakeOwnWorkspace = id => tasksBoard?.MakeOwnWorkspace(id),
+                OwnWorkspaceOffers = () => tasksBoard?.OwnWorkspaceOffers() ?? new Dictionary<Guid, int>(),
                 // A subtask line menu's "Open parent" (task 54b39c4c): the parent shown in the tasks panel, past any
                 // filter that would hide it (TasksBoard.OpenParent). Read through the field, as above.
                 OpenParentTask = id => tasksBoard?.OpenParent(id),
@@ -4932,6 +4942,9 @@ public partial class App : Application
                 NewThrowawayWorkspace = title => manager is { } m
                     ? m.NewThrowawayBesideCurrent(title).Map(w => w.Id)
                     : Result.Failure<Guid>("Workspaces are not available in this mode."),
+                // A task's own workspace (Deskbar task 683b662c, TasksBoard.OwnWorkspace.cs): the VS Code windows and their
+                // titles, among which its sessions' own windows are found.
+                EditorTitles = () => EditorTitles(),
                 OpenInOwnWorkspace = (name, companion, uri) => manager is { } m
                     ? m.OpenLinkInNewWorkspace(new LinkWorkspaceOpen(name, companion, uri, DefaultBrowser.Exe(), ProgramStarter.Start,
                         IsBrowserAppWindow,
@@ -5181,6 +5194,7 @@ public partial class App : Application
             claudeInbox?.Dispose();
             peopleNamer?.Dispose();
             taskIssueWriter?.Dispose();
+            ownWorkspaceWatch?.Dispose();
             pullRequestButtons?.Dispose();
             worktreeCleanup?.Dispose();
             claudeSessions?.Dispose();
@@ -5768,6 +5782,7 @@ public partial class App : Application
         claudeInbox?.Dispose();
         peopleNamer?.Dispose();
         taskIssueWriter?.Dispose();
+        ownWorkspaceWatch?.Dispose();
         pullRequestButtons?.Dispose();
         claudeSessions?.Dispose();
         monitor?.Dispose();

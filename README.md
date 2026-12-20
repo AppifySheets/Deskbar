@@ -712,6 +712,14 @@ your workspace is in no group, a group named after it is made for the two. The n
 task's window and it goes, and a group made only for it goes too. Rename it to keep it. A script does the same with
 `deskbar.cmd task open <id> --new-workspace`.
 
+When one task's windows crowd a workspace, pick "Own workspace" on the task's menu (panel and bar). A workspace named
+after the task is made right below the task's workspace, in its group, and the task's own windows move there: its
+window, the VS Code window of its Claude session's worktree, and the windows its session moved there for you. You go
+with them. While it lasts, the task's window opens there and its session's moves to the task's workspace land there.
+When you close the task, its windows go back to the task's workspace and the workspace goes. Once a task has three
+windows of its own, its bar line offers one: "3 windows · own workspace". Click it, or click its x and that task is
+not offered one again. A script does the same with `deskbar.cmd task own-workspace <id>`.
+
 "Copy link" on a task's menu copies a link to the task, ready to paste into a pull request, an issue or a message.
 Clicked, it opens the task in its own window on the PC where Deskbar runs; the link goes through deskbar.app, which
 hands it to Deskbar, so the browser asks once whether to open Deskbar. Claude sessions put their task's link at the top

@@ -149,6 +149,10 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
     // task's page in a new throwaway workspace below the one in front (TasksBoard.OpenInNewWorkspace in the app). Windows
     // are the app's business; left null, it refuses as `task open` does.
     Func<TaskItem, Result>? openTaskInNewWorkspace = null,
+    // `task own-workspace <id>` (Deskbar task 683b662c): the twin of "Own workspace" on a line's menu, the task's own
+    // workspace made below its workspace and its windows moved in (TasksBoard.MakeOwnWorkspace in the app). Windows are
+    // the app's business; left null, it refuses as `task open` does.
+    Func<TaskItem, Result>? makeOwnWorkspace = null,
     // `voice-microphone` (RemoteControl.Voice.cs, Deskbar task 7387962b): the microphones Windows has now. Devices are
     // the Windows layer's (Deskbar.Windows.Voice.Microphones); left null, the list is empty, so only `default` and
     // `status` work.

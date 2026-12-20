@@ -60,6 +60,84 @@ public class TaskWorkspaceTests
         monitor.Subject.OnNext(new WindowEvent(WindowEventKind.Disappeared, window));
     }
 
+    // A TASK'S OWN WORKSPACE (Deskbar task 683b662c): below the task's workspace, whichever is in front.
+    [Fact]
+    public void A_tasks_own_workspace_goes_below_the_tasks_workspace_not_the_one_in_front()
+    {
+        var manager = Started();
+
+        var made = manager.NewThrowawayBelow(other.Id, "Portal accounts last seen");
+
+        Assert.True(made.IsSuccess, made.IsFailure ? made.Error : "");
+        Assert.Equal(["Work", "Other", "Portal accounts last seen"], manager.State.Workspaces.Select(w => w.Name));
+        var group = Assert.Single(manager.State.Groups);
+        Assert.Equal("Other", group.Name);
+        Assert.Equal([null, group.Id, group.Id], manager.State.Workspaces.Select(w => w.GroupId));
+        Assert.True(manager.State.Workspaces.Single(w => w.Id == made.Value.Id).BrokenOut);
+        // Its home for tasks is the task's workspace, and nobody switched.
+        Assert.Equal(other.Id, manager.TaskHomeOf(made.Value.Id).Value);
+        Assert.Equal(Here, desktops.CurrentDesktopId);
+    }
+
+    // An anchor that names no workspace falls back to below the one in front.
+    [Fact]
+    public void A_task_on_no_workspace_gets_its_own_below_the_one_in_front()
+    {
+        var manager = Started();
+
+        var made = manager.NewThrowawayBelow(Guid.Empty, "Portal accounts last seen");
+
+        Assert.True(made.IsSuccess);
+        Assert.Equal(["Work", "Portal accounts last seen", "Other"], manager.State.Workspaces.Select(w => w.Name));
+    }
+
+    // A session's `move` to its task's workspace lands in the task's own and is noted as the task's (RemoteControl.Move).
+    [Fact]
+    public void A_sessions_move_to_its_tasks_workspace_lands_in_the_tasks_own()
+    {
+        var manager = Started();
+        var tasks = new Deskbar.Core.Tasks.TaskService(new MemoryTaskStore(), () => time);
+        var id = tasks.AddNote("Portal accounts last seen", other.Id).Value.Id;
+        Assert.True(tasks.Join(id, new Deskbar.Core.Tasks.TaskSession("s-1", @"E:\repos\TaskSpaces", time, CSharpFunctionalExtensions.Maybe<DateTimeOffset>.None)).IsSuccess);
+        var own = manager.NewThrowawayBelow(other.Id, "Portal accounts last seen").Value;
+        Assert.True(tasks.SetOwnWorkspace(id, own.Id).IsSuccess);
+        var control = new Deskbar.Core.Control.RemoteControl(manager, tasks: tasks);
+
+        var reply = control.Execute(["move", "Other", "--hwnd", "0x1", "--no-follow", Deskbar.Core.Control.ControlArguments.CallerSessionOption, "s-1"]);
+
+        Assert.Equal(Deskbar.Core.Control.ControlReply.Ok, reply.ExitCode);
+        Assert.Equal(own.DesktopId, desktops.WindowPlacements[code.Handle]);
+        Assert.Equal([code.Handle], manager.TaskWindowsOf(id));
+
+        // From outside a session, the plain move it always was.
+        var plain = control.Execute(["move", "Other", "--hwnd", "0x2", "--no-follow"]);
+        Assert.Equal(Deskbar.Core.Control.ControlReply.Ok, plain.ExitCode);
+        Assert.Equal(other.DesktopId, desktops.WindowPlacements[page.Handle]);
+    }
+
+    sealed class MemoryTaskStore : Deskbar.Core.Tasks.ITaskStore
+    {
+        public CSharpFunctionalExtensions.Result<Deskbar.Core.Tasks.TaskBoard> Load() => Deskbar.Core.Tasks.TaskBoard.Empty;
+
+        public CSharpFunctionalExtensions.Result Save(Deskbar.Core.Tasks.TaskBoard board) => CSharpFunctionalExtensions.Result.Success();
+    }
+
+    // Windows a task's session moved are the task's while they stay open (WorkspaceManager.NoteTaskWindow).
+    [Fact]
+    public void A_noted_window_is_the_tasks_until_it_closes()
+    {
+        var manager = Started();
+        var task = Guid.NewGuid();
+
+        manager.NoteTaskWindow(code.Handle, task);
+        manager.NoteTaskWindow(new WindowHandle(0x99), task);
+
+        Assert.Equal([code.Handle], manager.TaskWindowsOf(task));
+        Assert.Empty(manager.TaskWindowsOf(Guid.NewGuid()));
+        Closes(code);
+        Assert.Empty(manager.TaskWindowsOf(task));
+    }
+
     [Fact]
     public void An_ungrouped_workspace_in_front_is_grouped_with_the_new_one_right_below_it()
     {
