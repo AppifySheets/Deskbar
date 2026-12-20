@@ -13,8 +13,9 @@ namespace Deskbar.App;
 //
 //   while it runs   "Running" and the command's first line, Stop (for a run on this PC, and since Deskbar-reports #129 for
 //                   a hosted session's run on a server that can stop one), and the output as it comes.
-//   once it ends    "Exit 0" (green) or "Exit 3" (amber) and that its output went to the session as your reply, or why it
-//                   did not finish; × takes the block away. A later Run here of the same command replaces an ended block.
+//   once it ends    exit 0 with its output sent on: the block closes itself (PageRuns.Start, Deskbar task 0c30019d), as
+//                   the chat already holds the output. Otherwise "Exit 3" (amber), a private run's "Exit 0", or why it did
+//                   not finish; × takes the block away. A later Run here of the same command replaces an ended block.
 //
 // ITS OUTPUT IN PLACE, NEVER A REDRAW. A run starting or closing is the user's own click (Run here, ×, or the end of a
 // run they started), so it redraws the page as any click does: the page's signature counts the task's runs
