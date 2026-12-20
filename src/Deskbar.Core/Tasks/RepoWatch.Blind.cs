@@ -24,6 +24,16 @@ public static partial class RepoWatch
     /// <summary>How long a repository's looks must keep failing before its sessions are told to watch for themselves.</summary>
     public static readonly TimeSpan BlindAfter = TimeSpan.FromMinutes(5);
 
+    // How old the last failed look may be for a run of failures to go on (review finding). Looks come a minute apart, so a
+    // gap longer than this means no look was made meanwhile (the PC slept, the watch was off): the next failure starts a
+    // new run rather than counting from one that began before the gap, which would tell every session at once, and the bar
+    // drops its line for a run nobody is adding to.
+    static readonly TimeSpan RunGoesOnWithin = TimeSpan.FromMinutes(3);
+
+    // Whether the repository's run of failures is still going: it has one, and its last failure is recent.
+    static bool StillFailing(RepoWatchState state, string repo, DateTimeOffset now) =>
+        state.FailingSince.ContainsKey(repo) && state.LastFailed.TryGetValue(repo, out var last) && now - last <= RunGoesOnWithin;
+
     /// <summary>
     /// One failed look at <paramref name="repository"/> ("owner/repo", any case): starts its run of failures, and once that
     /// run is <see cref="BlindAfter"/> old, nudges each task that relies on the watch there and was not told yet in this
@@ -32,8 +42,15 @@ public static partial class RepoWatch
     public static RepoWatchStep Failed(RepoWatchState state, TaskBoard board, string repository, string error, DateTimeOffset now)
     {
         var repo = repository.ToLowerInvariant();
-        var since = state.FailingSince.TryGetValue(repo, out var started) ? started : now;
-        var running = state.FailingSince.ContainsKey(repo) ? state : state with { FailingSince = Updated(state.FailingSince, [KeyValuePair.Create(repo, now)]) };
+        var goesOn = StillFailing(state, repo, now);
+        var since = goesOn ? state.FailingSince[repo] : now;
+        // A new run keeps the tasks told in an old one (BlindTold): they were never told the watch is back, so telling them
+        // again would only repeat it, and the look that ends this run tells them it is back.
+        var running = state with
+        {
+            FailingSince = Updated(state.FailingSince, [KeyValuePair.Create(repo, since)]),
+            LastFailed = Updated(state.LastFailed, [KeyValuePair.Create(repo, now)]),
+        };
         if (now - since < BlindAfter) return new RepoWatchStep(running, []);
         var told = state.BlindTold.GetValueOrDefault(repo, []);
         var toTell = Relying(board, state, repo).Where(id => !told.Contains(id)).ToArray();
@@ -52,7 +69,7 @@ public static partial class RepoWatch
     public static RepoWatchStep Recovered(RepoWatchState state, TaskBoard board, string repository)
     {
         var repo = repository.ToLowerInvariant();
-        if (!state.FailingSince.ContainsKey(repo) && !state.BlindTold.ContainsKey(repo)) return new RepoWatchStep(state, []);
+        if (!state.FailingSince.ContainsKey(repo) && !state.LastFailed.ContainsKey(repo) && !state.BlindTold.ContainsKey(repo)) return new RepoWatchStep(state, []);
         var relying = Relying(board, state, repo).ToHashSet();
         var back = state.BlindTold.GetValueOrDefault(repo, []).Where(relying.Contains).ToArray();
         var text = $"Deskbar can read GitHub for {repository} again and watches your pull request once more: stop the watch loop you ran meanwhile (no gh pr checks --watch, no gh run watch). It nudges you when its checks finish, when GitHub cannot rebase and merge it and when its merge's runs finish.";
@@ -60,6 +77,7 @@ public static partial class RepoWatch
             state with
             {
                 FailingSince = state.FailingSince.Where(kv => kv.Key != repo).ToDictionary(),
+                LastFailed = state.LastFailed.Where(kv => kv.Key != repo).ToDictionary(),
                 BlindTold = state.BlindTold.Where(kv => kv.Key != repo).ToDictionary(),
             },
             [.. back.Select(id => new WatchNudge(id, text))]);
@@ -71,7 +89,7 @@ public static partial class RepoWatch
     /// </summary>
     public static IReadOnlyList<(string Repository, DateTimeOffset Since)> Blind(RepoWatchState state, TaskBoard board, DateTimeOffset now) =>
         [.. state.FailingSince
-            .Where(kv => now - kv.Value >= BlindAfter && Relying(board, state, kv.Key).Any())
+            .Where(kv => now - kv.Value >= BlindAfter && StillFailing(state, kv.Key, now) && Relying(board, state, kv.Key).Any())
             .OrderBy(kv => kv.Value)
             .Select(kv => (kv.Key, kv.Value))];
 

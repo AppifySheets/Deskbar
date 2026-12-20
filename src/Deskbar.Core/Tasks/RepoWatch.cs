@@ -1121,6 +1121,12 @@ public sealed record RepoWatchState(
     public IReadOnlyDictionary<string, DateTimeOffset> FailingSince { get; init; } = new Dictionary<string, DateTimeOffset>();
 
     /// <summary>
+    /// Per "owner/repo" lower case, when its last look failed (task a009b01f): a failure long after the one before it starts
+    /// a new run (RepoWatch.Blind.cs, RunGoesOnWithin). Gone with the next successful look.
+    /// </summary>
+    public IReadOnlyDictionary<string, DateTimeOffset> LastFailed { get; init; } = new Dictionary<string, DateTimeOffset>();
+
+    /// <summary>
     /// Per "owner/repo" lower case, the tasks told in the current blind spell to watch their pull requests themselves
     /// (RepoWatch.Failed), so none is told twice; the successful look that ends the spell tells them the watch is back.
     /// </summary>

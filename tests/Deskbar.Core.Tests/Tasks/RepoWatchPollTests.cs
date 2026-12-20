@@ -400,4 +400,23 @@ public sealed class RepoWatchPollTests
         Assert.Equal(2, poll.Nudges.Count);
         Assert.Equal(later.Id, poll.Nudges[1].TaskId);
     }
+
+    // Review finding on task a009b01f: a failure after a long gap with no looks (the PC slept, the watch was off) starts a
+    // new run, so it does not count from the run before the gap and tell the session at once.
+    [Fact]
+    public void AFailureAfterAGapStartsANewRun()
+    {
+        using var poll = new Poll { Answer = links => Result.Failure<IReadOnlyList<PullFacts>>("gh timed out") };
+        // One failed look, then the watch makes no look for an hour.
+        poll.Clock.AdvanceBy(TimeSpan.FromSeconds(1).Ticks);
+        var state = poll.Tasks.Watch;
+        Assert.Single(state.FailingSince);
+        var later = poll.Clock.Now + TimeSpan.FromHours(1);
+
+        var step = RepoWatch.Failed(state, poll.Tasks.Board, "AppifySheets/Deskbar", "gh timed out", later);
+
+        Assert.Empty(step.Nudges);
+        Assert.Equal(later, step.State.FailingSince["appifysheets/deskbar"]);
+        Assert.Empty(RepoWatch.Blind(state, poll.Tasks.Board, later));
+    }
 }

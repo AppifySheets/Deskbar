@@ -119,11 +119,11 @@ public sealed class RepoWatchPoll : IDisposable
                 try
                 {
                     x.Answer
+                        // A blind spell ends with this look (Deskbar task a009b01f): the sessions told to watch for themselves hear
+                        // that the watch is back. Before Poll, so a Poll that throws cannot leave the spell going (review finding).
+                        .Tap(() => tasks.Watched(RepoWatch.Recovered(tasks.Watch, tasks.Board, x.Repository)))
                         .Tap(facts => tasks.Watched(RepoWatch.Poll(tasks.Watch, tasks.Board, x.Repository, facts, scheduler.Now)))
                         .Tap(() => failing.Remove(x.Repository))
-                        // A blind spell ends with this look (Deskbar task a009b01f): the sessions told to watch for themselves hear
-                        // that the watch is back.
-                        .Tap(() => tasks.Watched(RepoWatch.Recovered(tasks.Watch, tasks.Board, x.Repository)))
                         .TapError(error =>
                         {
                             Failed(x.Repository, error);
