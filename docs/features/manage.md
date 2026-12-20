@@ -38,7 +38,7 @@ The bar page has **Dock the bar to the edge of its screen**, the see-through ban
 
 You choose a slider's value by watching the bar while you drag. **Reset the bar's look to defaults**, at the bottom of the page, puts the sliders and the bottom strip back.
 
-The Windows page has the outline around the window you are in, which also outlines the window you were in before it in dashes and the one before that in dots, the way the bar rings the workspaces you came from. It also has **Stop apps flashing on Windows' taskbar while Deskbar runs**, and the gap between tiled windows, which takes effect when you press Apply.
+The Windows page has the outline around the window you are in, which also outlines the window you were in before it in dashes and the one before that in dots, the way the bar rings the workspaces you came from. It also has **Stop apps flashing on Windows' taskbar while Deskbar runs**, the gap between tiled windows, and how many windows a workspace holds before a new one opens in a workspace of its own (see [Where windows go](where-windows-go.md#a-workspace-that-is-full)). The two numbers take effect when you press Apply.
 
 **Show the previous workspace on the strips and the taskbar** is on The bar page.
 

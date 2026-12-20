@@ -31,6 +31,14 @@ A few more cases:
 - An automated browser, one a tool started with its own `--user-data-dir`, is placed by the launched-by rule, so it lands beside the tool that started it.
 - Rules are no longer written by hand. Placement rules written by an earlier version still apply, but nothing creates new ones.
 
+### A workspace that is full
+
+A workspace that already holds 10 windows takes no more. The next window that opens there goes to a new workspace named after it, "iam.ge 2", right below it and in its group. If the workspace had no group, a group named after it is made for the pair, so one colour and one bracket show they belong together. If you were on the full workspace when the window opened, you go with it. A window that goes there while you are somewhere else, because Deskbar remembers its app or its folder, moves without taking you along.
+
+When "iam.ge 2" is full as well, the next window makes "iam.ge 3". A window opened once iam.ge has room again goes back into iam.ge. "iam.ge 2" is a throwaway, like a workspace you broke a window out to: when its last window closes or moves elsewhere, it goes, along with a group made only for it. Rename it to keep it. Windows in it do not move back on their own when iam.ge has room again.
+
+Deskbar's own windows, windows pinned to every desktop and windows minimised to the tray do not count. Memory treats "iam.ge 2" as part of iam.ge: an app or folder you move there is remembered as iam.ge's, and an editor whose folder lives in iam.ge is already home in "iam.ge 2", so it is not moved back.
+
 ### A screen kept clear
 
 A screen can be kept for what you put there yourself, such as a teleprompter or a presentation screen. Right-click that screen's strip and tick **Keep new windows off this screen**. From then on, a new window that opens there moves to the screen of the window you used last, in a tiled workspace or not. In a tiled workspace it never goes to the kept screen either (see [Tiling](tiling.md#where-a-new-window-lands)).
@@ -43,6 +51,8 @@ Deskbar remembers the monitor itself, not its display number, so the setting hol
 
 The only switch is per app: **Remember *app*'s workspace** on a window icon's menu decides whether that app goes back to its workspace when it opens. Settings does not list these. Placement memory is kept in `%APPDATA%\Deskbar\state.json`.
 
+How full a workspace gets before a new window spills over is the **Spill to a new workspace past ... windows** box on Settings' Windows page: 10 until you change it, and 0 turns it off.
+
 A screen kept clear is set from its strip's right-click menu, so it needs the window list on the screens. With the list elsewhere, use `keep-clear` below.
 
 ## From a script
@@ -52,6 +62,10 @@ Three commands put windows in a workspace on purpose:
 - `move <ws> (--title <text> | --hwnd <h>)` moves windows that are already open.
 - `start <ws> -- <program> [arguments...]` starts a program and puts its window in that workspace as it opens.
 - `open <link>` opens a link in the workspace of the VS Code window it was called from.
+
+One command sets how full a workspace gets:
+
+- `spill-limit [<n>|off]` sets the number of windows a workspace holds before a new one goes to "*name* 2", or says what is set.
 
 One command keeps a screen clear:
 

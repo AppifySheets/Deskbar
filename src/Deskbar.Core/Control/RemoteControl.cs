@@ -430,6 +430,8 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
         ("worktree-cleanup", [var word]) => WorktreeCleanupSetting(word),
         ("cleanup", _) => Cleanup(rest),
         ("focus-ring", [var onOff]) => FocusRing(onOff),
+        ("spill-limit", []) => Success(DescribeSpillLimit()),
+        ("spill-limit", [var limit]) => SpillLimit(limit),
         ("see-through", [var onOff]) => SeeThrough(onOff),
         ("previous-workspace", [var onOff]) => PreviousWorkspace(onOff),
 

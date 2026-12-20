@@ -115,6 +115,21 @@ public sealed record Workspace(Guid Id, string Name, Guid? DesktopId, string? Co
     // loads without one and TaskHomeOf falls back to its group (see there).
     public Guid? BrokenOutFrom { get; init; }
 
+    // A SPILL-OVER WORKSPACE (Deskbar task ee23c798, WorkspaceManager.SpillOver.cs). Set on "iam.ge 2", the throwaway
+    // made when iam.ge held more windows than AppState.SpillLimit and a new one opened there. Always set together with
+    // BrokenOut, and BrokenOutFrom then names the full workspace (iam.ge), never an unnamed desktop. What it adds to a
+    // plain throwaway:
+    //   - placement memory and the folder tier treat it as BrokenOutFrom's half: a window moved here, by Deskbar or by
+    //     hand, is remembered as iam.ge's, and a window here whose folder lives in iam.ge is already home (SpillHome);
+    //   - it is where the next new window goes when iam.ge is full again, before a third one ("iam.ge 3") is made.
+    // A break-out made FROM iam.ge is a throwaway with the same BrokenOutFrom but not a spill: a window broken out on its
+    // own is work set apart, not iam.ge's overflow, and new windows never spill into it.
+    //
+    // Cleared with BrokenOut by a rename (RenameWorkspace): a renamed spill is a proper workspace of its own from then on.
+    // Persisted for the reason BrokenOut is; an init property defaulting to false, so no older state.json needs a
+    // migration.
+    public bool Spill { get; init; }
+
     // FOLDERS NOT TO OFFER (Deskbar task fe32c1a1, Petre: "offered folders should allow changing, possibly through right
     // click on the workspace"). While the workspace has no Folder, a task on it with no session yet is offered folders
     // GUESSED from earlier sessions and open editors (ClaudeStart.NewTaskFolders), and one stray session in an odd folder

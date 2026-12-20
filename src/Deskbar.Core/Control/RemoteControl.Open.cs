@@ -156,6 +156,19 @@ public sealed partial class RemoteControl
             _ => ControlReply.Fail(ControlUsage.LineFor("focus-ring")),
         };
 
+    // The spill-over limit (AppState.SpillLimit, task ee23c798, WorkspaceManager.SpillOver.cs), the remote twin of the
+    // Windows tab's box. "off" is 0. A word that is neither a whole number nor off is refused with the usage line.
+    ControlReply SpillLimit(string limit) =>
+        limit.Equals("off", StringComparison.OrdinalIgnoreCase)
+            ? Reply(manager.SetSpillLimit(0), DescribeSpillLimit)
+            : int.TryParse(limit, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n)
+                ? Reply(manager.SetSpillLimit(n), DescribeSpillLimit)
+                : ControlReply.Fail(ControlUsage.LineFor("spill-limit"));
+
+    // 0 reads as "off", so the reply says what the box shows.
+    object DescribeSpillLimit() =>
+        new { spillLimit = manager.State.SpillLimitInEffect == 0 ? "off" : manager.State.SpillLimitInEffect.ToString() };
+
     // The see-through band behind the bar's rows (AppState.SeeThrough), the remote twin of Manage's checkbox.
     ControlReply SeeThrough(string onOff) =>
         onOff.ToLowerInvariant() switch

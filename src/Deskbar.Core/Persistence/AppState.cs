@@ -513,6 +513,20 @@ public sealed record AppState(
     // Set only by `remote run-on` until PR 4 gives it a Manage control. Null in every state.json that predates it.
     public IReadOnlyDictionary<string, string>? SessionHosts { get; init; }
 
+    // THE SPILL-OVER LIMIT (Deskbar task ee23c798, WorkspaceManager.SpillOver.cs). Petre: "options for how to avoid
+    // overcrowding workspaces, maybe open new workspaces", and he picked "the new window goes to iam.ge 2". When a new
+    // window lands in a workspace that already holds this many windows, it goes to "<name> 2" instead, made on demand
+    // beside it and removed once empty. Null in every state.json before it, which reads as the default (on, at
+    // DefaultSpillLimit); 0 turns spill-over off. What `spill-limit` and the Windows tab's box set.
+    public int? SpillLimit { get; init; }
+
+    /// <summary>The default spill-over limit (see SpillLimit).</summary>
+    public const int DefaultSpillLimit = 10;
+
+    // The limit in force: the stored number, or the default when never set. 0 means off. Not stored.
+    [JsonIgnore] public int SpillLimitInEffect => SpillLimit ?? DefaultSpillLimit;
+
+
     // THE OVERFLOW LINE (server-first placement PR 3, SessionPlacement in Core): when no server has room for a start under auto,
     // it runs on this PC only while overflow is on and this PC is under all three lines: the CPU and memory averages over
     // the busy hold's window, and the sessions in a turn. Each can be set stricter than this PC's ordinary gates. Stored as "off" so every state.json before it reads as on. Null lines

@@ -876,6 +876,11 @@ public static class ControlUsage
                 + "      (never the one-open-at-a-time rule), starts a session even at 0, and counts toward the day's four for later trips"),
             new("focus-ring", "on|off",
                 "Outline the focused window in its workspace's colour, and the window in front on each other screen in dim white"),
+            new("spill-limit", "[<n>|off]",
+                "Settings' \"Spill to a new workspace past ... windows\": a new window that lands in a workspace already holding\n"
+                + "      this many windows goes to \"<name> 2\" instead, made beside it in its group and removed once empty, and\n"
+                + "      you go with it if you were on that workspace. 10 until set; 0 or off turns it off. Without a number it\n"
+                + "      says what is set"),
             new("see-through", "on|off",
                 "Let the desktop show faintly through the floating bar behind workspaces you have not used lately, or keep it flat"),
             new("previous-workspace", "on|off",
