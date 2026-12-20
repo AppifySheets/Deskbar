@@ -475,7 +475,7 @@ public static class SessionBriefing
         + "(task ask) rather than in a dialog. A background command you had running ended with the turn.\n";
 
     public static string Commented(TaskItem task, string expandedMarkdown, bool byManager = false, Maybe<string> skill = default, bool userOnly = false,
-        Maybe<string> skillFile = default) =>
+        Maybe<string> skillFile = default, IReadOnlyList<TaskItem>? related = null) =>
         (byManager
             ? $"{ManagerCommentOpening}{task.Id.ToString()[..8]} \"{Cut(task.Title)}\":\n\n{expandedMarkdown.Trim()}\n\n"
               + $"Only the words after \"{ManagerSession.QuoteMarker}\" are the user's; take those as the user's own comment, so they can settle your question. "
@@ -502,6 +502,9 @@ public static class SessionBriefing
         // An expanded image line is `![image](<C:\...>)` (TaskImages.Expand); its angle brackets are how it is told apart.
         + (System.Text.RegularExpressions.Regex.IsMatch(expandedMarkdown, @"!\[[^\]\n]*\]\(<[^>\n]+>\)")
             ? "\nRead each image path above with your Read tool.\n" : "")
+        // The tasks linked to this one since the session's last turn (Deskbar-reports #158, TaskService.RelatedSince): a
+        // session woken after a long wait re-checks them before it builds anything.
+        + RelatedSinceLines(related ?? [])
         + (task.Status == TaskStatus.Done
             ? $"\nYour task is done. If this comment gives you more work on it, run {Shim} task join {task.Id.ToString()[..8]} --session <your session id> to put it back in progress; if it only asks about the finished work, leave it done.\n"
             // His message took the task from Done back to In progress before it reached you (TaskBoard.ResumedByReply,
@@ -753,6 +756,33 @@ public static class SessionBriefing
             + "If it does not fit (other code, or it would double what the user tests), hand it back with three commands: "
             + $"{Shim} task reopen {id}, then {Shim} task comment {id} - (why it is built on its own, on stdin), then {Shim} task start {id}";
     }
+
+    // --- a related link made while the session worked or waited (Deskbar-reports #158, TaskService.Relate) -----------
+
+    /// <summary>
+    /// The watch nudge a session building its task gets when another task is linked to it as related, by that task's
+    /// session, the manager or the user: the other task's title, status and pull requests, and what to do about an overlap.
+    /// </summary>
+    public static string RelatedLinked(TaskItem other) =>
+        $"task {Brief(other)}{PullRequestsOf(other)} was just linked to yours as related. "
+        + RelatedAdvice;
+
+    // The block a comment's wake ends with when tasks were linked as related since the session's last turn. "" for none.
+    static string RelatedSinceLines(IReadOnlyList<TaskItem> related) =>
+        related.Count == 0
+            ? ""
+            : "\nSince your last turn, these tasks were linked to yours as related:\n"
+              + string.Join("", related.Select(t => $"  {Brief(t)}{PullRequestsOf(t)}\n"))
+              + RelatedAdvice + "\n";
+
+    const string RelatedAdvice =
+        $"It may build the same thing as you: before you build further, read it ({Shim} task show <id>) and its pull requests (`gh pr diff <n> --name-only`). "
+        + $"If it does your work, or yours fits into its open pull request, fold one into the other ({Shim} task duplicate-of <id> --session <your session>); "
+        + "if the two would change the same text differently, ask the user which one with task ask before either pull request goes further.";
+
+    // A task's pull requests as links, after its brief; "" for none.
+    static string PullRequestsOf(TaskItem t) =>
+        t.PullRequests.Count > 0 ? ", pull requests " + string.Join(", ", t.PullRequests.Select(p => $"[{p.Label}]({p.Url})")) : "";
 
     const string RegenerateOpening = "Deskbar: your task ";
 
