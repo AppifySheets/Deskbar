@@ -2,6 +2,7 @@ using System.Reactive;
 using System.Reactive.Concurrency;
 using System.Reactive.Disposables;
 using System.Reactive.Linq;
+using System.Reactive.Subjects;
 using CSharpFunctionalExtensions;
 
 namespace Deskbar.Core.Tasks;
@@ -50,6 +51,17 @@ public sealed class RepoWatchPoll : IDisposable
     // Whether a look is out: a tick that comes meanwhile skips.
     bool looking;
 
+    // Whether CI news (Heard) came while a look was out: that look may have asked GitHub before the run finished, so one
+    // more look follows as soon as it ends, instead of the news waiting for the next minute's tick.
+    bool lookAgain;
+
+    // CI news that asks for a look (Heard). Throttled on `scheduler`, so a burst of runs finishing together (one push
+    // starts several workflows) makes one look, not one per run.
+    readonly Subject<Unit> early = new();
+
+    /// <summary>How long CI news waits for more news before its look starts (see <see cref="Heard"/>).</summary>
+    public static readonly TimeSpan Settle = TimeSpan.FromSeconds(3);
+
     // The repositories (and merges) whose last look failed, so a trace line is written on the first failure of a run only.
     readonly HashSet<string> failing = [];
 
@@ -76,8 +88,29 @@ public sealed class RepoWatchPoll : IDisposable
         this.trace = trace;
         this.enabled = enabled ?? (() => true);
         subscriptions.Add(Observable.Interval(Every, scheduler).StartWith(scheduler, 0L).Subscribe(_ => Look()));
+        subscriptions.Add(early.Throttle(Settle, scheduler).Subscribe(_ => Look()));
         subscriptions.Add(lookCall);
     }
+
+    /// <summary>
+    /// GitHub's webhook said a run finished (Deskbar task 4c8b43d7, CiNewsClient): when its repository has a pull request
+    /// in flight or a followed merge, the watch looks now instead of at the next minute's tick. The news itself decides
+    /// nothing: the look asks GitHub, and the same rules as every tick run on that answer (CiNews's header says why).
+    /// News about any other repository is ignored here. Call it on `scheduler`, the thread the board is read on.
+    /// </summary>
+    public void Heard(CiNews news)
+    {
+        if (!enabled() || !Watches(news.Repository)) return;
+        trace?.Invoke($"repo watch: CI news for {news.Repository} ({news.Name} {news.Conclusion}), looking now");
+        if (looking) lookAgain = true;
+        else early.OnNext(Unit.Default);
+    }
+
+    // Whether a look would ask GitHub anything about this repository: a pull request of it in flight, or a followed merge
+    // in it. Repository names compare without case, as GitHub's do.
+    bool Watches(string repository) =>
+        RepoWatch.InFlight(tasks.Board, tasks.Watch).Keys.Any(key => string.Equals(key, repository, StringComparison.OrdinalIgnoreCase))
+        || Following().Any(m => string.Equals($"{m.Link.Owner}/{m.Link.Repo}", repository, StringComparison.OrdinalIgnoreCase));
 
     // One tick: the repositories first, then the followed merges, all on the board as it stands now.
     void Look()
@@ -94,10 +127,10 @@ public sealed class RepoWatchPoll : IDisposable
                 _ => { },
                 error =>
                 {
-                    looking = false;
+                    Ended();
                     trace?.Invoke($"repo watch: look threw: {error.Message}");
                 },
-                () => looking = false);
+                Ended);
     }
 
     // One look per repository with a task in flight. The LOOKS run one after another (Concat waits for each look to
@@ -225,5 +258,19 @@ public sealed class RepoWatchPoll : IDisposable
         if (failing.Add(what)) trace?.Invoke($"repo watch: could not look at {what}: {error}");
     }
 
-    public void Dispose() => subscriptions.Dispose();
+    // A look ended, well or not. CI news that came during it asks for one more (lookAgain, Heard), through the same
+    // throttle as fresh news.
+    void Ended()
+    {
+        looking = false;
+        if (!lookAgain) return;
+        lookAgain = false;
+        early.OnNext(Unit.Default);
+    }
+
+    public void Dispose()
+    {
+        subscriptions.Dispose();
+        early.Dispose();
+    }
 }

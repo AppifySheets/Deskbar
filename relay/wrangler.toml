@@ -13,7 +13,8 @@ workers_dev = false
 pattern = "report.deskbar.app"
 custom_domain = true
 
-# Not secrets. The token is NOT here: it is set once in the Worker's secrets (README).
+# Not secrets. The token is NOT here: it is set once in the Worker's secrets (README). The webhook's
+# secret, GITHUB_WEBHOOK_SECRET, is not here either: relay.yml puts it there from a repository secret.
 [vars]
 REPO = "AppifySheets/Deskbar-reports"
 BRANCH = "main"
@@ -41,6 +42,27 @@ namespace_id = "3312"
   [ratelimits.simple]
   limit = 12
   period = 60
+
+# Connections to GET /v1/ci per caller address and minute. Each one asks GitHub twice to check the
+# app's token, so a reconnect loop must not turn into a flood of GitHub calls (task 4c8b43d7).
+[[ratelimits]]
+name = "CONNECT_LIMITER"
+namespace_id = "3313"
+
+  [ratelimits.simple]
+  limit = 6
+  period = 60
+
+# The CI hub (src/hub.js): one Durable Object holding every connected app's WebSocket, which the
+# webhook route hands each finished run to (task 4c8b43d7). SQLite-backed, the kind the Workers
+# free plan offers; the hub stores nothing in it, its sockets' attachments are all it keeps.
+[[durable_objects.bindings]]
+name = "CI_HUB"
+class_name = "CiHub"
+
+[[migrations]]
+tag = "ci-hub-1"
+new_sqlite_classes = ["CiHub"]
 
 # Workers Logs: the relay logs one JSON line per upload and per report (ids, sizes, GitHub's
 # status), never the user's text, so a failed send can be traced from the dashboard.
