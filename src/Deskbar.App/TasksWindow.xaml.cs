@@ -191,6 +191,9 @@ public partial class TasksWindow : Window
         };
         // A capture let go of (a press, a menu's) with the pointer already away: the MouseLeave came while it held.
         LostMouseCapture += (_, _) => RecheckPointer();
+        // A press whose release went to another window (Alt+Tab, another app) is no lost click: forgotten, or the next
+        // release here would trace it (TasksWindow.PressFold.cs, review finding).
+        Deactivated += (_, _) => pressedFlat = null;
         // Esc undoes the innermost thing; F2 edits the selected line's title in place (Ruling 38); Ctrl+F goes to the
         // search box (Task 7). Through Press, so the tests can hand it the modifiers a synthetic key event cannot carry.
         // Shift+F10 and Alt+letter come in as Key.System with the real key in SystemKey (TaskDetailWindow does the same), so
@@ -225,7 +228,12 @@ public partial class TasksWindow : Window
         });
         // A press on the window holds a redraw (MustWait); its release, after the click it made has been handled (the
         // handler sees handled events too, and runs once the button under it has raised its Click), draws what waited.
-        AddHandler(MouseLeftButtonUpEvent, new MouseButtonEventHandler((_, _) => Flush()), handledEventsToo: true);
+        // A press whose button never clicked is traced first (TasksWindow.PressFold.cs), while the button is still as it was.
+        AddHandler(MouseLeftButtonUpEvent, new MouseButtonEventHandler((_, _) =>
+        {
+            TraceLostPress();
+            Flush();
+        }), handledEventsToo: true);
         // A run started with "Run here", or closed, on the page on show redraws it (TasksWindow.PageRuns.cs).
         pageRunsStarted = WatchPageRuns();
         // The search box: every keystroke goes to the controller at once, which narrows and redraws (no debounce, see
@@ -4716,8 +4724,11 @@ public partial class TasksWindow : Window
         };
         AutomationProperties.SetName(button, name);
         if (ignoredWhen is not null) button.PreviewMouseLeftButtonDown += (_, e) => pressClicks = e.ClickCount;
+        // Noted for the trace of a press that never becomes a click (TasksWindow.PressFold.cs).
+        button.PreviewMouseLeftButtonDown += (_, _) => NotePress(button, name);
         button.Click += (_, e) =>
         {
+            ClickCame(button);
             // Inside a line, a small button's click must not also go to the line.
             e.Handled = true;
             if (ignoredWhen?.Invoke() == true)

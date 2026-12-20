@@ -72,6 +72,8 @@ public partial class TasksWindow
         if (project.Waiting == 0) head.Children.Add(Text("nothing waits on you", 12, InboxLook.Ink3, FontWeights.Normal, new Thickness(12, 0, 0, 0)));
         var button = InboxButton(head, project.Name, () => FoldProject(project.Project, folded),
             new Thickness(0, 2, 6, 2), Brushes.Transparent, 5);
+        // Folds on the press, not the release (TasksWindow.PressFold.cs, task 9e256388).
+        PressToFold(button);
         // At the left edge and stretched, as the group's caption (GroupCaption).
         button.Template = (ControlTemplate)FindResource("LinkButton");
         button.HorizontalAlignment = HorizontalAlignment.Stretch;

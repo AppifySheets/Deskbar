@@ -981,6 +981,8 @@ public partial class TasksWindow
             folding?.Invoke();
             Actions?.FoldWorkspace?.Invoke(key, !folded);
         }, new Thickness(0, 2, 6, 2), Brushes.Transparent, 5);
+        // Folds on the press, not the release (TasksWindow.PressFold.cs, task 9e256388).
+        PressToFold(button);
         // AT THE LEFT EDGE (task 86b4716c, "align groups to the left"): Flat's FlatButton template centres its content and
         // ignores HorizontalContentAlignment, so each caption sat in the middle of the panel by its own width, a folded one
         // with a long summary further left than a short one. LinkButton is that template with the content stretched, as the

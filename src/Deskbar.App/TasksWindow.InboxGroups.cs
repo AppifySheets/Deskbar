@@ -80,6 +80,8 @@ public partial class TasksWindow
             });
         var button = InboxButton(line, name, () => Actions?.FoldWorkspace?.Invoke(run.Group, !folded),
             new Thickness(0, 2, 6, 2), Brushes.Transparent, 5);
+        // Folds on the press, not the release (TasksWindow.PressFold.cs, task 9e256388).
+        PressToFold(button);
         // At the left edge and stretched, as WorkspaceCaption's (task 86b4716c has the why).
         button.Template = (ControlTemplate)FindResource("LinkButton");
         button.HorizontalAlignment = HorizontalAlignment.Stretch;
