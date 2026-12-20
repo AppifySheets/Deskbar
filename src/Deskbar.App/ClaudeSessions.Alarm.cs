@@ -176,14 +176,16 @@ public sealed partial class ClaudeSessions
     static IEnumerable<DigestCall> Attributed(string sessionId, SessionTurns session, IReadOnlyList<WakeEntry> entries, DateTimeOffset since)
     {
         var calls = session.Calls.Where(call => call.At >= since).OrderBy(call => call.At).ToList();
-        var causes = WakeLedger.Attribute(entries, sessionId, session.TurnStarts, calls.Select(call => call.At));
+        var causes = WakeLedger.Attribute(entries, sessionId, session.TurnStarts, calls.Select(call => call.At), session.FollowUps);
         return calls.Zip(causes, (call, cause) =>
-            new DigestCall(sessionId, call, WakeLedger.CauseName(cause.Cause), cause.Cause.Map(entry => entry.At)));
+            new DigestCall(sessionId, call, WakeLedger.CauseName(cause.Cause), cause.Cause.Map(entry => entry.At), cause.FollowUp));
     }
 
     /// <summary>
     /// A session's calls in the sum (its subagents' included), when each of its turns began, and the keys of its calls
-    /// that are expected rewrites rather than cold reloads (UsageReader.RewritesOf).
+    /// that are expected rewrites rather than cold reloads (UsageReader.RewritesOf), and the turn starts a turn-end hook's
+    /// feedback began (UsageReader.FollowUpsOf), which attribution charges to the wake before them.
     /// </summary>
-    sealed record SessionTurns(IReadOnlyList<UsageCall> Calls, IReadOnlyList<DateTimeOffset> TurnStarts, IReadOnlySet<string> Rewrites);
+    sealed record SessionTurns(IReadOnlyList<UsageCall> Calls, IReadOnlyList<DateTimeOffset> TurnStarts, IReadOnlySet<string> Rewrites,
+        IReadOnlySet<DateTimeOffset> FollowUps);
 }

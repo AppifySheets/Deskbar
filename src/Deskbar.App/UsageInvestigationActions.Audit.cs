@@ -115,9 +115,15 @@ public sealed partial class UsageInvestigationActions
     }
 
     // The audit's markdown (UsageAudit.Markdown) from every transcript written since the range began. Off the UI thread.
-    // read: the transcripts the investigator's digest already read, so its gather reads them once.
     Result<string> Report(AuditRange range, IReadOnlyList<UsageEvent> events, IReadOnlyDictionary<string, (string Label, Maybe<Guid> TaskId)> who,
-        IReadOnlyList<WakeEntry> entries, string title,
+        IReadOnlyList<WakeEntry> entries, string title) =>
+        Result.Success(UsageAudit.Markdown(Audited(range, events, who, entries), title, zone));
+
+    // The audit's report itself. The investigator's gather calls it too, with read: the transcripts its digest already
+    // read, so they are read once, and it hands the report's rate to the digest so both comments count points alike
+    // (report #159, Deskbar task a133662d). Off the UI thread.
+    AuditReport Audited(AuditRange range, IReadOnlyList<UsageEvent> events, IReadOnlyDictionary<string, (string Label, Maybe<Guid> TaskId)> who,
+        IReadOnlyList<WakeEntry> entries,
         IReadOnlyList<(string SessionId, string Project, string Path, IReadOnlyList<string> Lines)>? read = null)
     {
         read ??= Transcripts(range.From);
@@ -131,7 +137,7 @@ public sealed partial class UsageInvestigationActions
         // Before the ledger's first entry a turn's road is not known, so a "typed" call there is "unknown" (UsageAudit.Counted).
         var ledgerFrom = entries.Count == 0 ? Maybe<DateTimeOffset>.None : Maybe.From(entries.Min(e => e.At));
         var input = new AuditInput(range.From, range.To, range.WholeWindow, auditSessions, calls, events, ledgerFrom);
-        return Result.Success(UsageAudit.Markdown(UsageAudit.Build(input), title, zone));
+        return UsageAudit.Build(input);
     }
 
     // THE EXPLAINER on a task holding an audit: its record, then its session, through the investigator's folder and allow list
