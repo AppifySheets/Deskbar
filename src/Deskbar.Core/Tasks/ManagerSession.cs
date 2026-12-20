@@ -512,9 +512,17 @@ public static class ManagerSession
     //  * --disallowedTools: no editing, web, agent or timer tools (Read, Grep and Glob are allowed, see the reads above); PowerShell too, because a Bash rule does not cover it
     //    and the manager would otherwise run anything through it. The timers (ScheduleWakeup, CronCreate, CronDelete,
     //    RemoteTrigger) and Workflow because nothing of the manager's runs on a timer or in the background; EnterWorktree
-    //    and Artifact because it touches no repo and publishes nothing; SendMessage because it talks to sessions only
-    //    through task comments, which the user can read. Every name was measured to be accepted by `claude --bg` 2.1.332
-    //    and to take the tool off the session's list, deferred ones included (probe notes, "Final review probes").
+    //    and Artifact because it touches no repo and publishes nothing. Every name was measured to be accepted by
+    //    `claude --bg` 2.1.332 and to take the tool off the session's list, deferred ones included (probe notes, "Final
+    //    review probes").
+    //  * SENDMESSAGE IS ALLOWED, NOT DISALLOWED (Deskbar task eeb9a59f, 2026-12-20). From 2026-11-25 (d1b58a24) it was on
+    //    the disallowed list, so the manager would talk to task sessions only through task comments, which the user can
+    //    read. That also took away the one road to a session Deskbar does not run: the user's Claude Duet chat, which a
+    //    task session on another PC reached with SendMessage while the iam.ge assistant here found no such tool at all
+    //    (ListAgents: "it is not among the tools available to you"), a launch flag and not a setting. The user: "give
+    //    yourself sendmessage tool permission". So it is an allow rule now, which a dontAsk start needs to run it at all;
+    //    task sessions are still reached through comments (the briefing's Messaging line says when to use which). The
+    //    usage and memory investigators keep it off: they add it to their own --disallowedTools (InvestigatorDisallowedTools).
     //  * --remote-control "Deskbar manager" (task 1c9eefdf, and the voice ask in task 0f73cd0f): the manager is the one
     //    session that shows up in the Claude phone app, so Petre can talk to it away from the desk, the phone keyboard's
     //    mic included. Task sessions start with it held off (ClaudeStart.RemoteControlOff). It has to be this flag:
@@ -538,6 +546,8 @@ public static class ManagerSession
         "--permission-mode", asks ? "auto" : "dontAsk",
         "--append-system-prompt-file", briefingPath,
         "--allowedTools", $"Bash({shimPath.Replace('\\', '/')} task:*)", $"Bash({shimPath.Replace('\\', '/')} report:*)", "Bash(gh issue create:*)",
+        // SendMessage: see the bullet above; without this rule a dontAsk start would refuse every message.
+        "SendMessage",
         .. ReadRules(shimPath),
         "--disallowedTools", .. DisallowedTools,
         "--", firstMessage ?? FirstMessage
@@ -603,8 +613,15 @@ public static class ManagerSession
     public static readonly IReadOnlyList<string> DisallowedTools =
     [
         "Edit", "Write", "NotebookEdit", "Agent", "WebFetch", "WebSearch", "Monitor", "PowerShell",
-        "ScheduleWakeup", "CronCreate", "CronDelete", "Workflow", "EnterWorktree", "Artifact", "RemoteTrigger", "SendMessage",
+        "ScheduleWakeup", "CronCreate", "CronDelete", "Workflow", "EnterWorktree", "Artifact", "RemoteTrigger",
     ];
+
+    /// <summary>
+    /// The usage and memory investigators' disallowed tools: the manager's, plus SendMessage. The manager may message
+    /// other sessions (task eeb9a59f, StartArguments); a one-off investigation has no one to message and reports through
+    /// its task, so it stays without the tool, as all three were before that task.
+    /// </summary>
+    public static readonly IReadOnlyList<string> InvestigatorDisallowedTools = [.. DisallowedTools, "SendMessage"];
 
     // THE MANAGER COMPACTS AT 100K, A QUARTER OF A TASK SESSION'S WINDOW (task 1dd62279; Petre on 2026-11-29: "manager
     // can be compacted more often than not"). Task sessions compact at ClaudeStart.AutoCompactWindow, 400K since task
@@ -811,7 +828,12 @@ public static class ManagerSession
         // mapped back to the stored relative form.
         "A line ![image](<path>) is a picture the user pasted: Read it. A task made from it gets that line, on its own line, in its description.",
         $"\"Current task\", \"this task\", \"the open task\" mean the one named after \"{OpenTaskOpening}\"; with no such line none was open: ask which.",
-        "You act when the user messages you, or when a message starts with \"Deskbar wake.\" (event wakes, ManagerWakes).",
+        // Task eeb9a59f: the manager has SendMessage again (StartArguments). Comments stay the road to a task's session,
+        // because the user reads them on the task; SendMessage is for a session that is not a task, the user's Claude Duet
+        // chat above all, which the user asked the assistant to reach.
+        // Joined onto the wake line, under the 40 line cap.
+        "You act when the user messages you, or when a message starts with \"Deskbar wake.\" (event wakes, ManagerWakes). "
+            + "To reach a task's session, comment on its task. SendMessage (to a name ListAgents gives) is for a session that is no task's, such as the user's Claude Duet chat.",
         .. project is null ? ManagerWakeLines(shim) : AssistantWakeLines(shim),
         // Task 6a87df67: the user, on the manager listing every merge and question after each wake: "manager doesn't have
         // to tell me each merge and needs you now", "tasks do it themselves already on the bar". Every task already shows
