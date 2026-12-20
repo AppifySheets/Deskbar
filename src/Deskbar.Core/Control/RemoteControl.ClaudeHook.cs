@@ -1601,7 +1601,8 @@ public sealed partial class RemoteControl
                 .Bind(t => service.Board.Find(of)
                 .Bind(o => service.MarkDuplicate(t.Id, o.Id, stoppingClaude: true)).Map(() => t))),
             ["relate", var other] => Changed(Own().Bind(t => service.Board.Find(other)
-                .Bind(o => service.Relate(t.Id, o.Id)).Map(() => t))),
+                // The session made the link, so only the other task's session is told (TaskService.Relate).
+                .Bind(o => service.Relate(t.Id, o.Id, actor: Maybe.From(t.Id))).Map(() => t))),
             ["unrelate", var other] => Changed(Own().Bind(t => service.Board.Find(other)
                 .Bind(o => service.Unrelate(t.Id, o.Id)).Map(() => t))),
             // FIXED BY (Deskbar task 29187cc1). From the fixing side, the session whose work fixed another task says so

@@ -978,7 +978,7 @@ sealed class CommentWaker : IDisposable
 
     Delivery CommentDeliveryOf(Guid taskId, TaskComment comment, bool stopsTurn, Func<string> words) =>
         new(taskId, comment.ByManager ? "the manager's comment" : "a comment",
-            task => SessionBriefing.Commented(task, tasks.ExpandImages(words()), comment.ByManager))
+            task => SessionBriefing.Commented(task, tasks.ExpandImages(words()), comment.ByManager, related: tasks.RelatedSince(task.Id)))
         {
             CommentId = comment.Id,
             ByUser = !comment.ByManager,
@@ -995,7 +995,7 @@ sealed class CommentWaker : IDisposable
             // Posted with No to the reserve question, or queued again after a restart while still held (Deskbar task 3fa342e8).
             WaitsForLimits = comment.Held,
             Compose = async task => SessionBriefing.Commented(task, tasks.ExpandImages(words()), comment.ByManager,
-                await KnownSkill(task, words())),
+                await KnownSkill(task, words()), related: tasks.RelatedSince(task.Id)),
             // The user's own comment that opens with a skill Claude Code runs only when typed goes as the session's typed
             // prompt (TYPED, below Deliver; Deskbar-reports #13). Not the manager's: it is not the user typing, and the flag
             // is there to keep a model from starting the skill on its own.
@@ -1003,7 +1003,9 @@ sealed class CommentWaker : IDisposable
                 .Map(_ => SessionBriefing.Typed(tasks.ExpandImages(words()))),
             NotTyped = task => SessionBriefing.Commented(task, tasks.ExpandImages(words()),
                 skill: ClaudeSkills.SkillOf(words().TrimStart()), userOnly: true,
-                skillFile: ClaudeSkills.SkillOf(words().TrimStart()).Bind(name => SkillFileOf(task, name))),
+                skillFile: ClaudeSkills.SkillOf(words().TrimStart()).Bind(name => SkillFileOf(task, name)),
+                // The tasks linked as related since the session's last turn (Deskbar-reports #158).
+                related: tasks.RelatedSince(task.Id)),
         };
 
     // EVERY DELIVERY RUNS ON THE THREAD THE WAKER WAS BUILT ON, Deskbar's UI thread (task 80d999cf). Deliver touches the

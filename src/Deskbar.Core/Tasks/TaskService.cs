@@ -1536,7 +1536,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         {
             TriageKind.Duplicate => MarkDuplicate(fresh.Id, other.Id, lines: false).Tap(() => TellTheBuilderOfTriage(fresh.Id)),
             TriageKind.Subtask => SetParent(fresh.Id, Maybe.From(other.Id)).Tap(() => TellTheParent(fresh, other, verdict.Reason)),
-            _ => Relate(fresh.Id, other.Id),
+            _ => Relate(fresh.Id, other.Id, quiet: true),
         };
         if (applied.IsFailure)
         {
@@ -1577,7 +1577,76 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // Being built: TellTheBuilder's rule (In progress, with a session, not a recurring task between runs).
     static bool Building(TaskItem task) => task.Status == TaskStatus.InProgress && task.IsClaudes && !task.IsBetweenRuns;
 
-    public Result Relate(Guid id, Guid other) => ApplyIfChanged(Board.Relate(id, other, now()));
+    // A RELATED LINK REACHES BOTH TASKS (Deskbar-reports #158). Task B's session ran `task relate A`, the manager posted
+    // its overlap note on B only, and A's session, waiting 30 hours on the user's answer, was woken by that answer with no
+    // word of B or B's open pull request. It built the same feature a second time. So a link that is new now:
+    //   * writes a Deskbar line into BOTH chats, each naming the other task as a link (RelatedLines). The lines are the
+    //     record a waiting session's next wake reads back (RelatedSince), and a Deskbar line wakes no session itself;
+    //   * tells each task being built (Building) that did not make the link itself at once, by a watch nudge with the
+    //     other task's title, status and pull requests (SessionBriefing.RelatedLinked). A task that waits on the user is
+    //     not woken (as TellTheBuilder leaves one alone: he may be testing its pull request); its next wake carries the
+    //     news instead (CommentWaker, SessionBriefing.Commented's `related`).
+    // `actor`: the task whose own session made the link (`task relate` in a session), which needs no telling. None for
+    // the user's menu and the remote `task relate <id> <other>` (the user or the manager), where both sides are told.
+    // `quiet`: the triage, which writes its own pair of lines with its reason (TaskTriage.NoteOnTask, NoteOnTarget).
+    public Result Relate(Guid id, Guid other, Maybe<Guid> actor = default, bool quiet = false)
+    {
+        var before = Board;
+        return ApplyIfChanged(Board.Relate(id, other, now()).Map(related => quiet || ReferenceEquals(related, before) ? related : RelatedLines(related, id, other)))
+            .Tap(() =>
+            {
+                if (quiet || ReferenceEquals(Board, before)) return;
+                TellRelated(id, other, actor);
+                TellRelated(other, id, actor);
+            });
+    }
+
+    // The pair of lines a new related link writes, in one save with the link (as WithDuplicateLines). Should a line be
+    // refused, the link still stands without it.
+    TaskBoard RelatedLines(TaskBoard related, Guid id, Guid other)
+    {
+        var at = now();
+        var lined = related.Find(id.ToString()).Bind(a => related.Find(other.ToString())
+            .Bind(b => related.Comment(a.Id, TaskComment.DeskbarAuthor, $"{RelatedLineOpening}{LinkTo(b)}", at, makeId())
+                .Bind(board => board.Comment(b.Id, TaskComment.DeskbarAuthor, $"{RelatedLineOpening}{LinkTo(a)}", at, makeId()))));
+        return lined.IsSuccess ? lined.Value : related;
+    }
+
+    /// <summary>How a new related link's line opens in each task's chat; the other task's link follows it.</summary>
+    public const string RelatedLineOpening = "Linked as related to ";
+
+    // Tells `task`'s session of its new related task `other`, when `task` is being built and its own session did not make
+    // the link.
+    void TellRelated(Guid task, Guid other, Maybe<Guid> actor)
+    {
+        if (actor.HasValue && actor.Value == task) return;
+        Board.Tasks.TryFirst(t => t.Id == task).Where(Building)
+            .Bind(t => Board.Tasks.TryFirst(o => o.Id == other).Map(o => new WatchNudge(t.Id, SessionBriefing.RelatedLinked(o))))
+            .Tap(SendWatchNudge);
+    }
+
+    /// <summary>
+    /// The tasks linked to this one as related since its session's last turn (Deskbar-reports #158), for the wake a
+    /// comment or an answer gives a session that has been waiting: each related task whose related line (RelatedLines,
+    /// or the triage's note, both naming it by its link) Deskbar wrote into this task's chat after the session last
+    /// wrote, set its status line or asked. Empty when there are none.
+    /// </summary>
+    // "The session's last turn" is read from the task, since Deskbar keeps no clock of turns: the newest of its sessions'
+    // own comments, the status changes a session made, and when it began waiting on the user. A session that has done none
+    // of these is shown every related line in the chat, which is what a fresh reader of the thread would see.
+    public IReadOnlyList<TaskItem> RelatedSince(Guid id) =>
+        Board.Tasks.TryFirst(t => t.Id == id).Map(task =>
+        {
+            var sessions = task.Sessions.Select(s => s.Id).ToHashSet();
+            var since = task.Comments.Where(c => c.SessionId.HasValue && sessions.Contains(c.SessionId.Value)).Select(c => c.At)
+                .Concat(task.StatusLog.Where(s => s.Session.HasValue).Select(s => s.At))
+                .Concat(task.WaitingSince.ToList())
+                .DefaultIfEmpty(DateTimeOffset.MinValue).Max();
+            var lines = task.Comments.Where(c => c.ByDeskbar && c.At > since).Select(c => c.Markdown).ToArray();
+            return (IReadOnlyList<TaskItem>)Board.RelatedOf(id).Where(r => lines.Any(l => l.Contains(TaskLink.Web(r.Id), StringComparison.Ordinal)
+                // The triage's notes name the other task by its short id in brackets (TaskTriage.NoteOnTask, NoteOnTarget).
+                || l.Contains($"({r.Id.ToString()[..8]})", StringComparison.Ordinal))).ToArray();
+        }).GetValueOrDefault([]);
 
     public Result Unrelate(Guid id, Guid other) => ApplyIfChanged(Board.Unrelate(id, other, now()));
 
