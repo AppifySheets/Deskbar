@@ -132,9 +132,9 @@ public abstract record WakePlan
 // A COMMENT ON A TASK WHOSE SESSIONS ARE ALL GONE STARTS A NEW ONE (Deskbar task b3da6664; Petre, on a task page whose
 // only session had expired and whose thread said "No session of this task can be resumed, so the comment was not sent to
 // Claude" under his "close this task if it's irrelevant": "commenting should wake it up"). Asked only when the caller says
-// the message may start a session (`startsNew`: CommentWaker passes it for the user's own comment alone, never for
-// Deskbar's messages or the manager's), on an open task that has had a session (a plain note is not asking Claude), none
-// of which is left to resume. The new session reads the thread first, so the comment needs carrying nowhere, as with
+// the message may start a session (`startsNew`: CommentWaker passes it for the user's own comment, the manager's comment
+// since Deskbar-reports #168, and a watch nudge that carries StartsNew; never for Deskbar's other messages), on an open
+// task that has had a session (a plain note is not asking Claude), none of which is left to resume. The new session reads the thread first, so the comment needs carrying nowhere, as with
 // FreshRun. A recurring task between runs keeps FreshRun, asked before this.
 //
 // A SESSION WAITING ON A QUESTION AT ITS START IS WAITED FOR (Deskbar-reports #32, WaitingAtStart's header). A `claude --bg`
@@ -207,7 +207,7 @@ public static class CommentWake
             // Nothing left to wake but sessions the user ended (see the header, Deskbar-reports #32): nothing starts.
             : task.Sessions.Any(session => session.EndedByUser) && Chosen(task.Sessions, hasTranscript, task.Comments).HasNoValue
                 ? new WakePlan.Nothing(EndedByUserNote)
-            // No session left to resume, and the user's own comment (see the header, task b3da6664): a new session.
+            // No session left to resume, and a message that may start one (see the header, task b3da6664): a new session.
             // Never beside a session that still runs (review): a session whose worktree was removed under it counts as not
             // resumable (hasTranscript asks for its folder too), yet it may be alive, idle with a live waiter or open in
             // VS Code, and a second session would then work the task beside it.

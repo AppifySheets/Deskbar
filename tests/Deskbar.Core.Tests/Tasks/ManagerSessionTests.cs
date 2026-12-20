@@ -501,7 +501,8 @@ public class ManagerSessionTests
 
         Assert.Contains("\"Deskbar wake.\"", text);
         Assert.Contains($"{Shim} task comment <id> -) to wake its session", text);
-        Assert.Contains("A task marked AGAIN (its session stopped twice) or UNREACHED (no session can be reached) gets no comment", text);
+        Assert.Contains("A task marked AGAIN (its session stopped twice) gets no comment", text);
+        Assert.Contains("on an UNREACHED one it starts a new session", text);
         Assert.DoesNotContain("Nothing runs on a timer", text);
     }
 
