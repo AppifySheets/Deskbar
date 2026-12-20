@@ -1855,6 +1855,8 @@ public partial class RemoteControlTaskTests
             ClearSession = (t, session) => Done($"clear:{t.Title}:{session}"),
             CompactManager = () => Done("manager-compact"),
             ClearManager = () => Done("manager-clear"),
+            // `task remote-control` (task c1c2d155): records the session named, or "latest" for none.
+            RemoteControlOn = (t, session) => Done($"remote-control:{t.Title}:{session.GetValueOrDefault("latest")}"),
             // `task start <id> --anyway` and `task hold <id>` (task baf83d68): each records its call.
             // The App's answer is the sentence saying what went, which the reply carries as `outcome`.
             StartAnyway = (t, folder) => Done($"start-anyway:{t.Title}{folder.Match(f => ":" + f, () => "")}").Map(() => "Asked to carry on, 3 ahead."),
@@ -1909,6 +1911,37 @@ public partial class RemoteControlTaskTests
         // A copy without the commands refuses them.
         Assert.Equal(ControlReply.Failed, Run(manager, "task", "compact-session", prefix, "884c127f").ExitCode);
         Assert.Equal(ControlReply.Failed, Run(manager, "task", "manager", "clear").ExitCode);
+    }
+
+    // Deskbar task 52d178d2: `task remote-control` is the user's command. From outside a session (no --caller-session)
+    // it reaches the App; from a task session, about its own session or another, it is refused with the sentence that
+    // points to the Phone button and nothing reaches the App; the manager, which acts on the user's word, may still.
+    [Fact]
+    public void Task_remote_control_is_refused_to_a_task_session_but_not_to_the_user_or_the_manager()
+    {
+        var manager = Started();
+        var commands = new FakeSessionCommands();
+        const string session = "caaef559-d04d-4cee-9c30-66a0a2fc6fec";
+        var id = tasks.Create("Remind me through Duet", Maybe<Guid>.None, new TaskSession(session, @"C:\repos\Deskbar", clock, Maybe<DateTimeOffset>.None)).Value.Id;
+        var prefix = id.ToString()[..6];
+
+        // The user at a terminal: both forms go through.
+        Ok(RunWith(manager, commands, "task", "remote-control", prefix));
+        Ok(RunWith(manager, commands, "task", "remote-control", prefix, session));
+
+        // The task's own session turning it on for itself, as caaef559 did, and a session naming none: refused.
+        var own = RunWith(manager, commands, "task", "remote-control", prefix, session, ControlArguments.CallerSessionOption, session);
+        Assert.Equal(ControlReply.Failed, own.ExitCode);
+        Assert.Contains(RemoteControl.SessionRemoteControlRefusal, own.Output);
+        Assert.Equal(ControlReply.Failed,
+            RunWith(manager, commands, "task", "remote-control", prefix, ControlArguments.CallerSessionOption, "0b1c2d3e-0000-4000-8000-000000000000").ExitCode);
+
+        // The manager, told by --from its folder, with its own --caller-session as its client sends it.
+        Ok(new RemoteControl(manager, tasks: tasks, goals: goals, taskSessions: commands.Commands with { ManagerFolder = ManagerDir })
+            .Execute(["task", "remote-control", prefix, session, "--from", ManagerDir, ControlArguments.CallerSessionOption, "1f2e3d4c-0000-4000-8000-000000000000"]));
+
+        Assert.Equal([$"remote-control:Remind me through Duet:latest", $"remote-control:Remind me through Duet:{session}",
+            $"remote-control:Remind me through Duet:{session}"], commands.Calls);
     }
 
     // Task 37cd7081: a plain `task close` on a task Claude is still working on is refused, leaves it open and names the
