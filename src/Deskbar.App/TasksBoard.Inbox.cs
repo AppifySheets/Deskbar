@@ -370,7 +370,11 @@ public sealed partial class TasksBoard
         // which shows one bar group's workspaces only.
         var projects = manager.State.Projects;
         var byProject = inbox.Tabbed && where.Any && !PanelState.UngroupWorkspaces && projects.Count > 0;
-        if (byProject) inbox = inbox with { Lines = InboxProjects.Arrange(inbox.Lines, TaskProjects.ProjectOf(projects), projects) };
+        // The projects asleep now (Deskbar task c6dc34b6): their quiet lines below, and, for the ones that still have a
+        // block of awake tasks, that block at the bottom of the list (Deskbar task 7ed2b114, InboxProjects.Arrange).
+        var sleeping = byProject ? SleepingProjectsNow(projects) : [];
+        if (byProject) inbox = inbox with { Lines = InboxProjects.Arrange(inbox.Lines, TaskProjects.ProjectOf(projects), projects,
+            sleeping.Select(p => p.Project).ToHashSet()) };
         // THE SORT (task b6afd4f1, TaskSorts): each caption's lines ordered by the time they show or by their task's cost,
         // after the workspace runs are made, so a sort never mixes two workspaces' captions. The List sorted its own groups
         // by age (View); the Inbox's time is the line's, how long it has been in its state.
@@ -412,7 +416,7 @@ public sealed partial class TasksBoard
                     .Select(WithAssistant).Select(WithClosing).ToArray()
                 : [],
             // Deskbar task c6dc34b6: the projects asleep now, each a quiet line, and the ones that sleep every weekend.
-            SleepingProjects = byProject ? SleepingProjectsNow(projects) : [],
+            SleepingProjects = sleeping,
             WeekendProjects = (manager.State.ProjectSnoozes ?? new Dictionary<Guid, ProjectSnooze>()).Where(kv => kv.Value.Weekends).Select(kv => kv.Key).ToHashSet(),
             ProjectOfWorkspace = byProject
                 ? projects.SelectMany(p => p.Workspaces.Select(w => (w, p.Id))).DistinctBy(x => x.w).ToDictionary(x => x.w, x => x.Id)
