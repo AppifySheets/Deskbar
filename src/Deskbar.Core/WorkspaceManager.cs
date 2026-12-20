@@ -1317,9 +1317,10 @@ public sealed partial class WorkspaceManager(
     public RecentWorkspaces ByRecentUse()
     {
         var current = desktops.CurrentDesktop();
-        var ordered = mru.Order(State.Workspaces
-            .Where(w => !w.Parking || current.IsSuccess && w.DesktopId == current.Value)
-            .ToList());
+        var shown = State.Workspaces.Where(w => !w.Parking || current.IsSuccess && w.DesktopId == current.Value).ToList();
+        // Never an empty list while workspaces exist (RecentWorkspaces divides by the count): with nothing but Parked
+        // workspaces left, they all stay in.
+        var ordered = mru.Order(shown.Count > 0 ? shown : State.Workspaces);
         return new RecentWorkspaces(
             ordered,
             current.IsFailure ? -1 : ordered.ToList().FindIndex(w => w.DesktopId == current.Value));
