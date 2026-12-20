@@ -46,6 +46,20 @@ public sealed record CiNews(string Repository, string Kind, string Name, string 
         }
     }
 
+    /// <summary>Whether the message is the relay's greeting on connect: a top-level "hello" object.</summary>
+    public static bool IsHello(string message)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(message);
+            return document.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty("hello", out _);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
     // A string property, or "" when it is missing, null or not a string (the relay sends null for what GitHub left out).
     static string Text(JsonElement element, string name) =>
         element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() ?? "" : "";

@@ -9,17 +9,17 @@
 // on the object would not. The app's keep-alive "ping" is answered by the runtime itself (setWebSocketAutoResponse),
 // without waking the hub at all.
 //
-// A plain class (no import from cloudflare:workers) keeps this file loadable by node --test, which has no such module.
+// It extends DurableObject from cloudflare:workers, the form Cloudflare documents for hibernating WebSockets, so only
+// worker.js (the Worker's entry, not loaded by node --test) imports this file.
 
+import { DurableObject } from 'cloudflare:workers';
 import { mayHear, stale } from './ci.js';
 
-export class CiHub {
+export class CiHub extends DurableObject {
   constructor(ctx, env) {
-    this.ctx = ctx;
-    this.env = env;
-    // Answered by the runtime while the hub sleeps. Guarded, because the class is also loaded outside the runtime.
-    if (typeof WebSocketRequestResponsePair === 'function')
-      ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+    super(ctx, env);
+    // Answered by the runtime while the hub sleeps.
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
   }
 
   // Two internal requests, both from index.js:
@@ -52,14 +52,12 @@ export class CiHub {
     let sent = 0;
     for (const socket of this.ctx.getWebSockets()) {
       const seen = socket.deserializeAttachment() ?? {};
-      // A check older than CHECK_HOLDS_MS is not trusted any more (someone may have left the organisation): the socket is
-      // closed with 4001, and the app reconnects at once, which checks its token again.
-      if (stale(seen.checkedAt, now)) {
-        try { socket.close(4001, 'check again'); } catch { /* already closing */ }
-        continue;
-      }
       if (!mayHear(seen.owners, summary.repository)) continue;
       try { socket.send(text); sent++; } catch { /* a socket closing under us: its close handler tidies up */ }
+      // A check older than CHECK_HOLDS_MS is not trusted any more (someone may have left the organisation): after this
+      // last news the socket is closed with 4001, and the app reconnects at once, which checks its token again.
+      if (stale(seen.checkedAt, now))
+        try { socket.close(4001, 'check again'); } catch { /* already closing */ }
     }
     return Response.json({ sent });
   }

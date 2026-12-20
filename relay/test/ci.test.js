@@ -15,7 +15,7 @@ const fakeHub = () => {
   const stub = {
     fetch: async (url, init = {}) => {
       calls.push({ url, init });
-      return url.endsWith('/news') ? Response.json({ sent: 1 }) : new Response('upgraded', { status: 200 });
+      return String(url.url ?? url).endsWith('/news') ? Response.json({ sent: 1 }) : new Response('upgraded', { status: 200 });
     },
   };
   return { calls, binding: { idFromName: name => name, get: () => stub } };
@@ -46,7 +46,10 @@ const delivery = (event, payload, signature) => {
   return new Request('https://report.deskbar.app/v1/github', {
     method: 'POST',
     body,
-    headers: { 'X-GitHub-Event': event, 'X-Hub-Signature-256': signature ?? sign(body), 'User-Agent': 'GitHub-Hookshot/1' },
+    headers: {
+      'X-GitHub-Event': event, 'X-Hub-Signature-256': signature ?? sign(body), 'User-Agent': 'GitHub-Hookshot/1',
+      'Content-Length': String(Buffer.byteLength(body)),
+    },
   });
 };
 
@@ -122,6 +125,17 @@ test('a signed finished run reaches the hub', async () => {
   assert.equal(JSON.parse(hub.calls[0].init.body).conclusion, 'failure');
 });
 
+test('a delivery without a declared length is refused unread', async () => {
+  const hub = fakeHub();
+  const chunked = new Request('https://report.deskbar.app/v1/github', {
+    method: 'POST', duplex: 'half',
+    body: new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('{}')); c.close(); } }),
+    headers: { 'X-GitHub-Event': 'workflow_run', 'X-Hub-Signature-256': sign('{}') },
+  });
+  assert.equal((await handle(chunked, env(hub), fetch)).status, 411);
+  assert.equal(hub.calls.length, 0);
+});
+
 test('an unsigned delivery is refused and the hub hears nothing', async () => {
   const hub = fakeHub();
   const response = await handle(delivery('workflow_run', run(), 'sha256=00'), env(hub), fetch);
@@ -152,9 +166,10 @@ test('a connection with a good token reaches the hub without the token', async (
   const github = async url => url.endsWith('/user') ? Response.json({ login: 'petre-c' }) : Response.json([{ organization: { login: 'AppifySheets' } }]);
   const response = await handle(connect({ Authorization: 'Bearer gho_x' }), env(hub), github);
   assert.equal(response.status, 200);
-  const sent = hub.calls[0].init.headers;
-  assert.equal(sent['X-Deskbar-Owners'], 'petre-c,appifysheets');
-  assert.equal(Object.values(sent).some(v => String(v).includes('gho_x')), false);
+  const sent = hub.calls[0].url.headers;
+  assert.equal(sent.get('X-Deskbar-Owners'), 'petre-c,appifysheets');
+  assert.equal(sent.get('Upgrade'), 'websocket');
+  assert.equal([...sent.values()].some(v => v.includes('gho_x')), false);
 });
 
 test('a connection without a token, with a refused token, or not from the app is turned away', async () => {
