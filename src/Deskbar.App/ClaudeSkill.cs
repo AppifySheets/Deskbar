@@ -854,7 +854,8 @@ static class ClaudeSkill
         - Moving to another machine. Your session can move with its conversation: commit and push your work, run
           `deskbar.cmd task restart <task id> --on <machine> --after-turn --session <id>` and end your turn. Deskbar
           resumes the conversation there, and the task's later sessions start there too. `<machine>` is a paired
-          server's machine name (`deskbar.cmd remote status` lists them with their memory and sessions) or `here` for
+          server's machine name (`deskbar.cmd remote status` lists them under `servers`, each with its state, memory
+          and sessions; its top-level `server` is this PC serving another one, so "Off" there says nothing) or `here` for
           the user's PC. Move when the user asks you to ("move to the remote", "run this on the server"), or when they
           ask that a repository's or a workspace's tasks move: then move yourself, and ask each of the other sessions
           to move itself (Claude Code's SendMessage, or `deskbar.cmd task comment <task id> -` on its task), since only
