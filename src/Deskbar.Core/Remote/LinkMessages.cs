@@ -368,7 +368,8 @@ public sealed record HostedAct(Guid Id, Guid TaskId, string SessionId, string Ki
     // ITS ledger once HostedActDone comes back, but the session's transcript is written on the server, whose usage digest,
     // audit and alarm read that server's transcripts against that server's ledger, so they took every such turn for typing.
     // The server records this wake for the session and task when it delivers the act (RemoteHosting.Act), stamped on its
-    // own clock as the act arrives, before the turn it starts. A name, not the enum, and an init property: an act from an
+    // own clock as the act arrives, before the turn it starts (or, for one put into the inbox while a resume of the session
+    // was under way, once that resume has begun its turn: Deskbar task 9edfdc92). A name, not the enum, and an init property: an act from an
     // older client reads as none, and a name the server does not know is skipped with a trace line.
     public string? Wake { get; init; }
 }
@@ -510,6 +511,15 @@ public static class HostedActRoad
     public const string Held = "held";
     // Refused: the server did nothing (Error says why).
     public const string None = "none";
+
+    // THE ROADS THAT BEGIN A TURN THEMSELVES (Deskbar task 9edfdc92, the resume burst): a resume with the message (bare,
+    // after a stop, for a ticked comment, a keep-warm round's restart) or a comment typed in after an Esc. The server's
+    // act has begun the session's turn by the time it returns with one of these. Inbox is not one: the waiter hands the
+    // message over later, and the turn it starts begins then. A delivery into the inbox made while such an act of the
+    // same session was still under way is stamped in the server's wake ledger once that act has begun its turn
+    // (HostedSessionActs.TurnBegun, RemoteHosting.RecordWake), so it goes to the turn after it, the one it starts.
+    public static bool BeginsTurn(string road) =>
+        road is Resumed or StoppedAndResumed or StoppedForComment or RestartedForComment or EscapedForComment or Restarted;
 }
 
 // ---- the server's load (server-first placement PR 2) ----
