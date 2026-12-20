@@ -23,7 +23,7 @@ public sealed class UsageReader
     // and times (ClaudeTurns.PromptsOf), from which the usage alarm tells when each of the session's turns began.
     // AfterCompaction holds the keys of the first call after each compact_boundary in the file, and Pending says a boundary
     // was read whose first call has not been written yet (it may land in the next read), for the reload storm (task 55a27e9a).
-    sealed record Seen(string Transcript, long Offset, IReadOnlyList<UsageCall> Calls, IReadOnlyList<(string PromptId, DateTimeOffset At)> Prompts,
+    sealed record Seen(string Transcript, long Offset, IReadOnlyList<UsageCall> Calls, IReadOnlyList<(string PromptId, DateTimeOffset At, bool FollowUp)> Prompts,
         IReadOnlyList<string> AfterCompaction, bool Pending)
     {
         public static Seen Empty(string transcript) => new(transcript, 0, [], [], [], false);
@@ -47,6 +47,12 @@ public sealed class UsageReader
     /// started its turn. Usage watch step 1's alarm, docs/superpowers/specs/2026-11-29-usage-watch-design.md section 2.
     /// </summary>
     public IReadOnlyList<DateTimeOffset> TurnStartsOf(string transcript) => ClaudeTurns.StartsOf(Read(transcript, transcript).Prompts);
+
+    /// <summary>
+    /// Which of those turn starts a turn-end hook's feedback began (ClaudeTurns.FollowUpsOf): WakeLedger.Attribute charges
+    /// such a turn to the wake before it, as the digest and the audit do (report #159, Deskbar task a133662d).
+    /// </summary>
+    public IReadOnlySet<DateTimeOffset> FollowUpsOf(string transcript) => ClaudeTurns.FollowUpsOf(Read(transcript, transcript).Prompts);
 
     /// <summary>
     /// The keys of the session's calls whose big cache write is expected work rather than a context gone cold, which the
@@ -79,7 +85,7 @@ public sealed class UsageReader
             });
 
     // The prompts at or after the cutoff, and every line of the last prompt that began before it.
-    static IReadOnlyList<(string PromptId, DateTimeOffset At)> KeptPrompts(IReadOnlyList<(string PromptId, DateTimeOffset At)> prompts,
+    static IReadOnlyList<(string PromptId, DateTimeOffset At, bool FollowUp)> KeptPrompts(IReadOnlyList<(string PromptId, DateTimeOffset At, bool FollowUp)> prompts,
         DateTimeOffset cutoff) =>
         prompts.Where(p => p.At < cutoff).OrderBy(p => p.At).TryLast()
             .Match(

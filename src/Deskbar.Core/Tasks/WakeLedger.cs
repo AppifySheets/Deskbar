@@ -273,18 +273,35 @@ public static class WakeLedger
     /// that is the last of <paramref name="turnStarts"/> at or before it. A call before every known turn start (the edge
     /// of what was read) is taken as beginning a turn of its own with no previous one, so it gets the last entry before it.
     /// </summary>
-    public static IReadOnlyList<(DateTimeOffset At, Maybe<WakeEntry> Cause)> Attribute(IEnumerable<WakeEntry> entries,
-        string sessionId, IEnumerable<DateTimeOffset> turnStarts, IEnumerable<DateTimeOffset> calls)
+    /// <param name="followUps">
+    /// The turn starts a turn-end hook's feedback began (ClaudeTurns.FollowUpsOf; report #159, Deskbar task a133662d). Such a
+    /// turn with no entry of its own is the turn before it finishing, so it takes that turn's cause (and its wake's time,
+    /// so the digest and the audit count it as the same wake) and its calls are marked FollowUp. One WITH an entry of its
+    /// own (a wake that happened to come by the hook) keeps its own cause. None given: every turn stands alone, as before.
+    /// </param>
+    public static IReadOnlyList<(DateTimeOffset At, Maybe<WakeEntry> Cause, bool FollowUp)> Attribute(IEnumerable<WakeEntry> entries,
+        string sessionId, IEnumerable<DateTimeOffset> turnStarts, IEnumerable<DateTimeOffset> calls,
+        IReadOnlySet<DateTimeOffset>? followUps = null)
     {
         var own = entries.Where(entry => entry.SessionId == sessionId).ToList();
         var starts = turnStarts.Order().ToList();
+        // Each turn's cause in order, so a follow-up can take the one before it (a chain of follow-ups reaches back to the
+        // turn that began them). Aggregate keeps it a fold rather than a loop with an index.
+        var turns = starts
+            .Select((start, i) => (Start: start, Own: CauseOf(own, sessionId, start, i == 0 ? Maybe<DateTimeOffset>.None : Maybe.From(starts[i - 1]))))
+            .Aggregate(new List<(Maybe<WakeEntry> Cause, bool FollowUp)>(), (all, turn) =>
+            {
+                var inherits = turn.Own.HasNoValue && all.Count > 0 && all[^1].Cause.HasValue && followUps?.Contains(turn.Start) == true;
+                all.Add(inherits ? (all[^1].Cause, true) : (turn.Own, false));
+                return all;
+            });
         return calls
             .Select(call =>
             {
                 var turn = starts.FindLastIndex(start => start <= call);
                 return turn < 0
-                    ? (call, CauseOf(own, sessionId, call, Maybe<DateTimeOffset>.None))
-                    : (call, CauseOf(own, sessionId, starts[turn], turn == 0 ? Maybe<DateTimeOffset>.None : Maybe.From(starts[turn - 1])));
+                    ? (call, CauseOf(own, sessionId, call, Maybe<DateTimeOffset>.None), false)
+                    : (call, turns[turn].Cause, turns[turn].FollowUp);
             })
             .ToList();
     }

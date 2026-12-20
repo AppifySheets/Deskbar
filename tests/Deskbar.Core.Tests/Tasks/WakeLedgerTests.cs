@@ -201,4 +201,21 @@ public sealed class WakeLedgerTests : IDisposable
 
         Assert.Contains(traced, line => line.StartsWith("wakes: deploy-notice s1 on ec5efb52-", StringComparison.Ordinal));
     }
+
+    // Report #159: a turn a turn-end hook's feedback began, with no entry of its own, takes the cause of the turn before it
+    // and is marked a follow-up; one with an entry of its own keeps it.
+    [Fact]
+    public void Attribute_charges_a_follow_up_turn_to_the_wake_before_it()
+    {
+        var entries = new[] { At(0, WakeReason.WatchNudge), At(15, WakeReason.ManagerComment) };
+        var turns = new[] { clock.AddSeconds(5), clock.AddMinutes(10), clock.AddMinutes(16) };
+        var calls = new[] { clock.AddMinutes(1), clock.AddMinutes(11), clock.AddMinutes(17) };
+
+        var attributed = WakeLedger.Attribute(entries, "s1", turns, calls, new HashSet<DateTimeOffset> { clock.AddMinutes(10), clock.AddMinutes(16) });
+
+        Assert.Equal(["watch-nudge", "watch-nudge", "manager-comment"], attributed.Select(c => WakeLedger.CauseName(c.Cause)));
+        Assert.Equal([false, true, false], attributed.Select(c => c.FollowUp));
+        Assert.Equal(["watch-nudge", "typed", "manager-comment"],
+            WakeLedger.Attribute(entries, "s1", turns, calls).Select(c => WakeLedger.CauseName(c.Cause)));
+    }
 }

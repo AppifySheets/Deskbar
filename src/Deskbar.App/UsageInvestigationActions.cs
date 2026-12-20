@@ -205,8 +205,13 @@ public sealed partial class UsageInvestigationActions : IDisposable
         running.Add(Observable.Start(() =>
                 {
                     var read = Transcripts(windowStart);
-                    return (Digest: Digest(trip, fiveHour, windowStart, labels, entries, read),
-                        Audit: Result.Try(() => Report(range, events, who, entries, title, read)).Bind(r => r));
+                    // The audit first: its rate (UsageAudit.RateOf, the fit scaled to the meter when it runs high) goes to
+                    // the digest, so the two comments count every point alike and agree on which wakes were empty (report
+                    // #159). An audit that fails leaves the digest to its own k, as before.
+                    var report = Result.Try(() => Audited(range, events, who, entries, read));
+                    return (Digest: Digest(trip, fiveHour, windowStart, labels, entries, read,
+                            report.Map(r => r.Rate).Match(Maybe.From, _ => Maybe<double>.None)),
+                        Audit: report.Map(r => UsageAudit.Markdown(r, title, zone)));
                 }, TaskPoolScheduler.Default)
             .ObserveOn(scheduler)
             .Catch((Exception e) => Observable.Return((Digest: Result.Failure<string>(e.Message), Audit: Result.Failure<string>(e.Message))))
@@ -240,7 +245,8 @@ public sealed partial class UsageInvestigationActions : IDisposable
 
     // The digest's markdown (UsageDigest.Markdown) from every transcript written since the window began. Off the UI thread.
     Result<string> Digest(UsageTrip trip, UsageWindow? fiveHour, DateTimeOffset windowStart, IReadOnlyDictionary<string, string> labels,
-        IReadOnlyList<WakeEntry> entries, IReadOnlyList<(string SessionId, string Project, string Path, IReadOnlyList<string> Lines)> read)
+        IReadOnlyList<WakeEntry> entries, IReadOnlyList<(string SessionId, string Project, string Path, IReadOnlyList<string> Lines)> read,
+        Maybe<double> rate)
     {
         var calls = read.SelectMany(t => UsageDigest.CallsOf(t.SessionId, t.Lines, entries, windowStart)).ToList();
         var spending = calls.Select(c => c.SessionId).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -248,7 +254,7 @@ public sealed partial class UsageInvestigationActions : IDisposable
             .Select(t => new DigestSession(t.SessionId, labels.TryGetValue(t.SessionId, out var label) ? label : $"no task, {t.Project}", t.Path))
             .ToList();
         var input = new DigestInput(trip.At, Max(trip.At - UsageDigest.Burst, windowStart), fiveHour, Maybe<decimal>.None, [trip],
-            digestSessions, calls, Maybe<double>.None);
+            digestSessions, calls, Maybe<double>.None, rate);
         return UsageDigest.Markdown(input, zone);
     }
 

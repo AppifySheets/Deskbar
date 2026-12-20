@@ -191,10 +191,69 @@ public sealed class UsageDigestTests
         Assert.Single(UsageDigest.CallsOf("s1", lines, entries, at.AddMinutes(3)));
     }
 
+    // Report #159: Deskbar's Stop hook blocked the woken turn's end, and the session's outcome came in that follow-up turn.
+    // The follow-up has no wake of its own, so it is charged to the wake before it, marked FollowUp; a turn typed after it
+    // is still typed. A meta line that only mentions a Stop hook inside its text is no follow-up.
+    [Fact]
+    public void A_turn_end_hook_follow_up_is_charged_to_the_wake_before_it()
+    {
+        var at = WindowStart;
+        var lines = new[]
+        {
+            User("p1", at.AddMinutes(1)),
+            Assistant("m1", at.AddMinutes(1).AddSeconds(5), 128_000),
+            Meta("p2", at.AddMinutes(2), "Stop hook feedback:\nDeskbar, as your turn ended: run task ask with what they must do."),
+            Assistant("m2", at.AddMinutes(2).AddSeconds(5), 2_000),
+            Meta("p3", at.AddMinutes(3), "A skill's text that mentions the Stop hook feedback: in passing."),
+            Assistant("m3", at.AddMinutes(3).AddSeconds(5), 1_000),
+        };
+        var entries = new[] { new WakeEntry(at.AddMinutes(1).AddSeconds(-1), "s1", Maybe.From(Task), WakeReason.WatchNudge) };
+
+        var calls = UsageDigest.CallsOf("s1", lines, entries, at);
+
+        Assert.Equal([at.AddMinutes(2)], ClaudeTurns.FollowUpsOf(lines));
+        Assert.Equal(["watch-nudge", "watch-nudge", "typed"], calls.Select(c => c.Cause));
+        Assert.Equal([false, true, false], calls.Select(c => c.FollowUp));
+        Assert.Equal(calls[0].WokenAt, calls[1].WokenAt);
+    }
+
+    // Report #159: a wake whose outcome landed in its turn-end follow-up did not find nothing to do.
+    [Fact]
+    public void A_wake_with_a_turn_end_follow_up_is_not_empty()
+    {
+        var morning = Morning(Maybe.From(1.85m));
+        var input = morning with
+        {
+            Calls = morning.Calls.Select(c => c.SessionId == "ls1" && c.Call.Key == "ls1-2" ? c with { FollowUp = true } : c).ToList(),
+        };
+
+        Assert.Equal(["ls2", "ls3", "ls4"], UsageDigest.EmptyWakes(input).Select(w => w.SessionId).Order());
+    }
+
+    // Report #159: with the audit's rate the digest counts points as cache writes at it, as the audit does. 400K at 2.0
+    // per million is 0.8 of a point, under the empty-wake line, whatever k would have said.
+    [Fact]
+    public void Given_the_audits_rate_the_digest_counts_points_at_it()
+    {
+        var input = Morning(Maybe.From(1.85m)) with { PointsPerMillion = Maybe.From(2.0) };
+
+        Assert.Empty(UsageDigest.EmptyWakes(input));
+        Assert.Equal(0.8 * 3, UsageDigest.PointsOf(input, input.Calls.Where(c => c.SessionId is "ls1" or "ls2" or "ls3")).Value, 6);
+        Assert.Contains("Points: cache writes at 2.0 per million tokens", UsageDigest.Markdown(input, TimeZoneInfo.Utc));
+    }
+
     static string User(string prompt, DateTimeOffset at, bool sidechain = false) =>
         JsonSerializer.Serialize(new
         {
             promptId = prompt, type = "user", isSidechain = sidechain, message = new { role = "user", content = "go" },
+            timestamp = at.UtcDateTime.ToString("O"),
+        });
+
+    // A line Claude Code writes as isMeta, such as a Stop hook's feedback (measured 2026-12-20 on 2.1.351 transcripts).
+    static string Meta(string prompt, DateTimeOffset at, string text) =>
+        JsonSerializer.Serialize(new
+        {
+            promptId = prompt, type = "user", isSidechain = false, isMeta = true, message = new { role = "user", content = text },
             timestamp = at.UtcDateTime.ToString("O"),
         });
 

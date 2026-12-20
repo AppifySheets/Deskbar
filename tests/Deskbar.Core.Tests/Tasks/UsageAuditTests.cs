@@ -256,4 +256,60 @@ public sealed class UsageAuditTests
         Assert.Contains("no reading in this range", text);
         Assert.EndsWith("No calls on this machine in this range.", text);
     }
+
+    // REPORT #159. A watch-nudge wake writing 128K over three calls, beside 7M of the user's own work, in a whole window
+    // the meter read at 16%. At the fit's 9.7 the transcripts explain about 69 points, far above the meter, so the rate is
+    // scaled to it and the wake is worth about 0.29 of a point: not empty, in the audit and in the digest given its rate.
+    static AuditInput Nudged(IReadOnlyList<UsageEvent> events, bool followUp = false) =>
+        new(From, To, true,
+            [
+                new AuditSession("w1", "aaaaaaaa \"Nudged\"", Maybe.From(TaskA), "w1.jsonl"),
+                new AuditSession("d1", "dddddddd \"Your work\"", Maybe.From(TaskD), "d1.jsonl"),
+            ],
+            [
+                Call("w1", At(17, 0), 128_000, "watch-nudge", At(17, 0)),
+                Call("w1", At(17, 1), 0, "watch-nudge", At(17, 0)),
+                Call("w1", At(17, 2), 0, "watch-nudge", At(17, 0)) with { FollowUp = followUp },
+                .. Enumerable.Range(0, 7).Select(i => Call("d1", At(18, i), 1_000_000, "user-comment", At(18, 0))),
+            ],
+            events,
+            Maybe.From(From));
+
+    static readonly UsageEvent[] Sixteen = [Event(At(19, 0), UsageEventKind.Reading, null, "Read 16% of the five-hour window (resets 21:00)")];
+
+    [Fact]
+    public void A_fit_that_runs_high_is_scaled_to_the_meter_and_the_digest_agrees()
+    {
+        var input = Nudged(Sixteen);
+        var report = UsageAudit.Build(input);
+
+        Assert.Equal(UsageAudit.PointsPerMillion * 16 / UsageAudit.PointsOf(7_128_000), report.Rate, 6);
+        Assert.Equal(16, report.Explained, 6);
+        Assert.DoesNotContain(report.Avoidable, a => a.Kind == AuditSuspect.NothingToDo);
+        var digest = new DigestInput(To, From, null, Maybe<decimal>.None, [], [], input.Calls, Maybe<double>.None, Maybe.From(report.Rate));
+        Assert.Empty(UsageDigest.EmptyWakes(digest));
+        Assert.Contains("ran high and is scaled to the meter", UsageAudit.Markdown(report, "Usage audit", TimeZoneInfo.Utc));
+    }
+
+    // A meter above the sum is never scaled up to: the gap may be another computer's.
+    [Fact]
+    public void A_fit_that_runs_low_keeps_its_rate()
+    {
+        Assert.Equal(UsageAudit.PointsPerMillion, UsageAudit.Build(Evening()).Rate);
+        Assert.Equal(UsageAudit.PointsPerMillion, UsageAudit.Build(Nudged([])).Rate);
+    }
+
+    // Unscaled (no reading), the same wake is 1.24 points and empty in both comments; with its turn-end follow-up, in neither.
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void The_audit_and_the_digest_call_the_same_wakes_empty(bool followUp, bool empty)
+    {
+        var input = Nudged([], followUp);
+        var report = UsageAudit.Build(input);
+        var digest = new DigestInput(To, From, null, Maybe<decimal>.None, [], [], input.Calls, Maybe<double>.None, Maybe.From(report.Rate));
+
+        Assert.Equal(empty, report.Avoidable.Any(a => a.Kind == AuditSuspect.NothingToDo && a.SessionId == "w1"));
+        Assert.Equal(empty, UsageDigest.EmptyWakes(digest).Any(w => w.SessionId == "w1"));
+    }
 }
