@@ -537,6 +537,66 @@ public sealed class SessionMoveTests : IDisposable
         Assert.True(WorktreeOwnership.MainCheckoutOf(joined).HasNoValue);
     }
 
+    // Git with a top folder per folder asked (SessionMove.LastWorktree, Held), and the work FakeGit reads for each top folder.
+    sealed class PlacingGit(Dictionary<string, string> tops, Dictionary<string, (bool Dirty, string Count)> work) : IGit
+    {
+        readonly FakeGit facts = new(work);
+
+        public Task<Result<string>> Run(string repoOrWorktree, params string[] arguments) =>
+            arguments is ["rev-parse", "--show-toplevel"]
+                ? Task.FromResult(tops.TryGetValue(repoOrWorktree, out var top) ? Result.Success(top + "\n") : Result.Failure<string>("fatal: not a git repository"))
+                : facts.Run(repoOrWorktree, arguments);
+
+        public Task<Result<string>> Run(string repoOrWorktree, TimeSpan timeout, params string[] arguments) => Run(repoOrWorktree, arguments);
+    }
+
+    // Deskbar task 0e6b8b68: a nested worktree name (worktrees\a\b) is the worktree git places, not the plain folder
+    // worktrees\a that WorktreeRoot stops at (git places that in the main checkout, which resumed the session on the
+    // default branch). A cwd the session deleted is asked through the nearest folder above it that is still there.
+    [Fact]
+    public async Task The_last_worktree_is_the_one_git_places_even_with_a_nested_name()
+    {
+        var main = @"E:\repos\x";
+        var nested = @"E:\repos\x\.claude\worktrees\a\b";
+        var git = new PlacingGit(new(StringComparer.OrdinalIgnoreCase)
+        {
+            [nested] = "E:/repos/x/.claude/worktrees/a/b",
+            [nested + @"\src"] = "E:/repos/x/.claude/worktrees/a/b",
+            [@"E:\repos\x\.claude\worktrees\a"] = "E:/repos/x",
+        }, []);
+        bool There(string folder) => !string.Equals(folder, nested + @"\src\gone", StringComparison.OrdinalIgnoreCase);
+
+        Assert.Equal(nested, (await SessionMove.LastWorktree(git, [Line(main), Line(nested + @"\src")], There)).Value);
+        Assert.Equal(nested, (await SessionMove.LastWorktree(git, [Line("e:/repos/x/.claude/worktrees/a/b/src/gone")], There)).Value);
+        // Only a plain folder left where the worktree was: git places it in the main checkout, so there is no last worktree.
+        Assert.True((await SessionMove.LastWorktree(git, [Line(@"E:\repos\x\.claude\worktrees\a")], There)).HasNoValue);
+        // A last cwd outside every worktree, or a worktree no longer on this PC.
+        Assert.True((await SessionMove.LastWorktree(git, [Line(nested), Line(main)], There)).HasNoValue);
+        Assert.True((await SessionMove.LastWorktree(git, [Line(@"E:\repos\x\.claude\worktrees\c")], _ => false)).HasNoValue);
+    }
+
+    // Deskbar task 0e6b8b68, the hosted start's side of Deskbar-reports #170: an earlier session that joined from a main
+    // checkout with uncommitted changes but worked in a clean, pushed worktree left nothing behind. One that worked in the
+    // main checkout itself, or left work in its worktree, still did.
+    [Fact]
+    public async Task An_earlier_session_that_worked_in_a_worktree_does_not_answer_for_the_main_checkouts_changes()
+    {
+        var main = @"E:\repos\x";
+        var worktree = @"E:\repos\x\.claude\worktrees\topic";
+        var tops = new Dictionary<string, string> { [main] = main, [worktree] = worktree };
+        var dirtyMain = new PlacingGit(tops, new() { [main] = (true, "0"), [worktree] = (false, "0") });
+
+        // The task's case: joined from the dirty main checkout, last worked in its clean worktree.
+        Assert.True((await SessionMove.LeftBehind(dirtyMain, main, [Line(main), Line(worktree)], _ => true)).HasNoValue);
+        // Its worktree removed since: the transcript still says it last worked there.
+        Assert.True((await SessionMove.LeftBehind(dirtyMain, main, [Line(main), Line(worktree)], folder => folder != worktree)).HasNoValue);
+        // A session that never left the main checkout: its changes there are its own.
+        Assert.Contains("uncommitted", (await SessionMove.LeftBehind(dirtyMain, main, [Line(main)], _ => true)).Value);
+        // Work in the worktree itself still counts.
+        var dirtyWorktree = new PlacingGit(tops, new() { [main] = (false, "0"), [worktree] = (true, "0") });
+        Assert.True((await SessionMove.LeftBehind(dirtyWorktree, main, [Line(main), Line(worktree)], _ => true)).HasValue);
+    }
+
     [Fact]
     public void Work_is_staged_beside_the_transcript_not_over_it()
     {

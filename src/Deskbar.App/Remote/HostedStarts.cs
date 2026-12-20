@@ -575,7 +575,7 @@ public sealed class HostedStarts : IDisposable
     // THE FOLDER THE START SENDS (SessionHosting.StartFolder), awaited on the UI thread's context, as before. Origin's default
     // branch is read only for a main checkout (review of PR 1209, finding 4; task fbaadca1). And a fresh start does not leave the
     // task's own earlier work behind (finding 5): every folder an earlier session of the task worked in on this PC, that
-    // is still there, must hold nothing origin lacks (SessionMove.Unpushed, as a restart checks), or the start stays here
+    // is still there, must hold nothing origin lacks (SessionMove.LeftBehind, as a restart checks), or the start stays here
     // with that reason. A session on the server would begin from the default branch without that work.
     async Task<Result<HostedFolder>> StartFolder(TaskItem task, string folder)
     {
@@ -589,21 +589,27 @@ public sealed class HostedStarts : IDisposable
         // WithDefaultBranch leaves a linked worktree's facts alone, so a worktree start reads nothing more than before.
         var hosted = SessionHosting.StartFolder(folder, repos, await SessionHosting.WithDefaultBranch(git, folder, facts));
         if (hosted.IsFailure || !hosted.Value.Fresh) return hosted;
-        var earlier = await EarlierWorkFolders(task);
-        var unpushed = await SessionMove.Unpushed(git, earlier, Directory.Exists);
-        return unpushed.HasValue ? Result.Failure<HostedFolder>($"an earlier session of this task left work here: {unpushed.Value}") : hosted;
+        var left = await EarlierWorkLeft(task);
+        return left.HasValue ? Result.Failure<HostedFolder>($"an earlier session of this task left work here: {left.Value}") : hosted;
     }
 
-    // Every folder the task's earlier sessions on this PC worked in: each one's folder, and what its transcript names (its
-    // last cwd and the worktrees it entered, SessionMove.WorkFolders). Transcripts are read off the UI thread.
-    async Task<IReadOnlyList<string>> EarlierWorkFolders(TaskItem task)
+    // The first work the task's earlier sessions on this PC left that origin lacks, none when they left nothing. Each
+    // session is judged on its own (SessionMove.LeftBehind, Deskbar task 0e6b8b68): the folder it joined from and what its
+    // transcript names (its last cwd and the worktrees it entered, SessionMove.WorkFolders), less the repo's main checkout
+    // when it last worked in a worktree, whose stray changes are not its work, as a move rules (Deskbar-reports #170).
+    // Pooling every session's folders, as this did before, refused a start over uncommitted changes in the main checkout
+    // that a session had only joined from. Transcripts are read off the UI thread.
+    async Task<Maybe<string>> EarlierWorkLeft(TaskItem task)
     {
         var local = task.Sessions.Where(s => !s.Hosted && s.Folder.Length > 0).ToList();
-        var transcripts = local.Select(s => (s.Folder, Transcript: transcriptOf(s))).ToList();
-        return await Task.Run(() => transcripts
-            .SelectMany(t => SessionMove.WorkFolders(t.Folder, t.Transcript.Match(SessionMove.LinesOf, () => [])))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList());
+        foreach (var session in local)
+        {
+            var transcript = transcriptOf(session);
+            var lines = await Task.Run(() => transcript.Match(SessionMove.LinesOf, () => []));
+            var left = await SessionMove.LeftBehind(git, session.Folder, lines, Directory.Exists);
+            if (left.HasValue) return left;
+        }
+        return Maybe<string>.None;
     }
 
     // Starts that no longer apply go; every start not sent yet is placed again (see the header); every sent start whose

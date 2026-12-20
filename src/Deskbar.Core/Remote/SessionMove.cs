@@ -373,6 +373,67 @@ public static class SessionMove
     }
 
     /// <summary>
+    /// The worktree a session's transcript last worked in (its last cwd, when that is inside a worktree), as git places it;
+    /// none when the last cwd is not in a worktree, or the worktree is no longer on this PC.
+    /// </summary>
+    /// <remarks>
+    /// Git places it, not the path (Deskbar task 0e6b8b68): WorktreeOwnership.WorktreeRoot stops at the first folder under
+    /// <c>worktrees\</c>, so a nested name (<c>worktrees\a\b</c>) read as the plain folder <c>worktrees\a</c>, which git
+    /// places in the repo's main checkout, and a move resumed the session there on the default branch instead of on its
+    /// worktree's branch. So git is asked for the top folder of the nearest folder of the last cwd that still exists (the
+    /// cwd may be a subfolder the session since deleted), walking up no further than WorktreeRoot. A top folder that is
+    /// not a worktree (the worktree was removed and only a plain folder is left) is no last worktree. When git cannot read
+    /// the folder at all, WorktreeRoot stands, as before this.
+    /// </remarks>
+    public static async Task<Maybe<string>> LastWorktree(IGit git, IEnumerable<string> transcriptLines, Func<string, bool> exists)
+    {
+        if (!LastCwd(transcriptLines).Where(WorktreeOwnership.IsWorktree).TryGetValue(out var cwd)) return Maybe<string>.None;
+        var root = WorktreeOwnership.WorktreeRoot(cwd).Replace('/', '\\').TrimEnd('\\');
+        // The cwd and each folder above it, down to the worktree root: the first that is still there is asked.
+        var standing = Ancestors(cwd.Replace('/', '\\').TrimEnd('\\'))
+            .TakeWhile(folder => folder.Length >= root.Length)
+            .FirstOrDefault(exists);
+        if (standing is null) return Maybe<string>.None;
+        var top = await git.Run(standing, "rev-parse", "--show-toplevel").ConfigureAwait(false);
+        return top.IsFailure ? root
+            : top.Value.Trim().Replace('/', '\\').TrimEnd('\\') is { Length: > 0 } placed && WorktreeOwnership.IsWorktree(placed) ? placed
+            : Maybe<string>.None;
+    }
+
+    // A folder and each one above it, nearest first.
+    static IEnumerable<string> Ancestors(string folder)
+    {
+        for (var at = folder; !string.IsNullOrEmpty(at); at = Path.GetDirectoryName(at))
+            yield return at;
+    }
+
+    /// <summary>
+    /// The first work an earlier session of a task left on this PC that a fresh hosted start would leave behind, with why;
+    /// none when it left nothing. The folders are the ones a move checks (WorkFolders), and a move's rule applies to them
+    /// (MovingHeld): the repo's main checkout of the worktree the session last worked in does not count.
+    /// </summary>
+    /// <remarks>
+    /// Deskbar task 0e6b8b68, the same refusal as Deskbar-reports #170 in another command: a session joins from the repo's
+    /// main checkout and then works in a worktree, so the main checkout is one of its WorkFolders. A new hosted start of
+    /// the task checked them all with Unpushed, and any uncommitted change in the main checkout (another session's, or a
+    /// hand edit) refused it with "an earlier session of this task left work here", though the session's own worktree was
+    /// clean and pushed. Each earlier session is judged on its own, with its own last worktree, since one session's
+    /// worktree says nothing about whether another session worked in the main checkout itself. A start carries nothing,
+    /// so whatever MovingHeld keeps still refuses, whichever folder it is in.
+    ///
+    /// A last worktree that is gone from this PC (removed after the session's last turn) still sets its main checkout
+    /// aside: the transcript says the session last worked there, and MovingHeld needs only the path to name the main
+    /// checkout. A move differs: there the last worktree is also the folder the session resumes from, so it must exist.
+    /// </remarks>
+    public static async Task<Maybe<string>> LeftBehind(IGit git, string joined, IReadOnlyList<string> transcriptLines, Func<string, bool> exists)
+    {
+        var lastWorktree = (await LastWorktree(git, transcriptLines, exists).ConfigureAwait(false))
+            .Or(() => LastCwd(transcriptLines).Where(WorktreeOwnership.IsWorktree).Map(WorktreeOwnership.WorktreeRoot));
+        var held = await Held(git, WorkFolders(joined, transcriptLines), exists).ConfigureAwait(false);
+        return MovingHeld(held, lastWorktree).Moving.Select(h => h.Why).TryFirst();
+    }
+
+    /// <summary>
     /// The folder whose work a move carries (Deskbar task 203b7362), or why it cannot carry it and refuses as before: the
     /// work must all be in <paramref name="sent"/>, the folder the session resumes from on the target, and git must have
     /// read it (a folder git could not read says nothing about what it holds). None when nothing is held: nothing to carry.
